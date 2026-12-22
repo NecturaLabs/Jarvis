@@ -3,9 +3,11 @@ use std::collections::VecDeque;
 
 /// The questions that end a reply, each with its choices, the recommended one first.
 pub fn questions(text: &str) -> Option<VecDeque<(String, Vec<String>)>> {
-    let text = text
-        .trim()
-        .replace("\r\n", "\n")
+    let lines = text.trim().lines();
+    let text = lines
+        .map(|line| if line.trim().is_empty() { "" } else { line })
+        .collect::<Vec<_>>()
+        .join("\n")
         .replace("?\n\n1. ", "?\n1. ");
     let mut lines = text.lines().peekable();
     let mut spaced = String::new();
@@ -52,4 +54,16 @@ pub fn questions(text: &str) -> Option<VecDeque<(String, Vec<String>)>> {
 /// Whether the interface turns this reply into a selection menu.
 pub fn asks(reply: &str) -> bool {
     questions(reply).is_some()
+}
+
+#[test]
+fn a_reply_asks_the_questions_the_page_finds() {
+    let shared: serde_json::Value =
+        serde_json::from_str(include_str!("../../../contracts/cases/questions.json")).unwrap();
+    for case in shared.as_array().unwrap() {
+        let reply = case["reply"].as_str().unwrap();
+        let found = questions(reply).unwrap_or_default();
+        assert_eq!(serde_json::json!(found), case["questions"], "{reply}");
+        assert_eq!(asks(reply), !found.is_empty());
+    }
 }

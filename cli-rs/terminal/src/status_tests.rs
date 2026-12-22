@@ -392,6 +392,26 @@ fn desktop_usage_aligns_values_and_separates_groups() {
 }
 
 #[test]
+fn resets_and_replies_read_as_on_the_page() {
+    let shared: Value =
+        serde_json::from_str(include_str!("../../../contracts/cases/words.json")).unwrap();
+    for case in shared["reset"].as_array().unwrap() {
+        let at = |name: &str| {
+            let moment: jiff::Timestamp = case[name].as_str().unwrap().parse().unwrap();
+            moment.to_zoned(jiff::tz::TimeZone::UTC)
+        };
+        let said = reset_at(&at("resets"), &at("now"), case["clock"].as_str().unwrap());
+        assert_eq!(said, case["text"]);
+    }
+    for case in shared["reply"].as_array().unwrap() {
+        let ended =
+            json!({"elapsed":case["seconds"], "tps":case["tokens_per_second"], "clock":"12:15"});
+        let said = crate::history::timing(&ended, std::time::Duration::ZERO, None);
+        assert_eq!(said, format!("{} · 12:15", case["text"].as_str().unwrap()));
+    }
+}
+
+#[test]
 fn today_reset_only_shows_the_local_clock() {
     let now = jiff::Zoned::now();
     assert_eq!(
@@ -455,6 +475,21 @@ fn owner_windows_show_counts_and_neutral_tracks_without_resets() {
         assert!(!lines.join("").contains(['∞', '█', '%']));
         assert!(!lines.join("").contains("Resets"));
     }
+}
+
+#[test]
+fn a_limit_is_marked_from_the_share_the_server_warns_at() {
+    let ink = |warn_at: Value, used: u64| {
+        let week = json!({"used":used, "limit":1000});
+        let data = json!({"usage":{"week":week, "warn_at":warn_at}});
+        let rows = window(&data, "week", "Weekly", false, 60, false);
+        let mut spans = rows.iter().flat_map(|row| &row.spans);
+        spans.find(|span| span.text.contains('%')).unwrap().ink
+    };
+    assert!(ink(json!(0.5), 500) == Ink::Warn);
+    assert!(ink(json!(0.9), 850) == Ink::Plain);
+    assert!(ink(Value::Null, 850) == Ink::Warn);
+    assert!(ink(json!(0.9), 1000) == Ink::Error);
 }
 
 #[test]

@@ -131,7 +131,8 @@ impl<H: Host> Runtime<H> {
                 .extension()
                 .and_then(|s| s.to_str())
                 .map(str::to_ascii_lowercase);
-            if !matches!(kind.as_deref(), Some("pdf" | "docx" | "xlsx")) {
+            const KINDS: [&str; 3] = jarvis_contracts::CHOICES.at("document_type").list();
+            if !kind.is_some_and(|kind| KINDS.contains(&kind.as_str())) {
                 // A wrong tool, not a refused edit. Say which one does it.
                 let mut wrong = denial("invalid");
                 wrong["text"] = json!(

@@ -221,3 +221,26 @@ impl Limits {
         }
     }
 }
+
+#[test]
+fn every_shared_message_is_understood() {
+    let shared: Value =
+        serde_json::from_str(include_str!("../../../contracts/engine.json")).unwrap();
+    for (kind, shape) in shared["to_engine"].as_object().unwrap() {
+        let mut message = shape["required"].clone();
+        message["type"] = kind.as_str().into();
+        let read = |message: &Value| serde_json::from_value::<Message>(message.clone()).is_ok();
+        assert!(read(&message), "{kind}");
+        for field in shape["required"].as_object().unwrap().keys() {
+            let mut cut = message.clone();
+            cut.as_object_mut().unwrap().remove(field);
+            assert!(!read(&cut), "{kind} without {field}");
+        }
+        for (field, example) in shape["optional"].as_object().unwrap() {
+            message[field] = example.clone();
+        }
+        assert!(read(&message), "{kind} with all it may have");
+        message["surprise"] = true.into();
+        assert!(!read(&message), "{kind}");
+    }
+}

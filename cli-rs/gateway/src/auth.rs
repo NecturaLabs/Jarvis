@@ -1,3 +1,4 @@
+use jarvis_contracts::TEXTS;
 use std::{
     path::{Path, PathBuf},
     sync::{Mutex, atomic::AtomicBool},
@@ -21,7 +22,7 @@ const EXPIRED: &str = "Sign-in code expired. Run jarvis login again.";
 
 /// Validate an HTTPS gateway or a loopback test server, retaining a base path.
 pub fn normalize_server_url(raw: &str) -> std::result::Result<String, String> {
-    const BAD: &str = "Use the server's https:// address.";
+    const BAD: &str = const { TEXTS.at("server_address").at("bad").words() };
     let raw = raw.trim().trim_end_matches('/');
     let (scheme, rest) = raw.split_once("://").ok_or(BAD)?;
     let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
@@ -50,9 +51,7 @@ pub fn normalize_server_url(raw: &str) -> std::result::Result<String, String> {
                     .strip_prefix(host)
                     .is_some_and(|port| port.starts_with(':'))))
     {
-        return Err(
-            "Use an https:// server address (plain http:// is allowed only for localhost).".into(),
-        );
+        return Err(const { TEXTS.at("server_address").at("insecure").words() }.into());
     }
     Ok(format!("{scheme}://{authority}{path}"))
 }

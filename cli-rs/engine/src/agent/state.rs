@@ -336,7 +336,12 @@ impl Turn {
                     .any(|u| !self.opened_urls.contains(u))
             {
                 return Some(
-                    "Note: this search returned the same results as before. Open an unread URL from the search results with web_read instead of repeating web_search.",
+                    const {
+                        jarvis_contracts::TEXTS
+                            .at("web_note")
+                            .at("same_results")
+                            .words()
+                    },
                 );
             }
         } else if name == "web_read"
@@ -357,7 +362,12 @@ impl Turn {
                     .any(|u| !self.opened_urls.contains(u))
             {
                 return Some(
-                    "Note: that URL was not in the search results. Open a returned URL from web_search with web_read instead of guessing links.",
+                    const {
+                        jarvis_contracts::TEXTS
+                            .at("web_note")
+                            .at("unknown_url")
+                            .words()
+                    },
                 );
             }
         }

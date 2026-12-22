@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "=1.0.105"
+jarvis-contracts = { path = "../contracts" }
 jarvis-engine = { path = "../engine" }
 jarvis-local = { path = "../local" }
 jiff = "=1.1.1"

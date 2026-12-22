@@ -9,20 +9,21 @@ import math
 import re
 from typing import Final
 
+from jarvis import contract
 from jarvis_host.modes import MODES
 from jarvis_host.webchat.steps import shown
 
 CHECKPOINT_VERSION = 2
-MAX_TODOS: Final = 100
-MAX_TODO_TEXT: Final = 500
+MAX_TODOS: Final[int] = contract.LIMITS["todo"]["items"]
+MAX_TODO_TEXT: Final[int] = contract.LIMITS["todo"]["characters"]
 MAX_CHECKPOINT: Final = 1_000_000  # one checkpoint, as JSON
 MAX_WORDS: Final = 40_000
 MAX_SUMMARY: Final = 400_000
-MAX_STEER_WORDS: Final = 10_000
+MAX_STEER_WORDS: Final[int] = contract.LIMITS["message"]["characters"]
 MAX_STEERS: Final = 16
 MAX_LEDGER: Final = 120
 MAX_LEDGER_ENTRY: Final = 240
-_STATUSES = frozenset({"pending", "in_progress", "completed"})
+_STATUSES = frozenset(contract.CHOICES["todo_status"])
 _NUMBER_LIMIT = 10**9
 _DEPTH = 12
 

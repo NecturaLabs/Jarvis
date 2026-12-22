@@ -16,6 +16,7 @@ voice = ["dep:jarvis-voice"]
 
 [dependencies]
 unicode-normalization = "=0.1.26"
+jarvis-contracts = { path = "contracts" }
 jarvis-media = { path = "media" }
 jarvis-distribution = { path = "distribution" }
 jarvis-documents = { path = "documents" }

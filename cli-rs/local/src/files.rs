@@ -3,6 +3,7 @@ use crate::{
     storage::{self, Dir, Info, absent, split},
     trust,
 };
+use jarvis_contracts::TEXTS;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -651,7 +652,7 @@ impl Local {
                     && candidate.len() >= prefix.len() + suffix.len()
                 {
                     return Err(Error::invalid(
-                        "Content repeats the surrounding file. Send only the replacement for find.",
+                        const { TEXTS.at("edit").at("repeats_file").words() },
                     ));
                 }
                 s.replacen(find, content, 1)

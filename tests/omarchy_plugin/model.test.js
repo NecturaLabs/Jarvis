@@ -130,9 +130,9 @@ eq("a pause lights none", M.stepIndex("paused"), -1);
 const voices = M.voiceOptions(JSON.stringify({
   voice: "kokoro:af_heart",
   voices: [
-    { id: "af_heart", accent: "American", gender: "female", current: true, default: true },
-    { id: "bm_george", accent: "British", gender: "male", current: false },
-    { id: "rvc:my-voice", current: false },
+    { id: "af_heart", name: "Heart", accent: "American", gender: "female", current: true, default: true },
+    { id: "bm_george", name: "George", accent: "British", gender: "male", current: false },
+    { id: "rvc:my-voice", name: "my-voice", current: false },
     { id: "x; rm -rf ~", accent: "evil", current: false },
     { id: 7 }
   ]
@@ -142,7 +142,7 @@ eq("voices the command takes, the current one marked", voices, {
   options: [
     { value: "af_heart", label: "Heart", description: "American · female", isDefault: true },
     { value: "bm_george", label: "George", description: "British · male", isDefault: false },
-    { value: "rvc:my-voice", label: "My Voice", description: "", isDefault: false }
+    { value: "rvc:my-voice", label: "my-voice", description: "", isDefault: false }
   ]
 });
 eq("an answer that is not JSON lists no voices", M.voiceOptions("jarvis: not found"), { current: "", options: [] });

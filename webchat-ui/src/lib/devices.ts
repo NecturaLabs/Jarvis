@@ -1,3 +1,6 @@
+import { device_code_letter as ALPHABET } from "@contracts/choices.json";
+import { device_code } from "@contracts/limits.json";
+
 /** Signed-in browsers, and computers signed in with `jarvis login` (ADR 0061): what the Devices list and the /device page show. */
 
 export type Device = {
@@ -14,12 +17,11 @@ export type Device = {
 export type WaitingDevice = { name: string; system: string; version: string; expires: number };
 
 // RFC 8628's alphabet: consonants only, so no code spells a word and no letter looks like a digit.
-const ALPHABET = "BCDFGHJKLMNPQRSTVWXZ";
 
 /** The code as the server reads it, KXRT-BPQM, from whatever was typed; "" until it is eight letters. */
 export function normalizeCode(typed: string): string {
   const letters = typed.toUpperCase().replace(/[^A-Z]/g, "");
-  if (letters.length !== 8 || [...letters].some((ch) => !ALPHABET.includes(ch))) return "";
+  if (letters.length !== device_code.letters || [...letters].some((ch) => !ALPHABET.includes(ch))) return "";
   return `${letters.slice(0, 4)}-${letters.slice(4)}`;
 }
 

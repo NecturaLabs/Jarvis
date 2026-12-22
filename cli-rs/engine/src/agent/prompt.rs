@@ -4,7 +4,7 @@ use super::*;
 impl<H: Host> Runtime<H> {
     /// The instructions every model call of this chat begins with.
     pub fn system_prompt(&self) -> String {
-        let mut out = tools::CATALOG["system"].as_str().unwrap().to_owned();
+        let mut out = jarvis_contracts::SYSTEM.trim_end().to_owned();
         out.push_str(&format!(
             "\n\nChannel: {}. Permissions: {}.\nLocal project access: {}. OS: {}.",
             self.abilities.channel,

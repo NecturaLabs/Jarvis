@@ -238,21 +238,13 @@ function voiceOptions(text) {
       .map(function(p) { return plainLine(p).slice(0, 24) })
     options.push({
       value: v.id,
-      label: voiceTitle(v.id),
+      label: (typeof v.name === "string" && plainLine(v.name).slice(0, 64)) || v.id,
       description: details.join(" · "),
       isDefault: v["default"] === true
     })
     if (v.current === true) current = v.id
   }
   return { current: current, options: options }
-}
-
-// "af_heart" reads as "Heart": the part after the accent and gender prefix.
-function voiceTitle(id) {
-  var name = id.indexOf(":") >= 0 ? id.slice(id.lastIndexOf(":") + 1) : id
-  var cut = /^[a-z]{2}_/.test(name) ? name.slice(3) : name
-  return cut.split(/[_-]+/).filter(function(p) { return p !== "" })
-    .map(function(p) { return p.charAt(0).toUpperCase() + p.slice(1) }).join(" ") || id
 }
 
 var MIN_SPEED = 0.5 // config.MIN_SPEECH_SPEED
@@ -451,7 +443,7 @@ if (typeof module !== "undefined") {
     face: face, stepIndex: stepIndex, normalizeStatus: normalizeStatus, statusUpdate: statusUpdate, liveState: liveState,
     normalizeAnnouncement: normalizeAnnouncement, plainLine: plainLine, parseLine: parseLine, statusReply: statusReply,
     withAnnouncement: withAnnouncement, subscribeRequest: subscribeRequest,
-    reconnectDelay: reconnectDelay, ago: ago, voiceOptions: voiceOptions, voiceTitle: voiceTitle,
+    reconnectDelay: reconnectDelay, ago: ago, voiceOptions: voiceOptions,
     speedFrom: speedFrom, speedArgument: speedArgument,
     UNITS: UNITS, unitNames: unitNames, unitRows: unitRows, micRow: micRow, serviceRows: serviceRows, themeGreen: themeGreen, doctorSummary: doctorSummary,
     contrast: contrast, dimColor: dimColor

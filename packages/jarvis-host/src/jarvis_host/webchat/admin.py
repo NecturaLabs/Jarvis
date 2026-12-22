@@ -6,6 +6,8 @@ Each function returns the body and the HTTP status, so the server only sends the
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+from jarvis import contract
+
 if TYPE_CHECKING:
     from jarvis_host.webchat.auth import AuthStore, Identity
 
@@ -46,9 +48,9 @@ def allow_access(
         entry_id, already_approved = owned.approve_entry_with_status(provider, account)
     except ValueError:
         hint = (
-            "Enter a valid Google email address."
+            contract.TEXTS["account"]["google"]
             if provider == "google"
-            else "Enter a numeric Discord user ID."
+            else contract.TEXTS["account"]["discord"]
             if provider == "discord"
             else "Choose Google or Discord."
         )

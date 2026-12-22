@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 anyhow = "=1.0.105"
+jarvis-contracts = { path = "../contracts" }
 jarvis-secrets = { path = "../secrets" }
 jiff = "=1.1.1"
 regex = "=1.13.2"

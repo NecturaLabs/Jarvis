@@ -1363,8 +1363,7 @@ fn sudo_credential_input_distinguishes_program_flags_and_yolo_hides_output() {
 fn every_offered_guide_can_be_read() {
     let f = Fixture::new();
     let mut local = f.local("ask", true);
-    let catalog: Value =
-        serde_json::from_str(include_str!("../../contracts/catalog.json")).unwrap();
+    let catalog: Value = serde_json::from_str(jarvis_contracts::CATALOG).unwrap();
     let guide = catalog["tools"]
         .as_array()
         .unwrap()

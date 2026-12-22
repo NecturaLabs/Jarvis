@@ -22,7 +22,6 @@ use std::{
 const OWN: [&str; 3] = ["no_action", "todo_write", "use_tools"];
 /// Boundaries of this process never fall away, so the mode that lifts them does not exist here.
 const MODES: [&str; 5] = ["ask", "auto_edit", "plan", "read_only", "yolo"];
-const EFFORTS: [&str; 4] = ["none", "low", "medium", "high"];
 
 pub fn run(start: Start, place: Option<&Place>, link: &Arc<Link>) -> Value {
     match prepare(start, place, link) {
@@ -57,7 +56,7 @@ fn prepare(
     ensure!(name(&start.request, 64), "Invalid request name");
     ensure!(name(&start.session, 128), "Invalid session name");
     ensure!(MODES.contains(&start.mode.as_str()), "Unknown mode");
-    ensure!(EFFORTS.contains(&start.effort.as_str()), "Unknown effort");
+    ensure!(jarvis_contracts::is_effort(&start.effort), "Unknown effort");
     ensure!(
         (4096..=4_000_000).contains(&start.window),
         "Invalid context window"

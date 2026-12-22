@@ -1,4 +1,5 @@
-import { shortTokens } from "@/lib/runWords";
+import { step_outcome } from "@contracts/choices.json";
+import { compaction } from "@contracts/texts.json";
 import type { StepItem, StepStatus, StreamEvent } from "@/types";
 
 /**
@@ -11,15 +12,9 @@ export const MAX_ROWS = 2000;
 export const NOTE_ACTION = "note";
 export const isActivityNote = (step: StepItem) =>
   step.action === NOTE_ACTION && (step.step_id === undefined || step.step_id < 0);
-const DONE_STATES = new Set<StepStatus>(["done", "failed", "blocked", "stopped", "unconfirmed"]);
-
 export const STEP_RESULT: Record<StepStatus, string> = {
   running: "Running…",
-  done: "Done",
-  failed: "Failed",
-  blocked: "Not run",
-  stopped: "Stopped",
-  unconfirmed: "Not confirmed",
+  ...step_outcome,
 };
 
 const PAST: Record<string, string> = {
@@ -49,12 +44,14 @@ function append(steps: StepItem[], row: StepItem): StepItem[] {
   return steps.length >= MAX_ROWS ? [...steps.slice(steps.length - MAX_ROWS + 1), row] : [...steps, row];
 }
 
+const figure = new Intl.NumberFormat("en-US");
+
 /** The log's line for a compaction: from what to what. */
 export function compactionNote(before: number, after: number, event?: StreamEvent): StepItem {
-  if (event?.failed) return { action: NOTE_ACTION, status: "failed", label: "Summary failed. Kept the previous context." };
+  if (event?.failed) return { action: NOTE_ACTION, status: "failed", label: compaction.failed };
   return {
     action: NOTE_ACTION, status: "done",
-    label: `${event?.trimmed ? "Trimmed" : "Compacted"}${event?.conversation ? " conversation" : event?.estimated ? " work" : ""} ${shortTokens(before)} to ${shortTokens(after)} tokens`,
+    label: `${event?.trimmed ? "Trimmed" : "Compacted"}${event?.conversation ? " conversation" : event?.estimated ? " work" : ""} ${figure.format(before)} to ${figure.format(after)} tokens`,
   };
 }
 
@@ -100,7 +97,7 @@ export function applyOperationEvent(steps: StepItem[], event: StreamEvent): Step
   const index = steps.findLastIndex((row) => row.status === "running" && row.action !== "thought" &&
     (event.step_id === undefined ? row.step_id === undefined : row.step_id === event.step_id));
   if (index < 0) return steps;
-  const status = event.outcome && DONE_STATES.has(event.outcome) ? event.outcome :
+  const status = event.outcome && Object.hasOwn(step_outcome, event.outcome) ? event.outcome :
     event.ok === true ? "done" : event.ok === false ? "failed" : "unconfirmed";
   return steps.map((row, i) => i === index ? { ...row, status, seconds: seconds(event.seconds) } : row);
 }

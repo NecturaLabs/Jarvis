@@ -33,9 +33,11 @@ See [ADR 0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md
 
 Paths are relative to either Python package.
 
+- What the client, the host and the page share is written once in `contracts/`
+  ([ADR 0068](adr/0068-one-contract-folder.md)).
 - The terminal client is `cli-rs/`, a separate Rust program ([its README](../cli-rs/README.md),
   [ADR 0065](adr/0065-native-client.md)). Its agent is the crate [`cli-rs/engine/`](../cli-rs/engine/README.md).
-  [`cli-rs/process/`](../cli-rs/process/README.md) runs it for other programs ([ADR 0068](adr/0068-the-engine-is-a-process.md)). No program does yet.
+  [`cli-rs/process/`](../cli-rs/process/README.md) runs it for other programs ([ADR 0069](adr/0069-the-engine-is-a-process.md)). No program does yet.
   Everything below is Python.
 - `client/` holds the web chat's document tools: `document_tools.py`, `documents.py`, `document_create.py`,
   `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists the web lookups a gateway accepts.
@@ -237,6 +239,7 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 | `secretfile.py` | `write_private`, `read_private`: 0600 files, no links. | |
 | `statefile.py` | `StateFile`: JSON state files with a version; bad ones set aside. | |
 | `privacy.py` | What Jarvis keeps: narrowing modes and expiry. | |
+| `contract.py` | Reads `contracts/` once (ADR 0068). | Hold a value of its own. |
 | `jsonutil.py` | `obj` and `objs`: typed JSON from outside. | |
 | `wording.py` | The one shape of a refused or failed tool result. | |
 

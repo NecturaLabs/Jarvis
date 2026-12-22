@@ -42,13 +42,13 @@ export function initialRun(): RunState {
 
 /** Events that show the request has had its model turn (or is past needing one). */
 const PAST_THE_LINE = new Set<StreamEvent["type"]>([
-  "started", "waiting", "step", "draft", "text", "audio", "done", "stopped", "error",
+  "started", "waiting", "step", "text", "audio", "done", "stopped", "error",
   "context", "compacted", "todos", "resumed",
 ]);
 
 /** Events after which a compaction is over: its own end, or the run going on. */
 const ENDS_COMPACTING = new Set<StreamEvent["type"]>([
-  "compacted", "step", "draft", "text", "done", "stopped", "error", "resumed",
+  "compacted", "step", "text", "done", "stopped", "error", "resumed",
 ]);
 
 /**
@@ -120,7 +120,6 @@ export function reduceRun(state: RunState, event: StreamEvent, now: number): Run
       const streamed = Math.max(fresh ? 0 : next.streamed, tokens ?? 0);
       return { ...next, step: call, streamed };
     }
-    case "draft":
     case "text":
       return state.modelBusySince === null ? state : { ...state, modelBusySince: null };
     default:

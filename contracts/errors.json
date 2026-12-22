@@ -1,0 +1,15 @@
+{
+  "editor": {
+    "parse": -32700,
+    "invalid_request": -32600,
+    "unknown_method": -32601,
+    "invalid_params": -32602,
+    "internal": -32603,
+    "login_required": -32000,
+    "session_unavailable": -32002,
+    "busy": -32003,
+    "usage_limit": -32004,
+    "no_answer": -32005,
+    "gateway_busy": -32006
+  }
+}

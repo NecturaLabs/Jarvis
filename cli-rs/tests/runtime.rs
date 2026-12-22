@@ -1170,7 +1170,7 @@ fn assert_guide_routing(request: &Value) {
     let system = &request["messages"][0];
     assert_eq!(system["role"], "system");
     let prompt = system["content"].as_str().unwrap();
-    assert!(prompt.starts_with(jarvis_local::SYSTEM.trim_end()));
+    assert!(prompt.starts_with(jarvis_contracts::SYSTEM.trim_end()));
     assert!(prompt.contains("Answer standalone questions"));
     for name in [
         "read_guide",
@@ -1445,7 +1445,7 @@ fn indexed_snippets_are_not_page_citations() {
                 "web_read",
                 json!({"url":"https://example.org/product/news/update/11"}),
             ),
-            json!({"ok":false,"text":"This page has no readable text."}),
+            json!({"ok":false,"text":"This page has no readable text. Try another source."}),
             json!({"ok":true,"text":"1. Correct\n   https://example.org/product/news/update/11/title\n   Details"}),
             json!({"role":"assistant","content":"Only a snippet was available."}),
         ],
@@ -1975,7 +1975,7 @@ fn exhausted_search_is_not_restarted_by_page_fallback() {
             json!({}),
             json!({}),
             call("web_read", json!({"url":"https://example.org/blog"})),
-            json!({"ok":false,"text":"This page has no readable text."}),
+            json!({"ok":false,"text":"This page has no readable text. Try another source."}),
             json!({"role":"assistant","content":"Search was blocked and the page had no readable text."}),
         ],
     );
@@ -2023,9 +2023,9 @@ fn exhausted_reddit_search_preserves_unrelated_page_fallback() {
                 "web_read",
                 json!({"url":"https://www.reddit.com/r/example/"}),
             ),
-            json!({"ok":false,"text":"This page has no readable text."}),
+            json!({"ok":false,"text":"This page has no readable text. Try another source."}),
             call("web_read", json!({"url":"https://example.org/blog"})),
-            json!({"ok":false,"text":"This page has no readable text."}),
+            json!({"ok":false,"text":"This page has no readable text. Try another source."}),
             json!({"ok":true,"text":"1. News\n   https://example.org/blog/news\n   Latest update."}),
             json!({"role":"assistant","content":"The blog returned snippets. Reddit was unavailable."}),
         ],
@@ -2057,7 +2057,7 @@ fn exhausted_reddit_search_preserves_unrelated_page_fallback() {
 #[test]
 fn failed_search_and_page_fallback_share_a_retry_limit() {
     let (_tmp, mut client, socket) = fixture();
-    let unavailable = json!({"ok":false,"text":"Search is unavailable right now."});
+    let unavailable = json!({"ok":false,"text":"Search is unavailable right now. Use any results already retrieved."});
     let peer = serve(
         socket,
         vec![
@@ -2066,7 +2066,7 @@ fn failed_search_and_page_fallback_share_a_retry_limit() {
             call("web_search", json!({"query":"two"})),
             unavailable.clone(),
             call("web_read", json!({"url":"https://example.org/blog"})),
-            json!({"ok":false,"text":"This page has no readable text."}),
+            json!({"ok":false,"text":"This page has no readable text. Try another source."}),
             unavailable,
             json!({"role":"assistant","content":"The page and search were unavailable."}),
         ],

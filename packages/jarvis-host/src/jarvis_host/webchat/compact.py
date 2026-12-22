@@ -10,6 +10,7 @@ from itertools import starmap
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from jarvis import contract
 from jarvis.agent.constants import SUMMARY_ASK, SUMMARY_PROMPT, SUMMARY_TOKENS
 from jarvis.agent.content import message_text
 from jarvis.agent.digest import is_summary, rendered, result_limit, summary_tokens
@@ -25,7 +26,7 @@ from jarvis_host.webchat.chat import (
 from jarvis_host.webchat.preview import visible_answer
 from jarvis_host.webchat.runs import ProfileLease, runs_folder
 from jarvis_host.webchat.store import chat_id, save_compaction, turn_seqs
-from jarvis_host.webchat.turn_memory import remembered_turn
+from jarvis_host.webchat.turn_memory import clean_todos, remembered_turn
 from jarvis_host.webchat.usage import Spent
 
 if TYPE_CHECKING:
@@ -38,13 +39,12 @@ if TYPE_CHECKING:
 
 MIN_PREFIX = 2048
 MIN_SAVINGS = 256
-MAX_FOCUS_CHARS = 500
+MAX_FOCUS_CHARS: int = contract.LIMITS["compaction"]["focus_characters"]
 SUMMARY_TIMEOUT_S = 90.0
 DEFAULT_WINDOW = 24576
 KEEP_RECENT = (2, 1, 0)  # exchanges kept word for word: the most that leaves room and folds enough
 KEEP_SHARE = 0.3  # of the window: what they may take, or the summary would free too little
 _FILE_MUTATIONS = frozenset({"write_file", "edit_file", "delete_file", "rename_file"})
-_VALID_TODO_STATUSES = frozenset({"pending", "in_progress", "completed"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,19 +94,6 @@ def _format_turn(turn: Turn, result_chars: int) -> str:
     return "\n".join(parts)
 
 
-def _clean_todos(rows: object) -> list[dict[str, str]]:
-    if not isinstance(rows, list):
-        return []
-    return [
-        {"status": str(row["status"]), "content": str(row["content"])[:200]}
-        for row in rows[:40]
-        if isinstance(row, dict)
-        and row.get("status") in _VALID_TODO_STATUSES
-        and isinstance(row.get("content"), str)
-        and row["content"].strip()
-    ]
-
-
 def _touched_from_memory(memory: object, touched: list[str]) -> None:
     if not isinstance(memory, dict):
         return
@@ -133,7 +120,7 @@ def _extract_rehydration(
     messages: list[Message], prior: dict[str, Any] | None
 ) -> dict[str, object]:
     """Collect the latest active todos and recently touched file paths from saved chat turns."""
-    todos = _clean_todos(prior.get("todos")) if isinstance(prior, dict) else []
+    todos = clean_todos(prior.get("todos")) if isinstance(prior, dict) else []
     touched = (
         [str(p) for p in prior.get("touched", []) if isinstance(p, str) and p]
         if isinstance(prior, dict)
@@ -141,7 +128,7 @@ def _extract_rehydration(
     )
     for assistant in messages[1::2]:
         if (updated := assistant.get("todos")) is not None:
-            todos = _clean_todos(updated)
+            todos = clean_todos(updated)
         _touched_from_memory(assistant.get("memory"), touched)
     extra: dict[str, object] = {}
     if todos:
@@ -263,7 +250,7 @@ def _plan_compaction(
     if not folded:
         return {
             "compacted": False,
-            "reason": "There is too little conversation to save space by compacting.",
+            "reason": contract.TEXTS["compaction"]["too_little"],
         }, HTTPStatus.OK
     room = 2 * max(1, window - 2 * summary_tokens(window, SUMMARY_TOKENS) - 600)
     limit = result_limit([m for t in turns[:folded] for m in t.work], room)
@@ -335,7 +322,7 @@ def compact_request(
     session: str = "",
 ) -> tuple[dict[str, object], HTTPStatus]:
     """Enforce account limits, then compact a chat for `POST /api/chats/compact`."""
-    if refused := site.usage_store().usage(profile).refusal(time.time(), clock_time=False):
+    if refused := site.usage_store().usage(profile).refusal(time.time()):
         return {"error": refused, "limit": True}, HTTPStatus.TOO_MANY_REQUESTS
     store = site.auth_store
     if store is not None:

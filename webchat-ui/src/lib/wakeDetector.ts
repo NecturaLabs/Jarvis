@@ -1,9 +1,11 @@
+import { wake_listen } from "@contracts/limits.json";
 import type { WakeListenSession } from "@/lib/handsFree";
 import type { Heard } from "@/lib/listenSocket";
 import { vadSetup, wakeInfo } from "@/lib/wakeFiles";
+import { wakeExpected } from "@/lib/wakeModel";
 import type { FromWake, ToWake } from "@/wakeWorker";
 
-const PING_MS = 60_000;
+const PING_MS = wake_listen.ping_s * 1000;
 
 export interface WakeCallbacks {
   onWake: () => void;
@@ -49,6 +51,7 @@ export async function openWakeListen(api: string, cb: WakeCallbacks): Promise<Wa
 
   let closed = false;
   let dictating = false;
+  let burstAt: number | null = null; // when speech was last sent for the wake word
   let pingTimer: ReturnType<typeof setInterval> | null = null;
 
   const cleanup = () => {
@@ -88,7 +91,10 @@ export async function openWakeListen(api: string, cb: WakeCallbacks): Promise<Wa
     if (closed || dictating || socket.readyState !== WebSocket.OPEN) return;
     if (data.type === "burst_start") socket.send(JSON.stringify({ type: "burst_start" }));
     else if (data.type === "burst_end") socket.send(JSON.stringify({ type: "burst_end" }));
-    else if (data.type === "burst_audio") socket.send(data.samples);
+    else if (data.type === "burst_audio") {
+      socket.send(data.samples);
+      burstAt = Date.now();
+    }
     else if (data.type === "failed") {
       cleanup();
       cb.onFail();
@@ -112,6 +118,13 @@ export async function openWakeListen(api: string, cb: WakeCallbacks): Promise<Wa
     if (closed) return;
     const event = JSON.parse(String(data)) as { type?: string; text?: string; clip?: string };
     if (event.type === "wake") {
+      // Never send sound past the local filter for a wake word that this page sent no speech for.
+      if (dictating || !wakeExpected(burstAt, Date.now())) {
+        cleanup();
+        cb.onFail();
+        return;
+      }
+      burstAt = null;
       dictating = true;
       cb.onWake();
     } else if (event.type === "words") {

@@ -128,10 +128,8 @@ pub fn launch() -> Result<i32> {
     let filtered: Vec<_> = args.iter().filter(|v| *v != "--agent").cloned().collect();
     let agent = filtered.len() != args.len()
         || env::var("JARVIS_AGENT_FORMAT").is_ok_and(|v| {
-            matches!(
-                v.trim().to_ascii_lowercase().as_str(),
-                "1" | "yes" | "on" | "true"
-            )
+            const ON: [&str; 4] = jarvis_contracts::CHOICES.at("agent_format_on").list();
+            ON.contains(&v.trim().to_ascii_lowercase().as_str())
         });
     let mut command = filtered.as_slice();
     // A lifecycle command with client flags must not fall through to a

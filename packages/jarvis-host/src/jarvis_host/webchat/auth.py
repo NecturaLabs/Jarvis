@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 
 import httpx
 
+from jarvis import contract
 from jarvis.secretfile import read_private
 from jarvis_host.webchat.browsers import SESSION_AGE, BrowserSessions
 
@@ -23,10 +24,10 @@ if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
-DISCORD = re.compile(r"[0-9]{1,32}")
-EMAIL = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+")
+DISCORD = re.compile(contract.PATTERNS["discord_id"])
+EMAIL = re.compile(contract.PATTERNS["email"])
 EMAIL_HASH = re.compile(r"[0-9a-f]{64}")
-MAX_EMAIL = 254
+MAX_EMAIL: int = contract.LIMITS["account"]["email_characters"]
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 SESSION_COOKIE = "jarvis-chat"
 VIEWER_FLOW_PREFIX = "viewer:"

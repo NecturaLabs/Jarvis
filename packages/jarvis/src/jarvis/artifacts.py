@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from importlib.resources import files
 from typing import TYPE_CHECKING, Any, Protocol
 
+from jarvis import contract
 from jarvis.files import write_atomic_bytes
 from jarvis.operations import Operation, OperationError, Result
 from jarvis.policy import Origin
@@ -22,49 +23,17 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 ARTIFACTS_DIR = "artifacts"
-CATEGORIES: tuple[str, ...] = ("research", "plans", "code", "html", "notes")
-KINDS: tuple[str, ...] = ("markdown", "html", "code")
+CATEGORIES: tuple[str, ...] = tuple(contract.CHOICES["artifact_category"])
+KINDS: tuple[str, ...] = tuple(contract.CHOICES["artifact_kind"])
 ARTIFACT_TEMPLATES: tuple[str, ...] = ("report", "plan")
-MAX_ARTIFACT_BYTES = 256 * 1024
+MAX_ARTIFACT_BYTES: int = contract.LIMITS["artifact"]["bytes"]
 MAX_LIST = 200
-_SLUG_MAX = 80
-_PATH_PATTERN = r"artifacts/(?:research|plans|code|html|notes)/[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}"
+_SLUG_MAX: int = contract.LIMITS["artifact"]["slug_characters"]
+_PATH_PATTERN = (
+    rf"artifacts/(?:{'|'.join(CATEGORIES)})"
+    rf"/[a-zA-Z0-9][a-zA-Z0-9._-]{{0,{contract.LIMITS['artifact']['name_characters'] - 1}}}"
+)
 _LANG_PATTERN = r"[a-z0-9_+-]{1,24}"
-_CODE_EXT: dict[str, str] = {
-    "bash": ".sh",
-    "c": ".c",
-    "cpp": ".cpp",
-    "c++": ".cpp",
-    "css": ".css",
-    "diff": ".diff",
-    "go": ".go",
-    "html": ".html",
-    "java": ".java",
-    "javascript": ".js",
-    "js": ".js",
-    "json": ".json",
-    "jsx": ".jsx",
-    "markdown": ".md",
-    "md": ".md",
-    "php": ".php",
-    "py": ".py",
-    "python": ".py",
-    "rb": ".rb",
-    "ruby": ".rb",
-    "rs": ".rs",
-    "rust": ".rs",
-    "sh": ".sh",
-    "shell": ".sh",
-    "sql": ".sql",
-    "svg": ".svg",
-    "toml": ".toml",
-    "ts": ".ts",
-    "tsx": ".tsx",
-    "typescript": ".ts",
-    "xml": ".xml",
-    "yaml": ".yaml",
-    "yml": ".yaml",
-}
 
 
 def slugify(title: str) -> str:
@@ -92,21 +61,17 @@ def load_artifact_template(kind: str) -> str:
 
 def artifact_extension(kind: str, language: str = "") -> str:
     """Choose the file extension for an artifact `kind` and optional code `language`."""
-    if kind == "markdown":
-        return ".md"
-    if kind == "html":
-        return ".html"
-    return _CODE_EXT.get(language.strip().lower(), ".txt")
+    known = contract.CHOICES["kind_extension"].get(kind)
+    if known:
+        return f".{known[0]}"
+    return f".{contract.CHOICES['code_extension'].get(language.strip().lower(), 'txt')}"
 
 
 def artifact_kind(path: str) -> str:
     """Infer viewer kind (`markdown`, `html`, or `code`) from an artifact's path."""
-    lower = path.lower()
-    if lower.endswith((".md", ".markdown")):
-        return "markdown"
-    if lower.endswith((".html", ".htm")):
-        return "html"
-    return "code"
+    _, dot, extension = path.lower().rpartition(".")
+    kinds = contract.CHOICES["kind_extension"].items()
+    return next((kind for kind, known in kinds if dot and extension in known), "code")
 
 
 def validate_artifact_path(rel: str) -> tuple[str, str]:

@@ -202,7 +202,7 @@ test("SileroVadStream maintains context and recurrent state across chunks", asyn
 });
 
 test("VadBurstGate drops silence and flushes pre-roll + hangover bursts", () => {
-  const gate = new VadBurstGate({ thresh: 0.25, negThresh: 0.125, preRollS: 0.064, hangoverS: 0.064 });
+  const gate = new VadBurstGate({ thresh: 0.25, neg_thresh: 0.125, pre_roll_s: 0.064, hangover_s: 0.064 });
   const c1 = piece(1, VAD_CHUNK);
   const c2 = piece(2, VAD_CHUNK);
   const c3 = piece(3, VAD_CHUNK);
@@ -211,7 +211,7 @@ test("VadBurstGate drops silence and flushes pre-roll + hangover bursts", () => 
   expect(gate.feed(c1, 0.05)).toEqual([]);
   const onset = gate.feed(c2, 0.4);
   expect(onset.map((e) => e.type)).toEqual(["burst_start", "audio", "audio"]);
-  expect(gate.feed(c3, 0.2).map((e) => e.type)).toEqual(["audio"]); // above negThresh
+  expect(gate.feed(c3, 0.2).map((e) => e.type)).toEqual(["audio"]); // above neg_thresh
   expect(gate.feed(c4, 0.05).map((e) => e.type)).toEqual(["audio"]); // hangover 1
   expect(gate.feed(c5, 0.05).map((e) => e.type)).toEqual(["audio", "burst_end"]); // hangover 2 -> end
 });

@@ -1,0 +1,278 @@
+{
+  "to_engine": {
+    "hello": {
+      "required": {
+        "versions": [
+          1
+        ]
+      },
+      "optional": {}
+    },
+    "start": {
+      "required": {
+        "request": "r1",
+        "session": "s1",
+        "parts": [
+          {
+            "text": "Hello",
+            "origin": "user"
+          }
+        ],
+        "tools": [
+          {
+            "name": "read_file",
+            "runs": "here"
+          }
+        ],
+        "mode": "ask",
+        "effort": "low",
+        "window": 32768
+      },
+      "optional": {
+        "pictures": [
+          "data:image/png;base64,"
+        ],
+        "model": "name",
+        "vision": true,
+        "abilities": {},
+        "limits": {},
+        "chat": {
+          "data": {},
+          "meta": {}
+        },
+        "instructions": {
+          "user": "",
+          "project": ""
+        },
+        "notes": {
+          "everywhere": [
+            "Likes tea"
+          ],
+          "project": [
+            "Uses tabs"
+          ]
+        },
+        "timezone": "Europe/Paris",
+        "resume": {
+          "checkpoint": {},
+          "finished": {},
+          "waiting": "call_1"
+        }
+      }
+    },
+    "model_delta": {
+      "required": {
+        "request": "r1",
+        "id": "q1",
+        "delta": {}
+      },
+      "optional": {}
+    },
+    "model_result": {
+      "required": {
+        "request": "r1",
+        "id": "q1",
+        "response": {}
+      },
+      "optional": {}
+    },
+    "model_error": {
+      "required": {
+        "request": "r1",
+        "id": "q1",
+        "text": "The connection dropped"
+      },
+      "optional": {
+        "code": "limit",
+        "passing": true,
+        "busy": true
+      }
+    },
+    "tool_result": {
+      "required": {
+        "request": "r1",
+        "id": "q1",
+        "result": {}
+      },
+      "optional": {}
+    },
+    "pages": {
+      "required": {
+        "request": "r1",
+        "id": "q1",
+        "pages": [
+          {
+            "url": "https://example.org/",
+            "text": "Hello"
+          }
+        ]
+      },
+      "optional": {}
+    },
+    "saved": {
+      "required": {
+        "request": "r1",
+        "id": "q1"
+      },
+      "optional": {}
+    },
+    "approval": {
+      "required": {
+        "request": "r1",
+        "id": "q1",
+        "hash": "0f",
+        "answer": "once"
+      },
+      "optional": {}
+    },
+    "steer": {
+      "required": {
+        "request": "r1",
+        "id": "m1",
+        "text": "In blue"
+      },
+      "optional": {}
+    },
+    "stop": {
+      "required": {
+        "request": "r1"
+      },
+      "optional": {}
+    },
+    "revoked": {
+      "required": {
+        "request": "r1"
+      },
+      "optional": {}
+    }
+  },
+  "from_engine": {
+    "hello": {
+      "required": {
+        "version": 1,
+        "engine": "0.1.0"
+      },
+      "optional": {}
+    },
+    "model_call": {
+      "required": {
+        "request": "r1",
+        "id": "q1",
+        "body": {},
+        "timeout_ms": 600000
+      },
+      "optional": {}
+    },
+    "tool_call": {
+      "required": {
+        "request": "r1",
+        "id": "q1",
+        "call": "call_1",
+        "name": "web_search",
+        "args": {},
+        "approved": [
+          "0f"
+        ],
+        "outside": [
+          "High water at noon"
+        ],
+        "reviewed": false,
+        "automatic": false
+      },
+      "optional": {}
+    },
+    "read_results": {
+      "required": {
+        "request": "r1",
+        "id": "q1",
+        "found": "1. https://example.org/",
+        "query": "tide",
+        "count": 3
+      },
+      "optional": {}
+    },
+    "approve": {
+      "required": {
+        "request": "r1",
+        "id": "q1",
+        "call": "call_1",
+        "hash": "0f",
+        "action": {}
+      },
+      "optional": {}
+    },
+    "cancel": {
+      "required": {
+        "request": "r1",
+        "id": "q1"
+      },
+      "optional": {}
+    },
+    "steered": {
+      "required": {
+        "request": "r1",
+        "ids": [
+          "m1"
+        ]
+      },
+      "optional": {}
+    },
+    "event": {
+      "required": {
+        "request": "r1",
+        "event": {}
+      },
+      "optional": {}
+    },
+    "audit": {
+      "required": {
+        "request": "r1",
+        "event": {}
+      },
+      "optional": {}
+    },
+    "checkpoint": {
+      "required": {
+        "request": "r1",
+        "state": {}
+      },
+      "optional": {
+        "id": "q1"
+      }
+    },
+    "alive": {
+      "required": {
+        "request": "r1"
+      },
+      "optional": {}
+    },
+    "finish": {
+      "required": {
+        "request": "r1",
+        "outcome": "completed"
+      },
+      "optional": {
+        "reply": "Hello",
+        "code": "limit",
+        "error": "The daily limit is used up",
+        "turn": {},
+        "chat": {
+          "data": {},
+          "meta": {}
+        },
+        "receipts": [
+          {}
+        ],
+        "checks": [
+          {}
+        ]
+      }
+    },
+    "error": {
+      "required": {
+        "text": "Unknown or malformed message."
+      },
+      "optional": {}
+    }
+  }
+}

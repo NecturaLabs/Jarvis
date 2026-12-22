@@ -50,7 +50,8 @@ trusted process returns.
 - `agent/arguments.rs` compares a call with its schema. `agent/dispatch.rs` checks its target and
   makes it.
 - `agent/prompt.rs` builds the instructions from its own rules and the opening text in
-  `../contracts/catalog.json`, which also holds the tool descriptions.
+  `contracts/guides/system.md` at the top of the repository. The tool descriptions are in
+  `contracts/catalog.json` there.
 - `agent/begin.rs` prepares a new or resumed request. `agent/checkpoint.rs` saves and reads its state.
 - `agent/window.rs` fits a request in the window. `agent/summary.rs` replaces older work with notes.
 - `claims.rs` compares what an answer says was done with what the tools reported.

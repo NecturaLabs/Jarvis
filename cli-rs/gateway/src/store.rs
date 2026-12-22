@@ -14,6 +14,12 @@ use crate::{
     normalize_server_url,
 };
 
+/// How long an access token lasts when the server does not say.
+const TOKEN_S: f64 = jarvis_contracts::LIMITS
+    .at("device_code")
+    .at("token_s")
+    .whole() as f64;
+
 const AUTH: &str = "tester-auth.json";
 const INVALID: &str = "Saved sign-in data is invalid. Run jarvis login.";
 const STORAGE: &str = "Cannot access the saved sign-in.";
@@ -74,7 +80,7 @@ impl Grant {
         let access = field(token, "access_token").ok_or_else(Failure::invalid)?;
         let refresh = field(token, "refresh_token").ok_or_else(Failure::invalid)?;
         let lifetime = match token.get("expires_in") {
-            None => 3600.0,
+            None => TOKEN_S,
             Some(v) => v
                 .as_f64()
                 .filter(|n| *n > 0.0)

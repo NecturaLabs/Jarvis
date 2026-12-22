@@ -1,3 +1,5 @@
+import { share_provider, web_setting } from "@contracts/choices.json";
+import { optionsOf, valuesOf } from "@/lib/choices";
 import * as React from "react";
 import { flushSync } from "react-dom";
 import * as Tabs from "@radix-ui/react-tabs";
@@ -15,7 +17,7 @@ import { Switch } from "@/components/ui/switch";
 import { API, MAX_PERSONALITY_LEN, numberFormat } from "@/lib/api";
 import { failureText } from "@/lib/connection";
 import { DEFAULT_PREFS, notifyPermission } from "@/lib/preferences";
-import type { AccessibilityPrefs, Profile, ProfileSettingsData } from "@/types";
+import type { AccessibilityPrefs, Profile, ProfileSettingsData, SignInProvider } from "@/types";
 
 export type SettingsTab = "account" | "personality" | "appearance" | "chat" | "usage" | "diagnostics";
 
@@ -116,9 +118,9 @@ function AppearanceSettings({ prefs, onChange }: Prefs) {
     <div className="settings-groups">
       <SettingGroup title="Display">
       <ChoiceRow id="set-theme" name="Theme" value={prefs.theme} onSelect={(theme) => onChange({ ...prefs, theme })}
-        options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
+        options={optionsOf(web_setting.theme)} />
       <ChoiceRow id="set-size" name="Text size" value={prefs.textSize} onSelect={(textSize) => onChange({ ...prefs, textSize })}
-        options={[{ value: "default", label: "Default" }, { value: "lg", label: "Large" }, { value: "xl", label: "Larger" }]} />
+        options={optionsOf(web_setting.textSize)} />
       </SettingGroup>
       <SettingGroup title="Reading and motion">
       <SwitchRow id="set-contrast" name="Higher contrast" checked={prefs.highContrast}
@@ -150,15 +152,15 @@ function ChatSettings({ prefs, onChange }: Prefs) {
       <ChoiceRow id="set-replies" name="Show replies" value={prefs.responseMode}
         about={prefs.responseMode === "blocks" ? "A section at a time, once it is complete." : "Word by word, as Jarvis writes."}
         onSelect={(responseMode) => onChange({ ...prefs, responseMode })}
-        options={[{ value: "streamed", label: "Streamed" }, { value: "blocks", label: "Blocks" }]} />
+        options={optionsOf(web_setting.responseMode)} />
       <ChoiceRow id="set-follow" name="Speaking during a reply" value={prefs.busySendMode}
         about={prefs.busySendMode === "queue" ? "A hands-free request waits for the reply to finish." : "A hands-free request joins the reply at its next step."}
         onSelect={(busySendMode) => onChange({ ...prefs, busySendMode })}
-        options={[{ value: "steer", label: "Steer" }, { value: "queue", label: "Queue" }]} />
+        options={optionsOf(web_setting.busySendMode)} />
       </SettingGroup>
       <SettingGroup title="Time and notifications">
       <ChoiceRow id="set-clock" name="Time Format" value={prefs.timeFormat} onSelect={(timeFormat) => onChange({ ...prefs, timeFormat })}
-        options={[{ value: "12h", label: "4:54 PM" }, { value: "24h", label: "16:54" }]} />
+        options={optionsOf(web_setting.timeFormat)} />
       <SwitchRow id="set-notify" name="Notify me when a reply is ready"
         about={permission === "unsupported" ? "This browser has no notifications."
           : permission === "denied" ? "Your browser blocks notifications from this site. Allow them in its settings first."
@@ -174,13 +176,13 @@ export interface ConnectionsProps {
   loading: boolean;
   loginProviders?: { discord?: boolean; google?: boolean };
   linkedSignins?: string[];
-  linkingProvider: "discord" | "google" | null;
+  linkingProvider: SignInProvider | null;
   spotifyEnabled: boolean;
   spotifyLinked: boolean;
   statusText: string;
   statusTone: "" | "ok" | "warn" | "error";
   disconnecting: boolean;
-  onLinkProvider: (provider: "discord" | "google") => void;
+  onLinkProvider: (provider: SignInProvider) => void;
   onDisconnectSpotify: () => void;
 }
 
@@ -212,7 +214,7 @@ function ConnectionRow({ name, about, connected, children }: {
 
 /** Who is signed in, how, and on which devices. */
 function AccountSettings({ profile, onSignOut, ...props }: AccountProps) {
-  const providers = (["discord", "google"] as const).filter((name) => props.loginProviders?.[name]);
+  const providers = valuesOf(share_provider).reverse().filter((name) => props.loginProviders?.[name]);
   const linked = props.linkedSignins ?? [];
   return (
     <div className="settings-groups">

@@ -2,8 +2,6 @@ use crate::{Error, Local, Result, inert, storage, trust};
 use serde_json::{Value, json};
 use std::path::Path;
 
-pub const SYSTEM: &str = include_str!("../guides/system.md");
-
 fn preferences(folder: &Path) -> std::io::Result<String> {
     let Some((bytes, _)) = storage::absent(storage::read(&folder.join("AGENTS.md"), 8192))? else {
         return Ok(String::new());
@@ -50,7 +48,7 @@ pub fn guide(id: &str) -> Option<&'static str> {
     Some(match id {
         "project_repair" => include_str!("../guides/project_repair.md"),
         "security_guidance" => {
-            include_str!("../../../packages/jarvis/src/jarvis/prompts/skills/security-guidance.md")
+            jarvis_contracts::SECURITY_GUIDE
                 .split_once("\n---\n")
                 .expect("shipped skill has front matter")
                 .1

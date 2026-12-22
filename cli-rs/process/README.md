@@ -2,7 +2,7 @@
 
 The program `jarvis-engine` carries out requests with the [engine](../engine/README.md) for a program that is
 not written in Rust, such as the voice agent or the web server. Why it is a process and what the other
-side must check for itself is in [ADR 0068](../../docs/adr/0068-the-engine-is-a-process.md).
+side must check for itself is in [ADR 0069](../../docs/adr/0069-the-engine-is-a-process.md).
 
 ```text
 jarvis-engine [--folder PATH --state PATH]
@@ -21,7 +21,8 @@ Starting the process with a folder grants it access to that folder. Whoever does
 
 ## The line
 
-Both sides write one JSON object per line. Every message has a `type`, and all but `hello` and `error` carry
+[`contracts/engine.json`](../../contracts/engine.json) holds the fields of every message with an example. Both
+sides write one JSON object per line. Every message has a `type`, and all but `hello` and `error` carry
 the `request` they belong to. An answer repeats the `id` of its question. `call` names the tool call that a
 question is about. It is null unless `checkpoints` is on and the tool changes something.
 

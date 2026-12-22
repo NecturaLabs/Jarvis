@@ -17,7 +17,6 @@ mod storage;
 mod trust;
 
 pub use args::TOOLS;
-pub use instructions::SYSTEM;
 pub use jarvis_secrets::credential_input;
 pub use notes::note_block;
 pub use provenance::from_outside;

@@ -20,9 +20,9 @@ an ID in a different project fails. Keep state outside the project.
   the exact path. Construction never records trust.
 - `allowed()` rechecks the bound folder identity and active permission mode.
   An untrusted editor can still use arithmetic. Omit project tools and guides.
-- Use `SYSTEM` for the built-in instructions. `preferences()` returns escaped
-  `user` and `project` text and a `warnings` array. Only explicit trust permits
-  project preferences. Insert these in separate Jarvis preference blocks.
+- `preferences()` returns escaped `user` and `project` text and a `warnings`
+  array. Only explicit trust permits project preferences. Insert these in
+  separate Jarvis preference blocks.
 - Modes are `ask`, `auto_edit`, `plan`, `read_only`, `yolo` and `yolofr`.
   Show a warning for either YOLO mode. Plan allows inspection. Read-only is
   fixed for the session. Editor YOLO skips command prompts only. Editor

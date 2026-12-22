@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
-        OnceLock,
+        LazyLock, OnceLock,
         mpsc::{Receiver, channel},
     },
     time::{Duration, Instant, UNIX_EPOCH},
@@ -33,6 +33,30 @@ fn installed() -> &'static Path {
         }
         place
     })
+}
+
+/// How a message differs from its shape in `contracts/engine.json`.
+fn unlike_the_contract(side: &str, message: &Value) -> Option<String> {
+    static SHARED: LazyLock<Value> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../contracts/engine.json")).unwrap()
+    });
+    let kind = message["type"].as_str().unwrap_or_default();
+    let shape = &SHARED[side][kind];
+    let missing = shape["required"]
+        .as_object()
+        .and_then(|fields| fields.keys().find(|field| message.get(*field).is_none()));
+    let strange = message.as_object()?.iter().find(|(field, value)| {
+        let example = shape["required"].get(*field);
+        let example = example.or_else(|| shape["optional"].get(*field));
+        let may_be_null = matches!(field.as_str(), "call" | "turn");
+        *field != "type"
+            && !(may_be_null && value.is_null())
+            && example.is_none_or(|example| {
+                std::mem::discriminant(example) != std::mem::discriminant(value)
+            })
+    });
+    (shape.is_null() || missing.is_some() || strange.is_some())
+        .then(|| format!("not in the contract: {missing:?} {strange:?} in {message}"))
 }
 
 struct Other {
@@ -64,7 +88,10 @@ impl Other {
         let (tx, lines) = channel();
         std::thread::spawn(move || {
             for line in output.lines().map_while(Result::ok) {
-                if tx.send(serde_json::from_str(&line).unwrap()).is_err() {
+                let line: Value = serde_json::from_str(&line).unwrap();
+                let wrong = unlike_the_contract("from_engine", &line);
+                let line = wrong.map_or(line, |wrong| json!({"type":wrong}));
+                if tx.send(line).is_err() {
                     return;
                 }
             }
@@ -94,6 +121,7 @@ impl Other {
         writeln!(self.input.as_mut().unwrap(), "{line}").unwrap();
     }
     fn say(&mut self, message: Value) {
+        assert_eq!(unlike_the_contract("to_engine", &message), None);
         self.raw(&message.to_string());
     }
     /// The next message that `wanted` accepts.

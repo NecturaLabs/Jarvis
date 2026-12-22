@@ -1,0 +1,173 @@
+[
+  {
+    "reply": "Which motion?\n1. Nod (Recommended)\n2. Wave\n3. Blink",
+    "before": "",
+    "questions": [
+      [
+        "Which motion?",
+        [
+          "Nod",
+          "Wave",
+          "Blink"
+        ]
+      ]
+    ]
+  },
+  {
+    "reply": "Which motion?\n1. Nod (Recommended)\n2. Wave\n3. Blink\n\nHow fast?\n1. Slow (Recommended)\n2. Medium\n3. Fast",
+    "before": "",
+    "questions": [
+      [
+        "Which motion?",
+        [
+          "Nod",
+          "Wave",
+          "Blink"
+        ]
+      ],
+      [
+        "How fast?",
+        [
+          "Slow",
+          "Medium",
+          "Fast"
+        ]
+      ]
+    ]
+  },
+  {
+    "reply": "Which motion?\r\n1. Nod (Recommended)\r\n2. Wave\r\n3. Blink\r\n \t\r\nHow fast?\n1. Slow (Recommended)\n2. Medium\n3. Fast",
+    "before": "",
+    "questions": [
+      [
+        "Which motion?",
+        [
+          "Nod",
+          "Wave",
+          "Blink"
+        ]
+      ],
+      [
+        "How fast?",
+        [
+          "Slow",
+          "Medium",
+          "Fast"
+        ]
+      ]
+    ]
+  },
+  {
+    "reply": "Which motion?\n  \n1. Nod (Recommended)\n2. Wave\n3. Blink",
+    "before": "",
+    "questions": [
+      [
+        "Which motion?",
+        [
+          "Nod",
+          "Wave",
+          "Blink"
+        ]
+      ]
+    ]
+  },
+  {
+    "reply": "The board works.\n\n```\na\n\n    b\n```\nIs it loud?\n\nWhich motion?\n1. Nod (Recommended)\n2. Wave\n3. Blink",
+    "before": "The board works.\n\n```\na\n\n    b\n```\nIs it loud?",
+    "questions": [
+      [
+        "Which motion?",
+        [
+          "Nod",
+          "Wave",
+          "Blink"
+        ]
+      ]
+    ]
+  },
+  {
+    "reply": "The board works:\nWhich motion?\n1. Nod (Recommended)\n2. Wave\n3. Blink",
+    "before": "The board works:",
+    "questions": [
+      [
+        "Which motion?",
+        [
+          "Nod",
+          "Wave",
+          "Blink"
+        ]
+      ]
+    ]
+  },
+  {
+    "reply": "Done.",
+    "before": "Done.",
+    "questions": []
+  },
+  {
+    "reply": "Three steps.\n\n1. Open it\n2. Play\n3. Stop",
+    "before": "Three steps.\n\n1. Open it\n2. Play\n3. Stop",
+    "questions": []
+  },
+  {
+    "reply": "Which motion?\n1. Nod (Recommended)\n2. Wave\n3. Blink\n\nTell me and I will start.",
+    "before": "Which motion?\n1. Nod (Recommended)\n2. Wave\n3. Blink\n\nTell me and I will start.",
+    "questions": []
+  },
+  {
+    "reply": "Which motion?\n1. Nod (Recommended)\n2. Wave\n",
+    "before": "Which motion?\n1. Nod (Recommended)\n2. Wave\n",
+    "questions": []
+  },
+  {
+    "reply": "/clear?\n1. Nod (Recommended)\n2. Wave\n3. Blink",
+    "before": "/clear?\n1. Nod (Recommended)\n2. Wave\n3. Blink",
+    "questions": []
+  },
+  {
+    "reply": "Which motion?\n1. Nod (Recommended)\n2. Wave\n3. Blink\n4. Wave",
+    "before": "Which motion?\n1. Nod (Recommended)\n2. Wave\n3. Blink\n4. Wave",
+    "questions": []
+  },
+  {
+    "reply": "Which motion?\n1. Nod\n2. Wave\n3. Blink",
+    "before": "Which motion?\n1. Nod\n2. Wave\n3. Blink",
+    "questions": []
+  },
+  {
+    "reply": "Which size (Recommended) fits?\n1. The small one (Recommended)\n2. The large one\n3. Neither",
+    "before": "",
+    "questions": [
+      [
+        "Which size (Recommended) fits?",
+        [
+          "The small one",
+          "The large one",
+          "Neither"
+        ]
+      ]
+    ]
+  },
+  {
+    "reply": "Both work.\n\nWhich size (Recommended) fits?\n\n1. The small one (Recommended)\n2. The large one\n3. Neither\n\nWhich motion?\n1. Nod (Recommended)\n2. Wave\n3. Blink",
+    "before": "Both work.",
+    "questions": [
+      [
+        "Which size (Recommended) fits?",
+        [
+          "The small one",
+          "The large one",
+          "Neither"
+        ]
+      ],
+      [
+        "Which motion?",
+        [
+          "Nod",
+          "Wave",
+          "Blink"
+        ]
+      ]
+    ]
+  }
+]

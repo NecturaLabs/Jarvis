@@ -2,6 +2,7 @@ use crate::{
     field,
     text::{Ink, Row, Tint, cells, clean, diff_ink, fit, markdown, masked},
 };
+use jarvis_contracts::words;
 use serde_json::Value;
 use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;
@@ -30,15 +31,7 @@ fn folded(input: &str) -> String {
 const UNFOLD: &str = " (ctrl+o to expand)";
 
 pub(crate) fn clock(hour: i8, minute: i8, mode: &str) -> String {
-    if mode == "24h" {
-        format!("{hour:02}:{minute:02}")
-    } else {
-        format!(
-            "{}:{minute:02} {}",
-            (hour + 11) % 12 + 1,
-            if hour >= 12 { "PM" } else { "AM" }
-        )
-    }
+    words::clock(hour, minute, mode == "24h")
 }
 
 pub(crate) fn retime(timing: &str, mode: &str) -> String {
@@ -75,10 +68,10 @@ pub(crate) fn timing(event: &Value, elapsed: Duration, estimate: Option<f64>) ->
         1 => "1 action blocked · ".to_owned(),
         n => format!("{n} actions blocked · "),
     };
-    text.push_str(&crate::app::format_elapsed((secs.round() as u64).max(1)));
+    text.push_str(&words::duration((secs.round() as u64).max(1)));
     let rate = event["tps"].as_f64().filter(|r| *r > 0.);
     if let Some(n) = rate.or(estimate).filter(|r| r.is_finite() && *r > 0.) {
-        text.push_str(&format!(" · {} TPS", n.round().max(1.)));
+        text.push_str(&format!(" · {}", words::speed(n)));
     }
     let now = jiff::Zoned::now();
     let label = event["clock"]
