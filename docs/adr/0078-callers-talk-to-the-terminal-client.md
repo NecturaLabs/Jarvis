@@ -51,7 +51,8 @@ refused. A test takes the whole catalog and fails when a new tool or argument is
 Callers may learn the time of the PC, which tells its time zone, and how many songs a playlist holds. They do not learn how
 the user's account stands: a limit and when it ends, a pause, a missing sign-in and Spotify's own errors all read "That
 did not work right now". Nor do they learn whether a song was in the queue before. The rules for every request hold for
-theirs, such as the one against doing the same twice.
+theirs, such as the one against doing the same twice. The client also marks their web and Reddit look-ups as theirs, so
+that the server can check them on every account.
 
 **What the model knows.** Its own guide and nothing of the owner: no notes, memories, `AGENTS.md`, folder or account names. The
 guide asks it to think about what an action does to the owner and to refuse harm. It is the second line. The list holds
