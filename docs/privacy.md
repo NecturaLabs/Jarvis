@@ -24,6 +24,10 @@ secrets are masked. These details are gone when the terminal closes.
 Large pastes stay out of the input history file. Submitted text can still appear in the
 saved conversation.
 
+Before a look-up leaves, the served model judges it with your own words from that request
+([ADR 0079](adr/0079-two-uses-the-web-is-refused-for.md)). The server keeps those words in memory for five minutes
+and writes neither them nor the result to a log. Look-ups in Jarvis Web are judged in the same way.
+
 In the CLI, dragging across text copies it to the system clipboard. Clicking a web
 link opens the destination in your browser. Ctrl+V reads the clipboard. Pasting
 a single local image or video path loads that file into the draft. On Linux and
