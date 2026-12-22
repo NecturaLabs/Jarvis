@@ -7,6 +7,7 @@
 pub mod bridge;
 mod download;
 mod facts;
+mod log;
 mod sandbox;
 pub mod video;
 pub mod watch;

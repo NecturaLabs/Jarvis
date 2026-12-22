@@ -12,6 +12,7 @@ import functools
 import logging
 import os
 import queue
+import stat
 import threading
 import time
 from pathlib import Path
@@ -54,6 +55,9 @@ class RustDownloads(Downloads):
     @override
     def _start(self, args: dict[str, Any]) -> Result:
         url = owner_address(args)
+        with self._lock:
+            if self._busy:  # Python has one, from when there was no program
+                raise OperationError(download.say("download", "busy"))
         call = {
             "url": url,
             "audio": args["kind"] == "audio",
@@ -168,15 +172,28 @@ class RustWatcher(Watcher):
         return None
 
     def _heard(self, piece: dict[str, Any]) -> str | None:
-        fd = os.open(piece["file"], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-        with os.fdopen(fd, "rb") as sound:
-            sound.seek(piece["first"] * 2)
-            samples = sound.read((piece["end"] - piece["first"]) * 2)
+        samples = _samples(Path(piece["file"]), piece["first"], piece["end"])
+        if samples is None:
+            return None
         try:
             return self._transcribe(samples, piece["limit"])
         except AudioError as exc:  # Voxtype missing, failed or too slow: say so, go on
             log.warning("a piece of a video's sound was not transcribed: %s", exc)
             return None
+
+
+def _samples(file: Path, first: int, end: int) -> bytes | None:
+    """Return some 16-bit samples, or None when what the sandbox left there is no file."""
+    try:
+        fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        return os.pread(fd, (end - first) * 2, first * 2)
+    finally:
+        os.close(fd)
 
 
 def _picture(file: Path, name: str) -> Picture | None:

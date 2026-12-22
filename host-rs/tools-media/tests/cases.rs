@@ -32,14 +32,6 @@ fn close(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-9
 }
 
-/// The options of a command line, each with its values, in one order: these do not depend on it.
-fn options(command: &[String]) -> Vec<Vec<String>> {
-    let starts = |_: &String, next: &String| !next.starts_with("--");
-    let mut options: Vec<Vec<String>> = command.chunk_by(starts).map(<[String]>::to_vec).collect();
-    options.sort();
-    options
-}
-
 #[test]
 fn moments_are_written_as_the_cases_say() {
     for (seconds, clock) in cases::<Map<String, Value>>("clock") {
@@ -178,7 +170,7 @@ fn every_program_is_started_as_the_cases_say() {
     let expected: Vec<String> = cases("download_sandbox");
     let hour = Duration::from_secs(3600);
     let command = ytdlp::in_sandbox(folder, Path::new("/run/s"), "unit-1", hour);
-    assert_eq!(options(&command[..expected.len()]), options(&expected));
+    assert_eq!(command[..expected.len()], expected);
     let rest = [
         "--perms",
         "0755",

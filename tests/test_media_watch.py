@@ -623,7 +623,7 @@ def test_a_link_left_in_place_of_what_was_found_is_not_read(tmp_path: Path, name
     ) -> Ran:
         ran = programs(argv, unit, timeout_s, keep, pass_fds=pass_fds)
         with one_at_a_time:  # the frames are taken beside the sound
-            for made in (tmp_path / "state" / "video").glob(f"watch-*/{name}"):
+            for made in (tmp_path / "state" / "video").glob(f"watch-*/**/{name}"):
                 if not made.is_symlink():
                     made.rename(kept)
                     made.symlink_to(kept)

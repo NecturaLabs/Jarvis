@@ -11,6 +11,7 @@ publish = false
 workspace = true
 
 [dependencies]
+jarvis-program = { path = "../program" }
 jarvis-system = { path = "../system" }
 jarvis-tools-web = { path = "../tools-web" }
 rustix = { version = "=1.1.6", features = ["fs"] }

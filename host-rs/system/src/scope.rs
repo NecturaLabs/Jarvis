@@ -75,8 +75,10 @@ pub struct Ran {
 
 #[derive(Debug)]
 pub enum Trouble {
-    /// It was stopped. Nothing it said is given on.
-    Stopped,
+    /// It was stopped, and what it said is not given on. `ended` is as in [`Ran`].
+    Stopped {
+        ended: bool,
+    },
     NotStarted(io::ErrorKind),
 }
 
@@ -166,7 +168,7 @@ fn run(job: Job, stop: &Stop) -> Result<Ran, Trouble> {
     // The reader ends with the last program that could write.
     let _ = read.recv_timeout(END);
     if stopped {
-        return Err(Trouble::Stopped);
+        return Err(Trouble::Stopped { ended });
     }
     let kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
     Ok(Ran {

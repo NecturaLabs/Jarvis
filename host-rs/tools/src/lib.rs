@@ -359,7 +359,10 @@ impl Program {
         let mut told = Told::new(&call.request, &call.name);
         let mut running = lock(&self.running);
         let program = self.clone();
-        let work = tokio::spawn(async move { program.answer(call).await });
+        let work = tokio::spawn(async move {
+            let request = call.request.clone();
+            jarvis_program::request::within(&request, program.answer(call)).await
+        });
         running.insert(id.clone(), (work.abort_handle(), stop));
         drop(running);
         let program = self.clone();
@@ -398,7 +401,6 @@ impl Program {
             let answered = self
                 .spotify
                 .call(session, &call.name, step, &args, setting, &asks);
-            let answered = jarvis_tools_spotify::log::within(&call.request, answered);
             return answered.await.unwrap_or(Value::Null);
         }
         match &*call.name {

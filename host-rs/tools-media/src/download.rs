@@ -21,6 +21,7 @@ use serde::Deserialize;
 use crate::{
     Caller, Failed, Leash, Media,
     facts::{FACTS, say},
+    log,
     ytdlp::{self, DONE_FILE, Fetch, Kind, LEFT},
 };
 
@@ -69,7 +70,7 @@ impl Media {
         let _leash = Leash(stop.clone());
         let work = (turn, self.work().await);
         match self.fetched(what, work, stop).await {
-            Err(Trouble::Stopped) => Err(Failed::Stopped(say("download", "failed", &[]))),
+            Err(Trouble::Stopped { .. }) => Err(Failed::Stopped(say("download", "failed", &[]))),
             Err(Trouble::NotStarted(_)) => Ok(say("download", "failed", &[])),
             Ok(line) => Ok(line),
         }
@@ -99,7 +100,10 @@ impl Media {
             holds: Box::new(place.clone()),
         };
         let ran = ytdlp::fetch(self, fetch, stop).await?;
-        what.finished(kind, &ran, into).map_err(failed)
+        what.finished(kind, &ran, into).map_err(|error| {
+            log::lost(log::kind_code(error.kind()));
+            failed(error)
+        })
     }
 }
 
@@ -114,6 +118,7 @@ impl Download {
             return refused(ytdlp::reason(kind, ran));
         }
         let Some(made) = only_file(folder) else {
+            log::lost("not-one-file");
             return refused(say("download", "not_one", &[("what", thing)]));
         };
         let at = move_in(&made, &self.folder)?;
@@ -132,7 +137,7 @@ impl Download {
 }
 
 /// Whether this is one web address. It goes on a line of a file that may name several.
-fn is_address(url: &str) -> bool {
+pub fn is_address(url: &str) -> bool {
     let web = ["http://", "https://"].iter().any(|scheme| {
         url.get(..scheme.len())
             .is_some_and(|start| start.eq_ignore_ascii_case(scheme))

@@ -83,8 +83,15 @@ class World:
 class Relay[C]:
     """Serves `network` to one test build of the program."""
 
-    def __init__(self, network: Network[C], folder: Path, world: World | None = None) -> None:
-        """Listen for one build, with a script in `folder` that starts it.
+    def __init__(
+        self,
+        network: Network[C],
+        folder: Path,
+        world: World | None = None,
+        *,
+        build: str | Path = RELAYED,
+    ) -> None:
+        """Listen for one `build`, with a script in `folder` that starts it.
 
         Without a `world` the program goes by the computer's own clock.
         """
@@ -102,7 +109,7 @@ class Relay[C]:
         clock = "test" if world is not None else "computer"
         start.write_text(
             f'#!/bin/sh\n[ "$1" = --version ] && exec echo {NAME} test protocol {PROTOCOL}\n'
-            f"exec {RELAYED} {self._server.getsockname()[1]} {networks} {clock}\n",
+            f"exec {build} {self._server.getsockname()[1]} {networks} {clock}\n",
             encoding="utf-8",
         )
         start.chmod(0o700)

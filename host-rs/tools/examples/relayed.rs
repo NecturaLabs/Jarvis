@@ -126,7 +126,7 @@ impl Runner for Relay {
                 return Systemd.run(job, stop).await;
             }
             if said["stopped"] == true {
-                return Err(Trouble::Stopped);
+                return Err(Trouble::Stopped { ended: true });
             }
             Ok(Ran {
                 status: said["status"]

@@ -63,7 +63,7 @@
       "not_through": "the video could not be read through",
       "too_slow": "reading the video took too long",
       "ended": "the video could not be watched.",
-      "stopped": "watching the video was stopped.",
+      "stopped": "the command was stopped with the request; everything it started was ended",
       "unheard": "(this part could not be transcribed)",
       "unheard_on": "(nothing from here on could be transcribed)",
       "no_sound": "It has no sound.",

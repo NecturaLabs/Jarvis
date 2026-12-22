@@ -6,6 +6,7 @@
 
 use std::{
     fs::{File, OpenOptions, TryLockError},
+    io,
     os::unix::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
     sync::Arc,
@@ -22,8 +23,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Caller, Failed, Leash, Media, Piece,
-    download::only_file,
+    download::{is_address, only_file},
     facts::{self, FACTS, say},
+    log,
     sandbox::{self, Caps},
     video::{self, Facts, Probe, Sound, clock},
     ytdlp::{self, Fetch, Kind},
@@ -103,7 +105,7 @@ impl Video {
 impl From<Trouble> for Failed {
     fn from(trouble: Trouble) -> Self {
         match trouble {
-            Trouble::Stopped => Self::Stopped(say("watch", "stopped", &[])),
+            Trouble::Stopped { .. } => Self::Stopped(say("watch", "stopped", &[])),
             Trouble::NotStarted(kind) => Self::Inside(kind),
         }
     }
@@ -210,6 +212,9 @@ impl Media {
         what: &Watch,
         stop: &Stop,
     ) -> Result<(Place, PathBuf, Facts), Failed> {
+        if !is_address(url) {
+            return Err(Failed::Inside(io::ErrorKind::InvalidInput));
+        }
         let limits = &FACTS.limits;
         let fields = "title,channel,uploader,upload_date,view_count,like_count,comment_count";
         let mut others = Vec::new();
@@ -249,7 +254,10 @@ impl Media {
             return Err(refused(&ytdlp::reason(Kind::Watched, &ran)));
         }
         let folder = place.0.path();
-        let made = only_file(folder).ok_or_else(|| refused(&say("watch", "not_one", &[])))?;
+        let made = only_file(folder).ok_or_else(|| {
+            log::lost("not-one-file");
+            refused(&say("watch", "not_one", &[]))
+        })?;
         let facts = file::read_written(&folder.join(FACTS_FILE), 65_536).unwrap_or_default();
         let facts = Facts::read(&String::from_utf8_lossy(&facts));
         Ok((place, made, facts))
@@ -258,7 +266,7 @@ impl Media {
     /// Runs FFmpeg or FFprobe in its sandbox.
     async fn sandboxed(
         &self,
-        what: &str,
+        what: &'static str,
         command: Vec<String>,
         video: &Video,
         limit: Duration,
@@ -276,7 +284,9 @@ impl Media {
             input,
             holds: Box::new(video.place.clone()),
         };
-        Ok(self.runner.run(job, stop.clone()).await?)
+        let ran = self.runner.run(job, stop.clone()).await;
+        log::ran(what, &ran, None);
+        Ok(ran?)
     }
 
     async fn probe(&self, video: &Video, stop: &Stop) -> Result<Probe, Failed> {
@@ -420,7 +430,7 @@ async fn transcript(
     let mut first = 0;
     while first < heard.samples {
         if stop.is_set() {
-            return Err(Trouble::Stopped.into());
+            return Err(Failed::Stopped(say("watch", "stopped", &[])));
         }
         let end = heard.end_of_piece(first)?;
         if !heard.is_quiet(first, end)? {
@@ -606,8 +616,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_file_that_is_too_large_is_not_watched() {
+    fn a_folder_or_a_file_that_is_too_large_is_not_watched() {
         let folder = Private::new(&std::env::temp_dir(), "media-").unwrap();
+        let no = open(folder.path(), true).unwrap_err();
+        let name = facts::name(folder.path());
+        assert_eq!(no, Failed::Said(format!("{name} is a folder.")));
         let path = folder.path().join("long.mkv");
         let file = File::create(&path).unwrap();
         let most = FACTS.limits.file_bytes; // with nothing written, it takes no room

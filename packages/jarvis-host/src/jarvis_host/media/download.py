@@ -208,13 +208,13 @@ def sandboxed(folder: Path, sockets: Path, unit: str, deadline_s: float) -> list
     mounts = [
         *("--ro-bind", "/usr", "/usr"),
         *("--symlink", "usr/bin", "/bin"),
-        *("--symlink", "usr/bin", "/sbin"),
         *("--symlink", "usr/lib", "/lib"),
         *("--symlink", "usr/lib", "/lib64"),
-        *("--ro-bind", "/etc", "/etc"),  # the certificate store; `--ignore-config` skips its config
         *("--proc", "/proc"),
         *("--dev", "/dev"),
         *("--tmpfs", "/tmp"),  # ruff: ignore[hardcoded-temp-file] - bwrap mounts a new empty one
+        *("--symlink", "usr/bin", "/sbin"),
+        *("--ro-bind", "/etc", "/etc"),  # the certificate store; `--ignore-config` skips its config
         *("--tmpfs", "/run"),
         *("--dir", SANDBOX_HOME),
         *("--bind", str(folder), str(folder)),

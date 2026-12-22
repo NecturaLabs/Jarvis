@@ -6,6 +6,7 @@ with the media tools' own tests through `rust_media_plugin`.
 
 from __future__ import annotations
 
+import os
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, override
@@ -141,6 +142,25 @@ def test_a_download_the_program_never_began_is_pythons(tmp_path: Path, program: 
     assert downloads.in_python == 1
 
 
+def test_one_download_runs_at_a_time_whoever_does_it(tmp_path: Path, program: Make) -> None:
+    """Regression: with the program back, a second one ran beside the one that Python had begun."""
+    script = program(f"""
+        call = hear()
+        say(type="tool_result", request=call["request"], id=call["id"], result=None)
+        call = hear()
+        {_STARTED}
+        hear()
+    """)
+    downloads = _Downloads(script, tmp_path)
+    _download(downloads)  # the program left it to Python, whose job here never ends
+
+    with pytest.raises(OperationError, match="one runs at a time"):
+        _download(downloads)
+
+    assert downloads.in_python == 1
+    assert [said["type"] for said in script.told].count("tool_call") == 1
+
+
 def test_a_download_the_program_had_begun_is_not_begun_again(tmp_path: Path, program: Make) -> None:
     downloads = _Downloads(program(f"call = hear()\n{_STARTED}\n"), tmp_path)
 
@@ -224,6 +244,32 @@ def test_python_hears_what_the_program_cut(tmp_path: Path, program: Make, *, fai
     assert result.origin is Origin.WEB
     assert heard == [bytes(range(4, 10))]  # 16-bit samples 2, 3 and 4
     assert script.told[2]["words"] == (None if fails else "hello there")
+
+
+@pytest.mark.parametrize("left", ["pipe", "folder", "link", "nothing"])
+def test_only_a_file_is_heard(tmp_path: Path, program: Make, left: str) -> None:
+    sound = tmp_path / "sound.pcm"
+    if left == "pipe":  # as code in the sandbox can leave in its place
+        os.mkfifo(sound)
+    elif left == "folder":
+        sound.mkdir()
+    elif left == "link":
+        (tmp_path / "words").write_bytes(bytes(20))
+        sound.symlink_to(tmp_path / "words")
+    piece = {"file": str(sound), "first": 0, "end": 5, "limit": 60.0}
+    script = program(f"""
+        call = hear()
+        say(type="hear", request=call["request"], id=call["id"], piece={piece!r})
+        hear()
+        answer(call, seen={_SEEN!r})
+        hear()
+    """)
+    watcher, heard = _watcher(script, tmp_path)
+
+    watcher.watch_admitted(URL, None, {})
+
+    assert heard == []
+    assert script.told[2]["words"] is None
 
 
 def test_a_frame_that_is_no_picture_is_not_shown(tmp_path: Path, program: Make) -> None:

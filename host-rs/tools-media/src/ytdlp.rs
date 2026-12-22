@@ -28,6 +28,7 @@ use crate::{
     Media,
     bridge::JOB_FILE,
     facts::{FACTS, say},
+    log,
     sandbox::{self, Caps},
 };
 
@@ -157,6 +158,14 @@ pub struct Fetch<'a> {
 
 /// Runs the job to its end.
 pub async fn fetch(media: &Media, what: Fetch<'_>, stop: Stop) -> Result<Ran, Trouble> {
+    let kind = what.kind;
+    let ran = job(media, what, stop).await;
+    let why = ran.as_ref().ok().filter(|ran| ran.status != Some(0));
+    log::ran("download", &ran, why.map(|ran| why_not(kind, ran)));
+    ran
+}
+
+async fn job(media: &Media, what: Fetch<'_>, stop: Stop) -> Result<Ran, Trouble> {
     let failed = |error: io::Error| Trouble::NotStarted(error.kind());
     folder::make(what.sockets).map_err(failed)?;
     let over = seconds(FACTS.limits.download_s) + LEFT; // the longest of all that share the place
@@ -250,9 +259,13 @@ pub fn in_sandbox(folder: &Path, sockets: &Path, unit: &str, limit: Duration) ->
 
 /// Why yt-dlp failed, in a few plain words.
 pub fn reason(kind: Kind, ran: &Ran) -> String {
+    say("why", why_not(kind, ran), &[])
+}
+
+fn why_not(kind: Kind, ran: &Ran) -> &'static str {
     let said = ran.output.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|some| said.contains(some));
-    let why = if ran.status.is_none() {
+    if ran.status.is_none() {
         "too_slow"
     } else if has(&["does not pass filter", "live"]) {
         match kind {
@@ -267,8 +280,7 @@ pub fn reason(kind: Kind, ran: &Ran) -> String {
         "account"
     } else {
         "other"
-    };
-    say("why", why, &[])
+    }
 }
 
 pub fn is_bot_check(ran: &Ran) -> bool {

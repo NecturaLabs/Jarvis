@@ -108,7 +108,10 @@ async fn a_program_is_ended_when_its_time_is_over_and_when_it_is_stopped() {
     stopped.holds = Box::new(Held(let_go.clone()));
     let running = Systemd.run(stopped, stop.clone());
     stop.set();
-    assert!(matches!(running.await, Err(Trouble::Stopped)));
+    assert!(matches!(
+        running.await,
+        Err(Trouble::Stopped { ended: true })
+    ));
     assert!(let_go.load(Ordering::Acquire));
     // Asking a service manager that is not there takes its time.
     assert!(began.elapsed() < Duration::from_secs(50));

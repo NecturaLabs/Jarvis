@@ -72,7 +72,7 @@ raise `PROTOCOL` in both when a message changes. Words, limits and tables come f
 socket, so the engine can use them.
 
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:
-`cargo test -p jarvis-system -- --ignored`, and `tests/test_media_program.py` with `-m local`.
+`cargo test -p jarvis-system -- --ignored`, and `tests/test_media_program.py` with `-m local` and `JARVIS_TOOLS_RELAYED` set as below.
 
 ## `engine`: `jarvis-engine`
 
@@ -94,10 +94,11 @@ export JARVIS_TOOLS_RELAYED=$PWD/host-rs/target/release/examples/relayed
 uv run pytest -p rust_web_plugin tests/test_web.py tests/test_web_ops.py tests/test_web_fallbacks.py
 uv run pytest -p rust_spotify_plugin tests/test_spotify_ops.py tests/test_spotify_more.py tests/test_spotify_shortcuts.py
 uv run pytest tests/test_spotify_program.py
+uv run pytest -p rust_media_plugin tests/test_media_download.py tests/test_media_watch.py
 ~~~
 
-The `-p` commands run the web server's own tests with `jarvis-web` in front, and the web tools' and Spotify's with
-`jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
+The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify and
+the media tools with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
 moments. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
 (`tests/test_spotify_cases.py`), and `contracts/cases/web_*.json` holds what both languages must do with addresses,
 redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py` run it.

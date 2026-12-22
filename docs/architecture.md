@@ -135,7 +135,7 @@ See [The time, weather, web and Reddit](reference/web-tools.md).
 | `web/searxng.py`, `web/outgoing.py`, `web/passages.py` | SearXNG; what a query carries; best parts of a page. | Reach beyond `research.searxng_url`. |
 | `web/openmeteo.py` | Open-Meteo lookups, numbers and fixed fields only. | Return free text. |
 | `web/reddit.py`, `web/arctic.py` | Thread URLs, archived posts and top comments. | Request invalid post IDs. |
-| `media/`: `rustmedia.py` | Get or watch a video: yt-dlp proxied, FFmpeg offline | Reach what it may not |
+| `media/`: `download.py`, `watch.py`, `rustmedia.py` | Videos: yt-dlp proxied, FFmpeg offline | Reach what it may not |
 
 ### Services and CLI
 

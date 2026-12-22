@@ -79,9 +79,10 @@ class _Computer:
         if self._proxy is None:
             pytest.fail("this test expects no download")
         proxy = self._proxy()
-        if (sockets / SOCKET_FILE).is_socket():
-            proxy.start()
-            self.proxies.append((proxy, sockets))
+        with socket.socket(socket.AF_UNIX) as asking:
+            asking.connect(str(sockets / SOCKET_FILE))  # it listens
+        proxy.start()
+        self.proxies.append((proxy, sockets))
         file = Path(command[-3]) / JOB_FILE
         text = file.read_text("utf-8")
         credential = re.search(r"http://jarvis:([^@]+)@", text)
@@ -104,7 +105,7 @@ class _Computer:
         """Note each proxy that is gone with its folder."""
         while self.proxies:
             proxy, sockets = self.proxies.pop()
-            if sockets.exists():
+            if sockets.exists():  # and with it its socket
                 pytest.fail("the proxy's folder outlives its download")
             proxy.stop()
 

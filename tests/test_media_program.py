@@ -113,11 +113,16 @@ class Place:
     def __init__(self, folder: Path, sockets: Path, site: Site) -> None:
         self.folder, self.sockets, self.site = folder, sockets, site
         self.units: list[str] = []
-        world = World(time.monotonic, time.sleep, random.SystemRandom(), run=self._real)
-        self.relay: Relay[Any] = Relay(site, folder, world)
+        self._world = World(time.monotonic, time.sleep, random.SystemRandom(), run=self._real)
+        self.relay: Relay[Any] = Relay(site, folder, self._world)
         self.lines: list[str] = []
         self.ended = threading.Event()
         self.heard: list[int] = []
+
+    def use(self, build: Path) -> None:
+        """Go on with another file of the program."""
+        self.relay.close()
+        self.relay = Relay(self.site, self.folder, self._world, build=build)
 
     def _real(self, job: dict[str, Any]) -> dict[str, Any]:
         self.units.append(job["unit"])
@@ -159,10 +164,10 @@ class Place:
         return sorted(f.name for f in folder.iterdir()) if folder.is_dir() else []
 
     def is_clean(self) -> bool:
-        """Whether no scope, socket or unfinished folder of a job is left."""
+        """Whether no scope, socket or folder of a job is left."""
         return not any(map(_is_active, self.units)) and not (
-            list(self.sockets.iterdir())
-            + [f for f in self.files("down") + self.files("work") if f.startswith(".")]
+            [*self.sockets.iterdir(), *self.files("work")]
+            + [name for name in self.files("down") if name.startswith(".")]
         )
 
 
@@ -197,6 +202,35 @@ def test_a_video_is_downloaded(place: Place, clip: bytes) -> None:
     assert set(place.site.reached) == {f"{PUBLIC}:80"}
     assert not any("proxy" in line.lower() for line in place.site.asked)
     assert place.is_clean()
+
+
+def test_a_program_whose_file_is_replaced_goes_on_downloading(place: Place) -> None:
+    """Regression: `jarvisctl update` builds it anew while it runs, and no download worked."""
+    build = Path(shutil.copy2(RELAYED, place.folder / "built"))
+    place.use(build)
+    for name in ("A clip [clip].mp4", "A clip [clip] (2).mp4"):
+        place.ended.clear()
+        place.download(CLIP)
+        assert place.ended.wait(60)
+        assert name in place.files("down"), place.lines
+        build.unlink()  # the file it runs from is gone, whatever stands there now
+        build.write_bytes(b"")
+
+    assert place.is_clean()
+
+
+def test_what_a_killed_program_left_goes_with_the_next_download(place: Place) -> None:
+    old, new = (place.sockets / f"download-{name}" for name in ("old", "new"))
+    for left in (old, new):
+        left.mkdir()
+        (left / "proxy.sock").touch()
+    long_ago = time.time() - 24 * 3600
+    os.utime(old, (long_ago, long_ago))
+
+    place.download(CLIP)
+
+    assert place.ended.wait(60)
+    assert list(place.sockets.iterdir()) == [new]  # one that another program may still use stays
 
 
 def test_a_page_that_leads_to_the_home_network_ends_a_download(place: Place) -> None:
@@ -260,7 +294,7 @@ def test_jarvis_ends_a_download_as_it_ends(place: Place) -> None:
     assert place.is_clean()
 
 
-def test_what_is_no_video_is_said_so(place: Place) -> None:
+def test_what_is_no_video_is_said_so(place: Place, caplog: pytest.LogCaptureFixture) -> None:
     file = place.folder / "notes.mp4"
     file.write_text("not a video")
 
@@ -268,3 +302,27 @@ def test_what_is_no_video_is_said_so(place: Place) -> None:
         place.watch(str(file))
 
     assert place.is_clean()
+    assert _logged(caplog) == {"what": "probe", "outcome": "failed", "status": 1}
+
+
+def test_a_download_that_failed_is_logged_without_its_address(
+    place: Place, caplog: pytest.LogCaptureFixture
+) -> None:
+    place.download("http://site.example/watch/inside.mp4")
+
+    assert place.ended.wait(60)
+    fields = {"what": "download", "outcome": "failed", "status": 1, "reason": "other"}
+    assert _logged(caplog) == fields
+    assert "site.example" not in caplog.text
+
+
+def _logged(caplog: pytest.LogCaptureFixture) -> dict[str, object]:
+    """Return what the program logged of the one job that failed, once it is here."""
+
+    def lines() -> list[dict[str, object]]:
+        of = (vars(record) for record in caplog.records)
+        return [line["fields"] for line in of if line.get("event") == "media.job.failed"]
+
+    assert wait_until(lambda: bool(lines()), 10)
+    (fields,) = lines()
+    return {name: value for name, value in fields.items() if name not in {"request", "logger"}}
