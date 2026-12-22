@@ -55,10 +55,11 @@ impl<H: Host> Runtime<H> {
         ui: &mut dyn Interaction,
     ) -> Result<String> {
         self.started = self.host.instant();
+        self.waited = self.host.waited();
         let settings = self.host.settings();
         let mut limits = Limits {
             unlimited: self.abilities.unlimited,
-            deadline: None,
+            time: None,
             steps: settings.max_steps.max(1),
             calls: settings.max_tool_calls.max(1),
         };
@@ -66,7 +67,7 @@ impl<H: Host> Runtime<H> {
             self.before = *elapsed;
         }
         if !limits.unlimited {
-            limits.deadline = Some(self.started + settings.max_time.saturating_sub(self.before));
+            limits.time = Some(settings.max_time);
         }
         match begin {
             Begin::New(asked) => self.prepare(progress, asked, cancel, ui)?,
@@ -83,8 +84,9 @@ impl<H: Host> Runtime<H> {
                     self.first_message(&progress.prompt, &asked.submission.pictures)?;
                 if pending(&progress.messages).is_some() {
                     let schemas = self.offered(&progress.state);
-                    if let Some(reply) =
+                    if let Some(answer) =
                         self.run_calls(progress, &schemas, &limits, &finished, cancel, ui)?
+                        && let Some(reply) = self.close(progress, answer, cancel, ui)?
                     {
                         return Ok(reply);
                     }
@@ -92,7 +94,9 @@ impl<H: Host> Runtime<H> {
             }
         }
         loop {
-            if let Some(reply) = self.step(progress, &limits, cancel, ui)? {
+            if let Some(answer) = self.step(progress, &limits, cancel, ui)?
+                && let Some(reply) = self.close(progress, answer, cancel, ui)?
+            {
                 return Ok(reply);
             }
             // It was no answer after all: a call came with it, or it has to be written again.
@@ -100,6 +104,56 @@ impl<H: Host> Runtime<H> {
                 ui.emit(json!({"type":"draft","from":0,"text":""}));
             }
         }
+    }
+
+    /// End the request with this answer. Returns None if the user spoke over it, as their words
+    /// belong to the same request.
+    fn close(
+        &mut self,
+        progress: &mut Progress,
+        answer: Answered,
+        cancel: &AtomicBool,
+        ui: &mut dyn Interaction,
+    ) -> Result<Option<String>> {
+        if self.abilities.speaks && !cancel.load(Ordering::Acquire) {
+            if !ui.steering() {
+                progress.speech.finish(&answer.words, ui);
+                ui.heard_out();
+            }
+            let steers = ui.steer();
+            if !steers.is_empty() && !cancel.load(Ordering::Acquire) {
+                progress.messages.truncate(answer.end);
+                progress.rejected = None;
+                progress.interrupted = true;
+                // The words get steps and time of their own, so the model may act on them.
+                self.started = self.host.instant();
+                self.waited = self.host.waited();
+                self.before = Duration::ZERO;
+                progress.step = 0;
+                progress.state.over = false;
+                self.steer(progress, steers);
+                return Ok(None);
+            }
+        }
+        let Progress {
+            state,
+            messages,
+            request,
+            recorded,
+            guard,
+            ..
+        } = progress;
+        let work = &messages[WORK_BEGINS..answer.end];
+        let saved = self.finish(request, &answer.words, work, state, recorded)?;
+        if answer.checked
+            && self.abilities.progress
+            && let Some(prefix) = guard.preview(&saved)
+            && !prefix.is_empty()
+            && saved.starts_with(&prefix)
+        {
+            ui.emit(json!({"type":"delta","accepted":true,"text":prefix}));
+        }
+        Ok(Some(saved))
     }
 
     /// Edits run on their own once it is clear that the user asked for them.

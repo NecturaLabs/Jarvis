@@ -32,6 +32,8 @@ pub const COMMANDS: Json = Json::new(include_str!("../../../contracts/commands.j
 pub const CATALOG: &str = include_str!("../../../contracts/catalog.json");
 /// The client's commands, its help text and the settings it knows.
 pub const HELP: &str = include_str!("../../../contracts/help.json");
+/// What an answer of Jarvis is checked for: its stock openers and offers, and two claims.
+pub const REPLIES: &str = include_str!("../../../contracts/replies.json");
 /// The rules every request to the model begins with, before what the engine adds.
 pub const SYSTEM: &str = include_str!("../../../contracts/guides/system.md");
 /// The security guide the server ships as a skill, with its front matter.

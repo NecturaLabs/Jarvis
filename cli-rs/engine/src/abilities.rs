@@ -39,6 +39,8 @@ pub struct Abilities {
     pub steps: bool,
     /// Show the answer while it is written. Each part replaces what was shown from a position on.
     pub drafts: bool,
+    /// Say the answer sentence by sentence while it is written, and nothing twice.
+    pub speaks: bool,
     /// Hand out the request's state at each step (`Store::checkpoint`).
     pub checkpoints: bool,
     /// What a saved turn calls the text from outside that it read: one lowercase word.

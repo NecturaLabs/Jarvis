@@ -11,9 +11,11 @@ pub mod conversation;
 pub mod given;
 mod host;
 mod numbers;
+pub mod openers;
 mod questions;
 mod redact;
 mod searches;
+pub mod sentences;
 mod settings;
 mod test_summary;
 mod text;
@@ -23,7 +25,7 @@ pub use abilities::Abilities;
 pub use conversation::{Conversation, now};
 pub use given::Given;
 pub use host::{
-    Call, Clock, Host, Interaction, Model, ModelError, Original, Store, Submission, Tools,
+    Call, Clock, Host, Interaction, Model, ModelError, Original, Steer, Store, Submission, Tools,
     Workspace,
 };
 pub use numbers::{figures, grouped};

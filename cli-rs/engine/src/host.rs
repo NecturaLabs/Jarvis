@@ -37,6 +37,8 @@ pub struct ModelError {
     pub passing: Option<&'static str>,
     /// The model is there but serves another request.
     pub busy: bool,
+    /// The user's words came first (`Interaction::steering`), so nobody waits for this reply.
+    pub steered: bool,
     pub error: anyhow::Error,
 }
 
@@ -184,6 +186,11 @@ pub trait Clock {
             .strftime("%A, %Y-%m-%d")
             .to_string()
     }
+    /// How long the request waited for something that is not its own work: the model to load or to
+    /// end what it does for others, and an answer to be heard. That does not count as its time.
+    fn waited(&self) -> Duration {
+        Duration::ZERO
+    }
     fn sleep(&self, length: Duration) {
         std::thread::sleep(length);
     }
@@ -202,13 +209,37 @@ pub trait Interaction {
     fn reports(&mut self) -> Vec<String> {
         vec![]
     }
-    fn steer(&mut self) -> Vec<String> {
+    /// What the user added since the last look.
+    fn steer(&mut self) -> Vec<Steer> {
         vec![]
     }
+    /// Whether there is something of that kind to take. With `Abilities::speaks` it goes before
+    /// everything that has not begun.
+    fn steering(&self) -> bool {
+        false
+    }
+    /// Wait until the answer was heard to its end, or until the user spoke over it.
+    fn heard_out(&mut self) {}
     /// Whether a stopped request can go back into the message box. Never while more messages
     /// wait: they go out next.
     fn takes_back(&mut self) -> bool {
         false
+    }
+}
+
+/// Words that join the request while it runs.
+#[derive(Clone, Debug, Default)]
+pub struct Steer {
+    pub text: String,
+    /// What was heard of the answer they were said over.
+    pub heard: String,
+}
+impl From<String> for Steer {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
     }
 }
 

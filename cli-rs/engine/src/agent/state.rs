@@ -3,6 +3,9 @@ use super::*;
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Turn {
+    /// The reply of the stopped request is what was said of it.
+    #[serde(skip)]
+    pub(super) spoken: bool,
     pub(super) window: Window,
     #[serde(skip)]
     pub(super) media: Vec<Original>,

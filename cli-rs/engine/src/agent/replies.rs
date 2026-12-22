@@ -15,7 +15,7 @@ pub(super) fn measured_completion(
     cancel: &AtomicBool,
     timeout: Duration,
     shows: &Abilities,
-    draft: &mut Draft<'_>,
+    writing: &mut Writing<'_>,
     ui: &mut dyn Interaction,
 ) -> Result<(Value, Option<f64>), ModelError> {
     let mut first = None;
@@ -36,10 +36,15 @@ pub(super) fn measured_completion(
                 span = now.duration_since(*first.get_or_insert(now));
                 chars += text.chars().count();
                 if shows.drafts
-                    && let Some((from, text)) = draft.add(text, now.duration_since(began))
+                    && let Some((from, text)) = writing.draft.add(text, now.duration_since(began))
                 {
                     ui.emit(json!({"type":"draft","from":from,"text":text}));
                 }
+            }
+            if let Some((speech, checks)) = &mut writing.speech
+                && !cancel.load(Ordering::Acquire)
+            {
+                speech.add(&delta, checks, ui);
             }
             if !shows.progress {
                 return;
@@ -119,6 +124,20 @@ pub(super) fn guessed(text: &str, messages: &Value) -> bool {
     text.chars().count() <= MAX_READING && FIGURE.find_iter(text).any(|m| !written(m.as_str()))
 }
 
+/// The words of a lone `no_action` call that the length limit cut, or that goes on with an answer.
+pub(super) fn part_of_reply(message: &Value, goes_on: bool) -> Option<String> {
+    let calls = message["tool_calls"].as_array()?;
+    let function = &calls.first()?["function"];
+    let arguments = function["arguments"].as_str()?;
+    if calls.len() > 1
+        || function["name"] != "no_action"
+        || !goes_on && serde_json::from_str::<Value>(arguments).is_ok()
+    {
+        return None;
+    }
+    speech::partial_reply(arguments).filter(|words| !words.trim().is_empty())
+}
+
 pub(super) fn explicit_answer(args: &Value, calls: usize) -> Option<&str> {
     args["reply"]
         .as_str()
@@ -128,7 +147,6 @@ pub(super) fn explicit_answer(args: &Value, calls: usize) -> Option<&str> {
 /// How often a longer draft is checked again while it grows.
 const DRAFT_PAUSE: Duration = Duration::from_millis(40);
 
-/// Shows an answer while it is written: only what the claim checks let through so far.
 /// How often an answer that the length limit cut goes on.
 pub(super) const MAX_PARTS: u8 = 12;
 
@@ -171,6 +189,13 @@ pub(super) fn looped_at(text: &str) -> Option<usize> {
     })
 }
 
+/// What becomes of an answer while it is written.
+pub(super) struct Writing<'a> {
+    pub(super) draft: Draft<'a>,
+    pub(super) speech: Option<(&'a mut Speech, speech::Checks<'a>)>,
+}
+
+/// Shows an answer while it is written: only what the claim checks let through so far.
 pub(super) struct Draft<'a> {
     guard: &'a claims::Guard,
     /// Its earlier parts, when the length limit cut it.

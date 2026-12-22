@@ -215,17 +215,10 @@ NO_ANSWER = "I couldn't find an answer to that."
 STOPPED = "(The owner stopped the request here.)"
 # Jarvis's note before words said over an answer (`Steer`): what of it was heard. The model decides
 # what the rest becomes; what was heard stays said.
-HEARD_BEFORE_STEER = (
-    "This much of what you said was heard before it was spoken over, and nothing after it: {heard}"
-)
-NOTHING_HEARD_BEFORE_STEER = (
-    "Nothing of the answer you were giving was heard before it was spoken over."
-)
+HEARD_BEFORE_STEER: str = contract.TEXTS["request"]["heard"] + " {heard}"
+NOTHING_HEARD_BEFORE_STEER: str = contract.TEXTS["request"]["heard_none"]
 # The result of a call a steer came before: it never ran, and the model reads the words first.
-NOT_RUN_STEERED = (
-    "Not run: words were said to you before this call started. Read them below, then decide "
-    "whether to make it."
-)
+NOT_RUN_STEERED: str = contract.TEXTS["request"]["words_first"]
 WORDS_REMINDER = (
     "System check: your last answer had no words. Answer the owner now, in words, from what the "
     "tools returned; if they did not answer it, say so plainly."

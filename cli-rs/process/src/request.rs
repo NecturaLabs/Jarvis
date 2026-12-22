@@ -142,6 +142,7 @@ fn taken_up(resume: Resume) -> (Value, Since) {
             .collect(),
         waiting: resume.waiting,
         steers: resume.steers,
+        said: resume.said,
     };
     (resume.checkpoint, since)
 }

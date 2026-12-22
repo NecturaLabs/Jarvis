@@ -24,7 +24,8 @@ ask a question or go past the limits, and what the program can show. All are off
 depends on the name of a channel.
 
 With the ability `drafts` an answer is shown while it is written, as far as the checks on its claims
-let it through. With `checkpoints` the engine hands `Store::checkpoint` its state at each step and
+let it through. With `speaks` it is said sentence by sentence instead, each past the same checks and none
+twice. With `checkpoints` the engine hands `Store::checkpoint` its state at each step and
 around each action, and `Runtime::resume` goes on from it in another process. An action that was
 running is reported to the model as unknown, never repeated.
 
@@ -56,6 +57,8 @@ trusted process returns.
   `contracts/catalog.json` there.
 - `agent/begin.rs` prepares a new or resumed request. `agent/checkpoint.rs` saves and reads its state.
 - `agent/window.rs` fits a request in the window. `agent/summary.rs` replaces older work with notes.
+- `agent/speech.rs` says an answer while it is written. `sentences.rs` finds where a sentence ends and `openers.rs` drops
+  stock words at an answer's edges.
 - `claims.rs` compares what an answer says was done with what the tools reported.
 - `../secrets` recognizes a command that carries a password. The engine masks it and the local tools refuse it.
 
