@@ -74,6 +74,7 @@ fn session_lock(p: &Profile) -> Result<fs::File> {
                 let root = p.state.join("sessions");
                 recover_pending(&root, false)?;
                 recover_pending(&root.join("editor"), true)?;
+                recover_pending(&root.join(CALLERS), false)?;
                 return Ok(guard);
             }
             result => return result,
@@ -130,6 +131,9 @@ fn read_json(path: &Path) -> Result<Value> {
     )?)?)
 }
 
+/// Where the chats with the people in a call are kept (ADR 0078). Only the folder above is listed,
+/// so no other chat can find, resume or search them.
+const CALLERS: &str = "callers";
 const INPUT_LIMIT: usize = 200;
 const OWNER_PREFIX: &str = "# jarvis-owner ";
 
@@ -474,6 +478,31 @@ fn prune_editor(dir: &Path, days: usize, keep: usize) -> Result<()> {
     Ok(())
 }
 
+/// Delete the calls that were last used longer ago than this. They hold what other people said.
+fn expire_calls(root: &Path, days: usize) -> Result<()> {
+    let age = Duration::from_secs((days as u64).saturating_mul(86400));
+    let Some(cutoff) = SystemTime::now().checked_sub(age).filter(|_| days > 0) else {
+        return Ok(());
+    };
+    let directory = ProfileDir::open(root, false)?;
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let ours = name.to_str().filter(|name| {
+            let id = name.split('.').next().unwrap_or_default();
+            id.len() < name.len() && scoped_id(id)
+        });
+        let meta = entry.path().symlink_metadata()?;
+        if let Some(name) = ours
+            && meta.is_file()
+            && meta.modified()? < cutoff
+        {
+            directory.remove(name)?;
+        }
+    }
+    Ok(())
+}
+
 /// A conversation and where it is kept.
 pub struct Session {
     pub conv: Conversation,
@@ -530,6 +559,29 @@ impl Session {
         c.root = Some(root);
         ensure!(c.current_owner(p) && c.retained(), "Session unavailable");
         Ok(c)
+    }
+
+    /// A new chat with the people in a call. It works in the folder that keeps it, since it has
+    /// nothing to do with any of the user's.
+    pub fn callers(p: &Profile, effort: &str) -> Result<Self> {
+        let _guard = session_lock(p)?;
+        let sessions = p.state.join("sessions");
+        ProfileDir::open(&sessions, true)?.restrict()?;
+        let root = sessions.join(CALLERS);
+        let generation = generation(&root)?;
+        let root = storage::canonical(&root)?;
+        expire_calls(&root, p.number("privacy", "keep_days", 30))?;
+        let mut c = Self::new(&root, effort);
+        c.generation = Some(generation);
+        c.conv.meta["owner"] = json!(account(p)?);
+        c.conv.meta["project"] = json!(folder_id(&root)?);
+        c.conv.meta["kind"] = json!(CALLERS);
+        c.root = Some(root);
+        ensure!(c.current_owner(p) && c.retained(), "Session unavailable");
+        Ok(c)
+    }
+    pub fn folder(&self) -> &Path {
+        &self.folder
     }
 
     fn load(&mut self, directory: &Path) -> Result<()> {

@@ -30,14 +30,16 @@ on Linux with PipeWire.
 sound counts only after PipeWire shows that nothing else feeds it. The microphone is never used, and what Jarvis
 itself plays is left out. In a private PipeWire 1.6.12 on 2026-12-22, a recorder tied this way ignored an order to move to
 another stream, and one without the tie moved. Speech goes to the signed-in server, as it does for hands-free listening. Speech without the
-wake word is dropped there. The client says so before the first start, and that the people in the call should know.
+wake word is dropped there. The client says so at each start, and that the people in the call should know.
 
 **Fixed at the start.** No other mode, resumed chat, one-shot request or command leads in or out. The chat is saved as its own
 kind: a normal chat never lists, resumes or reads it, and it never reads another. The keyboard scrolls, stops an
 answer and quits.
 
 **Who speaks.** Everyone in the call is one caller, never the owner. A request starts with the wake word, or follows within
-10 seconds of an answer. Requests run one after another, within the account's limits.
+10 seconds of an answer. Only speech that begins in that time counts, one answer allows one such request, and words that
+repeat the answer are dropped, since a caller's microphone can send Jarvis's voice back. The model may also stay silent when the
+words were not meant for it. Requests run one after another, at most three wait, and the account's limits hold.
 
 **What a caller can do** is a list of tool names in `contracts/`: answer, calculate, time, weather, web search and
 reading, and on Spotify playback, the queue, what plays now, and the names and sizes of the playlists. Three of them do
@@ -78,6 +80,7 @@ Discord is working on sound per app, which may change all of this.
 - **Good:** testers get the mode too, and each account's callers reach that account alone.
 - **Bad:** the released client now contains the capture of an app's sound, which ADR 0062 kept on the host.
 - **Bad:** callers hear everything the PC plays while its sound is shared.
+- **Bad:** the server knows that callers ask only because the client says so. A changed client is simply its user.
 - **Bad:** a real call has not been tested, nor how the model handles callers who press it.
 
 PC audio leaves the voice service in a later change. Until then ADR 0003 and 0031 hold for it.

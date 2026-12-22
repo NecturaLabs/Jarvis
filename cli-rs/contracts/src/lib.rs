@@ -42,6 +42,8 @@ pub const HELP: &str = include_str!("../../../contracts/help.json");
 pub const REPLIES: &str = include_str!("../../../contracts/replies.json");
 /// The rules every request to the model begins with, before what the engine adds.
 pub const SYSTEM: &str = include_str!("../../../contracts/guides/system.md");
+/// The rules a request of the people in a call begins with, in place of those.
+pub const CALLERS_GUIDE: &str = include_str!("../../../contracts/guides/callers.md");
 /// The security guide the server ships as a skill, with its front matter.
 pub const SECURITY_GUIDE: &str = include_str!("../../../contracts/guides/security-guidance.md");
 

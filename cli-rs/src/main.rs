@@ -5,6 +5,7 @@ mod acp;
 #[cfg(feature = "voice")]
 mod audio;
 
+mod callers;
 mod help;
 mod host;
 mod interactive;
@@ -74,6 +75,9 @@ struct Args {
     /// Start with hands-free listening enabled.
     #[arg(long)]
     listen: bool,
+    /// Let the people in a call talk to Jarvis, and nobody else, until it ends.
+    #[arg(long)]
+    pc_audio: bool,
     /// Set the project directory.
     #[arg(long)]
     folder: Option<PathBuf>,
@@ -215,7 +219,20 @@ impl Reply {
 impl Args {
     fn invalid_options(&mut self) -> Option<String> {
         let command = self.name();
-        let problem = if self.yolofr
+        let problem = if self.pc_audio
+            && (self.action.is_some()
+                || self.print.is_some()
+                || self.resume.is_some()
+                || self.folder.is_some()
+                || self.latest
+                || self.read_only
+                || self.yolo
+                || self.yolofr
+                || self.no_voice
+                || self.listen)
+        {
+            "use --pc-audio on its own. Only --effort can go with it."
+        } else if self.yolofr
             && (self.read_only || self.yolo || !matches!(command, "jarvis" | "listen" | "print"))
         {
             "use --yolofr alone for a local CLI session, listen or -p"
@@ -411,6 +428,21 @@ fn one_shot(
     answer.err = code != 0;
     Ok(answer)
 }
+fn callers_mode(p: Profile, args: &Args, cancel: &AtomicBool) -> Result<Reply> {
+    if let Some(why) = callers::closed(&p) {
+        return Ok(Reply::error(1, why));
+    }
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return Ok(Reply::error(2, "jarvis: --pc-audio needs a terminal."));
+    }
+    if p.server().0.is_some() && jarvis_gateway::saved_account(&p.state).is_err() {
+        let login = account::login(&p, None, true, cancel)?;
+        if login.code != 0 {
+            return Ok(login);
+        }
+    }
+    callers::run(p, args.effort.as_deref())
+}
 fn dispatch(mut args: Args, agent: bool) -> Result<Reply> {
     let name = args.name();
     if agent && matches!(name, "jarvis" | "acp" | "login" | "listen") {
@@ -455,6 +487,9 @@ fn dispatch(mut args: Args, agent: bool) -> Result<Reply> {
         ctrlc::set_handler(move || signal.store(true, Ordering::Release))?;
     }
     let Some(action) = args.action.take() else {
+        if args.pc_audio {
+            return callers_mode(p, &args, &cancel);
+        }
         let folder = storage::canonical(&args.folder.clone().unwrap_or(env::current_dir()?))?;
         if args.print.is_some()
             || (!io::stdin().is_terminal() && args.resume.is_none() && !args.latest && !args.listen)

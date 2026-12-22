@@ -34,6 +34,8 @@ pub struct Client {
     access: bool,
     /// The people in a call ask, not the user (ADR 0078).
     for_callers: bool,
+    /// What they said in this request.
+    heard: String,
 }
 pub type Runtime = jarvis_engine::agent::Runtime<Client>;
 
@@ -78,6 +80,16 @@ pub fn abilities(channel: &str) -> Abilities {
             outside: "file".into(),
             ..all
         },
+        // The people in a call. They get no folder, no notes and no way to say yes.
+        "callers" => Abilities {
+            waits: true,
+            hears: true,
+            strict_targets: true,
+            streams: true,
+            progress: true,
+            person: "the caller".into(),
+            ..all
+        },
         _ => unreachable!("no channel is called {channel:?}"),
     }
 }
@@ -95,10 +107,12 @@ pub fn open(
     let folder = storage::canonical(&folder)?;
     let mut gateway = Gateway::new(p.state.clone()).map_err(anyhow::Error::msg)?;
     let identity = folder_id(&folder)?;
-    let access = storage::trusted(&p)?.contains(folder.to_str().context("Invalid folder")?)
-        || (channel != "editor" && matches!(mode, "yolo" | "yolofr"));
+    let callers = channel == "callers";
+    let access = !callers
+        && (storage::trusted(&p)?.contains(folder.to_str().context("Invalid folder")?)
+            || (channel != "editor" && matches!(mode, "yolo" | "yolofr")));
     ensure!(
-        access || channel == "editor",
+        access || callers || channel == "editor",
         "Trust the starting folder in a terminal first"
     );
     let sid = &session.conv.sid[session.conv.sid.len().saturating_sub(12)..];
@@ -140,8 +154,20 @@ pub fn open(
         identity,
         access,
         for_callers: false,
+        heard: String::new(),
     };
-    Ok(Runtime::new(host, abilities(channel), mode, effort))
+    let mut rt = Runtime::new(host, abilities(channel), mode, effort);
+    if callers {
+        serve_callers(&mut rt)?;
+    }
+    Ok(rt)
+}
+
+/// Start the agent for the people in a call, in a chat and a folder that hold nothing of the user's.
+pub fn open_for_callers(p: Profile, effort: &str) -> Result<Runtime> {
+    let session = Session::callers(&p, effort)?;
+    let folder = session.folder().to_owned();
+    open(p, folder, "callers", "ask", effort, session)
 }
 
 /// The files and pictures of one message, read once.
@@ -164,25 +190,33 @@ pub fn submission(attachments: &[Value]) -> Result<Submission> {
     })
 }
 
+/// Ends a request of callers without an answer. It is not in the catalog, since a user who typed
+/// something always means Jarvis.
+const SILENT: &str = "stay_silent";
+const SILENT_ABOUT: &str = "Say nothing. Call it alone when what was heard was not said to you, or only repeats your own answer.";
+
 fn not_for_callers() -> Value {
     json!({"ok":false,"reason":"blocked","text":callers::refusal()})
 }
 
 /// Work for the people in a call from now on. There is no way back.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the mode that begins it comes with the next change"
-    )
-)]
-pub fn serve_callers(rt: &mut Runtime) -> Result<()> {
-    rt.given = Given::default()
-        .narrow(callers::schemas())
+fn serve_callers(rt: &mut Runtime) -> Result<()> {
+    let silent = json!({"group":"core","effect":false,"origin":"own","schema":{"type":"function","function":{
+        "name":SILENT,"description":SILENT_ABOUT,
+        "parameters":{"type":"object","properties":{},"additionalProperties":false}}}});
+    rt.given = Given::new(vec![(SILENT.into(), serde_json::from_value(silent)?)])
+        .and_then(|own| own.narrow(callers::schemas()))
         .map_err(anyhow::Error::msg)?;
     rt.host.for_callers = true;
     rt.host.gateway.serve_callers();
     Ok(())
+}
+
+impl Client {
+    /// What was heard in the call, before the request that answers it.
+    pub fn hear(&mut self, words: &str) {
+        words.clone_into(&mut self.heard);
+    }
 }
 
 impl Host for Client {
@@ -304,6 +338,9 @@ impl Tools for Client {
         cancel: &AtomicBool,
         approve: &mut dyn FnMut(Value) -> String,
     ) -> Result<Value> {
+        if self.for_callers && call.name == SILENT {
+            return Ok(json!({"ok":true,"text":"Nothing was said.","quiet":"Nothing was said."}));
+        }
         // They were not shown the rest. A model that names it anyway gets this.
         if self.for_callers && !callers::may(call.name, call.args) {
             return Ok(not_for_callers());
@@ -370,6 +407,11 @@ impl Workspace for Client {
     }
     fn user_words(&mut self, words: &str) {
         self.local.user_words(words);
+        if self.for_callers {
+            // Theirs are the only words of the request. A page that was read may not name what is
+            // played, and a sum may be made of the numbers they said.
+            self.local.user_words(&self.heard);
+        }
     }
     fn begin_message(&mut self) {
         self.local.begin_message();
@@ -417,6 +459,20 @@ impl Workspace for Client {
     }
     fn interrupted_changes(&self) -> String {
         self.local.interrupted_changes()
+    }
+    fn opening(&self) -> Option<String> {
+        self.for_callers.then(|| {
+            let clock = if self.settings().day_clock {
+                "24-hour"
+            } else {
+                "12-hour"
+            };
+            let guide = jarvis_contracts::CALLERS_GUIDE.trim_end();
+            format!(
+                "{guide}\n\nToday is {}. Say times in the {clock} clock.",
+                self.today()
+            )
+        })
     }
     fn preferences(&self) -> Value {
         if self.for_callers {
@@ -502,19 +558,24 @@ pub mod tests {
     use super::*;
     use std::{fs, path::Path};
 
+    /// Signed in at this server, with every folder of its own.
+    pub fn profile(root: &Path, server: &str) -> Profile {
+        let p = Profile {
+            state: root.join("state"),
+            config: root.join("config"),
+            cache: root.join("cache"),
+            settings: Default::default(),
+        };
+        sign_in(&p.state, server, "fixed");
+        p
+    }
     /// A signed-in chat in a trusted folder.
     pub fn chat(server: &str) -> Result<(tempfile::TempDir, Runtime)> {
         let tmp = tempfile::tempdir()?;
         let folder = tmp.path().join("project");
         fs::create_dir(&folder)?;
         let folder = storage::canonical(&folder)?;
-        let p = Profile {
-            state: tmp.path().join("state"),
-            config: tmp.path().join("config"),
-            cache: tmp.path().join("cache"),
-            settings: Default::default(),
-        };
-        sign_in(&p.state, server, "fixed");
+        let p = profile(tmp.path(), server);
         jarvis_local::trust(&folder, &p.state).unwrap();
         let conv = Session::terminal(&p, &folder, "low", None)?;
         let rt = open(p, folder, "interactive", "ask", "low", conv)?;
@@ -536,38 +597,85 @@ pub mod tests {
     #[test]
     fn each_way_to_use_the_client_has_its_own_abilities() {
         type Has = fn(&Abilities) -> bool;
-        let ways = ["interactive", "one-shot", "listen", "editor"];
+        let ways = ["interactive", "one-shot", "listen", "editor", "callers"];
         // In that order: whether it can.
-        let table: [(&str, Has, [bool; 4]); 17] = [
-            ("unlimited", |a| a.unlimited, [true, true, true, false]),
-            ("waits", |a| a.waits, [true, false, false, false]),
-            ("asks", |a| a.asks, [true, false, false, false]),
-            ("unattended", |a| a.unattended, [false, true, false, false]),
-            ("auto_edits", |a| a.auto_edits, [true, true, true, false]),
+        let table: [(&str, Has, [bool; 5]); 20] = [
+            (
+                "unlimited",
+                |a| a.unlimited,
+                [true, true, true, false, false],
+            ),
+            ("waits", |a| a.waits, [true, false, false, false, true]),
+            ("asks", |a| a.asks, [true, false, false, false, false]),
+            (
+                "unattended",
+                |a| a.unattended,
+                [false, true, false, false, false],
+            ),
+            (
+                "auto_edits",
+                |a| a.auto_edits,
+                [true, true, true, false, false],
+            ),
             (
                 "changes_mode",
                 |a| a.changes_mode,
-                [true, false, false, false],
+                [true, false, false, false, false],
             ),
             (
                 "saves_notes",
                 |a| a.saves_notes,
-                [true, false, false, false],
+                [true, false, false, false, false],
             ),
-            ("reads_notes", |a| a.reads_notes, [true, true, true, false]),
-            ("documents", |a| a.documents, [true, true, true, false]),
+            (
+                "reads_notes",
+                |a| a.reads_notes,
+                [true, true, true, false, false],
+            ),
+            (
+                "documents",
+                |a| a.documents,
+                [true, true, true, false, false],
+            ),
             (
                 "serves_sites",
                 |a| a.serves_sites,
-                [true, false, false, false],
+                [true, false, false, false, false],
             ),
-            ("pictures", |a| a.pictures, [true, false, false, false]),
-            ("cites", |a| a.cites, [true, false, false, true]),
-            ("streams", |a| a.streams, [true, false, false, true]),
-            ("progress", |a| a.progress, [true, false, false, false]),
-            ("activity", |a| a.activity, [false, false, false, true]),
-            ("drafts", |a| a.drafts || a.checkpoints, [false; 4]),
-            ("outside", |a| a.outside == "web", [true, true, true, false]),
+            (
+                "pictures",
+                |a| a.pictures,
+                [true, false, false, false, false],
+            ),
+            ("cites", |a| a.cites, [true, false, false, true, false]),
+            ("streams", |a| a.streams, [true, false, false, true, true]),
+            (
+                "progress",
+                |a| a.progress,
+                [true, false, false, false, true],
+            ),
+            (
+                "activity",
+                |a| a.activity,
+                [false, false, false, true, false],
+            ),
+            ("drafts", |a| a.drafts || a.checkpoints, [false; 5]),
+            (
+                "outside",
+                |a| a.outside == "web",
+                [true, true, true, false, true],
+            ),
+            ("hears", |a| a.hears, [false, false, false, false, true]),
+            (
+                "strict_targets",
+                |a| a.strict_targets,
+                [false, false, false, false, true],
+            ),
+            (
+                "person",
+                |a| a.person == "the caller",
+                [false, false, false, false, true],
+            ),
         ];
         for (name, has, expected) in table {
             assert_eq!(ways.map(|way| has(&abilities(way))), expected, "{name}");

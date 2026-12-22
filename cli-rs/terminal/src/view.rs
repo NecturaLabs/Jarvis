@@ -280,7 +280,7 @@ impl App {
                 apps,
                 w,
                 self.exiting.is_some(),
-                self.busy.is_some(),
+                callers::at_work(self),
             ));
         } else if bottom == 1 {
             let label = self

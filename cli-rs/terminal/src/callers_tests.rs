@@ -116,6 +116,18 @@ fn the_keys_scroll_stop_an_answer_and_quit() {
         app.receive(json!({"type":"answer","text":"","cancelled":true}));
         assert!(!app.done);
     }
+    // An answer that is being said is stopped the same way, though the work on it is over.
+    for stop in [K::Esc, K::Char('c')] {
+        app.receive(json!({"type":"status","speaking":true}));
+        assert!(screen(&mut app, 80, 24)[23].ends_with("ESC to stop"));
+        let mods = if stop == K::Esc { M::NONE } else { M::CONTROL };
+        modified(&mut app, stop, mods);
+        assert_eq!(sent(&rx), [json!({"type":"cancel"})]);
+        assert!(screen(&mut app, 80, 24)[23].ends_with("CTRL+C twice to exit"));
+        app.receive(json!({"type":"status","speaking":false}));
+        key(&mut app, K::Esc);
+        assert!(sent(&rx).is_empty());
+    }
     ctrl(&mut app, 'c');
     assert!(!app.done);
     assert!(screen(&mut app, 80, 24)[23].ends_with("CTRL+C again to exit"));

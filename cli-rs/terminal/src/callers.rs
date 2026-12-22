@@ -5,7 +5,7 @@ use crate::{
     text::{Ink, Row, cells, clean, fit},
 };
 use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 /// The apps whose sound Jarvis hears, if callers are in control.
@@ -28,11 +28,11 @@ pub(crate) fn key(app: &mut App, key: KeyEvent, height: usize) {
         K::Down => app.history.scroll(1),
         K::End => app.history.follow(),
         K::Char('o') if ctrl => app.history.toggle(None),
-        K::Esc => app.cancel(),
+        K::Esc => stop(app),
         K::Char('d') if ctrl => app.quit(),
         K::Char('c') if ctrl => {
-            if app.busy.is_some() {
-                app.cancel();
+            if at_work(app) {
+                stop(app);
             } else if app.exiting.is_some_and(|until| until > Instant::now()) {
                 app.quit();
             } else {
@@ -40,6 +40,19 @@ pub(crate) fn key(app: &mut App, key: KeyEvent, height: usize) {
             }
         }
         _ => {}
+    }
+}
+
+/// Whether there is something to stop: Jarvis works on an answer, or says it.
+pub(crate) fn at_work(app: &App) -> bool {
+    app.busy.is_some() || app.data["speaking"] == true
+}
+fn stop(app: &mut App) {
+    if app.busy.is_some() {
+        app.cancel();
+    } else if at_work(app) {
+        app.data["speaking"] = json!(false);
+        app.send(json!({"type":"cancel"}));
     }
 }
 
