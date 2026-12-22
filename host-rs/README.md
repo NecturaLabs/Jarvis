@@ -36,7 +36,7 @@ Holds Jarvis Web's address in front of the Python server
 | `store/inside.rs` | A profile's folders opened without following a link |
 | `shown.rs` | What is shown of a saved reply: its steps and todos, masked again |
 | `told.rs` | What the log says of each request and sign-in, as the Python server says it |
-| `words.rs`, `query.rs`, `pyjson.rs` | Text and queries read and JSON written exactly as Python does |
+| `words.rs`, `query.rs` | Text and queries read exactly as Python does |
 
 `link.rs` and `packages/jarvis-host/src/jarvis_host/webchat/front.py` are the two ends of one protocol.
 Raise `PROTOCOL` in both when a message changes. The Python server refuses a program with another number
@@ -103,6 +103,21 @@ Python programs compare that with their own reading when they start
 
 Raise `PROTOCOL` in `ctl/src/main.rs` and `settingscheck.py` when the answer changes its form. A new setting goes
 into the contract, the Python model, `docs/configuration.md` and `config.example.toml`; `tests/test_settings_definition.py` says what is missing.
+
+## `services`: the units and the model server's profile
+
+A library for `jarvisctl`, which does not use it yet: Python's `services.py` still writes these files. Both write from
+`contracts/services.json`, and answer the cases in `contracts/cases/services.json` with the same bytes.
+
+| File | Holds |
+|---|---|
+| `services/src/units.rs` | The systemd user units, how a value is written into one, and why they are as they are |
+| `services/src/profile.rs` | The profile the model server starts with: its run config with Jarvis's limits |
+| `services/src/runconfig.rs` | Strata's run config of a model, and the model's name |
+| `services/src/engine.rs` | What is installed of Strata: paths moved to the version in use, the picture reader |
+| `services/src/strata.rs`, `place.rs` | `[strata]` in both modes, and where Jarvis's files are |
+| `services/src/files.rs` | Files written whole, and private ones |
+| `services/src/python.rs` | Numbers and errors as Python writes them |
 
 ## `engine`: `jarvis-engine`
 

@@ -1,0 +1,79 @@
+//! `contracts/services.json`: the units, the numbers and the words Python has too.
+
+use std::{collections::HashMap, sync::LazyLock};
+
+use serde::Deserialize;
+use serde_json::{Map, Value};
+
+use crate::Refused;
+
+pub static CONTRACT: LazyLock<Contract> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../contracts/services.json"))
+        .expect("contracts/services.json is what this was built with")
+});
+
+#[derive(Deserialize)]
+pub struct Contract {
+    /// Lines that more than one unit has, or that a unit has only sometimes.
+    pub blocks: HashMap<String, Vec<String>>,
+    pub units: HashMap<String, Vec<String>>,
+    pub memory_check: MemoryCheck,
+    /// The voice service's memory, without a speech model held in it.
+    pub voice_memory_gib: u64,
+    /// How much of `MemoryHigh` `MemoryMax` is.
+    pub memory_max_percent: u128,
+    pub profile: Profile,
+    said: HashMap<String, String>,
+}
+
+#[derive(Deserialize)]
+pub struct MemoryCheck {
+    /// The shell's part of the check: only this exit of the check itself keeps the server from
+    /// starting. One that is missing, will not run or crashes must not: systemd takes any exit
+    /// from 1 to 254 as a reason to skip the start.
+    pub only_if_short: String,
+}
+
+#[derive(Deserialize)]
+pub struct Profile {
+    /// Strata's picture reader on the processor, in the folder of each engine.
+    pub reader: String,
+    /// The same on an AMD card, beside it.
+    pub gpu_reader: String,
+    pub most_reader_threads: usize,
+    /// What the reader makes of one picture at most, which Jarvis counts each one as.
+    pub picture_tokens: u64,
+    /// Longer, and a list of models cuts the name or what follows it.
+    pub title_characters: usize,
+    /// Keys of a run config that are about one launch, not about the model.
+    pub launch_keys: Vec<String>,
+    /// The options Strata keeps together, which load a speed projection.
+    pub projection_flags: Vec<String>,
+    /// The engine's options with a size, each with its setting in `[strata]`. A size of 0 is not
+    /// passed on.
+    pub sizes: Map<String, Value>,
+}
+
+/// Why something is refused: the contract's sentence `name` about these things.
+pub fn refused(name: &str, about: &[(&str, &str)]) -> Refused {
+    Refused(filled(&CONTRACT.said[name], about))
+}
+
+/// Puts each value in place of its `{name}`. What a value holds is not looked at again.
+pub fn filled(text: &str, values: &[(&str, &str)]) -> String {
+    let mut whole = String::new();
+    let mut rest = text;
+    while let Some((before, name, after)) = next_name(rest) {
+        let value = values.iter().find(|(known, _)| *known == name);
+        whole.push_str(before);
+        whole.push_str(value.expect("every name of the contract is given").1);
+        rest = after;
+    }
+    whole + rest
+}
+
+fn next_name(text: &str) -> Option<(&str, &str, &str)> {
+    let (before, rest) = text.split_once('{')?;
+    let (name, after) = rest.split_once('}')?;
+    Some((before, name, after))
+}

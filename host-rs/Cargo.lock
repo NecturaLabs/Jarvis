@@ -866,6 +866,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-services"
+version = "0.1.0"
+dependencies = [
+ "jarvis-program",
+ "jarvis-settings",
+ "jarvis-system",
+ "regex",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "jarvis-settings"
 version = "0.1.0"
 dependencies = [
