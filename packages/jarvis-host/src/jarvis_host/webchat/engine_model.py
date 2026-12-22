@@ -25,6 +25,7 @@ from jarvis.model import (
     ModelMissingError,
     Thinking,
 )
+from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
@@ -36,6 +37,7 @@ log = logging.getLogger(__name__)
 
 MAX_TOKENS: Final = 65_536 + 32_768  # the engine's own limits for a reply and for thinking
 CHARS_PER_TOKEN: Final = 4
+MOST_WAITING: Final = 8  # calls in line of one request; each may be megabytes long
 WAIT_S: Final = 0.1
 END_S: Final = 5.0  # a stopped call returns at once; the rest is for a slow socket
 
@@ -87,7 +89,13 @@ class ModelCalls:
     _characters: int = 0
 
     def ask(self, call: Call) -> None:
-        """Put a call in line: it starts when the model's turn is given to this request."""
+        """Put a call in line: it starts when the model's turn is given to this request.
+
+        Raises:
+            WorkspaceError: more calls wait than the engine ever makes at once.
+        """
+        if len(self._waiting) >= MOST_WAITING:
+            raise WorkspaceError
         self._waiting.append(call)
         self._next()
 
@@ -168,7 +176,7 @@ class ModelCalls:
         if body.get("temperature") == 0:  # a question with a fixed choice of answers
             model = model.with_mode_settings(model.config.model_copy(update={"temperature": 0.0}))
         return model.chat(
-            objs(body.get("messages")),
+            messages(body.get("messages")),
             objs(body.get("tools")),
             require_tool=_required(body.get("tool_choice")),
             timeout_s=call.seconds,
@@ -229,6 +237,21 @@ class OwnCalls:
         finally:
             self.calls.done.put(call)
             self.calls.wake()
+
+
+def messages(raw: object) -> list[dict[str, Any]]:
+    """Return the messages of a call. Of a picture only its own bytes pass, never an address."""
+    asked = objs(raw)
+    for message in asked:
+        if isinstance(parts := message.get("content"), list):
+            message["content"] = [part for part in objs(parts) if _shown(part)]
+    return asked
+
+
+def _shown(part: Mapping[str, object]) -> bool:
+    if part.get("type") == "image_url":
+        return str(obj(part.get("image_url")).get("url")).startswith("data:image/")
+    return part.get("type") == "text" and isinstance(part.get("text"), str)
 
 
 def _count(raw: object, most: int) -> int:

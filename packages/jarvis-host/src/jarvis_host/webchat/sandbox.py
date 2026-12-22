@@ -910,12 +910,14 @@ def read_reply(  # ruff: ignore[too-many-parameters] - the worker's pipe and wha
     silent_s: float = ALIVE_S,
     longest: int = MAX_LINE,
     wake: int | None = None,
+    pending: bytearray | None = None,
 ) -> str:
     """Read the worker's events from `fd` until its reply is done; return the reply.
 
     The worker has `timeout` seconds, and the time its videos took to watch and its turns took to
     come besides. One that writes nothing for `silent_s` (its heartbeat comes every 10 s) is ended.
     `feed` runs at least five times a second, and at once when the eventfd `wake` is written to.
+    `pending` is given to go on later in the middle of a line.
 
     Raises:
         ModelCancelledError: the turn was stopped.
@@ -923,7 +925,7 @@ def read_reply(  # ruff: ignore[too-many-parameters] - the worker's pipe and wha
         WorkspaceError: it wrote a line too long.
     """
     start = seen = time.monotonic()
-    pending = bytearray()
+    pending = bytearray() if pending is None else pending
     relay = events.relay
     sources = [fd] if wake is None else [fd, wake]
     # The time a video takes to watch, or the request waits for the model's turn, is the turn's
@@ -947,7 +949,7 @@ def read_reply(  # ruff: ignore[too-many-parameters] - the worker's pipe and wha
         if b"\n" not in chunk:  # a long line is not copied again for each piece of it
             continue
         lines = bytes(pending).split(b"\n")
-        pending = bytearray(lines.pop())
+        pending[:] = lines.pop()
         for line in lines:
             if len(line) > longest:
                 raise WorkspaceError

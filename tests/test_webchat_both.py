@@ -7,6 +7,7 @@ A test here names what a user gets, never how one of the two programs does it.
 import contextlib
 import io
 import json
+import sqlite3
 import threading
 from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -70,6 +71,7 @@ def _served(model: ListModel) -> Generator[str]:
                     asked["messages"],
                     asked.get("tools", []),
                     require_tool=wanted,
+                    max_tokens=asked["max_tokens"],
                     cancelled=lambda: False,
                 )
             )
@@ -305,6 +307,44 @@ def test_memory_is_kept_and_recalled_in_the_next_chat(web: Program) -> None:
     assert "I sail a small boat" in system["content"]
 
 
+def _remembered(web: Program) -> list[tuple[str, bool]]:
+    path = web.profile() / "state" / "jarvis" / "memory.sqlite"
+    with contextlib.closing(sqlite3.connect(path)) as store:
+        return [
+            (text, bool(mark)) for text, mark in store.execute("SELECT text, outside FROM memories")
+        ]
+
+
+def test_a_memory_is_marked_when_the_chat_holds_text_from_outside(web: Program) -> None:
+    file = io.BytesIO()
+    Image.new("RGB", (8, 8), "teal").save(file, "PNG")
+    picture = Picture("image", "image/png", file.getvalue(), 8, 8)
+    read = {"request": "", "reply": "", "outside": "web", "private": False}
+    earlier = [
+        {"role": "user", "content": "What does the page say?"},
+        {"role": "assistant", "content": "It is about boats.", "memory": read},
+    ]
+    cases: list[tuple[str, dict[str, Any], bool]] = [
+        ("The user sails a dinghy.", {}, False),
+        ("The user owns a kayak.", {"history": earlier}, True),
+        ("The user rows a skiff.", {"vision": True, "pictures": [picture]}, True),
+    ]
+    for n, (text, more, _) in enumerate(cases):
+        model = ListModel([web.called("memory_save", text=text, topics=["boat"]), said("Noted.")])
+        web.ask(model, "Remember that about me.", session=f"20261222-10150{n}-aaaaaa", **more)
+    assert _remembered(web) == [(text, marked) for text, _, marked in cases]
+
+
+def test_the_model_may_think_harder(web: Program) -> None:
+    model = ListModel([web.called("think_harder", effort="medium"), said("Noon.")])
+    told = web.ask(model, "When is high water?", effort="low")
+    assert told.reply == "Noon."
+    (first,) = _results(model)
+    assert first.startswith("From now on in this request you think at medium effort.")
+    (before, after) = (asked["max_tokens"] for asked in model.given)
+    assert before < after
+
+
 def test_an_instruction_is_kept_only_in_the_users_words(web: Program) -> None:
     words = "Always answer in metres."
     model = ListModel(
@@ -346,7 +386,8 @@ def test_an_artifact_is_made_changed_listed_and_deleted(web: Program) -> None:
     assert "tide-notes.md" in _results(model)[1]
 
 
-def test_a_site_is_looked_at_and_handed_over_as_it_was_built(web: Program) -> None:
+@pytest.mark.parametrize("folder", [" in the folder site", ""])
+def test_a_site_is_looked_at_and_handed_over_as_it_was_built(web: Program, folder: str) -> None:
     page = "<!doctype html><title>Tides</title><p>High at noon.</p>"
     model = ListModel(
         [
@@ -358,7 +399,7 @@ def test_a_site_is_looked_at_and_handed_over_as_it_was_built(web: Program) -> No
         ],
         scope={"label": "CHANGE", "site": "build"},
     )
-    told = web.ask(model, "Build a page of the tides in the folder site and host it for me.")
+    told = web.ask(model, f"Build a page of the tides{folder} and host it for me.")
     assert "Open the final build with browser_preview" in _results(model)[1]
     build = fingerprint(collect(web.files(), "site"))
     made = {"action": "build", "path": "site", "build": build, "visibility": "private"}

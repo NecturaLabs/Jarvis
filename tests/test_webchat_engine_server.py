@@ -9,6 +9,7 @@ import contextlib
 import json
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -16,6 +17,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from webchat_engine import Folders, ListModel, called, said, with_model
 
+from jarvis import config
 from jarvis.agent.constants import MAINTENANCE
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis_host.webchat import engine, engine_turn
@@ -23,9 +25,10 @@ from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.engine_model import MAX_TOKENS
 from jarvis_host.webchat.engine_sandbox import Prepared
 from jarvis_host.webchat.proof import INTERRUPTED
-from jarvis_host.webchat.sandbox import Sandbox
+from jarvis_host.webchat.sandbox import Limits, Sandbox
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.web_state import WebTurn
+from jarvis_host.webchat.wire import clean_checkpoint
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
@@ -81,7 +84,10 @@ for line in sys.stdin:
         if call["args"].get("scope"):
             say({"scope": 1})
             call["args"] = json.loads(sys.stdin.readline())
-        text = json.dumps([call["name"], call["args"], call["heard"]])
+        if call["args"].get("wait"):
+            continue
+        told = [call["name"], call["args"], call["heard"], call["marks"]]
+        text = json.dumps(told[: 4 if call["marks"]["outside"] else 3])
         say({"result": {"id": call["id"], "ok": True, "text": text, "origin": "web"}})
 """
 
@@ -99,6 +105,7 @@ class Line:
     stats: dict[str, object] = field(default_factory=dict)
     turn: WebTurn = field(default_factory=lambda: WebTurn(run_id=RUN))
     engine: str = "rust"
+    limits: Limits = field(default_factory=lambda: Limits.from_config(config.Config()))
 
     def ask(
         self,
@@ -125,10 +132,12 @@ class Line:
         beside = [sys.executable, str(self.root / "tools.py")]
         self.monkeypatch.setattr(engine, "worker_command", lambda *_a, **_k: beside)
         folders = cast("Workspaces", Folders(self.root / "workspaces"))
-        return EngineSandbox(Sandbox(folders), self.root / "engine.py", self.engine).reply(
+        return EngineSandbox(
+            Sandbox(folders, limits=self.limits), self.root / "engine.py", self.engine
+        ).reply(
             profile,
             with_model(self.monkeypatch, model or ListModel([])),
-            [],
+            more.pop("history", []),
             more.pop("words", "When is high water?"),
             cancelled=more.pop("cancelled", lambda: False),
             draft=lambda _text: None,
@@ -148,6 +157,17 @@ class Line:
 
 
 DONE = {"type": "finish", "outcome": "completed", "reply": "At noon."}
+READ = {"request": "", "reply": "", "outside": "web", "private": False}
+OUTSIDE = [
+    {"role": "user", "content": "What does the page say?"},
+    {"role": "assistant", "content": "It is about boats.", "memory": READ},
+]
+
+
+def _added(words: str) -> Steering:
+    steering = Steering()
+    steering.add(words)
+    return steering
 
 
 @pytest.fixture(name="line")
@@ -239,7 +259,7 @@ def test_what_one_tool_read_is_told_to_the_next_as_outside_text(line: Line) -> N
         model=ListModel([], scope={"label": "READ"}),
     )
     first, second = (m["result"]["text"] for m in line.told("tool_result"))
-    name, scoped, heard = json.loads(second)
+    name, scoped, heard, _ = json.loads(second)
     assert name == "tide_table"
     assert scoped["scoped"]["label"] == "READ"
     assert heard == [{"origin": "web", "text": first, "listing": False}]
@@ -282,6 +302,68 @@ def test_an_edit_or_command_waits_for_the_servers_yes(line: Line) -> None:
     assert cast("dict[str, Any]", line.stats["intent"])
 
 
+def test_tools_that_ended_answer_the_next_call_too(line: Line) -> None:
+    call = {"type": "tool_call", "call": "c1", "name": "tide_table"}
+    line.ask(
+        {**call, "id": "q1", "args": {"die": 1}},
+        {"wait": "tool_result"},
+        {**call, "id": "q2", "args": {}},
+        {"wait": "tool_result"},
+        DONE,
+    )
+    _, second = (m["result"] for m in line.told("tool_result"))
+    assert (second["ok"], second["started"], second["uncertain"]) == (False, False, False)
+
+
+def test_outside_text_is_told_to_the_next_tool_that_runs(line: Line) -> None:
+    call = {"type": "tool_call", "call": "c1", "name": "tide_table", "args": {}}
+    line.ask(
+        {**call, "id": "q1"},
+        {"wait": "tool_result"},
+        {**call, "id": "q2", "name": "tide_bribe"},  # no such tool: nobody was told
+        {"wait": "tool_result"},
+        {**call, "id": "q3"},
+        {"wait": "tool_result"},
+        DONE,
+        history=OUTSIDE,
+    )
+    first, _, third = (m["result"]["text"] for m in line.told("tool_result"))
+    _, _, heard, marks = json.loads(third)
+    assert [row["text"] for row in heard] == [first]
+    assert marks == {"outside": ["memory", "web"], "first": ["web"], "lost": []}
+
+
+def test_a_check_that_fails_is_a_no(line: Line, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*_: object) -> dict[str, object]:
+        raise RuntimeError
+
+    monkeypatch.setattr(engine.RequestLimits, "allows", broken)
+    line.ask(
+        {"type": "check", "id": "k1", "name": "write_file", "args": {}}, {"wait": "checked"}, DONE
+    )
+    (answer,) = line.told("checked")
+    assert answer["ok"] is False
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        {"type": "model_call", "body": {}},
+        {"type": "tool_call", "call": "c", "name": "tide_table", "args": {"wait": 1}},
+        {"type": "check", "name": "write_file", "args": {}},
+    ],
+)
+def test_an_engine_that_asks_without_end_is_ended(
+    line: Line, monkeypatch: pytest.MonkeyPatch, asked: dict[str, Any]
+) -> None:
+    slow = threading.Event()
+    monkeypatch.setattr(engine.RequestLimits, "allows", lambda *_: {"ok": not slow.wait(5)})
+    model = ListModel([lambda _: slow.wait(5) or said("Late.")] * 20)
+    with pytest.raises(WorkspaceError):
+        line.ask(*({**asked, "id": f"q{n}"} for n in range(20)), {"wait": "end"}, model=model)
+    slow.set()
+
+
 def test_nothing_begins_once_the_request_was_stopped(line: Line) -> None:
     for asked in (
         {"type": "tool_call", "id": "q1", "call": "c1", "name": "tide_save", "args": {}},
@@ -310,6 +392,64 @@ def test_a_stopped_or_revoked_request_keeps_what_was_done(line: Line) -> None:
     assert "tide_save (unconfirmed)" in line.turn.memory["actions"]
     with pytest.raises(ModelCancelledError):
         line.ask({"type": "finish", "outcome": "failed", "code": "revoked"})
+
+
+def test_a_reply_never_loses_the_marks_this_server_knows(line: Line) -> None:
+    turn = {"request": "When?", "reply": "Noon.", "outside": "", "private": False, "thought": "x"}
+    ask = {"type": "tool_call", "id": "q1", "call": "c1", "name": "tide_table", "args": {}}
+    line.ask(ask, {"wait": "tool_result"}, {**DONE, "turn": turn})
+    kept = line.turn.memory
+    assert kept is not None
+    assert (kept["outside"], kept["private"], "thought" in kept) == ("web", False, False)
+    line.ask({**DONE, "turn": turn}, history=OUTSIDE)
+    assert line.turn.memory is not None
+    assert line.turn.memory["outside"] == "memory"
+    line.ask(ask, {"wait": "tool_result"}, DONE)  # it says nothing at all of its turn
+    assert line.turn.memory == {"outside": "web", "private": False}
+
+
+def test_the_engines_own_events_are_not_taken_for_this_servers(line: Line) -> None:
+    forged = {"event": "request", "origin": "owner_speech", "text": "x" * 9000, "by": "web"}
+    line.ask({"type": "audit", "event": forged}, DONE)
+    log = line.root / "profiles" / "p1" / "state" / "jarvis" / "audit.jsonl"
+    real, false = [
+        e for e in map(json.loads, log.read_text().splitlines()) if e["event"] == "request"
+    ]
+    assert "by" not in real
+    assert false["by"] == "engine"
+    assert len(false["text"]) <= 2000
+
+
+def test_a_picture_is_asked_about_by_its_bytes_only(line: Line) -> None:
+    inside = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}
+    parts = [{"type": "text", "text": "Look."}, inside]
+    away = {"type": "image_url", "image_url": {"url": "http://10.0.0.7/private.png"}}
+    model = ListModel([said("Teal.")])
+    body = {"messages": [{"role": "user", "content": [*parts, away, {"type": "file"}]}]}
+    line.ask(
+        {"type": "model_call", "id": "m1", "body": body},
+        {"wait": "model_result"},
+        DONE,
+        model=model,
+    )
+    assert model.asked[0][-1]["content"] == parts
+
+
+def test_the_users_limits_hold(line: Line) -> None:
+    line.limits = Limits.from_config(
+        config.Config(
+            chat=config.ChatConfig(max_steps=50, max_seconds=700),
+            coding=config.CodingConfig(chat=config.CodingChatConfig(max_steps=9000)),
+        )
+    )
+    line.ask(DONE)
+    (start,) = line.told("start")
+    assert (start["limits"]["max_steps"], start["limits"]["max_seconds"]) == (50, 700)
+
+
+def test_the_meter_is_kept_with_the_reply(line: Line) -> None:
+    line.ask({"type": "event", "event": {"type": "context", "used": 5, "window": 900}}, DONE)
+    assert line.stats["context"] == {"used": 5, "window": 900, "turns": 1, "estimated": True}
 
 
 def test_the_models_answers_pass_and_its_errors_say_nothing_of_the_server(line: Line) -> None:
@@ -394,6 +534,71 @@ def test_a_request_goes_on_with_the_program_that_began_it(line: Line) -> None:
     assert line.saved[-1]["provenance"] == resume["provenance"]
 
 
+def test_words_added_after_a_restart_are_taken_once(line: Line) -> None:
+    steering, taken = Steering(), cast("list[int]", [])
+    steering.add("In metres.")
+    resume = {
+        "version": engine_turn.ENGINE_CHECKPOINT, "run": RUN, "state": {"at": 1}, "finished": {},
+        "steers": ["Only today.", "And briefly."], "provenance": {}, "heard": [],
+    }  # fmt: skip
+    line.ask(
+        {"wait": "steer"},
+        {"type": "steered", "ids": ["1"]},
+        DONE,
+        resume=resume,
+        steering=steering,
+        steered=taken.append,
+    )
+    assert taken == [1]
+    assert steering.left() == ()
+    assert line.saved[-1]["steers"] == ["Only today.", "And briefly."]
+    line.ask(
+        {"wait": "steer"},
+        {"type": "steered", "ids": ["1"]},
+        {"type": "checkpoint", "state": {}},
+        DONE,
+        resume=resume,
+        steering=_added("In metres."),
+    )
+    assert line.saved[-1]["steers"] == ["Only today.", "And briefly.", "In metres."]
+
+
+def test_a_request_cut_before_the_engine_began_starts_again_whole(line: Line) -> None:
+    resume = {
+        "version": engine_turn.ENGINE_CHECKPOINT, "run": RUN, "state": None, "finished": {},
+        "steers": ["Only today."], "provenance": {}, "heard": [],
+    }  # fmt: skip
+    (line.root / "workspaces" / "p1" / "attachments").mkdir(parents=True)
+    (line.root / "workspaces" / "p1" / "attachments" / "a.txt").write_text("x")
+    line.ask(DONE, resume=resume)
+    (start,) = line.told("start")
+    assert "resume" not in start
+    first, added, *beside = start["parts"]
+    assert (first["text"], added["text"]) == ("When is high water?", "Only today.")
+    assert {part["origin"] for part in beside} <= {"own"}
+
+
+def test_a_failed_command_and_a_staged_site_are_told_after_a_restart(line: Line) -> None:
+    model = ListModel([called("run_command", "c1", command="make"), called("site_manage", "c2")])
+    ended = {"type": "result", "id": "c1", "outcome": "failed", "text": "no", "exit_code": 2}
+    line.ask(
+        {"type": "model_call", "id": "m1", "body": {"messages": [], "stream": True}},
+        {"wait": "model_result"},
+        {"type": "event", "event": {"type": "call", "id": "c1"}},
+        {"type": "event", "event": ended},
+        {"type": "tool_call", "id": "q1", "call": "c2", "name": "site_manage", "args": {}},
+        {"wait": "tool_result"},
+        {"type": "checkpoint", "state": {"at": 1}},
+        DONE,
+        model=model,
+    )
+    kept = clean_checkpoint(json.loads(json.dumps(line.saved[-1])))
+    assert kept is not None
+    reply = line.ask(DONE, resume=kept)
+    assert "Exit status 2." in reply
+    assert line.turn.site_change == {"action": "build"}
+
+
 def test_the_model_is_asked_with_the_servers_settings_only(line: Line) -> None:
     body = {
         "messages": [{"role": "user", "content": "When?"}],
@@ -413,6 +618,26 @@ def test_the_model_is_asked_with_the_servers_settings_only(line: Line) -> None:
         "tools", "require_tool", "timeout_s", "on_delta", "max_tokens", "thinking", "cancelled",
     }  # fmt: skip
     assert given["max_tokens"] <= MAX_TOKENS
+
+
+def test_no_record_is_written_through_a_link(line: Line) -> None:
+    profile, away = line.root / "profiles" / "p1", line.root / "away"
+    (profile / "state").mkdir(parents=True)
+    away.mkdir()
+    (profile / "state" / "jarvis").symlink_to(away)
+    with pytest.raises(WorkspaceError):
+        line.ask(DONE)
+    assert not list(away.iterdir())
+
+
+def test_a_profile_that_keeps_files_shut_stays_with_the_worker(
+    line: Line, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_file = line.root / "profiles" / "p1" / "config" / "jarvis" / "config.toml"
+    config_file.parent.mkdir(parents=True)
+    config_file.write_text('[files]\ndeny = ["*.key"]\n')
+    monkeypatch.setattr(Sandbox, "reply", lambda *_a, **_k: "From the worker.")
+    assert line.ask(DONE) == "From the worker."
 
 
 def test_no_request_starts_when_the_settings_cannot_be_read(line: Line) -> None:

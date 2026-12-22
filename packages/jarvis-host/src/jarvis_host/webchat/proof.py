@@ -1,5 +1,6 @@
 """Private worker receipts and observations. A todo or an answer never enters this record."""
 
+import contextlib
 import hashlib
 import json
 import re
@@ -361,6 +362,7 @@ class Proof:
         self.generation = 0
         self._search_lock = Lock()
         self.outputs: set[str] = set()
+        self.began: int | None = None  # when the request did, if others change files too
         self.preview_content = ""
         self.task: dict[str, str] = {}
         self._captures: dict[str, int] = {}
@@ -777,7 +779,12 @@ class Proof:
 
     def changed_output(self, path: str) -> bool:
         """A fresh build may use the entry file this request produced."""
-        return str(self.edits.root / path / "index.html") in self.outputs
+        file = self.edits.root / path / "index.html"
+        if str(file) in self.outputs:
+            return True
+        with contextlib.suppress(OSError):  # changed by the engine, which writes the files itself
+            return self.began is not None and file.stat().st_ctime >= self.began
+        return False
 
     def allow(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         """Keep independent command and file restrictions for the current request.

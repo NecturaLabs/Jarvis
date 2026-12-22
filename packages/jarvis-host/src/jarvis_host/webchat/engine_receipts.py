@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from jarvis.jsonutil import obj
 from jarvis_host.webchat.proof import WRITERS
 from jarvis_host.webchat.verification import (
     CHANGES_SAVED,
@@ -23,6 +24,7 @@ from jarvis_host.webchat.verification import (
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
 
+_FLAGS = frozenset({"wrote", "acted", "read", "uncertain"})
 # The reasons a note names. Any other refusal is told as one, with its reason in the steps.
 _NAMED = frozenset({"failed", "invalid", "ambiguous", "stale", "exists", "incomplete"})
 
@@ -69,6 +71,22 @@ class Receipts:
             self.commands[command] = "failed", ""
         else:
             self.commands[command] = "blocked", code
+
+    def kept(self) -> dict[str, object]:
+        """Return what a checkpoint keeps, for `restore`."""
+        flags = {name: True for name in _FLAGS if getattr(self, name)}
+        commands = {command: list(ended) for command, ended in self.commands.items()}
+        return {"edits": dict(self.edits), "commands": commands, "flags": flags}
+
+    def restore(self, kept: Mapping[str, object]) -> None:
+        """Take back what `kept` gave before a restart."""
+        self.edits.update({k: v for k, v in obj(kept.get("edits")).items() if isinstance(v, str)})
+        for command, ended in obj(kept.get("commands")).items():
+            match ended:
+                case [str(state), str(why)]:
+                    self.commands[command] = state, why
+        for name in _FLAGS & set(obj(kept.get("flags"))):
+            setattr(self, name, True)
 
     def told(self, reply: str, beside: Collection[str] = (), *, checked: bool = False) -> str:
         """Return the reply under the notes of the engine's tools and those of the profile's.

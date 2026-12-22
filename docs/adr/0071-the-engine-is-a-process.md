@@ -126,8 +126,8 @@ The released `jarvis` client links the engine directly and does not contain this
   model after 15 ms (36 ms at most), 10 MiB while idle.
 - **Bad:** one more program to build and ship with the host, and a protocol to keep compatible while the server
   and the process are updated at different moments. The engine repeats the whole conversation in each
-  `model_call`, so long requests write megabytes to the pipe. Nothing uses the process yet: its speed and
-  behaviour behind the voice and the web are unmeasured.
+  `model_call`, so long requests write megabytes to the pipe. Jarvis Web can use the
+  process ([ADR 0073](0073-jarvis-web-on-the-rust-engine.md)). The voice does not yet.
 
 ## Related
 

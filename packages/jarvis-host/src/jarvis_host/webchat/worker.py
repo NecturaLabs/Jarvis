@@ -468,7 +468,7 @@ def effort_limits(chat: config.ChatConfig, effort: str) -> dict[str, Effort]:
     return {"thinking": level, "thinking_max": ceiling}
 
 
-def _workspace_limits(
+def workspace_limits(
     chat: config.ChatConfig, long_run: config.CodingChatConfig
 ) -> config.ChatConfig:
     """Use a single long-task budget. Explicit chat settings and chosen effort win."""
@@ -1074,7 +1074,7 @@ def web_config(  # ruff: ignore[too-many-parameters] - what one request sets ove
         spotify if spotify and TokenStore(spotify, paths.spotify_token_file()).has_login() else ""
     )
     chat_limits, coding_limits = server_limits(saved, limits)
-    chat_limits = _workspace_limits(chat_limits, coding_limits)
+    chat_limits = workspace_limits(chat_limits, coding_limits)
     thinking = effort_limits(chat_limits, effort or "high")
     sized = _sized(window)
     return saved.model_copy(

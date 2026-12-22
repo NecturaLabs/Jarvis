@@ -25,7 +25,8 @@ process that reads hostile text the key and the network. Option 3 gives it the s
 - `[webchat] engine` is `python` or `rust`, with `python` as the default. `engine_accounts` lists the accounts that
   get the other one. The server reads both when it starts, and without a usable program the Python worker answers.
 - `webchat/engine.py` decides for each request. A request a restart cut goes on with the program that began it:
-  the engine's checkpoint has a version of its own, and one is kept before the engine starts.
+  the engine's checkpoint has a version of its own, and one is kept before the engine starts. That holds after
+  going back too, as long as the engine's program is there and fits the checkout. Else the request is told as interrupted.
 - The server takes only the messages, tools and limits of a model call. The model, the key, the sampling and the turn
   among all requests stay its own. Before each model call, tool and action it checks the sign-in and the stop again.
 - For each command the server opens a proxy and closes it when the command is over. It keeps the record of

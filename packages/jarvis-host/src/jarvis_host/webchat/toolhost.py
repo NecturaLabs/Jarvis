@@ -20,13 +20,16 @@ import re
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self
 
 from jarvis import config
+from jarvis.agent.calls import think_harder
+from jarvis.agent.constants import THINK_HARDER
 from jarvis.agent.failures import failure
 from jarvis.agent.hooks import audit_args
+from jarvis.agent.limits import Limits
 from jarvis.agent.longrun import heard_again, take_in
 from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError, StrataModel
@@ -45,6 +48,7 @@ from jarvis_host.webchat.web_state import restore_web_state, snapshot_web_state
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
+    from jarvis.model import Thinking
     from jarvis.operations import Operation, Registry
     from jarvis.pictures import Picture
     from jarvis_host.app import Jarvis
@@ -57,12 +61,20 @@ ENGINES = FILE_TOOLS | {
     "calculate",
     "no_action",
     "run_command",
-    "think_harder",
     "todo_write",
     "use_tools",
 }
 # Of these the engine takes the words from here, as its own catalog tells of the user's computer.
 SAME_ARGUMENTS = ("calculate", "run_command")
+# The engine's own tools by the operation whose setting holds for them too.
+THEIRS = {
+    "calculate": "calculate",
+    "list_dir": "list_files",
+    "read_file": "read_file",
+    "run_command": "run_command",
+    "search_files": "search_files",
+    "write_file": "write_file",
+}
 # What the engine calls a tool whose own name it keeps for itself.
 RENAMED = {"remember": "keep_instruction"}
 NAMES = {given: name for name, given in RENAMED.items()}
@@ -136,6 +148,8 @@ class ToolHost:
     shown: ShownImages = field(default_factory=ShownImages)
     verified: Callable[[str], bool] = lambda _reply: False
     introduced: set[str] = field(default_factory=set[str])
+    limits: Limits = field(default_factory=Limits)  # how hard the model may think
+    thinking: Thinking | None = None
 
     def described(self) -> dict[str, object]:
         """Return the instructions and tools of a request, for the server to give the engine."""
@@ -152,7 +166,12 @@ class ToolHost:
             "prompt": self.jarvis.agent.instructions(),
             "tools": [definition(op) for op in ops],
             "described": described,
+            "without": {theirs: True for name, theirs in THEIRS.items() if self._denied(name)},
         }
+
+    def _denied(self, name: str) -> bool:
+        op = self.registry.get(name)
+        return op is None or decide(op, name, self.classes).verdict is not Verdict.RUN
 
     def finish(self, message: dict[str, Any]) -> dict[str, object]:
         """Return the reply as `SiteTools.deliver` leaves it, with the change to a site it holds.
@@ -215,7 +234,13 @@ class ToolHost:
         }
         audit.record("tool_result", op=op.name, action=digest, ok=result.ok)
         self.shown.record(entry)
-        return result
+        if op.name != THINK_HARDER:
+            return result
+        result, harder = think_harder(result, self.thinking, self.limits.raised)
+        if harder is not None:
+            self.thinking = harder
+            audit.record("thinking_raised", effort=harder.effort, tokens=harder.tokens)
+        return replace(result, effort=harder.effort if harder is not None else "")
 
     def _answer(self, result: Result, op: Operation | None) -> dict[str, object]:
         """Return a result as the server takes it, with the tool's first note once a request."""
@@ -235,6 +260,7 @@ class ToolHost:
             "acted": result.acted or (result.ok and op is not None and op.side_effect),
             "uncertain": result.uncertain,
             "truncated": result.truncated,
+            **({"effort": result.effort} if result.effort else {}),
             "pictures": [data_url(look) for look in looks],
             "web_state": snapshot_web_state(self.found),
         }
@@ -307,6 +333,7 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
         videos=first.get("videos") is True,
         limits=first.get("limits"),
         window=worker.served_window(first.get("window")),
+        effort=str(first.get("effort", "")),
     )
     proof = Proof(
         files_boundary(cfg),
@@ -318,6 +345,8 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
         recovering=False,
     )
     proof.change_check = _scope(proof, inbox)
+    began = first.get("began")
+    proof.began = began if type(began) is int else None
     sites = SiteTools(proof, objs(first.get("sites")))
     found = restore_web_state(first.get("web_state", ""))
     # It is never asked: the engine speaks with the model, through the server.
@@ -357,7 +386,20 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
         proof,
         sites,
         verified=lambda reply: inbox.ask({"verify": reply}).get("verified") is True,
+        limits=(limits := Limits.of(cfg.chat, cfg.strata.context)),
+        thinking=limits.thinking,
     )
+
+
+def _marked(request: Request, marks: Mapping[str, object]) -> None:
+    """Note what the server knows of outside text in the request, also of its earlier turns."""
+    outside, first, lost = (
+        [str(origin) for origin in found] if isinstance(found := marks.get(key), list) else []
+        for key in ("outside", "first", "lost")
+    )
+    request.outside.update(outside)
+    request.first_outside.extend(o for o in first if o not in request.first_outside)
+    request.lost_sources.update(lost)
 
 
 def serve(emit: Callable[[dict[str, object]], None] = worker.emit) -> None:
@@ -387,6 +429,7 @@ def serve(emit: Callable[[dict[str, object]], None] = worker.emit) -> None:
                 call = obj(message.get("call"))
                 for heard in objs(call.get("heard")):
                     take_in(request, heard_again(heard))
+                _marked(request, obj(call.get("marks")))
                 seconds = call.get("seconds")
                 left = float(seconds) if isinstance(seconds, int | float) else NO_LIMIT_S
                 clock.ends = time.monotonic() + left

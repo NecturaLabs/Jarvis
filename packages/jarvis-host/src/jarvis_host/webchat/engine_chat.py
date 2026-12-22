@@ -12,7 +12,9 @@ from dataclasses import asdict
 from itertools import starmap
 from typing import TYPE_CHECKING, Any
 
+from jarvis.agent.content import remembered_marks
 from jarvis.jsonutil import obj, objs
+from jarvis.memory import Conversation, Turn
 from jarvis_host.webchat.turn_memory import (
     MAX_TURN_MEMORY,
     clean_summary,
@@ -43,6 +45,17 @@ def _turn(user: Message, assistant: Message) -> dict[str, Any]:
     if whole and isinstance(summary, str) and type(through) is int and through > 0:
         turn["work_summary"], turn["work_through"] = summary, through
     return turn
+
+
+def marks(chat: Mapping[str, object]) -> list[str]:
+    """Return what a request notes of the outside text in the conversation of `chat_data`."""
+    memory = Conversation(budget=0)
+    memory.summary_outside = chat.get("summary_outside") is True
+    memory.summary_private = chat.get("summary_private") is True
+    for turn in objs(chat.get("turns")):
+        private = turn.get("private") is True
+        memory.add(Turn("", "", outside=str(turn.get("outside") or ""), private=private))
+    return remembered_marks(memory)
 
 
 def chat_data(history: list[Message], summary: Mapping[str, object] | None) -> dict[str, Any]:
@@ -79,16 +92,27 @@ def kept_turn(raw: object) -> dict[str, Any] | None:
     return short if _size(short) <= MAX_TURN_MEMORY else turn_marks(short) or None
 
 
-def kept_summary(raw: object) -> dict[str, object] | None:
-    """Return the summary of a `finish` when it now covers turns the chat still sends."""
+def kept_summary(raw: object, sent: Mapping[str, object]) -> dict[str, object] | None:
+    """Return the summary of a `finish` when it now covers turns the chat still sends.
+
+    `sent` is what `chat_data` gave the engine: a summary of outside or private text is marked
+    so, whatever the engine says of it.
+    """
     data = obj(obj(raw).get("data"))
     folded = data.get("summary_upto")
     if type(folded) is not int or folded <= 0:
         return None
+    covered = objs(sent.get("turns"))[:folded]
+
+    def marked(key: str) -> bool:
+        summary = f"summary_{key}"
+        earlier = sent.get(summary) is True or any(turn.get(key) for turn in covered)
+        return earlier or data.get(summary) is True
+
     return {
         "summary": data.get("summary"),
-        "outside": data.get("summary_outside") is True,
-        "private": data.get("summary_private") is True,
+        "outside": marked("outside"),
+        "private": marked("private"),
         "folded": folded,
         "todos": clean_todos(data.get("plan")),
         "touched": data.get("touched"),

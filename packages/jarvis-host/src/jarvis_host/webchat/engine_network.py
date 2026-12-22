@@ -144,14 +144,16 @@ class CommandNetwork:
             line.settimeout(None)
             while line.recv(1024):  # nothing is said until the command is over
                 pass
+            shut = sorted(set(asked.values()) - {""})
+            note = shut_note(shut) if shut else ""
+            for path in (door, key):  # nobody can come in any more
+                path.unlink(missing_ok=True)
+            line.settimeout(SEND_S)  # before the proxy ends, which takes it up to 0.1 s
+            line.sendall(json.dumps({"note": note}).encode() + b"\n")
         finally:
             proxy.stop()
             for path in (door, key):
                 path.unlink(missing_ok=True)
-        line.settimeout(SEND_S)
-        shut = sorted(set(asked.values()) - {""})
-        note = shut_note(shut) if shut else ""
-        line.sendall(json.dumps({"note": note}).encode() + b"\n")
 
 
 def _shut(one: socket.socket) -> None:

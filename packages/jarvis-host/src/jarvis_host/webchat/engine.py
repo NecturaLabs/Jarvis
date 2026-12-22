@@ -28,10 +28,10 @@ from jarvis.transcript import Transcript, index_note
 from jarvis_host import hostprogram
 from jarvis_host.webchat import toolhost
 from jarvis_host.webchat.chat import state_folder, transcript_folder
-from jarvis_host.webchat.engine_chat import chat_data
+from jarvis_host.webchat.engine_chat import chat_data, marks
 from jarvis_host.webchat.engine_model import ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import CommandNetwork
-from jarvis_host.webchat.engine_sandbox import prepared
+from jarvis_host.webchat.engine_sandbox import prepared, unlinked
 from jarvis_host.webchat.engine_scope import RequestLimits
 from jarvis_host.webchat.engine_tools import FINISH_S, Described, HostTools, fingerprint, named
 from jarvis_host.webchat.engine_turn import LONGEST_LINE, EngineLines, Kept
@@ -53,7 +53,14 @@ from jarvis_host.webchat.turns import TurnRelay
 from jarvis_host.webchat.videos import TurnVideos
 from jarvis_host.webchat.web_state import clean_web_state
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
-from jarvis_host.webchat.worker import UNREAD_PICTURES, attachment_note, site_complete
+from jarvis_host.webchat.worker import (
+    UNREAD_PICTURES,
+    apply_limits,
+    attachment_note,
+    effort_limits,
+    site_complete,
+    workspace_limits,
+)
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
@@ -74,6 +81,7 @@ log = logging.getLogger(__name__)
 PROTOCOL: Final = 1  # `VERSION` in cli-rs/process/src/messages.rs
 NAME: Final = "jarvis-engine"
 BUILT = hostprogram.BUILT / NAME
+NO_LIMIT_S: Final = 86_400.0  # the most the engine takes
 STOP_S: Final = 3.0  # the engine ends its commands and says what was done
 END_S: Final = 2.0
 SITES: Final = "site_manage"
@@ -100,14 +108,14 @@ def problem(path: Path) -> str:
     return hostprogram.problem(path, NAME, PROTOCOL)
 
 
-def privacy(profile: Path) -> config.PrivacyConfig:
-    """Return what the profile's own settings say about its logs, as its worker reads them.
+def settings_of(profile: Path) -> config.Config:
+    """Return the profile's own settings, as its worker reads them.
 
     Raises:
         WorkspaceError: they cannot be read. No request starts on settings nobody chose.
     """
     try:
-        return config.load(profile / "config" / "jarvis" / "config.toml").privacy
+        return config.load(profile / "config" / "jarvis" / "config.toml")
     except (config.ConfigError, OSError) as exc:
         raise WorkspaceError from exc
 
@@ -163,7 +171,9 @@ class EngineSandbox:
         window: int | None = None,
     ) -> str:
         """Run one request and return its reply. The parameters are those of `Sandbox.reply`."""
-        if not self.takes(profile.name, web_turn, resume):
+        if not self.takes(profile.name, web_turn, resume) or (
+            resume is None and settings_of(profile).files.deny  # only the worker keeps those shut
+        ):
             return self.python.reply(
                 profile, model, history, words,
                 cancelled=cancelled, draft=draft, session=session, vision=vision,
@@ -216,6 +226,19 @@ class EngineSandbox:
             return False  # the engine leaves a checkpoint before anything else
         return (self.engine == "rust") != (profile in self.others)
 
+    def budgets(self, effort: str, *, look: bool) -> tuple[config.ChatConfig, str]:
+        """Return the budgets of a request and the effort it starts at, as its worker has them.
+
+        `look` says that it has pictures, which are never looked at with less than the most.
+        """
+        limits = self.python.limits
+        chat = workspace_limits(
+            apply_limits(config.ChatConfig(), limits.chat),
+            apply_limits(config.CodingChatConfig(), limits.coding),
+        )
+        chat = chat.model_copy(update={**effort_limits(chat, effort or "high")})
+        return chat, chat.thinking_max if look else chat.thinking
+
     def _start(  # ruff: ignore[too-many-parameters] - what the request is made of
         self,
         run: _Run,
@@ -228,23 +251,24 @@ class EngineSandbox:
         window: int | None,
     ) -> dict[str, object]:
         """Return the `start` message of a request."""
-        limits = self.python.limits
         turn = run.events.web_turn
+        budgets, starts_at = self.budgets(effort, look=bool(run.pictures))
         prior = turn.prior_summary if turn is not None else None
         run.window = window or config.Config().strata.context
-        run.session, run.words = session, words
+        run.session, run.words, run.effort = session, words, effort
         folded = prior.get("folded") if isinstance(prior, dict) else 0
         unfolded = history[folded * 2 :] if type(folded) is int and folded > 0 else history
-        budgets = {**limits.chat, **{k: v for k, v in limits.coding.items() if v is not None}}
+        waiting = run.steers if run.resume is not None and not run.resumed() else []
+        run.chat = chat_data(unfolded, prior)
         return {
             "type": "start",
             "request": run.id,
             "session": session or run.id,
-            "parts": [{"text": words, "origin": "user"}],
+            "parts": [{"text": text, "origin": "user"} for text in (words, *waiting)],
             "pictures": [toolhost.data_url(picture) for picture in run.pictures],
             "checks": True,
             "mode": "yolo",
-            "effort": effort if effort in config.EFFORTS else "high",
+            "effort": starts_at,
             "window": run.window,
             "vision": vision,
             "abilities": {
@@ -259,27 +283,30 @@ class EngineSandbox:
                 "pictures": vision,
             },
             "limits": {
-                **_whole(budgets, "reply_tokens", "thinking_tokens", "thinking_raised_tokens"),
-                **_whole(budgets, "max_steps", "max_tool_calls", "memory_tokens", "max_seconds"),
                 **_whole(
-                    {"compact_percent": budgets.get("auto_compact_percent")}, "compact_percent"
+                    reply_tokens=budgets.reply_tokens,
+                    thinking_tokens=budgets.thinking_tokens,
+                    # Never less than what a lower effort has (`limits.thinking_budget`).
+                    thinking_raised_tokens=max(
+                        budgets.thinking_tokens, budgets.thinking_raised_tokens
+                    ),
+                    max_steps=budgets.max_steps,
+                    max_tool_calls=budgets.max_tool_calls,
+                    memory_tokens=budgets.memory_tokens,
+                    max_seconds=budgets.max_seconds or NO_LIMIT_S,
+                    compact_percent=budgets.auto_compact_percent,
                 ),
-                "command_seconds": limits.shell_s,
+                "command_seconds": self.python.limits.shell_s,
             },
-            "chat": {"data": chat_data(unfolded, prior), "meta": {}},
+            "chat": {"data": run.chat, "meta": {}},
             "timezone": timezone(),
             **run.resumed(),
         }
 
 
-def _whole(budgets: Mapping[str, object], *names: str) -> dict[str, int]:
+def _whole(**budgets: float | None) -> dict[str, int]:
     """Return the budgets that are set, as the whole numbers the engine reads."""
-    found = {name: budgets.get(name) for name in names}
-    return {
-        name: int(value)
-        for name, value in found.items()
-        if isinstance(value, int | float) and not isinstance(value, bool) and value > 0
-    }
+    return {name: int(value) for name, value in budgets.items() if value}
 
 
 def _acting(start: Mapping[str, object]) -> set[str]:
@@ -332,8 +359,11 @@ class _Run:
     id: str = field(default_factory=lambda: os.urandom(16).hex())
     window: int = 0
     session: str = ""
+    effort: str = ""
     words: str = ""
+    chat: dict[str, Any] = field(default_factory=dict[str, Any])  # as the engine is given it
     process: Process | None = None
+    pending: bytearray = field(default_factory=bytearray)  # the start of a line of the engine
     _writing: threading.Lock = field(default_factory=threading.Lock)
 
     def __post_init__(self) -> None:
@@ -385,14 +415,18 @@ class _Run:
         Raises:
             WorkspaceError: the sandbox could not be made.
         """
+        for folder in (state_folder(self.profile), transcript_folder(self.profile)):
+            unlinked(self.profile, folder)
         workspace = self.sandbox.python.workspaces.mount(self.profile.name)
-        request = Request(foreign=False, typed=self.words, steered=self.steers)
+        request = Request(
+            foreign=False, typed=self.words, steered=self.steers, cancelled=self.cancelled
+        )
         kept = Kept(
             Transcript(transcript_folder(self.profile), "web"),
             AuditLog(
                 state_folder(self.profile) / "audit.jsonl",
                 tags={"via": "web"},
-                privacy=privacy(self.profile),
+                privacy=settings_of(self.profile).privacy,
             ),
             self.session,
         )
@@ -434,13 +468,23 @@ class _Run:
                 self.window,
                 steering=self.events.steering,
                 steers=self.steers,
+                chat=self.chat,
             )
+            for mark in marks(self.chat):
+                request.saw(mark)
             if self.pictures:
                 request.saw(Origin.PICTURE.value)
             if self.resume is None:
                 origin = Origin.OWNER_SPEECH.value
                 kept.audit.record("request", text=self.words, origin=origin)
-                kept.transcript.user(self.session, self.words, origin=origin, words=self.words)
+                kept.transcript.user(
+                    self.session,
+                    self.words,
+                    origin=origin,
+                    words=self.words,
+                    pictures=self.pictures,
+                )
+            tools.setup["began"] = lines.began
             lines.begin(self.resume)
             began = time.monotonic()
             finished = False
@@ -487,6 +531,7 @@ class _Run:
                 "videos": python.videos is not None and python.videos.offered(),
                 "limits": python.limits.request(),
                 "window": self.window,
+                "effort": self.effort,
                 "run_id": self.id,
                 "web_state": turn.previous if turn is not None else "",
                 "web_owner": turn is not None and turn.web_owner,
@@ -510,7 +555,7 @@ class _Run:
     ) -> None:
         """Add to `start` what the profile's own Jarvis is told and may do."""
         said = self.sandbox.described(tools, self.profile)
-        words = obj(said.get("described"))
+        words, without = obj(said.get("described")), obj(said.get("without"))
         start["tools"] = [
             *(
                 {
@@ -519,6 +564,7 @@ class _Run:
                     **({"description": d} if (d := words.get(name)) else {}),
                 }
                 for name in HERE
+                if name not in without
             ),
             *(
                 {"name": name, "runs": "there", "definition": definition}
@@ -528,7 +574,7 @@ class _Run:
         ]
         earlier = index_note(transcript_folder(self.profile), self.session).for_web()
         start["instructions"] = {"system": f"{said.get('prompt', '')}{earlier.text}"}
-        if self.resume is not None:
+        if self.resumed():
             return  # the checkpoint holds what stood beside the words
         beside = [attachment_note(workspace, self.pictures)]
         if "memory_search" in tools.names:
@@ -569,11 +615,15 @@ class _Run:
             ModelCancelledError: the request was stopped meanwhile.
             WorkspaceError: they did not say.
         """
-        ends = time.monotonic() + FINISH_S
+        began, waited = time.monotonic(), relay.waited_s
         while (said := lines.tools.finished(0.05)) is None:
             if self.cancelled():
                 raise ModelCancelledError
-            if time.monotonic() > ends:
+            if relay.asking:  # another request has the model: that wait is not theirs
+                lines.tick()
+                relay.tick()
+                continue
+            if time.monotonic() - began - (relay.waited_s - waited) > FINISH_S:
                 raise WorkspaceError
             lines.tick()
             relay.tick()
@@ -595,6 +645,7 @@ class _Run:
                 feed=tick,
                 longest=LONGEST_LINE,
                 wake=wake,
+                pending=self.pending,
             )
         except ModelCancelledError:
             if not lines.outcome:
@@ -603,10 +654,18 @@ class _Run:
 
     def _stop(self, fd: int, lines: EngineLines) -> None:
         """Have the engine end its commands and take what it says was done."""
+        lines.tools.stop()
         self.write({"type": "stop", "request": self.id})
         lines.stopping = True
         with contextlib.suppress(ModelError, WorkspaceError):
-            read_reply(fd, lambda: False, lines, timeout=STOP_S, longest=LONGEST_LINE)
+            read_reply(
+                fd,
+                lambda: False,
+                lines,
+                timeout=STOP_S,
+                longest=LONGEST_LINE,
+                pending=self.pending,
+            )
 
     def _end(self, process: Process) -> None:
         """End the engine and with it, by its sandbox, every command it started."""

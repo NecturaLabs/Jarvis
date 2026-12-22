@@ -167,6 +167,7 @@ def clean_engine_checkpoint(raw: dict[str, object]) -> dict[str, object] | None:
 
     `state` is the engine's own and goes back only to it, which checks it again. `finished` holds
     the results this server gave after it. A `state` of None is a request that had not begun.
+    `work` is what the server itself noted of the work so far.
     """
     state, finished, provenance = raw.get("state"), raw.get("finished"), raw.get("provenance")
     steers = raw.get("steers")
@@ -178,7 +179,9 @@ def clean_engine_checkpoint(raw: dict[str, object]) -> dict[str, object] | None:
     ):
         return None
     words = {"words": "", "steers": steers}
-    if not (isinstance(steers, list) and _words_ok(words) and _plain([provenance, raw.get("run")])):
+    work = raw.get("work", {})
+    plain = isinstance(work, dict) and _plain([provenance, raw.get("run"), work])
+    if not (isinstance(steers, list) and _words_ok(words) and plain):
         return None
     clean: dict[str, object] = {
         "version": ENGINE_CHECKPOINT,
@@ -187,6 +190,7 @@ def clean_engine_checkpoint(raw: dict[str, object]) -> dict[str, object] | None:
         "finished": finished,
         "steers": list(steers),
         "provenance": provenance,
+        "work": work,
         "heard": _heard(raw.get("heard")),
     }
     return clean if len(json.dumps(clean, ensure_ascii=False)) <= MAX_ENGINE_CHECKPOINT else None

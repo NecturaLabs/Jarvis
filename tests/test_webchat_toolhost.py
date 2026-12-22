@@ -93,6 +93,18 @@ def test_what_a_request_is_offered_leaves_out_the_engines_own_tools(
     assert (effects["create_document"], effects["time_now"]) == (True, False)
 
 
+def test_a_tool_the_profile_shuts_is_named_for_the_engine_too(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saved = config.Config(boundaries=config.BoundariesConfig(classes={"write_file": "deny"}))
+    monkeypatch.setattr(config, "load", lambda: saved)
+    ready = serve(describe=True, effort="low").next("ready")
+    assert ready["without"] == {"write_file": True}
+    names = [tool["schema"]["function"]["name"] for tool in ready["tools"]]
+    assert "think_harder" in names
+    assert "write_file" not in names
+
+
 def test_a_document_is_written_and_told_of_at_the_end(serve: Callable[..., Host]) -> None:
     host = serve()
     assert host.next("ready") == {}

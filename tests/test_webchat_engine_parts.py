@@ -229,8 +229,10 @@ def test_a_chat_goes_to_the_engine_and_back_as_the_store_keeps_it() -> None:
     assert data["turns"][0]["unfinished"] == "stopped"
     assert (data["summary"], data["summary_outside"]) == ("They sail.", True)
     assert "summary" not in chat_data(history, {"clear": True})
-    assert kept_summary({"data": {"summary_upto": 0}}) is None
-    kept = kept_summary({"data": {**data, "summary_upto": 1}})
+    assert kept_summary({"data": {"summary_upto": 0}}, data) is None
+    # What it says of where the text came from does not take away what is known here.
+    claimed = {**data, "summary_upto": 1, "summary_outside": False}
+    kept = kept_summary({"data": claimed}, data)
     assert kept is not None
     assert (kept["summary"], kept["outside"], kept["folded"]) == ("They sail.", True, 1)
 

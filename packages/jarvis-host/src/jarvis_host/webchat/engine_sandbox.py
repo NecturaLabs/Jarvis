@@ -93,6 +93,22 @@ def commands_file(shared: str = SHARED) -> dict[str, object]:
     }
 
 
+def unlinked(profile: Path, folder: Path) -> None:
+    """Refuse a folder of a profile that a link leads away from it.
+
+    The tools' sandbox can write the profile, and this server keeps its records there.
+
+    Raises:
+        WorkspaceError: a part of the path is a link.
+    """
+    for part in (folder, *folder.parents):
+        if part == profile:
+            return
+        if part.is_symlink():
+            raise WorkspaceError
+    raise WorkspaceError
+
+
 def state_folder(profile: Path) -> Path:
     """Return the engine's private folder in a profile, made when missing.
 

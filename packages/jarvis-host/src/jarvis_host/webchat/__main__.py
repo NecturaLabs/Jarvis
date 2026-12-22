@@ -291,7 +291,7 @@ def resume_cut_runs(site: Site, store: AuthStore, state_dir: Path) -> None:
         print(f"Resumed {resumed} run(s) a restart cut.", flush=True)
 
 
-def _with_engine(
+def with_engine(
     sandbox: Sandbox, settings: WebchatConfig, store: AuthStore
 ) -> Sandbox | EngineSandbox:
     """Let the Rust engine answer whom `[webchat]` names; without a usable one, Python answers."""
@@ -304,10 +304,11 @@ def _with_engine(
         if not found:
             LOG.warning("[webchat] engine_accounts names an account that has not signed in.")
         others.update(found)
-    if settings.engine == "python" and not others:
-        return sandbox
     path = engine.program(settings)
-    if why := engine.problem(path):
+    why = engine.problem(path)
+    if settings.engine == "python" and not others and why:
+        return sandbox  # with a usable engine, a request it began before a restart goes on
+    if why:
         LOG.error("The Rust engine does not answer: %s. The Python worker does.", why)
         return sandbox
     return EngineSandbox(sandbox, path, settings.engine, frozenset(others))
@@ -347,7 +348,7 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
         else None
     )
     if sandbox is not None:
-        sandbox = _with_engine(sandbox, cfg.webchat, store)
+        sandbox = with_engine(sandbox, cfg.webchat, store)
     key = services.read_key(cfg)
     if not key:
         parser.error("The installed Jarvis configuration has no Strata key.")

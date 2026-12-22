@@ -28,10 +28,10 @@ from jarvis_host.webchat.sandbox import WRITE_S, ended, open_sandbox, write_with
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping
+    from collections.abc import Callable, Mapping
     from pathlib import Path
 
-    from jarvis.operations import Heard
+    from jarvis.operations import Heard, Request
     from jarvis_host.webchat.sandbox import Process
 
 log = logging.getLogger(__name__)
@@ -40,7 +40,8 @@ START_S: Final = 60.0  # to start Python and read the profile's settings
 END_S: Final = 1.0
 DESCRIBED: Final = 64  # profiles whose tools and instructions are remembered
 LONGEST: Final = 16 * 1024 * 1024
-REQUEST_ONLY: Final = frozenset({"words", "run_id", "sites", "web_state", "describe"})
+REQUEST_ONLY: Final = frozenset({"words", "run_id", "sites", "web_state", "describe", "began"})
+MOST_WAITING: Final = 8  # calls of one request; the engine makes one at a time
 FINISH_S: Final = 60.0  # to compare a finished site and ask the model once whether it is done
 
 
@@ -68,7 +69,7 @@ class Described:
 
 def fingerprint(profile: Path, setup: Mapping[str, object]) -> str:
     """Return a mark that changes with the day, the server's settings and the profile's files."""
-    marks: list[object] = [datetime.now().astimezone().date().isoformat()]
+    marks: list[object] = [profile.name, datetime.now().astimezone().date().isoformat()]
     marks.append({k: v for k, v in setup.items() if k not in REQUEST_ONLY})
     state = profile / "state" / "jarvis"
     files = [*(profile / "config").rglob("*"), *(state.iterdir() if state.is_dir() else ())]
@@ -102,6 +103,7 @@ class HostTools:
     _writing: threading.Lock = field(default_factory=threading.Lock)
     _finished: queue.SimpleQueue[dict[str, Any] | None] = field(default_factory=queue.SimpleQueue)
     _verified: bool = False
+    _gone: bool = False  # it ended: what is asked now gets no answer
 
     @property
     def running(self) -> bool:
@@ -148,22 +150,41 @@ class HostTools:
             except OSError, ValueError:
                 pass  # it ended: `_read` tells
 
-    def start(self, question: str, call: Mapping[str, object], heard: Iterable[Heard]) -> None:
+    def start(
+        self, question: str, call: Mapping[str, object], heard: list[Heard], request: Request
+    ) -> None:
         """Run a call. Its result, or that nobody knows it, comes in `results`.
 
-        `heard` is the outside text the request read since the last call, by this server's record.
+        `heard` is the outside text of `request` that the tools do not know yet, by this server's
+        record. It is emptied once they are told.
+
+        Raises:
+            WorkspaceError: more calls wait than the engine ever makes at once.
         """
         name = str(call.get("name", ""))
         with self._lock:
+            if len(self._asked) >= MOST_WAITING:
+                raise WorkspaceError
             self._asked[question] = (str(call.get("call") or ""), name)
         if name not in self.names:
             self._over(question, _failed("Not run: there is no such tool.", started=False))
             return
         self._started()
-        texts = [heard_row(text) for text in heard]
+        with self._lock:
+            gone = self._gone
+        if gone:  # a call begun before it ended is answered by `_read`
+            self._over(question, _failed("Not run: the tools ended early.", started=False))
+            return
+        asked = {"id": question, "name": name, "args": call.get("args")}
+        marks = {
+            "outside": sorted(request.outside),
+            "first": request.first_outside,
+            "lost": sorted(request.lost_sources),
+        }
         self.write(
-            {"call": {"id": question, "name": name, "args": call.get("args"), "heard": texts}}
+            {"call": {**asked, "heard": [heard_row(text) for text in heard], "marks": marks}}
         )
+        heard.clear()
 
     def added(self, words: str) -> None:
         """Tell the host what the user added: a place named in it is the user's."""
@@ -173,6 +194,11 @@ class HostTools:
     def cancel(self, question: str) -> None:
         """Have a call stop: the host runs one at a time."""
         if question in self._asked:
+            self.stop()
+
+    def stop(self) -> None:
+        """Have whatever runs there stop."""
+        if self._asked:
             self.write({"stop": True})
 
     def finish(self, reply: str, *, complete: bool, site: bool) -> None:
@@ -223,6 +249,7 @@ class HostTools:
             self._ready.set()
             self._finished.put(None)
             with self._lock:
+                self._gone = True
                 left = list(self._asked)
             for question in left:  # nobody knows what became of them
                 self._over(
