@@ -19,9 +19,9 @@ const names = (html: string) => [...html.matchAll(/<a [^]*?<\/svg>([^<]+)<\/a>/g
 
 describe("the pages in the sidebar", () => {
   test("list administration only for a signed-in owner", () => {
-    expect(names(nav(owner))).toEqual(["Files", "Sites", "Memory", "Speech", "Whitelist", "Usage"]);
-    expect(names(nav(tester))).toEqual(["Files", "Sites", "Memory", "Speech"]);
-    expect(names(nav(local))).toEqual(["Memory", "Speech"]);
+    expect(names(nav(owner))).toEqual(["Files", "Sites", "Memories", "Speech", "Whitelist", "Usage"]);
+    expect(names(nav(tester))).toEqual(["Files", "Sites", "Memories", "Speech"]);
+    expect(names(nav(local))).toEqual(["Memories", "Speech"]);
   });
 
   test("are links, so a page opens in a new tab, and name no tab panel that is not there", () => {
@@ -75,9 +75,9 @@ describe("the bar over a page", () => {
 });
 
 test("Settings shows a tester their own usage and the owner none, who has the Usage page", () => {
-  expect(settingsTabsFor(tester)).toEqual(["personality", "appearance", "chat", "connections", "usage", "diagnostics"]);
-  expect(settingsTabsFor(owner)).toEqual(["personality", "appearance", "chat", "connections", "diagnostics"]);
-  expect(settingsTabsFor(local)).toEqual(["appearance", "chat", "diagnostics"]);
+  expect(settingsTabsFor(tester)).toEqual(["account", "personality", "appearance", "chat", "usage", "diagnostics"]);
+  expect(settingsTabsFor(owner)).toEqual(["account", "personality", "appearance", "chat", "diagnostics"]);
+  expect(settingsTabsFor(local)).toEqual(["account", "appearance", "chat", "diagnostics"]);
 });
 
 describe("the hidden sidebar", () => {

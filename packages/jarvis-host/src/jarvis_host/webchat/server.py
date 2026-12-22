@@ -486,7 +486,9 @@ class Handler(HttpHandler):
             "/api/diagnostics": lambda: self._json(self._diagnostics(account)),
             "/api/chats": lambda: self._json(run_control.chat_list(self._site.chat, history)),
             "/api/download": lambda: self._workspace(
-                workspace_api.download(
+                workspace_api.ELSEWHERE
+                if self.headers.get("Sec-Fetch-Site") == "cross-site"
+                else workspace_api.download(
                     self._site.chat,
                     account,
                     query,
@@ -1291,13 +1293,6 @@ class Handler(HttpHandler):
             self._event(kind, **values)
         self._end_stream()
 
-    def _end_stream(self) -> None:
-        if self._chunked:
-            self._chunked = False
-            with self._write_lock or contextlib.nullcontext(), contextlib.suppress(OSError):
-                self.wfile.write(b"0\r\n\r\n")
-                self.wfile.flush()
-
     def _transcribe(self) -> None:
         """Turn a page recording into words for the message box, keeping the recording."""
         speech = self._site.chat.speech
@@ -1369,23 +1364,6 @@ class Handler(HttpHandler):
             listener = wake_listen.WakeListener(speech, root, alive, keep_pending=True)
             if refused := wake_listen.serve(self.connection, self.headers, listener):
                 self._error(*refused)
-
-    def _workspace(self, answer: workspace_api.Answer) -> None:
-        """Send what a workspace request gave: JSON, or a file to download."""
-        if answer.body is not None:
-            payload = json.dumps(answer.body).encode()
-            self._headers(answer.status, "application/json", len(payload), extra=answer.extra)
-            write_in_pieces(self.wfile, payload)
-            self.wfile.flush()
-            return
-        disposition = f'attachment; filename="{answer.name}"'
-        self._headers(
-            answer.status,
-            answer.mime,
-            len(answer.data),
-            extra=(("Content-Disposition", disposition), *answer.extra),
-        )
-        write_in_pieces(self.wfile, answer.data)
 
     def _answer(self, answer: Answer) -> None:
         """Send what a profile's memory request gave (`memories.Answer`)."""
@@ -1514,10 +1492,3 @@ class Handler(HttpHandler):
 
     def _event(self, kind: str, /, **values: object) -> None:
         self._line(json.dumps({"type": kind, **values}).encode() + b"\n")
-
-    def _line(self, payload: bytes) -> None:
-        """Write one event line, framed as the response is."""
-        frame = f"{len(payload):x}\r\n".encode() + payload + b"\r\n" if self._chunked else payload
-        with self._write_lock or contextlib.nullcontext():
-            self.wfile.write(frame)
-            self.wfile.flush()

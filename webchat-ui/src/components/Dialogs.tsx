@@ -117,8 +117,8 @@ export function SlidingSegmentGroup<T extends string>({
       aria-labelledby={ariaLabelledBy}
       style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}
       className={cn(
-        "relative grid border border-border",
-        compact ? "rounded-lg bg-surface p-0.5" : "rounded-xl bg-subtle p-1",
+        "fill segments relative grid border border-transparent",
+        compact ? "rounded-lg p-0.5" : "rounded-xl p-1",
       )}
     >
       <span
@@ -128,7 +128,7 @@ export function SlidingSegmentGroup<T extends string>({
           transform: `translate3d(${activeIdx * 100}%, 0, 0)`,
         }}
         className={cn(
-          "pointer-events-none absolute left-0 z-0 bg-elevated ring-1 ring-inset ring-border shadow-xs transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+          "pointer-events-none absolute left-0 z-0 bg-chosen transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
           compact ? "inset-y-0.5 ml-0.5 rounded-md" : "inset-y-1 ml-1 rounded-lg",
         )}
       />
@@ -371,7 +371,7 @@ export function WhitelistView({
                   onKeyDown={event => { if (event.key === "Escape" && !busy) closeAdd(); }}
                   noValidate
                   onSubmit={handleAdd}
-                  className="approve-person grid min-w-0 grid-cols-1 items-center gap-3 rounded-xl border border-border bg-subtle p-3 sm:p-4"
+                  className="approve-person grid min-w-0 grid-cols-1 items-center gap-3 rounded-xl fill border border-transparent bg-subtle p-3 sm:p-4"
                 >
                   {bothProviders ? (
                     <SlidingSegmentGroup
@@ -437,7 +437,7 @@ export function WhitelistView({
                 </form>}
 
                 {byEmail && data.providers.google && (
-                    <form noValidate onSubmit={handleRevokeByEmail} className="grid gap-2 rounded-xl border border-border bg-subtle p-3 text-sm"
+                    <form noValidate onSubmit={handleRevokeByEmail} className="grid gap-2 rounded-xl fill border border-transparent bg-subtle p-3 text-sm"
                       onKeyDown={e => { if (e.key === "Escape") { setByEmail(false); setReviewEmail(""); } }}>
                       <div className="flex items-center justify-between gap-2">
                         <strong>Revoke by Google email</strong>
@@ -834,7 +834,7 @@ export function ImageLightboxDialog({
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:pe-11">
               <div className="flex min-w-0 flex-1 items-center gap-2 pe-11 sm:pe-0">
                 {hasMultiple ? (
-                  <span className="shrink-0 rounded-full border border-border bg-subtle px-2 py-0.5 text-xs font-semibold tabular-nums text-muted-foreground">
+                  <span className="shrink-0 rounded-full fill border border-transparent bg-subtle px-2 py-0.5 text-xs font-semibold tabular-nums text-muted-foreground">
                     {index + 1} / {items.length}
                   </span>
                 ) : null}
@@ -854,7 +854,7 @@ export function ImageLightboxDialog({
                       aria-label="Previous image"
                       title="Previous image (Left arrow)"
                       onClick={() => onChangeIndex((index - 1 + items.length) % items.length)}
-                      className="hit-expand inline-grid size-8.5 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground sm:size-8"
+                      className="hit-expand inline-grid size-8.5 place-items-center rounded-lg fill border border-transparent bg-subtle text-muted-foreground transition-colors hover:bg-hover hover:text-foreground sm:size-8"
                     >
                       <ChevronLeft className="size-4" aria-hidden="true" />
                     </button>
@@ -863,7 +863,7 @@ export function ImageLightboxDialog({
                       aria-label="Next image"
                       title="Next image (Right arrow)"
                       onClick={() => onChangeIndex((index + 1) % items.length)}
-                      className="hit-expand inline-grid size-8.5 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground sm:size-8"
+                      className="hit-expand inline-grid size-8.5 place-items-center rounded-lg fill border border-transparent bg-subtle text-muted-foreground transition-colors hover:bg-hover hover:text-foreground sm:size-8"
                     >
                       <ChevronRight className="size-4" aria-hidden="true" />
                     </button>
@@ -875,7 +875,7 @@ export function ImageLightboxDialog({
                   aria-label={zoomed ? "Fit to screen" : "Zoom in"}
                   title={zoomed ? "Fit to screen" : "Zoom in"}
                   onClick={() => setZoomed((z) => !z)}
-                  className="hit-expand inline-grid size-8.5 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground sm:size-8"
+                  className="hit-expand inline-grid size-8.5 place-items-center rounded-lg fill border border-transparent bg-subtle text-muted-foreground transition-colors hover:bg-hover hover:text-foreground sm:size-8"
                 >
                   {zoomed ? (
                     <ZoomOut className="size-4" aria-hidden="true" />
@@ -888,7 +888,7 @@ export function ImageLightboxDialog({
                   aria-label="Download image"
                   title="Download"
                   onClick={handleDownload}
-                  className="hit-expand inline-grid size-8.5 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground sm:size-8"
+                  className="hit-expand inline-grid size-8.5 place-items-center rounded-lg fill border border-transparent bg-subtle text-muted-foreground transition-colors hover:bg-hover hover:text-foreground sm:size-8"
                 >
                   <Download className="size-4" aria-hidden="true" />
                 </button>

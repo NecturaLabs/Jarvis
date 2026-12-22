@@ -63,14 +63,14 @@ editor. A second installation must preserve the selected gateway and sign-in.
 - Print every account's tier and token use, followed by Strata's cache hit rate
   `uv run python -m jarvis.webchat --state-dir <dir> --usage`.
 - In the web chat, open **Usage** to inspect bars, change tiers, reset token
-  or transfer windows, pause/unpause an account, or revoke signed-in computers.
+  or transfer windows, or pause and resume an account.
 - When several testers run concurrently, raise `strata.conversation_cache_slots` so each active
   conversation keeps its prompt cache.
 
 ## Revoke or pause access
 
-- One computer: tester runs `jarvis logout`, or revoke it from **Settings → Connections** or your **Usage** page.
-- Temporary pause: pause the account in **Accounts** (blocks both web chat and CLI immediately).
+- One computer: the tester runs `jarvis logout`, or signs it out in **Settings → Account**.
+- Temporary pause: pause the account in **Usage** (blocks both web chat and CLI immediately).
 - Revoke access with `--revoke <id>` for Discord or `--revoke-google <email>` for Google.
 - Terms update: bumping `TERMS_VERSION` pauses every computer until its owner accepts the new terms.
 

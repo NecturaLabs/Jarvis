@@ -13,14 +13,15 @@ import threading
 import time
 import unicodedata
 import zipfile
-from typing import TYPE_CHECKING, cast
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, cast, override
 from uuid import uuid4
 
 from jarvis.artifacts import ARTIFACTS_DIR
 from jarvis.textfiles import preview_text
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Buffer, Callable, Generator, Iterator
     from pathlib import Path
 
 WORKSPACE_BYTES = 10_000_000_000
@@ -31,7 +32,12 @@ MAX_PREVIEW_BYTES = 131_072
 MAX_EDIT_BYTES = MAX_PREVIEW_BYTES
 MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
 MAX_UPLOAD_BYTES = MAX_DOWNLOAD_BYTES
-MAX_ZIP_FILES = 1000
+MAX_ZIP_FILES = 100_000
+READ_PIECE = 256 * 1024
+_ZIP_TIMES = ((1980, 1, 1, 0, 0, 0), (2107, 12, 31, 23, 59, 58))
+_ZIP64_FROM = 1 << 30  # a file this size may not fit a plain zip entry
+_ZIP_ENTRY_BYTES = 150  # what an entry adds to a zip beside its content and its name, twice
+_MAX_ZIP_NAMES = 16 * 1024 * 1024  # bytes of names in one zip: they are held until its end
 MAX_REL_PATH = 512
 MAX_PATH_DEPTH = 16
 MAX_NAME_BYTES = 255
@@ -690,77 +696,201 @@ def download_file(
         os.close(parent_fd)
 
 
-def _walk_zip(  # ruff: ignore[too-many-parameters] - bounded recursive directory zip helper
-    archive: zipfile.ZipFile,
-    dir_fd: int,
-    prefix: str,
-    depth: int,
-    budget: list[int],
-    *,
-    is_root: bool,
-) -> None:
-    """Pack regular files under `dir_fd` into `archive`, skipping symlinks and enforcing caps.
+@dataclass(frozen=True, slots=True)
+class Download:
+    """What a download sends: its name, the bytes and files read, and the pieces when started."""
 
-    `budget` holds `[remaining_bytes, remaining_files]`.
+    name: str
+    size: int
+    files: int
+    pieces: Callable[[], Iterator[bytes]]
+
+
+def open_download(root: Path, rel: str) -> Download:
+    """Offer one regular file inside `root`, read as it is sent, without following symlinks.
 
     Raises:
-        WorkspaceTooLargeError: the archive exceeds the byte or file count cap.
+        ValueError: `rel` is empty or invalid.
+        WorkspaceTooLargeError: the file says it is larger than the whole workspace.
     """
-    if depth > MAX_PATH_DEPTH:
+    parts = _clean_parts(root, rel)
+    if not parts:
+        raise ValueError
+    fd, info = _open_regular(root, parts)
+    os.close(fd)
+    if info.st_size > WORKSPACE_BYTES:
+        raise WorkspaceTooLargeError
+    revision = file_revision(info)
+
+    def pieces() -> Iterator[bytes]:
+        fd, now = _open_regular(root, parts)
+        try:
+            if file_revision(now) != revision:
+                raise WorkspaceStaleError
+            yield from _read_pieces(fd, info.st_size)
+        finally:
+            os.close(fd)
+
+    return Download(parts[-1], info.st_size, 1, pieces)
+
+
+def _open_regular(root: Path, parts: list[str]) -> tuple[int, os.stat_result]:
+    """Open one regular file and its facts; the caller closes the descriptor.
+
+    Raises:
+        OSError: the entry is missing, a symlink or no regular file.
+    """
+    parent_fd = _open_dir(root, parts[:-1])
+    try:
+        fd = os.open(
+            _leaf(parts[-1]),
+            os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+            dir_fd=parent_fd,
+        )
+    finally:
+        os.close(parent_fd)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        os.close(fd)
+        raise OSError
+    return fd, info
+
+
+def _read_pieces(fd: int, size: int) -> Iterator[bytes]:
+    """Read up to `size` bytes of an open file, a piece at a time."""
+    while size > 0 and (piece := os.read(fd, min(size, READ_PIECE))):
+        size -= len(piece)
+        yield piece
+
+
+def _zip_name(name: str) -> bool:
+    """Tell whether a zip can hold this file name and every system can unpack it."""
+    try:
+        name.encode()
+    except UnicodeEncodeError:  # bytes that are no UTF-8, as an old archive leaves behind
+        return False
+    return "\\" not in name and ":" not in name
+
+
+def _list_zip(
+    dir_fd: int, parts: tuple[str, ...], found: list[tuple[tuple[str, ...], int]], *, is_root: bool
+) -> None:
+    """Collect the regular files under `dir_fd` with their sizes, skipping symlinks.
+
+    Raises:
+        WorkspaceTooLargeError: the tree holds more files than one archive takes.
+    """
+    if len(parts) > MAX_PATH_DEPTH:
         return
     with os.scandir(dir_fd) as it:
         entries = sorted(it, key=lambda item: item.name)
     for entry in entries:
         # The sandbox can create POSIX names that become paths or alternate data
         # streams on Windows. Keep those and internal folders out of the archive.
-        if (is_root and entry.name in _SYSTEM_DIRS) or "\\" in entry.name or ":" in entry.name:
+        if (is_root and entry.name in _SYSTEM_DIRS) or not _zip_name(entry.name):
             continue
         try:
             info = entry.stat(follow_symlinks=False)
         except OSError:
             continue
-        arcname = f"{prefix}/{entry.name}" if prefix else entry.name
         if stat.S_ISDIR(info.st_mode):
-            sub_fd = -1
+            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
             try:
-                sub_fd = os.open(
-                    entry.name,
-                    os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
-                    dir_fd=dir_fd,
-                )
-                _walk_zip(archive, sub_fd, arcname, depth + 1, budget, is_root=False)
+                sub_fd = os.open(entry.name, flags, dir_fd=dir_fd)
             except OSError:
                 continue
+            try:
+                _list_zip(sub_fd, (*parts, entry.name), found, is_root=False)
             finally:
-                if sub_fd >= 0:
-                    os.close(sub_fd)
+                os.close(sub_fd)
         elif stat.S_ISREG(info.st_mode):
-            if budget[1] <= 0:
+            if len(found) >= MAX_ZIP_FILES:
                 raise WorkspaceTooLargeError
-            data = _read_regular_fd(dir_fd, entry.name, budget[0])
-            budget[0] -= len(data)
-            budget[1] -= 1
-            archive.writestr(arcname, data)
+            found.append(((*parts, entry.name), info.st_size))
 
 
-def download_zip(
-    root: Path,
-    rel: str = "",
-    *,
-    max_bytes: int = MAX_DOWNLOAD_BYTES,
-    max_files: int = MAX_ZIP_FILES,
-) -> tuple[str, bytes]:
-    """Zip a workspace directory (or the whole workspace) without following any symlinks."""
-    parts = _clean_parts(root, rel)
-    dir_fd = _open_dir(root, parts)
-    buf = io.BytesIO()
+class _Outbox(io.RawIOBase):
+    """What a zip writes, held only until it is sent. It cannot seek, so sizes follow each file."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._held = bytearray()
+
+    @override
+    def writable(self) -> bool:
+        return True
+
+    @override
+    def write(self, data: Buffer, /) -> int:
+        view = memoryview(data)
+        self._held += view
+        return view.nbytes
+
+    def take(self) -> Iterator[bytes]:
+        """Hand over what was written since the last call, if anything was."""
+        if self._held:
+            data = bytes(self._held)
+            self._held.clear()
+            yield data
+
+
+def _zip_time(changed: float) -> tuple[int, int, int, int, int, int]:
+    """When a file was changed, held to the years a zip can name."""
     try:
-        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            _walk_zip(archive, dir_fd, "", 0, [max_bytes, max_files], is_root=not parts)
+        when = time.gmtime(changed)[:6]
+    except OverflowError, ValueError, OSError:
+        return _ZIP_TIMES[0]
+    return min(max(when, _ZIP_TIMES[0]), _ZIP_TIMES[1])
+
+
+def _zip_pieces(
+    root: Path, base: list[str], found: list[tuple[tuple[str, ...], int]]
+) -> Iterator[bytes]:
+    """Write the listed files into a zip as it is read, never holding more than a piece or two."""
+    out = _Outbox()
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for parts, size in found:
+            try:
+                fd, info = _open_regular(root, [*base, *parts])
+            except OSError:  # deleted or replaced since it was listed
+                continue
+            entry = zipfile.ZipInfo("/".join(parts), _zip_time(info.st_mtime))
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            entry.external_attr = (stat.S_IFREG | 0o644) << 16
+            try:
+                with archive.open(entry, "w", force_zip64=size >= _ZIP64_FROM) as target:
+                    for piece in _read_pieces(fd, size):
+                        target.write(piece)
+                        yield from out.take()
+            finally:
+                os.close(fd)
+            yield from out.take()
+    yield from out.take()
+
+
+def zip_download(root: Path, rel: str = "") -> Download:
+    """Offer a workspace directory (or the whole workspace) as a zip, without following symlinks.
+
+    The files are listed first, so what the archive will hold is known before a byte is sent.
+
+    Raises:
+        WorkspaceTooLargeError: more files or names than one archive takes, or files that say
+            they are larger than the workspace.
+    """
+    base = _clean_parts(root, rel)
+    found: list[tuple[tuple[str, ...], int]] = []
+    dir_fd = _open_dir(root, base)
+    try:
+        _list_zip(dir_fd, (), found, is_root=not base)
     finally:
         os.close(dir_fd)
-    label = f"{parts[-1]}.zip" if parts else "workspace.zip"
-    return label, buf.getvalue()
+    content = sum(size for _, size in found)
+    names = sum(len("/".join(parts).encode()) for parts, _ in found)
+    if content > WORKSPACE_BYTES or names > _MAX_ZIP_NAMES:
+        raise WorkspaceTooLargeError
+    total = content + 2 * names + _ZIP_ENTRY_BYTES * len(found)
+    name = f"{base[-1]}.zip" if base else "workspace.zip"
+    return Download(name, total, len(found), lambda: _zip_pieces(root, base, found))
 
 
 class WorkspaceError(Exception):

@@ -28,6 +28,7 @@ import { useCopyLink } from "@/lib/useCopyLink";
 import { ReplyContent } from "@/components/ReplyContent";
 import { LoadError } from "@/components/ui/load-error";
 import { PageActions } from "@/components/ui/page-actions";
+import { ArtifactListSkeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { API, formatBytes } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -461,7 +462,7 @@ export function ArtifactsView({
               retrying={loadingList} onRetry={() => void loadList()} />
           ) : null}
           {loadingList && items.length === 0 ? (
-            <p className="px-2 py-4 text-xs text-muted-foreground">Loading artifacts…</p>
+            <ArtifactListSkeleton />
           ) : grouped.length === 0 ? !listError && (
             <p className="mx-auto max-w-[36ch] px-2 py-10 text-center text-sm text-muted-foreground">
               No artifacts yet. Ask Jarvis for research or a plan, or create one here.
@@ -850,7 +851,7 @@ export function ArtifactsView({
                         href={shareFullUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex h-8 pointer-coarse:min-h-11 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 font-medium text-foreground hover:bg-hover"
+                        className="inline-flex h-8 pointer-coarse:min-h-11 items-center gap-1 rounded-lg bg-hover px-2.5 font-medium text-foreground hover:bg-active"
                       >
                         <ExternalLink className="size-3.5" aria-hidden="true" />
                         <span>Open</span>

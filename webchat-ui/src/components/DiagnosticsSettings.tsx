@@ -65,7 +65,7 @@ export function DiagnosticsSettings({ data, errorText, contextState, compaction 
     typeof used === "number" ? `${formatGiB(used)} of ${formatGiB(total)}` : formatGiB(total);
   const cores = [cpu?.cores ? `${cpu.cores}${NBSP}cores` : "", cpu?.threads ? `${cpu.threads}${NBSP}threads` : ""].filter(Boolean).join(", ");
   return (
-    <div className="grid gap-6">
+    <div className="settings-groups">
       <Facts title="Model">
         <Fact label="Name" value={model.reachable ? model.name || "Unknown" : "The model server isn’t answering"} bad={!model.reachable} />
         {model.reachable ? <Fact label="State" bad={model.state === "failed"} value={`${sentence(model.state)}, answered in ${model.latency_ms ?? 0}${NBSP}ms`} /> : null}

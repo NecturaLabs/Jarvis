@@ -4,6 +4,9 @@ Serves UDP QUIC (`h3`) alongside TCP TLS (`h2` and `http/1.1`) on the same loopb
 advertises `Alt-Svc` on TCP responses so HTTP/3-capable browsers and clients upgrade automatically.
 Every stream is bridged over an in-kernel `socketpair` into the existing `Server`/`Handler`, so all
 routing, origin, cookie, upload-deadline, and NDJSON streaming rules stay in one place.
+
+A reply is read from the handler only as fast as its client takes it, and a reply the handler cuts
+short resets the client's stream, so half a download never looks like a whole one.
 """
 
 import asyncio
@@ -22,15 +25,21 @@ from typing import TYPE_CHECKING, Protocol, Self, override
 
 import h2.config
 import h2.connection
+import h2.errors
 import h2.events
 import h2.exceptions
 import h2.settings
 from aioquic.asyncio import serve as quic_serve
 from aioquic.asyncio.protocol import QuicConnectionProtocol
-from aioquic.h3.connection import H3_ALPN, H3Connection
+from aioquic.h3.connection import H3_ALPN, ErrorCode, H3Connection
 from aioquic.h3.events import DataReceived, HeadersReceived
 from aioquic.quic.configuration import QuicConfiguration
-from aioquic.quic.events import ConnectionTerminated, QuicEvent, StreamReset
+from aioquic.quic.events import (
+    ConnectionTerminated,
+    QuicEvent,
+    StopSendingReceived,
+    StreamReset,
+)
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -45,7 +54,7 @@ if TYPE_CHECKING:
 
     from aioquic.asyncio.protocol import QuicStreamHandler
     from aioquic.asyncio.server import QuicServer
-    from aioquic.quic.connection import QuicConnection
+    from aioquic.quic.connection import NetworkAddress, QuicConnection
 
     from jarvis_host.webchat.server import Site
 
@@ -54,7 +63,8 @@ MAX_STREAMS_PER_CONN = 32
 MAX_TCP_CONNS = 64
 MAX_RESPONSE_HEAD = 32 * 1024
 READ_CHUNK = 16 * 1024
-MAX_PENDING_H2_BYTES = 2 * 1024 * 1024
+STREAM_BUFFER = 1024 * 1024  # of one reply kept for a client that has not taken it yet
+MAX_PENDING_H2_BYTES = 2 * STREAM_BUFFER  # a last guard: the wait for room keeps a stream below it
 TCP_IDLE_S = 60
 _MAX_LENGTH_DIGITS = 10
 _VISIBLE_ASCII = re.compile(rb"[!-~]+")
@@ -240,6 +250,24 @@ def parse_http1_response_head(
     return headers, chunked
 
 
+async def _no_wait() -> None:
+    """Take the next piece at once: nobody is behind."""
+
+
+class _Signal:
+    """Wake every waiting stream at once, and each looks at its own room again."""
+
+    def __init__(self) -> None:
+        self._event = asyncio.Event()
+
+    def wake(self) -> None:
+        self._event.set()
+        self._event = asyncio.Event()
+
+    async def wait(self) -> None:
+        await self._event.wait()
+
+
 class ResponseReader:
     """Read an HTTP/1.1 response incrementally from one end of a `socketpair`."""
 
@@ -298,33 +326,70 @@ class ResponseReader:
         del self._buf[:size]
         return out
 
-    async def stream_chunked(self, emit: Callable[[bytes], None]) -> None:
-        """Decode RFC 9112 chunked transfer encoding and pass each payload chunk to `emit`."""
+    async def _read_some(self, limit: int) -> bytes:
+        if not self._buf:
+            self._buf.extend(await self._loop.sock_recv(self._sock, READ_CHUNK))
+        out = bytes(self._buf[:limit])
+        del self._buf[:limit]
+        return out
+
+    async def stream_chunked(
+        self, emit: Callable[[bytes], None], room: Callable[[], Awaitable[None]] = _no_wait
+    ) -> bool:
+        """Decode RFC 9112 chunked transfer encoding and pass the payload to `emit` as it comes.
+
+        Each read of the payload waits for `room`. Returns whether the last chunk arrived.
+        """
         while True:
             line = await self._read_line()
             if not line:
-                return
+                return False
             size_hex = line.split(b";", 1)[0].strip()
             try:
                 size = int(size_hex, 16)
             except ValueError:
-                return
-            if size == 0:
-                return
-            data = await self._read_exact(size)
-            if data:
+                return False
+            if size <= 0:
+                return size == 0
+            while size:
+                await room()
+                data = await self._read_some(size)
+                if not data:
+                    return False
                 emit(data)
+                size -= len(data)
             await self._read_exact(2)  # trailing CRLF
 
-    async def stream_raw(self, emit: Callable[[bytes], None]) -> None:
-        """Forward remaining unchunked response bytes to `emit` until EOF."""
+    async def stream_raw(
+        self,
+        emit: Callable[[bytes], None],
+        room: Callable[[], Awaitable[None]] = _no_wait,
+        *,
+        length: int | None = None,
+    ) -> bool:
+        """Forward remaining unchunked response bytes to `emit` until EOF.
+
+        Each read waits for `room`. Returns whether the `length` the handler gave arrived; without
+        one, EOF is the only end there is.
+
+        Raises:
+            OSError: the socket failed before `length` bytes arrived.
+        """
+        sent = len(self._buf)
         if self._buf:
             emit(bytes(self._buf))
             self._buf.clear()
         while True:
-            chunk = await self._loop.sock_recv(self._sock, READ_CHUNK)
+            await room()
+            try:
+                chunk = await self._loop.sock_recv(self._sock, READ_CHUNK)
+            except OSError:
+                if length is not None and sent >= length:  # a handler that left the request unread
+                    return True
+                raise
             if not chunk:
-                return
+                return length is None or sent >= length
+            sent += len(chunk)
             emit(chunk)
 
 
@@ -348,6 +413,11 @@ class StreamBridge:
         self._loop = loop
         self._on_headers = on_headers
         self._on_data = on_data
+        # A front end sets these two before `start`: `room` returns once its stream can take
+        # more of the reply, and `on_reset` ends one whose reply the handler cut short.
+        self.room: Callable[[], Awaitable[None]] = _no_wait
+        self.on_reset: Callable[[], None] = lambda: None
+        self._head_only = False
         self._closed = False
         self._body_ended = False
         self._body_bytes = 0
@@ -367,6 +437,7 @@ class StreamBridge:
     def start(self, head_bytes: bytes, *, end_stream: bool) -> None:
         """Hand the backend socket to `Server` and begin pumping request and response."""
         self._started = True
+        self._head_only = head_bytes.startswith(b"HEAD ")
         self._backend.process_request(self._handler_sock, self._client_addr)
         self._write_queue.put_nowait(head_bytes)
         self.feed(b"", end_stream=end_stream)
@@ -426,17 +497,16 @@ class StreamBridge:
                 return
             self._on_headers(headers, end=False)
             headers_sent = True
-            if chunked:
-                await reader.stream_chunked(self._emit_chunk)
+            if await self._pump_body(reader, dict(headers), chunked=chunked):
+                self._emit_chunk(b"", end=True)
             else:
-                await reader.stream_raw(self._emit_chunk)
-            self._emit_chunk(b"", end=True)
+                self._cut_short()
         except OSError, ValueError, EOFError:
             if not self._closed:
                 if not headers_sent:
                     self._on_headers([(b":status", b"502"), (b"content-length", b"0")], end=True)
                 else:
-                    self._on_data(b"", end=True)
+                    self.on_reset()
         except asyncio.CancelledError:
             pass
         finally:
@@ -445,6 +515,21 @@ class StreamBridge:
                 self._writer_task.cancel()
             with contextlib.suppress(OSError):
                 self._sock.close()
+
+    def _cut_short(self) -> None:
+        """Reset the client's stream, unless it ended meanwhile."""
+        if not self._closed:
+            self.on_reset()
+
+    async def _pump_body(
+        self, reader: ResponseReader, headers: dict[bytes, bytes], *, chunked: bool
+    ) -> bool:
+        bodiless = self._head_only or headers[b":status"] in {b"204", b"304"}
+        if chunked and not bodiless:
+            return await reader.stream_chunked(self._emit_chunk, self.room)
+        given = headers.get(b"content-length", b"")
+        length = 0 if bodiless else int(given) if given.isdigit() else None
+        return await reader.stream_raw(self._emit_chunk, self.room, length=length)
 
     def _emit_chunk(self, data: bytes, *, end: bool = False) -> None:
         if not self._closed and (data or end):
@@ -466,10 +551,29 @@ class _H3Protocol(QuicConnectionProtocol):
         self._http = H3Connection(self._quic)
         self._streams: dict[int, StreamBridge] = {}
         self._loop = asyncio.get_running_loop()
+        self._progress = _Signal()
+
+    @override
+    def datagram_received(self, data: bytes | str, addr: NetworkAddress) -> None:
+        super().datagram_received(data, addr)
+        self._progress.wake()  # it may have acknowledged what a stream was holding
+
+    async def _room(self, stream_id: int) -> None:
+        while self._unacknowledged(stream_id) >= STREAM_BUFFER:
+            await self._progress.wait()
+
+    def _unacknowledged(self, stream_id: int) -> int:
+        # aioquic has no public count of what a stream still holds. Its sender keeps every byte
+        # written until the peer acknowledges it, and drops the stream once all of them are.
+        stream = self._quic._streams.get(stream_id)  # ruff: ignore[private-member-access]
+        if stream is None:
+            return 0
+        return len(stream.sender._buffer)  # ruff: ignore[private-member-access]
 
     @override
     def quic_event_received(self, event: QuicEvent) -> None:
-        if isinstance(event, StreamReset):
+        # A client that stops a download sends STOP_SENDING: what it was sent is never acknowledged.
+        if isinstance(event, StreamReset | StopSendingReceived):
             bridge = self._streams.pop(event.stream_id, None)
             if bridge is not None:
                 bridge.abort()
@@ -508,6 +612,12 @@ class _H3Protocol(QuicConnectionProtocol):
             if end:
                 self._streams.pop(stream_id, None)
 
+        def reset_response() -> None:
+            with contextlib.suppress(Exception):
+                self._quic.reset_stream(stream_id, ErrorCode.H3_INTERNAL_ERROR)
+                self.transmit()
+            self._streams.pop(stream_id, None)
+
         bridge = StreamBridge(
             self._backend,
             self._loop,
@@ -515,6 +625,8 @@ class _H3Protocol(QuicConnectionProtocol):
             on_headers=send_headers,
             on_data=send_data,
         )
+        bridge.on_reset = reset_response
+        bridge.room = lambda: self._room(stream_id)
         self._streams[stream_id] = bridge
         bridge.start(head, end_stream=event.stream_ended)
 
@@ -555,11 +667,22 @@ class H2Session:
         self.streams: dict[int, StreamBridge] = {}
         self.pending: dict[int, bytearray] = {}
         self.ended: set[int] = set()
+        self.progress = _Signal()
+        self.written_at = self.loop.time()
 
     def flush(self) -> None:
         """Write any queued HTTP/2 frames to the TLS stream."""
         if data := self.conn.data_to_send():
             self.writer.write(data)
+            self.written_at = self.loop.time()
+
+    async def room(self, stream: int) -> None:
+        """Wait until the connection and `stream` can take more of its reply."""
+        while True:
+            await self.writer.drain()
+            if len(self.pending.get(stream, b"")) < STREAM_BUFFER:
+                return
+            await self.progress.wait()
 
     def reset(self, stream: int) -> None:
         """Drop pending buffers and abort the bridge for `stream`."""
@@ -567,9 +690,23 @@ class H2Session:
         self.ended.discard(stream)
         if bridge := self.streams.pop(stream, None):
             bridge.abort()
+        self.progress.wake()
+
+    def cut_short(self, stream: int) -> None:
+        """Reset `stream`: the handler stopped before the reply was whole."""
+        with contextlib.suppress(h2.exceptions.H2Error):
+            self.conn.reset_stream(stream, h2.errors.ErrorCodes.INTERNAL_ERROR)
+            self.flush()
+        self.reset(stream)
 
     def drain(self, stream: int) -> None:
         """Send buffered body chunks for `stream` within the flow-control window."""
+        try:
+            self._send_pending(stream)
+        except h2.exceptions.H2Error:  # reset by the client, in the same read as its window
+            self.reset(stream)
+
+    def _send_pending(self, stream: int) -> None:
         buf = self.pending.get(stream)
         while buf:
             size = min(
@@ -581,6 +718,7 @@ class H2Session:
                 return
             self.conn.send_data(stream, bytes(buf[:size]))
             del buf[:size]
+            self.progress.wake()
         self.pending.pop(stream, None)
         if stream in self.ended:
             self.conn.end_stream(stream)
@@ -603,10 +741,7 @@ class H2Session:
                 self.pending.setdefault(stream, bytearray()).extend(data)
             if end:
                 self.ended.add(stream)
-            if (
-                sum(map(len, self.pending.values())) > MAX_PENDING_H2_BYTES
-                or self.writer.transport.get_write_buffer_size() > MAX_PENDING_H2_BYTES
-            ):
+            if len(self.pending.get(stream, b"")) > MAX_PENDING_H2_BYTES:
                 self.conn.reset_stream(stream)
                 self.reset(stream)
             else:
@@ -630,6 +765,8 @@ class H2Session:
             on_headers=lambda headers, end: self.headers(stream, headers, end=end),
             on_data=lambda data, end: self.data(stream, data, end=end),
         )
+        bridge.on_reset = lambda: self.cut_short(stream)
+        bridge.room = lambda: self.room(stream)
         self.streams[stream] = bridge
         bridge.start(head, end_stream=event.stream_ended is not None)
 
@@ -645,11 +782,30 @@ class H2Session:
             if bridge := self.streams.get(event.stream_id):
                 bridge.feed(b"", end_stream=True)
         elif isinstance(event, h2.events.WindowUpdated):
-            for stream in [event.stream_id] if event.stream_id else list(self.pending):
-                if stream in self.pending or stream in self.ended:
-                    self.drain(stream)
+            self.resume(event.stream_id)
+        elif isinstance(event, h2.events.RemoteSettingsChanged):
+            self.resume(0)  # a larger initial window sends no WindowUpdated
         elif isinstance(event, h2.events.StreamReset):
             self.reset(event.stream_id)
+
+    def resume(self, stream: int | None) -> None:
+        """Send what waited for window: on `stream`, or on every stream for 0."""
+        for waiting in [stream] if stream else list(self.pending):
+            if waiting in self.pending or waiting in self.ended:
+                self.drain(waiting)
+
+    async def _receive(self, reader: asyncio.StreamReader) -> bytes:
+        """Read from the client, which may stay silent for long while it takes a reply.
+
+        Raises:
+            TimeoutError: nothing was read or written for `TCP_IDLE_S`.
+        """
+        while True:
+            try:
+                return await asyncio.wait_for(reader.read(READ_CHUNK), TCP_IDLE_S)
+            except TimeoutError:
+                if self.loop.time() - self.written_at >= TCP_IDLE_S:
+                    raise
 
     async def run(self, reader: asyncio.StreamReader) -> None:
         """Run the HTTP/2 read/write loop until EOF, idle timeout, or connection termination."""
@@ -662,7 +818,7 @@ class H2Session:
         self.flush()
         try:  # ruff: ignore[too-many-statements-in-try-clause] - one read loop
             await self.writer.drain()
-            while raw := await asyncio.wait_for(reader.read(READ_CHUNK), TCP_IDLE_S):
+            while raw := await self._receive(reader):
                 for event in self.conn.receive_data(raw):
                     if isinstance(event, h2.events.ConnectionTerminated):
                         return
@@ -746,6 +902,11 @@ class TlsHttp3Server:
     def port(self) -> int:
         """The bound TCP/UDP port."""
         return self._bound_port
+
+    @property
+    def loop(self) -> asyncio.AbstractEventLoop | None:
+        """The event loop both listeners run on."""
+        return self._loop
 
     def _start_background(self) -> None:
         self._thread = threading.Thread(target=self._run_loop, name="jarvis-h3", daemon=True)

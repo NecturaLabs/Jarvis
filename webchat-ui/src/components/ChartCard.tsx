@@ -1200,7 +1200,7 @@ export const ChartCard = React.memo(function ChartCard({
         <div className="flex w-full items-center justify-between gap-1 max-[24rem]:gap-0 sm:w-auto sm:justify-end">
           <Tabs.List
             aria-label="Chart view"
-            className="inline-flex items-center rounded-lg border border-border bg-subtle p-0.5"
+            className="inline-flex items-center rounded-lg fill border border-transparent bg-subtle p-0.5"
           >
             {(["chart", "data", "source"] as const).map((tab) => (
               <Tabs.Trigger
@@ -1306,7 +1306,7 @@ export const ChartCard = React.memo(function ChartCard({
         <div role="status" className="min-h-6 text-xs">
           {tooltip ? (
             <div
-              className="inline-flex flex-wrap items-center gap-2 rounded-md border border-border bg-subtle px-2 py-0.5 text-xs tabular-nums text-foreground"
+              className="inline-flex flex-wrap items-center gap-2 rounded-md fill border border-transparent bg-subtle px-2 py-0.5 text-xs tabular-nums text-foreground"
             >
               <strong className="font-semibold">{tooltip.label}</strong>
               {tooltip.entries.map((e, i) => (

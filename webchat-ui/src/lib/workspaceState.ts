@@ -2,6 +2,12 @@ import type { ActiveView, PendingImage } from "@/types";
 
 const destinations: ActiveView[] = ["chat", "files", "artifacts", "sites", "memory", "voices", "usage", "install", "whitelist"];
 
+/** What each page is called: in its heading, the tab and the sidebar. */
+export const VIEW_NAMES = {
+  chat: "New chat", files: "Files", artifacts: "Files", sites: "Sites", memory: "Memories", voices: "Speech",
+  usage: "Usage", install: "CLI & ACP", whitelist: "Whitelist",
+} as const satisfies Record<ActiveView, string>;
+
 /** Personal paths stay in the fragment, out of HTTP requests and server logs. */
 export function workspaceUrl(view: ActiveView, chat?: string, item = "", folder = "") {
   const params = new URLSearchParams();

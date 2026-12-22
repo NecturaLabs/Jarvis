@@ -6,7 +6,7 @@ import {
 import { formatBytes } from "@/lib/api";
 import { folderEntries, type FileLayout, type FileOrder } from "@/lib/fileBrowser";
 import { useWorkspaceTime } from "@/lib/sentTime";
-import { cn } from "@/lib/utils";
+import { cn, keepUnits } from "@/lib/utils";
 import { BidiText } from "@/components/BidiText";
 import { langFromPath, prettyLang } from "@/markdown/highlight";
 import type { WorkspaceEntry } from "@/types";
@@ -109,7 +109,7 @@ export function FileBrowser({ layout, onLayoutChange, folder, entries, truncated
                 </span>
                 <span className="file-type">{count || type}</span>
                 <span className="file-date">{when ? (
-                  <time dateTime={when.toISOString()}>{modified.format(when)}</time>
+                  <time dateTime={when.toISOString()}>{keepUnits(modified.format(when))}</time>
                 ) : permanent ? "" : "—"}</span>
                 <span className="file-size tabular-nums">
                   {count && <span className="compact-count">{count}</span>}

@@ -132,7 +132,7 @@ export const DialogOverlay = React.forwardRef<
         if (!e.defaultPrevented) onOpenChange(false);
       }}
       className={cn(
-        "dialog-overlay fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-[4px]",
+        "dialog-overlay fixed inset-0 z-50 bg-[var(--scrim)]",
         className,
       )}
       {...props}
@@ -304,7 +304,7 @@ export const DialogTitle = React.forwardRef<
     <h2
       ref={ref}
       id={titleId}
-      className={cn("font-display text-[1.0625rem] font-semibold tracking-[-0.02em] text-foreground sm:text-lg", className)}
+      className={cn("text-[1.0625rem] font-semibold tracking-[-0.02em] text-foreground sm:text-lg", className)}
       {...props}
     />
   );

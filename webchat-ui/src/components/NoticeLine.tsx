@@ -29,7 +29,7 @@ export function NoticeLine({ notice, hidden, onHold }: {
       onBlur={shown ? () => onHold?.(false) : undefined}
       className={
         shown
-          ? "notice-line mb-2 flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-border bg-subtle py-1.5 pe-2 ps-3 text-xs text-foreground"
+          ? "notice-line mb-2 flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 rounded-xl fill border border-transparent bg-subtle py-1.5 pe-2 ps-3 text-xs text-foreground"
           : "sr-only"
       }
     >

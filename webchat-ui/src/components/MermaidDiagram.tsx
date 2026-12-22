@@ -1688,7 +1688,7 @@ function TimelineView({ model }: { model: TimelineModel }) {
             <div className="flex flex-wrap items-baseline gap-2">
               <strong className="text-xs font-semibold text-foreground">{entry.period}</strong>
               {entry.section ? (
-                <span className="rounded-full border border-border bg-subtle px-2 py-0.5 text-xs text-muted-foreground">
+                <span className="rounded-full fill border border-transparent bg-subtle px-2 py-0.5 text-xs text-muted-foreground">
                   {entry.section}
                 </span>
               ) : null}
@@ -1799,7 +1799,7 @@ export const MermaidDiagramCard = React.memo(function MermaidDiagramCard({
         <div className="flex w-full items-center justify-between gap-1 sm:w-auto sm:justify-end">
           <Tabs.List
             aria-label="Diagram view"
-            className="inline-flex items-center rounded-lg border border-border bg-subtle p-0.5"
+            className="inline-flex items-center rounded-lg fill border border-transparent bg-subtle p-0.5"
           >
             {(["diagram", "source"] as const).map((tab) => (
               <Tabs.Trigger

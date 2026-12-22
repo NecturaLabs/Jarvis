@@ -5,6 +5,7 @@ import { LoadError } from "@/components/ui/load-error";
 import { PageActions } from "@/components/ui/page-actions";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { EmptyState, MemoryArt } from "@/components/ui/empty-state";
 import { MemoryListSkeleton } from "@/components/ui/skeleton";
 import { numberFormat } from "@/lib/api";
 import { detectTextDir } from "@/lib/utils";
@@ -109,9 +110,12 @@ export function MemoryView({
     inputRef.current?.focus();
   };
 
+  const settled = !pending && !errorText;
+  const nothingKept = settled && !query && !draftQuery && !items.length && !notes.length;
+
   return (
     <section
-      aria-label="Memory"
+      aria-label="Memories"
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
       <PageActions host={actionHost}>
@@ -121,7 +125,7 @@ export function MemoryView({
           </Button>
         ) : null}
       </PageActions>
-      <div className="page-column shrink-0 pb-0">
+      <div className="page-column shrink-0 pb-0" hidden={nothingKept}>
         <form
           role="search"
           dir={searchDir}
@@ -238,18 +242,14 @@ export function MemoryView({
                 ))}
               </ul>
             </section>
-          ) : !pending && !errorText && shownNotes.length === 0 ? (
+          ) : nothingKept ? (
+            <EmptyState art={<MemoryArt />} title="No memories yet">
+              Tell Jarvis something worth keeping and it will use it when it helps. You can read or forget any memory here.
+            </EmptyState>
+          ) : settled && shownNotes.length === 0 ? (
             <div className="flex flex-col items-center gap-3 px-5 py-12 text-center text-sm text-muted-foreground">
-              <p>
-                {query
-                  ? <>Nothing about “<bdi>{query}</bdi>”.</>
-                  : "Nothing here yet. Ask Jarvis to remember something."}
-              </p>
-              {query ? (
-                <Button variant="secondary" size="sm" onClick={clearSearch}>
-                  Clear search
-                </Button>
-              ) : null}
+              <p>Nothing about “<bdi>{query}</bdi>”.</p>
+              <Button variant="secondary" size="sm" onClick={clearSearch}>Clear search</Button>
             </div>
           ) : null}
 

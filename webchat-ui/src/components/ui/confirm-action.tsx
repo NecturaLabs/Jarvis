@@ -14,7 +14,7 @@ export function ConfirmAction({ label, target, title, consequence, disabled, onC
   const [asking, setAsking] = React.useState(false);
   return (
     <>
-      <Button size="sm" variant="outline" disabled={disabled} aria-label={`${label} ${target}`} aria-haspopup="dialog"
+      <Button size="sm" variant="secondary" disabled={disabled} aria-label={`${label} ${target}`} aria-haspopup="dialog"
         onClick={() => setAsking(true)} className="pointer-coarse:min-h-11">
         {label}
       </Button>

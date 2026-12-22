@@ -33,7 +33,7 @@ export function InstallClient({ origin = SITE, gateway = API }: { origin?: strin
         </p>
         <ol aria-label="Installation steps" className="mt-6 grid gap-7">
           <Step number={1} heading="Choose your system">
-            <div role="group" aria-label="Operating system" className="inline-flex rounded-xl border border-border bg-subtle p-1">
+            <div role="group" aria-label="Operating system" className="inline-flex rounded-xl fill border border-transparent bg-subtle p-1">
               {["macOS / Linux", "Windows"].map((label, index) => (
                 <button
                   key={label}

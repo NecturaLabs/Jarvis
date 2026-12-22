@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ChevronUp, X } from "lucide-react";
+import { ChevronUp } from "lucide-react";
 import { numberFormat } from "@/lib/api";
 import { contextShare } from "@/lib/runWords";
 import type { ContextState, ServiceStatus } from "@/types";
@@ -42,6 +42,7 @@ function Details({ label, heading, title, trigger, children }: {
     const available = box.top;
     el.style.maxHeight = Math.max(80, available - gap * 2) + "px";
     el.style.top = Math.max(gap, box.top - el.offsetHeight - gap) + "px";
+    el.dataset.placed = "";
   }, []);
   React.useLayoutEffect(() => {
     if (!open) return;
@@ -68,6 +69,7 @@ function Details({ label, heading, title, trigger, children }: {
           const shown = event.currentTarget.matches(":popover-open");
           setOpen(shown);
           if (shown) { place(); event.currentTarget.focus({ preventScroll: true }); }
+          else delete event.currentTarget.dataset.placed;
         }}
         onKeyDown={event => {
           if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
@@ -76,13 +78,6 @@ function Details({ label, heading, title, trigger, children }: {
           if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)
             && event.relatedTarget !== anchor.current) event.currentTarget.hidePopover();
         }}>
-        <div className="flex items-center justify-between gap-2">
-          <strong className="text-sm font-semibold">{heading}</strong>
-          <button type="button" aria-label={`Close ${heading}`} onClick={close}
-            className="inline-grid size-8 place-items-center rounded-lg hover:bg-hover pointer-coarse:size-11">
-            <X aria-hidden="true" className="size-4" />
-          </button>
-        </div>
         {children}
       </div>
     </>
@@ -102,29 +97,31 @@ export function ContextDisclosure({ state, busy, onNewChat, onCompact, compactin
         <span className="context-ring" style={{ "--share": pct + "%" } as React.CSSProperties} />
         <span>Context {state.estimated ? "~" : ""}{pct}%</span>
       </>}>
-      <div className="grid gap-2">
-        <span className="text-sm">{state.estimated ? "Estimated " : ""}{pct}% full</span>
+      <div className="grid gap-2.5 px-4 pt-3.5 pb-4">
+        <div className="flex items-baseline justify-between gap-3 text-sm">
+          <strong className="font-semibold">Context window</strong>
+          <span className="tabular-nums text-muted-foreground">{state.estimated ? "Estimated " : ""}{pct}% full</span>
+        </div>
         <div className="usage-track" aria-hidden="true"><span style={{ width: pct + "%" }} /></div>
+        <dl className="grid gap-1 text-[0.8125rem] leading-5 tabular-nums">
+          {([["Used", state.used], ["Remaining", remaining]] as const).map(([key, value]) => (
+            <div className="flex justify-between gap-4" key={key}>
+              <dt className="text-muted-foreground">{key}</dt><dd>{numberFormat.format(value)} tokens</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="setting-about">When it is nearly full, Jarvis sums up the older messages.</p>
       </div>
-      <dl className="grid gap-2 text-sm tabular-nums">
-        {([["Used", state.used], ["Remaining", remaining], ["Capacity", state.window]] as const).map(([key, value]) => (
-          <div className="flex flex-wrap justify-between gap-x-2" key={key}>
-            <dt className="text-muted-foreground">{key}</dt><dd>{numberFormat.format(value)} tokens</dd>
-          </div>
-        ))}
-        {state.turns > 0 && <div className="flex justify-between"><dt className="text-muted-foreground">Your messages</dt><dd>{state.turns}</dd></div>}
-      </dl>
-      <div className="grid gap-3 border-t border-border pt-3">
-        <p className="text-xs text-muted-foreground">Jarvis summarizes older messages as the chat fills up.</p>
-        <div className="context-actions flex flex-wrap items-center gap-2">
-          <Button variant="secondary" className="grow font-medium" disabled={compacting}
+      <div className="border-t border-border p-2">
+        <div className="context-actions grid grid-cols-2 gap-2">
+          <Button variant="secondary" size="sm" className="min-h-9 font-medium" disabled={compacting}
             onClick={(event) => {
               event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
               onCompact();
             }}>
             {compacting ? "Compacting…" : busy ? "Interrupt and compact" : "Compact"}
           </Button>
-          <Button variant="secondary" className="grow font-medium" disabled={busy || compacting} onClick={onNewChat}>New chat</Button>
+          <Button variant="secondary" size="sm" className="min-h-9 font-medium" disabled={busy || compacting} onClick={onNewChat}>New chat</Button>
         </div>
       </div>
     </Details>

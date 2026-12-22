@@ -2,7 +2,8 @@ import * as React from "react";
 import { Check, Loader2, Play, RotateCcw, Square } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
-import { ProfileLoadNotice, ProfileLoading } from "@/components/ui/profile-load";
+import { ProfileLoadNotice } from "@/components/ui/profile-load";
+import { VoicesSkeleton } from "@/components/ui/skeleton";
 import { failureText } from "@/lib/connection";
 import { cn } from "@/lib/utils";
 import type { ProfileSettingsData, VoiceInfo } from "@/types";
@@ -344,13 +345,7 @@ export function VoiceCatalogueView({
           {profileError ? (
             <ProfileLoadNotice error={profileError} stale={false} onRetry={onRetry} />
           ) : loading ? (
-            <ProfileLoading label="Loading voices">
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {Array.from({ length: 6 }).map((_, i) => (
-                  <div key={i} className="h-20 rounded-xl border border-border bg-subtle motion-safe:animate-[pulse_900ms_ease-in-out_2]" />
-                ))}
-              </div>
-            </ProfileLoading>
+            <VoicesSkeleton />
           ) : null}
         </div>
       </section>
@@ -383,7 +378,7 @@ export function VoiceCatalogueView({
             <div
               className={cn(
                 "flex min-w-0 flex-wrap items-center gap-1 rounded-xl border transition-colors sm:pe-2",
-                slot === "primary" ? "border-border-strong bg-active" : "border-border hover:bg-hover",
+                slot === "primary" ? "fill border-transparent bg-active" : "fill border-transparent bg-hover hover:bg-active",
               )}
             >
               <button
@@ -412,7 +407,7 @@ export function VoiceCatalogueView({
             <div
               className={cn(
                 "flex min-w-0 flex-wrap items-center gap-1 rounded-xl border transition-colors sm:pe-2",
-                slot === "fallback" ? "border-border-strong bg-active" : "border-border hover:bg-hover",
+                slot === "fallback" ? "fill border-transparent bg-active" : "fill border-transparent bg-hover hover:bg-active",
               )}
             >
               <button
@@ -493,8 +488,8 @@ export function VoiceCatalogueView({
               className={cn(
                 "flex min-h-14 w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border px-3.5 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring sm:rounded-xl",
                 fallback === ""
-                  ? "border-border-strong bg-subtle"
-                  : "border-border bg-subtle hover:border-border-strong hover:bg-hover",
+                  ? "fill border-transparent bg-active"
+                  : "fill border-transparent bg-hover hover:bg-active",
               )}
             >
               <div className="flex items-start gap-2.5 sm:items-center">

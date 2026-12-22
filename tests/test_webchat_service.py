@@ -2042,6 +2042,57 @@ def test_a_large_download_reaches_a_slow_reader_whole(
         server.server_close()
 
 
+def test_a_whole_workspace_downloads_however_many_files_it_holds(tmp_path: Path) -> None:
+    import zipfile  # ruff: ignore[import-outside-top-level]
+
+    # A cap of 1,000 files and 50 MB refused it whatever was left of the hourly allowance.
+    server, origin = _workspace_fixture(tmp_path)
+    many = tmp_path / "ws" / "many"
+    many.mkdir()
+    for number in range(1200):
+        (many / f"{number}.txt").write_text(str(number), encoding="utf-8")
+    big = os.urandom(1024 * 1024) * 52
+    (tmp_path / "ws" / "big.bin").write_bytes(big)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with httpx.Client(base_url=origin, timeout=30, trust_env=False) as client:
+            consent = {"version": TERMS_VERSION}
+            client.post("/api/consent", json=consent, headers={"Origin": origin})
+            asked = client.get("/api/download?format=zip&check=1")
+            assert asked.json()["files"] == 1204
+            assert asked.json()["bytes"] > len(big) + 32 + 3690
+            zipped = client.get("/api/download?format=zip")
+            assert zipped.status_code == 200
+            with zipfile.ZipFile(io.BytesIO(zipped.content)) as archive:
+                assert archive.testzip() is None
+                assert len(archive.namelist()) == 1204
+                assert archive.read("many/1199.txt") == b"1199"
+                assert archive.read("big.bin") == big
+            raw = client.get("/api/download?path=big.bin")
+            assert raw.headers["Content-Length"] == str(len(big))
+            assert raw.content == big
+            # Refused after the page asked: the browser stays on the page.
+            gone = "/api/download?path=gone.txt"
+            assert client.get(gone).status_code == 404
+            opened = client.get(gone, headers={"Sec-Fetch-Mode": "navigate"})
+            assert (opened.status_code, opened.content) == (204, b"")
+            # Another site cannot spend the hour's allowance by sending the browser here.
+            foreign = client.get(
+                "/api/download?path=big.bin", headers={"Sec-Fetch-Site": "cross-site"}
+            )
+            assert foreign.status_code == 403
+            (tmp_path / "ws" / "שלום.txt").write_text("hi", encoding="utf-8")
+            named = client.get("/api/download", params={"path": "שלום.txt"})
+            assert named.text == "hi"
+            assert named.headers["Content-Disposition"].endswith(
+                "filename*=UTF-8''%D7%A9%D7%9C%D7%95%D7%9D.txt"
+            )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_a_large_upload_gets_time_for_its_size() -> None:
     from jarvis_host.webchat.images import MAX_IMAGE_BYTES  # ruff: ignore[import-outside-top-level]
 

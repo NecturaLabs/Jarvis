@@ -591,6 +591,7 @@ class Speaker:
         self._lock = threading.Condition()
         self._items: collections.deque[_Item] = collections.deque()  # waiting for the worker
         self._doing: _Item | None = None  # taken by the worker, not yet handed to the player
+        self._taken_run: int | None = None  # the run of the sentence the worker is at
         self._played: list[_Played] = []  # handed to the open player in this run
         self._held = False  # `hold` stopped the playing: nothing plays until `resume` or `hush`
         self._kept: list[_Playback] = []  # what `hold` cut, played on by `resume`
@@ -627,7 +628,8 @@ class Speaker:
 
     def _busy(self) -> bool:
         playing = self._proc is not None and self._player_run == self._run
-        return self._pending > 0 or playing or self._held
+        dropped = self._taken_run not in {None, self._run}  # hushed while the worker is at it
+        return self._pending > dropped or playing or self._held
 
     @property
     def interruptible(self) -> bool:
@@ -858,6 +860,7 @@ class Speaker:
             finally:
                 with self._lock:  # taken off the queue, so a hush did not count it
                     self._pending -= 1
+                    self._taken_run = None
                     if self._doing is item:
                         self._doing = None
                     self._lock.notify_all()
@@ -881,6 +884,7 @@ class Speaker:
                 self._lock.wait(left)
             item = self._items.popleft()
             self._doing = item
+            self._taken_run = item[0]
             return item
 
     def _failed(self, error: AudioError) -> None:
