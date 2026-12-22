@@ -205,3 +205,19 @@ pub struct Submission {
     pub pictures: Vec<String>,
     pub originals: Vec<Original>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_retry_waits_twice_as_long_each_time_up_to_a_limit() {
+        struct Wall;
+        impl Clock for Wall {}
+        let waits: Vec<_> = (0..9).map(|n| Wall.retry_pause(n).as_millis()).collect();
+        assert_eq!(
+            waits,
+            [500, 1000, 2000, 4000, 8000, 16000, 32000, 32000, 32000]
+        );
+    }
+}
