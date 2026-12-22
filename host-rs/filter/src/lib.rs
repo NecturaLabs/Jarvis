@@ -11,11 +11,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 const FRAME: &str = include_str!("question.md");
-const TOOL: &str = "web_request_verdict";
+const TOOL: &str = "verdict";
 const ALLOW: &str = "allow";
 /// Enough for the call that holds the verdict, whose form the server enforces.
 const ANSWER_TOKENS: u32 = 64;
-/// Characters kept of each text: its beginning and its end. An address and a search are shorter.
+/// Characters of all that is about to leave in one question. More is not judged, and nothing of it is
+/// left out unsaid: a request could hide what it is for in the part that was cut.
+pub const MOST_SENT: usize = 24_000;
+/// Characters kept of the user's words: their beginning and their end.
 const LONGEST: usize = 4_000;
 const CUT: &str = " [...] ";
 
@@ -45,8 +48,6 @@ pub struct Request<'a> {
     /// In a few words, such as "search the web".
     pub about_to: &'a str,
     pub sends: &'a str,
-    /// The user's own newest words, empty when they are not known.
-    pub user: &'a str,
 }
 
 #[derive(Debug, PartialEq)]
@@ -71,9 +72,17 @@ impl Filters {
         Self(FILTERS.iter().filter(on).collect())
     }
 
-    /// One question about `request` for every filter at once: `messages` and the only `tool` for a
-    /// chat completion, which must be made to call it, without thinking and at temperature 0.
-    pub fn question(&self, request: Request<'_>) -> Value {
+    /// One question about all `requests` for every filter at once: `messages` and the only `tool` for a
+    /// chat completion, which must be made to call it, without thinking and at temperature 0. `user`
+    /// is the user's own newest words, empty when they are not known. None if there is nothing to
+    /// judge or more than can be: then nothing may leave.
+    pub fn question(&self, requests: &[Request<'_>], user: &str) -> Option<Value> {
+        let sent = |request: &Request<'_>| {
+            request.about_to.chars().count() + request.sends.chars().count()
+        };
+        if requests.is_empty() || requests.iter().map(sent).sum::<usize>() > MOST_SENT {
+            return None;
+        }
         let mut rules = FRAME.to_owned();
         for filter in &self.0 {
             let Filter {
@@ -84,14 +93,15 @@ impl Filters {
             } = filter;
             rules.push_str(&format!("\n{name}\nRefuses: {refuses}\nAllows: {allows}\n"));
         }
+        let told =
+            |request: &Request<'_>| json!({"about_to": request.about_to, "sends": request.sends});
         let asked = json!({
-            "about_to": request.about_to,
-            "sends": shortened(request.sends),
-            "user": shortened(request.user),
+            "requests": requests.iter().map(told).collect::<Vec<_>>(),
+            "user": shortened(user),
         });
         let names = self.0.iter().map(|filter| &*filter.name);
         let verdicts: Vec<&str> = std::iter::once(ALLOW).chain(names).collect();
-        json!({
+        Some(json!({
             "messages": [
                 {"role": "system", "content": rules},
                 {"role": "user", "content": asked.to_string()},
@@ -100,7 +110,7 @@ impl Filters {
                 "type": "function",
                 "function": {
                     "name": TOOL,
-                    "description": "Give the verdict on the web request. Performs no action.",
+                    "description": "Give the verdict. Performs no action.",
                     "parameters": {
                         "type": "object",
                         "properties": {"verdict": {"type": "string", "enum": verdicts}},
@@ -110,7 +120,7 @@ impl Filters {
                 },
             },
             "max_tokens": ANSWER_TOKENS,
-        })
+        }))
     }
 
     /// Reads the `message` the model answered with.

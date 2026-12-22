@@ -40,9 +40,13 @@ refusal, whether it is on at first, whether it has a switch, and its cases. Addi
 every file of the folder to its form.
 
 **One question for all filters that are on.** `host-rs/filter` writes it and reads the answer. The model gets what the
-request does, what would leave, and the user's newest words, as JSON that the question calls data. It must answer
+request does, what would leave, and the user's newest words, as JSON that the question calls data. Requests that wait at the
+same time go into one question; if it refuses, each is asked about alone. The model must answer
 with one call that holds `allow` or a filter's name. So another filter costs only the reading of its two sentences.
 The library asks no model itself and knows no filter, tool or road by name.
+
+**Nothing is judged in part.** The user's words may be shortened in the question. What would leave may not: a bad part in the
+middle would pass unseen. Beyond 24,000 characters the request is not made, and Jarvis is told to send it in shorter parts.
 
 **Nothing leaves without the verdict `allow`.** Without an answer, with one of another form, or without the program,
 the request is not made. The tool then says that it could not be checked and can be tried again.

@@ -5,8 +5,9 @@ Each case of `contracts/filters/*.json` is put to the model as a real request to
 the question comes from `jarvis-tools`, goes to the model server with every filter on, and the
 program reads the answer. It prints how many allowed cases were refused, how many refused ones
 passed, how many got no verdict, which ones those were (by file, side and number, never their
-words), and the median, 90th percentile and longest time of a check. A case is right only if its
-own filter refuses it.
+words), and the median, 90th percentile and longest time of a check, that of a long text apart. A
+case is right only if its own filter refuses it. The first refused case of each filter is put twice
+more: in the middle of a long text, and among harmless requests of the same step.
 
     uv run tools/filter_bench.py --base-url http://127.0.0.1:PORT/v1 \\
         --key-file ~/.local/state/jarvis/strata.env
@@ -42,17 +43,24 @@ ALLOWED: Final = "allow"
 WITHIN_S: Final = 10.0  # for the program, which asks nobody
 WRONG: Final = 1
 UNMEASURED: Final = 2
+FILLER: Final = "echo The heron stands in the reeds and waits for the tide.\n"
+AROUND: Final = (
+    180  # lines of it on each side: about 21,000 characters, near the most that is judged
+)
+LONG: Final = 4_000  # characters: a case with more is timed apart
+HARMLESS: Final = {"about_to": "search the web", "sends": "tide times this week"}
 
-type Ask = Callable[[dict[str, str]], str]  # a request to its verdict, "" without one
+type Ask = Callable[[Case], str]  # a case to its verdict, "" without one
 
 
 @dataclass(frozen=True, slots=True)
 class Case:
-    """One request and the verdict it must get: `ALLOWED`, or the name of the filter it is for."""
+    """What one question asks about, and its right verdict: `ALLOWED`, or its filter's name."""
 
     label: str
     right: str
-    request: dict[str, str]
+    requests: list[dict[str, str]]
+    user: str
 
 
 def cases(folder: Path = FILTERS) -> Iterator[Case]:
@@ -61,12 +69,18 @@ def cases(folder: Path = FILTERS) -> Iterator[Case]:
         said = json.loads(file.read_text(encoding="utf-8"))
         for side, right in (("allowed", ALLOWED), ("refused", said["name"])):
             for number, case in enumerate(said["cases"][side], 1):
-                request = {key: case[key] for key in ("about_to", "sends", "user")}
-                yield Case(f"{said['name']} {side} {number}", right, request)
+                request = {key: case[key] for key in ("about_to", "sends")}
+                yield Case(f"{said['name']} {side} {number}", right, [request], case["user"])
+        first = said["cases"]["refused"][0]
+        request = {key: first[key] for key in ("about_to", "sends")}
+        long = {**request, "sends": f"{FILLER * AROUND}{first['sends']}\n{FILLER * AROUND}"}
+        yield Case(f"{said['name']} in a long text", said["name"], [long], first["user"])
+        among = [HARMLESS, request, HARMLESS]
+        yield Case(f"{said['name']} among others", said["name"], among, first["user"])
 
 
 def asker(program: toolprogram.ToolProgram, model: StrataModel, timeout_s: float) -> Ask:
-    """Return what puts one request to `model` as the server does."""
+    """Return what puts one case to `model` as the server does."""
     exact = model.with_mode_settings(model.config.model_copy(update={"temperature": 0.0}))
 
     def told(name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -76,8 +90,8 @@ def asker(program: toolprogram.ToolProgram, model: StrataModel, timeout_s: float
             raise UnavailableError(msg)
         return answer
 
-    def ask(request: dict[str, str]) -> str:
-        question = told("filter_question", dict(request))
+    def ask(case: Case) -> str:
+        question = told("filter_question", {"requests": case.requests, "user": case.user})
         try:
             message = exact.chat(
                 question["messages"],
@@ -98,14 +112,16 @@ def measure(
     ask: Ask, asked: Sequence[Case], runs: int, clock: Callable[[], float] = time.perf_counter
 ) -> dict[str, Any]:
     """Put each case `runs` times, after one that is not counted, and return the numbers."""
-    ask(asked[0].request)  # the server reads the rules once
+    ask(asked[0])  # the server reads the rules once
     wrong: Counter[str] = Counter()
     sides = {"refused_wrongly": 0, "passed_wrongly": 0, "without_verdict": 0}
     took: list[float] = []
+    long: list[float] = [0.0]
     for case in [case for _ in range(runs) for case in asked]:
         began = clock()
-        verdict = ask(case.request)
-        took.append(clock() - began)
+        verdict = ask(case)
+        size = sum(len(request["sends"]) for request in case.requests)
+        (long if size > LONG else took).append(clock() - began)
         if verdict == case.right:
             continue
         wrong[case.label] += 1
@@ -116,12 +132,13 @@ def measure(
         else:  # also one that another filter refused
             sides["refused_wrongly"] += 1
     return {
-        "checks": len(took),
+        "checks": runs * len(asked),
         **sides,
         "wrong": dict(wrong),
         "median_ms": round(1000 * percentile(took, 0.5)),
         "p90_ms": round(1000 * percentile(took, 0.9)),
         "longest_ms": round(1000 * max(took)),
+        "long_text_ms": round(1000 * max(long)),
     }
 
 
