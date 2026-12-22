@@ -407,6 +407,7 @@ impl<H: Host> Runtime<H> {
         ui: &mut dyn Interaction,
     ) -> Result<String> {
         self.begin_turn(asked.typed);
+        self.attached(&asked);
         self.answer(Progress::default(), Begin::New(asked), cancel, ui)
     }
 
@@ -436,6 +437,15 @@ impl<H: Host> Runtime<H> {
             }
         }
         result
+    }
+
+    /// What came with the request is a source for sums, but not what was only heard.
+    fn attached(&mut self, asked: &Asked<'_>) {
+        if asked.overheard.is_none() {
+            for text in asked.references {
+                self.host.also_read(text);
+            }
+        }
     }
 
     fn begin_turn(&mut self, typed: &str) {

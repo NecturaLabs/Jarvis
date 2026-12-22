@@ -82,8 +82,9 @@ pub(super) struct Turn {
     pub(super) looked: bool,
     #[serde(default)]
     pub(super) tried: bool,
-    /// Actions that ran before any text from outside came in: the name and the arguments.
-    #[serde(default)]
+    /// Actions that ran before any text from outside came in: the name and the arguments. They let
+    /// a call run again, so no checkpoint can name one.
+    #[serde(skip)]
     pub(super) before: Vec<(String, Value)>,
     /// A tool brought the text of an earlier conversation.
     #[serde(default)]

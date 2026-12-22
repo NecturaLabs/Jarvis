@@ -147,11 +147,13 @@ process cannot start with its arguments, plain text after the line says why and 
   `narrated`: the argument `progress` is a line for the user, which never reaches the tool (see `working` below). `partial`: the start of a
   call that was cut can stand alone (`cut_call`): say in the `note` of its result that only the start arrived. `alone` is what the model reads when this call was not the only one of its answer, and then none
   of them runs.
-- **Once text from outside came in**, an action needs more than an unnamed target. `by_effect` marks one whose effect is all there is to
-  compare, such as turning the computer off: it runs only if the user said its numbers and choices, or the request did the same before
-  that text came. This holds for every action without `targets` once a tool brought the text of an earlier conversation (the origin
-  `transcript`). `later` names the `argument` that holds a request to carry out later, and `when` the arguments of the calls that set one.
-  At least half its words have to be the user's.
+- **Once text from outside came in**, a picture included, an action needs more than an unnamed target. `by_effect` marks one whose effect
+  is all there is to compare, such as turning the computer off: it runs only if the user said its numbers and choices, or the request did
+  the same before that text came. Without arguments it has nothing to compare and runs, so guard such a tool yourself. In a request that
+  began in PC audio, one with arguments never runs, whatever was granted. The same comparison holds for every action whose arguments can
+  name no target, once a tool brought the text of an earlier conversation (the origin `transcript`, not a note in `parts`). `later` names
+  the `argument` that holds a request to carry out later, and `when` the arguments of the calls that set one. At least half its words
+  have to be the user's.
 - **`calculate`** also runs `here` without a folder.
 - **A `description`** in a tool that runs `here` replaces the words of the catalog about it, which tell of the user's own
   computer. Its arguments and rules stay.
@@ -182,7 +184,8 @@ process cannot start with its arguments, plain text after the line says why and 
   `outcome`, `reason`, `exit_code`, `text` up to 20,000 characters, `seconds`), `thinking` (`text`), `context` (`used` and
   `window` in tokens) and `compacted` (`of` `chat` or `work`, `before` and `after` in tokens, `failed`). After a restart,
   the `result` of a call that was cut off comes without a second `call`.
-  Where the defined tool `open_app` is offered, an answer that a program is open goes back once if nothing looked. With `hears` the user's
+  Where the defined tool `open_app` is offered, an answer that a program is open goes back once if nothing looked. The words of `no_action` do so only
+  with `speaks`. With `hears` the user's
   words were heard and may be wrong, so a question what they meant goes back as well if nothing was tried.
   `status` holds the sentences `maybe`, `not_all` and `undone` in another language, for answers in that language. The checks of what an
   answer claims read English only, so an answer after an action that did not go through ends with one of them.

@@ -87,7 +87,13 @@ impl<H: Host> Runtime<H> {
     }
     /// Why an action that names nothing to compare is not the user's, once text from outside came in.
     fn unasked(&self, name: &str, args: &Value, t: &Turn) -> Option<&'static str> {
-        if t.outside.is_empty() {
+        // Without arguments it only looks, such as at the volume.
+        let changes = args.as_object().is_some_and(|args| !args.is_empty());
+        if t.overheard && changes && self.given.marked(name, "by_effect") {
+            return Some("overheard_effect");
+        }
+        // A picture can hold such words too.
+        if t.outside.is_empty() && !t.pictures {
             return None;
         }
         let before = t.before.iter().filter(|(ran, _)| ran == name);
@@ -320,7 +326,7 @@ impl<H: Host> Runtime<H> {
                 t.denied = true;
                 return Ok(denial("denied"));
             }
-            if t.outside.is_empty() {
+            if t.outside.is_empty() && !t.pictures {
                 t.before.push((name.to_owned(), args.clone()));
             }
         }
@@ -395,6 +401,7 @@ impl<H: Host> Runtime<H> {
         result["read"] = json!(pages.len());
         for (url, page) in &pages {
             let page: String = page.chars().take(PAGE_CHARS).collect();
+            self.host.also_read(&page);
             self.sources.push(redacted(&page));
             self.places
                 .push(claims::place("web_read", &json!({"url":url})));

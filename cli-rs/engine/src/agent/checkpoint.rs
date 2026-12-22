@@ -286,6 +286,7 @@ impl<H: Host> Runtime<H> {
             added.push_str(&format!("\n{}", notes::kept(steer, &self.abilities.person)));
         }
         self.begin_turn(asked.typed);
+        self.attached(&asked);
         let read = if asked.submission.pictures.is_empty() {
             with(asked.input.to_owned(), asked.beside)
         } else {

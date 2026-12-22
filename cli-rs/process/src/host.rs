@@ -530,6 +530,7 @@ impl Tools for Program {
         for _ in 0..result["searches"].as_u64().unwrap_or(0).min(3) {
             searches.record("web_search", result["ok"] == true);
         }
+        self.read(&result);
         result
     }
     fn read_results(
@@ -558,6 +559,48 @@ impl Tools for Program {
     }
 }
 
+/// What a result begins with when its call did not work.
+const FAILED: [&str; 5] = jarvis_contracts::CHOICES.at("failed_call").list();
+/// What the chat so far says that the model did not make up, the newest first. A failed call can
+/// repeat the model's own words, and a sum always does before its answer.
+fn given_before(messages: &[Value]) -> Vec<&str> {
+    let failed = |text: &str| {
+        // Text from outside is kept in its wrapper.
+        let said = text.strip_prefix("<data origin=");
+        let said = said.and_then(|rest| rest.split_once('>'));
+        let said = said.map_or(text, |(_, said)| said);
+        let after = |word: &str| {
+            said.strip_prefix(word)
+                .is_some_and(|rest| rest.starts_with(':'))
+        };
+        FAILED.iter().any(|word| after(word))
+    };
+    let mut given = vec![];
+    // The sums among the calls that the results after them belong to.
+    let mut sums = HashSet::new();
+    for message in messages {
+        if let Some(calls) = message["tool_calls"].as_array() {
+            let named = calls
+                .iter()
+                .filter(|call| call["function"]["name"] == "calculate");
+            sums = named.filter_map(|call| call["id"].as_str()).collect();
+        }
+        let Some(text) = message["content"].as_str() else {
+            continue;
+        };
+        if message["role"] != "tool" {
+            given.push(text);
+        } else if !failed(text) {
+            let sum = message["tool_call_id"].as_str();
+            let sum = sum.is_some_and(|id| sums.contains(id));
+            let answer = text.rsplit(" = ").next().filter(|_| sum);
+            given.push(answer.unwrap_or(text));
+        }
+    }
+    given.reverse();
+    given
+}
+
 impl Workspace for Program {
     fn access(&self) -> bool {
         self.local.is_some()
@@ -584,8 +627,8 @@ impl Workspace for Program {
         // What was said before is known to the model as well.
         let messages = self.conv.messages(usize::MAX);
         let numbers = self.numbers();
-        for message in messages.iter().rev() {
-            numbers.earlier(message["content"].as_str().unwrap_or_default());
+        for words in given_before(&messages) {
+            numbers.earlier(words);
         }
     }
     fn user_words(&mut self, words: &str) {
@@ -595,6 +638,9 @@ impl Workspace for Program {
         if let Some(local) = &mut self.local {
             local.user_words(words);
         }
+    }
+    fn also_read(&mut self, text: &str) {
+        self.numbers().stage(text);
     }
     fn begin_message(&mut self) {
         self.numbers.next_message();

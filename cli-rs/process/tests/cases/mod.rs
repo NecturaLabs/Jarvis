@@ -55,13 +55,13 @@ fn offer(name: &str) -> Value {
         "look_up" | "glance" => (false, "web"),
         "read_note" => (false, "file"),
         "about" | "stay_quiet" | "time_now" => (false, "own"),
-        "save" | "send" | "sing" | "open_app" | "pc_power" => (true, "own"),
+        "save" | "send" | "sing" | "open_app" | "pc_power" | "pc_volume" => (true, "own"),
         _ => return tools(&[name], "here")[0].clone(),
     };
     let text = json!({"type":"string","maxLength":2000});
     let glance = name == "glance";
     json!({"name":name,"runs":"there","definition":{"group":"core","effect":effect,"origin":origin,
-        "narrated":glance,"concurrent":glance,"by_effect":name == "pc_power","verbatim":["text"],"schema":{"type":"function","function":{"name":name,"description":name,
+        "narrated":glance,"concurrent":glance,"by_effect":name.starts_with("pc_"),"verbatim":["text"],"schema":{"type":"function","function":{"name":name,"description":name,
         "parameters":{"type":"object","properties":{"target":text,"text":text},
         "required":["target"],"additionalProperties":false}}}}})
 }

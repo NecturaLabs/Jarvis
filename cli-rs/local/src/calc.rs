@@ -460,6 +460,7 @@ fn keep(number: &str, out: &mut Vec<Number>) {
 fn readings(token: &str, out: &mut Vec<Number>) {
     let runs = |text: &str, out: &mut Vec<Number>| {
         text.split(|c: char| !c.is_ascii_digit())
+            .filter(|run| run.trim_start_matches('0').len() <= 40)
             .for_each(|run| keep(run, out));
     };
     runs(token, out);
@@ -627,7 +628,8 @@ impl Sources {
         self.words.read();
         self.before.read();
         self.results.read();
-        let key: String = expr.split_whitespace().collect();
+        // The same numbers in the same order with the same answer, however it was written.
+        let key = format!("{raw} {numbers:?}");
         if numbers.iter().any(|n| !self.given(n)) && !self.nudged.contains(&key) {
             self.current_nudges.insert(key);
             return Err(Error::new(
@@ -724,6 +726,8 @@ mod tests {
         assert!(s.calculate("98765 + 1").is_err());
         assert!(s.calculate("98765+1").is_err());
         s.next_message();
-        assert_eq!(s.calculate("98765+1").unwrap()["answer"], "98,766");
+        // However it is written now, it is the same sum. Another one is not.
+        assert_eq!(s.calculate("(98765+1)").unwrap()["answer"], "98,766");
+        assert!(s.calculate("98764+2").is_err());
     }
 }

@@ -106,6 +106,9 @@ pub trait Workspace {
     fn begin_turn(&mut self);
     /// The user's own words: the request, and what they add while it runs.
     fn user_words(&mut self, words: &str);
+    /// A text the model reads that no tool here returned, such as an attached file: it is a source
+    /// for sums.
+    fn also_read(&mut self, _text: &str) {}
     fn begin_message(&mut self);
     fn set_timeout(&mut self, command: Duration);
     /// The same file may be read again, after new words or a summary.

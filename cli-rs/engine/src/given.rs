@@ -167,10 +167,10 @@ impl Given {
                 .unwrap_or_default(),
         )
     }
-    /// Whether nothing in the arguments of a tool says what it acts on.
+    /// Whether nothing in the arguments of a tool can say what it acts on.
     pub fn targetless(&self, name: &str) -> bool {
-        let targets = self.defined(name).map(|tool| &tool["targets"]);
-        targets.is_some_and(|names| names.as_array().is_some_and(Vec::is_empty))
+        self.defined(name)
+            .is_some_and(|tool| !tools::targeted(tool))
     }
     /// Whether a tool changes something.
     pub fn acts(&self, name: &str) -> bool {

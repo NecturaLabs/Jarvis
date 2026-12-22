@@ -62,6 +62,7 @@ TOOLS = {
     "stay_quiet": (False, Origin.TOOL_STATUS),
     "open_app": (True, Origin.TOOL_STATUS),
     "pc_power": (True, Origin.TOOL_STATUS),
+    "pc_volume": (True, Origin.TOOL_STATUS),
     "time_now": (False, Origin.TOOL_STATUS),
 }
 

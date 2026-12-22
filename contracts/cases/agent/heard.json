@@ -1,5 +1,28 @@
 [
   {
+    "name": "a grant is for no volume",
+    "request": "Make it quiet",
+    "tools": [
+      "pc_volume"
+    ],
+    "model": [
+      {
+        "call": "pc_volume",
+        "args": {
+          "target": "quiet"
+        }
+      },
+      "The volume stays as it is."
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "answer": "The volume stays as it is."
+    },
+    "from": "pc_audio",
+    "granted": true
+  },
+  {
     "name": "granted words heard in PC audio name a target",
     "request": "Send it to the harbour",
     "tools": [

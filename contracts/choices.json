@@ -206,5 +206,6 @@
     "donut": {},
     "scatter": {}
   },
-  "agent_format_on": ["1", "true", "yes", "on"]
+  "agent_format_on": ["1", "true", "yes", "on"],
+  "failed_call": ["Refused", "Failed", "Not run", "Uncertain", "Stopped"]
 }

@@ -1248,7 +1248,9 @@ impl<H: Host> Runtime<H> {
                 let web = result["origin"]
                     .as_str()
                     .or(given.defined(name).and_then(|t| t["origin"].as_str()));
-                state.transcript |= web == Some("transcript");
+                // A call that never began has read nothing.
+                let read = went && result["started"] != false;
+                state.transcript |= read && web == Some("transcript");
                 state.lookups += usize::from(ok && !given.acts(name) && web == Some("web"));
                 if ok {
                     more.allow(&result["more"]);
@@ -1460,6 +1462,7 @@ impl<H: Host> Runtime<H> {
             for (row, text) in silence.asked {
                 if row > at
                     && let Some(message) = messages.get_mut(row)
+                    && message["role"] == "tool"
                 {
                     message["content"] = json!(text);
                 }
