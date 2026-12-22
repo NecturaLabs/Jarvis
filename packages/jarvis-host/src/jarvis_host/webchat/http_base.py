@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler
 from typing import TYPE_CHECKING, cast, override
 from urllib.parse import quote, urlsplit
 
+from jarvis import logfiles
 from jarvis_host.webchat.auth import (
     SESSION_COOKIE,
     Identity,
@@ -18,6 +19,7 @@ from jarvis_host.webchat.auth import (
 )
 from jarvis_host.webchat.pagefiles import CSP
 from jarvis_host.webchat.store import Chats
+from jarvis_host.webchat.weblog import Exchange
 from jarvis_host.webchat.workspaces import WorkspaceStaleError
 from jarvis_host.webchat.writes import write_in_pieces
 
@@ -39,6 +41,7 @@ class HttpHandler(BaseHTTPRequestHandler):
     MIN_UPLOAD_RATE = 128 * 1024  # bytes a second: a slow phone line still sends 10 MB in time
     _chunked: bool = False
     _write_lock: threading.Lock | None = None
+    _exchange: Exchange | None = None
 
     @classmethod
     def upload_deadline(cls, length: int) -> float:
@@ -52,6 +55,36 @@ class HttpHandler(BaseHTTPRequestHandler):
     @override
     def log_message(self, format: str, *args: object) -> None:
         """Keep browser URLs and OAuth query strings out of service logs."""
+
+    @override
+    def handle_one_request(self) -> None:
+        """Handle a request under its own ID, and log how it ended."""
+        self._exchange = None
+        with logfiles.request_labels(channel="web", source="http"):
+            failure: BaseException | None = None
+            try:
+                super().handle_one_request()
+            except BaseException as exc:
+                failure = exc
+                raise
+            finally:
+                if self._exchange is not None:
+                    self._exchange.ended(failure)
+
+    @override
+    def parse_request(self) -> bool:
+        """Read the head of the request, which its log line begins with."""
+        whole = super().parse_request()
+        if whole:
+            self._exchange = Exchange(self.command, self.path, self.headers)
+        return whole
+
+    @override
+    def send_response_only(self, code: int, message: str | None = None) -> None:
+        """Begin the response, and keep its status for the log."""
+        if self._exchange is not None:
+            self._exchange.status = int(code)
+        super().send_response_only(code, message)
 
     @override
     def end_headers(self) -> None:
@@ -171,6 +204,8 @@ class HttpHandler(BaseHTTPRequestHandler):
         if store is None:
             return Identity("", "Local")
         user = store.session(self._cookie(SESSION_COOKIE))
+        if user is not None:
+            logfiles.label(account=user.profile)
         if (
             user is not None
             and (site.google if user.provider == "google" else site.auth) is not None

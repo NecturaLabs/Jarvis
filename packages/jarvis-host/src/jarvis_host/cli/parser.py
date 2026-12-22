@@ -118,10 +118,10 @@ _DETAILS = {
     "memory": memory_arguments.DETAILS,
     "logs": (
         "Shows local timestamps, service tags and severity. Press Ctrl+C to leave. "
-        "Routine successful model checks are hidden. With --files it reads the JSON log files "
-        "in ~/.local/state/jarvis/logs/ instead (kept for three days by default): the newest "
-        "records, oldest first, narrowed by --since, --level and --request; with --agent, one "
-        "line of JSON holding them."
+        "Routine successful model checks are hidden. With --files, or any option below, it reads "
+        "the JSON log files in ~/.local/state/jarvis-host/logs/ instead (kept for a week by "
+        "default): the newest records, oldest first. --request ID shows all that every program "
+        "did for one request. With --agent, one line of JSON holds the records."
     ),
     "acp": (
         "The editor exchanges JSON messages over stdio. Each request takes one JSON "
@@ -649,10 +649,10 @@ def _data_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
 
 
 def _span(text: str) -> timedelta:
-    from jarvis import logfiles  # ruff: ignore[import-outside-top-level] - loads pydantic, which `--help` never needs
+    from jarvis import logread  # ruff: ignore[import-outside-top-level] - loads pydantic, which `--help` never needs
 
     try:
-        return logfiles.parse_since(text)
+        return logread.parse_since(text)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(str(exc)) from exc
 
@@ -665,26 +665,30 @@ def _logs_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
         "--files", action="store_true", help="read the JSON log files instead of the journal"
     )
     logs.add_argument(
-        "--since",
-        type=_span,
-        metavar="SPAN",
-        help="only the last SPAN: 30m, 2h or 1d (with --files)",
+        "--follow", action="store_true", help="go on with each new record, until Ctrl+C"
+    )
+    logs.add_argument(
+        "--since", type=_span, metavar="SPAN", help="only the last SPAN: 30m, 2h or 1d"
     )
     logs.add_argument(
         "--level",
         type=str.lower,
         choices=("debug", "info", "warning", "error", "critical"),
-        help="only records at this level or worse (with --files)",
+        help="only records at this level or worse",
     )
     logs.add_argument(
-        "--request", metavar="ID", help="only the records of one request, by its id (with --files)"
+        "--request", metavar="ID", help="only one request: its ID or how the ID begins"
+    )
+    logs.add_argument("--account", metavar="ID", help="only one account of Jarvis Web, by its ID")
+    logs.add_argument(
+        "--program", metavar="NAME", help="only one program: run, web, web-worker, jarvis-tools..."
     )
     logs.add_argument(
         "--limit",
         type=int,
         default=DEFAULT_LOG_RECORDS,
         metavar="N",
-        help=f"at most the newest N records (with --files; default {DEFAULT_LOG_RECORDS})",
+        help=f"at most the newest N records (default {DEFAULT_LOG_RECORDS})",
     )
 
 

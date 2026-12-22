@@ -49,7 +49,7 @@
         "timings": { "reply_s": 1.5, "tps": 80.5 }
       }
     },
-    "error": { "required": { "error": "Try again." }, "optional": { "reattach": true, "limit": true, "busy_chat": "id" } }
+    "error": { "required": { "error": "Try again." }, "optional": { "reattach": true, "limit": true, "busy_chat": "id", "reference": "0f3c5a7e" } }
   },
   "speech": {
     "audio": { "required": { "seq": 1, "data": "UklG" }, "optional": { "mime": "audio/wav", "whole": true } },

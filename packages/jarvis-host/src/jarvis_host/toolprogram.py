@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Final
 
 import certifi
 
+from jarvis.logline import event
 from jarvis_host import hostprogram
 from jarvis_host.hostprogram import START_S, end, hang_up
 
@@ -270,7 +271,14 @@ class ToolProgram:
             if (answers := running.waiting.pop(ident, None)) is not None:
                 answers.put(None)
         if crashed:
-            LOG.error("The tool program ended by itself (exit %s).", end(running.process))
+            event(
+                LOG,
+                "program.ended",
+                "The tool program ended by itself",
+                level=logging.ERROR,
+                program=NAME,
+                exit=end(running.process),
+            )
 
 
 def _as_it_is(path: Path) -> tuple[int, ...]:

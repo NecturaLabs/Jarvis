@@ -1,0 +1,149 @@
+"""What Jarvis Web logs of a request and a run: when, how long and how it ended, never what of.
+
+A page asks for the status all the time, so a request that only read, quickly and well, is logged
+as a measurement (DEBUG). An idle page writes nothing.
+"""
+
+import logging
+import re
+import time
+from http import HTTPStatus
+from typing import TYPE_CHECKING, Final
+
+from jarvis import logfiles
+from jarvis.logline import HEADER, event, ms_since
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from contextlib import AbstractContextManager
+    from email.message import Message
+
+    from jarvis_host.webchat.runs import Run
+
+log = logging.getLogger(__name__)
+
+SLOW_MS = 2000  # a request that only read and took this long is worth a line
+_ROUTE: Final = re.compile(
+    r"/(?:api|auth|artifact-auth|gateway|spotify)(?:/[a-z][a-z-]{0,30}){1,4}"
+)
+_SHARED: Final = re.compile(r"/(a|s|sites)/.*", re.DOTALL)
+
+
+def route(target: str) -> str:
+    """Return a request's address as the logs name it: no query, no ID and nothing unknown."""
+    path = target.partition("?")[0]
+    if _ROUTE.fullmatch(path):
+        return path
+    shared = _SHARED.fullmatch(path)
+    return f"/{shared[1]}/*" if shared else "/*"
+
+
+class Exchange:
+    """One HTTP request, from its head to its one line in the log."""
+
+    def __init__(self, method: str, target: str, headers: Message) -> None:
+        """Begin now, under the client's own request ID when it sent one."""
+        self.method = method if method.isalpha() and method.isupper() else "OTHER"
+        self.route = route(target)
+        self.status = 0  # none: a WebSocket, or the connection ended before an answer
+        self._began = time.perf_counter()
+        if known := logfiles.known_request(headers.get(HEADER, "")):
+            logfiles.label(request=known)
+
+    def ended(self, error: BaseException | None = None) -> None:
+        """Log the request."""
+        took = ms_since(self._began)
+        level, outcome = logging.INFO, "ok"
+        if isinstance(error, ConnectionError | TimeoutError):
+            outcome = "stopped"  # the client went away
+        elif error is not None or self.status >= HTTPStatus.INTERNAL_SERVER_ERROR:
+            level, outcome = logging.WARNING, "failed"
+        elif self.status >= HTTPStatus.BAD_REQUEST:
+            outcome = "refused"
+        elif self.method in {"GET", "HEAD", "OPTIONS"} and self.status and took < SLOW_MS:
+            level = logging.DEBUG
+        event(
+            log,
+            "web.request.ended",
+            "A web request ended",
+            level=level,
+            method=self.method,
+            route=self.route,
+            status=self.status or None,
+            outcome=outcome,
+            error=error,
+            duration_ms=took,
+        )
+
+
+def refused(what: str, why: str) -> None:
+    """Log that a limit or a rule said no: `what` was asked for, and the code of the reason."""
+    event(
+        log,
+        "web.refused",
+        "A limit or a rule refused something",
+        outcome="refused",
+        what=what,
+        reason=why,
+    )
+
+
+def signed_in(cookie: str, outcome: str, *, linking: bool = False) -> None:
+    """Log how a sign-in ended, or how another account was linked to the one signed in."""
+    event(
+        log,
+        "web.signin.ended",
+        "A sign-in ended",
+        provider=cookie.removeprefix("jarvis-"),
+        outcome=outcome,
+        linking=linking,
+    )
+
+
+def linked(cookie: str, result: str) -> None:
+    """Log how linking another account to the one signed in ended: `connected`, or not."""
+    signed_in(cookie, "ok" if result == "connected" else "refused", linking=True)
+
+
+def run_labels(run: Run, session: str) -> AbstractContextManager[dict[str, str]]:
+    """Label what is logged inside with the message `run` answers, whichever thread it is on."""
+    return logfiles.request_labels(
+        channel="web", source="typed", request=run.request, account=run.profile, session=session
+    )
+
+
+def run_started(waited: float, pictures: int, queued: bool, resumed: bool) -> None:  # ruff: ignore[boolean-annotated-positional-parameter] - said in the line's own order
+    """Log that a message left the line after `waited` seconds and its answer begins."""
+    event(
+        log,
+        "web.run.started",
+        "The answer to a message begins",
+        waited_ms=round(waited * 1000),
+        pictures=pictures,
+        queued=queued,
+        resumed=resumed,
+    )
+
+
+def run_failed(run: Run | None, exc: Exception) -> None:
+    """Log why a message has no answer, and keep it for the run's own line (`run_ended`)."""
+    log.warning("A message could not be answered: %s", exc, exc_info=exc)
+    if run is not None:
+        run.failure = type(exc).__name__
+
+
+def run_ended(run: Run, began: float, timings: Mapping[str, float], *, cut: bool) -> None:
+    """Log how the answer to a message ended, with what it waited for."""
+    outcome = "cut" if cut else {"done": "ok", "error": "failed"}.get(run.outcome, "stopped")
+    event(
+        log,
+        "web.run.ended",
+        "The answer to a message ended",
+        level=logging.WARNING if outcome == "failed" else logging.INFO,
+        outcome=outcome,
+        error=run.failure or None,
+        duration_ms=ms_since(began),
+        waited_ms=round(timings.get("waited_s", 0.0) * 1000),
+        model_wait_ms=round(timings.get("model_wait_s", 0.0) * 1000),
+        events=run.seq,
+    )

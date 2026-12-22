@@ -37,9 +37,9 @@ from jarvis_host import models, voices
 from jarvis_host.audioerror import HearingError
 from jarvis_host.speechproc import backend
 from jarvis_host.speechproc.turns import StoppedError
-from jarvis_host.webchat.chat import state_folder, transcript_folder
 from jarvis_host.webchat.coldstore import opus_from_wav, restore_recording
 from jarvis_host.webchat.profile import settings_path
+from jarvis_host.webchat.runs import state_folder, transcript_folder
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator

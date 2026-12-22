@@ -8,7 +8,9 @@ import logging
 import os
 from typing import Literal
 
-from jarvis import config, logfiles, paths
+from jarvis import __version__, config, logfiles, paths
+from jarvis.logline import PlainFormatter, event, ms_since
+from jarvis_host.childlog import log_crashes
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +27,12 @@ def _log_settings() -> logfiles.LoggingConfig:
         return config.load().logging
     except config.ConfigError:
         return logfiles.LoggingConfig()
+
+
+def quiet_libraries() -> None:
+    """Log only the warnings and errors of libraries that log routine work."""
+    for library in QUIET_LIBRARIES:
+        logging.getLogger(library).setLevel(logging.WARNING)
 
 
 def setup_logging(
@@ -44,7 +52,10 @@ def setup_logging(
     named = logging.getLevelNamesMapping()
     level = named.get(name) or named[settings.level.upper()]
     if stderr != "none":
-        logging.basicConfig(format="%(levelname)s %(name)s: %(message)s")
+        logging.basicConfig()
+        for handler in logging.getLogger().handlers:
+            if type(handler) is logging.StreamHandler:
+                handler.setFormatter(PlainFormatter())
         if stderr == "warnings":
             for handler in logging.getLogger().handlers:
                 if type(handler) is logging.StreamHandler:
@@ -52,8 +63,7 @@ def setup_logging(
     logging.getLogger().setLevel(level)
     if name and name not in named:
         log.warning("JARVIS_LOG_LEVEL=%s is not a log level; logging at the configured level", name)
-    for library in QUIET_LIBRARIES:
-        logging.getLogger(library).setLevel(logging.WARNING)
+    quiet_libraries()
     if process:
         logfiles.install(
             paths.logs_dir(),
@@ -61,4 +71,19 @@ def setup_logging(
             level=level,
             max_bytes=settings.max_file_mb * MIB,
             keep_days=settings.keep_days,
+            max_total=settings.max_total_mb * MIB,
         )
+        log_crashes()
+
+
+def log_start(began: float | None = None) -> None:
+    """Log which version of this long-running program starts, and how long that took so far."""
+    root = logging.getLogger()
+    event(
+        log,
+        "program.started",
+        "The program started",
+        version=__version__,
+        log_level=logging.getLevelName(root.level),
+        duration_ms=None if began is None else ms_since(began),
+    )

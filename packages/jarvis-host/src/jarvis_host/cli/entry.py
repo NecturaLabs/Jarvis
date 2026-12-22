@@ -15,7 +15,13 @@ from jarvis_host import pluginsync, update, voices
 from jarvis_host.cli.data import cmd_archive, cmd_forget
 from jarvis_host.cli.doctor import DoctorReport, cmd_doctor, doctor_report, launch_for_update
 from jarvis_host.cli.frontends import cmd_acp, cmd_print
-from jarvis_host.cli.lifecycle import cmd_logs, cmd_restart, cmd_start, cmd_stop
+from jarvis_host.cli.lifecycle import (
+    cmd_logs,
+    cmd_restart,
+    cmd_start,
+    cmd_stop,
+    reads_log_files,
+)
 from jarvis_host.cli.parser import cmd_help
 from jarvis_host.cli.profile import cmd_profile
 from jarvis_host.cli.run import cmd_run
@@ -248,7 +254,7 @@ def answer_agent(args: argparse.Namespace) -> int:
         said = "-p is interactive: run it without --agent"
         cliout.emit({"command": "print", "ok": False, "exit": 2, "errors": [said]})
         return 2
-    if name in INTERACTIVE and not (name == "logs" and getattr(args, "files", False)):
+    if name in INTERACTIVE and not (name == "logs" and reads_log_files(args) and not args.follow):
         said = f"{name} is interactive: run it in a terminal, without --agent"
         cliout.emit({"command": name, "ok": False, "exit": 2, "errors": [said]})
         return 2

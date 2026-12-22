@@ -5,6 +5,7 @@ import binascii
 import contextlib
 import dataclasses
 import json
+import logging
 import math
 import queue
 import re
@@ -25,12 +26,14 @@ from jarvis.agent.constants import (
     REMOTE_MODEL_DOWN,
 )
 from jarvis.efforts import KNOWN, Routing
+from jarvis.logline import LEVELS
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis.pictures import Picture
 from jarvis.transcript import SESSION_ID
+from jarvis_host import childlog
 from jarvis_host.activity import progress_parts
 from jarvis_host.app import build, files_boundary
-from jarvis_host.logsetup import setup_logging
+from jarvis_host.logsetup import log_start, quiet_libraries
 from jarvis_host.media import watch
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.web.found import Found
@@ -1346,10 +1349,14 @@ def _keep_newest(
 def main() -> None:
     """Read a request from the trusted server, stream drafts and return the final reply.
 
-    Its standard error goes nowhere, so what it logs goes to the profile's own log files
-    (`<state>/logs`, as `jarvisctl logs` reads them), labelled `web`.
+    What it logs goes to its standard error as lines the server checks, labels with the request and
+    writes to its own log files (`childlog`).
     """
-    setup_logging("web", stderr="none")
+    began = time.perf_counter()
+    logging.getLogger().setLevel(logging.INFO)
+    childlog.speak("web-worker")
+    childlog.log_crashes()
+    log_start(began)
     beating = start_heartbeat()
     try:
         _serve_request()
@@ -1361,6 +1368,9 @@ def _serve_request() -> None:
     """Run one request: the first input line, answered on the output, until its reply is done."""
     # The request is the first line; words typed while it runs follow, one line each.
     request = json.loads(sys.stdin.readline())
+    if (level := request.get("log_level")) in LEVELS:
+        logging.getLogger().setLevel(level)
+    quiet_libraries()
     videos = VideoRelay()
     watch.RELAY = videos.watch  # this process's watch_video: the server watches (`videos`)
     turns = ModelTurns()

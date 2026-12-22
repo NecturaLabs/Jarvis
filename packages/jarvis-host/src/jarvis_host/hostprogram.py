@@ -17,6 +17,8 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from jarvis_host.childlog import ChildLog
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -139,10 +141,25 @@ def _is_current(said: list[str], checkout: Path) -> bool:
 
 
 def start(path: Path, theirs: socket.socket) -> Process:
-    """Start the program at `path` with the socket `theirs`. Its errors go to this process's log."""
-    return subprocess.Popen(
-        [str(path)], stdin=theirs.fileno(), stdout=subprocess.DEVNULL, env={}, cwd="/"
-    )
+    """Start the program at `path` with the socket `theirs`. Its log lines join this process's.
+
+    A file that cannot be started raises `OSError`.
+    """
+    said = ChildLog(path.name, trusted=True)
+    try:
+        process = subprocess.Popen(
+            [str(path)],
+            stdin=theirs.fileno(),
+            stdout=subprocess.DEVNULL,
+            stderr=said.fileno(),
+            env={},
+            cwd="/",
+        )
+    except BaseException:
+        said.close()
+        raise
+    said.started(process.pid)
+    return process
 
 
 def hang_up(link: socket.socket) -> None:

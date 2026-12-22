@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import sqlite3
+import sys
 import threading
 import time
 from dataclasses import dataclass, field, replace
@@ -13,7 +14,7 @@ from http.server import ThreadingHTTPServer
 from typing import TYPE_CHECKING, override
 from urllib.parse import parse_qs, urlsplit
 
-from jarvis import __version__, contract
+from jarvis import __version__, contract, logfiles
 from jarvis.config import ConfigError, TestersConfig
 from jarvis_host.spotify.auth import SpotifyAuthError
 from jarvis_host.webchat import (
@@ -32,6 +33,7 @@ from jarvis_host.webchat import (
     site_api,
     site_relay,
     wake_listen,
+    weblog,
     webprefs,
     workspace_api,
 )
@@ -46,7 +48,7 @@ from jarvis_host.webchat.auth import (
     GoogleAuth,
     Identity,
 )
-from jarvis_host.webchat.chat import (
+from jarvis_host.webchat.chaterrors import (
     ChatBusyError,
     ChatDrainingError,
     ChatElsewhereError,
@@ -206,6 +208,7 @@ class Server(ThreadingHTTPServer):
     ) -> None:
         """Reserve a connection slot before creating a handler thread."""
         if not self._connections.acquire(blocking=False):
+            weblog.refused("connection", "too-many")
             self.shutdown_request(request)
             return
         try:
@@ -213,6 +216,15 @@ class Server(ThreadingHTTPServer):
         except Exception:
             self._connections.release()
             raise
+
+    @override
+    def handle_error(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]
+    ) -> None:
+        """Log what a handler did not catch, without the address it came from."""
+        error = sys.exception()
+        if not isinstance(error, ConnectionError | TimeoutError):
+            LOG.error("A web request failed.", exc_info=error)
 
     @override
     def process_request_thread(
@@ -246,6 +258,7 @@ class Handler(HttpHandler):
             session_key = self._session_key() if signed_in else ""
             outcome = auth.finish_flow(code, state, self._cookie(auth.flow_cookie), session_key)
         except ValueError, AuthError:
+            weblog.signed_in(auth.flow_cookie, "failed")
             retry = "/?link=failed" if signed_in else "/?access=retry"
             self._redirect(self._back(retry), expired)
             return
@@ -262,9 +275,11 @@ class Handler(HttpHandler):
         user = outcome.user
         if outcome.linking:
             result = "connected" if auth.store.link(session_key, user) else "failed"
+            weblog.linked(auth.flow_cookie, result)
             self._redirect(self._back(f"/?link={result}"), expired)
             return
         token = auth.store.grant(user)
+        weblog.signed_in(auth.flow_cookie, "refused" if token is None else "ok")
         if token is None:
             self._redirect(self._back("/?access=denied"), expired)
         else:
@@ -833,6 +848,7 @@ class Handler(HttpHandler):
 
     def standing(self, profile: str) -> Standing:
         """Say whether an account may use the gateway now (ADR 0061)."""
+        logfiles.label(account=profile)
         return gateway_workspace.account_standing(self._site, profile)
 
     def _dispatch_public_get(self, path: str, query: str) -> bool:
@@ -1171,7 +1187,9 @@ class Handler(HttpHandler):
             return
         chat, words, clip, images, speak, opus, effort = parsed
         self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
+        logfiles.label(request=request)  # the page's own ID: the run and its agent have it, too
         if refused := self._site.usage_store().usage(profile).refusal(time.time()):
+            weblog.refused("message", "usage-limit")
             self._finished("error", error=refused, limit=True)
             return
         followed: list[Subscription] = []  # from before the run starts: audio is never kept
@@ -1192,13 +1210,16 @@ class Handler(HttpHandler):
                 before_start=lambda started: followed.append(started.subscribe(0)),
             )
         except ChatElsewhereError as exc:
+            weblog.refused("message", "busy-in-another-chat")
             self._finished("error", error=BUSY_ELSEWHERE, busy_chat=exc.chat)
         except ChatBusyError:
+            weblog.refused("message", "busy")
             self._finished(
                 "error",
                 error="You already have a request in line, or the line is full. Try again shortly.",
             )
         except ChatDrainingError:
+            weblog.refused("message", "restarting")
             self._finished("error", error=RESTARTING)
         except ChatStoppedError:  # Stop came first, over a slow link: nothing runs
             self._finished("stopped")
@@ -1457,8 +1478,8 @@ class Handler(HttpHandler):
         """Stream a saved reply's speech as it is ready (`Speech.reply_audio`), then `done`."""
         self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
         try:
-            for event in events:
-                self._event("audio", **event)
+            for piece in events:
+                self._event("audio", **piece)
             self._event("done")
         except SpeechBusyError:
             self._event("error", error="Wait for your previous reply audio to finish loading.")
