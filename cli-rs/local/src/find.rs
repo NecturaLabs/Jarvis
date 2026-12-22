@@ -3,6 +3,7 @@
 
 use crate::{
     Error, Local, Result,
+    encoding::readable,
     files::{SKIP, mismatch, page_note, size},
     inert,
     storage::{self, Dir, Info, split},
@@ -22,8 +23,6 @@ const LARGEST: usize = 2 * 1024 * 1024;
 const LARGEST_REGEX: usize = 1024 * 1024;
 /// How much of a line a regular expression looks at.
 const WIDEST: usize = 16 * 1024;
-/// A file with a NUL in its first bytes is no text.
-const PROBE: usize = 8192;
 const EXCERPT: usize = 160;
 /// How far into a line a match may begin before its excerpt starts later than the line.
 const NEAR: usize = EXCERPT * 3 / 4;
@@ -140,7 +139,7 @@ impl Search {
                     "A glob is a name pattern such as *.py or src/*.py, with no .. and no leading /.",
                 ));
             }
-            Ok((names(glob)?, glob.contains('/')))
+            Ok((names(glob, true)?, glob.contains('/')))
         });
         Ok(Self {
             scope: scope.to_path_buf(),
@@ -194,8 +193,8 @@ impl Search {
     }
 }
 
-/// Reads a pattern for names as the shell does, in any case: `*`, `?`, `[a-c]` and `[!a-c]`.
-fn names(pattern: &str) -> Result<Regex> {
+/// Reads a pattern for names as the shell does: `*`, `?`, `[a-c]` and `[!a-c]`.
+pub(crate) fn names(pattern: &str, any_case: bool) -> Result<Regex> {
     let chars: Vec<char> = pattern.chars().collect();
     let mut words = String::from(r"\A");
     let mut at = 0;
@@ -225,7 +224,7 @@ fn names(pattern: &str) -> Result<Regex> {
     }
     words.push_str(r"\z");
     RegexBuilder::new(&words)
-        .case_insensitive(true)
+        .case_insensitive(any_case)
         .dot_matches_new_line(true)
         .build()
         .map_err(|_| Error::invalid("That glob is too long."))
@@ -319,7 +318,10 @@ impl Local {
             self.search(scope, &info, search, &mut rows, cancel)?;
             return rows.finish(args, &search.left_out());
         }
-        let named = args["pattern"].as_str().map(names).transpose()?;
+        let named = args["pattern"]
+            .as_str()
+            .map(|name| names(name, true))
+            .transpose()?;
         let mut pending = vec![scope.to_path_buf()];
         while let Some(path) = pending.pop() {
             self.check(cancel)?;
@@ -448,10 +450,9 @@ impl Local {
             search.unread += 1;
             return Ok(());
         };
-        if raw[..raw.len().min(PROBE)].contains(&0) {
+        let Some(content) = readable(&raw) else {
             return Ok(());
-        }
-        let content = String::from_utf8_lossy(&raw);
+        };
         let lines: Vec<&str> = content.lines().collect();
         let mut hits = Vec::new();
         let mut looked = 0;

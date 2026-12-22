@@ -60,7 +60,7 @@ def test_going_back_leaves_the_engine_only_what_it_had_begun(
 
     def chosen(**settings: Any) -> Any:  # ruff: ignore[any-type] - settings, and what they choose
         named = config.WebchatConfig(engine_program=str(tmp_path / "jarvis-engine"), **settings)
-        return entry.with_engine(worker, named, store)
+        return entry.with_engine(worker, named, store, config.ToolsConfig())
 
     monkeypatch.setattr(entry.enginelink, "problem", lambda _path: "")
     back = chosen()

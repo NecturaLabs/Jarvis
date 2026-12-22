@@ -60,7 +60,7 @@ impl Log {
             (Some("stopped"), _) => (Level::Info, Outcome::Stopped),
             (_, "ended") => (Level::Info, Outcome::Cut),
             (_, "revoked") => (Level::Info, Outcome::Refused),
-            (_, "no_answer") => (Level::Warning, Outcome::Timeout),
+            (_, "no_answer" | "timed_out") => (Level::Warning, Outcome::Timeout),
             _ => (Level::Warning, Outcome::Failed),
         };
         let mut event = self

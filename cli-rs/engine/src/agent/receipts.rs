@@ -102,6 +102,7 @@ pub(super) fn tool_receipt(name: &str, args: &Value, result: &Value, elapsed: Du
         match reason {
             Some(category @ ("cancelled" | "invalid" | "blocked" | "stale")) => category,
             Some("duplicate") => "repeated",
+            Some("review") => "invalid",
             _ => "denied",
         }
     };

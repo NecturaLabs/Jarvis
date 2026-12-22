@@ -88,7 +88,6 @@ def test_python_types_name_the_shared_choices() -> None:
     # A type checker reads these from the code, so they are the one place a list is written twice.
     choices = contract.CHOICES
     assert get_args(config.Effort.__value__) == tuple(choices["effort"])
-    assert get_args(config.TimeFormat.__value__) == tuple(choices["time_format"])
     assert get_args(devices.GrantError.__value__) == tuple(choices["sign_in_error"][:5])
     assert contract.LIMITS["settings"]["schema_version"] == config_migrate.SCHEMA_VERSION
     assert tuple(choices["usage_tier"]) == usage.TIERS

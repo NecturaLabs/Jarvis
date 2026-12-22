@@ -199,7 +199,7 @@ class Session:
         try:
             shared.read(self._path)
         except FileNotFoundError:
-            pass  # forgotten (`chat.resume = false`), or nothing said yet: an empty conversation
+            pass  # forgotten, or nothing said yet: an empty conversation
         except DAMAGED as exc:
             log.warning("the shared conversation could not be read (%s); writing this side's", exc)
             set_aside(self._path)

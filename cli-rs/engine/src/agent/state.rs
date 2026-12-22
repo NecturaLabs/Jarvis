@@ -94,6 +94,17 @@ pub(super) struct Turn {
     pub(super) stop: Option<String>,
     pub(super) inspection_only: bool,
     pub(super) rejected_batches: u8,
+    /// Each call that worked, kept for the whole request: `seen` lets one be made again.
+    #[serde(default)]
+    pub(super) made: HashSet<String>,
+    /// Whether a call of this answer worked that had not worked before.
+    #[serde(default)]
+    pub(super) progressed: bool,
+    /// Answers in a row whose calls brought nothing new, and whether those were too many.
+    #[serde(default)]
+    pub(super) idle: usize,
+    #[serde(default)]
+    pub(super) stalled: bool,
     /// Look-ups on the web that brought something.
     #[serde(default)]
     pub(super) lookups: usize,
@@ -203,7 +214,9 @@ impl Turn {
     ) {
         let kind = self.given.kind(name);
         // What a defined tool shows can change with any action.
-        let acted = result["ok"] == true && self.given.acts(name);
+        let ran =
+            result["ok"] == true || self.given.defined(name).is_some() && result["acted"] == true;
+        let acted = ran && self.given.acts(name);
         let own = digest(&format!("{name}:{args}"));
         let changed = kind == "run_command" && result["started"] == true
             || kind == "write_file" && result["ok"] == true;
@@ -240,6 +253,9 @@ impl Turn {
             for value in self.file_reads.remove(&path).into_iter().flatten() {
                 self.seen.remove(&value);
             }
+        }
+        if name == "write_file" && result["reason"] == "review" {
+            self.seen.remove(&key()); // the same call again is the answer to it
         }
         if stale
             && name == "write_file"
@@ -282,8 +298,24 @@ impl Turn {
             }
         }
     }
+    /// Note a call that worked. The same one again is no progress, even where it may be repeated.
+    pub(super) fn worked(&mut self, name: &str, args: &Value) {
+        if name != "no_action" {
+            self.progressed |= self.made.insert(digest(&format!("{name}:{args}")));
+        }
+    }
+    /// Count an answer whose calls have all ended. True once too many in a row made nothing new.
+    pub(super) fn stalls(&mut self, most: Option<usize>) -> bool {
+        self.idle = if std::mem::take(&mut self.progressed) {
+            0
+        } else {
+            self.idle + 1
+        };
+        self.stalled = most.is_some_and(|most| self.idle >= most);
+        self.stalled
+    }
     pub(super) fn report_only(&self) -> bool {
-        self.over || self.rejected_batches >= 3
+        self.over || self.stalled || self.rejected_batches >= 3
     }
     pub(super) fn revisit(&mut self) {
         self.rejected_batches = 0;
@@ -388,6 +420,7 @@ impl Turn {
                         | "invalid_arguments"
                         | "invalid_tasks"
                         | "invalid"
+                        | "review"
                         | "denied"
                         | "action_limit"
                         | "edit_denied"
@@ -463,6 +496,7 @@ impl Turn {
             self.seen.remove(&key);
         }
         self.released.clear();
+        (self.idle, self.stalled) = (0, false);
         self.searches = SearchLimits::default();
         self.edit_requested = None;
         self.guess_asked = false;

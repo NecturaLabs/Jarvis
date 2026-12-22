@@ -65,7 +65,6 @@ PC_AUDIO_SETTING = "audio.listen_to_pc"
 MIN_PC_RECALL_S = 3.0  # the shortest PC audio listen, and recall kept (`pc_audio_listen`)
 OpClassName = Literal["safe", "deny"]
 
-type TimeFormat = Literal["12h", "24h"]
 type Effort = Literal["none", "low", "medium", "high"]
 # What later requests keep of one: its request, reply, actions and look-ups, or also its work.
 type MemoryDetail = Literal["condensed", "full"]
@@ -198,23 +197,8 @@ class ChatConfig(AgentConfig):
     thinking_tokens: int = Field(default=1024, ge=32, le=32768)
     thinking_raised_tokens: int = Field(default=4096, ge=32, le=32768)
     browser: bool = True
-    resume: bool = True  # legacy: the old chat window's; old configs still load
-    verbosity: Literal["replies", "steps", "everything"] = "steps"
-    toolbar: bool = True  # the line of PC load, model and context under the input
-    # Coding mode's footer names the repository the chat was opened in, its test count and
-    # its branch's CI state, read with `git` and `gh` (GitHub is asked once a minute).
-    project_line: bool = True
-    time_format: TimeFormat = "12h"
-    # What Enter does while a request runs: steer it (the words join it before the model's next
-    # call) or queue them as the next request.
-    while_working: Literal["steer", "queue"] = "steer"
     # How replies are written: brief, as the request needs, or explained in full (the prompt).
     response_format: Literal["concise", "normal", "verbose"] = "concise"
-    reply_text: Literal["animated", "instant"] = "animated"  # typed out, or each piece at once
-    # How long a question or an approval the CLI puts to the user in a code editor (ACP) waits for
-    # an answer before it closes, an approval as a no; 0 waits forever.
-    ask_timeout_s: float = Field(default=300.0, ge=0, le=86400)
-    history_size: int = Field(default=1000, ge=0, le=100000)  # typed lines ↑ brings back
     # Chat conversations kept in the archive for /resume and reading back; 0 keeps none.
     archive_keep: int = Field(default=50, ge=0, le=1000)
 
@@ -534,7 +518,6 @@ class AudioConfig(_Section):
     listen_to_pc: bool = False
     pc_audio_apps: list[str] = Field(default_factory=lambda: ["discord"])
     pc_audio_name: str = Field(default="", max_length=40)  # what the voice calls PC audio's caller
-    pc_audio_cooldown_s: float = Field(default=5.0, ge=0, le=600)  # legacy: old configs still load
     pc_audio_recall_s: float = Field(default=10.0, ge=0, le=60)  # 0, or 3 to 60: RAM only
 
     @model_validator(mode="after")

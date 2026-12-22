@@ -78,6 +78,9 @@
   "question": {
     "own_answer": "Describe what you want instead…"
   },
+  "limits": {
+    "no_progress": "System check: your last {count} model calls made nothing new: no call you had not made before worked, and your todo list did not change. No more look-ups or actions now. Say plainly what is done, what is left and why you stopped."
+  },
   "accounts": {
     "link_other": "Choose another available sign-in method.",
     "terms_changed": "The terms changed. Reload the page to read them.",

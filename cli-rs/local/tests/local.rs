@@ -2067,3 +2067,226 @@ fn what_cannot_be_read_is_told_and_ends_no_search() {
     );
     assert_eq!(named["ok"], false, "{named}");
 }
+
+fn hosted(f: &Fixture) -> Local {
+    let mut l = f.local("yolo", false);
+    l.hosted = true;
+    l
+}
+
+fn write(l: &mut Local, mode: &str, find: &str, content: &str) -> Value {
+    let mut args = json!({"path":"app","mode":mode,"content":content});
+    if mode == "edit" {
+        args["find"] = json!(find);
+    }
+    l.begin_message();
+    call(l, "write_file", args)
+}
+
+#[test]
+fn a_replacement_nobody_sees_needs_the_whole_file_and_a_second_look() {
+    let f = Fixture::new();
+    let mut l = hosted(&f);
+    let page = "<button onClick={save}>Save</button>\nTides\nHigh\n";
+    let app = f.root.join("app");
+    fs::write(&app, page).unwrap();
+    assert_eq!(
+        write(&mut l, "write", "", "Tides\n")["reason"],
+        "read_required"
+    );
+    call(&mut l, "read_file", json!({"path":"app","lines":1}));
+    assert_eq!(
+        write(&mut l, "write", "", "Tides\n")["reason"],
+        "read_required"
+    );
+    call(&mut l, "read_file", json!({"path":"app"}));
+    let asked = write(&mut l, "write", "", "Tides\nLow\n");
+    let text = asked["text"].as_str().unwrap();
+    assert!(
+        text.contains("changes 2 lines. Check controls, handlers."),
+        "{asked}"
+    );
+    // Another text is another question.
+    assert_eq!(write(&mut l, "write", "", "Tides\n")["ok"], false);
+    assert_eq!(fs::read_to_string(&app).unwrap(), page);
+    assert_eq!(write(&mut l, "write", "", "Tides\n")["ok"], true);
+    // The same call twice in one message is no answer to the question.
+    let twice = json!({"path":"app","mode":"write","content":"High\n"});
+    call(&mut l, "read_file", json!({"path":"app"}));
+    l.begin_message();
+    for _ in 0..2 {
+        assert_eq!(
+            call(&mut l, "write_file", twice.clone())["reason"],
+            "review"
+        );
+    }
+    // What only adds loses nothing.
+    assert_eq!(write(&mut l, "write", "", "Tides\nHigh\n")["ok"], true);
+    fs::write(&app, "Theirs\n").unwrap();
+    assert_eq!(write(&mut l, "write", "", "Mine\n")["reason"], "stale");
+    assert_eq!(fs::read_to_string(&app).unwrap(), "Theirs\n");
+    // Jarvis's own file of this request holds nothing of anyone else.
+    let own = |content: &str| json!({"path":"own","mode":"write","content":content});
+    for content in ["one\ntwo\n", "three\n"] {
+        assert_eq!(call(&mut l, "write_file", own(content))["ok"], true);
+    }
+}
+
+#[test]
+fn the_part_of_a_long_file_that_was_read_can_be_changed() {
+    let f = Fixture::new();
+    let mut l = hosted(&f);
+    let long = "a line of the file\n".repeat(20_000);
+    let whole = |middle: &str| format!("{long}{middle}\n{long}");
+    fs::write(f.root.join("app"), whole("old")).unwrap();
+    let refused = write(&mut l, "edit", "old", "new");
+    assert_eq!(refused["reason"], "read_required");
+    assert!(refused["text"].as_str().unwrap().contains("this passage"));
+    let page = |from: u64| json!({"path":"app","from_line":from,"lines":2});
+    call(&mut l, "read_file", page(5));
+    assert_eq!(
+        write(&mut l, "edit", "old", "new")["reason"],
+        "read_required"
+    );
+    // Two pages that meet show what lies across them.
+    call(&mut l, "read_file", page(20_000));
+    call(&mut l, "read_file", page(20_002));
+    l.begin_message();
+    call(&mut l, "read_file", page(9)); // one more page takes nothing back
+    let across = "file\nold\na line of the file\n";
+    let done = write(&mut l, "edit", across, "file\nnew\na line of the file\n");
+    assert_eq!(done["ok"], true, "{done}");
+    assert_eq!(
+        fs::read_to_string(f.root.join("app")).unwrap(),
+        whole("new")
+    );
+    assert_eq!(write(&mut l, "append", "", "x")["reason"], "read_required");
+    let huge = "x".repeat(5 * 1024 * 1024);
+    fs::write(f.root.join("app"), huge).unwrap();
+    assert_eq!(write(&mut l, "edit", "x", "y")["ok"], false);
+}
+
+#[test]
+fn a_file_keeps_the_encoding_it_had() {
+    let utf16 = |text: &str, big: bool| -> Vec<u8> {
+        let units = format!("\u{feff}{text}").encode_utf16().collect::<Vec<_>>();
+        let bytes = |u: u16| {
+            if big {
+                u.to_be_bytes()
+            } else {
+                u.to_le_bytes()
+            }
+        };
+        units.into_iter().flat_map(bytes).collect()
+    };
+    let marked = |text: &str| format!("\u{feff}{text}").into_bytes();
+    let f = Fixture::new();
+    for store in [
+        &marked as &dyn Fn(&str) -> Vec<u8>,
+        &|text| utf16(text, true),
+        &|text| utf16(text, false),
+    ] {
+        let f = Fixture::new();
+        let mut l = hosted(&f);
+        let app = f.root.join("app");
+        fs::write(&app, store("Tide é\nold\n")).unwrap();
+        let read = call(&mut l, "read_file", json!({"path":"app"}));
+        assert_eq!(read["text"], "Tide é\nold\n");
+        assert_eq!(write(&mut l, "edit", "old", "new")["ok"], true);
+        assert_eq!(fs::read(&app).unwrap(), store("Tide é\nnew\n"));
+        let found = call(&mut l, "search_files", json!({"query":"tide é"}));
+        assert_eq!(found["found"], 1, "{found}");
+        let back = write(&mut l, "restore", "", "");
+        assert_eq!(back["ok"], true, "{back}");
+        assert_eq!(fs::read(&app).unwrap(), store("Tide é\nold\n"));
+    }
+    // One that is neither can be read but never changed.
+    let mut l = hosted(&f);
+    fs::write(f.root.join("app"), b"caf\xe9\nold\n").unwrap();
+    let read = call(&mut l, "read_file", json!({"path":"app"}));
+    assert_eq!(read["text"], "caf\u{fffd}\nold\n");
+    assert!(read["note"].as_str().unwrap().contains("no UTF-8"));
+    assert_eq!(write(&mut l, "edit", "old", "new")["ok"], false);
+    assert_eq!(fs::read(f.root.join("app")).unwrap(), b"caf\xe9\nold\n");
+    fs::write(f.root.join("app"), b"\xff\xfe\0\0a\0\0\0").unwrap(); // UTF-32
+    assert_eq!(
+        call(&mut l, "read_file", json!({"path":"app"}))["ok"],
+        false
+    );
+}
+
+#[test]
+fn copied_escapes_are_told_to_be_written_as_they_are() {
+    let f = Fixture::new();
+    let mut l = hosted(&f);
+    fs::write(f.root.join("app"), "<b>Tides</b>\nHigh\n").unwrap();
+    call(&mut l, "read_file", json!({"path":"app"}));
+    let result = write(&mut l, "edit", "&lt;b&gt;Tides", "&lt;b&gt;Tide");
+    let text = result["text"].as_str().unwrap();
+    assert!(text.contains("Write them as < and >"), "{result}");
+    assert_eq!(write(&mut l, "edit", "<b>Tides", "<b>Tide")["ok"], true);
+}
+
+#[test]
+fn many_large_files_never_fill_the_record() {
+    let f = Fixture::new();
+    let mut l = hosted(&f);
+    let large = |n: u8| {
+        format!(
+            "old\n{}\n",
+            char::from(b'a' + n).to_string().repeat(3 << 20)
+        )
+    };
+    for n in 0..8 {
+        let path = format!("part{n}");
+        fs::write(f.root.join(&path), large(n)).unwrap();
+        call(&mut l, "read_file", json!({"path":path,"lines":1}));
+        l.begin_message();
+        let args = json!({"path":path,"mode":"edit","find":"old","content":"new"});
+        let done = call(&mut l, "write_file", args);
+        assert_eq!(done["ok"], true, "{n}: {}", done["text"]);
+    }
+    let back = |path: &str| json!({"path":path,"mode":"restore","content":""});
+    for (path, ok) in [("part7", true), ("part0", false)] {
+        l.set_budget(8 << 20);
+        call(&mut l, "read_file", json!({"path":path}));
+        l.begin_message();
+        assert_eq!(call(&mut l, "write_file", back(path))["ok"], ok, "{path}");
+    }
+}
+
+#[test]
+fn what_the_settings_shut_is_in_no_tool() {
+    let f = Fixture::new();
+    let mut l = hosted(&f);
+    let tax = format!("{}/t[a]x", f.root.display());
+    let names = ["*.key".to_owned(), "Diary*".to_owned()];
+    l.shut = jarvis_local::Shut::new(&names, &[tax]).unwrap();
+    for path in [
+        "door.KEY",
+        "diary 2026/may.txt",
+        "tax/a.txt",
+        "plan.txt",
+        "a/tax",
+    ] {
+        fs::create_dir_all(f.root.join(path).parent().unwrap()).unwrap();
+        fs::write(f.root.join(path), "tide\n").unwrap();
+    }
+    let found = call(&mut l, "search_files", json!({"query":"tide"}));
+    assert_eq!(found["text"], "plan.txt:1: tide\na/tax:1: tide");
+    let listed = call(&mut l, "list_files", json!({}));
+    let text = listed["text"].as_str().unwrap();
+    assert_eq!(text, "dir  a\nfile plan.txt (5 bytes)");
+    for path in ["door.KEY", "diary 2026", "diary 2026/may.txt", "tax/a.txt"] {
+        for (tool, args) in [
+            ("read_file", json!({"path":path})),
+            ("list_files", json!({"path":path})),
+            ("write_file", json!({"path":path,"content":"x"})),
+        ] {
+            let refused = call(&mut l, tool, args);
+            let text = refused["text"].as_str().unwrap();
+            assert!(text.contains("files.deny"), "{refused}");
+        }
+    }
+    assert!(jarvis_local::Shut::new(&["*".repeat(1 << 20)], &[]).is_err());
+}

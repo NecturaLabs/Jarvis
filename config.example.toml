@@ -108,9 +108,6 @@ tools = "all"
 response_format = "concise"
 # Chat conversations kept for /resume; 0 keeps none.
 archive_keep = 50
-# Seconds a question or an approval in a code editor (ACP) waits for your answer before it closes, an
-# approval as a no; 0 waits forever.
-ask_timeout_s = 300
 # How full the context may be, in percent, before the conversation is compacted.
 auto_compact_percent = 80
 
@@ -301,7 +298,6 @@ listen_to_pc = false
 pc_audio_recall_s = 10.0
 pc_audio_apps = ["discord"]
 pc_audio_name = ""
-# pc_audio_cooldown_s = 5.0  # no longer used
 
 # A wake word's own score needed, by model name, in place of wake_threshold (e.g. jarvis = 0.85).
 [audio.wake_thresholds]
