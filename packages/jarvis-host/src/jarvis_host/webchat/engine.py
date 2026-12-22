@@ -499,6 +499,7 @@ class _Run:
                 tools.close()
                 self._end(process)
                 limits.ended(complete=finished)
+                lines.lost()
             took = time.monotonic() - began
             kept.audit.record("reply", text=reply, seconds=round(took, 2))
             kept.transcript.reply(self.session, reply, seconds=took)

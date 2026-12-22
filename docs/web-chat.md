@@ -621,7 +621,9 @@ The next request reads it with a note that you stopped it there and what it had 
 with how it ended, and the calls and results up to the run's last checkpoint, as Jarvis read them. For later
 steps it reads what they were about and that their results were not kept. Text it had read from outside, or may have, stays marked as data. One stopped before any of that is
 not saved. A run a restart cut is not saved at all: it resumes, and its one turn is saved when it
-ends. `GET /api/chat?chat=<id>` says `running: {started_at, seq}` when that chat has a run going on,
+ends. A request that failed after a step began is saved too, with what the page said of the failure as its reply and
+each step without a known end marked unconfirmed, so the next request knows what may have been done.
+`GET /api/chat?chat=<id>` says `running: {started_at, seq}` when that chat has a run going on,
 and `/api/me` says `run: {chat, title, started_at}` when any chat of the profile does. A run belongs
 to its profile: another profile's follow, stop or chat load finds nothing. A stream that falls more
 than 8 MiB behind is let go; the page follows again from the last number it read.

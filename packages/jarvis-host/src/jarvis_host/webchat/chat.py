@@ -1252,12 +1252,7 @@ class ChatService:
                 speaker.abort()
             send("stopped")
             return None
-        if not isinstance(reply, str) or not reply.strip():
-            if speaker is not None:
-                speaker.abort()
-            send("error", error="The model returned an empty reply. Try sending again.")
-            return None
-        return reply
+        return reply if isinstance(reply, str) else None
 
     def _run_turn(  # ruff: ignore[too-many-parameters] - executes one turn with timing capture
         self,
@@ -1283,7 +1278,7 @@ class ChatService:
         try:
             self._ready(cancelled, send)
             timings["model_wait_s"] = round(self.clock() - began, 2)
-            return self._generate(
+            reply = self._generate(
                 chats,
                 history,
                 prompt_words,
@@ -1300,20 +1295,30 @@ class ChatService:
                 resume=resume,
                 checkpoint=checkpoint,
             )
+            if not isinstance(reply, str) or reply.strip() or cancelled():
+                return reply
+            told = "The model returned an empty reply. Try sending again."
         except ChatStoppedError, ModelCancelledError:
             return _STOPPED
         except (WorkspaceError, OSError) as exc:
             self._failed(ticket, exc)
-            send("error", error="This profile's isolated workspace is unavailable.")
+            told = "This profile's isolated workspace is unavailable."
         except ModelError as exc:
             self._failed(ticket, exc)
-            send("error", error=MAINTENANCE)
+            told = MAINTENANCE
         finally:
             timings["reply_s"] = round(self.clock() - began, 2)
             tps = stats.get("tps")
             if isinstance(tps, int | float) and not isinstance(tps, bool) and tps > 0:
                 timings["tps"] = round(float(tps), 1)
             self._last[chats.file.parent.name] = timings
+        if web_turn.steps.acted() and not (ticket is not None and ticket.cut):
+            # What it began may have been done: the chat keeps it, so the next request knows.
+            if cancelled():
+                return _STOPPED
+            web_turn.memory = stopped_turn(web_turn, prompt_words, told, failed=True)
+            return told
+        send("error", error=told)
         return None
 
     def _failed(self, ticket: _Ticket | None, exc: Exception) -> None:

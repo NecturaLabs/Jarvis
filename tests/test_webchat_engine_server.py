@@ -650,6 +650,31 @@ def test_a_stopped_or_revoked_request_keeps_what_was_done(line: Line) -> None:
         line.ask({"type": "finish", "outcome": "failed", "code": "revoked"})
 
 
+def test_a_request_that_breaks_off_keeps_what_may_have_been_done(line: Line) -> None:
+    kept = {"request": "x", "reply": "", "actions": "read_file"}
+    receipts = [{"op": "tide_save", "certain": False}]
+    ended = {"type": "finish", "outcome": "failed", "code": "ended", "error": "It ended."}
+    with pytest.raises(ModelError):
+        line.ask({**ended, "turn": kept, "receipts": receipts})
+    assert line.turn.memory is not None
+    assert line.turn.memory["unfinished"] == "failed"
+    assert "tide_save (unconfirmed)" in line.turn.memory["actions"]
+
+
+@pytest.mark.parametrize("told", [False, True])
+def test_the_log_says_which_call_never_told_its_end(line: Line, *, told: bool) -> None:
+    ask = {"type": "model_call", "id": "m1", "body": {"messages": [], "stream": True}}
+    begun = {"type": "event", "event": {"type": "call", "id": "c1"}}
+    ended = {"type": "event", "event": {"type": "result", "id": "c1", "outcome": "ok"}}
+    model = ListModel([called("run_command", "c1", command="make")])
+    with pytest.raises(ModelError):
+        line.ask(ask, {"wait": "model_result"}, begun, *([ended] if told else []), model=model)
+    log = line.root / "profiles/p1/state/jarvis/audit.jsonl"
+    events = [json.loads(row) for row in log.read_text().splitlines()]
+    ends = [(e["op"], e["outcome"]) for e in events if e["event"] == "tool_outcome"]
+    assert ends == ([] if told else [("run_command", "uncertain")])
+
+
 def test_a_reply_never_loses_the_marks_this_server_knows(line: Line) -> None:
     turn = {"request": "When?", "reply": "Noon.", "outside": "", "private": False, "thought": "x"}
     ask = {"type": "tool_call", "id": "q1", "call": "c1", "name": "tide_table", "args": {}}
