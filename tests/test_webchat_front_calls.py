@@ -22,7 +22,7 @@ from jarvis import logfiles
 from jarvis.config import ModelConfig
 from jarvis.efforts import Routing
 from jarvis.model import StrataModel
-from jarvis_host.webchat.gateway import COMPLETIONS, MODELS
+from jarvis_host.webchat.gateway import COMPLETIONS, MAX_CALL_BODY, MODELS
 from jarvis_host.webchat.usage import Spent
 
 if TYPE_CHECKING:
@@ -357,7 +357,13 @@ def test_what_is_no_call_is_refused_and_not_sent(pairs: tuple[Pair, Pair]) -> No
     for body in HANDED_ON:
         said = _alike_on_both(pairs, repr(body), ask(COMPLETIONS, body), handed_on=True)
         assert " 400 " in said.splitlines()[0]
+    over = f"Content-Length: {MAX_CALL_BODY + 1}\r\n"
+
+    def longer(side: Side) -> str:
+        return re.sub(r"Content-Length: \d+\r\n", over, ask(COMPLETIONS, {})(side))
+
     for name, step, status in (
+        ("too long", longer, 400),
         ("no token", ask(COMPLETIONS, _call("plain"), bearer="Bearer x"), 401),
         ("no terms", ask(COMPLETIONS, _call("plain"), who="second"), 403),
         ("with a query", ask(COMPLETIONS + "?a=1", _call("plain")), 403),

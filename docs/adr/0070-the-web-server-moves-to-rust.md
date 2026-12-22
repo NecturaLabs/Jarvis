@@ -64,6 +64,8 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   - A download is read while it is sent. One that cannot end, because the file changed meanwhile, is cut
     short so that the browser does not take it for whole.
   - A body larger than any other (64,000 bytes) is read only for someone who is signed in.
+  - Such a body is held whole until its answer is there. One account has room for 72 MiB of them, from the page
+    and its computers together, and all accounts for 144 MiB. A request without room goes to the Python server unread.
   - Pictures for a message stay with the Python server until messages move.
 - The program answers an account's computers, too: what the account used, and the files of its workspace. A computer
   shows its access token, and a cookie counts for nothing there. The program checks the token and then how the

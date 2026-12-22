@@ -66,7 +66,7 @@ pub struct Hello {
     pub assets: HashMap<String, (PathBuf, String)>,
     /// The most connections at once over plain HTTP.
     pub connections: usize,
-    /// The most bytes a request may send over HTTP/2 or HTTP/3.
+    /// The most bytes a request that only Python answers may send over HTTP/2 or HTTP/3.
     pub largest_body: usize,
     pub tls: Option<Certificate>,
     /// The least severe lines to log, as Python logs.

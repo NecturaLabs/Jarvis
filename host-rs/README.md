@@ -32,6 +32,7 @@ Holds Jarvis Web's address in front of the Python server
 | `api/own.rs`, `owner.rs` | What an account sees and changes of itself, and the owner's pages |
 | `api/chats.rs` | The list of chats, one chat as the page opens it, and changes to them |
 | `api/files.rs` | The workspace's files as the page lists, reads, changes and downloads them, and how much an hour allows |
+| `api/room.rs` | How many bytes of large bodies are held at once, and how long to wait for one |
 | `api/gateway/` | What a signed-in computer may ask with its access token, and why it is refused |
 | `api/gateway/calls.rs`, `model.rs` | A computer's model calls: the wait for a turn, what goes to the model server and what that cost |
 | `workspace/` | What is done to those files: lists and previews, changes, and downloads as they are or as a zip |

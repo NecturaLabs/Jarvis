@@ -15,7 +15,7 @@ use jarvis_program::log::{Event, Level, Outcome};
 use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
 
-use super::{Answer, Api, Asked, Halt, MAINTENANCE, Route, Said, files};
+use super::{Answer, Api, Asked, Halt, MAINTENANCE, Route, Said, files, room::Patience};
 use crate::{store::devices::Holder, told};
 
 const PREFIX: &str = "/gateway/v1/";
@@ -27,6 +27,7 @@ pub const DELETE_IF_CURRENT: &str = "/gateway/v1/workspace/delete-if-current";
 pub const LARGEST_BODY: usize = 68 * 1024 * 1024;
 /// Bytes a second that a slow line still sends.
 const SLOWEST: usize = 128 * 1024;
+const NO_CALL: &str = "invalid_request";
 const TEXTS: Json = jarvis_contracts::TEXTS.at("gateway");
 
 /// Whether an account may use Jarvis from a computer now.
@@ -56,9 +57,32 @@ pub fn is_call(path: &str) -> bool {
     path == COMPLETIONS
 }
 
-/// How long a body of `length` bytes may take.
-pub fn time_for_body(length: usize) -> Duration {
-    Duration::from_secs(15 + (length / SLOWEST) as u64)
+/// The most bytes a request for `path` may send.
+pub fn largest_body(path: &str) -> usize {
+    if is_call(path) {
+        jarvis_contracts::LIMITS
+            .at("model_call")
+            .at("bytes")
+            .whole()
+    } else {
+        LARGEST_BODY
+    }
+}
+
+/// How long to wait for a body of `length` bytes. A model call may pause for longer.
+pub fn patience(path: &str, length: usize) -> Patience {
+    let (least, pause) = if is_call(path) { (60, 60) } else { (15, 5) };
+    Patience {
+        whole: Duration::from_secs(least + (length / SLOWEST) as u64),
+        pause: Duration::from_secs(pause),
+    }
+}
+
+/// What is said to a body that is no model call, or does not come.
+pub fn no_call() -> Said {
+    let words = TEXTS.at("no_call").words();
+    let error = json!({"error": {"message": words, "type": NO_CALL}});
+    Said::json(StatusCode::BAD_REQUEST, &error)
 }
 
 pub(super) fn route(is_post: bool, path: &str) -> Option<Route> {
@@ -95,11 +119,13 @@ impl Api {
         })
     }
 
-    /// Whether the computer with this access token may ask for something now.
-    pub(super) fn may_use(&self, access: &str) -> anyhow::Result<bool> {
+    /// The account whose computer has this access token, if it may ask for something now.
+    pub(super) fn may_use(&self, access: &str) -> anyhow::Result<Option<String>> {
         Ok(match self.devices.check(access)? {
-            Some(computer) => self.standing(&computer.profile)? == Standing::Ok,
-            None => false,
+            Some(computer) if self.standing(&computer.profile)? == Standing::Ok => {
+                Some(computer.profile)
+            }
+            _ => None,
         })
     }
 

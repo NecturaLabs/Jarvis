@@ -9,6 +9,7 @@ pub mod gateway;
 mod oauth;
 mod own;
 mod owner;
+pub mod room;
 mod sign_in;
 
 use std::{
@@ -46,8 +47,10 @@ use crate::{
     workspace::LARGEST_PREVIEW,
 };
 use oauth::{Exchange, Google};
+use room::{Patience, Place, Room};
 
-const LARGEST_BODY: usize = jarvis_contracts::LIMITS.at("json_body").at("bytes").whole();
+/// What every request may send.
+pub const LARGEST_BODY: usize = jarvis_contracts::LIMITS.at("json_body").at("bytes").whole();
 /// What a computer that signs in may send.
 const LARGEST_DEVICE_BODY: usize = jarvis_contracts::LIMITS
     .at("json_body")
@@ -314,12 +317,15 @@ pub fn is_for_computers(path: &str) -> bool {
     path.starts_with("/device/") || gateway::is_of_it(path)
 }
 
-/// How long a body of `length` bytes may take.
-pub fn time_for_body(path: &str, length: usize) -> Duration {
+/// How long to wait for a body of `length` bytes.
+pub fn patience(path: &str, length: usize) -> Patience {
     if gateway::is_of_it(path) {
-        gateway::time_for_body(length)
+        gateway::patience(path, length)
     } else {
-        Duration::from_secs(10)
+        Patience {
+            whole: Duration::from_secs(10),
+            pause: Duration::from_secs(5),
+        }
     }
 }
 
@@ -328,7 +334,7 @@ pub fn largest_body(is_post: bool, path: &str) -> Option<usize> {
     route(is_post, path).map(|_| match path {
         "/api/files/save" => LARGEST_EDIT,
         "/api/files/create" => LARGEST_FILE,
-        _ if gateway::is_of_it(path) => gateway::LARGEST_BODY,
+        _ if gateway::is_of_it(path) => gateway::largest_body(path),
         _ if is_for_computers(path) => LARGEST_DEVICE_BODY,
         _ => LARGEST_BODY,
     })
@@ -336,6 +342,9 @@ pub fn largest_body(is_post: bool, path: &str) -> Option<usize> {
 
 /// What is said to a body that does not come, or not in time.
 pub fn unreadable(path: &str) -> Said {
+    if gateway::is_call(path) {
+        return gateway::no_call();
+    }
     let words = match path {
         "/api/files/create" => "Invalid workspace upload.",
         _ if path.starts_with("/device/") => "invalid_request",
@@ -363,6 +372,7 @@ pub struct Api {
     /// Where model calls go. Without it the Python server answers them.
     model: Option<gateway::model::Model>,
     under_way: Semaphore,
+    room: Arc<Room>,
     /// Threads that send downloads.
     downloads: Arc<Semaphore>,
     /// Whether accounts have workspaces, once that was asked.
@@ -410,32 +420,35 @@ impl Api {
             link,
             model: accounts.model.map(TryInto::try_into).transpose()?,
             under_way: Semaphore::new(most),
+            room: Arc::default(),
             downloads: Arc::new(Semaphore::new(most)),
             has_workspaces: AtomicBool::new(false),
         })
     }
 
-    /// Whether to read a body this large, or any of a computer: only for someone who is signed in.
-    /// The Python server says what is wrong otherwise, and does not read it either.
-    pub async fn takes(self: &Arc<Self>, wanted: &Wanted, length: usize) -> bool {
+    /// Room for a body this large, or any of a computer: only for someone who is signed in, and
+    /// while there is some. The Python server says what is wrong otherwise.
+    pub async fn takes(self: &Arc<Self>, wanted: &Wanted, length: usize) -> Option<Place> {
         let is_from_computer = gateway::is_of_it(&wanted.path);
-        if length == 0 || length <= LARGEST_BODY && !is_from_computer {
-            return true;
+        let is_small = length <= LARGEST_BODY;
+        if length == 0 || is_small && !is_from_computer {
+            return Some(Place::default());
         }
         let (api, wanted) = (Arc::clone(self), wanted.clone());
-        let known = spawn_blocking(move || {
-            if is_from_computer {
-                let call = wanted.call.as_ref();
-                return call.is_some_and(|call| api.may_use(&call.bearer).unwrap_or(false));
+        let place = spawn_blocking(move || {
+            let call = wanted.call.as_ref()?;
+            let account = if is_from_computer {
+                api.may_use(&call.bearer).ok()??
+            } else {
+                let session = cookie(call.cookies.as_deref()?, SESSION_COOKIE, wanted.secure);
+                api.access.session(&hashed(session)).ok()??.profile
+            };
+            if is_small {
+                return Some(Place::default());
             }
-            let session = wanted.call.as_ref().map(|call| {
-                let cookies = call.cookies.as_deref().unwrap_or_default();
-                hashed(self::cookie(cookies, SESSION_COOKIE, wanted.secure))
-            });
-            let user = session.map(|session| api.access.session(&session));
-            matches!(user, Some(Ok(Some(_))))
+            api.room.take(account, length)
         });
-        known.await.unwrap_or(false)
+        place.await.ok().flatten()
     }
 
     /// Answers a request, `request` in the log, on a thread that may wait for a file. It goes on when

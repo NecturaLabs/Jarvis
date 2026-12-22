@@ -19,7 +19,7 @@ use tokio::{
 };
 
 use super::{
-    TEXTS, failure,
+    NO_CALL, TEXTS, failure,
     model::{Model, Reply, Trouble},
 };
 use crate::{
@@ -550,8 +550,9 @@ fn whole(status: u16, body: Bytes) -> Said {
 }
 
 fn no_call(caller: &Caller) -> Said {
-    let words = TEXTS.at("no_call").words();
-    refused(caller, StatusCode::BAD_REQUEST, "invalid_request", words)
+    let account = Some(&caller.computer.profile);
+    told::refused(&caller.request, account, "gateway-call", NO_CALL);
+    super::no_call()
 }
 
 fn refused(caller: &Caller, status: StatusCode, kind: &str, words: &str) -> Said {

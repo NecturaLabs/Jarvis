@@ -19,7 +19,7 @@ use tokio::{
 };
 
 use crate::{
-    api::{self, Content},
+    api::{self, Content, room::Patience},
     door::{Answered, Door, Look, Reply},
     head::{Framing, LARGEST_HEAD, ReplyHead},
     streams::CUT,
@@ -28,8 +28,6 @@ use crate::{
 
 /// How long a client may stay silent before its request is whole.
 const SILENCE: Duration = Duration::from_secs(10);
-/// How long the body of a request may pause that this program answers.
-pub const BODY_PAUSE: Duration = Duration::from_secs(5);
 /// How long a client may take nothing of its reply.
 pub const STALL: Duration = Duration::from_secs(60);
 const PIECE: usize = 64 * 1024;
@@ -92,15 +90,14 @@ where
     let mut whole = Bytes::new();
     if let Some(wanted) = wanted {
         let (head, length) = wanted.body().unwrap_or_default();
-        let gathered = if door.takes(&wanted, length).await {
-            {
-                let time = api::time_for_body(&wanted.path, length);
-                gather(&mut client, &mut read, head + length, time).await?
-            }
+        let place = door.takes(&wanted, length).await;
+        let gathered = if place.is_some() {
+            let patience = api::patience(&wanted.path, length);
+            gather(&mut client, &mut read, head + length, patience).await?
         } else {
             Gathered::Short
         };
-        whole = read.split().freeze();
+        whole = place.unwrap_or_default().hold(read.split().freeze());
         let answered = match gathered {
             Gathered::Whole => {
                 let body = whole.slice(head..head + length);
@@ -150,17 +147,16 @@ pub enum Gathered {
     Slow,
 }
 
-/// Reads on until there are `whole` bytes, for `time` at most.
+/// Reads on until there are `whole` bytes, for as long as `patience` lasts.
 async fn gather(
     client: &mut (impl AsyncRead + Unpin),
     read: &mut BytesMut,
     whole: usize,
-    time: Duration,
+    patience: Patience,
 ) -> io::Result<Gathered> {
-    let end = Instant::now() + time;
+    let start = Instant::now();
     while read.len() < whole {
-        let left = end.saturating_duration_since(Instant::now());
-        match timeout(left.min(BODY_PAUSE), client.read_buf(read)).await {
+        match timeout(patience.left(start), client.read_buf(read)).await {
             Ok(Ok(0)) => return Ok(Gathered::Short),
             Ok(Ok(_)) => {}
             Ok(Err(error)) => return Err(error),

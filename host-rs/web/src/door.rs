@@ -10,7 +10,7 @@ use tokio::{
 };
 
 use crate::{
-    api::{self, Api, Content, Halt, Said},
+    api::{self, Api, Content, Halt, Said, room::Place},
     files::Files,
     head::LARGEST_HEAD,
     link::{Hello, Link},
@@ -122,8 +122,11 @@ impl Door {
         })
     }
 
-    pub fn largest_body(&self) -> usize {
-        self.hello.largest_body
+    /// The most bytes a stream may send for `path`, whichever program answers it: what all may, or
+    /// more for a file.
+    pub fn largest_body(&self, is_post: bool, path: &str) -> usize {
+        let own = api::largest_body(is_post, path).filter(|own| *own > api::LARGEST_BODY);
+        self.hello.largest_body.max(own.unwrap_or_default())
     }
 
     /// Counts a request as under way until the permit is dropped.
@@ -198,11 +201,11 @@ impl Door {
         Answered::Reply(self.reply(wanted, said))
     }
 
-    /// Whether this program reads the body of a request, or leaves that to the Python server.
-    pub async fn takes(&self, wanted: &Wanted, length: usize) -> bool {
+    /// Room for the body of a request, or `None` when that is left to the Python server.
+    pub async fn takes(&self, wanted: &Wanted, length: usize) -> Option<Place> {
         match &self.api {
             Some(api) => api.takes(wanted, length).await,
-            None => true,
+            None => Some(Place::default()),
         }
     }
 

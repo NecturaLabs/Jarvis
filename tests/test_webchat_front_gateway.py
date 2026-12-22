@@ -1,10 +1,15 @@
 """The gateway for computers through the Rust program: who is let in, and what each gets."""
 
+import contextlib
 import json
 import logging
 import re
+import socket
 import sqlite3
+import ssl
+import threading
 from contextlib import closing
+from dataclasses import replace
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import pytest
@@ -24,12 +29,17 @@ from front_files import (
     seed,
     words,
 )
-from front_program import needs_program
-from front_sides import Side, Step, alike, both, get, kept_files, serving
+from front_program import needs_program, program
+from front_sides import Side, Step, alike, both, get, kept_files, post, serving
+from h2.config import H2Configuration
+from h2.connection import H2Connection
+from waiting import wait_until
 
 from jarvis import logfiles
-from jarvis_host.webchat import gateway_workspace, maintenance, workspace_api
+from jarvis_host.webchat import front, gateway_workspace, maintenance, workspace_api
 from jarvis_host.webchat.devices import Tokens
+from jarvis_host.webchat.server import Server
+from jarvis_host.webchat.transport import ensure_self_signed_cert
 from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.workspaces import MAX_UPLOAD_BYTES, file_revision
 
@@ -39,6 +49,7 @@ if TYPE_CHECKING:
 
 pytestmark = needs_program
 WORKSPACE = "/gateway/v1/workspace/"
+MIB = 1024 * 1024
 USAGE = "/gateway/v1/usage"
 WHO = ("owner", "tester", "second", "gone")
 
@@ -349,6 +360,86 @@ def test_a_file_larger_than_any_is_refused_before_it_counts(sides: tuple[Side, S
     assert " 400 " in alike_on_both(sides, "a longer body", longer, handed_on=True)
     for side in sides:
         (_seeded,) = side.site.usage_store().transfers(side.kept["tester profile"])
+
+
+def _started(side: Side, step: Step, size: int) -> socket.socket:
+    """Send the head of a body of `size` bytes, and its first byte."""
+    head = step(side).partition("\r\n\r\n")[0]
+    client = socket.create_connection(("127.0.0.1", side.port), timeout=8)
+    client.sendall(re.sub(r"(?<=Content-Length: )\d+", str(size), head).encode() + b"\r\n\r\n{")
+    return client
+
+
+def test_few_large_bodies_are_held_at_once(tmp_path: Path) -> None:
+    large = ask(WORKSPACE + "create", {})
+    with serving(tmp_path / "state", rust=True) as side, contextlib.ExitStack() as opened:
+        lend(side, tmp_path / "files")
+        for who in WHO:
+            sign_in(side, who)
+
+        def start(step: Step, size: int) -> None:
+            opened.enter_context(_started(side, step, size))
+
+        # One account's, from its computer and from the page: there is room for either alone.
+        start(large, 60 * MIB)
+        start(post("/api/files/create", {}, "tester"), 20 * MIB)
+        assert wait_until(lambda: len(side.handed_on) == 1)
+        # Another account has room of its own, and a third finds all of it taken.
+        start(ask(WORKSPACE + "create", {}, "second"), 60 * MIB)
+        start(ask(WORKSPACE + "create", {}, "owner"), 60 * MIB)
+        assert wait_until(lambda: len(side.handed_on) == 2)
+        for name in ("a", "b"):  # a small one needs none
+            step = ask(WORKSPACE + "create", {"path": name, "content": "x"})
+            assert " 200 " in words(side, step)
+        assert len(side.handed_on) == 2
+        opened.close()
+
+        def is_answered_here() -> bool:
+            before = len(side.handed_on)
+            step = ask(WORKSPACE + "update", {"path": "a", "content": "x" * (3 * MIB)})
+            words(side, step)
+            return len(side.handed_on) == before
+
+        assert wait_until(is_answered_here)
+
+
+def test_the_streams_of_a_connection_hold_few_large_bodies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handed_on: list[bytes] = []
+    take = Server.process_request
+
+    def counted(self: Server, request: socket.socket, address: tuple[str, int]) -> None:
+        handed_on.append(request.recv(200, socket.MSG_PEEK))
+        take(self, request, address)
+
+    monkeypatch.setattr(Server, "process_request", counted)
+    with serving(tmp_path / "state", rust=False) as side:
+        sign_in(side, "tester")
+    cert, key = ensure_self_signed_cert(tmp_path / "tls")
+    context = ssl.create_default_context(cafile=str(cert))
+    context.set_alpn_protocols(["h2"])
+    with front.serve_https(program(), 0, replace(side.site, origin=""), cert, key) as running:
+        threading.Thread(target=running.serve_forever, daemon=True).start()
+        raw = socket.create_connection(("127.0.0.1", running.port), timeout=8)
+        with context.wrap_socket(raw, server_hostname="127.0.0.1") as client:
+            connection = H2Connection(H2Configuration(client_side=True))
+            connection.initiate_connection()
+            for stream in (1, 3, 5):
+                head = [
+                    (":method", "POST"),
+                    (":scheme", "https"),
+                    (":authority", f"127.0.0.1:{running.port}"),
+                    (":path", WORKSPACE + "create"),
+                    ("authorization", f"Bearer {side.kept['tester computer']}"),
+                    ("content-type", "application/json"),
+                    ("content-length", str(30 * MIB)),
+                ]
+                connection.send_headers(stream, head)
+                connection.send_data(stream, b"{")
+            client.sendall(connection.data_to_send())
+            assert wait_until(lambda: len(handed_on) == 1), handed_on  # two fit
+        running.shutdown()
 
 
 def test_nothing_changes_while_a_request_of_the_account_runs(sides: tuple[Side, Side]) -> None:
