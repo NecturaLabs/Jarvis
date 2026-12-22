@@ -147,9 +147,9 @@ LAST_STEP_REMINDER = (
     "Answer now from what you found, and say plainly what you could not find."
 )
 LOOKED_ENOUGH: str = contract.TEXTS["request"]["looked_enough"]
-# The Rust engine stopped working on it. After an action, asking again would repeat that.
 # No program can work out a request, and only the user can put that right.
 NO_ENGINE = "I can't work on requests right now, because a program I need doesn't start."
+# The Rust engine stopped working on it. After an action, asking again would repeat that.
 LOST = "I lost track of that request, so ask me again."
 LOST_AFTER = "Then I lost track of the rest."
 CUT_SHORT = "That is as far as one reply goes. Ask me to go on."
