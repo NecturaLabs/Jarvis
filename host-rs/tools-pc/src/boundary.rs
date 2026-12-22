@@ -159,7 +159,10 @@ impl Boundary {
             return true;
         }
         let below = self.below(path);
-        let own = self.deny.iter().map(|name| Pattern::folded(&one_form(name)));
+        let own = self
+            .deny
+            .iter()
+            .map(|name| Pattern::folded(&one_form(name)));
         let own: Vec<_> = own.collect();
         if any_named(below, &own) || (!self.opens_every_name && any_named(below, &SECRET)) {
             return true;
