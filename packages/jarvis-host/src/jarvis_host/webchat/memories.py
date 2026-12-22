@@ -20,7 +20,7 @@ from urllib.parse import parse_qs
 from jarvis.audit import AuditLog
 from jarvis.longterm.store import MAX_ITEMS, ChangedError, MemoryStore, StoreError
 from jarvis_host.notes import MAX_NOTE, MAX_NOTES, NotesStore
-from jarvis_host.webchat.chat import state_folder
+from jarvis_host.webchat.runs import state_folder
 
 if TYPE_CHECKING:
     from pathlib import Path

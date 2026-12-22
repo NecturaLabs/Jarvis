@@ -18,8 +18,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import jarvis
-from jarvis import config, contract
+from jarvis import config, contract, logfiles
+from jarvis.logline import event, ms_since
 from jarvis.model import ModelCancelledError, ModelError
+from jarvis_host.childlog import ChildLog
 from jarvis_host.modes import MODES
 from jarvis_host.services import SPEECH_UNIT
 from jarvis_host.webchat.reply_images import MAX_ENCODED_IMAGE, MAX_REPLY_IMAGES, clean_reply_image
@@ -94,6 +96,7 @@ LIMIT_KEYS = frozenset(
 )
 _RESPONSE_FORMATS = frozenset({"concise", "normal", "verbose"})
 WRITE_S = 10.0  # a line to the worker: one that does not read it for this long is ended
+WORKER = "web-worker"  # its name in the logs
 SOURCE = Path(__file__).resolve().parents[2]
 
 
@@ -261,6 +264,7 @@ class Sandbox:
                 "effort": effort,
                 "videos": self.videos is not None and self.videos.offered(),
                 "limits": self.limits.request(),
+                "log_level": logging.getLevelName(log.getEffectiveLevel()),
                 **({"resume": resume} if resume is not None else {}),
                 **({"window": window} if window is not None else {}),
                 "pictures": [
@@ -274,14 +278,19 @@ class Sandbox:
                 ],
             }
         ).encode()
-        with subprocess.Popen(
-            worker_command(
-                profile, workspace, agent_browser=find_agent_browser(self.agent_browser)
-            ),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-        ) as process:
+        began = time.perf_counter()
+        with (
+            ChildLog(WORKER, trusted=False, labels=logfiles.current()) as said,
+            subprocess.Popen(
+                worker_command(
+                    profile, workspace, agent_browser=find_agent_browser(self.agent_browser)
+                ),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=said.fileno(),
+            ) as process,
+        ):
+            said.started(process.pid)
             if process.stdin is None or process.stdout is None:
                 raise WorkspaceError
             stdin = process.stdin
@@ -346,6 +355,13 @@ class Sandbox:
                         process.wait()
                 with writing, suppress(OSError):
                     stdin.close()
+                event(
+                    log,
+                    "sandbox.ended",
+                    "The sandbox of a message ended",
+                    exit=process.returncode,
+                    duration_ms=ms_since(began),
+                )
 
 
 @contextmanager

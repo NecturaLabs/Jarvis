@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, Self
 from urllib.parse import urlsplit
 
+from jarvis.logline import event
 from jarvis_host import hostprogram
 from jarvis_host.hostprogram import END_S, START_S, end
 from jarvis_host.webchat.http_base import PERMISSIONS
@@ -50,6 +51,8 @@ HEAD_S = 10.0  # as `Server` gives a connection it accepted
 
 class FrontError(Exception):
     """The program could not be started, and why."""
+
+    wordless = True
 
 
 def program(settings: WebchatConfig) -> Path:
@@ -249,7 +252,14 @@ class FrontServer:
         with self._lock:
             if self._stopping:
                 return False
-        LOG.error("Jarvis Web's front program ended by itself (exit %s).", code)
+        event(
+            LOG,
+            "program.ended",
+            "Jarvis Web's front program ended by itself",
+            level=logging.ERROR,
+            program=NAME,
+            exit=code,
+        )
         return True
 
     def _take(self, request: socket.socket) -> None:

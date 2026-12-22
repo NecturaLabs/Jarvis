@@ -1,8 +1,11 @@
 //! What every Rust program that Python starts has in common.
 
 pub mod build;
+pub mod log;
 
 use std::process::ExitCode;
+
+use crate::log::{Event, Level};
 
 /// Begins a program: answers `--version`, or has every panic say only where it was. Returns the exit
 /// code when that is all there was to do.
@@ -29,9 +32,20 @@ pub fn begin(name: &'static str, version: &str, protocol: u32, sources: &str) ->
 
 /// The message of a panic may hold part of a request, which never goes to the log.
 fn quiet_panics(name: &'static str) {
-    std::panic::set_hook(Box::new(move |panic| match panic.location() {
-        Some(place) => eprintln!("{name}: a request failed at {place}"),
-        None => eprintln!("{name}: a request failed"),
+    std::panic::set_hook(Box::new(move |panic| {
+        let line = Event::new(
+            Level::Error,
+            "program.panicked",
+            "A part of the program failed",
+        )
+        .code("program", name);
+        match panic.location() {
+            Some(place) => line
+                .code("file", place.file())
+                .count("line", u64::from(place.line())),
+            None => line,
+        }
+        .write();
     }));
 }
 
@@ -61,7 +75,7 @@ mod tests {
         let said = [failed.stdout, failed.stderr].concat();
         let said = String::from_utf8_lossy(&said);
         assert!(
-            said.contains("a-program: a request failed at program/src/lib.rs:"),
+            said.contains(r#""program":"a-program","file":"program/src/lib.rs","line":"#),
             "{said}"
         );
         assert!(!said.contains("what the user asked"), "{said}");

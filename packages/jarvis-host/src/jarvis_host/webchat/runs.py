@@ -77,6 +77,21 @@ def runs_folder(root: Path) -> Path:
     return root.parent.parent / "runs" / root.name
 
 
+def state_folder(root: Path) -> Path:
+    """Return a web profile's Jarvis state folder, as its sandboxed agent sees it."""
+    return root / "state" / "jarvis"
+
+
+def transcript_folder(root: Path) -> Path:
+    """Return where a web profile's session transcripts are kept, the desktop's layout."""
+    return state_folder(root) / "transcripts"
+
+
+def reference(request: str) -> str:
+    """Return the start of a request's ID: what a page shows beside an error, to find its logs."""
+    return request[:8]
+
+
 @dataclass(slots=True)
 class Subscription:
     """One page's view of a run: what it missed, then each event as it is made."""
@@ -136,6 +151,7 @@ class Run:
         self.issuer = ""  # browser session digest, never part of replay or a public event
         self.seq = 0
         self._reserved = 0
+        self.failure = ""  # what kind of error ended it, for the log
         self.finished = False  # a terminal event was made: the request is over
         self.closed = False  # nothing more will come (its reply may still be spoken after `done`)
         self.outcome = ""  # the terminal event it made: "done", "stopped" or "error"
@@ -183,6 +199,8 @@ class Run:
         An `audio` event is heard now or never: it keeps its own `seq` (the piece's place in the
         reply) and is not kept. Nothing is made once the run was cut (`suspend`) or closed.
         """
+        if kind == "error":
+            values.setdefault("reference", reference(self.request))
         with self._lock:
             if self.closed or self._cut:
                 return

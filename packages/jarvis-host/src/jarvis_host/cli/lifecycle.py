@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO, cast
 
-from jarvis import cliout, config, logfiles, paths
+from jarvis import cliout, config, logread, paths
 from jarvis.paths import strata_key_file
 from jarvis_host import loadbar, logview, modes, ramguard, services
 from jarvis_host.cli.common import load_config, strata_client
@@ -316,41 +316,58 @@ def cmd_restart(_args: argparse.Namespace) -> int:
     return code
 
 
+def reads_log_files(args: argparse.Namespace) -> bool:
+    """Say whether `logs` reads the log files: with `--files`, or any option that filters them.
+
+    The bare `jarvisctl` overview, which has none of these options, follows the journal.
+    """
+    options = ("files", "follow", "since", "level", "request", "account", "program")
+    return any(getattr(args, name, None) for name in options)
+
+
 def _read_log_files(args: argparse.Namespace) -> int:
     """Print the records of the JSON log files that match the options; `--agent` keeps them too."""
-    records = logfiles.read(
-        paths.logs_dir(),
-        logfiles.LogQuery(
-            since=args.since,
-            level=logging.getLevelNamesMapping()[(args.level or "debug").upper()],
-            request=args.request,
-            limit=args.limit,
-        ),
+    query = logread.LogQuery(
+        since=args.since,
+        level=logging.getLevelNamesMapping()[(args.level or "debug").upper()],
+        request=args.request,
+        account=args.account,
+        process=args.program,
+        limit=args.limit,
     )
+    if args.follow:
+        return _follow_log_files(query)
+    records = logread.read(paths.logs_dir(), query)
     args.log_records = records
     if not records:
         print("no log records match")
     for record in records:
-        print(logfiles.render(record))
+        print(logread.render(record))
     return 0
 
 
+def _follow_log_files(query: logread.LogQuery) -> int:
+    """Print the records that match, then each new one, until Ctrl+C or a closed pipe."""
+    try:
+        for record in logread.follow(paths.logs_dir(), query):
+            print(logread.render(record), flush=True)
+    except KeyboardInterrupt:
+        return 0
+    except BrokenPipeError:
+        _leave_closed_pipe()
+    return 0
+
+
+def _leave_closed_pipe() -> None:
+    """Python would try to flush the closed pipe again on exit."""
+    with Path(os.devnull).open("wb") as sink:
+        os.dup2(sink.fileno(), sys.stdout.fileno())
+
+
 def cmd_logs(args: argparse.Namespace) -> int:
-    """Follow the local services' journals, or with `--files` read the JSON log files."""
-    if getattr(
-        args, "files", False
-    ):  # the bare `jarvisctl` overview follows the journal, no options
+    """Follow the local services' journals, or read the JSON log files when an option asks to."""
+    if reads_log_files(args):
         return _read_log_files(args)
-    if (
-        getattr(args, "since", None)
-        or getattr(args, "level", None)
-        or getattr(args, "request", None)
-    ):
-        print(
-            "jarvis: --since, --level and --request read the log files: add --files",
-            file=sys.stderr,
-        )
-        return 2
     cfg = load_config()
     units = {
         "local": ["-u", JARVIS_UNIT, "-u", STRATA_UNIT],
@@ -378,9 +395,7 @@ def cmd_logs(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         return 0
     except BrokenPipeError:
-        # Python would try to flush the closed pipe again on exit.
-        with Path(os.devnull).open("wb") as sink:
-            os.dup2(sink.fileno(), sys.stdout.fileno())
+        _leave_closed_pipe()
         return 0
     except OSError as exc:
         print(f"jarvis: could not read the journal: {exc}", file=sys.stderr)

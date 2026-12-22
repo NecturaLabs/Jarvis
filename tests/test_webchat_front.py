@@ -406,7 +406,7 @@ def _script(path: Path, body: str) -> Path:
     ],
 )
 def test_without_a_usable_program_the_python_server_serves(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], body: str | None, why: str
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, body: str | None, why: str
 ) -> None:
     path = tmp_path / "jarvis-web"
     if body is not None:
@@ -417,7 +417,7 @@ def test_without_a_usable_program_the_python_server_serves(
     settings = WebchatConfig(server="rust", program=str(path))
     with entry.listener(0, _site(tmp_path), None, settings) as running:
         assert isinstance(running, Server)
-    said = capsys.readouterr().out
+    said = caplog.text
     assert "The Python server holds the address" in said
     assert why in said
 

@@ -43,6 +43,7 @@ from jarvis.grounding import (
     workspace_source,
 )
 from jarvis.jsonutil import obj
+from jarvis.logline import event
 from jarvis.operations import (
     ArgumentError,
     OperationError,
@@ -824,6 +825,15 @@ class AgentGate(AgentWords):
         `seconds` is how long it ran, for a front end that shows the work.
         """
         ran = outcome.result if isinstance(outcome, _Failed) else outcome
+        event(
+            log,
+            "tool.call.ended",
+            "A tool call ended",
+            tool=item.op.name,
+            outcome="ok" if ran.ok else "failed",
+            duration_ms=None if seconds is None else round(seconds * 1000),
+            chars=len(ran.text),
+        )
         if hooks.call_shown is not None:
             hooks.call_shown(
                 CallShown(

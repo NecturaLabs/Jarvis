@@ -1,0 +1,59 @@
+{
+  "line": {
+    "required": {
+      "ts": "2026-12-22T18:04:05.123+01:00",
+      "level": "INFO",
+      "process": "web",
+      "pid": 4242,
+      "msg": "A web request ended"
+    },
+    "optional": {
+      "event": "web.request.ended",
+      "request": "0f3c5a7e9b1d2f4a6c8e0b2d4f6a8c0e",
+      "session": "20261222-180405-a1b2c3",
+      "account": "local",
+      "channel": "web",
+      "source": "typed",
+      "outcome": "failed",
+      "error": "ConnectError",
+      "duration_ms": 412,
+      "exc": "Traceback (most recent call last): ...",
+      "logger": "jarvis_host.webchat.server",
+      "thread": "MainThread"
+    }
+  },
+  "levels": ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+  "outcomes": ["ok", "refused", "failed", "stopped", "timeout", "cut"],
+  "patterns": {
+    "event": "[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*){1,4}",
+    "request": "[0-9a-f]{8,32}",
+    "field": "[a-z][a-z0-9_]{0,31}",
+    "code": "[A-Za-z0-9_.:/+*-]{1,96}"
+  },
+  "header": "Jarvis-Request",
+  "line_bytes": 4096,
+  "events": {
+    "program.started": "A long-running program started: its version and log level",
+    "program.stopped": "It ended as it was told to",
+    "program.ended": "A program that Jarvis started ended by itself: its exit code",
+    "program.refused": "A program cannot be used, and Jarvis goes on without it",
+    "program.panicked": "A part of a Rust program failed: where",
+    "program.crashed": "An error nothing caught: which",
+    "program.output": "What a program printed that is no log line",
+    "logs.dropped": "Lines were left out, because there were too many or one could not be read",
+    "logs.full": "Today's files passed the size limit, so only warnings are written, or nothing",
+    "logs.model_log_moved": "The model server's log was full and moved to the log folder",
+    "agent.noted": "The agent noted a step in the audit log: which, without what was said",
+    "tool.call.started": "A tool call was allowed and begins",
+    "tool.call.refused": "A tool call was refused: why",
+    "tool.call.ended": "A tool call ended: which tool, how long and how large its answer is",
+    "model.call.ended": "A model call ended: its time to the first piece and in all, and its tokens",
+    "web.request.ended": "An HTTP request ended. One that only read, quickly and well, is DEBUG",
+    "web.refused": "A limit or a rule refused something: what and why",
+    "web.signin.ended": "A sign-in ended: with which provider and how",
+    "web.run.started": "A message left the line and its answer begins: how long it waited",
+    "web.run.ended": "The answer to a message ended: how, how long, and how long it waited for the model",
+    "web.runs.resumed": "Requests that a restart cut go on",
+    "sandbox.ended": "The sandbox of a message ended: its exit code"
+  }
+}
