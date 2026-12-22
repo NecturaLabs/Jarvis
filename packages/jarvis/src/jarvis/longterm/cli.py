@@ -126,6 +126,13 @@ def _dropped(store: MemoryStore, memory: Memory) -> bool:
     return True
 
 
+def _left(store: MemoryStore) -> bool:
+    """Say when a copy from before could not be deleted, which may hold what is gone."""
+    if left := store.drop_copy():
+        _fail(left, "delete that file")
+    return bool(left)
+
+
 def _forget(store: MemoryStore, args: argparse.Namespace) -> int:
     numbers = _numbers(args.values)
     if numbers is None:
@@ -142,10 +149,11 @@ def _forget(store: MemoryStore, args: argparse.Namespace) -> int:
     if code := _refused(len(kept), args):
         return code
     gone = [memory.id for memory in kept if _dropped(store, memory)]
+    left = _left(store) if gone else False
     if gone:
         _audit("memory_forgotten", ids=gone)
     args.memory_answer = {"forgotten": gone, "count": store.count()}
-    return 0 if len(gone) == len(kept) else 1
+    return 0 if len(gone) == len(kept) and not left else 1
 
 
 def _not_corrected(old: Memory, why: Exception) -> int:
@@ -189,7 +197,7 @@ def _correct(store: MemoryStore, args: argparse.Namespace) -> int:
     if kept.outside:
         print(cliout.note(MARK_STAYS))
     args.memory_answer = {"corrected": kept.entry()}
-    return 0
+    return 1 if _left(store) else 0
 
 
 def command(args: argparse.Namespace) -> int:

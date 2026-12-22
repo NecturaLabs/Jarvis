@@ -34,6 +34,7 @@ from jarvis.longterm.store import (
     MemoryStore,
     SecretError,
     StoreError,
+    UnknownError,
     has_words,
 )
 from jarvis.operations import (
@@ -46,7 +47,16 @@ from jarvis.operations import (
     inert,
 )
 from jarvis.policy import Origin
-from jarvis.wording import HEARD, NOT_RUN, SCHEDULED, TELL_OWNER, line, owner_only
+from jarvis.wording import (
+    HEARD,
+    NO_RETRY,
+    NOT_RUN,
+    SCHEDULED,
+    TELL_OWNER,
+    UNCERTAIN,
+    line,
+    owner_only,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -114,6 +124,17 @@ def _owner(action: str) -> Request:
             because = HEARD if request.foreign else SCHEDULED if request.scheduled else ""
         raise OperationRefusedError(owner_only(action, because))
     return request
+
+
+def _say(left: str) -> str:
+    """Return what the owner is to be told of a change, with the copy it is still in, if any."""
+    return f"But {left}. {TELL_OWNER}" if left else SAY_SO
+
+
+def _uncertain(reason: str) -> Result:
+    """Return the answer for a change that was sent and got no answer. It is never sent again."""
+    step = f"{NO_RETRY} Tell the owner you don't know."
+    return Result(line(UNCERTAIN, reason, step), ok=False, uncertain=True)
 
 
 def _quoted(text: str) -> str:
@@ -300,6 +321,8 @@ class MemoryOps:
         except ChangedError:
             reason = f"memory [{replaces}] changed since this was asked. Nothing was changed"
             return Result(line(NOT_RUN, reason, "Search long-term memory again."), ok=False)
+        except UnknownError:
+            return _uncertain("it may or may not have been kept")
         except (StoreError, ValueError) as exc:
             raise OperationError(
                 f"long-term memory could not keep it: {exc}. {TELL_OWNER}"
@@ -315,7 +338,8 @@ class MemoryOps:
                 f"Long-term memory already holds this as [{kept.id}]. Nothing was added. {SAY_SO}"
             )
         done = "now says" if saved.status == "replaced" else "kept in long-term memory"
-        return Result(f"Memory [{kept.id}] {done}: {kept.text} {SAY_SO}")
+        left = self._store.drop_copy() if saved.status == "replaced" else ""
+        return Result(f"Memory [{kept.id}] {done}: {kept.text} {_say(left)}")
 
     def _close(self, close: Sequence[Memory]) -> Result:
         """Return the refusal over kept memories a new fact is close to, with what to do next."""
@@ -366,9 +390,11 @@ class MemoryOps:
         except ChangedError:
             reason = f"memory [{number}] changed since this was asked. Nothing was forgotten"
             return Result(line(NOT_RUN, reason, "Search long-term memory again."), ok=False)
+        except UnknownError:
+            return _uncertain(f"memory [{number}] may or may not be forgotten")
         except StoreError as exc:
             raise OperationError(f"long-term memory could not be changed. {TELL_OWNER}") from exc
-        return Result(f"Memory [{number}] is forgotten. {SAY_SO}")
+        return Result(f"Memory [{number}] is forgotten. {_say(self._store.drop_copy())}")
 
     def operations(self) -> list[Operation]:
         """Return `memory_save`, `memory_search` and `memory_forget`."""

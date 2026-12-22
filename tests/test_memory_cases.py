@@ -1,7 +1,7 @@
 """What long-term memory keeps, refuses, finds and gives: the same from Python as from Rust.
 
 `contracts/cases/memory.json` holds the cases. The Rust test of the same file is in
-`cli-rs/src/memory/tests.rs`.
+`cli-rs/memory/src/tests.rs`.
 """
 
 import contextlib
@@ -101,3 +101,4 @@ def test_programs_read_a_memory_as_the_shared_cases_say(
     found = store.get(case["row"]["id"])
     assert found is not None
     assert found.entry() == case["entry"]
+    assert found.stamp == case["stamp"]

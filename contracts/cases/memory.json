@@ -91,11 +91,18 @@
   "entries": [
     {
       "row": {"id": 1, "text": "The café opens early.", "topics": "hours\ncoffee", "saved": 0.0, "changed": 1.9999996, "outside": true, "recalled": "1970-01-02 1970-01-04", "revision": 2},
-      "entry": {"id": 1, "text": "The café opens early.", "topics": ["hours", "coffee"], "saved": "1970-01-01T00:00:00+00:00", "changed": "1970-01-01T00:00:02+00:00", "used": "1970-01-04T00:00:00+00:00", "outside": true}
+      "entry": {"id": 1, "text": "The café opens early.", "topics": ["hours", "coffee"], "saved": "1970-01-01T00:00:00+00:00", "changed": "1970-01-01T00:00:02+00:00", "used": "1970-01-04T00:00:00+00:00", "outside": true},
+      "stamp": "713909570641685befda6f1d54f43c34907e0fd6e8b56e4fa3910ac041fa2864"
     },
     {
       "row": {"id": 7, "text": "Later.", "topics": "", "saved": 1800000000.75, "changed": 1800000001.25, "outside": false, "recalled": "2027-01-15", "revision": 1},
-      "entry": {"id": 7, "text": "Later.", "topics": [], "saved": "2027-01-15T08:00:00+00:00", "changed": "2027-01-15T08:00:01+00:00", "used": "2027-01-15T08:00:01+00:00", "outside": false}
+      "entry": {"id": 7, "text": "Later.", "topics": [], "saved": "2027-01-15T08:00:00+00:00", "changed": "2027-01-15T08:00:01+00:00", "used": "2027-01-15T08:00:01+00:00", "outside": false},
+      "stamp": "5bc1618b538140560602e75e460817a6f9cd612e8693ae9cbcba8439c23b0089"
+    },
+    {
+      "row": {"id": 12, "text": "She said \"né\\à\" \u007f 👋 / \u2028.", "topics": "", "saved": 1791475729.17578125, "changed": 1791475729.17578125, "outside": false, "recalled": "", "revision": 3},
+      "entry": {"id": 12, "text": "She said \"né\\à\" \u007f 👋 / \u2028.", "topics": [], "saved": "2026-10-08T16:08:49+00:00", "changed": "2026-10-08T16:08:49+00:00", "used": "2026-10-08T16:08:49+00:00", "outside": false},
+      "stamp": "0830ca02d8a51453caf6c3cf2cf45c5e998fc8ab56577089bda3042f8bd117c7"
     }
   ]
 }

@@ -2,6 +2,24 @@
   "search_depth": 200,
   "days_of_use": 10,
   "lock_wait_s": 2,
+  "backup": ".backup",
+  "ranking": {
+    "search_hits": 8,
+    "scan_rows": 10000,
+    "count_rows": 20000,
+    "small": 20,
+    "recall_items": 3,
+    "recall_characters": 600,
+    "recall_read": 2000,
+    "recall_words": 40,
+    "recall_candidates": 64,
+    "recall_share": 0.7,
+    "recall_cover": 0.3,
+    "near_match": 0.5,
+    "close_candidates": 64,
+    "close_share": 0.6,
+    "strength_decay": 0.5
+  },
   "grammar": {
     "en": "a about after again all also am an and any are as at be because been before being but by can could did do does doing don down for from had has have having he her here hers him his how i if in into is it its just me more most my no nor not now of off on once only or other our ours out over own s same she should so some such t than that the their theirs them then there these they this those through to too under until up us very was we were what when where which while who whom why with would you your yours",
     "es": "al algo como con cual cuando de del donde el ella ellas ellos en era eres es esa ese eso esta estas este esto estos fue ha han hay la las le les lo los me mi mis muy ni nos o para pero por que quien se ser si sin sobre son su sus te tu tus un una uno unos y ya yo",
@@ -17,5 +35,17 @@
     },
     "card_begins": "^(?:2[2-7]|[345689])",
     "card_groups": ["4 4 4 4", "4 6 5", "4 6 4", "4 4 4 4 3"]
-  }
+  },
+  "version": 1,
+  "tokenizer": "unicode61 remove_diacritics 2",
+  "tables": [
+    "CREATE TABLE memories (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, topics TEXT NOT NULL DEFAULT '', same TEXT NOT NULL, saved REAL NOT NULL, changed REAL NOT NULL, outside INTEGER NOT NULL DEFAULT 0, recalled TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 1)",
+    "CREATE INDEX memories_same ON memories(same)",
+    "CREATE VIRTUAL TABLE memory_words USING fts5(text, topics, content='memories', content_rowid='id', tokenize='unicode61 remove_diacritics 2')",
+    "CREATE VIRTUAL TABLE memory_vocab USING fts5vocab(memory_words, row)",
+    "INSERT INTO memory_words(memory_words, rank) VALUES ('secure-delete', 1)",
+    "CREATE TRIGGER memories_added AFTER INSERT ON memories BEGIN INSERT INTO memory_words(rowid, text, topics) VALUES (new.id, new.text, new.topics); END",
+    "CREATE TRIGGER memories_gone AFTER DELETE ON memories BEGIN INSERT INTO memory_words(memory_words, rowid, text, topics) VALUES ('delete', old.id, old.text, old.topics); END",
+    "CREATE TRIGGER memories_changed AFTER UPDATE OF text, topics ON memories BEGIN INSERT INTO memory_words(memory_words, rowid, text, topics) VALUES ('delete', old.id, old.text, old.topics); INSERT INTO memory_words(rowid, text, topics) VALUES (new.id, new.text, new.topics); END"
+  ]
 }

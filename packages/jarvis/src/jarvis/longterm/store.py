@@ -52,23 +52,28 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-SCHEMA = 1  # `PRAGMA user_version` of the file; none before it
+SCHEMA: Final[int] = contract.MEMORY["version"]  # `PRAGMA user_version` of the file; none before it
 _LIMITS: Final = contract.LIMITS["memory"]
+_RANKING: Final = contract.MEMORY["ranking"]
 MAX_TEXT: Final[int] = _LIMITS["characters"]  # a memory may take
 MAX_ITEMS: Final[int] = _LIMITS["kept"]  # one more is refused, never an older one dropped
 MAX_TOPICS: Final[int] = _LIMITS["topics"]  # words the model may add for finding a memory
 MAX_TOPIC: Final[int] = _LIMITS["topic_characters"]  # of one
-SEARCH_HITS = 8  # memories one search gives
-RECALL_ITEMS = 3  # memories given with a request
-RECALL_CHARS = 600  # ... and their characters together
-RECALL_READ = 2_000  # characters of one request that are read for it, from its start
-RECALL_WORDS = 40  # ... and the words of them that are looked up, the longest
+SEARCH_HITS: Final[int] = _RANKING["search_hits"]  # memories one search gives
+RECALL_ITEMS: Final[int] = _RANKING["recall_items"]  # memories given with a request
+RECALL_CHARS: Final[int] = _RANKING["recall_characters"]  # ... and their characters together
+RECALL_READ: Final[int] = _RANKING["recall_read"]  # characters read of one request, from its start
+RECALL_WORDS: Final[int] = _RANKING["recall_words"]  # ... and its longest words looked up
 # Memories the best of a search reaches, however many share its words.
 SEARCH_DEPTH: Final[int] = contract.MEMORY["search_depth"]
-RECALL_CANDIDATES = 64  # memories ranked by the index that a recall weighs in full
-CLOSE_CANDIDATES = 64  # ... and a save weighs for being close to the new one
-SCAN_ROWS = 10_000  # holders of the request's words that the index reads to pick candidates
-COUNT_ROWS = 20_000  # holders of a request's words counted without overlap, in all
+# Memories ranked by the index that a recall weighs in full.
+RECALL_CANDIDATES: Final[int] = _RANKING["recall_candidates"]
+# ... and that a save weighs for being close to the new one.
+CLOSE_CANDIDATES: Final[int] = _RANKING["close_candidates"]
+# Holders of the request's words that the index reads to pick candidates.
+SCAN_ROWS: Final[int] = _RANKING["scan_rows"]
+# Holders of a request's words counted without overlap, in all.
+COUNT_ROWS: Final[int] = _RANKING["count_rows"]
 HISTORY: Final[int] = contract.MEMORY["days_of_use"]  # kept for a memory, the newest
 # How long a call waits for the other process (the voice, the chat).
 LOCK_WAIT_S: Final[float] = contract.MEMORY["lock_wait_s"]
@@ -80,49 +85,17 @@ JOURNAL = "delete"  # the rollback journal: beside the file only while a change 
 # about something else shares one word in several, often a verb in another form. A new memory is
 # close to a kept one when the words they share weigh `CLOSE_SHARE` of all the words of both.
 # Chosen on the invented set in `tests/fixtures/longterm/recall.json` (`test_longterm_recall.py`).
-SMALL = 20
-RECALL_SHARE = 0.7
-RECALL_COVER = 0.3
-NEAR_MATCH = 0.5
-CLOSE_SHARE = 0.6
+SMALL: Final[int] = _RANKING["small"]
+RECALL_SHARE: Final[float] = _RANKING["recall_share"]
+RECALL_COVER: Final[float] = _RANKING["recall_cover"]
+NEAR_MATCH: Final[float] = _RANKING["near_match"]
+CLOSE_SHARE: Final[float] = _RANKING["close_share"]
 # A use `d` days ago counts d ** -0.5: the power law of practice and forgetting.
-STRENGTH_DECAY = 0.5
+STRENGTH_DECAY: Final[float] = _RANKING["strength_decay"]
 _DAY_S = 86_400.0
-_TOKENIZER = "unicode61 remove_diacritics 2"
-_SCHEMA = (
-    """CREATE TABLE memories (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        text TEXT NOT NULL,
-        topics TEXT NOT NULL DEFAULT '',
-        same TEXT NOT NULL,
-        saved REAL NOT NULL,
-        changed REAL NOT NULL,
-        outside INTEGER NOT NULL DEFAULT 0,
-        recalled TEXT NOT NULL DEFAULT '',
-        revision INTEGER NOT NULL DEFAULT 1
-    )""",
-    "CREATE INDEX memories_same ON memories(same)",
-    (
-        "CREATE VIRTUAL TABLE memory_words USING fts5("
-        f"text, topics, content='memories', content_rowid='id', tokenize='{_TOKENIZER}')"
-    ),
-    "CREATE VIRTUAL TABLE memory_vocab USING fts5vocab(memory_words, row)",
-    # Without this the index keeps a deleted memory's words in its file until it is merged.
-    "INSERT INTO memory_words(memory_words, rank) VALUES ('secure-delete', 1)",
-    """CREATE TRIGGER memories_added AFTER INSERT ON memories BEGIN
-        INSERT INTO memory_words(rowid, text, topics) VALUES (new.id, new.text, new.topics);
-    END""",
-    """CREATE TRIGGER memories_gone AFTER DELETE ON memories BEGIN
-        INSERT INTO memory_words(memory_words, rowid, text, topics)
-        VALUES ('delete', old.id, old.text, old.topics);
-    END""",
-    """CREATE TRIGGER memories_changed AFTER UPDATE OF text, topics ON memories BEGIN
-        INSERT INTO memory_words(memory_words, rowid, text, topics)
-        VALUES ('delete', old.id, old.text, old.topics);
-        INSERT INTO memory_words(rowid, text, topics) VALUES (new.id, new.text, new.topics);
-    END""",
-    f"PRAGMA user_version = {SCHEMA}",
-)
+_TOKENIZER: Final[str] = contract.MEMORY["tokenizer"]
+# The tables, a statement each, and at the end the version they are of.
+_SCHEMA: Final = (*contract.MEMORY["tables"], f"PRAGMA user_version = {SCHEMA}")
 _BY_IDS = (
     "SELECT id, text, topics, saved, changed, outside, recalled, revision FROM memories"
     " WHERE id IN (SELECT value FROM json_each(?))"
@@ -140,6 +113,7 @@ _BEFORE = (
     " WHERE changed < ?"
 )
 _TEXTS: Final = contract.TEXTS["memory"]
+_FILE: Final = contract.TEXTS["memory_file"]
 _WORD = re.compile(r"[^\W_]+")
 # Shapes of a secret beyond the ones `redact` masks: an unbroken run of 32 or more letters and
 # digits that mixes both (a key, a hash, a seed), and 13 to 19 digits that pass a card number's
@@ -155,6 +129,10 @@ _DIGITS = re.compile(r"-?\d(?:[ -]?\d)*-?")
 
 class StoreError(Exception):
     """The memory file cannot be used: not private, damaged, busy or written by a newer Jarvis."""
+
+
+class UnknownError(StoreError):
+    """A change was sent to the program that keeps the file, and whether it was made is unknown."""
 
 
 class SecretError(ValueError):
@@ -402,6 +380,19 @@ class MemoryStore:
         self._limit = limit
         self._language = language
 
+    def drop_copy(self) -> str:
+        """Delete the copy that the store in Rust made before its first change; say why it stays.
+
+        Words that are gone from the file must not stay in the copy. Each change that takes words
+        out has tried it already: whoever says that one is done asks here first.
+        """
+        copy = self._path.with_name(self._path.name + contract.MEMORY["backup"])
+        try:
+            copy.unlink(missing_ok=True)
+        except OSError:
+            return _FILE["copy"].format(name=copy.name)
+        return ""
+
     # --- the file ---------------------------------------------------------------------------
 
     def _check(self) -> os.stat_result | None:
@@ -423,13 +414,13 @@ class MemoryStore:
             msg = f"the memory file could not be read ({exc.strerror})"
             raise StoreError(msg) from exc
         if stat.S_ISLNK(status.st_mode):
-            msg = contract.TEXTS["memory_file"]["link"]
+            msg = _FILE["link"]
             raise StoreError(msg)
         if not stat.S_ISREG(status.st_mode) or not is_effective_owner_uid(status.st_uid):
-            msg = contract.TEXTS["memory_file"]["owner"]
+            msg = _FILE["owner"]
             raise StoreError(msg)
         if HAS_POSIX_PERMS and status.st_mode & 0o077:
-            msg = contract.TEXTS["memory_file"]["private"]
+            msg = _FILE["private"]
             raise StoreError(msg)
         return status
 
@@ -448,7 +439,7 @@ class MemoryStore:
             msg = f"the memory folder could not be read ({exc.strerror})"
             raise StoreError(msg) from exc
         if not is_effective_owner_uid(status.st_uid):
-            msg = contract.TEXTS["memory_file"]["folder"]
+            msg = _FILE["folder"]
             raise StoreError(msg)
         if HAS_POSIX_PERMS and stat.S_IMODE(status.st_mode) & 0o077:
             try:
@@ -480,7 +471,7 @@ class MemoryStore:
             StoreError: SQLite holds another file, or it could not be checked.
         """
         if db.execute("PRAGMA database_list").fetchone()[2] != self._real_name():
-            msg = "the memory file changed while it was opened, so it is not used"
+            msg = _FILE["swapped"]
             raise StoreError(msg)
         db.execute("PRAGMA trusted_schema = OFF")
         db.execute("PRAGMA schema_version")  # SQLite opens the file to read its header
@@ -515,11 +506,11 @@ class MemoryStore:
             except OSError:
                 continue  # closed meanwhile, or the listing's own descriptor
             if (status.st_dev, status.st_ino) != (checked.st_dev, checked.st_ino):
-                msg = "the memory file changed while it was opened, so it is not used"
+                msg = _FILE["swapped"]
                 raise StoreError(msg)
             held = True
         if not held:
-            msg = "the memory file changed while it was opened, so it is not used"
+            msg = _FILE["swapped"]
             raise StoreError(msg)
 
     def _create(self) -> None:
@@ -545,7 +536,7 @@ class MemoryStore:
             raise StoreError(msg) from exc
         if status := self._check():
             return status
-        msg = "the memory file went away as it was made"
+        msg = _FILE["gone"]
         raise StoreError(msg)
 
     @staticmethod
@@ -562,12 +553,12 @@ class MemoryStore:
         # A write-ahead log would keep a changed page's old bytes beside the file.
         mode = str(db.execute(f"PRAGMA journal_mode = {JOURNAL}").fetchone()[0]).lower()
         if mode != JOURNAL:
-            msg = f"the memory file is in a journal mode Jarvis does not use ({mode})"
+            msg = _FILE["journal"].format(mode=mode)
             raise StoreError(msg)
         db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         version = int(db.execute("PRAGMA user_version").fetchone()[0])
         if version > SCHEMA:
-            msg = contract.TEXTS["memory_file"]["newer"]
+            msg = _FILE["newer"]
             raise StoreError(msg)
         if version == 0:
             if not write:  # made by the other front end just now, not yet filled
@@ -934,17 +925,21 @@ class MemoryStore:
                         replaces,
                     ),
                 )
-                return Saved("replaced", self._by_ids(db, [replaces])[0])
-            if not separate and (close := self._close(db, line)):
+                saved = Saved("replaced", self._by_ids(db, [replaces])[0])
+            elif not separate and (close := self._close(db, line)):
                 return Saved("similar", similar=tuple(close))
-            if self._count(db) >= self._limit:
+            elif self._count(db) >= self._limit:
                 raise FullError
-            made = db.execute(
-                "INSERT INTO memories(text, topics, same, saved, changed, outside)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
-                (line, "\n".join(about), _same(line), now, now, outside),
-            ).lastrowid
-            return Saved("saved", self._by_ids(db, [int(made or 0)])[0])
+            else:
+                made = db.execute(
+                    "INSERT INTO memories(text, topics, same, saved, changed, outside)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (line, "\n".join(about), _same(line), now, now, outside),
+                ).lastrowid
+                saved = Saved("saved", self._by_ids(db, [int(made or 0)])[0])
+        if replaces:
+            self.drop_copy()
+        return saved
 
     def _held(
         self, db: sqlite3.Connection, number: int, revision: int | None, stamp: str | None = None
@@ -1037,7 +1032,8 @@ class MemoryStore:
             assert db is not None  # ruff: ignore[assert] - a write always has the file
             gone = self._held(db, number, revision, stamp)
             db.execute("DELETE FROM memories WHERE id = ?", (number,))
-            return gone
+        self.drop_copy()
+        return gone
 
     def clear(self) -> int:
         """Delete every memory and return how many there were."""
@@ -1045,7 +1041,8 @@ class MemoryStore:
             assert db is not None  # ruff: ignore[assert] - a write always has the file
             count = self._count(db)
             db.execute("DELETE FROM memories")
-            return count
+        self.drop_copy()
+        return count
 
     # --- finding ----------------------------------------------------------------------------
 

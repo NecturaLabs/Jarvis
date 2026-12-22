@@ -2,7 +2,6 @@
 //!
 //! The numbers, words and shapes are in `contracts/`, and `contracts/cases/memory.json` holds this
 //! file and `jarvis/longterm/store.py` to the same answers.
-use crate::storage;
 use jarvis_contracts::{Json, LIMITS, MEMORY, TEXTS};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -31,8 +30,8 @@ const CARD: (usize, usize) = {
 };
 /// How a card number is written: the digits of each group.
 const CARD_GROUPS: [&str; 4] = MEMORY.at("secret").at("card_groups").list();
-/// English only: the client has no setting for the language of replies.
-const GRAMMAR: &str = MEMORY.at("grammar").at("en").words();
+/// The words that say nothing, by the language of replies. English always counts.
+const GRAMMAR: [(&str, &str); 5] = MEMORY.at("grammar").pairs();
 
 static HIDDEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{C}\p{Z}]+").unwrap());
 static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{N}]+").unwrap());
@@ -42,13 +41,17 @@ static CARD_BEGINS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(const { MEMORY.at("secret").at("card_begins").words() }).unwrap());
 static DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"-?\d(?:[ -]?\d)*-?").unwrap());
 
-/// Whether `word`, as the index keeps it, says nothing about what a text is about.
-pub fn is_grammar(word: &str) -> bool {
-    GRAMMAR.split(' ').any(|known| known == word)
+/// Whether `word`, as the index keeps it, says nothing about what a text is about when replies are in
+/// `language`.
+pub fn is_grammar(word: &str, language: &str) -> bool {
+    GRAMMAR
+        .iter()
+        .filter(|(code, _)| *code == "en" || *code == language)
+        .any(|(_, words)| words.split(' ').any(|known| known == word))
 }
 
 /// `text` as one line of printable words, or why it is too long.
-fn one_line(text: &str, most: usize) -> Result<String, String> {
+pub fn one_line(text: &str, most: usize) -> Result<String, String> {
     let line = HIDDEN.replace_all(text, " ").trim().to_owned();
     if line.chars().count() > most {
         let said = const { TEXT.at("too_long").words() };
@@ -89,7 +92,7 @@ pub fn same(text: &str) -> String {
 
 /// Why `text` looks like it holds a secret, by shape only.
 pub fn secret(text: &str) -> Option<&'static str> {
-    if storage::redacted(text) != text {
+    if jarvis_secrets::masked(text) != text {
         return Some(const { TEXT.at("credential").words() });
     }
     let mixed = |run: &str| {
