@@ -325,8 +325,10 @@ def test_public_html_sandbox_and_code_viewer(tmp_path: Path) -> None:
         assert "window.pwn=1" not in page.text
         document = anon.get(f"{share_url}/document", headers={"Sec-Fetch-Dest": "iframe"})
         assert document.text == "<h1>Hello</h1><script>window.pwn=1</script>"
-        rules = document.headers["Content-Security-Policy"].split("; ")
+        policy, scripts = document.headers["Content-Security-Policy"].split(", ")
+        rules = policy.split("; ")
         assert [rule for rule in rules if "unsafe" in rule] == ["style-src 'unsafe-inline'"]
+        assert scripts == "script-src 'unsafe-inline'"  # and the hashes of the first, both
 
         data = anon.get(f"/api/shared/artifact?id={artifact_id}")
         assert data.status_code == 200

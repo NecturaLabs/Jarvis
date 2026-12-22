@@ -46,6 +46,7 @@ from jarvis_host.webchat.workspaces import (
     WorkspaceError,
     WorkspaceStaleError,
     WorkspaceTooLargeError,
+    changed_at,
     download_file,
     list_dir,
 )
@@ -60,6 +61,8 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.usage import UsageStore
 
 TEXTS = contract.TEXTS["artifacts"]
+# A file's own time may lag behind the clock by a moment.
+_CLOCK_SECONDS: Final = 1
 OWNER_READS: Final = frozenset({"/api/artifacts", "/api/artifact"})
 OWNER_WRITES: Final = frozenset(
     {
@@ -359,10 +362,22 @@ def _may_view(
     return ctx.auth.signs_in_as(user.principal, google)
 
 
+def _is_as_approved(ctx: SharedContext, share: ArtifactShare) -> bool:
+    """Say whether the file of `share` surely is what was approved, without reading it."""
+    mount = _mount(ctx.chat, share.profile)
+    if isinstance(mount, workspace_api.Answer):
+        return False
+    try:
+        changed = changed_at(mount, share.path)
+    except ValueError, OSError:
+        return False
+    return share.mode == "private" or changed + _CLOCK_SECONDS < share.updated_at
+
+
 def _read_shared_content(
-    ctx: SharedContext, share: ArtifactShare, *, counts: bool = True
+    ctx: SharedContext, share: ArtifactShare
 ) -> tuple[str, workspace_api.Answer | None]:
-    """Read what was approved. It counts as the owner's transfer where it is sent."""
+    """Read what was approved. It counts as the owner's transfer."""
     mount = _mount(ctx.chat, share.profile)
     if isinstance(mount, workspace_api.Answer):
         return "", mount
@@ -373,7 +388,7 @@ def _read_shared_content(
     if share.mode != "private" and not ctx.store.matches_content(share, raw):
         return "", workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["not_found"])
     meter = workspace_api.Meter(ctx.usage, source="web")
-    if counts and (refused := meter.charge(share.profile, "download", len(raw))):
+    if refused := meter.charge(share.profile, "download", len(raw)):
         return "", refused
     try:
         text = raw.decode("utf-8")
@@ -406,7 +421,9 @@ def view_shared_page(
             HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", TEXTS["not_found"].encode()
         )
     kind = artifact_kind(share.path)
-    text, err = _read_shared_content(ctx, share, counts=kind != "html")
+    text, err = "", None
+    if kind != "html" or not _is_as_approved(ctx, share):  # HTML is read for its frame
+        text, err = _read_shared_content(ctx, share)
     if err is not None:
         return _plainly(err)
     page = render_artifact_page(
@@ -417,11 +434,11 @@ def view_shared_page(
     return ViewReply(HTTPStatus.OK, artifact_document.HTML, page, extra=extra)
 
 
-def _plainly(refused: workspace_api.Answer, policy: tuple[tuple[str, str], ...] = ()) -> ViewReply:
+def _plainly(refused: workspace_api.Answer, extra: tuple[tuple[str, str], ...] = ()) -> ViewReply:
     """Turn a refusal into a page of its own: its words alone."""
     words = str((refused.body or {}).get("error", TEXTS["gone"])).encode("utf-8")
     return ViewReply(
-        refused.status, "text/plain; charset=utf-8", words, extra=(*refused.extra, *policy)
+        refused.status, "text/plain; charset=utf-8", words, extra=(*refused.extra, *extra)
     )
 
 
@@ -434,7 +451,7 @@ def view_shared_document(
     framed: bool,
 ) -> ViewReply:
     """Serve a shared HTML artifact itself, for the frame of its page."""
-    policy = (artifact_document.policy(framed=framed),)
+    headers = artifact_document.headers(framed=framed)
     share = ctx.share(artifact_id)
     if (
         share is None
@@ -442,14 +459,15 @@ def view_shared_document(
         or not _may_view(ctx, share, web_user, viewer)
     ):
         none = workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["not_found"])
-        return _plainly(none, policy)
+        return _plainly(none, headers)
     text, err = _read_shared_content(ctx, share)
     if err is not None:
-        return _plainly(err, policy)
-    return ViewReply(HTTPStatus.OK, artifact_document.HTML, text.encode(), extra=policy)
+        return _plainly(err, headers)
+    sent = artifact_document.closed(text)
+    return ViewReply(HTTPStatus.OK, artifact_document.HTML, sent, extra=headers)
 
 
-def _own_html(site: Site, profile: str, query: str) -> bytes | workspace_api.Answer:
+def _own_html(site: Site, profile: str, query: str) -> str | workspace_api.Answer:
     """Read one of the account's own HTML artifacts, as it is or as the `revision` asked for."""
     rel = _query_one(query, "path")
     try:
@@ -466,7 +484,7 @@ def _own_html(site: Site, profile: str, query: str) -> bytes | workspace_api.Ans
     status, words = HTTPStatus.NOT_FOUND, workspace_api.TEXTS["unreadable"]
     try:
         _, raw = download_file(mount, rel, max_bytes=MAX_ARTIFACT_BYTES, revision=revision)
-        raw.decode("utf-8")
+        text = raw.decode("utf-8")
     except WorkspaceStaleError:
         status, words = HTTPStatus.CONFLICT, TEXTS["changed"]
     except UnicodeDecodeError:
@@ -475,17 +493,18 @@ def _own_html(site: Site, profile: str, query: str) -> bytes | workspace_api.Ans
         pass
     else:
         refused = workspace_api.Meter(site.usage_store()).charge(profile, "download", len(raw))
-        return refused or raw
+        return refused or text
     return workspace_api.Answer.error(status, words)
 
 
 def preview(site: Site, profile: str, query: str, *, framed: bool) -> ViewReply:
     """Serve one of the account's own HTML artifacts, for the frame of the web chat."""
-    policy = (artifact_document.policy(framed=framed, page=site.page),)
+    headers = artifact_document.headers(framed=framed, page=site.page)
     found = _own_html(site, profile, query)
     if isinstance(found, workspace_api.Answer):
-        return _plainly(found, policy)
-    return ViewReply(HTTPStatus.OK, artifact_document.HTML, found, extra=policy)
+        return _plainly(found, headers)
+    sent = artifact_document.closed(found)
+    return ViewReply(HTTPStatus.OK, artifact_document.HTML, sent, extra=headers)
 
 
 def view_shared_json(

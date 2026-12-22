@@ -201,17 +201,19 @@ def sizes_for(
     return found
 
 
-def web_sizes(base: config.Config, *, everything: bool = True) -> list[Sizes]:
-    """Measure the formatted system message and exact schemas sent by each Web mode."""
-    rows: list[Sizes] = []
-    captured: list[dict[str, Any]] = []
+def web_requests(
+    base: config.Config, *, everything: bool = True, vision: bool = False
+) -> dict[str, dict[str, Any]]:
+    """Return the first request that Jarvis Web's worker sends in each mode, by the mode's name."""
+    found: dict[str, dict[str, Any]] = {}
+    captured: list[str] = []
 
     def reply(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/models"):
             return httpx.Response(
                 200, json={"data": [{"id": "fixture", "status": {"value": "loaded"}}]}
             )
-        captured.append(json.loads(request.content))
+        captured.append(request.content.decode())
         choice = {"choices": [{"delta": {"content": "Ready."}, "finish_reason": "stop"}]}
         return httpx.Response(200, content=f"data: {json.dumps(choice)}\n\ndata: [DONE]\n\n")
 
@@ -236,23 +238,37 @@ def web_sizes(base: config.Config, *, everything: bool = True) -> list[Sizes]:
             for mode in ("normal", "coding"):
                 # Compare legacy entry flags with identical, empty history on each call.
                 captured.clear()
-                worker.answer(model, [], "Hello", lambda _: None, mode=mode, workspace_shell=True)
-                body = captured[0]
-                prompt = body["messages"][0]["content"].replace(workspace, "/workspace")
-                tools = body.get("tools", [])
-                size = tokens(json.dumps(tools).replace(workspace, "/workspace"))
-                rows.append(
-                    Sizes(
-                        f"web-{mode}",
-                        tokens(prompt),
-                        0,
-                        0,
-                        0,
-                        size,
-                        len(tools),
-                        (GroupSize("all", len(tools), size),),
-                    )
+                worker.answer(
+                    model,
+                    [],
+                    "Hello",
+                    lambda _: None,
+                    mode=mode,
+                    workspace_shell=True,
+                    vision=vision,
                 )
+                found[mode] = json.loads(captured[0].replace(workspace, "/workspace"))
+    return found
+
+
+def web_sizes(base: config.Config, *, everything: bool = True) -> list[Sizes]:
+    """Measure the formatted system message and exact schemas sent by each Web mode."""
+    rows: list[Sizes] = []
+    for mode, body in web_requests(base, everything=everything).items():
+        tools = body.get("tools", [])
+        size = tokens(json.dumps(tools))
+        rows.append(
+            Sizes(
+                f"web-{mode}",
+                tokens(body["messages"][0]["content"]),
+                0,
+                0,
+                0,
+                size,
+                len(tools),
+                (GroupSize("all", len(tools), size),),
+            )
+        )
     return rows
 
 

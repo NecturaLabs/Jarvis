@@ -114,6 +114,15 @@ fn assert_harmless(page: &str, of: &str) {
     );
     assert_eq!(page.matches("<!--").count(), 1, "{of:?}");
     assert_eq!(page.matches("-->").count(), 1, "{of:?}");
+    // The servers send each of these tags as a comment, also in the page's own comment.
+    let small = page.to_lowercase();
+    for tag in ["<link", "<iframe", "<frame", "<object", "<embed"] {
+        assert!(!small.contains(tag), "{of:?}: {tag}");
+    }
+    assert_eq!(small.matches("<meta").count(), METAS.len(), "{of:?}");
+    for meta in METAS {
+        assert_eq!(page.matches(meta).count(), 1, "{of:?}: {meta}");
+    }
     let mut ids = HashSet::new();
     for (name, attributes) in &elements {
         for (attribute, value) in attributes {
@@ -156,6 +165,13 @@ fn assert_harmless(page: &str, of: &str) {
         }
     }
 }
+
+/// The only ones that a shown document may have: `document.closed` in `contracts/pages.json`.
+const METAS: [&str; 3] = [
+    r#"<meta charset="utf-8">"#,
+    r#"<meta name="viewport" content="width=device-width, initial-scale=1">"#,
+    r#"<meta name="color-scheme" content="light dark">"#,
+];
 
 /// The titles of marks in drawings.
 fn titles(page: &str) -> usize {
@@ -288,6 +304,12 @@ const SAVED: [&str; 1] = ["sha256-zKX5OxnC72zdnlDIxm3x5ogNDp2lPoXRyVYUOfHYhI8="]
 #[test]
 fn the_servers_let_our_scripts_run() {
     let pages: Value = serde_json::from_str(jarvis_contracts::PAGES).unwrap();
+    // A tag added to this list belongs in `assert_harmless` too.
+    let closed = pages["document"]["closed"].as_array().unwrap();
+    let named = closed.iter().filter_map(Value::as_str);
+    let (metas, others): (Vec<_>, Vec<_>) = named.partition(|tag| tag.starts_with("meta"));
+    assert_eq!(others, ["link", "iframe", "frame", "object", "embed"]);
+    assert_eq!(metas.len(), 1);
     let known = pages["document"]["scripts"].as_array().unwrap();
     let ours = format!("sha256-{}", STANDARD.encode(Sha256::digest(SCRIPT)));
     assert!(SAVED.contains(&&*ours), "{ours} is new");

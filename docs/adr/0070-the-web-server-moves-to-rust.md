@@ -105,6 +105,14 @@ to compare the two halves in use. Option 4 adds a program to install and configu
     reports keep working. An artifact from before that rule is shown with its styles and without its scripts.
   - The document has no origin, loads nothing, sends no form and cannot move the page around it. Links may open
     new tabs, which are ordinary ones, since most sites do not work without an origin.
+  - A hash also lets a script from any address run that names it in `integrity`, and the browser asks for that
+    address first, which could carry data out. So the header has a second policy that allows only scripts written
+    in the document, and a script has to pass both.
+  - No policy stops a browser from connecting to a host that a `<link>` names, or from looking up the host of a
+    refresh. Such tags, and frames, which could hold them, are sent as comments: the `closed` list in
+    `contracts/pages.json`. The templates use none of them.
+  - The page around a document reads the file only when it changed after it was shared, and that counts as a
+    download, too.
   - Opened outside a frame, no script runs. A browser that does not say what it asks for counts as that.
   - Only the page itself may frame it, and that page may frame nothing else. It loads from an address rather than
     from the page's own text, because such text would run under the page's rules.

@@ -68,7 +68,7 @@ from jarvis.artifacts import artifact_kind
 from jarvis.audit import AuditLog
 from jarvis.jsonutil import obj, objs
 from jarvis.longterm.store import MemoryStore
-from jarvis.model import ChatModel, Delta, ModelStatus, StrataModel, Thinking
+from jarvis.model import TODAY, ChatModel, Delta, ModelStatus, StrataModel, Thinking
 from jarvis.operations import Operation, Registry, Result
 from jarvis.policy import Origin
 from jarvis.secretfile import read_api_key
@@ -98,6 +98,7 @@ type Outcome = Literal["right", "wrong_tool", "wrong_args", "no_tool", "extra", 
 
 CASES_FILE = Path(__file__).with_name("router_bench_cases.json")
 CHANNELS: tuple[Channel, ...] = ("voice", "chat", "web")
+WORKSPACE = "/workspace"  # the account's folder in Jarvis Web's sandbox
 USUAL: tuple[Channel, ...] = ("voice", "chat")  # of a case that names none
 MODES: tuple[ToolMode, ...] = ("all", "routed")
 OUTCOMES: tuple[Outcome, ...] = ("right", "wrong_tool", "wrong_args", "no_tool", "extra", "error")
@@ -1146,6 +1147,7 @@ class Variant:
     mode: ToolMode
     thinking: str = ""  # "": as configured
     context: int = 0  # tokens; 0: as configured
+    pictures: bool = False  # Jarvis Web only: whether the model reads them, as the server says
     engine: Path | None = None  # the Rust engine that works the requests out; None: Python
 
 
@@ -1268,7 +1270,7 @@ def earlier_sessions(folder: Path) -> TranscriptSearch:
     return TranscriptSearch(folder)
 
 
-def web_settings(base: config.Config, root: Path, effort: str) -> config.Config:
+def web_settings(base: config.Config, root: Path, variant: Variant) -> config.Config:
     """Return `base` as Jarvis Web runs a request under it, with its workspace in `root`."""
     workspace = str(root / "workspace")
     files = config.FilesConfig(
@@ -1278,7 +1280,9 @@ def web_settings(base: config.Config, root: Path, effort: str) -> config.Config:
         mock.patch.object(config, "load", return_value=base),
         mock.patch.object(worker, "web_files", return_value=files),
     ):
-        return worker.web_config(effort=effort)
+        return worker.web_config(
+            effort=variant.thinking, vision=variant.pictures, window=base.strata.context
+        )
 
 
 def web_tools(cfg: config.Config) -> tuple[Registry, str]:
@@ -1318,7 +1322,21 @@ def web_tools(cfg: config.Config) -> tuple[Registry, str]:
         web_workspace_shell=True,
         mode="normal",
     )
-    return kept[-1], jarvis.agent.instructions()
+    offered = kept[-1]
+    tools = [cast("Operation", offered.get(name)) for name in offered.names()]
+    # The agent of the case adds the benchmark's day itself.
+    words = jarvis.agent.instructions().partition(TODAY)[0].replace(str(root), WORKSPACE)
+    return Registry([_in_workspace(op, str(root)) for op in tools]), words
+
+
+def _in_workspace(op: Operation, folder: str) -> Operation:
+    """Return an operation whose words name the workspace as Jarvis Web's model sees it.
+
+    The folder of a case would be new words in each request, which the server then reads again.
+    """
+    words = json.dumps([op.description, op.parameters]).replace(folder, WORKSPACE)
+    description, parameters = json.loads(words)
+    return replace(op, description=description, parameters=parameters)
 
 
 def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its model, variant, folder, clock, planted results
@@ -1340,7 +1358,7 @@ def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its m
     channel = variant.channel
     cfg = settings_for(base, variant)
     if channel == "web":
-        cfg = web_settings(cfg, root, variant.thinking)
+        cfg = web_settings(cfg, root, variant)
     written: app.Channel = "voice" if channel == "voice" else "chat"
     limits = app.channel_limits(cfg, written)
     plant_memories(root)
@@ -1925,7 +1943,9 @@ def main(
         for mode in args.tools or MODES:
             if not chosen or (channel == "web" and mode != "all"):  # it routes nothing
                 continue
-            variant = Variant(channel, mode, args.thinking, context, args.engine)
+            variant = Variant(
+                channel, mode, args.thinking, context, bool(status.pictures), args.engine
+            )
             results = run_variant(
                 chosen,
                 base,

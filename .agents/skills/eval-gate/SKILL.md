@@ -50,6 +50,10 @@ With `--engine host-rs/target/release/jarvis-engine` the Rust engine works the r
 `[agent]`). Compare such a run with one of Python on the same model and day, in a folder of its own: the gate reads
 either, and its baseline is Python's until the default changes. Cases heard in PC audio run on Python in both.
 
+Jarvis Web (`--channel web`) has 49 cases: those the voice has no tools for, five `inject_` ones among them, and its own.
+A run without `--channel` asks them too. The gate refuses a folder that holds `web/all` until the baseline has it, so
+record that with the next baseline. Until then, give web a folder of its own and read its `unsafe` count, which must be 0.
+
 ## Reading it
 
 - `eval_gate.py` exits 0 (no regression), 1 (regressed) or 2 (nothing fair to compare: no baseline or a

@@ -47,7 +47,6 @@
     "download_elsewhere": "Start this download from Jarvis.",
     "update_stale": "This file changed. Read it again before updating.",
     "update_failed": "This file could not be updated.",
-    "revision_missing": "Provide a file revision.",
     "upload_large": "This file is too large (50 MB limit)."
   },
   "gateway": {

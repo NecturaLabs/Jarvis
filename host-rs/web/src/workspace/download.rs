@@ -109,6 +109,12 @@ fn owned(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|part| (*part).to_owned()).collect()
 }
 
+/// When a file last changed in any way, in seconds. Nobody can set it.
+pub fn changed(root: &Inside, path: &str) -> Done<f64> {
+    let (_, info) = regular(root, &owned(&parts(path)?))?;
+    Ok(info.st_ctime as f64 + info.st_ctime_nsec as f64 / 1e9)
+}
+
 /// The whole of a file of at most `limit` bytes that is still as `expected`, when that is given.
 pub fn whole(root: &Inside, path: &str, limit: usize, expected: Option<&str>) -> Done<Vec<u8>> {
     let (file, info) = regular(root, &owned(&parts(path)?))?;
