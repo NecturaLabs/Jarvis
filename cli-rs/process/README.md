@@ -72,7 +72,8 @@ A tool call longer than that is refused and the model is told. Any other message
 with the code `too_large`, and the process takes the next one.
 
 At the end of its input, or on SIGTERM, the process stops its commands and exits. It sends only a `finish` with the
-code `ended` then: no checkpoint, result or event, and no answer to an open question. If a `stop` or `revoked`
+code `ended` then: no checkpoint, result or event, and no answer to an open question. The one exception is the `audit`
+of a command or edit that had begun here, as nobody else knows of it. If a `stop` or `revoked`
 came first, `finish` says so instead, and nothing may take the request up again.
 
 ## A request

@@ -9,6 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use jarvis_engine::{
     Conversation, Submission,
     agent::{Asked, Runtime, Since, Unreadable, shorten},
+    conversation::chat_field,
     tools,
 };
 use serde_json::{Map, Value, json};
@@ -164,20 +165,18 @@ fn conversation(start: &mut Start) -> Result<Conversation> {
     conv.sid = start.session.clone();
     conv.meta["session_id"] = json!(start.session);
     for (key, value) in std::mem::take(&mut start.chat.meta) {
-        let valid = match key.as_str() {
-            "title" | "auto_title" => value.is_string(),
-            "token_ratio" => value.is_number(),
-            _ => bail!("Unknown chat field {key:?}"),
-        };
-        ensure!(valid, "Invalid chat field {key:?}");
+        ensure!(
+            matches!(key.as_str(), "title" | "auto_title" | "token_ratio"),
+            "Unknown chat field {key:?}"
+        );
+        ensure!(chat_field(&key, &value), "Invalid chat field {key:?}");
         conv.meta[&key] = value;
     }
     for (key, value) in std::mem::take(&mut start.chat.data) {
         let valid = match key.as_str() {
-            "summary" => value.is_string(),
-            "summary_outside" | "summary_private" => value.is_boolean(),
-            "summary_upto" => value.is_u64(),
-            "compact_meta" => value.is_object(),
+            "summary" | "summary_outside" | "summary_private" | "summary_upto" | "compact_meta" => {
+                chat_field(&key, &value)
+            }
             "plan" => value
                 .as_array()
                 .is_some_and(|rows| rows.iter().all(Value::is_object)),
@@ -275,14 +274,28 @@ fn carry_out(mut rt: Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Value {
             out["chat"]["meta"][key] = rt.host.conv.meta[key].clone();
         }
     }
-    if !Link::fits("finish", &out)
+    fitting(out, |out| !Link::fits("finish", out))
+}
+
+/// Leave out of `finish` what makes it too long to send, the least needed first.
+fn fitting(mut out: Value, long: impl Fn(&Value) -> bool) -> Value {
+    if long(&out)
         && let Some(work) = out["turn"]["work"].as_array_mut()
     {
         shorten(work);
     }
-    if !Link::fits("finish", &out) {
-        out["turn"] = Value::Null;
-        out["receipts"] = json!([]);
+    for (key, less) in [
+        ("turn", Value::Null),
+        ("receipts", json!([])),
+        ("checks", json!([])),
+    ] {
+        if long(&out) {
+            out[key] = less;
+        }
+    }
+    if long(&out) {
+        // Its reply or the chat itself.
+        return json!({"outcome":"failed","code":"too_large","error":"The answer is too long to send."});
     }
     out
 }
@@ -301,4 +314,41 @@ pub fn local(start: &Start, place: &Place, unattended: bool) -> Result<jarvis_lo
     local.set_one_shot(unattended);
     let _ = local.bind_scratch(&std::env::temp_dir(), &start.session);
     Ok(local)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_finish_is_never_too_long_to_send() {
+        let long = "tide".repeat(100);
+        let limit = |out: &Value| out.to_string().len() > 300;
+        let whole = |key: &str| {
+            let mut out = json!({"outcome":"completed","reply":"Done.","turn":{"request":"Go"},
+                "receipts":[{}],"checks":[{}],"chat":{"data":{"summary":"Before"},"meta":{}}});
+            match key {
+                "reply" => out[key] = json!(long),
+                "turn" => out[key]["request"] = json!(long),
+                "chat" => out[key]["data"]["summary"] = json!(long),
+                _ => out[key] = json!([long]),
+            }
+            fitting(out, limit)
+        };
+        for (key, left) in [
+            ("turn", Value::Null),
+            ("receipts", json!([])),
+            ("checks", json!([])),
+        ] {
+            let out = whole(key);
+            assert_eq!(out[key], left);
+            assert_eq!(out["reply"], "Done.", "{key}");
+            assert_eq!(out["chat"]["data"]["summary"], "Before", "{key}");
+        }
+        for key in ["reply", "chat"] {
+            let out = whole(key);
+            assert_eq!(out["code"], "too_large", "{key}");
+            assert!(!limit(&out));
+        }
+    }
 }

@@ -300,7 +300,12 @@ impl Tools for Program {
         // What was approved for it says nothing about a call there.
         self.link.approved();
         // The tools here keep their own record. The other side gets the same one.
-        self.audit(&result["tool_outcome"])?;
+        let record = &result["tool_outcome"];
+        if record["started"] == true {
+            self.link.record(record);
+        } else {
+            self.audit(record)?;
+        }
         Ok(result)
     }
     fn built(&mut self, output: &str) {

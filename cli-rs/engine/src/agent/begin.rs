@@ -125,6 +125,7 @@ impl<H: Host> Runtime<H> {
         progress.state = Turn {
             interactive_auto: self.interactive_auto(),
             media: submission.originals,
+            pictures: !submission.pictures.is_empty(),
             outside: references.to_vec(),
             ..Turn::default()
         };

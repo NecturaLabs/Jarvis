@@ -31,6 +31,9 @@ pub(super) struct Turn {
     pub(super) results: Vec<String>,
     /// A checkpoint left out some of it. No note can be compared with it any more.
     pub(super) results_cut: bool,
+    /// The model saw a picture. No note can be compared with the words in it.
+    #[serde(default)]
+    pub(super) pictures: bool,
     pub(super) touched: Vec<String>,
     pub(super) activity: Vec<Value>,
     pub(super) reminded: bool,

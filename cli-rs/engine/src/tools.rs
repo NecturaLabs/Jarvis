@@ -12,6 +12,23 @@ pub fn lookup(name: &str) -> Option<&'static Value> {
         .iter()
         .find(|tool| tool["schema"]["function"]["name"] == name)
 }
+/// The arguments that say what a call acts on. Unless the catalog names them, that is every text
+/// that is neither a choice from a list nor the work itself, such as what a file holds.
+pub fn targets(spec: &Value) -> Vec<&str> {
+    if let Some(named) = spec["targets"].as_array() {
+        return named.iter().filter_map(Value::as_str).collect();
+    }
+    let work = spec["verbatim"].as_array().map_or(&[][..], Vec::as_slice);
+    let fields = spec["schema"]["function"]["parameters"]["properties"].as_object();
+    let free = |key: &str, field: &Value| {
+        field["type"] == "string" && field["enum"].is_null() && !work.iter().any(|name| name == key)
+    };
+    let fields = fields.into_iter().flatten();
+    fields
+        .filter(|(key, field)| free(key, field))
+        .map(|(key, _)| key.as_str())
+        .collect()
+}
 pub fn media(name: &str) -> bool {
     name.starts_with("preview_") || name == "serve_site"
 }

@@ -92,12 +92,16 @@ with everything that was refused. An action that was running is reported to the 
 repeated. One that still waited for its approval is asked about again. A restart does not count as a cancel by the user.
 
 A process that is told to end, or loses its input, sends no more checkpoints, results or events: an action cut off with it has
-no result. A stop or sign-out that came before it still counts, and the request does not go on. A checkpoint stays
+no result. It still sends the audit event of a command or edit that had begun in it. A stop or sign-out that came before it still counts, and the request does not go on. A checkpoint stays
 under 32 MiB. Old work in it is shortened. If it had to leave out text from outside, the request acts only on what the
-user named afterwards, commands included. If it had to leave out other results, it saves no notes.
+user named afterwards, commands included. A change without a name or text, such as pausing music, is still asked about
+as always. If it had to leave out other results, it saves no notes.
 
 A checkpoint passes through the sandbox, so it can be changed there. The user's words, their origin, the mode and the
-effort come from `start`, and the words added later from the other side. A checkpoint with other words is refused. What the
+effort come from `start`, and the words added later from the other side. A checkpoint with other words is refused, also
+where they stand in the user's place among the work. Words the user added late count only for calls the model makes after
+it read them. The marks that a summary holds outside or private text only ever get stricter. The rest of the work in a
+checkpoint, such as answers, results and the engine's own notes, is text from the sandbox like the `body` of a model call. What the
 checkpoint alone holds could be lowered, so the other side keeps its own record of these and enforces them:
 
 - that the request read text from outside, and which
