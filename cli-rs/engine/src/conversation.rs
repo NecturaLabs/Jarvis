@@ -65,7 +65,11 @@ pub fn task_lines(entries: &[Value]) -> Vec<String> {
     entries
         .iter()
         .filter_map(|row| {
-            let content = row["content"].as_str().filter(|s| !s.is_empty())?;
+            let content = row["content"].as_str()?;
+            let content = content.split_whitespace().collect::<Vec<_>>().join(" ");
+            if content.is_empty() {
+                return None;
+            }
             let mark = match row["status"].as_str() {
                 Some("completed") => "x",
                 Some("in_progress") => ">",

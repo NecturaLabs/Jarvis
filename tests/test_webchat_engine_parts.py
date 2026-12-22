@@ -37,8 +37,9 @@ if TYPE_CHECKING:
 
 
 def test_the_engines_sandbox_holds_nothing_of_the_profile_but_its_own_folder(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(engine_sandbox, "view", list)  # `test_webchat_usrview.py` looks at it
     profile, workspace = tmp_path / "p1", tmp_path / "files"
     for folder in (profile, workspace):
         folder.mkdir()
@@ -411,4 +412,4 @@ def test_doctor_says_whom_the_engine_answers_and_whether_it_can(tmp_path: Path) 
     ((ok, what, fix),), _ = check(engine="rust", engine_accounts=["a@tides.example"], **more)
     assert not ok
     assert "all accounts but 1" in what
-    assert "-p jarvis-engine-process" in fix
+    assert "host-rs/Cargo.toml" in fix

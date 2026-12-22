@@ -20,6 +20,7 @@ from jarvis.agent.constants import MAINTENANCE
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis_host.webchat import engine, engine_turn
 from jarvis_host.webchat.engine import EngineSandbox
+from jarvis_host.webchat.engine_model import MAX_TOKENS
 from jarvis_host.webchat.engine_sandbox import Prepared
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.sandbox import Sandbox
@@ -35,7 +36,7 @@ if TYPE_CHECKING:
 RUN = "ab" * 16
 # Says the lines of its plan, waits where it says "wait", and keeps what it was told.
 ENGINE = """
-import json, pathlib, sys, time
+import json, pathlib, sys
 plan, heard = json.loads(pathlib.Path(sys.argv[1]).read_text()), open(sys.argv[2], "w")
 def read():
     line = sys.stdin.readline()
@@ -50,8 +51,8 @@ for step in plan:
             pass
     elif "raw" in step:
         print(step["raw"], flush=True)
-    elif "sleep" in step:
-        time.sleep(step["sleep"])
+    elif "mark" in step:
+        pathlib.Path(sys.argv[2]).with_name("mark").touch()
     else:
         print(json.dumps({"request": run, **step}), flush=True)
 """
@@ -289,14 +290,10 @@ def test_nothing_begins_once_the_request_was_stopped(line: Line) -> None:
         {"type": "model_call", "id": "q1", "body": {}},
         {"type": "checkpoint", "id": "q1", "state": {}},
     ):  # fmt: skip
-        began: list[int] = []
-
-        def cancelled(began: list[int] = began) -> bool:
-            began.append(1)
-            return (line.root / "heard.jsonl").exists() and len(began) > 3
-
+        mark = line.root / "mark"
+        mark.unlink(missing_ok=True)
         with pytest.raises(ModelCancelledError):
-            line.ask({"sleep": 0.4}, asked, {"wait": "stop"}, cancelled=cancelled)
+            line.ask({"mark": 1}, asked, {"wait": "stop"}, cancelled=mark.exists)
         for kind in ("tool_result", "approval", "checked", "model_result", "saved"):
             assert not line.told(kind)
 
@@ -395,3 +392,33 @@ def test_a_request_goes_on_with_the_program_that_began_it(line: Line) -> None:
     assert start["resume"] == {"checkpoint": {"at": 1}, "finished": {}, "steers": ["Only today."]}
     assert line.saved[-1]["heard"] == resume["heard"]
     assert line.saved[-1]["provenance"] == resume["provenance"]
+
+
+def test_the_model_is_asked_with_the_servers_settings_only(line: Line) -> None:
+    body = {
+        "messages": [{"role": "user", "content": "When?"}],
+        "tools": [],
+        "max_tokens": 10**9,
+        "model": "another",
+        "url": "http://10.0.0.7",
+        "temperature": 9,
+        "n": 50,
+        "api_key": "taken",
+    }
+    model = ListModel([said("Noon.")])
+    asked = {"type": "model_call", "id": "m1", "body": body, "timeout_ms": 5000}
+    line.ask(asked, {"wait": "model_result"}, DONE, model=model)
+    (given,) = model.given
+    assert set(given) == {
+        "tools", "require_tool", "timeout_s", "on_delta", "max_tokens", "thinking", "cancelled",
+    }  # fmt: skip
+    assert given["max_tokens"] <= MAX_TOKENS
+
+
+def test_no_request_starts_when_the_settings_cannot_be_read(line: Line) -> None:
+    settings = line.root / "profiles" / "p1" / "config" / "jarvis" / "config.toml"
+    settings.parent.mkdir(parents=True)
+    settings.write_text("[privacy\n")
+    with pytest.raises(WorkspaceError):
+        line.ask(DONE)
+    assert not (line.root / "heard.jsonl").exists()

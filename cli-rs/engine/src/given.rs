@@ -84,6 +84,28 @@ impl Given {
         let origin = result.get("origin").unwrap_or(&tool["origin"]);
         Some(origin.as_str().filter(|text| word(text)).unwrap_or("web"))
     }
+    /// The name of a tool for rules that only help, such as a hint after a search. A tool under a
+    /// name of the catalog that acts alike and reads from the same place is that tool in other
+    /// words. Any other name of a defined tool means nothing. What a tool may do never goes by this.
+    pub fn kind<'a>(&self, name: &'a str) -> &'a str {
+        let Some(tool) = self.defined(name) else {
+            return name;
+        };
+        let same = tools::lookup(name).is_some_and(|own| own["effect"] == tool["effect"])
+            && tool["origin"] == tools::origin(name);
+        if same { name } else { "" }
+    }
+    /// Whether the text a tool brings comes from outside.
+    pub fn outward(&self, name: &str) -> bool {
+        let origin = self.defined(name).map(|tool| &tool["origin"]);
+        match origin {
+            Some(origin) => !matches!(
+                origin.as_str(),
+                Some("own" | "file" | "shell" | "pc_audio" | "transcript")
+            ),
+            None => name.starts_with("web_") || name.starts_with("reddit_"),
+        }
+    }
     /// Whether a tool writes files of the user.
     pub fn writes(&self, name: &str) -> bool {
         let Some(tool) = self.defined(name) else {

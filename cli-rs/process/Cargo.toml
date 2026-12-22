@@ -26,8 +26,5 @@ signal-hook = "=0.3.18"
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "=1.1.6", features = ["process"] }
 
-[build-dependencies]
-jarvis-program = { path = "../../host-rs/program" }
-
 [dev-dependencies]
 tempfile = "=3.27.0"

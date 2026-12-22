@@ -20,6 +20,7 @@ from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis.pictures import Picture
 from jarvis_host.webchat.sandbox import worker_command
+from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
 from jarvis_host.webchat.web_state import WebTurn
@@ -46,7 +47,7 @@ def _served(model: ListModel) -> Generator[str]:
         def log_message(self, format: str, *args: object) -> None:
             pass
 
-        def _send(self, kind: str, body: str) -> None:
+        def send(self, kind: str, body: str) -> None:
             self.send_response(200)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body.encode())))
@@ -55,13 +56,13 @@ def _served(model: ListModel) -> Generator[str]:
 
         def do_GET(self) -> None:
             data = [{"id": "fixture", "status": {"value": "loaded"}}]
-            self._send("application/json", json.dumps({"data": data}))
+            self.send("application/json", json.dumps({"data": data}))
 
         def do_POST(self) -> None:
             asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             choice = asked.get("tool_choice")
             wanted = choice["function"]["name"] if isinstance(choice, dict) else ""
-            if wanted != "workspace_intent" and not model.answers:
+            if wanted in {"", "required"} and not model.answers:
                 model.missing.append(asked["messages"][-1])
                 model.answers.append(said("There is no more."))
             answer = dict(
@@ -75,14 +76,14 @@ def _served(model: ListModel) -> Generator[str]:
             reason, usage = answer.pop("finish_reason"), answer.pop("usage", None)
             if not asked.get("stream"):
                 choices = [{"message": answer, "finish_reason": reason}]
-                self._send("application/json", json.dumps({"choices": choices}))
+                self.send("application/json", json.dumps({"choices": choices}))
                 return
             for index, call in enumerate(answer.get("tool_calls", [])):
                 call["index"] = index
             chunk = {"choices": [{"index": 0, "delta": answer, "finish_reason": reason}]}
             if usage:
                 chunk["usage"] = usage
-            self._send("text/event-stream", f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
+            self.send("text/event-stream", f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -343,6 +344,27 @@ def test_an_artifact_is_made_changed_listed_and_deleted(web: Program) -> None:
     assert told.outcomes == ["done", "done"], _results(model)
     assert (files / path()).read_text().startswith("# Tides")
     assert "tide-notes.md" in _results(model)[1]
+
+
+def test_a_site_is_looked_at_and_handed_over_as_it_was_built(web: Program) -> None:
+    page = "<!doctype html><title>Tides</title><p>High at noon.</p>"
+    model = ListModel(
+        [
+            web.called("write_file", path="site/index.html", content=page, mode="create"),
+            web.called("site_manage", "early", action="build", path="site"),
+            web.called("browser_preview", path="site"),
+            web.called("site_manage", action="build", path="site", title="Tides"),
+            said("The page is built."),
+        ],
+        scope={"label": "CHANGE", "site": "build"},
+    )
+    told = web.ask(model, "Build a page of the tides in the folder site and host it for me.")
+    assert "Open the final build with browser_preview" in _results(model)[1]
+    build = fingerprint(collect(web.files(), "site"))
+    made = {"action": "build", "path": "site", "build": build, "visibility": "private"}
+    assert told.turn.site_change == {**made, "title": "Tides"}, _results(model)
+    assert told.reply.startswith("**Verification** An output manifest alone cannot verify")
+    assert told.reply.endswith("\n\nThe page is built.")
 
 
 def test_a_picture_reaches_the_model_and_the_workspace(web: Program) -> None:

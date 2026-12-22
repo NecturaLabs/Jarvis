@@ -91,6 +91,8 @@ class ListModel:
         if more.get("require_tool") == "workspace_intent":
             self.scopes.append(json.loads(messages[1]["content"]))
             return called("workspace_intent", "scope", **self.scope) | {"content": None}
+        if more.get("require_tool") == "site_completion":
+            return called("site_completion", "vote", complete=True) | {"content": None}
         self.asked.append(messages)
         self.given.append({"tools": tools, **more})
         if cast("Callable[[], bool]", more["cancelled"])():
@@ -117,7 +119,8 @@ class Folders:
 def engine_sandbox(root: Path, monkeypatch: pytest.MonkeyPatch) -> EngineSandbox:
     """An `EngineSandbox` whose every request the engine answers.
 
-    Its sandbox is the real one, without the systemd scope around it that only limits memory.
+    A small script stands for the browser of its tools. Its sandbox is the real one, without the
+    systemd scope around it that only limits memory.
     """
     require_engine()
     monkeypatch.setattr("jarvis_host.webchat.engine_sandbox.SCOPE", ())
@@ -128,7 +131,8 @@ def engine_sandbox(root: Path, monkeypatch: pytest.MonkeyPatch) -> EngineSandbox
 
     monkeypatch.setattr("jarvis_host.webchat.engine.worker_command", without_scope)
     folders = cast("Workspaces", Folders(root / "workspaces"))
-    return EngineSandbox(Sandbox(folders), PROGRAM)
+    browser = Path(__file__).with_name("webchat_browser.py")
+    return EngineSandbox(Sandbox(folders, agent_browser=browser), PROGRAM)
 
 
 def with_model(monkeypatch: pytest.MonkeyPatch, model: ListModel) -> StrataModel:

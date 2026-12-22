@@ -23,7 +23,8 @@ pub(super) struct Limits {
 }
 
 /// Whether a result holds what is in the user's own files, commands or conversations. `from` is
-/// where the words of a tool of the other side come from.
+/// where the words of a tool of the other side come from. What a page shows in a preview counts
+/// as text from outside instead.
 fn reads(name: &str, from: Option<&str>) -> bool {
     match from {
         Some(origin) => matches!(origin, "file" | "shell" | "pc_audio" | "transcript"),
@@ -89,8 +90,9 @@ impl<H: Host> Runtime<H> {
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<Option<String>> {
+        // What the last step found still gets an answer.
         ensure!(
-            limits.unlimited || progress.step < limits.steps,
+            limits.unlimited || progress.step <= limits.steps || !progress.state.over,
             "Step limit reached"
         );
         ensure!(
@@ -113,8 +115,14 @@ impl<H: Host> Runtime<H> {
         self.pass_on(progress, late);
         self.steer(progress, ui.steer());
         let last_step = limits.last(progress.step);
-        if last_step && !progress.state.over && progress.messages.len() > WORK_BEGINS {
-            progress.state.over = true;
+        progress.state.over |= last_step && progress.messages.len() > WORK_BEGINS;
+        // It can have gone with a rejected answer.
+        if progress.state.over
+            && !progress
+                .messages
+                .iter()
+                .any(|message| message["content"] == notes::LAST)
+        {
             progress
                 .messages
                 .push(json!({"role":"user","content":notes::LAST}));
@@ -264,6 +272,9 @@ impl<H: Host> Runtime<H> {
         }
         if !steers.is_empty() {
             self.steer(progress, steers);
+            if last_step {
+                progress.step -= 1;
+            }
             return Ok(None);
         }
         if let Some(count) = response["usage"]["prompt_tokens"].as_u64() {
@@ -307,7 +318,8 @@ impl<H: Host> Runtime<H> {
             }
         }
         // No tool was offered for the rest of an answer, so a call in its place is none of it.
-        let nothing = replies::nothing_more();
+        let mut nothing = replies::nothing_more();
+        nothing["choices"][0]["message"]["content"] = choice["message"]["content"].clone();
         let (choice, cut, acted) = if written && acted {
             (&nothing["choices"][0], true, false)
         } else {
@@ -316,6 +328,9 @@ impl<H: Host> Runtime<H> {
         let msg = &choice["message"];
         if cut && acted {
             // Its arguments never arrived whole, so nothing in it may run.
+            if state.over {
+                return self.give_up(progress).map(Some);
+            }
             ensure!(
                 *cuts < 2 && !last_step,
                 "A file or command was too long to write in one answer. Ask for it in smaller parts."
@@ -333,6 +348,7 @@ impl<H: Host> Runtime<H> {
         }
         let part = msg["content"].as_str().unwrap_or_default();
         let mut text = joined(&std::mem::take(continuation), part);
+        *continuations = 0;
         if cut && !text.trim().is_empty() {
             if let Some(at) = looped_at(&text) {
                 text.truncate(at);
@@ -353,6 +369,7 @@ impl<H: Host> Runtime<H> {
             // and the same step runs again with a tool call required.
             if !state.guess_asked
                 && !last_step
+                && !written
                 && state.seen.is_empty()
                 && schemas.iter().any(|s| {
                     matches!(
@@ -376,10 +393,12 @@ impl<H: Host> Runtime<H> {
                 return Ok(None);
             }
             if text.trim().is_empty() {
-                let words = guard.wordless().context(NO_ANSWER)?;
                 if let Some(at) = rejected.take() {
                     messages.truncate(at);
                 }
+                let words = guard.wordless();
+                let words = words.or_else(|| state.over.then(|| cut_short(guard)));
+                let words = words.context(NO_ANSWER)?;
                 return self
                     .finish(request, &words, &messages[begin..], state, recorded)
                     .map(Some);
@@ -415,7 +434,7 @@ impl<H: Host> Runtime<H> {
                     }
                     return Ok(Some(saved));
                 }
-                Err(correction) if *corrections < 2 => {
+                Err(correction) if *corrections < 2 && !last_step => {
                     *corrections += 1;
                     *rejected = Some(messages.len());
                     messages.extend(second_try(&draft, &correction));
@@ -434,10 +453,6 @@ impl<H: Host> Runtime<H> {
                 }
             }
         }
-        ensure!(
-            limits.unlimited || tools.len() <= limits.calls,
-            "Too many tool calls in one response"
-        );
         if let Some(at) = rejected.take() {
             messages.truncate(at);
         }
@@ -481,7 +496,8 @@ impl<H: Host> Runtime<H> {
         }
         let inspecting = progress.state.inspection_only;
         let mut rejected_batch = true;
-        let mut spent = false;
+        // Those refused before a restart count too.
+        let mut spent = !limits.unlimited && progress.calls > limits.calls;
         let mut reminder = None;
         for (at, call) in tools.iter().enumerate().skip(done) {
             ensure!(
@@ -559,6 +575,7 @@ impl<H: Host> Runtime<H> {
             if self.abilities.activity && name != "no_action" {
                 ui.emit(json!({"type":"tool_start","name":name,"path":args["path"],"mode":args["mode"],"trusted":self.host.access() && self.host.allowed()}));
             }
+            let given = self.given.clone();
             let mut new_project = false;
             // Whether it got past the engine, so its result can hold words of someone else.
             let mut went = kept.is_some();
@@ -629,7 +646,7 @@ impl<H: Host> Runtime<H> {
                                 )
                                 .map(Some);
                         }
-                        Err(correction) if *corrections < 2 => {
+                        Err(correction) if *corrections < 2 && !last_step => {
                             *corrections += 1;
                             messages.pop();
                             *rejected = Some(messages.len());
@@ -666,7 +683,7 @@ impl<H: Host> Runtime<H> {
                 json!({"ok":true,"text":ANSWER_RECORDED})
             } else {
                 new_project = !state.setup_known
-                    && matches!(name, "list_files" | "write_file")
+                    && matches!(given.kind(name), "list_files" | "write_file")
                     && !matches!(self.mode.as_str(), "plan" | "read_only")
                     && !self.host.settings().denies("read_guide")
                     && self
@@ -678,7 +695,7 @@ impl<H: Host> Runtime<H> {
                 ui.settling(false);
                 execution?
             };
-            let given = self.given.clone();
+            let kind = given.kind(name);
             let defined = given.defined(name);
             let shows = name.starts_with("preview_") || defined.is_some();
             if self.abilities.pictures && self.vision && shows {
@@ -698,17 +715,17 @@ impl<H: Host> Runtime<H> {
                     state.outside.push(String::new());
                 }
             }
-            if name == "run_command" {
+            if kind == "run_command" {
                 self.report_tests(&result, ui);
             }
             if fresh {
                 state.file_revision(&|path| self.host.revision_key(path), name, &args, &result);
             }
-            let call_stagnant = state.stagnant(name, &args, &result);
+            let call_stagnant = state.stagnant(kind, &args, &result);
             rejected_batch &= call_stagnant;
-            let web_hint = state.web_retry_hint(name, &args, &result, call_stagnant);
+            let web_hint = state.web_retry_hint(kind, &args, &result, call_stagnant);
             guard.observe(name, &args, &result);
-            state.note_lint(name, &args, &result);
+            state.note_lint(kind, &args, &result);
             let ok = result["ok"] == true;
             if ok && self.given.acts(name) {
                 state.actions.push(name.to_owned());
@@ -720,7 +737,7 @@ impl<H: Host> Runtime<H> {
                     state.touched.push(path.to_owned());
                 }
             }
-            state.observe(name, &result, fresh, step + 1 == limits.steps);
+            state.observe(name, &result, fresh, limits.last(step));
             // A long task shows its own name from the start.
             if name == "todo_write" && ok && self.abilities.progress && !state.titled {
                 state.titled = true;
@@ -730,7 +747,7 @@ impl<H: Host> Runtime<H> {
             }
             let raw_text = result["text"].as_str().unwrap_or("Tool failed");
             let length = raw_text.chars().count();
-            let long = name == "run_command" && length > COMMAND_CHARS;
+            let long = kind == "run_command" && length > COMMAND_CHARS;
             let persisted_path = if long || result["model_text"].is_null() && length > 20000 {
                 self.host.persist_output(uid, raw_text)
             } else {
@@ -738,7 +755,7 @@ impl<H: Host> Runtime<H> {
             };
             let mut content = raw_text.chars().take(20000).collect::<String>();
             let mut source = None;
-            if matches!(name, "read_file" | "web_read" | "reddit_read")
+            if matches!(kind, "read_file" | "web_read" | "reddit_read")
                 && ok
                 && result["snippets_only"] != true
             {
@@ -764,17 +781,7 @@ impl<H: Host> Runtime<H> {
                     ))
             {
                 state.results.push(raw_text.to_owned());
-                let origin = if let Some(from) = from {
-                    from
-                } else if name.starts_with("web_") || name.starts_with("reddit_") {
-                    "web"
-                } else if name == "run_command" {
-                    "shell"
-                } else if name.starts_with("spotify_") {
-                    "spotify"
-                } else {
-                    "file"
-                };
+                let origin = from.unwrap_or_else(|| tools::origin(name));
                 // A refusal in the engine's own words says nothing of anyone else's.
                 let refused = !went
                     || result["reason"].as_str().is_some_and(|reason| {
@@ -782,12 +789,11 @@ impl<H: Host> Runtime<H> {
                     });
                 state.private |= !refused && reads(name, from);
                 if !refused
-                    && (defined.is_some() && !matches!(origin, "file" | "shell")
-                        || origin == "web"
-                        || origin == "spotify"
-                        || name.starts_with("preview_") && result["own_words"] != true
-                        || name.starts_with("workspace_")
-                        || name.starts_with("artifact_"))
+                    && (!matches!(origin, "file" | "shell")
+                        || defined.is_none()
+                            && (name.starts_with("preview_") && result["own_words"] != true
+                                || name.starts_with("workspace_")
+                                || name.starts_with("artifact_")))
                 {
                     state.outside.push(raw_text.to_owned());
                 } else if result["persisted_output"] == true {
@@ -805,18 +811,8 @@ impl<H: Host> Runtime<H> {
             let receipt = if result["tool_outcome"].is_object() {
                 local_receipt(&result, ui).clone()
             } else {
-                let mut receipt = tool_receipt(
-                    name,
-                    &args,
-                    &result,
-                    self.host.instant().duration_since(tool_started),
-                );
-                if defined.is_some() {
-                    receipt["op"] = json!(name);
-                    receipt["environment"] = json!("remote");
-                }
-                self.host.audit(&receipt)?;
-                receipt
+                let took = self.host.instant().duration_since(tool_started);
+                self.recorded(name, &args, &result, took)?
             };
             if self.abilities.activity && name != "no_action" {
                 state.activity.push(json!({"name":name,"ok":ok}));
@@ -858,7 +854,7 @@ impl<H: Host> Runtime<H> {
                     content = summary::cut(model, COMMAND_CHARS);
                     content.push_str(saved.as_deref().unwrap_or_default());
                 }
-                if name == "read_file" && ok {
+                if kind == "read_file" && ok {
                     content = format!("[S{}] {content}", self.sources.len());
                 }
             }
@@ -880,7 +876,7 @@ impl<H: Host> Runtime<H> {
             }
             if ok
                 && let Some(list) =
-                    state.stale_list(name, at + 1 == tools.len(), self.host.conversation())
+                    state.stale_list(kind, at + 1 == tools.len(), self.host.conversation())
             {
                 reminder = Some(list);
             }
@@ -934,7 +930,18 @@ impl<H: Host> Runtime<H> {
         Ok(None)
     }
 
-    /// Several rounds of calls brought nothing new, and the model still wants more.
+    /// The receipt of a call that no tool wrote one for.
+    fn recorded(&self, name: &str, args: &Value, result: &Value, took: Duration) -> Result<Value> {
+        let mut receipt = tool_receipt(name, args, result, took);
+        if self.given.defined(name).is_some() {
+            receipt["op"] = json!(name);
+            receipt["environment"] = json!("remote");
+        }
+        self.host.audit(&receipt)?;
+        Ok(receipt)
+    }
+
+    /// The model may only answer, and still wants more or lost its answer in a call.
     fn give_up(&mut self, progress: &mut Progress) -> Result<String> {
         let Progress {
             state,
@@ -942,19 +949,54 @@ impl<H: Host> Runtime<H> {
             request,
             recorded,
             guard,
+            rejected,
             ..
         } = progress;
-        let work = &messages[WORK_BEGINS..messages.len() - 1];
-        let mut words = guard.fallback();
-        if state.over {
-            words =
-                format!("That needed more steps than one request may take, so I stopped. {words}");
+        if let Some(at) = rejected.take() {
+            messages.truncate(at);
         }
-        self.finish(request, &words, work, state, recorded)
+        let mut words = if state.over {
+            cut_short(guard)
+        } else {
+            guard.fallback()
+        };
+        let mut end = messages.len();
+        if let Some((at, done)) = pending(messages) {
+            end = at;
+            let calls = messages[at]["tool_calls"].as_array();
+            let calls = calls.map_or(&[][..], Vec::as_slice);
+            let refused = denial(if state.over { "limit" } else { "blocked" });
+            for call in &calls[done..] {
+                let name = call["function"]["name"].as_str().unwrap_or_default();
+                let args = call["function"]["arguments"].as_str().unwrap_or_default();
+                let args = serde_json::from_str(args).unwrap_or(Value::Null);
+                if name != "no_action" {
+                    let receipt = self.recorded(name, &args, &refused, Duration::ZERO)?;
+                    self.receipts.push(public_receipt(&receipt));
+                } else if let Some(reply) = explicit_answer(&args, calls.len()) {
+                    let reply = clean(reply);
+                    words = guard
+                        .review(&reply)
+                        .unwrap_or_else(|_| guard.caveat(&reply));
+                }
+            }
+        }
+        self.finish(
+            request,
+            &words,
+            &messages[WORK_BEGINS..end],
+            state,
+            recorded,
+        )
     }
+}
+/// The answer of a request that reached its limit and has no other words.
+fn cut_short(guard: &claims::Guard) -> String {
+    let words = guard.fallback();
+    format!("That needed more steps than one request may take, so I stopped. {words}")
 }
 impl Limits {
     fn last(&self, step: usize) -> bool {
-        !self.unlimited && step + 1 == self.steps
+        !self.unlimited && step + 1 >= self.steps
     }
 }

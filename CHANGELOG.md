@@ -1227,7 +1227,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   each cut. What was already written stays when the rest cannot be fetched. An answer that repeats itself stops.
 - When an action worked but Jarvis found no words for it, the CLI says "Done." instead of showing an error.
 - A request from an editor that uses up its steps or tool calls ends with an answer from what was found
-  instead of an error.
+  instead of an error, also when you added words during the last answer.
 - Jarvis no longer sends you to the chat window, which is gone: PC audio is turned on in its settings
   (`jarvisctl pc-audio on`, or the panel in the bar), and changed plugins are used after `jarvisctl restart`.
 - The host's messages and docs name its own command, `jarvisctl`, where they said `jarvis`, and installs and

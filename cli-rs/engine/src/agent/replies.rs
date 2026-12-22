@@ -155,6 +155,8 @@ pub(super) fn joined(before: &str, part: &str) -> String {
 pub(super) fn looped_at(text: &str) -> Option<usize> {
     const COPIES: usize = 4;
     const LONGEST: usize = 1000;
+    // A table can have the same row many times.
+    const LEAST: usize = 1000;
     let chars: Vec<_> = text.char_indices().collect();
     (12..=LONGEST.min(chars.len() / (COPIES + 1))).find_map(|size| {
         let same = (size..chars.len())
@@ -165,7 +167,7 @@ pub(super) fn looped_at(text: &str) -> Option<usize> {
         let worded = chars[begin..begin + size]
             .iter()
             .any(|(_, c)| c.is_alphabetic());
-        (worded && same >= COPIES * size).then(|| chars[begin + COPIES * size].0)
+        (worded && same >= (COPIES * size).max(LEAST)).then(|| chars[begin + COPIES * size].0)
     })
 }
 

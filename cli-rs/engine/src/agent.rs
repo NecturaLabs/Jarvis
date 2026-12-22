@@ -537,6 +537,8 @@ mod checkpoint_tests;
 #[cfg(test)]
 mod fake;
 #[cfg(test)]
+mod limits_tests;
+#[cfg(test)]
 mod plan_tests;
 #[cfg(test)]
 mod refusal_tests;

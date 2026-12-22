@@ -114,7 +114,8 @@ came first, `finish` says so instead, and nothing may take the request up again.
 - **Tools.** Each has a `name` and `runs`, `here` or `there`. What is not listed is refused. This
   also applies to `use_tools`, `todo_write` and `no_action`. The engine answers these three itself, so either side
   is fine. A `start` with a tool
-  that could never be used is refused with what it lacks: tools in optional groups need `use_tools`, the document tools need
+  that could never be used is refused with what it lacks: the catalog's tools in optional groups need `use_tools` (a defined one is
+  offered at once without it), the document tools need
   `read_file`, `write_file`, `run_command` and the ability `documents`, previews need `preview_open` and a tool for files, and
   `remember` needs `saves_notes`.
 - **A `definition`** in a tool describes one that the catalog does not have, or has in other words. It has the fields of an
@@ -123,7 +124,9 @@ came first, `finish` says so instead, and nothing may take the request up again.
   the work itself. `origin` says where the results come from: `own` is Jarvis's own text, `file` and `shell` are the user's
   files and commands, any other word is text from outside, and so is a result without it. Such a tool runs only
   `there`, and the engine keeps to the same rules with it: arguments, modes, approvals, targets and restarts. A
-  schema it cannot check is refused. It cannot stand for `use_tools`, `todo_write` or `no_action`.
+  schema it cannot check is refused. Its name decides nothing about what it may do. Under a name of the catalog, with the same
+  `effect` and an `origin` like that tool's (`web` for `web_search`, `shell` for `run_command`), it also gets the help the engine
+  has for that tool, such as a hint after searches that find nothing new, and its results count in `proof` in the same way. It cannot stand for `use_tools`, `todo_write` or `no_action`.
 - **A `description`** in a tool that runs `here` replaces the words of the catalog about it, which tell of the user's own
   computer. Its arguments and rules stay.
 - **`origin`** in the result of a defined tool replaces the one of its definition for this result. What counts as writing

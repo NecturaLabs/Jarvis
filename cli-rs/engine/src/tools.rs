@@ -50,6 +50,18 @@ fn free_text<'a>(field: &Value, value: &'a Value, out: &mut Vec<&'a str>) {
         _ => {}
     }
 }
+/// Where the text of a result of the catalog's tools comes from.
+pub fn origin(name: &str) -> &'static str {
+    if name.starts_with("web_") || name.starts_with("reddit_") {
+        "web"
+    } else if name == "run_command" {
+        "shell"
+    } else if name.starts_with("spotify_") {
+        "spotify"
+    } else {
+        "file"
+    }
+}
 pub fn media(name: &str) -> bool {
     name.starts_with("preview_") || name == "serve_site"
 }
@@ -251,10 +263,12 @@ pub fn schemas(
         {
             continue;
         }
-        // Direct discovery still requires permission to load optional tools.
-        if group == "core" || (name == "read_guide" && !settings.denies("use_tools")) {
+        // Direct discovery still requires permission to load optional tools. A tool that the other side
+        // defines waits for that only if it can be loaded.
+        let loads = !settings.denies("use_tools");
+        if group == "core" || (name == "read_guide" && loads) || (!own && !loads) {
             active.push(tool["schema"].clone());
-        } else if !settings.denies("use_tools") {
+        } else if loads {
             if !groups.contains(&group) {
                 groups.push(group);
             }

@@ -746,7 +746,7 @@ def engine_program_check(cfg: config.Config) -> _Checks:
         who = f"all accounts but {listed}"
     path = engine.program(cfg.webchat)
     what = f"the Rust engine for {who} in Jarvis Web"
-    return _program_check(what, path, engine.problem(path), hostprogram.ENGINE)
+    return _program_check(what, path, engine.problem(path))
 
 
 def tools_program_check(cfg: config.Config) -> _Checks:
@@ -757,19 +757,17 @@ def tools_program_check(cfg: config.Config) -> _Checks:
     return _program_check("the web tools' Rust program", path, toolprogram.problem(path))
 
 
-def _program_check(
-    what: str, path: Path, why: str, workspace: hostprogram.Workspace = hostprogram.HOST
-) -> _Checks:
+def _program_check(what: str, path: Path, why: str) -> _Checks:
     """Fail for a program that is there and cannot be used. Without one Python does the work."""
     if not path.exists():
         return [], [f"note {what}: {why}, so Python does this"]
     if not why:
         return [(True, what, "")], []
     checkouts = hostprogram.checkouts_of(path)
-    folder = (*checkouts, hostprogram.CHECKOUT)[0] / workspace.folder
+    folder = (*checkouts, hostprogram.CHECKOUT)[0] / "host-rs"
     fix = (
         f"run cargo build --release --locked --manifest-path {folder / 'Cargo.toml'} "
-        f"--target-dir {folder / 'target'}{workspace.package and f' -p {workspace.package}'}"
+        f"--target-dir {folder / 'target'}"
     )
     if not checkouts:
         fix += f" and put the new program at {path}"

@@ -1,4 +1,4 @@
-# The host's Rust programs (host-rs/ and the engine of cli-rs/), and Python's own tests of what each of them does.
+# The host's Rust programs (host-rs/, with the engine of cli-rs/), and Python's own tests of what each of them does.
 # Beside CI, only for changes that can break them, so no other change waits for a Rust build.
 name: Host programs
 
@@ -37,7 +37,7 @@ on:
       - "tests/rust_*.py"
       - "tests/test_hostprogram.py"
       - "tests/test_web*.py"
-      - "tests/webchat_engine.py"
+      - "tests/webchat_*.py"
       - ".github/workflows/host-programs.yml"
   pull_request:
     branches: [dev]
@@ -62,7 +62,7 @@ on:
       - "tests/rust_*.py"
       - "tests/test_hostprogram.py"
       - "tests/test_web*.py"
-      - "tests/webchat_engine.py"
+      - "tests/webchat_*.py"
       - ".github/workflows/host-programs.yml"
 
 permissions: {}
@@ -98,8 +98,9 @@ jobs:
           cargo test --locked
           cargo build --release --locked --bins --examples
           mkdir dist
-          cp target/release/jarvis-web target/release/jarvis-tools dist/
-          (cd dist && sha256sum jarvis-web jarvis-tools | tee sha256.txt)
+          cp target/release/jarvis-{engine,tools,web} dist/
+          (cd dist && sha256sum jarvis-* | tee sha256.txt)
+          dist/jarvis-engine --version
 
       - name: Install uv and Python
         run: |
@@ -137,59 +138,49 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # In Arch, the system Jarvis runs on: the engine's sandboxes show a command that system's own folders.
   engine:
-    name: Engine for x86_64-unknown-linux-gnu
+    name: Engine in its sandboxes
     runs-on: ubuntu-24.04
+    container:
+      image: archlinux@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36 # base-devel
+      options: --privileged # sandboxes inside the container
     permissions:
       contents: read
     timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
     env:
-      UV_PYTHON_PREFERENCE: managed
+      UV_PYTHON_PREFERENCE: only-system
       PIPEWIRE_REMOTE: /nonexistent
       PULSE_SERVER: unix:/nonexistent
       JARVIS_NEEDS_SANDBOX: "1" # a test that finds no sandbox fails instead of being skipped
+      PACKAGES: https://archive.archlinux.org/repos/2026/12/21 # the packages of that day, signed
     steps:
+      - name: Install the tools and allow sandboxes
+        run: |
+          set -euo pipefail
+          echo "Server = $PACKAGES/\$repo/os/\$arch" >/etc/pacman.d/mirrorlist
+          pacman -Syyuu --noconfirm --needed bubblewrap git python rustup uv
+          sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          useradd --create-home me
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Allow sandboxes
+      - name: Test the engine, and web requests on it and on the Python worker
         run: |
           set -euo pipefail
-          sudo apt-get update -q
-          sudo apt-get install -qy bubblewrap
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          bwrap --version
-
-      - name: Check, test and build the engine
-        working-directory: cli-rs
-        run: |
-          set -euo pipefail
+          chown -R me: .
+          runuser -u me -- env HOME=/home/me bash -euo pipefail <<'EOF'
+          bwrap --unshare-user --ro-bind / / true
           rustup toolchain install 1.100.1 --profile minimal --component clippy
           rustup override set 1.100.1
-          cargo clippy --locked -p jarvis-engine-process --all-targets -- -D warnings
-          cargo test --locked -p jarvis-engine-process
-          cargo build --release --locked -p jarvis-engine-process
-          mkdir "$RUNNER_TEMP/dist"
-          cp target/release/jarvis-engine "$RUNNER_TEMP/dist/"
-          (cd "$RUNNER_TEMP/dist" && ./jarvis-engine --version && sha256sum jarvis-engine | tee sha256.txt)
-
-      - name: Install uv and Python
-        run: |
-          set -euo pipefail
-          . tools/ci-tool-install.sh
-          ci_install_python
-
-      - name: Web requests on the engine and on the Python worker
-        run: |
-          set -euo pipefail
-          export JARVIS_ENGINE_PROGRAM="$RUNNER_TEMP/dist/jarvis-engine"
+          cargo clippy --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process --all-targets -- -D warnings
+          cargo test --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process
+          cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: engine-x86_64-unknown-linux-gnu
-          path: ${{ runner.temp }}/dist/
-          if-no-files-found: error
-          retention-days: 7
+          EOF

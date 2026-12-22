@@ -61,7 +61,7 @@ it to a test account. Build it in the checkout, name the
 account in `engine_accounts` under `[webchat]` and restart the server:
 
 ~~~sh
-cargo build --release --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process
+cargo build --release --locked --manifest-path host-rs/Cargo.toml
 ~~~
 
 `jarvisctl doctor` checks the program and says whom it answers. To go back, empty the list and restart. Chats

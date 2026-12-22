@@ -616,7 +616,7 @@ def _programs_step(root: Path, audit: AuditLog, *, quiet: bool) -> None:
     phase = ("programs", *(("--quiet",) if quiet else ()))
     try:
         done = _run(
-            (python, "-c", _WORKER, *phase), cwd=root, timeout=2 * BUILD_S + HEALTH_S, show=True
+            (python, "-c", _WORKER, *phase), cwd=root, timeout=BUILD_S + HEALTH_S, show=True
         )
         why = "the updated Jarvis could not check them" if done.returncode else ""
     except (*_ERROR, KeyboardInterrupt) as exc:
@@ -633,31 +633,12 @@ def _not_built(why: str, audit: AuditLog) -> None:
     audit.record("host-programs", result="not built", error=why[:200])
 
 
-def _is_behind(root: Path, workspace: hostprogram.Workspace) -> bool:
-    known = (root / workspace.folder / "Cargo.toml").is_file()
-    return known and bool(hostprogram.outdated(root, workspace))
-
-
-def _built(root: Path, workspace: hostprogram.Workspace, cargo: str) -> list[str]:
-    """Build the programs of `workspace`, and return those that are still not current."""
-    folder = root / workspace.folder
-    build = ("build", "--release", "--locked", "--manifest-path", str(folder / "Cargo.toml"))
-    package = ("--package", workspace.package) if workspace.package else ()
-    # The target folder is named because the settings of Cargo can move it.
-    where = ("--target-dir", str(folder / "target"))
-    _checked(
-        root, ("nice", "-n", "19", cargo, *build, *package, *where), "cargo build failed", BUILD_S
-    )
-    return hostprogram.outdated(root, workspace)
-
-
 def build_host_programs(root: Path, launch: Launch, audit: AuditLog, *, quiet: bool) -> None:
     """Build the Rust programs of `root` that are not built from the sources it has now.
 
     Without Cargo, or when the build fails, it says that Python goes on doing their work.
     """
-    behind = [one for one in (hostprogram.HOST, hostprogram.ENGINE) if _is_behind(root, one)]
-    if not behind:
+    if not (root / "host-rs" / "Cargo.toml").is_file() or not hostprogram.outdated(root):
         return
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / "cargo")
     if not os.access(cargo, os.X_OK):
@@ -668,9 +649,18 @@ def build_host_programs(root: Path, launch: Launch, audit: AuditLog, *, quiet: b
             )
         return
     print("jarvis: building the Rust programs with cargo, which can take some minutes", flush=True)
+    folder = root / "host-rs"
+    build = ("build", "--release", "--locked", "--manifest-path", str(folder / "Cargo.toml"))
     token = _LAUNCH.set(launch)
     try:
-        left = [name for one in behind for name in _built(root, one, cargo)]
+        # The target folder is named because the settings of Cargo can move it.
+        _checked(
+            root,
+            ("nice", "-n", "19", cargo, *build, "--target-dir", str(folder / "target")),
+            "cargo build failed",
+            BUILD_S,
+        )
+        left = hostprogram.outdated(root)
         why = f"cargo built no current {' and '.join(left)}" if left else ""
     except _ERROR as exc:
         why = str(exc)

@@ -78,7 +78,8 @@ impl<H: Host> Runtime<H> {
         let mut actions = state.actions.clone();
         for receipt in &self.receipts {
             let name = receipt["op"].as_str().unwrap_or("other");
-            let effect = matches!(name, "write_file" | "run_command") || self.given.acts(name);
+            let effect = matches!(self.given.kind(name), "write_file" | "run_command")
+                || self.given.acts(name);
             if effect
                 && receipt["started"] == true
                 && matches!(display_outcome(receipt), "uncertain" | "cancelled")

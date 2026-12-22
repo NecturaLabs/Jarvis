@@ -1380,7 +1380,7 @@ checkout. `jarvisctl update --apply` does that too. After its sources change, it
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-web` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. |
 | `engine` | `"python"` | `"python"`, `"rust"` | What answers a request: the Python worker or the Rust engine. The engine has no web search, documents, sites or artifacts yet. Without a usable program the Python worker answers and the log says why. |
 | `engine_accounts` | `[]` | Google emails, Discord IDs | The accounts that get the other one, for a trial or to keep a few on the old one. |
-| `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` to start. Empty: the one built in the checkout, `cli-rs/target/release/jarvis-engine`. |
+| `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. |
 
 ## `[testers]`: tester accounts and their limits
 

@@ -80,18 +80,19 @@ impl Guard {
         {
             return;
         }
+        let kind = self.given.kind(name);
         let ok = result["ok"] == true
             && result["uncertain"] != true
-            && (name != "run_command" || result["exit_code"] == 0);
+            && (kind != "run_command" || result["exit_code"] == 0);
         self.worked |= ok;
-        if matches!(name, "read_file" | "web_read" | "reddit_read")
+        if matches!(kind, "read_file" | "web_read" | "reddit_read")
             && ok
             && result["snippets_only"] != true
         {
             self.sources += 1;
         }
         // A search can open its first results as well.
-        if name == "web_search" && ok {
+        if kind == "web_search" && ok {
             self.sources += result["read"].as_u64().unwrap_or(0) as usize;
         }
         // A tool of the other side in the group `preview` looks at a page as well.
@@ -114,7 +115,15 @@ impl Guard {
         } else {
             (name.to_owned(), target.to_owned())
         };
-        if name == "run_command" && result["exit_code"].is_i64() {
+        let early = !ok && refused_early(result);
+        // What failed or was cut off may still have written some of it. The tests of a command
+        // that writes as well come after that.
+        if self.given.writes(name) && !early && (ok || result["started"] != false) {
+            self.tested = false;
+            self.built = false;
+            self.watched = false;
+        }
+        if kind == "run_command" && result["exit_code"].is_i64() {
             if let Some(counts) = result["test_tail"].as_str().and_then(crate::test_summary) {
                 self.tested = ok && all_passed(&counts);
             }
@@ -125,16 +134,11 @@ impl Guard {
         if page && name != "preview_close" {
             self.watched = ok;
         }
-        if !ok && refused_early(result) {
+        if early {
             return; // It never ran. A corrected call is a new attempt.
         }
         if ok {
-            if self.given.writes(name) {
-                self.tested = false;
-                self.built = false;
-                self.watched = false;
-            }
-            if name == "run_command" {
+            if kind == "run_command" {
                 let ran = programs(target);
                 self.missed.retain(|(op, command)| {
                     let failed = programs(command);
@@ -143,7 +147,7 @@ impl Guard {
             }
             self.wins += usize::from(spec["effect"] == true);
             self.missed.remove(&attempt);
-            if name == "serve_site" {
+            if kind == "serve_site" {
                 self.port = result["port"]
                     .as_u64()
                     .and_then(|p| u16::try_from(p).ok())

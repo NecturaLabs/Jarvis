@@ -37,7 +37,7 @@ pub(super) struct Window {
     quiet: usize,
     /// Results shortened to fit, by their place in the work. A shortened result stays the same
     /// in every later call, so the model server reuses what it already read.
-    shortened: HashMap<usize, String>,
+    pub(super) shortened: HashMap<usize, String>,
     /// Tokens the last call was estimated to send, and how many the server counted for each.
     sent: usize,
     pub(super) ratio: Option<f64>,
@@ -166,7 +166,9 @@ impl Window {
     /// when they alone are more than the window holds, as the model has not read them yet.
     fn trim(&mut self, rt: &Runtime<impl Host>, tail: &mut [Value], room: usize) {
         for (index, item) in tail.iter_mut().enumerate() {
-            if let Some(text) = self.shortened.get(&(self.through + index)) {
+            if item["role"] == "tool"
+                && let Some(text) = self.shortened.get(&(self.through + index))
+            {
                 item["content"] = json!(text);
             }
         }

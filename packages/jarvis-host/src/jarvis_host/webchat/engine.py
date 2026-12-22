@@ -73,7 +73,7 @@ log = logging.getLogger(__name__)
 
 PROTOCOL: Final = 1  # `VERSION` in cli-rs/process/src/messages.rs
 NAME: Final = "jarvis-engine"
-BUILT = hostprogram.CHECKOUT / hostprogram.ENGINE.built / NAME
+BUILT = hostprogram.BUILT / NAME
 STOP_S: Final = 3.0  # the engine ends its commands and says what was done
 END_S: Final = 2.0
 SITES: Final = "site_manage"
@@ -97,15 +97,19 @@ def program(settings: WebchatConfig) -> Path:
 
 def problem(path: Path) -> str:
     """Return why the engine at `path` cannot be used, or "" when it can."""
-    return hostprogram.problem(path, NAME, PROTOCOL, hostprogram.ENGINE)
+    return hostprogram.problem(path, NAME, PROTOCOL)
 
 
 def privacy(profile: Path) -> config.PrivacyConfig:
-    """Return what the profile's own settings say about its logs, as its worker reads them."""
+    """Return what the profile's own settings say about its logs, as its worker reads them.
+
+    Raises:
+        WorkspaceError: they cannot be read. No request starts on settings nobody chose.
+    """
     try:
         return config.load(profile / "config" / "jarvis" / "config.toml").privacy
-    except config.ConfigError, OSError:
-        return config.PrivacyConfig()
+    except (config.ConfigError, OSError) as exc:
+        raise WorkspaceError from exc
 
 
 def timezone() -> str:

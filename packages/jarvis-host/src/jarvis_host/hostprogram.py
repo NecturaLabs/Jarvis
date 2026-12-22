@@ -1,7 +1,4 @@
-"""How this process starts Jarvis's own Rust programs, and which build of one is used.
-
-They are `jarvis-web` and `jarvis-tools` of `host-rs/` (ADR 0070, ADR 0072) and `jarvis-engine` of
-`cli-rs/` (ADR 0073).
+"""How this process starts Jarvis's own Rust programs, built in `host-rs/` (ADR 0070, 0072, 0073).
 
 A program gets nothing of this process but one end of a private pair of sockets, as its standard
 input. When either end closes, the other reads its end, so neither outlives the other.
@@ -17,7 +14,6 @@ import hashlib
 import os
 import socket
 import subprocess
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -27,65 +23,33 @@ if TYPE_CHECKING:
 type Process = subprocess.Popen[bytes]  # a program that was started
 
 CHECKOUT = Path(__file__).parents[4]
-
-
-@dataclass(frozen=True, slots=True)
-class Workspace:
-    """A Cargo workspace of the checkout that programs of the host are built in."""
-
-    folder: str
-    names: tuple[str, ...]  # the programs
-    # What they are built from, seen from the checkout. As `HOST` and `ENGINE` in
-    # host-rs/program/src/build.rs.
-    sources: tuple[str, ...]
-    package: str = ""  # the one to build, when the workspace has more than these programs
-
-    @property
-    def built(self) -> Path:
-        """Where Cargo puts the programs, seen from the checkout."""
-        return Path(self.folder, "target", "release")
-
-
-HOST: Final = Workspace(
-    "host-rs",
-    ("jarvis-tools", "jarvis-web"),
-    (
-        "host-rs/Cargo.lock",
-        "host-rs/Cargo.toml",
-        "host-rs/program",
-        "host-rs/tools",
-        "host-rs/tools-web",
-        "host-rs/web",
-        "cli-rs/Cargo.toml",
-        "cli-rs/contracts",
-        "contracts",
-    ),
+BUILT = CHECKOUT / "host-rs" / "target" / "release"
+NAMES: Final = ("jarvis-engine", "jarvis-tools", "jarvis-web")  # what `host-rs/` builds
+# What they are built from, seen from the checkout, and the names below that are left out. They are
+# `HOST` and `LEFT_OUT` in host-rs/program/src/build.rs.
+SOURCES: Final = (
+    "host-rs/Cargo.lock",
+    "host-rs/Cargo.toml",
+    "host-rs/engine",
+    "host-rs/program",
+    "host-rs/tools",
+    "host-rs/tools-web",
+    "host-rs/web",
+    "cli-rs/Cargo.toml",
+    "cli-rs/contracts",
+    "cli-rs/engine",
+    "cli-rs/local",
+    "cli-rs/process",
+    "cli-rs/secrets",
+    "contracts",
 )
-ENGINE: Final = Workspace(
-    "cli-rs",
-    ("jarvis-engine",),
-    (
-        "cli-rs/Cargo.lock",
-        "cli-rs/Cargo.toml",
-        "cli-rs/contracts",
-        "cli-rs/engine",
-        "cli-rs/local",
-        "cli-rs/process",
-        "cli-rs/secrets",
-        "host-rs/program",
-        "contracts",
-    ),
-    "jarvis-engine-process",
-)
-BUILT = CHECKOUT / HOST.built
 MOST_LINKS: Final = 40  # on one path, as in Linux itself
-# Names below a source that no program is built from. As `LEFT_OUT` in the same file.
 _LEFT_OUT: Final = frozenset({"README.md", "cases", "dist", "examples", "target", "tests"})
 START_S = 10.0  # for a program to say that it is ready, or which version it is
 END_S = 5.0  # for a program to end once its socket is closed
 
 
-def problem(path: Path, name: str, protocol: int, workspace: Workspace = HOST) -> str:
+def problem(path: Path, name: str, protocol: int) -> str:
     """Return why the program at `path` cannot be used as `name`, or "" when it can."""
     if not path.is_file():
         return f"there is no program at {path}"
@@ -95,19 +59,15 @@ def problem(path: Path, name: str, protocol: int, workspace: Workspace = HOST) -
     if said[:1] != [name] or said[2:4] != ["protocol", str(protocol)]:
         return f"{path} was built from another version of Jarvis"
     for checkout in checkouts_of(path):
-        if not _is_current(said, checkout, workspace):
+        if not _is_current(said, checkout):
             return f"{path} was built from other sources than {checkout} has now"
     return ""
 
 
-def outdated(checkout: Path, workspace: Workspace = HOST) -> list[str]:
+def outdated(checkout: Path) -> list[str]:
     """Return which programs of `checkout` are not built, or not from the sources it has."""
-    built = checkout / workspace.built
-    return [
-        name
-        for name in workspace.names
-        if not _is_current(_version(built / name), checkout, workspace)
-    ]
+    built = checkout / "host-rs" / "target" / "release"
+    return [name for name in NAMES if not _is_current(_version(built / name), checkout)]
 
 
 def checkouts_of(path: Path) -> list[Path]:
@@ -136,7 +96,7 @@ def _ways(path: Path) -> Iterator[Path]:
         way = Path(os.path.normpath(link.parent / link.readlink() / way.relative_to(link)))
 
 
-def digest(checkout: Path, roots: tuple[str, ...] = HOST.sources) -> str:
+def digest(checkout: Path, roots: tuple[str, ...] = SOURCES) -> str:
     """Return the digest of the files under `roots`, as the build of a program does.
 
     A file that cannot be read raises `OSError`.
@@ -176,9 +136,9 @@ def _version(path: Path) -> list[str]:
         return []
 
 
-def _is_current(said: list[str], checkout: Path, workspace: Workspace) -> bool:
+def _is_current(said: list[str], checkout: Path) -> bool:
     try:
-        return said[4:6] == ["sources", digest(checkout, workspace.sources)]
+        return said[4:6] == ["sources", digest(checkout)]
     except OSError:
         return False
 
