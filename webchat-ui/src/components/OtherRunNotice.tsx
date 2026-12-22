@@ -1,4 +1,4 @@
-import { Square } from "lucide-react";
+import { Square } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { elapsedWords } from "@/lib/runWords";
 import { useNow } from "@/lib/useNow";

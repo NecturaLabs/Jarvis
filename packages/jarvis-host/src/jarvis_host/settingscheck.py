@@ -1,6 +1,6 @@
 """Hold the new reader of the settings, in Rust, against the one Jarvis still uses (ADR 0081).
 
-The Rust `jarvisctl` reads `config.toml` by `contracts/settings.json`; Python goes on with
+The Rust program `jarvis-ctl` reads `config.toml` by `contracts/settings.json`; Python goes on with
 `jarvis.config`. For one release each long-running program lets both read the file as it starts.
 What Python read counts. The logs say which keys the new one reads otherwise, never their values,
 and an entry with a name of the user's own only as the table it is in.
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-NAME: Final = "jarvisctl"
+NAME: Final = "jarvis-ctl"
 PROTOCOL: Final = 1  # raised, here and in host-rs/ctl, when the answer changes its form
 BUILT = hostprogram.BUILT / NAME
 READ_S = 5.0  # for the program to read the file

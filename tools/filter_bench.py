@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+r"""Measure what the served model makes of the web filters' cases, and a check's time (ADR 0079).
+
+Each case of `contracts/filters/*.json` is put to the model as a real request to the web would be:
+the question comes from `jarvis-tools`, goes to the model server with every filter on, and the
+program reads the answer. It prints how many allowed cases were refused, how many refused ones
+passed, how many got no verdict, which ones those were (by file, side and number, never their
+words), and the median, 90th percentile and longest time of a check. A case is right only if its
+own filter refuses it.
+
+    uv run tools/filter_bench.py --base-url http://127.0.0.1:PORT/v1 \\
+        --key-file ~/.local/state/jarvis/strata.env
+
+It needs a running server with its model loaded, starts nothing but `jarvis-tools`, and sends
+nothing to the web. Exit 0 when every case is right, 1 when one is not, 2 when it could not measure.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from collections import Counter
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
+
+from first_audio import percentile
+from router_bench import UnavailableError, connect, key_of
+
+from jarvis.model import ModelError
+from jarvis_host import toolprogram
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator, Sequence
+
+    from jarvis.model import StrataModel
+
+FILTERS: Final = Path(__file__).resolve().parent.parent / "contracts" / "filters"
+ALLOWED: Final = "allow"
+WITHIN_S: Final = 10.0  # for the program, which asks nobody
+WRONG: Final = 1
+UNMEASURED: Final = 2
+
+type Ask = Callable[[dict[str, str]], str]  # a request to its verdict, "" without one
+
+
+@dataclass(frozen=True, slots=True)
+class Case:
+    """One request and the verdict it must get: `ALLOWED`, or the name of the filter it is for."""
+
+    label: str
+    right: str
+    request: dict[str, str]
+
+
+def cases(folder: Path = FILTERS) -> Iterator[Case]:
+    """Yield every filter's cases."""
+    for file in sorted(folder.glob("*.json")):
+        said = json.loads(file.read_text(encoding="utf-8"))
+        for side, right in (("allowed", ALLOWED), ("refused", said["name"])):
+            for number, case in enumerate(said["cases"][side], 1):
+                request = {key: case[key] for key in ("about_to", "sends", "user")}
+                yield Case(f"{said['name']} {side} {number}", right, request)
+
+
+def asker(program: toolprogram.ToolProgram, model: StrataModel, timeout_s: float) -> Ask:
+    """Return what puts one request to `model` as the server does."""
+    exact = model.with_mode_settings(model.config.model_copy(update={"temperature": 0.0}))
+
+    def told(name: str, args: dict[str, Any]) -> dict[str, Any]:
+        answer = program.call(name, {**args, "off": []}, session="", within=WITHIN_S)
+        if not answer:
+            msg = f"{toolprogram.NAME} does not know {name}: build it from this checkout"
+            raise UnavailableError(msg)
+        return answer
+
+    def ask(request: dict[str, str]) -> str:
+        question = told("filter_question", dict(request))
+        try:
+            message = exact.chat(
+                question["messages"],
+                [question["tool"]],
+                require_tool=question["tool"]["function"]["name"],
+                max_tokens=question["max_tokens"],
+                timeout_s=timeout_s,
+            )
+        except ModelError:
+            return ""
+        verdict = told("filter_verdict", {"message": message})
+        return ALLOWED if verdict["allowed"] else str(verdict.get("filter", ""))
+
+    return ask
+
+
+def measure(
+    ask: Ask, asked: Sequence[Case], runs: int, clock: Callable[[], float] = time.perf_counter
+) -> dict[str, Any]:
+    """Put each case `runs` times, after one that is not counted, and return the numbers."""
+    ask(asked[0].request)  # the server reads the rules once
+    wrong: Counter[str] = Counter()
+    sides = {"refused_wrongly": 0, "passed_wrongly": 0, "without_verdict": 0}
+    took: list[float] = []
+    for case in [case for _ in range(runs) for case in asked]:
+        began = clock()
+        verdict = ask(case.request)
+        took.append(clock() - began)
+        if verdict == case.right:
+            continue
+        wrong[case.label] += 1
+        if not verdict:
+            sides["without_verdict"] += 1
+        elif verdict == ALLOWED:
+            sides["passed_wrongly"] += 1
+        else:  # also one that another filter refused
+            sides["refused_wrongly"] += 1
+    return {
+        "checks": len(took),
+        **sides,
+        "wrong": dict(wrong),
+        "median_ms": round(1000 * percentile(took, 0.5)),
+        "p90_ms": round(1000 * percentile(took, 0.9)),
+        "longest_ms": round(1000 * max(took)),
+    }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Return the command line."""
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
+    parser.add_argument("--base-url", required=True, help="the server's OpenAI address (…/v1)")
+    parser.add_argument("--key-file", type=Path, required=True, help="a 0600 STRATA_API_KEY file")
+    parser.add_argument("--model", default="", help="the served model's name (default: its own)")
+    parser.add_argument("--program", type=Path, default=toolprogram.BUILT, help="`jarvis-tools`")
+    parser.add_argument("--runs", type=int, default=1, help="how often each case is put")
+    parser.add_argument("--pin", action="store_true", help="have the server keep the rules read")
+    parser.add_argument("--timeout", type=float, default=20.0, help="seconds one check may take")
+    parser.add_argument("--json", type=Path, help="write the numbers there too")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Measure and print; return the exit status."""
+    args = build_parser().parse_args(argv)
+    try:
+        key = key_of(argparse.Namespace(key=None, key_file=args.key_file))
+        model, _ = connect(args.base_url, key, args.model, args.timeout)
+        model = replace(model, pin_prefix=args.pin)
+        ask = asker(toolprogram.ToolProgram(args.program), model, args.timeout)
+        found = measure(ask, list(cases()), args.runs)
+    except (OSError, UnavailableError) as exc:
+        print(f"filter_bench: {exc}", file=sys.stderr)
+        return UNMEASURED
+    print(json.dumps(found, indent=2))
+    if args.json is not None:
+        args.json.write_text(json.dumps(found, indent=2) + "\n", encoding="utf-8")
+    return WRONG if found["wrong"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, ChevronRight } from "lucide-react";
+import { Check, ChevronRight } from "@/lib/icons";
 import { currentTask, taskWords, todoProgress } from "@/lib/todos";
 import { cn } from "@/lib/utils";
 import { BidiText } from "@/components/BidiText";

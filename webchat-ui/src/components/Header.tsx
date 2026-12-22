@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Menu, SlidersHorizontal, SquarePen } from "lucide-react";
+import { Menu, SlidersHorizontal, SquarePen } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 
 interface HeaderProps {

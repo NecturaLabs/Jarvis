@@ -1,7 +1,7 @@
 import {
   BookOpen, Braces, ChevronDown, CircleCheck, CodeXml, List, Moon, ScanText, Sun, X,
   type LucideIcon,
-} from "lucide-react";
+} from "../lib/icons";
 import type { ReactNode } from "react";
 
 export interface ArticleData {

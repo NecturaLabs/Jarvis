@@ -2,7 +2,7 @@ import { site_hours, site_visibility } from "@contracts/choices.json";
 import { site } from "@contracts/limits.json";
 import { useWorkspaceTime } from "@/lib/sentTime";
 import * as React from "react";
-import { ChevronDown, Copy, ExternalLink, Plus } from "lucide-react";
+import { ChevronDown, Copy, ExternalLink, Plus } from "@/lib/icons";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { EmptyState, SiteArt } from "@/components/ui/empty-state";
 import { ActionsSkeleton, SitesSkeleton } from "@/components/ui/skeleton";

@@ -22,7 +22,9 @@ _KEY_BLOCK, _TOKEN, _BEARER, _URL_PASSWORD = (
 )
 
 
-_SUDO = re.compile(r"(?:^|[|;&\n])\s*!?\s*(?:[^\s|;&]*/)?sudo(?=\s|$)([^\n|;&]*)")
+# The white space before `sudo` stops at a line's end, which begins the search anew. With `\s*`
+# twice, blank lines cost the cube of their number.
+_SUDO = re.compile(r"(?:^|[|;&\n])[^\S\n]*(?:![^\S\n]*)?(?:[^\s|;&]*/)?sudo(?=\s|$)([^\n|;&]*)")
 _PASSWORD_OPTION = re.compile(r"\s(?:--stdin\b|-[a-zA-Z]*S)")
 _SHORT_VALUE = frozenset("aCDghpRrtTUu")
 _LONG_VALUE = frozenset(

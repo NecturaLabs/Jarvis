@@ -1,4 +1,4 @@
-import { AudioLines, Brain, FolderOpen, Gauge, Globe, ShieldCheck, SquareTerminal } from "lucide-react";
+import { AudioLines, Brain, FolderOpen, Gauge, Globe, ShieldCheck, SquareTerminal } from "@/lib/icons";
 import { ViewLink } from "@/components/ui/view-link";
 import type { ActiveView, Profile } from "@/types";
 
