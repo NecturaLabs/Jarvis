@@ -51,7 +51,7 @@ pub fn take_escaped(text: &mut &str, mut room: usize) -> String {
 }
 
 pub fn digest(input: &str) -> String {
-    format!("{:x}", Sha256::digest(input.as_bytes()))
+    jarvis_contracts::words::hex(&Sha256::digest(input.as_bytes()))
 }
 /// Seconds since 1970, as a chat saves them.
 pub fn now() -> f64 {

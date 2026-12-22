@@ -24,4 +24,4 @@ clipboard-win = "5"
 open = "5"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies]
-base64 = "0.22"
+base64 = "0.23"
