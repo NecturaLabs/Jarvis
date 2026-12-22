@@ -16,32 +16,43 @@ import threading
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import config
 from jarvis.audit import AuditLog
+from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.operations import Request
 from jarvis.policy import Origin
-from jarvis.transcript import Transcript
+from jarvis.transcript import Transcript, index_note
+from jarvis_host.webchat import toolhost
 from jarvis_host.webchat.chat import state_folder, transcript_folder
 from jarvis_host.webchat.engine_chat import chat_data
-from jarvis_host.webchat.engine_model import ModelCalls
+from jarvis_host.webchat.engine_model import ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import CommandNetwork
 from jarvis_host.webchat.engine_sandbox import prepared
+from jarvis_host.webchat.engine_scope import RequestLimits
+from jarvis_host.webchat.engine_tools import FINISH_S, Described, HostTools, fingerprint, named
 from jarvis_host.webchat.engine_turn import LONGEST_LINE, EngineLines, Kept
 from jarvis_host.webchat.front import unusable
+from jarvis_host.webchat.memories import recalled
 from jarvis_host.webchat.sandbox import (
     WRITE_S,
     Sandbox,
     WorkerEvents,
     ended,
+    find_agent_browser,
     open_sandbox,
     read_reply,
+    worker_command,
     write_within,
 )
+from jarvis_host.webchat.site_tools import INCOMPLETE
 from jarvis_host.webchat.turns import TurnRelay
+from jarvis_host.webchat.videos import TurnVideos
+from jarvis_host.webchat.web_state import clean_web_state
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
+from jarvis_host.webchat.worker import UNREAD_PICTURES, attachment_note, site_complete
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
@@ -63,6 +74,7 @@ PROTOCOL: Final = 1  # `VERSION` in cli-rs/process/src/messages.rs
 BUILT = Path(__file__).parents[5] / "cli-rs" / "target" / "release" / "jarvis-engine"
 STOP_S: Final = 3.0  # the engine ends its commands and says what was done
 END_S: Final = 2.0
+SITES: Final = "site_manage"
 # What runs beside the workspace. Everything else the engine has is left out.
 HERE: Final = (
     "calculate",
@@ -109,6 +121,7 @@ class EngineSandbox:
     program: Path
     engine: str = "rust"  # what answers a profile, or "python"
     others: frozenset[str] = frozenset()  # the profiles the other one answers
+    known: Described = field(default_factory=Described)
 
     @property
     def workspaces(self) -> Workspaces:
@@ -166,7 +179,9 @@ class EngineSandbox:
             todos=todos,
             checkpoint=checkpoint,
         )
-        run = _Run(self, profile, events, cancelled, resume)
+        if pictures and not vision:
+            return UNREAD_PICTURES
+        run = _Run(self, profile, events, cancelled, resume, history, list(pictures))
         return run.reply(
             model,
             self._start(
@@ -175,6 +190,15 @@ class EngineSandbox:
             turns=turns,
             model_wait=model_wait,
         )
+
+    def described(self, tools: HostTools, profile: Path) -> dict[str, Any]:
+        """Return the instructions and tools of a request, from the profile's own Jarvis."""
+        key = fingerprint(profile, tools.setup)
+        if (said := self.known.find(key)) is None:
+            said = tools.describe()
+            self.known.keep(key, said)
+        tools.names = named(said.get("tools"))
+        return said
 
     def _takes(
         self, profile: str, web_turn: WebTurn | None, resume: Mapping[str, object] | None
@@ -211,7 +235,8 @@ class EngineSandbox:
             "request": run.id,
             "session": session or run.id,
             "parts": [{"text": words, "origin": "user"}],
-            "tools": [{"name": name, "runs": "here"} for name in HERE],
+            "pictures": [toolhost.data_url(picture) for picture in run.pictures],
+            "checks": True,
             "mode": "yolo",
             "effort": effort if effort in config.EFFORTS else "high",
             "window": run.window,
@@ -225,6 +250,7 @@ class EngineSandbox:
                 "streams": True,
                 "steps": True,
                 "checkpoints": True,
+                "pictures": vision,
             },
             "limits": {
                 **_whole(budgets, "reply_tokens", "thinking_tokens", "thinking_raised_tokens"),
@@ -250,6 +276,31 @@ def _whole(budgets: Mapping[str, object], *names: str) -> dict[str, int]:
     }
 
 
+def _made_good(seen: Mapping[str, object]) -> bool:
+    """Whether the engine saw nothing of the work fail, stay open or end unknown."""
+    return not (seen.get("failed") or seen.get("uncertain") or seen.get("open_tasks"))
+
+
+@dataclass(slots=True)
+class _Wake:
+    """Has the thread that reads the engine's lines look at once at what came from elsewhere."""
+
+    fd: int
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def ring(self) -> None:
+        """Wake it. Does nothing once the request is over."""
+        with self._lock:
+            if self.fd >= 0:
+                os.eventfd_write(self.fd, 1)
+
+    def close(self) -> None:
+        """Close the eventfd: its number may soon be another file's."""
+        with self._lock:
+            os.close(self.fd)
+            self.fd = -1
+
+
 @dataclass(slots=True)
 class _Run:
     """One request on the engine: its process, its line and what is left when it ends."""
@@ -259,6 +310,8 @@ class _Run:
     events: WorkerEvents
     cancelled: Callable[[], bool]
     resume: dict[str, object] | None
+    history: list[Message]
+    pictures: list[Picture]
     id: str = field(default_factory=lambda: os.urandom(16).hex())
     window: int = 0
     session: str = ""
@@ -326,7 +379,9 @@ class _Run:
             ),
             self.session,
         )
+        wake = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
         with (
+            contextlib.closing(_Wake(wake)) as bell,
             prepared(self.sandbox.program, self.profile, workspace) as ready,
             CommandNetwork(ready.shared, request),
             open_sandbox(ready.command, ready.keep) as process,
@@ -336,14 +391,25 @@ class _Run:
             self.process = process
             os.set_blocking(process.stdin.fileno(), False)
             calls = ModelCalls(
-                replace(model, pin_prefix=False, on_answer=None), lambda: relay, self.answer
+                replace(model, pin_prefix=False, on_answer=None),
+                lambda: relay,
+                self.answer,
+                wake=bell.ring,
             )
+            own = OwnCalls(calls)
+            limits = RequestLimits(
+                self.profile, workspace, self.session, self.id, request, self.history, own
+            )
+            tools = self._tools(workspace, own, limits, start, bell)
             relay = TurnRelay(turns, lambda _go: calls.begin(), waiting=model_wait)
             self.events.relay = relay
             lines = EngineLines(
                 self.id,
                 self.events,
                 calls,
+                own,
+                limits,
+                tools,
                 request,
                 kept,
                 self.write,
@@ -357,18 +423,136 @@ class _Run:
                 kept.transcript.user(self.session, self.words, origin=origin, words=self.words)
             lines.begin(self.resume)
             began = time.monotonic()
-            self.write({"type": "hello", "versions": [PROTOCOL]})
-            self.write(start)
+            finished = False
             try:
-                reply = self._read(process, lines, relay)
+                self.write({"type": "hello", "versions": [PROTOCOL]})
+                self._complete(start, tools, workspace, kept)
+                self.write(start)
+                reply = self._read(process, lines, relay, wake)
+                finished = lines.outcome == "completed" and _made_good(lines.seen)
+                reply = lines.close(*self._site(lines, relay, reply, complete=finished))
             finally:
                 calls.close()
                 relay.close()
+                if self.events.videos is not None:
+                    self.events.videos.end()
+                tools.close()
                 self._end(process)
+                limits.ended(complete=finished)
             kept.transcript.reply(self.session, reply, seconds=time.monotonic() - began)
             return reply
 
-    def _read(self, process: Process, lines: EngineLines, relay: TurnRelay) -> str:
+    def _tools(
+        self,
+        workspace: Path,
+        own: OwnCalls,
+        limits: RequestLimits,
+        start: Mapping[str, object],
+        bell: _Wake,
+    ) -> HostTools:
+        """Return what runs the tools that need the network or the profile, not yet started."""
+        python, turn = self.sandbox.python, self.events.web_turn
+        browser = find_agent_browser(python.agent_browser)
+        tools = HostTools(
+            lambda: worker_command(
+                self.profile, workspace, agent_browser=browser, module=toolhost.__name__
+            ),
+            {
+                "spotify": python.spotify_client_id,
+                "search_url": python.search_url,
+                "vision": start.get("vision"),
+                "videos": python.videos is not None and python.videos.offered(),
+                "limits": python.limits.request(),
+                "window": self.window,
+                "run_id": self.id,
+                "web_state": turn.previous if turn is not None else "",
+                "web_owner": turn is not None and turn.web_owner,
+                "sites": turn.sites if turn is not None else [],
+                "words": "\n".join((self.words, *self.steers)),
+            },
+            limits.scope,
+            lambda reply: site_complete(own.model, own.turn, self.words, reply),
+            wake=bell.ring,
+        )
+        if python.videos is not None:
+            self.events.videos = TurnVideos(
+                python.videos, workspace, tools.write_line, self.cancelled
+            )
+        if turn is not None:
+            self.events.web_state = clean_web_state(turn.previous)
+        return tools
+
+    def _complete(
+        self, start: dict[str, object], tools: HostTools, workspace: Path, kept: Kept
+    ) -> None:
+        """Add to `start` what the profile's own Jarvis is told and may do."""
+        said = self.sandbox.described(tools, self.profile)
+        words = obj(said.get("described"))
+        start["tools"] = [
+            *(
+                {
+                    "name": name,
+                    "runs": "here",
+                    **({"description": d} if (d := words.get(name)) else {}),
+                }
+                for name in HERE
+            ),
+            *(
+                {"name": name, "runs": "there", "definition": definition}
+                for definition in objs(said.get("tools"))
+                if (name := obj(obj(definition.get("schema")).get("function")).get("name"))
+            ),
+        ]
+        earlier = index_note(transcript_folder(self.profile), self.session).for_web()
+        start["instructions"] = {"system": f"{said.get('prompt', '')}{earlier.text}"}
+        if self.resume is not None:
+            return  # the checkpoint holds what stood beside the words
+        beside = [attachment_note(workspace, self.pictures)]
+        if "memory_search" in tools.names:
+            found = recalled(self.profile, self.words)
+            if found.text:
+                beside.append(found.text)
+                kept.audit.record("memory_recall", ids=list(found.ids))
+        parts = [{"text": text, "origin": "own"} for text in beside if text]
+        start["parts"] = [*objs(start["parts"]), *parts]
+
+    def _site(
+        self, lines: EngineLines, relay: TurnRelay, reply: str, *, complete: bool
+    ) -> tuple[str, object]:
+        """Return the reply with what becomes of a site it built, and the change to it."""
+        tools, changed = lines.tools, lines.seen.get("changed")
+        pages = any(str(path).endswith(".html") for path in changed) if changed else False
+        staged = SITES in lines.asked
+        if SITES not in tools.names or lines.outcome != "completed":
+            return reply, None
+        if not (staged or pages or lines.seen.get("built") is True):
+            return reply, None
+        try:
+            tools.finish(reply, complete=complete)
+            said = self._outcome(lines, relay)
+        except WorkspaceError:
+            log.warning("What became of a site in a web request is unknown.")
+            return (reply + INCOMPLETE if staged else reply), None
+        return str(said.get("reply", reply)), said.get("site_change")
+
+    def _outcome(self, lines: EngineLines, relay: TurnRelay) -> dict[str, Any]:
+        """Wait for the tools' word on a site, and give them the model's turn if they ask for it.
+
+        Raises:
+            ModelCancelledError: the request was stopped meanwhile.
+            WorkspaceError: they did not say.
+        """
+        ends = time.monotonic() + FINISH_S
+        while (said := lines.tools.finished(0.05)) is None:
+            if self.cancelled():
+                raise ModelCancelledError
+            if time.monotonic() > ends:
+                raise WorkspaceError
+            lines.tick()
+            relay.tick()
+        return said
+
+    def _read(self, process: Process, lines: EngineLines, relay: TurnRelay, wake: int) -> str:
         def tick() -> None:
             lines.tick()
             relay.tick()
@@ -377,7 +561,13 @@ class _Run:
         limit = self.sandbox.python.limits.worker_s()
         try:
             return read_reply(
-                fd, self.cancelled, lines, timeout=limit, feed=tick, longest=LONGEST_LINE
+                fd,
+                self.cancelled,
+                lines,
+                timeout=limit,
+                feed=tick,
+                longest=LONGEST_LINE,
+                wake=wake,
             )
         except ModelCancelledError:
             if not lines.outcome:

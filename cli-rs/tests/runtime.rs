@@ -1762,18 +1762,17 @@ fn a_very_long_answer_is_kept_when_it_reaches_the_limit() {
     let part = |text: &str| json!({"role":"assistant","content":text,"cut":true});
     let peer = serve(
         socket,
-        vec![part("One, "), part("two, "), part("three, "), part("four")],
+        (1..=13).map(|n| part(&format!("Line {n}\n"))).collect(),
     );
     let output = client
         .args(["--agent", "-p", "Count for a long time."])
         .output()
         .unwrap();
-    assert_eq!(peer.join().unwrap().len(), 4);
+    assert_eq!(peer.join().unwrap().len(), 13);
     let data: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(
-        data["reply"],
-        "One, two, three, four\n\nThat is as far as one reply goes. Ask me to go on."
-    );
+    let lines: String = (1..=13).map(|n| format!("Line {n}\n")).collect();
+    let end = "That is as far as one reply goes. Ask me to go on.";
+    assert_eq!(data["reply"], format!("{}\n\n{end}", lines.trim_end()));
 }
 
 #[test]

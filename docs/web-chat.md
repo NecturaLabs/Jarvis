@@ -53,8 +53,9 @@ the server.
 ### The Rust engine
 
 A request is answered by a Python worker or by the Rust engine, the agent of the terminal client
-([ADR 0073](adr/0073-jarvis-web-on-the-rust-engine.md)). The engine has files, search and commands so far. It has no web
-search, documents, sites or artifacts, so keep it to a test account. Build it in the checkout, name the
+([ADR 0073](adr/0073-jarvis-web-on-the-rust-engine.md)). The engine reads, writes, searches and runs commands itself, and the profile's
+other tools run beside it in the worker's sandbox. Its replies are not measured on the served model yet, so keep
+it to a test account. Build it in the checkout, name the
 account in `engine_accounts` under `[webchat]` and restart the server:
 
 ~~~sh

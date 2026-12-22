@@ -15,8 +15,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   status and hands the rest to the Python server. It is off by default: build it and set
   `server = "rust"` under `[webchat]`.
 - The Rust engine can answer requests in Jarvis Web in place of the Python worker, for everyone or for
-  the accounts you name. It works with files, search and commands so far and is off by default
-  (`engine` and `engine_accounts` under `[webchat]`).
+  the accounts you name, with the same tools. It is off by default (`engine` and `engine_accounts` under
+  `[webchat]`).
 - The interactive CLI shows each tool call with its command, file or address and
   the start of the result. Edits show the changed lines. Ctrl+O shows the rest. Words
   Jarvis writes between calls now appear, and the task list stays under the
@@ -1208,6 +1208,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A very long answer in the CLI goes on up to 12 times instead of three, without repeating the words around
+  each cut. What was already written stays when the rest cannot be fetched. An answer that repeats itself stops.
+- When an action worked but Jarvis found no words for it, the CLI says "Done." instead of showing an error.
+- A request from an editor that uses up its steps or tool calls ends with an answer from what was found
+  instead of an error.
 - Jarvis no longer sends you to the chat window, which is gone: PC audio is turned on in its settings
   (`jarvisctl pc-audio on`, or the panel in the bar), and changed plugins are used after `jarvisctl restart`.
 - The host's messages and docs name its own command, `jarvisctl`, where they said `jarvis`, and installs and

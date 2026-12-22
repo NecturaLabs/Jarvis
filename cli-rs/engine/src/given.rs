@@ -3,6 +3,8 @@ use crate::tools;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+/// Notes reach every later chat, so the engine's own checks belong to this name.
+const KEPT: &str = "remember";
 /// The engine answers these itself, so nobody else can define them.
 pub const OWN: [&str; 3] = ["no_action", "todo_write", "use_tools"];
 
@@ -75,6 +77,24 @@ impl Given {
             .or_else(|| named(&self.reworded, name))
             .or_else(|| tools::lookup(name))
     }
+    /// Where the text of a defined tool's result comes from: what the result says itself, or else
+    /// the definition. What is no plain word is text from outside.
+    pub fn origin<'a>(&'a self, name: &str, result: &'a Value) -> Option<&'a str> {
+        let tool = self.defined(name)?;
+        let origin = result.get("origin").unwrap_or(&tool["origin"]);
+        Some(origin.as_str().filter(|text| word(text)).unwrap_or("web"))
+    }
+    /// Whether a tool writes files of the user.
+    pub fn writes(&self, name: &str) -> bool {
+        let Some(tool) = self.defined(name) else {
+            return name == "write_file"
+                || tools::document(name)
+                || name.starts_with("workspace_") && self.acts(name);
+        };
+        tool["effect"] == true
+            && tool["group"] != "preview"
+            && matches!(tool["origin"].as_str(), Some("file" | "shell"))
+    }
     /// Whether a tool changes something.
     pub fn acts(&self, name: &str) -> bool {
         self.lookup(name).is_some_and(|tool| tool["effect"] == true)
@@ -103,11 +123,12 @@ fn named<'a>(tools: &'a [Value], name: &str) -> Option<&'a Value> {
         .find(|tool| tool["schema"]["function"]["name"] == name)
 }
 
+pub(crate) fn word(text: &str) -> bool {
+    (1..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+}
+
 fn entry(name: &str, definition: Definition) -> Result<Value, String> {
-    let word = |text: &str| {
-        (1..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
-    };
-    if !word(name) || OWN.contains(&name) {
+    if !word(name) || name == KEPT || OWN.contains(&name) {
         return Err("has a name it cannot have".into());
     }
     if !word(&definition.group) || !word(&definition.origin) {
@@ -129,8 +150,13 @@ fn entry(name: &str, definition: Definition) -> Result<Value, String> {
         .iter()
         .flatten()
         .chain(&definition.verbatim);
-    if let Some(field) = named.find(|field| fields[field.as_str()]["type"] != "string") {
-        return Err(format!("names {field:?}, which is no text argument"));
+    if let Some(field) = named.find(|field| {
+        !matches!(
+            fields[field.as_str()]["type"].as_str(),
+            Some("string" | "array" | "object")
+        )
+    }) {
+        return Err(format!("names {field:?}, which holds no text"));
     }
     Ok(
         json!({"schema":schema,"group":definition.group,"effect":definition.effect,

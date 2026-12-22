@@ -1,0 +1,120 @@
+"""What the user's words let one request change, decided by this server for the Rust engine.
+
+The Python worker asks the model once what a request wants before anything may change ("only
+answer", "run no commands", "only this folder"; `worker.task_check`) and holds every action to it
+(`Proof.allow`). The engine asks here before each edit and command, and so does the program that
+runs the other tools (`toolhost`), so both keep to one verdict. The model reads the user's own
+words for it and nothing else.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Final
+
+from jarvis.model import ModelCancelledError
+from jarvis.operations import OperationRefusedError, handling
+from jarvis_host.pc.boundary import Boundary
+from jarvis_host.webchat import worker
+from jarvis_host.webchat.chat import state_folder
+from jarvis_host.webchat.proof import UNFINISHED, Proof
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from pathlib import Path
+
+    from jarvis.operations import Request
+    from jarvis_host.webchat.engine_model import OwnCalls
+    from jarvis_host.webchat.store import Message
+
+log = logging.getLogger(__name__)
+
+WORKSPACE: Final = "/workspace"  # the user's folder, as the engine names it
+STOPPED: Final = "Stopped before it began."
+READ_ONLY: Final = "The workspace was read-only for this command."
+ONE_FOLDER: Final = "Only {} was writable, as the user asked."
+
+
+@dataclass(slots=True)
+class RequestLimits:
+    """One request's limits. The questions come from several threads and are answered in turn."""
+
+    profile: Path
+    workspace: Path
+    session: str
+    run: str
+    request: Request
+    history: list[Message]
+    calls: OwnCalls
+    _proof: Proof | None = None
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+    _new_words: bool = False
+
+    def _checked(self) -> Proof:
+        """Return the request's record, begun with the first question."""
+        if self._proof is None:
+            root = self.workspace
+            proof = self._proof = Proof(
+                Boundary(root, (root,), (root,), opens_every_name=True),
+                root=root,
+                session=self.session,
+                run=self.run,
+                words=self.request.typed,
+                resume=None,
+                recovering=False,
+                records=state_folder(self.profile) / "checks",
+            )
+            proof.change_check = worker.task_check(
+                proof, self.calls.model, self.calls.turn, self.history
+            )
+        if self._new_words:
+            self._new_words = False
+            self._proof.event({"event": "steered"}, 0)
+        return self._proof
+
+    def allows(self, name: str, args: Mapping[str, object]) -> dict[str, object]:
+        """Return the `checked` answer for an edit or command of the engine."""
+        asked = dict(args)
+        if isinstance(path := asked.get("path"), str):
+            asked["path"] = path.removeprefix(f"{WORKSPACE}/")
+        try:
+            with self._lock, handling(self.request):
+                allowed = self._checked().allow(name, asked)
+        except OperationRefusedError as exc:
+            return {"ok": False, "text": str(exc), "reason": exc.category or "denied"}
+        except ModelCancelledError:
+            return {"ok": False, "text": STOPPED, "reason": "cancelled"}
+        if allowed.get("read_only"):
+            return {"ok": True, "read_only": True, "text": READ_ONLY}
+        if folder := allowed.get("project"):
+            return {"ok": True, "folder": folder, "text": ONE_FOLDER.format(folder)}
+        return {"ok": True}
+
+    def scope(self) -> tuple[str, dict[str, str]]:
+        """Return what the words ask for, and what the check read in them, for the other tools."""
+        try:
+            with self._lock, handling(self.request):
+                proof = self._checked()
+                label = proof.change_check(self.request) if proof.change_check else UNFINISHED
+                return label, dict(proof.task)
+        except ModelCancelledError:
+            return "READ", {}
+
+    def steered(self) -> None:
+        """The user added words, so the next question is about all of them. Never waits."""
+        self._new_words = True
+
+    def intent(self) -> dict[str, str | int]:
+        """Return how the check went, in numbers and fixed words, for the usage page."""
+        return dict(self._proof.record.intent) if self._proof is not None else {}
+
+    def ended(self, *, complete: bool) -> None:
+        """Keep whether the request's work is done, for a later "go on"."""
+        if self._proof is None:
+            return
+        try:
+            self._proof.keep_goal(complete=complete)
+        except OperationRefusedError:
+            log.warning("What a web request left to do could not be kept.")

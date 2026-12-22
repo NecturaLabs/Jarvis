@@ -207,7 +207,8 @@ fn reach(read_only: bool, folder: Option<String>, _note: String) -> Result<Reach
 /// A result from the other side, without what the engine believes only of its own tools.
 pub fn received(mut result: Map<String, Value>) -> Value {
     result.retain(|key, value| {
-        !value.is_null() && !["tool_outcome", "model_text", "own_words"].contains(&key.as_str())
+        !value.is_null()
+            && !["tool_outcome", "model_text", "own_words", "images"].contains(&key.as_str())
     });
     if result.get("ok") == Some(&json!(false)) && !result.contains_key("text") {
         let reason = result.get("reason").and_then(Value::as_str);

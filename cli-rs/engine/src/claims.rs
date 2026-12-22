@@ -71,10 +71,13 @@ impl Guard {
             return;
         };
         self.called.insert(name.to_owned());
-        if matches!(
-            name,
-            "no_action" | "todo_write" | "use_tools" | "read_guide"
-        ) {
+        let defined = self.given.defined(name).is_some();
+        if !defined
+            && matches!(
+                name,
+                "no_action" | "todo_write" | "use_tools" | "read_guide"
+            )
+        {
             return;
         }
         let ok = result["ok"] == true
@@ -92,8 +95,11 @@ impl Guard {
             self.sources += result["read"].as_u64().unwrap_or(0) as usize;
         }
         // A tool of the other side in the group `preview` looks at a page as well.
-        let defined = self.given.defined(name).is_some();
-        let page = name.starts_with("preview_") || defined && spec["group"] == "preview";
+        let page = if defined {
+            spec["group"] == "preview"
+        } else {
+            name.starts_with("preview_")
+        };
         if spec["effect"] != true && name != "preview_inspect" && !page {
             return;
         }
@@ -123,8 +129,7 @@ impl Guard {
             return; // It never ran. A corrected call is a new attempt.
         }
         if ok {
-            let files = matches!(spec["origin"].as_str(), Some("file" | "shell"));
-            if name == "write_file" || defined && !page && spec["effect"] == true && files {
+            if self.given.writes(name) {
                 self.tested = false;
                 self.built = false;
                 self.watched = false;
@@ -199,6 +204,17 @@ impl Guard {
             "I couldn't confirm whether the action went through.".into()
         } else {
             "I couldn't confirm that the requested work was completed.".into()
+        }
+    }
+
+    /// What to say when something was done and the model has no words for it. None when nothing was.
+    pub fn wordless(&self) -> Option<String> {
+        if self.port.is_some() || self.uncertain {
+            Some(self.fallback())
+        } else if !self.missed.is_empty() {
+            Some("Some actions failed or were refused, so part of this may be unfinished.".into())
+        } else {
+            (self.wins > 0).then(|| "Done.".into())
         }
     }
 

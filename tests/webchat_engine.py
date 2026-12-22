@@ -13,7 +13,7 @@ import pytest
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis_host.webchat.engine import BUILT, EngineSandbox, problem
-from jarvis_host.webchat.sandbox import Sandbox
+from jarvis_host.webchat.sandbox import Sandbox, worker_command
 from jarvis_host.webchat.shell import BWRAP
 
 if TYPE_CHECKING:
@@ -67,9 +67,15 @@ def called(name: str, key: str = "", **args: object) -> dict[str, Any]:
 
 @dataclass
 class ListModel:
-    """Gives its answers in order and keeps what it was asked."""
+    """Gives its answers in order and keeps what it was asked.
+
+    `scope` is what it says when the server asks what the user's words allow, and `scopes` holds
+    those questions apart.
+    """
 
     answers: list[Any]
+    scope: dict[str, object] = field(default_factory=lambda: {"label": "CHANGE"})
+    scopes: list[dict[str, Any]] = field(default_factory=list)
     asked: list[list[dict[str, Any]]] = field(default_factory=list)
     given: list[dict[str, Any]] = field(default_factory=list)
 
@@ -81,6 +87,9 @@ class ListModel:
         Raises:
             ModelCancelledError: the call was stopped.
         """
+        if more.get("require_tool") == "workspace_intent":
+            self.scopes.append(json.loads(messages[1]["content"]))
+            return called("workspace_intent", "scope", **self.scope) | {"content": None}
         self.asked.append(messages)
         self.given.append({"tools": tools, **more})
         if cast("Callable[[], bool]", more["cancelled"])():
@@ -111,6 +120,12 @@ def engine_sandbox(root: Path, monkeypatch: pytest.MonkeyPatch) -> EngineSandbox
     """
     require_engine()
     monkeypatch.setattr("jarvis_host.webchat.engine_sandbox.SCOPE", ())
+
+    def without_scope(profile: Path, workspace: Path, **more: object) -> list[str]:
+        command = cast("Callable[..., list[str]]", worker_command)(profile, workspace, **more)
+        return command[command.index("--") + 1 :]
+
+    monkeypatch.setattr("jarvis_host.webchat.engine.worker_command", without_scope)
     folders = cast("Workspaces", Folders(root / "workspaces"))
     return EngineSandbox(Sandbox(folders), PROGRAM)
 

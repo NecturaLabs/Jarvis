@@ -7,12 +7,13 @@ tools and the limits are read.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import queue
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from jarvis.jsonutil import obj, objs
@@ -26,7 +27,7 @@ from jarvis.model import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Generator, Mapping
 
     from jarvis.model import Delta, StrataModel
     from jarvis_host.webchat.turns import TurnRelay
@@ -35,6 +36,7 @@ log = logging.getLogger(__name__)
 
 MAX_TOKENS: Final = 65_536 + 32_768  # the engine's own limits for a reply and for thinking
 CHARS_PER_TOKEN: Final = 4
+WAIT_S: Final = 0.1
 END_S: Final = 5.0  # a stopped call returns at once; the rest is for a slow socket
 
 
@@ -49,6 +51,7 @@ class Call:
     answer: dict[str, Any] | None = None
     began: float = 0.0
     took: float = 0.0
+    given: threading.Event | None = None  # of this server's own question, which only takes the turn
 
     @property
     def of_the_request(self) -> bool:
@@ -76,13 +79,25 @@ class ModelCalls:
     clock: Callable[[], float] = time.monotonic
     done: queue.SimpleQueue[Call] = field(default_factory=queue.SimpleQueue)
     written: Written | None = None
+    own: queue.SimpleQueue[Call] = field(default_factory=queue.SimpleQueue)  # from other threads
+    wake: Callable[[], None] = lambda: None  # has the reader's thread look at the queues
+    closed: bool = False
     _waiting: deque[Call] = field(default_factory=deque[Call])
-    _running: tuple[Call, threading.Thread] | None = None
+    _running: tuple[Call, threading.Thread | None] | None = None
     _characters: int = 0
 
     def ask(self, call: Call) -> None:
         """Put a call in line: it starts when the model's turn is given to this request."""
         self._waiting.append(call)
+        self._next()
+
+    def tick(self) -> None:
+        """Put this server's own questions in line. Runs on the reader's thread, as `ask` does."""
+        while not self.own.empty():
+            self._waiting.append(self.own.get())
+            self._next()
+
+    def _next(self) -> None:
         if self._running is None:
             self.relay().want()
 
@@ -96,12 +111,18 @@ class ModelCalls:
     def begin(self) -> None:
         """The turn is given: start the first call in line."""
         call = self._waiting.popleft()
+        call.began = self.clock()
+        self._characters, self.written = 0, None
+        if call.given is not None:
+            self._running = (call, None)
+            if call.stopped.is_set():  # nobody waits for it any more
+                self.done.put(call)
+            call.given.set()
+            return
         thread = threading.Thread(
             target=self._run, args=(call,), name="jarvis-model-call", daemon=True
         )
         self._running = (call, thread)
-        call.began = self.clock()
-        self._characters, self.written = 0, None
         thread.start()
 
     def over(self) -> None:
@@ -113,12 +134,14 @@ class ModelCalls:
 
     def close(self) -> None:
         """Stop what runs and wait for it, so nothing is asked of the model after the request."""
+        self.closed = True
         for call in self._waiting:
             call.stopped.set()
         if self._running is not None:
             call, thread = self._running
             call.stopped.set()
-            thread.join(END_S)
+            if thread is not None:
+                thread.join(END_S)
 
     def _run(self, call: Call) -> None:
         reply: dict[str, object]
@@ -132,6 +155,7 @@ class ModelCalls:
             reply = {"type": "model_error", "text": "The model did not answer.", "code": "model"}
         call.took = self.clock() - call.began
         self.done.put(call)  # known here before the engine acts on it
+        self.wake()
         self.write({**reply, "id": call.id})
 
     def _answer(self, call: Call) -> dict[str, Any]:
@@ -140,7 +164,10 @@ class ModelCalls:
         body = call.body
         thinking = _thinking(body)
         most = _count(body.get("max_tokens"), MAX_TOKENS) or MAX_TOKENS
-        return self.model.chat(
+        model = self.model
+        if body.get("temperature") == 0:  # a question with a fixed choice of answers
+            model = model.with_mode_settings(model.config.model_copy(update={"temperature": 0.0}))
+        return model.chat(
             objs(body.get("messages")),
             objs(body.get("tools")),
             require_tool=_required(body.get("tool_choice")),
@@ -166,6 +193,42 @@ class ModelCalls:
         seconds = self.clock() - running[0].began
         tokens = self._characters // CHARS_PER_TOKEN
         self.written = Written(doing, tokens, tokens / seconds if seconds > 1 else 0.0, seconds)
+
+
+@dataclass(slots=True)
+class OwnCalls:
+    """This server's own short questions about a request, in its turn and at its cost."""
+
+    calls: ModelCalls
+    spent: queue.SimpleQueue[dict[str, Any]] = field(default_factory=queue.SimpleQueue)
+    model: StrataModel = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Count what each answer took, as the worker does."""
+        self.model = replace(self.calls.model, on_answer=self.spent.put)
+
+    @contextlib.contextmanager
+    def turn(self) -> Generator[None]:
+        """Hold the model's turn for one question.
+
+        Raises:
+            ModelCancelledError: the request ended first.
+        """
+        given = threading.Event()
+        call = Call("", {}, 0.0, given=given)
+        self.calls.own.put(call)
+        self.calls.wake()
+        while not given.wait(WAIT_S):
+            if self.calls.closed:
+                call.stopped.set()
+                raise ModelCancelledError
+        try:
+            if call.stopped.is_set():
+                raise ModelCancelledError
+            yield
+        finally:
+            self.calls.done.put(call)
+            self.calls.wake()
 
 
 def _count(raw: object, most: int) -> int:

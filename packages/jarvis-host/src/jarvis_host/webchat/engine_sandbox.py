@@ -71,6 +71,8 @@ class Prepared:
 def commands_file(shared: str = SHARED) -> dict[str, object]:
     """Return what a command may see, in the format of `jarvis-engine --commands`."""
     trust = ("/etc/ssl", "/etc/ca-certificates")
+    everywhere = command_environment(WORKSPACE)
+    alone = command_environment("/tmp")  # ruff: ignore[hardcoded-temp-file] - as below
     return {
         "mounts": [
             {"from": "/usr", "to": "/usr"},
@@ -82,7 +84,9 @@ def commands_file(shared: str = SHARED) -> dict[str, object]:
         ],
         "links": {"/bin": "usr/bin", "/lib": "usr/lib", "/lib64": "usr/lib"},
         "unreadable": [f"/proc/{name}" for name in HOST_PROC if Path("/proc", name).exists()],
-        "environment": command_environment(WORKSPACE),
+        "environment": everywhere,
+        # Kept to one folder, a command has its caches in its own /tmp.
+        "one_folder": {k: v for k, v in alone.items() if v != everywhere[k]},
         "filter": f"{shared}/filter",
         "open_files": OPEN_FILES,
         "network": f"{shared}/{NETWORK}",

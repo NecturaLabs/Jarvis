@@ -12,22 +12,43 @@ pub fn lookup(name: &str) -> Option<&'static Value> {
         .iter()
         .find(|tool| tool["schema"]["function"]["name"] == name)
 }
-/// The arguments that say what a call acts on. Unless the catalog names them, that is every text
-/// that is neither a choice from a list nor the work itself, such as what a file holds.
-pub fn targets(spec: &Value) -> Vec<&str> {
-    if let Some(named) = spec["targets"].as_array() {
-        return named.iter().filter_map(Value::as_str).collect();
-    }
-    let work = spec["verbatim"].as_array().map_or(&[][..], Vec::as_slice);
-    let fields = spec["schema"]["function"]["parameters"]["properties"].as_object();
-    let free = |key: &str, field: &Value| {
-        field["type"] == "string" && field["enum"].is_null() && !work.iter().any(|name| name == key)
+/// The texts of a call that say what it acts on, also those in lists. Unless the catalog names
+/// their arguments, that is every text that is neither a choice from a list nor the work itself,
+/// such as what a file holds.
+pub fn targets<'a>(spec: &Value, args: &'a Value) -> Vec<&'a str> {
+    let listed = |key: &str, name: &str| {
+        let names = spec[key].as_array();
+        names.is_some_and(|names| names.iter().any(|known| known == name))
     };
-    let fields = fields.into_iter().flatten();
-    fields
-        .filter(|(key, field)| free(key, field))
-        .map(|(key, _)| key.as_str())
-        .collect()
+    let fields = &spec["schema"]["function"]["parameters"]["properties"];
+    let mut out = vec![];
+    for (name, value) in args.as_object().into_iter().flatten() {
+        let counts = if spec["targets"].is_array() {
+            listed("targets", name)
+        } else {
+            !listed("verbatim", name)
+        };
+        if counts {
+            free_text(&fields[name], value, &mut out);
+        }
+    }
+    out
+}
+fn free_text<'a>(field: &Value, value: &'a Value, out: &mut Vec<&'a str>) {
+    match value {
+        Value::String(text) if field["enum"].is_null() => out.push(text),
+        Value::Array(rows) => {
+            for row in rows {
+                free_text(&field["items"], row, out);
+            }
+        }
+        Value::Object(map) => {
+            for (key, value) in map {
+                free_text(&field["properties"][key], value, out);
+            }
+        }
+        _ => {}
+    }
 }
 pub fn media(name: &str) -> bool {
     name.starts_with("preview_") || name == "serve_site"
@@ -101,6 +122,8 @@ pub fn checkable(spec: &Value) -> bool {
             .iter()
             .any(|kind| value == kind),
         "description" => value.is_string(),
+        // A word for the model about what happens without the argument, and no rule.
+        "default" => true,
         "enum" => value.is_array(),
         "required" => value
             .as_array()
@@ -211,12 +234,16 @@ pub fn schemas(
         {
             continue;
         }
-        if media(name)
+        // A tool that the other side defines needs nothing here, whatever its name is.
+        let own = given.defined(name).is_none();
+        if own
+            && media(name)
             && (!preview
                 || !available(name)
                 || name == "serve_site"
                     && (!abilities.serves_sites || settings.denies("run_command")))
-            || document(name)
+            || own
+                && document(name)
                 && (!abilities.documents
                     || !access
                     || !documents_allowed(settings)

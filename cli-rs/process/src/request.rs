@@ -29,7 +29,8 @@ pub fn run(start: Start, place: Option<&Place>, link: &Arc<Link>) -> Value {
     match prepare(start, place, link) {
         Ok((rt, ask)) => carry_out(rt, ask, link),
         Err(error) => {
-            json!({"outcome":"failed","code":"invalid_start","error":format!("{error:#}")})
+            let why: String = format!("{error:#}").chars().take(1000).collect();
+            json!({"outcome":"failed","code":"invalid_start","error":why})
         }
     }
 }
@@ -332,10 +333,10 @@ fn fitting(mut out: Value, long: impl Fn(&Value) -> bool) -> Value {
         shorten(work);
     }
     for (key, less) in [
-        ("turn", Value::Null),
         ("receipts", json!([])),
         ("checks", json!([])),
         ("proof", json!({})),
+        ("turn", Value::Null),
     ] {
         if long(&out) {
             out[key] = less;
@@ -395,6 +396,8 @@ mod tests {
         ] {
             let out = whole(key);
             assert_eq!(out[key], left);
+            // The chat keeps the exchange unless that itself is too long.
+            assert_eq!(out["turn"].is_null(), key == "turn", "{key}");
             assert_eq!(out["reply"], "Done.", "{key}");
             assert_eq!(out["chat"]["data"]["summary"], "Before", "{key}");
         }

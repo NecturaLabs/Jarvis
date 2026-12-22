@@ -409,9 +409,15 @@ def speech_wanted(cfg: config.Config) -> Generator[None]:
 
 
 def worker_command(
-    profile: Path, workspace: Path, *, agent_browser: Path | None = None
+    profile: Path,
+    workspace: Path,
+    *,
+    agent_browser: Path | None = None,
+    module: str = "jarvis_host.webchat.worker",
 ) -> list[str]:
     """Return the command that starts one turn's worker in its own scope and sandbox.
+
+    `module` is the program: the worker, or `toolhost` beside the Rust engine.
 
     Raises:
         WorkspaceError: the shared files lead to a folder that is not `contracts`.
@@ -536,7 +542,7 @@ def worker_command(
         "-P",  # never import code from the writable working directory
         "-s",
         "-m",
-        "jarvis_host.webchat.worker",
+        module,
     ]
 
 
@@ -888,6 +894,12 @@ class ReplyLines(Protocol):
         ...
 
 
+def _heard(wake: int | None, ready: list[int]) -> None:
+    """Note that the reader was woken; it looks at everything that waits before it sleeps again."""
+    if wake is not None and wake in ready:
+        os.eventfd_read(wake)
+
+
 def read_reply(  # ruff: ignore[too-many-parameters] - the worker's pipe and what limits it
     fd: int,
     cancelled: Callable[[], bool],
@@ -897,11 +909,13 @@ def read_reply(  # ruff: ignore[too-many-parameters] - the worker's pipe and wha
     feed: Callable[[], None] = lambda: None,
     silent_s: float = ALIVE_S,
     longest: int = MAX_LINE,
+    wake: int | None = None,
 ) -> str:
     """Read the worker's events from `fd` until its reply is done; return the reply.
 
     The worker has `timeout` seconds, and the time its videos took to watch and its turns took to
     come besides. One that writes nothing for `silent_s` (its heartbeat comes every 10 s) is ended.
+    `feed` runs at least five times a second, and at once when the eventfd `wake` is written to.
 
     Raises:
         ModelCancelledError: the turn was stopped.
@@ -911,13 +925,17 @@ def read_reply(  # ruff: ignore[too-many-parameters] - the worker's pipe and wha
     start = seen = time.monotonic()
     pending = bytearray()
     relay = events.relay
+    sources = [fd] if wake is None else [fd, wake]
     # The time a video takes to watch, or the request waits for the model's turn, is the turn's
     # waiting, as it is the request's own in the worker.
     while time.monotonic() < start + timeout + _waited(events):
         if cancelled():
             raise ModelCancelledError
         feed()
-        if not select.select([fd], [], [], 0.05 if relay is not None and relay.asking else 0.2)[0]:
+        soon = 0.05 if relay is not None and relay.asking else 0.2
+        ready = select.select(sources, [], [], soon)[0]
+        if fd not in ready:
+            _heard(wake, ready)
             if time.monotonic() - seen > silent_s:
                 break  # no line, not even the heartbeat: the worker hangs
             continue

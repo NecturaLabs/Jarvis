@@ -321,6 +321,10 @@ def _web_help(op: Operation, *, guides: bool) -> Operation:
     return replace(op, description=description, parameters=params)
 
 
+class NoCommandsError(OperationRefusedError):
+    """The user ruled out commands in this request."""
+
+
 class _ExtraArtifactError(OperationRefusedError):
     """An out-of-scope artifact is independent of the requested site build."""
 
@@ -339,8 +343,12 @@ class Proof:
         resume: dict[str, object] | None,
         recovering: bool,
         change_check: Callable[[Request], str] | None = None,
+        records: Path | None = None,
     ) -> None:
-        """Read only this chat's state, with no preimages or browser handles restored."""
+        """Read only this chat's state, with no preimages or browser handles restored.
+
+        `records` is the folder of the profile's chats' states, for a process that is not in it.
+        """
         self.edits = Edits(root, boundary)
         self.complete = False
         self.generation = 0
@@ -355,7 +363,7 @@ class Proof:
         self._wrote_files = False
         self._rejected_edit: tuple[str, str, str] | None = None
         self.file = (
-            paths.xdg_state_home() / "jarvis" / "checks" / f"{session}.json"
+            (records or paths.xdg_state_home() / "jarvis" / "checks") / f"{session}.json"
             if SESSION_ID.fullmatch(session)
             else None
         )
@@ -435,6 +443,12 @@ class Proof:
             rec.prior_project_file = self._named_file(rec.prior_project)
         else:
             rec.unfinished_goal = ""
+
+    def keep_goal(self, *, complete: bool) -> None:
+        """Keep whether the request's work is done, for the next one to go on with it."""
+        self.complete = complete
+        self._remember_goal()
+        self._save()
 
     def _save(self) -> None:
         if self.file is None:
@@ -758,7 +772,7 @@ class Proof:
         """A fresh build may use the entry file this request produced."""
         return str(self.edits.root / path / "index.html") in self.outputs
 
-    def _checked(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    def allow(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         """Keep independent command and file restrictions for the current request.
 
         Raises:
@@ -801,14 +815,12 @@ class Proof:
     def _checked_command(self, scope: str, args: dict[str, Any]) -> dict[str, Any]:
         if self.task.get("no_commands") != "yes":
             return self._command_mode(scope, args)
-        self._add("run_command", args, None, "blocked").actual = "scope"
-        self._save()
         msg = (
             "Bash did not start: the user asked for no commands in this request. Trying a "
             "different command cannot change this. Say it did not run; do not describe it as a "
             "Bash failure or claim it is queued."
         )
-        raise OperationRefusedError(msg, category="scope")
+        raise NoCommandsError(msg, category="scope")
 
     def _command_mode(self, scope: str, args: dict[str, Any]) -> dict[str, Any]:
         checked = dict(args)
@@ -856,7 +868,7 @@ class Proof:
             if target.is_relative_to(self.edits.root / "artifacts") and ".." not in target.parts:
                 # Check the requested destination before an existing artifact needs
                 # a read or replacement review. Dispatch still rechecks this scope.
-                self._checked(op.name, args)
+                self._allowed(op.name, args)
             return self.edits.prepare(op, args)
         except OperationRefusedError as exc:
             if isinstance(exc, _ExtraArtifactError):
@@ -888,13 +900,26 @@ class Proof:
     def _attempt(self, op: Operation, args: dict[str, Any]) -> Result:
         name = op.name
         if name in WRITERS or name == "run_command":
-            args = self._checked(name, args)
+            args = self._allowed(name, args)
         if name in {"artifact_create", "artifact_update"} and ("part" in args or "more" in args):
             assembled = self._assemble(name, args)
             if assembled is None:
                 return Result(f"Buffered part {args['part']} for this request. Nothing saved yet.")
             args = assembled
         return self._dispatch(op, args)
+
+    def _allowed(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Return `allow`'s arguments, and record a command that was not to run.
+
+        Raises:
+            NoCommandsError: the user ruled commands out.
+        """
+        try:
+            return self.allow(name, args)
+        except NoCommandsError:
+            self._add("run_command", args, None, "blocked").actual = "scope"
+            self._save()
+            raise
 
     def _dispatch(self, op: Operation, args: dict[str, Any]) -> Result:
         rec = self.record

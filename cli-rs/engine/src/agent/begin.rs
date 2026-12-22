@@ -26,7 +26,7 @@ pub(super) enum Begin<'a> {
 }
 
 /// The request, then what the program around the engine adds to it.
-fn with(prompt: String, beside: &str) -> String {
+pub(super) fn with(prompt: String, beside: &str) -> String {
     if beside.is_empty() {
         return prompt;
     }
@@ -59,8 +59,8 @@ impl<H: Host> Runtime<H> {
         let mut limits = Limits {
             unlimited: self.abilities.unlimited,
             deadline: None,
-            steps: settings.max_steps.clamp(1, 100),
-            calls: settings.max_tool_calls.clamp(1, 200),
+            steps: settings.max_steps.max(1),
+            calls: settings.max_tool_calls.max(1),
         };
         if let Begin::Again { elapsed, .. } = &begin {
             self.before = *elapsed;

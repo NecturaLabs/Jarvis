@@ -30,6 +30,16 @@ process that reads hostile text the key and the network. Option 3 gives it the s
   among all requests stay its own. Before each model call, tool and action it checks the sign-in and the stop again.
 - For each command the server opens a proxy and closes it when the command is over. It keeps the record of
   outside text that decides which hosts stay shut ([ADR 0067](0067-the-workspace-is-the-limit.md)).
+- Tools that need the network or the profile run in a second sandbox, the worker's own (`toolhost.py`), started when
+  a request first needs one. They are the Python operations with their guards. The server passes on the engine's
+  calls and starts nothing the request was not offered. The engine never sees the profile.
+- What the user rules out in a request ("only answer", "run no commands", "only this folder") is asked of the model once,
+  by the server (`engine_scope.py`), with the worker's own question. The engine asks the server before each edit and
+  command, and the tools' sandbox gets the same answer.
+- A finished site is compared and handed over as before (`SiteTools.deliver`), and only if the engine saw nothing
+  fail or stay open.
+- The profile's instructions and tools are remembered by the server until the day, a setting or a file of the profile
+  changes, so most requests start without Python.
 - What the page and the chat get of a request passes the checks a worker's lines pass (`WorkerEvents`). The arguments of a call,
   the thinking and the token counts come from the model's answers, which pass through the server.
 - A turn is kept in the same fields by both, so either can go on with a chat the other answered.
@@ -38,11 +48,13 @@ process that reads hostile text the key and the network. Option 3 gives it the s
 
 - **Good:** the key and the network are out of the sandbox, and going back is one setting.
 - **Bad:** while both exist, a change to how requests run has to be made twice or wait for the switch.
+- **Bad:** a request that uses such a tool starts Python after all, once.
 - **Bad:** the engine's file tools have other names and texts than the Python worker's. The effect on
   replies has to be measured on the served model before the switch.
 
 ## Related
 
 - [ADR 0071](0071-the-engine-is-a-process.md): the protocol and what the other side must check
-- `webchat/engine.py`, `engine_sandbox.py`, `engine_network.py`, `engine_model.py`, `engine_turn.py`, `engine_chat.py`
+- `webchat/engine.py`, `engine_sandbox.py`, `engine_network.py`, `engine_model.py`, `engine_turn.py`, `engine_chat.py`,
+  `engine_scope.py`, `engine_tools.py`, `toolhost.py`
 - [Web chat](../web-chat.md) and the [configuration](../configuration.md#webchat-the-programs-behind-jarvis-web)

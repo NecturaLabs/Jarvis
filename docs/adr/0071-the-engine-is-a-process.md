@@ -70,7 +70,9 @@ The web server still treats every message as if the sandbox's user had written i
 6. names the origin of every text in a request that the user did not write, and sends only the user's own words as `steer`.
    It repeats two refusals of the engine: no note (`remember`) in words the user did not write, and no site published
    once a request has read text from outside
-7. treats `event`, `finish` and the turn in it as text from the sandbox when it shows or saves them
+7. treats `event`, `finish` and the turn in it as text from the sandbox when it shows or saves them. The turn's marks
+   `outside`, `private` and `pictures` can only add to what the other side knows itself of the tools it ran, the parts it
+   sent and the earlier turns, and never take from it
 8. writes its own audit event for each tool it runs, and does not take the engine's events as proof
 9. keeps checkpoints and chats with the account they belong to, limits their size, and never lets a message name
    another account

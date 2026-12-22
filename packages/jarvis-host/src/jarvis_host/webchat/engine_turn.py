@@ -12,9 +12,10 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import threading
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Final, Protocol
+from typing import TYPE_CHECKING, Any, Final
 
 from jarvis.agent.constants import MAINTENANCE
 from jarvis.agent.hooks import CallShown, Progress
@@ -23,7 +24,7 @@ from jarvis.model import ModelCancelledError, ModelError
 from jarvis.policy import Origin
 from jarvis_host.activity import progress_parts
 from jarvis_host.webchat.engine_chat import kept_summary, kept_turn
-from jarvis_host.webchat.engine_model import Call, ModelCalls
+from jarvis_host.webchat.engine_model import Call, ModelCalls, OwnCalls
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.steps import CATEGORIES, COMPACTING, OperationSteps
 from jarvis_host.webchat.usage import Spent
@@ -36,6 +37,8 @@ if TYPE_CHECKING:
     from jarvis.audit import AuditLog
     from jarvis.operations import Request
     from jarvis.transcript import Transcript
+    from jarvis_host.webchat.engine_scope import RequestLimits
+    from jarvis_host.webchat.engine_tools import HostTools
     from jarvis_host.webchat.sandbox import WorkerEvents
     from jarvis_host.webchat.steering import Steering
     from jarvis_host.webchat.turns import TurnRelay
@@ -47,7 +50,10 @@ LONGEST_LINE: Final = 34 * 1024 * 1024  # a checkpoint may be 32 MiB
 PROGRESS_S: Final = 0.2
 LONGEST_KEY: Final = 64
 # The engine's name of a tool, where the page and the chat's steps know it by another.
-STEP_NAMES: Final = {"list_files": "list_dir", "read_guide": "read_skill"}
+STEP_NAMES: Final = {"list_files": "list_dir", "keep_instruction": "remember"}
+# The lines of the tools' sandbox that the page or this server acts on. It may write no others.
+RELAYED: Final = frozenset({"shown_image", "watch"})
+ORIGINS: Final = frozenset(origin.value for origin in Origin)
 _LAST_WORDS: Final = frozenset({"event", "audit", "steered", "alive"})
 OWN_TOOLS: Final = frozenset({"no_action", "todo_write", "use_tools"})
 _ENDED: Final = {
@@ -67,24 +73,6 @@ _REASONS: Final = {
 }
 
 
-class ToolRunner(Protocol):
-    """Runs the tools the engine leaves to this server."""
-
-    results: queue.SimpleQueue[tuple[str, str, dict[str, object]]]  # question, call and result
-
-    def start(self, question: str, call: Mapping[str, object]) -> None:
-        """Run a `tool_call`; its result comes in `results`."""
-        ...
-
-    def cancel(self, question: str) -> None:
-        """Stop it."""
-        ...
-
-    def close(self) -> None:
-        """End every tool still running."""
-        ...
-
-
 @dataclass(slots=True)
 class Kept:
     """Where a request is recorded, as the Python agent records it in the profile."""
@@ -101,17 +89,22 @@ class EngineLines:
     id: str
     events: WorkerEvents
     model: ModelCalls
+    own: OwnCalls
+    limits: RequestLimits
+    tools: HostTools
     request: Request
     kept: Kept
     write: Callable[[Mapping[str, object]], None]
     cancelled: Callable[[], bool]
     window: int
-    tools: ToolRunner | None = None
     steering: Steering | None = None
     steers: list[str] = field(default_factory=list[str])  # those the engine has taken, in order
     clock: Callable[[], float] = time.monotonic
     outcome: str = ""  # of a finished request
     stopping: bool = False  # only the engine's last words are still taken
+    seen: dict[str, Any] = field(default_factory=dict[str, Any])  # `finish.proof`
+    done: dict[str, object] = field(default_factory=dict[str, object])  # for the chat
+    asked: set[str] = field(default_factory=set[str])  # the names of the tools that ran there
     steps: OperationSteps = field(default_factory=OperationSteps)
     _sent: list[str] = field(default_factory=list[str])  # steers sent, by their place
     _calls: dict[str, tuple[str, dict[str, Any]]] = field(
@@ -122,6 +115,7 @@ class EngineLines:
     _checkpoint: dict[str, object] | None = None
     _origins: set[str] = field(default_factory=set[str])
     _private: bool = False
+    _strict: dict[str, bool] = field(default_factory=dict[str, bool])  # known before a restart
     _written: list[float] = field(default_factory=lambda: [0.0, 0.0])
     _outcomes: dict[str, int] = field(default_factory=dict[str, int])
     _told_at: float = 0.0
@@ -132,6 +126,7 @@ class EngineLines:
         self._handlers = {
             "model_call": self._model_call,
             "tool_call": self._tool_call,
+            "check": self._check,
             "read_results": self._read_results,
             "approve": self._approve,
             "cancel": self._cancel,
@@ -184,16 +179,16 @@ class EngineLines:
 
     def tick(self) -> None:
         """Pass on what ended or went on elsewhere: model calls, tools and the user's words."""
-        while True:
-            try:
-                self._answered(self.model.done.get_nowait())
-            except queue.Empty:
-                break
-        while self.tools is not None:
-            try:
-                self._tool_ended(*self.tools.results.get_nowait())
-            except queue.Empty:
-                break
+        self.model.tick()
+        for call in _taken(self.model.done):
+            self._answered(call)
+        for answer in _taken(self.own.spent):
+            self._tell({"spent": Spent.from_usage(answer.get("usage")).entry()})
+        for ended in _taken(self.tools.results):
+            self._tool_ended(*ended)
+        for line in _taken(self.tools.relayed):
+            if not RELAYED.isdisjoint(obj(json.loads(line))):
+                self.events.accept(line)
         for words in self.steering.pending() if self.steering is not None else ():
             self._sent.append(words)
             self._say("steer", id=str(len(self._sent)), text=words)
@@ -228,8 +223,7 @@ class EngineLines:
 
     def _cancel(self, message: dict[str, Any]) -> None:
         self.model.cancel(message.get("id"))
-        if self.tools is not None:
-            self.tools.cancel(_key(message))
+        self.tools.cancel(_key(message))
 
     def _answered(self, call: Call) -> None:
         self.model.over()
@@ -273,28 +267,46 @@ class EngineLines:
     # Tools
 
     def _tool_call(self, message: dict[str, Any]) -> None:
-        """Start a tool of this server for a call the model made, never for one it did not.
-
-        Raises:
-            WorkspaceError: this request was given no such tool.
-        """
+        """Start a tool of this server. `HostTools` refuses one this request does not have."""
         self._stop_check()
-        if self.tools is None:
-            raise WorkspaceError
+        self.asked.add(str(message.get("name", "")))
         self.tools.start(_key(message), message)
 
+    def _check(self, message: dict[str, Any]) -> None:
+        """Say whether an edit or command of the engine may begin. The model may be asked."""
+        self._stop_check()
+        key, name, args = _key(message), str(message.get("name", "")), obj(message.get("args"))
+
+        def decide() -> None:
+            self._say("checked", id=key, **self.limits.allows(name, args))
+
+        threading.Thread(target=decide, name="jarvis-web-check", daemon=True).start()
+
     def _tool_ended(self, question: str, call: str, result: dict[str, object]) -> None:
-        origin = str(result.get("origin", "outside"))
-        if origin != Origin.TOOL_STATUS.value:
+        self._tell({"web_state": result.pop("web_state", None)})
+        origin = str(result.get("origin", ""))
+        if origin != "own":
+            origin = origin if origin in ORIGINS else Origin.WEB.value
             self._origins.add(origin)
+            # What only this text names is no wish of the user's, for a command's hosts either.
+            self.request.saw(origin, str(result.get("text", "")))
         if call and self._checkpoint is not None:  # a restart from now on finds it
             obj(self._checkpoint["finished"])[call] = result
             self._save()
         self._say("tool_result", id=question, result=result)
 
     def _approve(self, message: dict[str, Any]) -> None:
-        # Nobody is asked in Jarvis Web: what may run was decided before the request began.
-        self._say("approval", id=_key(message), hash=message.get("hash"), answer="deny")
+        """Answer for the user, whom nobody asks in Jarvis Web.
+
+        What may run was decided with the offer: a yes goes only to an action of a tool this request
+        has. The tool's own checks still come after it, and the engine's edits and commands have
+        theirs in `_check`.
+        """
+        self._stop_check()
+        action = obj(message.get("action"))
+        ours = action.get("kind") == "remote" and action.get("op") in self.tools.names
+        answer = "once" if ours else "deny"
+        self._say("approval", id=_key(message), hash=message.get("hash"), answer=answer)
 
     def _read_results(self, message: dict[str, Any]) -> None:
         self._say("pages", id=_key(message), pages=[])
@@ -367,6 +379,8 @@ class EngineLines:
         for words in self._sent[len(self.steers) : taken]:
             self.steers.append(words)
             self.request.added(words)
+            self.limits.steered()
+            self.tools.added(words)
             self.kept.transcript.user(
                 self.kept.session, words, origin=Origin.OWNER_SPEECH.value, steering=True
             )
@@ -383,6 +397,9 @@ class EngineLines:
     def begin(self, resume: Mapping[str, object] | None) -> None:
         """Note, before the engine starts, that it is the one that answers this request."""
         self._checkpoint = dict(resume) if resume else self._fresh(None)
+        known = obj(self._checkpoint.get("provenance"))
+        self._origins.update(o for o in known.get("outside", []) if isinstance(o, str))
+        self._strict = {key: True for key in ("private", "pictures") if known.get(key) is True}
         self._save()
 
     def _fresh(self, state: object) -> dict[str, object]:
@@ -399,7 +416,8 @@ class EngineLines:
         if self._checkpoint is not None:
             origins = sorted(self._origins)
             self._checkpoint["steers"] = list(self.steers)
-            self._checkpoint["provenance"] = {"outside": origins, "private": self._private}
+            private = self._private or "private" in self._strict
+            self._checkpoint["provenance"] = {"outside": origins, "private": private}
             if self.events.checkpoint is not None:
                 self.events.checkpoint(dict(self._checkpoint))
 
@@ -411,7 +429,10 @@ class EngineLines:
         """
         self.tick()
         self.outcome, code = str(message.get("outcome", "")), str(message.get("code", ""))
+        self.seen = obj(message.get("proof"))
         memory = kept_turn(message.get("turn"))
+        if memory is not None:
+            memory.update(self._strict)  # never less than what was known before a restart
         if self.outcome == "stopped" or code == "revoked":
             if self.events.web_turn is not None and memory is not None:
                 self.events.web_turn.memory = _stopped(memory, objs(message.get("receipts")))
@@ -425,12 +446,23 @@ class EngineLines:
             "outcomes": self._outcomes,
             **({"tps": made / (ms / 1000)} if made and ms else {}),
         }
-        done: dict[str, object] = {"done": reply, "stats": stats}
+        done: dict[str, object] = {"stats": stats}
+        self.done = done
         if memory is not None:
             done["memory"] = memory
         if (summary := kept_summary(message.get("chat"))) is not None:
             done["summary"] = summary
-        return self.events.accept(json.dumps(done).encode()) or reply
+        return reply
+
+    def close(self, reply: str, change: object) -> str:
+        """Hand the reply on, with what the chat keeps and a change to one of the user's sites."""
+        self.tick()
+        if intent := self.limits.intent():
+            obj(self.done["stats"])["intent"] = intent
+        site = {"site_change": change} if change else {}
+        return (
+            self.events.accept(json.dumps({"done": reply, **self.done, **site}).encode()) or reply
+        )
 
 
 def _stopped(turn: dict[str, Any], receipts: list[dict[str, Any]]) -> dict[str, Any]:
@@ -458,6 +490,16 @@ def _failed(code: str, error: str) -> str:
     if code in {"model", "no_answer", "invalid_response"} or not error:
         return MAINTENANCE
     return error
+
+
+def _taken[T](waiting: queue.SimpleQueue[T]) -> list[T]:
+    """Return what a queue holds now."""
+    found = []
+    while True:
+        try:
+            found.append(waiting.get_nowait())
+        except queue.Empty:
+            return found
 
 
 def _key(message: Mapping[str, object]) -> str:
