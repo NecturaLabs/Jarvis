@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import logfiles
 from jarvis.agent.longrun import heard_row
-from jarvis.jsonutil import obj, objs
+from jarvis.jsonutil import json_line, obj, objs, read_json
 from jarvis.model import ModelCancelledError
 from jarvis_host.childlog import ChildLog
 from jarvis_host.hostprogram import log_level
@@ -158,7 +158,7 @@ class HostTools:
 
     def write(self, message: Mapping[str, object]) -> None:
         """Send one message."""
-        self.write_line(json.dumps(message, ensure_ascii=False).encode() + b"\n")
+        self.write_line(json_line(message))
 
     def write_line(self, line: bytes) -> None:
         """Send one line; a host that does not read its input is ended."""
@@ -296,7 +296,7 @@ class HostTools:
                 )
 
     def _line(self, line: bytes) -> None:
-        message = obj(json.loads(line))
+        message = obj(read_json(line))
         if "ready" in message:
             self._said = obj(message["ready"])
             self._ready.set()

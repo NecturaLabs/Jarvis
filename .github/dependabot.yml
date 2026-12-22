@@ -33,6 +33,10 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    ignore:
+      # num-rational 0.4.2, its newest, turns fractions into floats and back only for num-bigint 0.4.
+      - dependency-name: num-bigint
+        versions: [">=0.5"]
     open-pull-requests-limit: 5
     groups:
       cargo-minor-and-patch:

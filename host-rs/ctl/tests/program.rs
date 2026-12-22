@@ -1,4 +1,4 @@
-//! `jarvisctl` as Python starts it.
+//! `jarvis-ctl` as Python starts it.
 
 use std::{
     io::Write as _,
@@ -9,7 +9,7 @@ use std::{
 use serde_json::Value;
 
 fn run(home: &Path, args: &[&str], input: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_jarvisctl"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_jarvis-ctl"))
         .args(args)
         .env_clear()
         .env("HOME", home)
@@ -81,7 +81,7 @@ fn it_says_its_version_and_takes_nothing_else() {
     let said = run(home.path(), &["--version"], "");
     assert!(
         said.stdout
-            .starts_with(b"jarvisctl 0.1.0 protocol 1 sources ")
+            .starts_with(b"jarvis-ctl 0.1.0 protocol 1 sources ")
     );
     for args in [&[][..], &["status"], &["settings"]] {
         assert_eq!(run(home.path(), args, "").status.code(), Some(2));

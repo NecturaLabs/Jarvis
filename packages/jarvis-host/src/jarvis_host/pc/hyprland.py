@@ -10,13 +10,15 @@ import os
 import re
 import socket
 from pathlib import Path
-from typing import cast
+from typing import Final, cast
 
+from jarvis import contract
 from jarvis.jsonutil import obj, objs
 
-HYPR_TIMEOUT_S = 0.5
-STABLE_ID = re.compile(r"[0-9a-f]{1,16}")  # a window's stable id, as `grim -T` takes it
-MAX_HYPR_BYTES = 4 * 1024 * 1024
+HYPR_TIMEOUT_S: Final[float] = contract.DESKTOP["limits"]["answer_s"]
+# A window's stable id, as `grim -T` takes it.
+STABLE_ID: Final = re.compile(contract.DESKTOP["stable_id"])
+MAX_HYPR_BYTES: Final[int] = contract.DESKTOP["limits"]["answer_bytes"]
 
 
 def socket_path() -> Path | None:

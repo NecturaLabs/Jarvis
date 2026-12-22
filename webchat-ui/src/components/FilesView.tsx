@@ -28,7 +28,7 @@ import {
   Upload,
   WrapText,
   X,
-} from "lucide-react";
+} from "@/lib/icons";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { ReplyContent } from "@/components/ReplyContent";
 import { LoadError } from "@/components/ui/load-error";
