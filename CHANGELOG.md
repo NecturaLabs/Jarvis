@@ -1281,6 +1281,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   In the `jarvis` client, too, excerpts stand in for what no longer fits.
 - In the `jarvis` client a request begins with what the model server counted before in the same chat. A chat that still fits
   is no longer cut or summarized because its size was guessed too high.
+- When the oldest exchanges of a long conversation cannot be summarized, Jarvis forgets several at once and not one after
+  each reply. The model server then reads the whole conversation again only once in many requests.
 - When the Rust engine's program goes missing or no longer fits while Jarvis Web runs, the Python worker answers, as it does
   when that is so at the start. The engine answers again once its program is back.
 - The audit log of Jarvis Web takes only the Rust engine's own decisions from it, not any event the engine names.
