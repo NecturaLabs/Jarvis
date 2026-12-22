@@ -350,7 +350,9 @@ def test_ctrl_c_ends_it_while_the_program_is_tried(command: Path, tmp_path: Path
         f'mv "{group}.new" "{group}"\nexec sleep 30\n',
     )
     keyboard, terminal = pty.openpty()
-    on_it = ["/usr/bin/setsid", "--ctty", command, "logs"]  # becomes the command
+    # Each becomes the next. A shell starts what it runs in the background deaf to Ctrl+C.
+    hears = ["/usr/bin/env", "--default-signal=INT"]
+    on_it = ["/usr/bin/setsid", "--ctty", *hears, command, "logs"]
     with subprocess.Popen(
         on_it, stdin=terminal, stdout=terminal, stderr=terminal, env={}
     ) as started:
