@@ -9,6 +9,7 @@ import signal
 import threading
 import time
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -20,7 +21,7 @@ from jarvis.agent import Hooks, Limits, Steer
 from jarvis.agent.claims import model_failure
 from jarvis.agent.constants import NO_ACTION, STOPPED_REPLY, TOO_LONG
 from jarvis.audit import AuditLog
-from jarvis.config import AgentConfig, Config
+from jarvis.config import EFFORTS, AgentConfig, Config
 from jarvis.longterm.store import MemoryStore
 from jarvis.memory import Turn
 from jarvis.model import Delta, ModelCancelledError, ModelError
@@ -28,9 +29,9 @@ from jarvis.operations import Notice, Operation, Registry, Result
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.secretfile import ensure_api_key
-from jarvis_host import app
+from jarvis_host import app, modes
 from jarvis_host.app import no_action_operation, strata_key_file
-from jarvis_host.cli import doctor
+from jarvis_host.cli import doctor, frontends
 from jarvis_host.engineagent import LOST, EngineAgent
 from jarvis_host.personaprompt import WEB_VIA
 
@@ -67,7 +68,7 @@ class Model:
         tools: list[dict[str, Any]],
         **more: Any,  # ruff: ignore[any-type] - all that `StrataModel.chat` takes
     ) -> dict[str, Any]:
-        self.asked.append(messages)
+        self.asked.append(list(messages))
         self.more.append({"tools": tools, **more})
         given = self.answers.pop(0)
         said_no = more.get("cancelled") or (lambda: False)
@@ -418,6 +419,50 @@ def test_the_model_reads_the_conversation_as_ever(reader: str) -> None:
     assert model.asked[0][1:-1] == remembered
 
 
+@pytest.mark.parametrize("effort", EFFORTS)
+@pytest.mark.parametrize("mode", modes.MODES)
+def test_an_editor_gets_the_same_calls_at_every_effort(
+    effort: str, mode: Mode, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[object] = []
+    for engine in ("python", "rust"):
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / engine))
+        session, agent = _editor(engine, mode)
+        model = Model([called("time_now"), said("It is noon.")])
+        agent._model = cast("Any", model)
+        session.set_folder("/srv/tide")
+        session.set_effort(effort)
+
+        assert session.handle("what time is it?", Hooks(draft=lambda _text: None)) == "It is noon."
+
+        same = ("thinking", "max_tokens", "require_tool")
+        asked.append([model.asked[0], [{key: more[key] for key in same} for more in model.more]])
+        assert session.history() == [("what time is it?", "It is noon.")]
+
+    assert asked[0] == asked[1]
+
+
+def test_an_editor_sees_the_plan_and_goes_on_from_a_kept_conversation(tmp_path: Path) -> None:
+    plans: list[list[tuple[str, str]]] = []
+    session, agent = _editor("rust", "coding")
+    session.follow_plan(lambda todos: plans.append([(todo.content, todo.status) for todo in todos]))
+    rows = [{"content": "Fix it", "status": "in_progress"}]
+    done = [{"content": "Fix it", "status": "completed"}]
+    plan = [called("todo_write", todos=todos) for todos in (rows, done)]
+    agent._model = cast("Any", Model([*plan, said("That is all.")]))
+
+    assert session.handle("fix it", Hooks()) == "That is all."
+
+    assert plans == [[("Fix it", "in_progress")], [("Fix it", "completed")]]
+    session.save(tmp_path / "kept.json")
+    other, agent = _editor("rust", "coding")
+    assert other.load(tmp_path / "kept.json")
+    model = Model([said("The test.")])
+    agent._model = cast("Any", model)
+    assert other.handle("what did you fix?", Hooks()) == "The test."
+    assert "fix it" in _words(model.asked[0])
+
+
 def test_words_heard_in_pc_audio_do_not_reach_the_engine(tmp_path: Path) -> None:
     model = Model([])
     agent, _ = _agent(model)
@@ -463,6 +508,16 @@ def test_a_long_written_answer_is_taken_whole() -> None:
     agent, _ = _agent(model)
 
     assert agent.handle("a long story", Hooks()) == reply
+
+
+def _editor(engine: str, mode: Mode) -> tuple[Any, EngineAgent]:
+    chosen = _config(engine=engine, engine_program=str(PROGRAM))
+    if mode == "normal":
+        session: Any = frontends._NormalSession(chosen, "s1")
+    else:
+        ready = SimpleNamespace(ready=lambda _hooks: (chosen, ""))
+        session = frontends._CodingSession(chosen, "s1", cast("Any", ready))
+    return session, cast("EngineAgent", session._agent)
 
 
 def test_the_engine_answers_only_where_it_is_chosen() -> None:

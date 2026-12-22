@@ -194,7 +194,7 @@ class EngineAgent(EngineTold):
         body = {**body, "tools": self._as_ever(body)}
         only_answers = False
         if asked:
-            only_answers, body = self._as_it_may_answer(work, body)
+            only_answers, body = self._as_it_may_answer(work, self._thinks_as_set(body))
             work.goes_on = False
             tools = self._read = objs(body.get("tools"))
             turn.estimate = tokens(json.dumps(tools)) + sum(
@@ -246,6 +246,16 @@ class EngineAgent(EngineTold):
         words = only_answers or self._beyond(calls, takes)
         work.again = message if words and self._repeated(calls) else None
         return _in_words(message) if words else message
+
+    def _thinks_as_set(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Give an effort the tokens the settings give it: of a middle one the engine guesses."""
+        levels = (self._limits.thinking, *self._limits.raised)
+        effort, tokens = body.get("reasoning_effort"), body.get("reasoning_budget_tokens")
+        level = next((level for level in levels if level and level.effort == effort), None)
+        if level is None or not isinstance(tokens, int):
+            return body
+        most = int(body.get("max_tokens") or 0) - tokens + level.tokens
+        return {**body, "reasoning_budget_tokens": level.tokens, "max_tokens": most}
 
     def _as_it_may_answer(
         self, work: Work, body: Mapping[str, Any]
