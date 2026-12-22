@@ -4,17 +4,20 @@ import asyncio
 import contextlib
 import json
 import socket
+import sqlite3
 import ssl
 import stat
 import threading
 import time
 from http.server import BaseHTTPRequestHandler
+from pathlib import Path
 from typing import TYPE_CHECKING, cast, override
 
 import h2.config
 import h2.connection
 import h2.errors
 import h2.events
+import h2.settings
 import httpx
 import pytest
 from aioquic.asyncio.client import connect as quic_connect
@@ -48,7 +51,6 @@ from jarvis_host.webchat.transport import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Sequence
     from contextlib import AbstractAsyncContextManager, AbstractContextManager
-    from pathlib import Path
 
     from aioquic.asyncio.protocol import QuicStreamHandler
     from aioquic.quic.connection import QuicConnection
@@ -317,6 +319,131 @@ def test_a_body_past_the_limit_is_refused_and_one_within_it_is_passed_on(
                 _h3_call(srv.port, cert, "POST", "/api/image", body=b"x" * size)
             )
             assert headers[":status"] == str(status)
+
+
+@pytest.mark.parametrize("extra", [50, -1])
+def test_http3_does_not_act_on_a_body_of_another_length_than_it_says(
+    h3_server: tuple[Secure, Path, str], extra: int
+) -> None:
+    srv, cert, origin = h3_server
+    body = json.dumps({"version": TERMS_VERSION}).encode()
+    headers = [
+        (b"origin", origin.encode()),
+        (b"content-type", b"application/json"),
+        (b"content-length", str(len(body)).encode()),
+    ]
+    sent = body + b" " * extra if extra > 0 else body[:extra]
+
+    async def refusal() -> dict[str, str]:
+        async with _h3_connect(srv.port, cert) as client:
+            assert isinstance(client, _HeldH3Client)
+            asked = asyncio.create_task(
+                client.request(
+                    "POST", f"127.0.0.1:{srv.port}", "/api/consent", headers=headers, body=sent
+                )
+            )
+            closed = asyncio.create_task(client.wait_closed())
+            await asyncio.wait({asked, closed}, return_when=asyncio.FIRST_COMPLETED)
+            if asked.done():
+                return asked.result()[0]
+            asked.cancel()
+            return {}
+
+    # One ends the stream, the other the whole connection: neither answers.
+    malformed = {":reset": str(int(ErrorCode.H3_MESSAGE_ERROR))}
+    assert asyncio.run(refusal()) == (malformed if isinstance(srv, front.FrontServer) else {})
+    consent = srv.site.root / "consent.sqlite3"
+    if consent.exists():
+        with contextlib.closing(sqlite3.connect(consent)) as db:
+            assert db.execute("SELECT count(*) FROM consent").fetchone() == (0,)
+
+
+def test_http2_an_upload_refused_early_hears_why(h3_server: tuple[Secure, Path, str]) -> None:
+    _, cert, origin = h3_server
+    context = ssl.create_default_context(cafile=str(cert))
+    with httpx.Client(http2=True, verify=context, trust_env=False) as client:
+        reply = client.post(
+            f"{origin}/api/consent",
+            content=b"x" * 5_000_000,
+            headers={"Origin": origin, "Content-Type": "application/json"},
+        )
+        assert reply.status_code == 400
+        assert client.get(f"{origin}/api/status").json()["online"] is True
+
+
+LARGEST_FILE = "/wake-engine.wasm.gz"  # 3.8 MB
+READERS = 4 * 32  # who take nothing of it
+
+
+def _resident_mib(pid: int) -> int:
+    status = Path(f"/proc/{pid}/status").read_text(encoding="utf-8")
+    return int(status.partition("VmRSS:")[2].split()[0]) // 1024
+
+
+def _ask_h2(port: int, cert: Path) -> ssl.SSLSocket:
+    context = ssl.create_default_context(cafile=str(cert))
+    context.set_alpn_protocols(["h2"])
+    sock = context.wrap_socket(
+        socket.create_connection(("127.0.0.1", port), timeout=10), server_hostname="127.0.0.1"
+    )
+    conn = h2.connection.H2Connection()
+    conn.initiate_connection()
+    conn.update_settings({h2.settings.SettingCodes.INITIAL_WINDOW_SIZE: 0})
+    for number in range(32):
+        conn.send_headers(1 + 2 * number, _get_headers(port), end_stream=True)
+    sock.sendall(conn.data_to_send())
+    return sock
+
+
+def _get_headers(port: int) -> list[tuple[str, str]]:
+    authority = f"127.0.0.1:{port}"
+    return [
+        (":method", "GET"),
+        (":scheme", "https"),
+        (":authority", authority),
+        (":path", LARGEST_FILE),
+    ]
+
+
+async def _ask_h3(port: int, cert: Path, held: contextlib.AsyncExitStack) -> None:
+    cfg = QuicConfiguration(is_client=True, alpn_protocols=list(H3_ALPN), max_stream_data=1)
+    cfg.load_verify_locations(cafile=str(cert))
+    client = await held.enter_async_context(
+        quic_connect("127.0.0.1", port, configuration=cfg, create_protocol=_H3Client)
+    )
+    assert isinstance(client, _H3Client)
+    for _ in range(32):
+        asked = client.request("GET", f"127.0.0.1:{port}", LARGEST_FILE)
+        held.push_async_callback(_dropped, asyncio.create_task(asked))
+
+
+async def _dropped(task: asyncio.Task[object]) -> None:
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+
+@needs_program
+@pytest.mark.parametrize("protocol", ["h2", "h3"])
+def test_readers_who_take_nothing_share_one_copy_of_a_file(tmp_path: Path, protocol: str) -> None:
+    cert, key = ensure_self_signed_cert(tmp_path / "tls")
+
+    async def ask_all(port: int, pid: int) -> int:
+        async with contextlib.AsyncExitStack() as held:
+            for _ in range(READERS // 32):
+                if protocol == "h3":
+                    await _ask_h3(port, cert, held)
+                else:
+                    held.callback((await asyncio.to_thread(_ask_h2, port, cert)).close)
+            most = 0
+            for _ in range(10):
+                await asyncio.sleep(0.1)
+                most = max(most, _resident_mib(pid))
+            return most
+
+    with _through_rust(Site("", tmp_path, ChatService(_model())), cert, key) as srv:
+        before = _resident_mib(srv.pid)
+        after = asyncio.run(ask_all(srv.port, srv.pid))
+    assert after - before < 48  # a copy each would be 480
 
 
 def test_a_request_the_server_drops_is_a_bad_gateway(

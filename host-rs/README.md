@@ -14,6 +14,7 @@ Holds Jarvis Web's address in front of the Python server
 | `main.rs` | Start and end |
 | `link.rs` | The private socket to the Python server and its messages |
 | `door.rs` | Which requests are answered here, and those answers |
+| `files.rs` | The page's files, one copy for everyone reading |
 | `plain.rs` | HTTP/1.1, and passing a connection on byte for byte |
 | `tls.rs` | TLS, HTTP/2 and HTTP/3 |
 | `streams.rs` | One HTTP/2 or HTTP/3 request passed on as HTTP/1.1 |

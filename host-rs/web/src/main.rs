@@ -5,6 +5,7 @@
 //! itself goes back to the Python server on a socket of its own.
 
 mod door;
+mod files;
 mod head;
 mod link;
 mod plain;

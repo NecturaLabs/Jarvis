@@ -28,7 +28,7 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   host code (ADR 0061), and a change to the server does not build the client on six systems. Both
   may use the crates that hold shared facts.
 - `[webchat] server` is `python` or `rust`, with `python` as the default. `webchat/front.py` starts
-  `jarvis-web` with no arguments, an empty environment and one private socket pair as its standard
+  `jarvis-web` with an empty environment and one private socket pair as its standard
   input. The socket pair has no name, so nothing else can connect to it.
 - The Python server opens the listening sockets and passes them over the pair, with what the program
   must know: the site's origins, the page's files and their types, and the header values. The
@@ -44,6 +44,9 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   already written for up to two seconds and ends. The Python server starts a crashed program again
   while new connections wait in the listening socket. After five crashes in a minute it serves the
   address itself. It does the same when the program is missing or speaks another protocol.
+- Everyone reading a page file at the same time shares one copy of it, and HTTP/3 takes 64
+  connections, as many as HTTPS over TCP. So a client that asks for files and takes nothing holds
+  little of the program's memory.
 - A stop signal does not end the program, because the Python server still tells open pages that it
   is stopping.
 
@@ -59,7 +62,9 @@ sits behind a tunnel that speaks HTTP/1.1, so only a direct HTTPS setup uses it.
   on the maintainer's PC, that adds about 5 µs to a round trip on an open connection.
 - **Bad:** the program must be built or installed beside the Python environment.
 - Over HTTP/2 and HTTP/3, a malformed request now ends its stream with a protocol error, as the
-  standards ask, where the Python server answered some with 400.
+  standards ask. The Python server answered some with 400 and closed the whole connection for others.
+- When an HTTP/3 client cancels a reply, `h3` tells the program only when it next writes. If that client
+  also grants no more data, the Python server's thread waits up to 60 seconds longer than before.
 
 ## Related
 

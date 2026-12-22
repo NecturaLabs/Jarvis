@@ -1,5 +1,6 @@
 """The Rust program at Jarvis Web's address: the same answers, and what happens when a half ends."""
 
+import errno
 import json
 import os
 import re
@@ -113,6 +114,10 @@ REQUESTS: dict[str, tuple[str | bytes | None, ...]] = {
     "a file asked in pieces": ("GE", "T /mark.svg HT", f"TP/1.1\r\n{HOST}", "\r\n"),
     "a file, then no more": (f"GET /mark.svg HTTP/1.1\r\n{HOST}\r\n", None),
     "another host": ("GET / HTTP/1.1\r\nHost: evil.example.test\r\n\r\n",),
+    "a space after the host": ("GET /mark.svg HTTP/1.1\r\nHost: chat.example.test \r\n\r\n",),
+    "a tab after the host": ("GET /mark.svg HTTP/1.1\r\nHost: chat.example.test\t\r\n\r\n",),
+    "two spaces before the host": ("GET /mark.svg HTTP/1.1\r\nHost:  chat.example.test\r\n\r\n",),
+    "a space after the page": (f"GET /chat.css HTTP/1.1\r\n{HOST}Origin: {PAGE} \r\n\r\n",),
     "no host": ("GET / HTTP/1.1\r\n\r\n",),
     "two hosts": (f"GET / HTTP/1.1\r\n{HOST}{HOST}\r\n",),
     "a host of another case": ("GET / HTTP/1.1\r\nHost: CHAT.example.test\r\n\r\n",),
@@ -274,6 +279,52 @@ def test_after_too_many_crashes_https_is_served_too(
 
 
 @needs_program
+def test_a_program_that_no_socket_can_be_made_for_is_given_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_: object) -> None:
+        raise OSError(errno.EMFILE, os.strerror(errno.EMFILE))
+
+    with _serving(tmp_path, rust=True) as running:
+        assert isinstance(running, FrontServer)
+        monkeypatch.setattr(front.socket, "socketpair", full)
+        os.kill(running.pid, signal.SIGKILL)
+        assert b'"online": true' in _get(running.port)
+
+
+@needs_program
+def test_a_status_without_a_thread_to_tell_it_is_still_answered(
+    rust: FrontServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = threading.Thread.start
+
+    def none_left(thread: threading.Thread) -> None:
+        if thread.name == "jarvis-web-status":
+            raise RuntimeError
+        start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", none_left)
+    for _ in range(2):
+        assert b'"online": true' in _get(rust.port)
+
+
+@needs_program
+def test_no_program_started_meanwhile_gets_a_request(
+    rust: FrontServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept: list[bool] = []
+    take = Server.process_request
+
+    def note(self: Server, request: socket.socket, client: tuple[str, int]) -> None:
+        kept.append(request.get_inheritable())
+        take(self, request, client)
+
+    monkeypatch.setattr(Server, "process_request", note)
+    _get(rust.port, "/api/me")
+    assert kept == [False]
+
+
+@needs_program
 def test_a_stop_signal_alone_does_not_end_the_program(rust: FrontServer) -> None:
     # systemd sends it to both at once, and the Python server still has pages to tell.
     pid = rust.pid
@@ -365,6 +416,22 @@ def test_without_a_usable_program_the_python_server_serves(
     said = capsys.readouterr().out
     assert "The Python server holds the address" in said
     assert why in said
+
+
+def test_the_program_is_named_by_its_whole_path_and_told_nothing_of_the_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SOMETHING_OF_THE_SERVER", "1")
+    says = f'[ -z "$SOMETHING_OF_THE_SERVER" ] && echo jarvis-web 0.1.0 protocol {front.PROTOCOL}'
+    path = _script(tmp_path / "jarvis-web", says)
+    assert not front.problem(path)
+    monkeypatch.chdir(tmp_path)
+    for name in ("jarvis-web", "./jarvis-web"):  # it would mean another file in another folder
+        with pytest.raises(ValueError, match="whole path"):
+            WebchatConfig(program=name)
+    assert (
+        front.program(WebchatConfig(program="~/bin/jarvis-web")) == Path.home() / "bin/jarvis-web"
+    )
 
 
 def test_python_alone_is_what_no_setting_gives(tmp_path: Path) -> None:

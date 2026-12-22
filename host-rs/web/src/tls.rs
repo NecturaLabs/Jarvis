@@ -37,19 +37,22 @@ use crate::{
     head::ReplyHead,
     link::Certificate,
     plain::{self, STALL},
-    streams::{self, Answer, Body},
+    streams::{self, Answer, Body, Fault},
 };
 
 const STREAMS: u32 = 32;
 /// HTTP/3 lets a client open more, and each one past `STREAMS` is answered with 503.
 const QUIC_STREAMS: u32 = 128;
-const TCP_CONNECTIONS: usize = 64;
+/// Over TCP, and as many again over QUIC.
+const CONNECTIONS: usize = 64;
 const HANDSHAKE: Duration = Duration::from_secs(60);
 const IDLE: Duration = Duration::from_secs(60);
 const REQUEST_HEAD: Duration = Duration::from_secs(10);
 const LARGEST_HEADERS: u32 = 64 * 1024;
 /// What the server keeps of replies on one connection until the client says they arrived.
 const UNACKNOWLEDGED: u64 = 2 * 1024 * 1024;
+/// What a client may send on one connection before the Python server has taken it.
+const UNREAD: u32 = 1024 * 1024;
 
 pub struct Tls {
     /// With HTTP/2 offered, and for a client that asks only for protocols unknown here, without.
@@ -89,6 +92,8 @@ impl Tls {
         transport
             .max_idle_timeout(Some(IDLE.try_into()?))
             .max_concurrent_bidi_streams(QUIC_STREAMS.into())
+            .stream_receive_window(UNREAD.into())
+            .receive_window(UNREAD.into())
             .send_window(UNACKNOWLEDGED);
         config.transport_config(Arc::new(transport));
         socket.set_nonblocking(true)?;
@@ -115,7 +120,7 @@ impl Tls {
 /// Serves HTTPS over TCP until the task ends.
 pub async fn accept(listener: TcpListener, tls: Tls, door: Arc<Door>) {
     let tls = Arc::new(tls);
-    let slots = Arc::new(Semaphore::new(TCP_CONNECTIONS));
+    let slots = Arc::new(Semaphore::new(CONNECTIONS));
     loop {
         let client = plain::next(&listener).await;
         let (tls, door, slots) = (Arc::clone(&tls), Arc::clone(&door), Arc::clone(&slots));
@@ -237,10 +242,14 @@ impl Answer for Http2Answer {
         ended.map_err(io::Error::other)
     }
 
-    fn cut(&mut self) {
+    fn cut(&mut self, whose: Fault) {
+        let reason = match whose {
+            Fault::Client => Reason::PROTOCOL_ERROR,
+            Fault::Server => Reason::INTERNAL_ERROR,
+        };
         match &mut self.stream {
-            Some(stream) => stream.send_reset(Reason::INTERNAL_ERROR),
-            None => self.respond.send_reset(Reason::INTERNAL_ERROR),
+            Some(stream) => stream.send_reset(reason),
+            None => self.respond.send_reset(reason),
         }
     }
 
@@ -263,14 +272,20 @@ fn response(reply: ReplyHead) -> Response<()> {
 
 /// Serves HTTP/3 until the task ends.
 pub async fn accept_quic(endpoint: quinn::Endpoint, door: Arc<Door>) {
+    let slots = Arc::new(Semaphore::new(CONNECTIONS));
     while let Some(incoming) = endpoint.accept().await {
         // A client first shows that it receives at the address it writes from.
         if !incoming.remote_address_validated() {
             let _ = incoming.retry();
             continue;
         }
+        let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
+            incoming.refuse(); // full: the client goes on over TCP
+            continue;
+        };
         let door = Arc::clone(&door);
         tokio::spawn(async move {
+            let _slot = slot;
             if let Ok(connection) = incoming.await {
                 let _ = http3(connection, door).await;
             }
@@ -344,8 +359,11 @@ impl Answer for Http3Answer {
             .map_err(io::Error::other)
     }
 
-    fn cut(&mut self) {
-        self.0.stop_stream(Code::H3_INTERNAL_ERROR);
+    fn cut(&mut self, whose: Fault) {
+        self.0.stop_stream(match whose {
+            Fault::Client => Code::H3_MESSAGE_ERROR,
+            Fault::Server => Code::H3_INTERNAL_ERROR,
+        });
     }
 
     /// The library tells only at the next piece that the client stopped the reply.

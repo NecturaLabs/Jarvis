@@ -1,6 +1,6 @@
 //! Which requests this program answers itself, and those answers.
 
-use std::{io, path::PathBuf, sync::Arc, time::Duration};
+use std::{io, mem, sync::Arc, time::Duration};
 
 use bytes::Bytes;
 use tokio::{
@@ -9,6 +9,7 @@ use tokio::{
 };
 
 use crate::{
+    files::Files,
     head::LARGEST_HEAD,
     link::{Hello, Link},
 };
@@ -48,14 +49,17 @@ pub struct Reply {
 
 pub struct Door {
     hello: Hello,
+    files: Files,
     link: Arc<Link>,
     requests: Semaphore,
 }
 
 impl Door {
-    pub fn new(hello: Hello, link: Arc<Link>) -> Self {
+    pub fn new(mut hello: Hello, link: Arc<Link>) -> Self {
+        let files = Files::new(mem::take(&mut hello.assets));
         Self {
             hello,
+            files,
             link,
             requests: Semaphore::new(REQUESTS as usize),
         }
@@ -86,7 +90,7 @@ impl Door {
     /// of an address it serves, whole, from a host of the site. Anything else is handed on as it
     /// came, so its answer cannot differ.
     pub fn look(&self, read: &[u8]) -> Look {
-        look(&self.hello, read)
+        look(&self.hello, &self.files, read)
     }
 
     /// The answer to a request `look` gave this program, or `None` when it has none after all.
@@ -95,13 +99,8 @@ impl Door {
             let status = self.link.status().await?;
             return Some(self.reply(wanted, "application/json", status));
         }
-        let (file, kind) = self.asset(&wanted.path)?;
-        let body = tokio::fs::read(file).await.ok()?;
-        Some(self.reply(wanted, kind, body.into()))
-    }
-
-    fn asset(&self, path: &str) -> Option<&(PathBuf, String)> {
-        self.hello.assets.get(path)
+        let (kind, body) = self.files.read(&wanted.path).await.ok()?;
+        Some(self.reply(wanted, kind, body))
     }
 
     fn reply(&self, wanted: &Wanted, kind: &str, body: Bytes) -> Reply {
@@ -134,7 +133,7 @@ impl Door {
     }
 }
 
-fn look(hello: &Hello, read: &[u8]) -> Look {
+fn look(hello: &Hello, files: &Files, read: &[u8]) -> Look {
     const START: &[u8] = b"GET /";
     if !read.starts_with(&START[..read.len().min(START.len())]) {
         return Look::HandOn;
@@ -154,7 +153,14 @@ fn look(hello: &Hello, read: &[u8]) -> Look {
     let Some(path) = target.and_then(|target| target.split(['?', '#']).next()) else {
         return Look::HandOn;
     };
-    if path != STATUS && !hello.assets.contains_key(path) {
+    if path != STATUS && !files.has(path) {
+        return Look::HandOn;
+    }
+    // A space at the end of a line is part of a value to the Python server, and not to the parser.
+    if read
+        .windows(2)
+        .any(|bytes| matches!(bytes, b" \r" | b"\t\r"))
+    {
         return Look::HandOn;
     }
     if !read.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
@@ -198,15 +204,17 @@ fn look(hello: &Hello, read: &[u8]) -> Look {
 mod tests {
     use super::*;
 
-    fn hello() -> Hello {
-        serde_json::from_value(serde_json::json!({
+    fn site() -> (Hello, Files) {
+        let mut hello: Hello = serde_json::from_value(serde_json::json!({
             "hosts": [["chat.test", true], ["127.0.0.1:8765", false]],
             "page": "https://page.test",
             "content_security_policy": "", "permissions_policy": "",
             "assets": {"/": ["/ui/index.html", "text/html"]},
             "connections": 1, "largest_body": 1, "tls": null,
         }))
-        .unwrap()
+        .unwrap();
+        let files = Files::new(mem::take(&mut hello.assets));
+        (hello, files)
     }
 
     fn own(secure: bool, from_page: bool) -> Look {
@@ -219,8 +227,8 @@ mod tests {
 
     #[test]
     fn only_a_whole_plain_get_of_its_own_addresses_is_answered_here() {
-        let hello = hello();
-        let look = |request: &str| look(&hello, request.as_bytes());
+        let (hello, files) = site();
+        let look = |request: &str| look(&hello, &files, request.as_bytes());
         assert_eq!(
             look("GET /?link=failed HTTP/1.1\r\nHost: chat.test\r\n\r\n"),
             own(true, false)
@@ -240,6 +248,8 @@ mod tests {
             "GET / HTTP/1.1\r\nHost: other.test\r\n\r\n",
             "GET / HTTP/1.1\r\nHost: chat.test\r\nHost: chat.test\r\n\r\n",
             "GET / HTTP/1.1\r\nHost: chat.test\r\nExpect: 100-continue\r\n\r\n",
+            "GET / HTTP/1.1\r\nHost: chat.test \r\n\r\n",
+            "GET / HTTP/1.1\r\nHost: chat.test\r\nOrigin: https://page.test\t\r\n\r\n",
             "GET / HTTP/1.1\r\nHost: chat.test\r\n folded: 1\r\n\r\n",
         ] {
             assert_eq!(look(request), Look::HandOn, "{request:?}");
@@ -248,22 +258,23 @@ mod tests {
 
     #[test]
     fn a_request_is_read_no_further_than_it_takes_to_decide() {
-        let hello = hello();
+        let (hello, files) = site();
         let whole = b"GET / HTTP/1.1\r\nHost: chat.test\r\n\r\n";
         for end in 0..whole.len() {
-            assert_eq!(look(&hello, &whole[..end]), Look::More, "{end}");
+            assert_eq!(look(&hello, &files, &whole[..end]), Look::More, "{end}");
         }
-        assert_eq!(look(&hello, b"POST"), Look::HandOn);
+        assert_eq!(look(&hello, &files, b"POST"), Look::HandOn);
         let long = [b"GET /".as_slice(), &[b'a'; LONGEST_LINE]].concat();
-        assert_eq!(look(&hello, &long), Look::HandOn);
+        assert_eq!(look(&hello, &files, &long), Look::HandOn);
         let many = [&whole[..16], &b"X-A: b\r\n".repeat(LARGEST_HEAD / 8)].concat();
-        assert_eq!(look(&hello, &many), Look::HandOn);
+        assert_eq!(look(&hello, &files, &many), Look::HandOn);
     }
 
     #[test]
     fn an_origin_said_twice_is_not_the_pages() {
+        let (hello, files) = site();
         let twice = "Origin: https://page.test\r\n".repeat(2);
         let request = format!("GET / HTTP/1.1\r\nHost: chat.test\r\n{twice}\r\n");
-        assert_eq!(look(&hello(), request.as_bytes()), own(true, false));
+        assert_eq!(look(&hello, &files, request.as_bytes()), own(true, false));
     }
 }

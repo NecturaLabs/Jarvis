@@ -1,12 +1,13 @@
 //! One request on a stream of an HTTP/2 or HTTP/3 connection.
 
-use std::{future::Future, io};
+use std::{future::Future, io, time::Duration};
 
 use bytes::{Buf, Bytes, BytesMut};
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode, request};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     net::unix::OwnedReadHalf,
+    time::timeout,
 };
 
 use crate::{
@@ -17,6 +18,8 @@ use crate::{
 const PIECE: usize = 16 * 1024;
 const PAGE_PIECE: usize = 64 * 1024;
 const LONGEST_CHUNK_LINE: usize = 1024;
+/// How long a client may pause in the rest of a body nobody reads any more.
+const PAUSE: Duration = Duration::from_secs(10);
 
 /// What a client sends after the head of its request.
 pub trait Body: Send {
@@ -32,14 +35,23 @@ pub trait Answer: Send {
     fn piece(&mut self, piece: Bytes) -> impl Future<Output = io::Result<()>> + Send;
     fn end(&mut self) -> impl Future<Output = io::Result<()>> + Send;
     /// Ends the stream with an error, so that half a reply never looks like a whole one.
-    fn cut(&mut self);
+    fn cut(&mut self, whose: Fault);
     /// Returns when the client no longer wants the reply.
     fn unwanted(&mut self) -> impl Future<Output = ()> + Send;
+}
+
+/// Whose doing it is that a stream ends early.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fault {
+    Client,
+    Server,
 }
 
 enum Ended {
     Done,
     TooLarge,
+    /// The body is not as long as the request said.
+    Malformed,
     /// The client is gone, or no longer listens.
     Gone,
 }
@@ -47,21 +59,38 @@ enum Ended {
 /// Answers one request, or lets the Python server answer it.
 pub async fn serve(
     request: &request::Parts,
-    body: impl Body,
+    mut body: impl Body,
     mut answer: impl Answer,
     door: &Door,
 ) -> io::Result<()> {
-    let _under_way = door.enter().await;
-    let Some(head) = head::as_http1(request) else {
+    let under_way = door.enter().await;
+    if let Some(head) = head::as_http1(request) {
+        if let Look::Own(wanted) = door.look(&head)
+            && let Some(reply) = door.answer(&wanted).await
+        {
+            send(reply, &mut answer).await?;
+        } else {
+            let length = head::length(request);
+            pass_on(&head, length, &mut body, &mut answer, door).await?;
+        }
+    } else {
         let refused = ReplyHead::empty(StatusCode::BAD_REQUEST);
-        return answer.head(refused, true).await;
-    };
-    if let Look::Own(wanted) = door.look(&head)
-        && let Some(reply) = door.answer(&wanted).await
-    {
-        return send(reply, &mut answer).await;
+        answer.head(refused, true).await?;
     }
-    pass_on(&head, body, answer, door).await
+    drop(under_way);
+    drain(body, door.largest_body()).await;
+    Ok(())
+}
+
+/// Reads and drops what is left of a body once its answer is sent. Some clients send all of it
+/// before they read the answer, and take a stream that ends before that for a failure.
+async fn drain(mut body: impl Body, most: usize) {
+    let mut dropped = 0;
+    while dropped <= most
+        && let Ok(Ok(Some(piece))) = timeout(PAUSE, body.next()).await
+    {
+        dropped += piece.len();
+    }
 }
 
 async fn send(reply: Reply, answer: &mut impl Answer) -> io::Result<()> {
@@ -92,8 +121,9 @@ async fn send(reply: Reply, answer: &mut impl Answer) -> io::Result<()> {
 
 async fn pass_on(
     head: &[u8],
-    mut body: impl Body,
-    mut answer: impl Answer,
+    length: Option<u64>,
+    body: &mut impl Body,
+    answer: &mut impl Answer,
     door: &Door,
 ) -> io::Result<()> {
     let Ok(server) = door.hand_on().await else {
@@ -111,7 +141,13 @@ async fn pass_on(
                     if sent > door.largest_body() {
                         return Ended::TooLarge;
                     }
+                    if length.is_some_and(|length| sent as u64 > length) {
+                        return Ended::Malformed;
+                    }
                     heard = heard && to_server.write_all(&piece).await.is_ok();
+                }
+                Ok(None) if length.is_some_and(|length| (sent as u64) < length) => {
+                    return Ended::Malformed;
                 }
                 Ok(None) => break,
                 Err(_) => return Ended::Gone,
@@ -122,7 +158,7 @@ async fn pass_on(
     };
     let mut started = false;
     let ended = tokio::select! {
-        ended = down(from_server, &mut answer, &mut started, head.starts_with(b"HEAD ")) => ended,
+        ended = down(from_server, answer, &mut started, head.starts_with(b"HEAD ")) => ended,
         ended = up => ended,
     };
     match ended {
@@ -130,9 +166,13 @@ async fn pass_on(
             let refused = ReplyHead::empty(StatusCode::PAYLOAD_TOO_LARGE);
             answer.head(refused, true).await
         }
+        Ended::Malformed => {
+            answer.cut(Fault::Client);
+            Err(io::ErrorKind::InvalidData.into())
+        }
         Ended::TooLarge | Ended::Gone => {
-            answer.cut();
-            Ok(())
+            answer.cut(Fault::Server);
+            Err(io::ErrorKind::ConnectionAborted.into())
         }
         Ended::Done => Ok(()),
     }

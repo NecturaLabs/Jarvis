@@ -5,7 +5,26 @@ name: Host programs
 on:
   workflow_dispatch:
   push:
-    branches: ["bugfix/**", "feature/**", "refactor/**", "build/**", "chore/**"]
+    branches:
+      - "feature/**"
+      - "bugfix/**"
+      - "hotfix/**"
+      - "refactor/**"
+      - "test/**"
+      - "chore/**"
+      - "ci/**"
+      - "build/**"
+      - "perf/**"
+      - "revert/**"
+    paths:
+      - "host-rs/**"
+      - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
+      - "tests/front_*.py"
+      - "tests/test_webchat_front.py"
+      - "tests/test_webchat_http3.py"
+      - ".github/workflows/host-programs.yml"
+  pull_request:
+    branches: [dev]
     paths:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"

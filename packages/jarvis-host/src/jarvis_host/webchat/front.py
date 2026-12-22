@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import os
 import socket
 import subprocess
 import threading
@@ -62,7 +63,12 @@ def problem(path: Path) -> str:
         return f"there is no program at {path}"
     try:
         said = subprocess.run(
-            [str(path), "--version"], capture_output=True, text=True, timeout=START_S, check=True
+            [str(path), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=START_S,
+            check=True,
+            env={},
         ).stdout.split()
     except OSError, subprocess.SubprocessError, ValueError:
         return f"{path} does not run"
@@ -194,7 +200,11 @@ class FrontServer:
         }
 
     def _start(self) -> tuple[socket.socket, subprocess.Popen[bytes]]:
-        link, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        try:
+            link, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        except OSError as exc:
+            msg = f"no socket to {self._path}: {exc.strerror}"
+            raise FrontError(msg) from None
         with theirs:
             try:
                 # It gets nothing of this process but the socket, and its errors go to the same log.
@@ -209,9 +219,9 @@ class FrontServer:
                 link.close()
                 msg = problem(self._path) or f"{self._path}: {exc.strerror}"
                 raise FrontError(msg) from None
-        self._listeners[0].listen(BACKLOG)
         link.settimeout(START_S)
         try:
+            self._listeners[0].listen(BACKLOG)
             hello = json.dumps(self._hello()).encode()
             socket.send_fds(link, [hello], [listener.fileno() for listener in self._listeners])
             ready = link.recv(64) == b"ready"
@@ -244,16 +254,15 @@ class FrontServer:
         link = self._link
         while True:
             try:
-                said, sockets, _, _ = socket.recv_fds(link, 64, 1, socket.MSG_CMSG_CLOEXEC)
+                said, sockets, _, _ = socket.recv_fds(link, 64, 1)
             except OSError:
                 break
             if not said:
                 break
             if said == b"status":
-                threading.Thread(
-                    target=self._tell_status, args=(link,), name="jarvis-web-status", daemon=True
-                ).start()
+                self._ask_status(link)
             elif sockets:
+                os.set_inheritable(sockets[0], False)  # ruff: ignore[boolean-positional-value-in-call] - as sockets made here are
                 self._take(socket.socket(fileno=sockets[0]))
         link.close()
         code = _end(self._process)
@@ -270,6 +279,16 @@ class FrontServer:
         except OSError, RuntimeError:  # no thread to be had: this request alone fails
             LOG.exception("A web request could not be taken.")
             self._backend.shutdown_request(request)
+
+    def _ask_status(self, link: socket.socket) -> None:
+        teller = threading.Thread(
+            target=self._tell_status, args=(link,), name="jarvis-web-status", daemon=True
+        )
+        try:
+            teller.start()
+        except RuntimeError:  # no thread to be had
+            with contextlib.suppress(OSError):
+                link.sendall(b"null")
 
     def _tell_status(self, link: socket.socket) -> None:
         status: object = None  # as an answer too: the program then hands the requests on

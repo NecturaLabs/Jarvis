@@ -56,7 +56,7 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0045](0045-model-narrates-its-research.md) | The model narrates its research in a look-up's own `progress` argument, said while the look-up runs, and asks for a thorough look with `depth`, whose ceilings stay in code | accepted; amended by 0052 (long runs) |
 | [0046](0046-browser-chat-profiles.md) | Isolated profiles for browser chat on the existing Strata model | accepted; amended by 0052 (long runs) |
 | [0047](0047-browser-chat-google-login.md) | Link Discord and Google sign-ins to one browser profile | accepted |
-| [0048](0048-webchat-transport-and-egress.md) | Use HTTP/3 and TLS for web chat, with checked public egress from profile tools | accepted |
+| [0048](0048-webchat-transport-and-egress.md) | Use HTTP/3 and TLS for web chat, with checked public egress from profile tools | accepted; amended by 0070 |
 | [0049](0049-webchat-shows-steps-in-full.md) | The web chat shows each step of a reply in full: its call, its result and the thinking | accepted |
 | [0050](0050-webchat-markdown-and-math-libraries.md) | Parse web chat replies with markdown-it and typeset their math with KaTeX | accepted |
 | [0051](0051-webchat-switches-coding-mode-itself.md) | The web chat has no Coding switch; Jarvis moves each chat into coding mode and back itself (amends 0017) | proposed · amended by 0066 |

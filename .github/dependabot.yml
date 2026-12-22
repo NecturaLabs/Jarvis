@@ -24,6 +24,18 @@ updates:
     groups:
       actions-minor-and-patch:
         update-types: [minor, patch]
+  # The host's Rust programs: one of them holds a network address.
+  - package-ecosystem: cargo
+    directory: /host-rs
+    labels: [dependencies]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
   # The pinned SearXNG image (deploy/searxng/compose.yaml); its digest moves with the tag.
   - package-ecosystem: docker-compose
     directory: /deploy/searxng

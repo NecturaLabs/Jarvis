@@ -1362,7 +1362,7 @@ the hidden files under home stay shut unless you open them.
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
 | `server` | `"python"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-web` holds the address and hands on to the Python server what it does not answer itself. Without a usable program the Python server serves alone and the log says why. |
-| `program` | `""` | a path | The `jarvis-web` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. |
+| `program` | `""` | a whole path, or one from `~` | The `jarvis-web` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. |
 
 ## `[testers]`: tester accounts and their limits
 

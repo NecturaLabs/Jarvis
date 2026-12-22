@@ -76,6 +76,12 @@ pub fn as_http1(request: &request::Parts) -> Option<Vec<u8>> {
     Some(head)
 }
 
+/// How long a request that `as_http1` passes on says its body is.
+pub fn length(request: &request::Parts) -> Option<u64> {
+    let length = request.headers.get(header::CONTENT_LENGTH)?;
+    length.to_str().ok()?.parse().ok()
+}
+
 /// How the body after a reply's head is measured.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Framing {
