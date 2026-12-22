@@ -668,21 +668,55 @@ impl Local {
         out
     }
 
+    /// Whether the open folder holds nothing but hidden files. None when it cannot be read.
+    fn root_empty(&self) -> Option<bool> {
+        let mut empty = true;
+        let dir = storage::Dir::open(&self.root, false).ok()?;
+        dir.visit(|name| {
+            empty = name.is_some_and(|name| name.starts_with('.'));
+            empty
+        })
+        .ok()?;
+        Some(empty)
+    }
+
+    /// Whether writing `path` is the start of a new project: in an empty open folder, or in a
+    /// folder of its own that does not exist yet, beside no manifest of a project already there.
+    pub fn starts_project(&self, path: &str) -> bool {
+        const MANIFESTS: &[&str] = &[
+            "package.json",
+            "pyproject.toml",
+            "Cargo.toml",
+            "go.mod",
+            "composer.json",
+            "pom.xml",
+            "build.gradle",
+            "CMakeLists.txt",
+        ];
+        if !self.allowed() {
+            return false;
+        }
+        if self.root_empty() == Some(true) {
+            return true;
+        }
+        let path = std::path::Path::new(path.trim());
+        let mut parts = path.strip_prefix(&self.root).unwrap_or(path).components();
+        let Some(std::path::Component::Normal(folder)) = parts.next() else {
+            return false;
+        };
+        parts.next().is_some()
+            && !self.root.join(folder).exists()
+            && !MANIFESTS.iter().any(|name| self.root.join(name).exists())
+    }
+
     /// Where a new project belongs. Left to find out, the model chose differently each time.
     fn new_project_place(&self) -> &'static str {
-        let mut empty = true;
-        let read = storage::Dir::open(&self.root, false).and_then(|dir| {
-            dir.visit(|name| {
-                empty = name.is_some_and(|name| name.starts_with('.'));
-                empty
-            })
-        });
-        match (read, empty) {
-            (Err(_), _) => "",
-            (Ok(()), true) => {
+        match self.root_empty() {
+            None => "",
+            Some(true) => {
                 "The open folder is empty. Build a new project directly in it, without another folder around it."
             }
-            (Ok(()), false) => {
+            Some(false) => {
                 "The open folder already holds files. A new project gets one new folder in it, named after the project."
             }
         }

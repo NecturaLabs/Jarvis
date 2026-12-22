@@ -822,6 +822,40 @@ fn a_time_or_temperature_nobody_looked_up_is_never_an_answer() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn a_new_project_names_the_guides_it_needs() -> Result<()> {
+    let setup = || call(1, "read_guide", json!({"id":"project_setup"}));
+    let write = |path: &str| call(2, "write_file", json!({"path":path,"content":"let a = 1;"}));
+    for (there, steps, told) in [
+        ("", vec![call(1, "list_files", json!({}))], true),
+        ("", vec![setup(), call(2, "list_files", json!({}))], false),
+        ("notes.txt", vec![write("game/main.js")], true),
+        ("package.json", vec![write("game/main.js")], false),
+        ("notes.txt", vec![write("main.js")], false),
+    ] {
+        let (server, seen) = serve(steps, NOTES, false);
+        let mut chat = Chat::with_server(&server)?;
+        chat.rt.conv.meta["title"] = json!("Fixture");
+        chat.rt.change_mode("yolofr")?;
+        if !there.is_empty() {
+            fs::write(chat.rt.folder.join(there), "")?;
+        }
+        run(&mut chat, "Build a game")?;
+        let seen = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(Value::to_string)
+            .collect::<String>();
+        assert_eq!(
+            seen.contains("where a new project would start"),
+            told,
+            "{there}"
+        );
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn a_long_command_output_reaches_the_model_without_its_middle() -> Result<()> {
