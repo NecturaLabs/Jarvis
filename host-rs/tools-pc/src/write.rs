@@ -3,6 +3,10 @@
 //! A write is bound first: to the path that its own leads to, the folders it makes and, for one that
 //! changes a file, that very file. It is refused when any of these no longer holds. A file is never
 //! written through a link, and never replaced by accident.
+//!
+//! The caller stops waiting for a write after a while and says that it may have been made. So a write
+//! has a time of its own, long before that, after which it changes nothing. It is looked at right before
+//! each change. What can still come late is only a change that the system has begun by then.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -21,6 +25,7 @@ use rustix::{
     fs::{AtFlags, CWD, FileType, Mode, OFlags, mkdirat, openat, renameat, unlinkat},
     io::Errno,
     process::{getegid, geteuid, getgroups},
+    time::{ClockId, clock_gettime},
 };
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +68,26 @@ pub struct Write {
     new_folders: usize,
     old_size: Option<i64>,
     old_file: Option<[i64; 3]>,
+    /// Until when it may be made. Without it, it is too late.
+    #[serde(default)]
+    until: Until,
+}
+
+/// In seconds of the clock that runs on while this program is stopped or the PC sleeps. The caller's
+/// is the same one, so the time that a call waited to be read counts.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+pub struct Until(f64);
+
+impl Until {
+    #[expect(clippy::cast_precision_loss, reason = "no clock runs that long")]
+    fn now() -> f64 {
+        let now = clock_gettime(ClockId::Boottime);
+        now.tv_sec as f64 + now.tv_nsec as f64 / 1e9
+    }
+
+    fn is_over(self) -> bool {
+        Self::now() >= self.0
+    }
 }
 
 /// What a write is bound to, for its next step.
@@ -120,6 +145,7 @@ struct Target<'a> {
     /// A second name on disk is refused.
     single: bool,
     old: Option<State>,
+    until: Until,
 }
 
 /// Why nothing was written: in words, or as the system says it.
@@ -248,7 +274,7 @@ impl Files {
         let (Some(within), Some(name)) = (path.parent(), path.file_name()) else {
             return Err(no("changed", shown).into());
         };
-        let folder = self.open(within, asked.new_folders, judged, shown)?;
+        let folder = self.open(within, asked.new_folders, judged, asked.until, shown)?;
         let old = asked.old_size.zip(asked.old_file);
         let target = Target {
             folder,
@@ -256,6 +282,7 @@ impl Files {
             shown,
             single: self.single(path),
             old: old.map(|(size, identity)| State { size, identity }),
+            until: asked.until,
         };
         let mut content = asked.content.clone();
         match asked.mode {
@@ -310,6 +337,7 @@ impl Files {
         folder: &Path,
         new: usize,
         judged: Option<(u64, u64)>,
+        until: Until,
         shown: &str,
     ) -> Result<OwnedFd, No> {
         let changed = |error: Errno| match error {
@@ -332,6 +360,9 @@ impl Files {
             if next.as_ref().is_err_and(|error| *error == Errno::NOENT)
                 && index + new >= names.len()
             {
+                if until.is_over() {
+                    return Err(no("late", shown).into());
+                }
                 mkdirat(&open, name, FOLDER)?;
                 next = openat(&open, name, flags, Mode::empty());
             }
@@ -439,6 +470,7 @@ impl Target<'_> {
             file.sync_all()?;
             written()?;
             self.old_rights()?;
+            self.in_time()?;
             renameat(&self.folder, &*new, &self.folder, self.name)?;
             Ok(())
         })();
@@ -492,15 +524,42 @@ impl Target<'_> {
         Ok(found.map(|found| found.st_mode & CARRIED))
     }
 
+    fn in_time(&self) -> Result<(), No> {
+        if self.until.is_over() {
+            return Err(no("late", self.shown).into());
+        }
+        Ok(())
+    }
+
     fn create(&self, content: &str) -> Result<(), No> {
-        let mut file = self.open(OFlags::WRONLY | OFlags::EXCL)?;
+        self.fill_new(content.as_bytes())
+    }
+
+    /// Makes a file that is not there yet. One that was made too late to be written goes again.
+    fn fill_new(&self, content: &[u8]) -> Result<(), No> {
+        self.in_time()?;
+        let mut file = self.open(OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL)?;
         self.checked(&file)?;
-        Ok(file.write_all(content.as_bytes())?)
+        if let Err(late) = self.in_time() {
+            let made = file.metadata()?;
+            if itself(&self.folder, self.name).is_ok_and(|found| {
+                (found.st_ino, found.st_size) == (made.ino(), 0) // another may have filled it since
+            }) {
+                let _ = unlinkat(&self.folder, self.name, AtFlags::empty());
+            }
+            return Err(late);
+        }
+        Ok(file.write_all(content)?)
     }
 
     /// Adds to a file in the encoding that it is in.
     fn append(&self, content: &str, most: u64) -> Result<(), No> {
-        let mut file = self.open(OFlags::RDWR | OFlags::APPEND)?;
+        let mut file = match self.open(OFlags::RDWR | OFlags::APPEND) {
+            Err(No::System(error)) if error.kind() == io::ErrorKind::NotFound => {
+                return self.fill_new(content.as_bytes());
+            }
+            file => file?,
+        };
         let found = self.checked(&file)?;
         let said = |what: &str| {
             let words = say("append", what, &[]);
@@ -527,11 +586,13 @@ impl Target<'_> {
                 return said("utf16");
             }
         }
-        Ok(file.write_all(&encoding.written(content))?)
+        let content = encoding.written(content);
+        self.in_time()?;
+        Ok(file.write_all(&content)?)
     }
 
     fn open(&self, how: OFlags) -> Result<File, No> {
-        let flags = OFlags::CREATE | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
         Ok(openat(&self.folder, self.name, flags | how, FILE)?.into())
     }
 
@@ -589,6 +650,7 @@ mod tests {
     fn bound(home: &Home, mut args: Value) -> Write {
         let bound = home.bind(&asked(args.clone())).unwrap().unwrap();
         let bound = serde_json::to_value(bound).unwrap();
+        args["until"] = json!(Until::now() + 60.0);
         args.as_object_mut()
             .unwrap()
             .extend(bound.as_object().unwrap().clone());
@@ -625,16 +687,17 @@ mod tests {
         let path = workspace.join("a.md");
         let judged = home.workspace(&path, "it").unwrap();
         assert!(judged.is_some());
-        assert!(home.open(&workspace, 0, judged, "it").is_ok());
+        let until = Until(f64::MAX);
+        assert!(home.open(&workspace, 0, judged, until, "it").is_ok());
 
         fs::set_permissions(&workspace, Permissions::from_mode(0o777)).unwrap();
-        let opened = home.open(&workspace, 0, judged, "it");
+        let opened = home.open(&workspace, 0, judged, until, "it");
         assert!(why(opened).contains("written by other users"));
 
         fs::rename(&workspace, home.at("moved")).unwrap();
         fs::create_dir(&workspace).unwrap();
         fs::set_permissions(&workspace, Permissions::from_mode(0o700)).unwrap();
-        let opened = home.open(&workspace, 0, judged, "it");
+        let opened = home.open(&workspace, 0, judged, until, "it");
         assert!(why(opened).contains("not the folder it was"));
     }
 
@@ -646,6 +709,7 @@ mod tests {
             shown: name,
             single: true,
             old: Some(state(&found)),
+            until: Until(f64::MAX),
         }
     }
 
@@ -682,6 +746,42 @@ mod tests {
         assert_eq!(why(target.replace("new\n", rights)), "done");
         assert_eq!(fs::read_to_string(&path).unwrap(), "new\n");
         assert_eq!(all(), ["Jarvis", "todo.md"]);
+    }
+
+    /// Also when the time runs out while the new file is on its way to the disk.
+    #[test]
+    fn a_write_that_is_late_changes_nothing() {
+        let home = Home::new();
+        let path = home.put("todo.md", "old\n");
+        let all = names(&home.at(""));
+        for (name, mode) in [
+            ("todo.md", "append"),
+            ("todo.md", "replace"),
+            ("new.md", "append"),
+            ("new.md", "create"),
+            ("in/a/new.md", "create"),
+        ] {
+            let args = json!({"path": format!("~/Documents/{name}"), "content": "x", "mode": mode});
+            let mut write = bound(&home, args);
+            write.until = Until(Until::now());
+            let failed = home.write(&write).unwrap_err();
+            assert!(
+                failed.text.contains("took too long"),
+                "{mode}: {}",
+                failed.text
+            );
+            assert_eq!(names(&home.at("")), all, "{mode}");
+        }
+
+        let mut target = target(&home, "todo.md");
+        target.until = Until(Until::now() + 0.05);
+        let slow = || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            Ok(())
+        };
+        assert!(why(target.replace("new\n", slow)).contains("took too long"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old\n");
+        assert_eq!(names(&home.at("")), all);
     }
 
     #[test]

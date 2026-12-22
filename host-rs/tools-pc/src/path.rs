@@ -32,18 +32,47 @@ pub fn last(path: &str) -> &str {
 /// `os.path.realpath`: the absolute path that `path` leads to, through every link that can be read.
 /// What is missing stays as it is written. A link that leads to itself stands for itself.
 pub fn real(path: &Path) -> PathBuf {
+    Links::default().real(path)
+}
+
+/// Where links lead, kept from one path to the next: each of many that lead to one another is then
+/// followed once.
+#[derive(Default)]
+pub struct Links(HashMap<PathBuf, Option<PathBuf>>);
+
+impl Links {
+    pub fn real(&mut self, path: &Path) -> PathBuf {
+        let mut added = Vec::new();
+        let (real, looped) = follow(path, &mut self.0, &mut added);
+        if looped {
+            // Where the links of a loop lead depends on which one comes first.
+            for link in &added {
+                self.0.remove(link);
+            }
+        }
+        real
+    }
+}
+
+/// Follows a path, with the links that are `seen` already and those that are `added` to them. Also
+/// says whether a link led to itself.
+fn follow(
+    path: &Path,
+    seen: &mut HashMap<PathBuf, Option<PathBuf>>,
+    added: &mut Vec<PathBuf>,
+) -> (PathBuf, bool) {
+    let mut looped = false;
     let mut real = PathBuf::from("/");
     if path.is_relative() {
         real = env::current_dir().unwrap_or(real);
     }
     // `None` stands before a link whose target has been followed to its end.
     let mut rest: Vec<(Option<OsString>, PathBuf)> = Vec::new();
-    let follow = |rest: &mut Vec<_>, path: &Path| {
+    let walk = |rest: &mut Vec<_>, path: &Path| {
         let names = path.as_os_str().as_bytes().rsplit(|byte| *byte == b'/');
         rest.extend(names.map(|name| (Some(OsStr::from_bytes(name).to_owned()), PathBuf::new())));
     };
-    follow(&mut rest, path);
-    let mut seen: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
+    walk(&mut rest, path);
     while let Some((name, link)) = rest.pop() {
         let Some(name) = name else {
             seen.insert(link, Some(real.clone()));
@@ -61,8 +90,9 @@ pub fn real(path: &Path) -> PathBuf {
             continue;
         }
         if let Some(led) = seen.get(&real) {
-            if let Some(led) = led {
-                real.clone_from(led);
+            match led {
+                Some(led) => real.clone_from(led),
+                None => looped = true,
             }
             continue;
         }
@@ -76,8 +106,49 @@ pub fn real(path: &Path) -> PathBuf {
             real.pop();
         }
         seen.insert(link.clone(), None);
+        added.push(link.clone());
         rest.push((None, link));
-        follow(&mut rest, &target);
+        walk(&mut rest, &target);
     }
-    real
+    (real, looped)
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
+
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+    use crate::home::Home;
+
+    /// In whatever order they are asked for, loops among them.
+    #[test]
+    fn links_that_are_shared_lead_where_each_leads_alone() {
+        let home = Home::new();
+        home.put("end/a.md", "");
+        for (link, target) in [
+            ("one", "two"),
+            ("two", "three/."),
+            ("three", "end"),
+            ("in", "one/a.md"),
+            ("round", "about"),
+            ("about", "round/x"),
+            ("into", "round"),
+            ("gone", "nowhere/b"),
+        ] {
+            symlink(target, home.at(link)).unwrap();
+        }
+        let mut names = [
+            "one", "two", "three", "in", "round", "about", "into", "gone", "one/a.md", "into/y",
+        ];
+        for _ in 0..names.len() {
+            names.rotate_left(1);
+            let mut links = Links::default();
+            for name in names.iter().chain(names.iter().rev()) {
+                let path = home.at("").join(name);
+                assert_eq!(links.real(&path), real(&path), "{name} in {names:?}");
+            }
+        }
+    }
 }

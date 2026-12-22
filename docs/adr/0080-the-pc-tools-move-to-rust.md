@@ -31,6 +31,10 @@ could say what had changed.
   that are never touched and the workspace. The program keeps nothing between two calls, so no setting there can be old.
 - **A write that got no answer is not made again.** It may have been done, and Jarvis says so. What only reads is done
   again in Python.
+- **A write that nobody waits for any more is not made late.** Python waits 60 seconds. It sends with each write the time
+  after which the program must change nothing, 30 seconds on, by a clock that also runs while the program is stopped. The
+  program looks at it right before it adds to a file, makes one or puts one in another's place. So only a change that the
+  system had already begun can still come after Jarvis said that it may have been done.
 - **A regular expression runs in a process of its own**, as in Python: the program starts itself again as
   `jarvis-tools match` and kills that when the search's time is up. The engine, `fancy-regex`, counts its steps back, and a
   line that takes too many is passed over, which the answer says. That count alone is not enough: some expressions go on
@@ -46,6 +50,11 @@ could say what had changed.
 - **Bad:** two copies until Python's is removed. The web chat, the shell and the sites still use Python's boundary.
 - A few expressions differ. Rust also accepts a look-behind whose length varies, and it does not know `\N{…}`. The reason
   it gives for a wrong expression can be worded differently.
+- **To settle before `rust` becomes the default:** one letter is judged differently. When case is ignored, `\w` and `\W`
+  inside a set (`[\w-]`, `[^\W]`) take the combining Greek iota `U+0345` for a letter in Rust and not in Python. All other
+  characters of Unicode agree, and so does this one outside a set or with its exact case.
+- A listing that takes longer than a search may, 8 seconds, ends there in Rust and says that there is more. Python has no
+  such end.
 
 ## Related
 

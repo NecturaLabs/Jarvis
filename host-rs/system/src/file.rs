@@ -41,11 +41,7 @@ impl Refusal {
 
 /// Opens the folder at `path`, an absolute one, to read what is in it. It follows no link on the way.
 pub fn open_folder(path: &Path) -> Result<OwnedFd, Errno> {
-    folder(path, OFlags::RDONLY)
-}
-
-fn folder(path: &Path, how: OFlags) -> Result<OwnedFd, Errno> {
-    let flags = how | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
     openat2(CWD, path, flags, Mode::empty(), ResolveFlags::NO_SYMLINKS)
 }
 
@@ -55,12 +51,12 @@ pub fn is_swapped(error: Errno) -> bool {
 }
 
 /// Opens the file at `path`, an absolute one, for reading. It follows no link on the way and never
-/// waits for a pipe. With `single`, a file with a second name on disk is refused.
+/// waits for a pipe. The folder it is in must be one that may be listed, as in Python. With `single`, a file with a second name on disk is refused.
 pub fn open_regular(path: &Path, single: bool) -> Result<File, Refusal> {
     let (Some(name), Some(within)) = (path.file_name(), path.parent()) else {
         return Err(Refusal::Folder);
     };
-    let folder = folder(within, OFlags::PATH).map_err(|error| match error {
+    let folder = open_folder(within).map_err(|error| match error {
         Errno::NOENT => Refusal::Missing,
         error if is_swapped(error) => Refusal::Swapped,
         _ => Refusal::Unopened,

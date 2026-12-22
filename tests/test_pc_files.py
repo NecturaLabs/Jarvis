@@ -1051,6 +1051,20 @@ def test_a_folder_that_cannot_be_entered_is_said_as_such_not_as_a_change(
     assert "Permission denied" not in str(refused.value)  # the system's own text stays in the log
 
 
+def test_a_file_in_a_folder_that_may_not_be_listed_is_not_read(home: Path) -> None:
+    shut = home / "Documents" / "shut"
+    shut.mkdir()
+    (shut / "a.md").write_text("x\n", encoding="utf-8")
+    shut.chmod(0o111)
+    try:
+        if os.access(shut, os.R_OK):
+            pytest.skip("this user may read everything")
+        with pytest.raises(OperationError, match="could not be opened"):
+            _read(_ops(home), "~/Documents/shut/a.md")
+    finally:
+        shut.chmod(0o700)
+
+
 # --- the review of #30: a replace keeps the mode and refuses a same-size swap -----------------
 
 
@@ -1591,6 +1605,13 @@ def test_a_shut_folder_or_file_cannot_be_the_place_to_search(
 
     with pytest.raises(OperationError, match=why):
         _search(_ops(home), path, pattern=_NEEDLE)
+
+
+def test_the_place_to_search_is_judged_before_the_expression(home: Path) -> None:
+    with pytest.raises(OperationError, match="outside"):
+        _search(_ops(home), "/etc", pattern="(a", regex=True)
+    with pytest.raises(OperationError, match="no folder"):
+        _search(_ops(home), "~/Nowhere", pattern="(a", regex=True)
 
 
 @pytest.mark.parametrize("path", ["/etc", "~/../outside", "~/Documents/../../outside", "~root"])

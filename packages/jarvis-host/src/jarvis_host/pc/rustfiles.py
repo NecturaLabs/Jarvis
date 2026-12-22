@@ -7,6 +7,7 @@ pictures it shows the model, and all of it for when there is no program.
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING, Any, Final, override
 
 from jarvis import contract
@@ -62,7 +63,10 @@ class RustFiles(FileOps):
 
     @override
     def write_file(self, args: dict[str, Any]) -> Result:
-        done = self._ask("write_file", args, writes=True)
+        # The program makes no write after this, long before nobody waits for its answer any more.
+        # The clock is the one that runs on while the program is stopped.
+        until = time.clock_gettime(time.CLOCK_BOOTTIME) + WITHIN_S / 2
+        done = self._ask("write_file", {**args, "until": until}, writes=True)
         if done is None:
             return super().write_file(args)
         return Result(done["text"], spoken=done["spoken"], note=done["note"])
@@ -73,7 +77,8 @@ class RustFiles(FileOps):
         What the program refused, or could not do, is raised as Python raises it.
 
         Raises:
-            UncertainOutcomeError: it ended or hung with a write, which may or may not be done.
+            UncertainOutcomeError: it ended or hung with a write. That may be done, or the system
+                may have been at it when the program hung; else it is not made any more.
         """
         try:
             said = self._program.call(

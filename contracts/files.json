@@ -222,6 +222,7 @@
     "linked": "{path} has another name on disk (a hard link), so it was not written.",
     "nothing_to_edit": "There is no file at {path} to change.",
     "nothing_to_edit_note": "Create it instead.",
+    "late": "{path} was not written: it took too long.",
     "uncertain": "The write may or may not have been done: read the file before you try again.",
     "unread": "{path} could not be read.",
     "too_long": "{path} is too long to edit in place; replace it instead.",

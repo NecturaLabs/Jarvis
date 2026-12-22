@@ -28,7 +28,8 @@ The detail behind [the architecture map](../architecture.md): what each module o
 ([ADR 0080](../adr/0080-the-pc-tools-move-to-rust.md)). `file_ops` chooses. Each call carries the whole `Boundary`. Python
 shows pictures, and does everything when there is no program.
 
-**Must not.** Make a write again that the program had when it ended.
+**Must not.** Make a write again that the program had when it ended or hung, or send one without the time after which the
+program may not make it (`until`).
 
 ### `pc/filereport.py`
 

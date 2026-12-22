@@ -14,7 +14,6 @@ use std::{
         unix::fs::MetadataExt as _,
     },
     path::Path,
-    time::{Duration, Instant},
 };
 
 use jarvis_system::{
@@ -33,7 +32,7 @@ use crate::{
     boundary::inside,
     facts::{FILES, say},
     failed::Failed,
-    files::{Files, bytes, entries, itself, kind},
+    files::{Files, bytes, entries, itself, kind, sent},
     found::{Entry, Found, Row, matches, size},
     log,
     names::{Pattern, folded, text},
@@ -126,11 +125,13 @@ impl Files {
         if asked.pattern.is_empty() && glob.is_empty() {
             return Err(Failed::new(say("searched", "nothing_asked", &[])));
         }
-        let limits = &self.limits;
-        let limit = Limit {
-            until: Instant::now() + Duration::from_secs_f64(limits.search_s),
-            stop,
-        };
+        let (limits, limit) = (&self.limits, self.limit(stop));
+        let path = self.boundary.readable(&asked.path, true)?;
+        let shown = self.boundary.show(&path);
+        let no = |why: &str| Failed::new(say("searched", why, &[("path", &shown)]));
+        if !path.exists() {
+            return Err(no("missing"));
+        }
         let fold = asked.case_insensitive;
         let matcher = match (&*asked.pattern, asked.regex) {
             ("", _) => None,
@@ -144,12 +145,6 @@ impl Files {
                 Some(Matcher::Pattern(apart?))
             }
         };
-        let path = self.boundary.readable(&asked.path, true)?;
-        let shown = self.boundary.show(&path);
-        let no = |why: &str| Failed::new(say("searched", why, &[("path", &shown)]));
-        if !path.exists() {
-            return Err(no("missing"));
-        }
         let most = asked.limit.unwrap_or(limits.search_shown);
         let mut scan = Scan {
             files: self,
@@ -184,7 +179,7 @@ impl Files {
             scan.look(&folder, name, &path, &text(name))
         };
         let mut found = scan.found(&shown, &snippet(glob, 0), ended.err());
-        found.report = text(path.as_os_str());
+        found.report = sent(&path);
         Ok(found)
     }
 

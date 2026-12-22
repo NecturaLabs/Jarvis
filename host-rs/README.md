@@ -156,11 +156,13 @@ uv run pytest -p rust_web_plugin tests/test_web.py tests/test_web_ops.py tests/t
 uv run pytest -p rust_spotify_plugin tests/test_spotify_ops.py tests/test_spotify_more.py tests/test_spotify_shortcuts.py
 uv run pytest tests/test_spotify_program.py
 uv run pytest -p rust_media_plugin tests/test_media_download.py tests/test_media_watch.py
+uv run pytest -p rust_pc_plugin tests/test_pc_files.py tests/test_workspace.py
+uv run pytest tests/test_rustfiles_program.py
 ~~~
 
-The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify and
-the media tools with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
-moments. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
+The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify,
+the media tools and the file tools with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
+moments. `test_rustfiles_program.py` stops the program with a write and lets it go on later. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
 (`tests/test_spotify_cases.py`), and `contracts/cases/web_*.json` holds what both languages must do with addresses,
 redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py` run it.
 `contracts/cases/sources.json` holds the digest to one rule in both. The `Host programs` workflow

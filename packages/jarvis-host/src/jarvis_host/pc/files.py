@@ -607,16 +607,16 @@ class FileOps:
         if not pattern and not name_filter:
             raise FileRefusalError(_say("searched", "nothing_asked"))
         regex = args.get("regex") is True
-        matcher = (
-            _matcher(pattern, regex=regex, fold=args.get("case_insensitive") is True)
-            if pattern
-            else None
-        )
         path = self._boundary.readable(str(args["path"]), folder=True)
         shown = self._boundary.show(path)
         if not path.exists():
             msg = _say("searched", "missing", shown)
             raise FileRefusalError(msg)
+        matcher = (
+            _matcher(pattern, regex=regex, fold=args.get("case_insensitive") is True)
+            if pattern
+            else None
+        )
         scan = _Search(
             matcher,
             not regex,

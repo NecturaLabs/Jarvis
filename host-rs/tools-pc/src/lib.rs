@@ -44,7 +44,7 @@ pub fn knows(name: &str) -> bool {
 pub fn call(name: &str, args: Value, setting: Value, program: &Path, stop: &Stop) -> Option<Value> {
     let files: Files = read(setting)?;
     match name {
-        "list_dir" => answer(files.list(&read(args)?).map(Some)),
+        "list_dir" => answer(files.list(&read(args)?, stop).map(Some)),
         "read_file" => answer(files.read(&read(args)?)),
         "search_files" => answer(files.search(&read(args)?, program, stop).map(Some)),
         "bind_file" => answer(files.bind(&read(args)?)),

@@ -11,7 +11,7 @@ use std::{
 };
 
 use jarvis_tools_web::text::is_space;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
 
 use crate::{
@@ -62,12 +62,19 @@ pub struct Boundary {
     /// Hidden files under home that are open, as patterns from there.
     pub hidden_allow: Vec<String>,
     /// Jarvis's own folder, where hidden names are open.
+    #[serde(deserialize_with = "given")]
     pub workspace: Option<PathBuf>,
     /// The same as the user wrote it, its links not followed.
+    #[serde(deserialize_with = "given")]
     pub workspace_given: Option<PathBuf>,
     /// In a web chat's sandbox every name opens but those of `deny`: all files are its user's own.
     /// What is served to others leaves credentials out all the same.
     pub opens_every_name: bool,
+}
+
+/// Nothing only where that is said: left out, it would be an error like the others.
+fn given<'a, D: Deserializer<'a>>(from: D) -> Result<Option<PathBuf>, D::Error> {
+    Option::deserialize(from)
 }
 
 /// Whether a path is one of the folders, or in one.

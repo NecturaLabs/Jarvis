@@ -1,8 +1,9 @@
 //! Lists the user's folders and reads their files, within the [`Boundary`].
 //!
 //! A path is judged first and then opened without following a link, so that a folder swapped for one
-//! in between is refused. A file under home or in the workspace with a second name on disk is never
-//! read: that name may be a secret's.
+//! in between is refused. So is a file under home or in the workspace with a second name on disk: that
+//! name may be a secret's. This is seen at the open file. One whose second name went between its
+//! opening and that look is read, as in Python.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -12,9 +13,13 @@ use std::{
         unix::{ffi::OsStrExt as _, fs::MetadataExt as _},
     },
     path::Path,
+    time::{Duration, Instant},
 };
 
-use jarvis_system::file::{Refusal, is_swapped, open_folder, open_regular};
+use jarvis_system::{
+    file::{Refusal, is_swapped, open_folder, open_regular},
+    scope::Stop,
+};
 use jarvis_tools_web::text::cut_inert;
 use jiff::{Timestamp, tz::TimeZone};
 use rustix::{
@@ -24,13 +29,14 @@ use rustix::{
 use serde::Deserialize;
 
 use crate::{
+    apart::Limit,
     boundary::Boundary,
     facts::{FILES, Limits, say},
     failed::Failed,
     found::{Entry, Found, Row, listing, size},
     log,
     names::{Pattern, folded, text},
-    path::real,
+    path::Links,
     plaintext::{has_zero, lines, preview, without_end},
 };
 
@@ -149,6 +155,12 @@ impl Files {
         (self.room - size(shown)).max(self.limits.least_room)
     }
 
+    /// How long this call may go on from now. Nobody waits any more once `stop` is set.
+    pub fn limit<'a>(&self, stop: &'a Stop) -> Limit<'a> {
+        let until = Instant::now() + Duration::from_secs_f64(self.limits.search_s);
+        Limit { until, stop }
+    }
+
     pub fn entry(&self, path: &Path, source: &'static str, spelling: &str) -> Entry {
         Entry::new(path, source, self.boundary.workspace.as_deref(), spelling)
     }
@@ -217,7 +229,7 @@ impl Files {
             text: format!("{head}\n{prose}"),
             note,
             prose,
-            report: text(path.as_os_str()),
+            report: sent(path),
             entries: vec![self.entry(path, "read_file", &name)],
             ..Found::default()
         }))
@@ -295,11 +307,13 @@ impl Files {
         Ok((say("said", which, &with), body, more))
     }
 
-    /// Lists a folder: its folders first, then its files with size and date.
-    pub fn list(&self, asked: &List) -> Result<Found, Failed> {
+    /// Lists a folder: its folders first, then its files with size and date. When the time is up, what
+    /// was looked at until then.
+    pub fn list(&self, asked: &List, stop: &Stop) -> Result<Found, Failed> {
+        let limit = self.limit(stop);
         let path = self.boundary.readable(&asked.path, true)?;
         if path.is_dir() {
-            return self.list_judged(&path, asked);
+            return self.list_judged(&path, asked, limit);
         }
         let which = if path.exists() {
             "not_folder"
@@ -314,7 +328,7 @@ impl Files {
         Failed::new(say("listed", why, &[("path", &shown)]))
     }
 
-    fn list_judged(&self, path: &Path, asked: &List) -> Result<Found, Failed> {
+    fn list_judged(&self, path: &Path, asked: &List, limit: Limit<'_>) -> Result<Found, Failed> {
         let shown = self.boundary.show(path);
         let no = |why| self.not_listed(why, path);
         let folder = open_folder(path).map_err(|error| {
@@ -323,14 +337,18 @@ impl Files {
             no(if changed { "swapped" } else { "unopened" })
         })?;
         let found = entries(&folder, self.limits.scanned);
-        let (found, more) = found.map_err(|error| {
+        let (found, mut more) = found.map_err(|error| {
             log::error("list", error);
             no("unopened")
         })?;
         let asked_for = folded(&asked.pattern);
         let pattern = Pattern::new(&asked_for);
-        let mut rows = Vec::new();
+        let (mut rows, mut links) = (Vec::new(), Links::default());
         for (name, kind) in found {
+            if limit.is_over() {
+                more = true;
+                break;
+            }
             let said = text(&name);
             if (said.starts_with('.') && !asked.hidden)
                 || (!asked_for.is_empty() && !pattern.matches(&folded(&said)))
@@ -338,7 +356,7 @@ impl Files {
                 continue;
             }
             let leads = leads_to_folder(&folder, &name, kind);
-            let led = real(&path.join(&name));
+            let led = links.real(&path.join(&name));
             if self.boundary.is_secret(&led) || self.boundary.is_hidden(&led, leads) {
                 continue;
             }
@@ -367,9 +385,14 @@ impl Files {
         });
         let room = (self.room(&shown) - size(&asked_for)).max(self.limits.least_room);
         let mut found = listing(head, rows.collect(), total, room, more);
-        found.report = text(path.as_os_str());
+        found.report = sent(path);
         Ok(found)
     }
+}
+
+/// A path as it is sent. One that is not text gives nothing: as text it could be another's.
+pub fn sent(path: &Path) -> String {
+    path.to_str().unwrap_or_default().to_owned()
 }
 
 /// Whether a file is meant as a picture, by its name or by how it begins.
@@ -403,7 +426,7 @@ mod tests {
 
     use std::{
         fs::{self, Permissions},
-        os::unix::fs::PermissionsExt as _,
+        os::unix::fs::{PermissionsExt as _, symlink},
     };
 
     use serde_json::json;
@@ -429,7 +452,8 @@ mod tests {
                 .text
                 .contains("changed (a folder became a link)")
         );
-        let listed = home.list_judged(&folder, &asked(json!({"path": ""})));
+        let stop = Stop::default();
+        let listed = home.list_judged(&folder, &asked(json!({"path": ""})), home.limit(&stop));
         assert!(
             listed
                 .unwrap_err()
@@ -446,7 +470,10 @@ mod tests {
         let locked = home.at("locked");
         fs::set_permissions(&locked, Permissions::from_mode(0o000)).unwrap();
         let read = home.read(&asked(json!({"path": "~/Documents/locked/a.md"})));
-        let listed = home.list(&asked(json!({"path": "~/Documents/locked"})));
+        let listed = home.list(
+            &asked(json!({"path": "~/Documents/locked"})),
+            &Stop::default(),
+        );
         fs::set_permissions(&locked, Permissions::from_mode(0o700)).unwrap();
         if let (Err(read), Err(listed)) = (read, listed) {
             assert_eq!(read.text, "~/Documents/locked/a.md could not be opened.");
@@ -462,11 +489,69 @@ mod tests {
             home.put(&format!("many/{name}.md"), "");
         }
         let found = home
-            .list(&asked(json!({"path": "~/Documents/many"})))
+            .list(
+                &asked(json!({"path": "~/Documents/many"})),
+                &Stop::default(),
+            )
             .unwrap();
         assert!(found.text.contains("(more than 5 items)"), "{}", found.text);
         assert!(found.truncated);
         assert_eq!(found.entries.len(), 5);
+    }
+
+    /// Followed anew for each name, these take many seconds.
+    #[test]
+    fn links_that_lead_to_one_another_are_listed_at_once() {
+        let home = Home::new();
+        let folder = home.at("chain");
+        fs::create_dir(&folder).unwrap();
+        for name in 0..3000 {
+            symlink(format!("{}", name + 1), folder.join(name.to_string())).unwrap();
+        }
+        let began = Instant::now();
+        let found = home.list(
+            &asked(json!({"path": "~/Documents/chain"})),
+            &Stop::default(),
+        );
+        let found = found.unwrap();
+        assert!(found.text.contains("(3000 items)"), "{}", found.text);
+        assert!(began.elapsed() < Duration::from_secs(4));
+    }
+
+    #[test]
+    fn a_listing_ends_when_the_time_is_up_or_nobody_waits() {
+        let mut home = Home::new();
+        home.put("notes/a.md", "");
+        let args: List = asked(json!({"path": "~/Documents/notes"}));
+        let stop = Stop::default();
+        assert!(!home.list(&args, &stop).unwrap().truncated);
+        stop.set();
+        assert!(home.list(&args, &stop).unwrap().truncated);
+        home.files.limits.search_s = 0.0;
+        let found = home.list(&args, &Stop::default()).unwrap();
+        assert!(found.text.contains("more than 0 items"), "{}", found.text);
+    }
+
+    /// Python opens the folder itself first, to look for a link on the way.
+    #[test]
+    fn a_file_in_a_folder_that_may_not_be_listed_is_not_read() {
+        let home = Home::new();
+        home.put("shut/a.md", "mine\n");
+        let shut = home.at("shut");
+        fs::set_permissions(&shut, Permissions::from_mode(0o111)).unwrap();
+        let free = fs::read_dir(&shut).is_ok(); // for whoever may read everything
+        let read = home.read(&asked(json!({"path": "~/Documents/shut/a.md"})));
+        fs::set_permissions(&shut, Permissions::from_mode(0o700)).unwrap();
+        if !free {
+            let text = read.unwrap_err().text;
+            assert_eq!(text, "~/Documents/shut/a.md could not be opened.");
+        }
+    }
+
+    #[test]
+    fn a_path_that_is_not_text_is_not_sent_as_another() {
+        assert_eq!(sent(Path::new("/a/b")), "/a/b");
+        assert_eq!(sent(Path::new(OsStr::from_bytes(b"/a/\xff"))), "");
     }
 
     #[test]

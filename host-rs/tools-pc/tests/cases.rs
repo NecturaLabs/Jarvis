@@ -179,6 +179,9 @@ fn a_boundary_with_a_part_missing_or_misspelled_is_none() {
         "deny_paths",
         "protected",
         "hidden_allow",
+        "workspace",
+        "workspace_given",
+        "opens_every_name",
     ] {
         let mut without = whole.clone();
         let was = without.as_object_mut().unwrap().remove(part).unwrap();
