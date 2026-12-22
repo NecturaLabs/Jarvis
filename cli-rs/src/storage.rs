@@ -2,7 +2,7 @@
 use crate::{Profile, Reply, profile::private_dir};
 use anyhow::{Context, Result, ensure};
 pub use jarvis_engine::redacted;
-use jarvis_local::auditlog::{self, AuditLog};
+use jarvis_local::auditlog::AuditLog;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -110,11 +110,8 @@ pub fn archive(p: &Profile, dest: &Path) -> Result<Reply> {
     }
     fs::create_dir_all(dir)?;
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-    let kept = ["chat-conversation.json", "tui-history"].map(str::to_owned);
-    let mut paths: Vec<_> = auditlog::files()
-        .chain(kept)
-        .map(|name| p.state.join(name))
-        .collect();
+    let kept = ["chat-conversation.json", "tui-history"];
+    let mut paths: Vec<_> = kept.iter().map(|name| p.state.join(name)).collect();
     let sessions = p.state.join("sessions");
     if sessions.is_dir() {
         ensure!(
@@ -133,6 +130,15 @@ pub fn archive(p: &Profile, dest: &Path) -> Result<Reply> {
     }
     let mut included = Vec::new();
     let mut writer = zip::ZipWriter::new(temp.as_file_mut());
+    let private = zip::write::SimpleFileOptions::default().unix_permissions(0o600);
+    // No client writes an event, or takes old ones out, while the log is read.
+    if let Some(mut log) = audit_log(p).hold().context(AUDIT_BUSY)? {
+        for name in log.names.clone() {
+            writer.start_file(&name, private)?;
+            log.copy(&name, &mut writer)?;
+            included.push(name);
+        }
+    }
     for file in paths {
         if !file.try_exists()? {
             continue;
@@ -149,10 +155,7 @@ pub fn archive(p: &Profile, dest: &Path) -> Result<Reply> {
                 .any(|s| s == ".." || s.contains(':') || s.is_empty()),
             "Invalid archive entry"
         );
-        writer.start_file(
-            &name,
-            zip::write::SimpleFileOptions::default().unix_permissions(0o600),
-        )?;
+        writer.start_file(&name, private)?;
         io::copy(&mut File::open(file)?, &mut writer)?;
         included.push(name);
     }
@@ -168,6 +171,10 @@ pub fn archive(p: &Profile, dest: &Path) -> Result<Reply> {
         json!({"path":out,"files":included}),
     ))
 }
+/// What is said when the files of the audit log cannot be had.
+const AUDIT_BUSY: &str =
+    "The audit log is in use or not a file of yours. Close other Jarvis windows and try again";
+
 fn erase(path: &Path, directory: bool, removed: &mut Vec<String>) -> Result<()> {
     if !path.try_exists()? {
         return Ok(());
@@ -193,9 +200,16 @@ pub fn forget(p: &Profile, everything: bool) -> Result<Reply> {
     }
     let _guard = lock(&p.state.join("sessions.lock"))?;
     let mut removed = vec![];
-    let kept = ["chat-conversation.json", "tui-history", "sessions"].map(str::to_owned);
-    for name in auditlog::files().chain(kept) {
-        erase(&p.state.join(&name), name == "sessions", &mut removed)?;
+    // A client that is taking old events out of a log would write the rest of it back.
+    if let Some(log) = audit_log(p).hold().context(AUDIT_BUSY)? {
+        let gone = log.delete()?;
+        removed.extend(
+            gone.iter()
+                .map(|name| p.state.join(name).display().to_string()),
+        );
+    }
+    for name in ["chat-conversation.json", "tui-history", "sessions"] {
+        erase(&p.state.join(name), name == "sessions", &mut removed)?;
     }
     Ok(Reply::fields(
         0,

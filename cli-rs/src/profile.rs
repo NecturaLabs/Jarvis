@@ -451,6 +451,15 @@ fn validate(settings: &DocumentMut) -> Result<Option<String>, String> {
             return Err("chat.ask_timeout_s must be a number between 0 and 86400".into());
         }
     }
+    if let Some(words) = settings.get("privacy").and_then(|it| it.get("audit_text"))
+        && !matches!(words.as_str(), Some("full" | "digest"))
+    {
+        return Err(validation(
+            "privacy.audit_text",
+            "literal_error",
+            "Input should be 'full' or 'digest'",
+        ));
+    }
     if let Some(boundaries) = settings.get("boundaries") {
         let boundaries = boundaries
             .as_table_like()

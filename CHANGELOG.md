@@ -236,7 +236,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The terminal client keeps its audit log as the host does. `privacy.keep_days` (30 by default) and
   `privacy.audit_text` now apply to it. A log that reaches 5 MB is moved aside, with five older ones kept, which
   `jarvis archive` and `jarvis forget` include. Two clients never write at once, and secrets in an event are masked.
-  Before, the log grew without end. Each event has its time under `ts`, as on the host.
+  Before, the log grew without end. Each event has its time under `ts`, as on the host. A log that cannot be moved
+  aside is written on, on the host too, where the event and an older log were lost. `jarvis archive` and
+  `jarvis forget` wait until no other client writes to it, and a word other than `full` or `digest` for
+  `privacy.audit_text` is reported.
 - Secrets are masked by one rule in the voice service, Jarvis Web and the terminal client, so none shows what another
   hides. The voice service and Jarvis Web now also mask what follows `password=`, `token=`, `api_key=` and `secret=`,
   shorter keys, the user name in a URL's login, and fields such as `password`. No part of a key stays: before, the

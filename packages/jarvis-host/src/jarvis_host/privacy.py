@@ -209,7 +209,7 @@ def kept() -> list[Kept]:
     items = [
         Kept(
             "the audit log",
-            (audit, *(audit.with_name(f"{audit.name}.{n}") for n in range(1, GENERATIONS + 1))),
+            (audit, *(audit.with_name(f"{audit.name}.{n}") for n in range(1, GENERATIONS + 2))),
         ),
         Kept(
             "the conversation, shared by voice and chat",

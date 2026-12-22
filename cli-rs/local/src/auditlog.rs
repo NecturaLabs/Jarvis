@@ -8,7 +8,7 @@ use jarvis_contracts::AUDIT;
 use jiff::{SignedDuration, Timestamp, civil::DateTime, tz::TimeZone};
 use serde_json::{Map, Value, json};
 use std::{
-    io::{self, Write},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::Path,
     time::{Duration, Instant},
 };
@@ -24,8 +24,8 @@ const WAIT: Duration = Duration::from_secs(AUDIT.at("lock_wait_s").whole() as u6
 const LINES_LOOKED_AT: usize = AUDIT.at("lines_looked_at").whole();
 /// How much of a log is read to find when it began.
 const HEAD_BYTES: usize = 1 << 20;
-/// The most of an older log that is read to take its old events out.
-const READ_BYTES: usize = 16 * AUDIT.at("log_bytes").whole();
+/// The room made for the record of an action before it runs.
+const ROOM: u64 = 64 << 10;
 
 /// What the user's settings say of the log (`[privacy]`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -43,9 +43,11 @@ pub struct AuditLog<'a> {
 }
 
 impl AuditLog<'_> {
-    /// Open the log before an action, which must not run when it could not be recorded.
+    /// Open the log before an action, which must not run when it could not be recorded, and make
+    /// room for the record.
     pub fn ready(&self) -> io::Result<()> {
-        open(&Dir::open(self.state, true)?).map(drop)
+        let dir = Dir::open(self.state, true)?;
+        self.room(&dir, ROOM, LOG_BYTES, Timestamp::now()).map(drop)
     }
 
     /// Write one event.
@@ -63,27 +65,35 @@ impl AuditLog<'_> {
     fn write(&self, event: &Value, now: Timestamp, most: u64) -> io::Result<Lease> {
         let line = line(entry(event, now, self.rules.digest))?;
         let dir = Dir::open(self.state, true)?;
-        let mut log = open(&dir)?;
+        let mut log = self.room(&dir, line.len() as u64, most, now)?;
+        log.0.write_all(&line)?;
+        Ok(log)
+    }
+
+    /// The log, locked, with room for `bytes` more. One that is full and cannot be moved is written
+    /// on: an event in a log that is too large is better than none.
+    fn room(&self, dir: &Dir, bytes: u64, most: u64, now: Timestamp) -> io::Result<Lease> {
+        let until = Instant::now() + WAIT;
+        let mut log = open(dir, until)?;
         // Another writer may have filled the new log before this one has its lock.
         loop {
             let size = inspect(&log.0)?.size;
-            if size == 0 || size + line.len() as u64 <= most {
-                break;
+            if size == 0 || size + bytes <= most || rotate(dir).is_err() {
+                return Ok(log);
             }
-            rotate(&dir)?;
-            self.expire_older(&dir, now);
-            log = open(&dir)?;
+            log = open(dir, until)?;
+            self.expire_older(dir, now);
         }
-        log.0.write_all(&line)?;
-        Ok(log)
     }
 
     /// The newest event that has every field of `wanted`, such as `{"event": "update"}`, also from
     /// the older logs. A log or a line that cannot be read holds none.
     pub fn last(&self, wanted: &Map<String, Value>) -> Option<Value> {
-        let dir = Dir::open(self.state, false).ok()?;
-        files().find_map(|name| {
-            let data = dir.head(&name, READ_BYTES).ok()?;
+        let mut held = self.hold().ok()??;
+        let names = held.names.clone();
+        names.iter().find_map(|name| {
+            let mut data = Vec::new();
+            held.copy(name, &mut data).ok()?;
             data.rsplit(|&byte| byte == b'\n').find_map(|line| {
                 let event: Value = serde_json::from_slice(line).ok()?;
                 let same = |(name, value): (&String, &Value)| event.get(name) == Some(value);
@@ -99,20 +109,43 @@ impl AuditLog<'_> {
     }
 
     fn expire_at(&self, now: Timestamp) -> io::Result<()> {
-        if self.rules.keep_days == 0 || !self.state.is_dir() {
+        if self.rules.keep_days == 0 {
             return Ok(());
+        }
+        let Some(mut held) = self.hold()? else {
+            return Ok(());
+        };
+        let first = first_written(&held.head()?);
+        if first.is_some_and(|first| first < self.cutoff(now)) && rotate(&held.dir).is_ok() {
+            // The older logs are the holder's of the log there is now.
+            held.log = open(&held.dir, Instant::now() + WAIT)?;
+        }
+        self.expire_older(&held.dir, now);
+        if inspect(&held.log.0)?.size == 0 {
+            let _ = held.dir.remove(NAME); // it was made for its lock
+        }
+        Ok(())
+    }
+
+    /// Every file of the log, with no writer at work until this is dropped. None without a log.
+    pub fn hold(&self) -> io::Result<Option<Held>> {
+        if !self.state.is_dir() {
+            return Ok(None);
         }
         let dir = Dir::open(self.state, false)?;
-        if !files().any(|name| dir.metadata(&name).is_ok()) {
-            return Ok(());
+        let there = |dir: &Dir| -> Vec<String> {
+            files().filter(|name| dir.metadata(name).is_ok()).collect()
+        };
+        let before = there(&dir);
+        if before.is_empty() {
+            return Ok(None);
         }
-        let _held = open(&dir)?;
-        let first = first_written(&dir.head(NAME, HEAD_BYTES)?);
-        if first.is_some_and(|first| first < self.cutoff(now)) {
-            rotate(&dir)?;
+        let log = open(&dir, Instant::now() + WAIT)?;
+        let mut names = there(&dir);
+        if !before.iter().any(|name| name == NAME) {
+            names.retain(|name| name != NAME); // made just now, for its lock
         }
-        self.expire_older(&dir, now);
-        Ok(())
+        Ok(Some(Held { dir, log, names }))
     }
 
     fn cutoff(&self, now: Timestamp) -> Timestamp {
@@ -120,35 +153,68 @@ impl AuditLog<'_> {
         now.checked_sub(days).unwrap_or(Timestamp::MIN)
     }
 
-    /// Take the old events out of the older logs. One that cannot be changed is left.
+    /// Take the old events out of the older logs. One that cannot be changed is left. The caller
+    /// holds the lock of the log.
     fn expire_older(&self, dir: &Dir, now: Timestamp) {
         if self.rules.keep_days == 0 {
             return;
         }
         let cutoff = self.cutoff(now);
-        for name in (1..=OLDER_LOGS).map(older) {
+        for name in files().skip(1) {
             let Ok(head) = dir.head(&name, HEAD_BYTES) else {
                 continue;
             };
-            if first_written(&head).is_none_or(|first| first >= cutoff) {
-                continue;
+            if first_written(&head).is_some_and(|first| first < cutoff) {
+                let _ = keep_since(dir, &name, cutoff);
             }
-            let Ok((data, _)) = dir.read(&name, READ_BYTES) else {
-                continue;
-            };
-            let kept = written_since(&data, cutoff);
-            let _ = if kept.is_empty() {
-                dir.remove(&name)
-            } else {
-                dir.private(&name, &kept)
-            };
         }
     }
 }
 
-/// Every file the log can have: itself, then the older ones, the newest first.
+/// All files of the log, held against writers.
+pub struct Held {
+    dir: Dir,
+    log: Lease,
+    /// The files there are, the newest first.
+    pub names: Vec<String>,
+}
+
+impl Held {
+    /// Write what one of the files holds to `out`. The log itself is read through the handle that
+    /// has its lock: Windows lets no other handle read it.
+    pub fn copy(&mut self, name: &str, out: &mut impl Write) -> io::Result<()> {
+        if name == NAME {
+            self.log.0.seek(SeekFrom::Start(0))?;
+            io::copy(&mut self.log.0, out)?;
+        } else {
+            io::copy(&mut self.dir.regular(name)?, out)?;
+        }
+        Ok(())
+    }
+
+    /// Delete every file and return their names. Who waits for the log finds it gone and begins a
+    /// new one.
+    pub fn delete(self) -> io::Result<Vec<String>> {
+        for name in files() {
+            absent(self.dir.remove(&name))?;
+        }
+        Ok(self.names)
+    }
+
+    fn head(&mut self) -> io::Result<Vec<u8>> {
+        let mut data = Vec::new();
+        self.log.0.seek(SeekFrom::Start(0))?;
+        (&self.log.0)
+            .take(HEAD_BYTES as u64)
+            .read_to_end(&mut data)?;
+        Ok(data)
+    }
+}
+
+/// Every file the log can have: itself, then the older ones, the newest first. The last is there
+/// only while the log is moved, or when that was cut short.
 pub fn files() -> impl Iterator<Item = String> {
-    std::iter::once(NAME.to_owned()).chain((1..=OLDER_LOGS).map(older))
+    std::iter::once(NAME.to_owned()).chain((1..=OLDER_LOGS + 1).map(older))
 }
 
 fn older(number: usize) -> String {
@@ -156,10 +222,9 @@ fn older(number: usize) -> String {
 }
 
 /// The log, private and locked. When another writer moved it aside meanwhile, the new one.
-fn open(dir: &Dir) -> io::Result<Lease> {
-    let until = Instant::now() + WAIT;
+fn open(dir: &Dir, until: Instant) -> io::Result<Lease> {
     loop {
-        match dir.lock_file(NAME) {
+        match dir.lock_until(NAME, until) {
             Ok(file) => {
                 let log = Lease(file);
                 let info = inspect(&log.0)?;
@@ -170,7 +235,8 @@ fn open(dir: &Dir) -> io::Result<Lease> {
                     return Ok(log);
                 }
             }
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+            // It was moved between the look for it and its opening.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
         if Instant::now() >= until {
@@ -179,12 +245,28 @@ fn open(dir: &Dir) -> io::Result<Lease> {
     }
 }
 
-/// Move each older log one place on, the oldest dropped, then the log itself.
+/// Move each older log one place on, then the log itself, and drop the oldest. When one of them
+/// cannot be moved, all are put back.
 fn rotate(dir: &Dir) -> io::Result<()> {
-    for number in (1..OLDER_LOGS).rev() {
-        absent(dir.rename(&older(number), &older(number + 1)))?;
-    }
-    dir.rename(NAME, &older(1))
+    rotate_by(&|from, to| dir.rename(from, to))?;
+    let _ = dir.remove(&older(OLDER_LOGS + 1));
+    Ok(())
+}
+
+fn rotate_by(rename: &dyn Fn(&str, &str) -> io::Result<()>) -> io::Result<()> {
+    let mut free = OLDER_LOGS + 1; // the place that the last move left empty
+    let moved = (1..=OLDER_LOGS).rev().try_for_each(|number| {
+        absent(rename(&older(number), &older(number + 1)))?;
+        free = number;
+        Ok(())
+    });
+    moved
+        .and_then(|()| rename(NAME, &older(1)))
+        .inspect_err(|_| {
+            for number in free..=OLDER_LOGS {
+                let _ = rename(&older(number + 1), &older(number));
+            }
+        })
 }
 
 /// One line of the log. The time comes first, in whatever order the other names are kept.
@@ -284,179 +366,30 @@ fn first_written(data: &[u8]) -> Option<Timestamp> {
     lines(data).take(LINES_LOOKED_AT).find_map(written_at)
 }
 
-/// The events from `cutoff` on, and those whose time cannot be read.
-fn written_since(data: &[u8], cutoff: Timestamp) -> Vec<u8> {
-    lines(data)
-        .filter(|line| written_at(line).is_none_or(|when| when >= cutoff))
-        .flatten()
-        .copied()
-        .collect()
+/// Leave in an older log the events from `cutoff` on, and those whose time cannot be read. It goes
+/// line by line: older clients let their log grow without end.
+fn keep_since(dir: &Dir, name: &str, cutoff: Timestamp) -> io::Result<()> {
+    let mut log = BufReader::new(dir.regular(name)?);
+    let mut left = false;
+    let kept = dir.stage_by(|out| {
+        let mut line = Vec::new();
+        while log.read_until(b'\n', &mut line)? > 0 {
+            if written_at(&line).is_none_or(|when| when >= cutoff) {
+                out.write_all(&line)?;
+                left = true;
+            }
+            line.clear();
+        }
+        Ok(())
+    })?;
+    drop(log);
+    if left {
+        kept.publish(name, true)?;
+        dir.sync()
+    } else {
+        dir.remove(name)
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const DIGEST: Rules = Rules {
-        keep_days: 0,
-        digest: true,
-    };
-
-    fn read(dir: &Path, name: &str) -> String {
-        std::fs::read_to_string(dir.join(name)).unwrap_or_default()
-    }
-
-    /// `tests/test_audit_cases.py` holds `jarvis/audit.py` to the same file.
-    #[test]
-    fn events_are_written_and_expire_as_the_shared_cases_say() {
-        let cases: Value =
-            serde_json::from_str(include_str!("../../../contracts/cases/audit.json")).unwrap();
-        let now: Timestamp = cases["now"].as_str().unwrap().parse().unwrap();
-        for case in cases["events"].as_array().unwrap() {
-            assert_eq!(Value::from(entry(&case["event"], now, false)), case["full"]);
-            assert_eq!(
-                Value::from(entry(&case["event"], now, true)),
-                case["digest"]
-            );
-        }
-        for case in cases["times"].as_array().unwrap() {
-            let line = case["line"].as_str().unwrap();
-            let when = case["when"].as_str().map(|when| when.parse().unwrap());
-            assert_eq!(written_at(line.as_bytes()), when, "{line}");
-        }
-        for case in cases["logs"].as_array().unwrap() {
-            let state = tempfile::tempdir().unwrap();
-            for (name, lines) in case["before"].as_object().unwrap() {
-                std::fs::write(state.path().join(name), lines.as_str().unwrap()).unwrap();
-            }
-            let log = AuditLog {
-                state: state.path(),
-                rules: Rules {
-                    keep_days: case["keep_days"].as_u64().unwrap() as u32,
-                    digest: false,
-                },
-            };
-            match case["add"].as_object() {
-                None => log.expire_at(now).unwrap(),
-                Some(event) => {
-                    let most = case["log_bytes"].as_u64().unwrap();
-                    drop(log.write(&event.clone().into(), now, most).unwrap());
-                }
-            }
-            // Two programs write the same event with their own spaces and order.
-            let events = |lines: &str| -> Vec<Value> {
-                let read = |line| serde_json::from_str(line).unwrap_or(Value::from(line));
-                lines.lines().map(read).collect()
-            };
-            for name in files() {
-                let after = case["after"][&name].as_str();
-                assert_eq!(state.path().join(&name).exists(), after.is_some(), "{case}");
-                let now = events(&read(state.path(), &name));
-                assert_eq!(now, events(after.unwrap_or_default()), "{case}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_newest_event_is_found_as_the_shared_cases_say() {
-        let cases: Value =
-            serde_json::from_str(include_str!("../../../contracts/cases/audit.json")).unwrap();
-        for case in cases["last"].as_array().unwrap() {
-            let state = tempfile::tempdir().unwrap();
-            for (name, lines) in case["before"].as_object().unwrap() {
-                std::fs::write(state.path().join(name), lines.as_str().unwrap()).unwrap();
-            }
-            let log = AuditLog {
-                state: state.path(),
-                rules: Rules::default(),
-            };
-            let found = log.last(case["wanted"].as_object().unwrap());
-            assert_eq!(found.unwrap_or_default(), case["found"], "{case}");
-        }
-    }
-
-    #[test]
-    fn a_line_begins_with_its_time() {
-        let state = tempfile::tempdir().unwrap();
-        let log = AuditLog {
-            state: state.path(),
-            rules: Rules::default(),
-        };
-        log.record(&json!({"event": "e", "a": null, "z": "}"}))
-            .unwrap();
-        log.record(&json!({})).unwrap();
-        let written = read(state.path(), NAME);
-        assert_eq!(written.lines().count(), 2);
-        for line in written.lines() {
-            assert!(line.starts_with("{\"ts\":\"2"), "{line}");
-            assert!(serde_json::from_str::<Value>(line).is_ok(), "{line}");
-        }
-        let last = log
-            .last(json!({"event": "e"}).as_object().unwrap())
-            .unwrap();
-        assert_eq!((&last["a"], &last["z"]), (&Value::Null, &json!("}")));
-    }
-
-    #[test]
-    fn writers_at_once_lose_no_event_while_the_log_is_moved_aside() {
-        let state = tempfile::tempdir().unwrap();
-        let log = AuditLog {
-            state: state.path(),
-            rules: DIGEST,
-        };
-        std::thread::scope(|scope| {
-            for writer in 0..4 {
-                let log = &log;
-                scope.spawn(move || {
-                    for number in 0..25 {
-                        let event = json!({"event": "fixture", "id": writer * 25 + number});
-                        drop(log.write(&event, Timestamp::now(), 2000).unwrap());
-                    }
-                });
-            }
-        });
-        let all: String = files().map(|name| read(state.path(), &name)).collect();
-        let mut ids: Vec<_> = all
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap()["id"].as_u64())
-            .collect();
-        ids.sort_unstable();
-        assert_eq!(ids, (0..100).map(Some).collect::<Vec<_>>());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_log_is_private_and_never_a_link() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
-        let state = tempfile::tempdir().unwrap();
-        let log = AuditLog {
-            state: state.path(),
-            rules: Rules::default(),
-        };
-        let path = state.path().join(NAME);
-        std::fs::write(&path, "").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        log.record(&json!({"event": "fixture"})).unwrap();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
-        std::fs::remove_file(&path).unwrap();
-        let other = state.path().join("other");
-        std::fs::write(&other, "").unwrap();
-        symlink(&other, &path).unwrap();
-        assert!(log.record(&json!({"event": "fixture"})).is_err());
-        assert!(log.ready().is_err());
-        assert_eq!(std::fs::read_to_string(other).unwrap(), "");
-    }
-
-    #[test]
-    fn the_lock_ends_before_an_inherited_descriptor_closes() {
-        let state = tempfile::tempdir().unwrap();
-        let dir = Dir::open(state.path(), false).unwrap();
-        let log = open(&dir).unwrap();
-        // A program started meanwhile can keep the open file until it runs.
-        let inherited = log.0.try_clone().unwrap();
-        drop(log);
-        drop(open(&dir).unwrap());
-        drop(inherited);
-    }
-}
+mod tests;

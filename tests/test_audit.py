@@ -12,6 +12,7 @@ import stat
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from jarvis import audit
@@ -19,8 +20,6 @@ from jarvis.audit import AuditLog
 from jarvis.config import PrivacyConfig
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import pytest
 
 
@@ -599,3 +598,27 @@ def test_the_writers_without_the_privacy_setting_record_no_words() -> None:
                 keywords = {keyword.arg for keyword in call.keywords}
                 assert None not in keywords, (name, function, "record(**fields) could hide words")
                 assert not keywords & words, (name, function, keywords & words)
+
+
+def test_a_full_log_that_cannot_be_moved_is_written_on_and_costs_no_older_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "audit.jsonl"
+    path.write_text("x" * 299 + "\n", encoding="ascii")
+    older = {tmp_path / f"audit.jsonl.{n}": f"{n}\n" for n in (1, 2, 4, 5)}
+    for file, text in older.items():
+        file.write_text(text, encoding="ascii")
+    move = Path.replace
+
+    def held(source: Path, target: Path) -> Path:
+        if source == path:
+            raise PermissionError(source)
+        return move(source, target)
+
+    monkeypatch.setattr(Path, "replace", held)
+    log = AuditLog(path, max_bytes=300)
+    for n in range(3):
+        log.record("request", n=n)
+
+    assert [json.loads(line)["n"] for line in path.read_text().splitlines()[1:]] == [0, 1, 2]
+    assert {file: file.read_text() for file in tmp_path.glob("*.jsonl.*")} == older

@@ -202,7 +202,7 @@ def last_event(path: Path, event: str, **match: object) -> dict[str, Any] | None
     The older generations of a full log are read too. Nothing is raised: a missing or damaged
     log is no event.
     """
-    for log in (path, *(path.with_name(f"{path.name}.{n}") for n in range(1, GENERATIONS + 1))):
+    for log in (path, *(path.with_name(f"{path.name}.{n}") for n in range(1, GENERATIONS + 2))):
         try:
             lines = log.read_bytes().splitlines()
         except OSError:
@@ -313,7 +313,8 @@ class AuditLog:
         size check, the rotation and the write happen while no other writer holds it. A writer
         that waited while the log was rotated finds its file is no longer the log and opens the
         new one, so a full log is rotated once and no event is lost. The new log may have filled
-        in the meantime, so its size is checked again before the write. All the waiting for locks
+        in the meantime, so its size is checked again before the write. A full log that cannot
+        be moved is written on. All the waiting for locks
         together is bounded by `lock_wait_s`; a log still locked then is an `OSError`
         (`TimeoutError`), like one that cannot be opened or written.
         """
@@ -325,7 +326,10 @@ class AuditLog:
             # Checked again after each rotation: other writers may have filled the new log
             # between this one letting go of the old log and taking the new one.
             while (size := os.fstat(fd).st_size) and size + len(data) > self._max_bytes:
-                self._rotate(path)
+                try:
+                    self._rotate(path)
+                except OSError:
+                    break  # an event in a log that is too large is better than none
                 self._expire_generations(path)
                 old, fd = fd, -1
                 with contextlib.suppress(OSError):
@@ -381,7 +385,8 @@ class AuditLog:
             cutoff = self._clock() - timedelta(days=self._keep_days)
             first = _first_written(path)
             if first is not None and first < cutoff:
-                self._rotate(path)
+                with contextlib.suppress(OSError):  # it stays where it is, and whole
+                    self._rotate(path)
             self._expire_generations(path)
         finally:
             os.close(fd)
@@ -393,7 +398,8 @@ class AuditLog:
                 yield log_file
 
     def _older(self, path: Path) -> list[Path]:
-        return [path.with_name(f"{path.name}.{n}") for n in range(1, self._generations + 1)]
+        """The places of the older logs. The last is used only while the log is moved."""
+        return [path.with_name(f"{path.name}.{n}") for n in range(1, self._generations + 2)]
 
     def _expire_generations(self, path: Path) -> None:
         """Delete the events older than `keep_days` from the generations beside the log.
@@ -419,9 +425,23 @@ class AuditLog:
                 log.warning("old audit events in %s could not be deleted", older, exc_info=True)
 
     def _rotate(self, path: Path) -> None:
-        """Move each older log one place on (`.1` to `.2`...), the oldest dropped, then the log."""
-        older = [path.with_name(f"{path.name}.{n}") for n in range(1, self._generations + 1)]
-        for target, source in itertools.pairwise(reversed(older)):
-            with contextlib.suppress(FileNotFoundError):
-                source.replace(target)
-        path.replace(older[0])
+        """Move each older log one place on (`.1` to `.2`...), then the log, and drop the oldest.
+
+        Raises:
+            OSError: one of them cannot be moved; all are put back.
+        """
+        places = [path, *self._older(path)]
+        moves = list(itertools.pairwise(places))
+        done: list[tuple[Path, Path]] = []
+        try:
+            for source, target in reversed(moves):
+                if source == path or source.exists():
+                    source.replace(target)
+                done.append((source, target))
+        except OSError:
+            for source, target in reversed(done):
+                with contextlib.suppress(OSError):
+                    target.replace(source)
+            raise
+        with contextlib.suppress(OSError):
+            places[-1].unlink(missing_ok=True)

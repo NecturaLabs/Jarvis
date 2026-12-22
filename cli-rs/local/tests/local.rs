@@ -449,6 +449,34 @@ fn no_links_private_state_or_special_files() {
     }
 }
 
+#[test]
+fn no_tool_reaches_the_audit_log_or_an_older_one() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    for name in jarvis_local::auditlog::files() {
+        let log = f.state.join(&name);
+        fs::write(&log, "{\"event\":\"private-marker\"}\n").unwrap();
+        let path = log.to_str().unwrap();
+        for (tool, args) in [
+            ("read_file", json!({"path": path})),
+            ("write_file", json!({"path": path, "content": "x"})),
+            (
+                "search_files",
+                json!({"path": path, "query": "private-marker"}),
+            ),
+            ("list_files", json!({"path": path})),
+        ] {
+            let result = call(&mut l, tool, args);
+            assert_eq!(result["ok"], false, "{tool} {name}: {result}");
+            assert!(
+                !result.to_string().contains("private-marker"),
+                "{tool} {name}"
+            );
+        }
+        assert!(fs::read_to_string(&log).unwrap().contains("private-marker"));
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn command_status_inventory_repetition_and_outside_origin() {
