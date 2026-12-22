@@ -36,8 +36,12 @@ impl Profile {
                 .and_then(|shell| shell.get("timeout_s")?.as_integer())
                 .unwrap_or(built_in.command_seconds),
             max_time: self.seconds("chat", "max_seconds", 600., 10., 3600.),
-            max_steps: self.number("chat", "max_steps", built_in.max_steps),
-            max_tool_calls: self.number("chat", "max_tool_calls", built_in.max_tool_calls),
+            max_steps: self
+                .number("chat", "max_steps", built_in.max_steps)
+                .min(100),
+            max_tool_calls: self
+                .number("chat", "max_tool_calls", built_in.max_tool_calls)
+                .min(200),
             compact_percent: self.number("chat", "auto_compact_percent", built_in.compact_percent),
             memory_tokens: self
                 .setting("chat", "memory_tokens")

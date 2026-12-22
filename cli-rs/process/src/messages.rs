@@ -1,5 +1,5 @@
 //! What the other program may send. An unknown type or field is an error.
-use jarvis_engine::{Abilities, Settings};
+use jarvis_engine::{Abilities, Settings, given::Definition};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::{collections::HashMap, time::Duration};
@@ -46,6 +46,23 @@ pub enum Message {
         request: String,
         id: String,
         pages: Vec<Page>,
+    },
+    /// What the other side says of an edit or command that would run here.
+    Checked {
+        request: String,
+        id: String,
+        /// Without it nothing runs, and `text` says why.
+        ok: bool,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        reason: String,
+        /// A command can change nothing in the folder.
+        #[serde(default)]
+        read_only: bool,
+        /// The only folder that a command can change, by its path from the project.
+        #[serde(default)]
+        folder: Option<String>,
     },
     /// The checkpoint before an action is stored, so the action may begin.
     Saved {
@@ -95,19 +112,27 @@ pub enum Side {
 pub struct Offer {
     pub name: String,
     pub runs: Side,
+    /// A tool of the other side that the catalog does not have, or has in other words.
+    #[serde(default)]
+    pub definition: Option<Definition>,
+    /// A tool of this process in other words, because the catalog tells of the user's own computer.
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Part {
     pub text: String,
-    /// `user`, or where the text comes from: one lowercase word.
+    /// `user`, `own` for the other side's own words, or where the text comes from: one lowercase word.
     pub origin: String,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Texts {
+    /// In place of the instructions the engine writes itself, handed on unchanged.
+    pub system: String,
     pub user: String,
     pub project: String,
 }
@@ -148,6 +173,9 @@ pub struct Start {
     pub session: String,
     /// The request, each part with its origin.
     pub parts: Vec<Part>,
+    /// Only summarize the chat, with what the user wants kept in mind. There are no parts then.
+    #[serde(default)]
+    pub compact: Option<String>,
     /// Data URLs.
     #[serde(default)]
     pub pictures: Vec<String>,
@@ -171,6 +199,9 @@ pub struct Start {
     pub instructions: Texts,
     #[serde(default)]
     pub notes: Notes,
+    /// Ask the other side before each edit and command here (`check`).
+    #[serde(default)]
+    pub checks: bool,
     /// Where the user is, such as `Europe/Paris`.
     #[serde(default)]
     pub timezone: Option<String>,

@@ -1,0 +1,602 @@
+"""One request's line to the Rust engine (`contracts/engine.json`), seen from this server.
+
+Whatever the sandbox writes is data. A model call or tool of its choosing is carried out here only
+after this server's own checks, and what the page and the chat get goes through `WorkerEvents`, the
+same checks as a line of the Python worker. What this server knows itself it does not ask for: the
+arguments of a call, the thinking and the token counts come from the model's own answers, which
+pass through here.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import queue
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Final
+
+from jarvis.agent.constants import MAINTENANCE
+from jarvis.agent.hooks import CallShown, Progress, with_digests
+from jarvis.agent.longrun import heard_again, heard_row, take_in
+from jarvis.jsonutil import obj, objs
+from jarvis.model import ModelCancelledError, ModelError
+from jarvis.operations import FileReference, Heard
+from jarvis.policy import Origin
+from jarvis_host.activity import progress_parts
+from jarvis_host.webchat.engine_chat import kept_summary, kept_turn
+from jarvis_host.webchat.engine_model import Call, ModelCalls, OwnCalls
+from jarvis_host.webchat.engine_receipts import Receipts
+from jarvis_host.webchat.engine_scope import WORKSPACE
+from jarvis_host.webchat.proof import INTERRUPTED
+from jarvis_host.webchat.steps import CATEGORIES, COMPACTING, OperationSteps
+from jarvis_host.webchat.usage import Spent
+from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
+from jarvis_host.webchat.workspaces import WorkspaceError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
+    from jarvis.audit import AuditLog
+    from jarvis.operations import Request
+    from jarvis.transcript import Transcript
+    from jarvis_host.webchat.engine_scope import RequestLimits
+    from jarvis_host.webchat.engine_tools import HostTools
+    from jarvis_host.webchat.sandbox import WorkerEvents
+    from jarvis_host.webchat.steering import Steering
+    from jarvis_host.webchat.turns import TurnRelay
+    from jarvis_host.webchat.videos import TurnVideos
+
+log = logging.getLogger(__name__)
+
+LONGEST_LINE: Final = 34 * 1024 * 1024  # a checkpoint may be 32 MiB
+PROGRESS_S: Final = 0.2
+LONGEST_KEY: Final = 64
+# The engine's name of a tool, where the page and the chat's steps know it by another.
+STEP_NAMES: Final = {"list_files": "list_dir", "keep_instruction": "remember"}
+# The engine's own tools whose results are the text of files and programs.
+READS: Final = {
+    "list_files": Origin.FILE,
+    "read_file": Origin.FILE,
+    "search_files": Origin.FILE,
+    "run_command": Origin.SHELL,
+}
+# The lines of the tools' sandbox that the page or this server acts on. It may write no others.
+RELAYED: Final = frozenset({"shown_image", "watch"})
+ORIGINS: Final = frozenset(origin.value for origin in Origin)
+_LAST_WORDS: Final = frozenset({"event", "audit", "steered", "alive"})
+# What the audit log keeps of an argument only as a digest, as the Python worker's tools say.
+HASHED: Final = frozenset({"command", "content", "find"})
+LONGEST_ARGUMENT: Final = 1000
+# The rows of its listings: what they name, and in a search the words found there.
+_LISTED: Final = {
+    "list_files": re.compile(r"dir  (?P<dir>.+)|file (?P<file>.+) \([\d.]+ (?:bytes|KB|MB)\)"),
+    "search_files": re.compile(r"(?P<path>.+?):\d+: (?P<text>.*)"),
+}
+OWN_TOOLS: Final = frozenset({"no_action", "todo_write", "use_tools"})
+_ENDED: Final = {
+    "ok": "tool_result",
+    "failed": "tool_result",
+    "blocked": "tool_blocked",
+    "cancelled": "tool_stopped",
+    "uncertain": "tool_uncertain",
+}
+_REASONS: Final = {
+    "duplicate": "repeat",
+    "invalid_arguments": "invalid",
+    "edit_scope": "scope",
+    "scope_check_incomplete": "incomplete",
+    "refused": "denied",
+    "too_large": "invalid",
+}
+
+
+@dataclass(slots=True)
+class Kept:
+    """Where a request is recorded, as the Python agent records it in the profile."""
+
+    transcript: Transcript
+    audit: AuditLog
+    session: str
+
+
+@dataclass(slots=True)
+class EngineLines:
+    """Answers the engine's lines until the request's reply; `sandbox.read_reply` reads them."""
+
+    id: str
+    events: WorkerEvents
+    model: ModelCalls
+    own: OwnCalls
+    limits: RequestLimits
+    tools: HostTools
+    request: Request
+    kept: Kept
+    write: Callable[[Mapping[str, object]], None]
+    cancelled: Callable[[], bool]
+    window: int
+    steering: Steering | None = None
+    steers: list[str] = field(default_factory=list[str])  # those the engine has taken, in order
+    clock: Callable[[], float] = time.monotonic
+    outcome: str = ""  # of a finished request
+    stopping: bool = False  # only the engine's last words are still taken
+    seen: dict[str, Any] = field(default_factory=dict[str, Any])  # `finish.proof`
+    done: dict[str, object] = field(default_factory=dict[str, object])  # for the chat
+    asked: set[str] = field(default_factory=set[str])  # the names of the tools that ran there
+    steps: OperationSteps = field(default_factory=OperationSteps)
+    receipts: Receipts = field(default_factory=Receipts)
+    _sent: list[str] = field(default_factory=list[str])  # steers sent, by their place
+    _calls: dict[str, tuple[str, dict[str, Any]]] = field(
+        default_factory=dict[str, tuple[str, dict[str, Any]]]
+    )
+    _unstarted: list[str] = field(default_factory=list[str])
+    _answers: int = 0
+    _checkpoint: dict[str, object] | None = None
+    _origins: set[str] = field(default_factory=set[str])
+    _private: bool = False
+    _strict: dict[str, bool] = field(default_factory=dict[str, bool])  # known before a restart
+    _written: list[float] = field(default_factory=lambda: [0.0, 0.0])
+    _outcomes: dict[str, int] = field(default_factory=dict[str, int])
+    _told_at: float = 0.0
+    _heard: list[Heard] = field(default_factory=list[Heard])  # not told to the tools there yet
+    _handlers: dict[str, Callable[[dict[str, Any]], None]] = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Name what answers each kind of line. Any other line ends the request."""
+        self._handlers = {
+            "model_call": self._model_call,
+            "tool_call": self._tool_call,
+            "check": self._check,
+            "read_results": self._read_results,
+            "approve": self._approve,
+            "cancel": self._cancel,
+            "steered": self._steered,
+            "event": self._event,
+            "audit": self._audit,
+            "checkpoint": self._checkpointed,
+            "alive": lambda _message: None,
+        }
+
+    @property
+    def videos(self) -> TurnVideos | None:
+        """The videos this request watches: their time is not the request's."""
+        return self.events.videos
+
+    @property
+    def relay(self) -> TurnRelay | None:
+        """The model's turn: waiting for it is not the request's time either."""
+        return self.events.relay
+
+    def accept(self, line: bytes) -> str | None:
+        """Answer one line; return the reply when it ends the request.
+
+        Raises:
+            WorkspaceError: the sandbox wrote something that is not the engine's.
+        """
+        self.tick()
+        try:
+            message = json.loads(line)
+        except ValueError as exc:
+            raise WorkspaceError from exc
+        if not isinstance(message, dict):
+            raise WorkspaceError
+        kind = message.get("type")
+        if kind == "hello":
+            return None
+        if kind == "error" or message.get("request") != self.id:
+            log.error("The engine of a web request gave up: %.200s", message.get("text"))
+            raise WorkspaceError
+        if kind == "finish":
+            return self._finish(message)
+        handler = self._handlers.get(kind) if isinstance(kind, str) else None
+        if handler is None:
+            raise WorkspaceError
+        if not self.stopping or kind in _LAST_WORDS:
+            handler(message)
+        return None
+
+    # What the reader's thread does between lines
+
+    def tick(self) -> None:
+        """Pass on what ended or went on elsewhere: model calls, tools and the user's words."""
+        self.model.tick()
+        for call in _taken(self.model.done):
+            self._answered(call)
+        for answer in _taken(self.own.spent):
+            self._tell({"spent": Spent.from_usage(answer.get("usage")).entry()})
+        for ended in _taken(self.tools.results):
+            self._tool_ended(*ended)
+        for line in _taken(self.tools.relayed):
+            if not RELAYED.isdisjoint(obj(json.loads(line))):
+                self.events.accept(line)
+        for words in self.steering.pending() if self.steering is not None else ():
+            self._sent.append(words)
+            self._say("steer", id=str(len(self._sent)), text=words)
+        self._progress()
+
+    def _say(self, kind: str, **fields: object) -> None:
+        self.write({"type": kind, "request": self.id, **fields})
+
+    def _show(self, step: dict[str, object] | None) -> None:
+        if step is not None:
+            self._tell({"step": step})
+
+    def _tell(self, event: dict[str, object]) -> None:
+        self.events.accept(json.dumps(event).encode())
+
+    def _stop_check(self) -> None:
+        """Nothing new begins for a request that was stopped or whose sign-in ended.
+
+        Raises:
+            ModelCancelledError: it was.
+        """
+        if self.cancelled():
+            raise ModelCancelledError
+
+    # The model
+
+    def _model_call(self, message: dict[str, Any]) -> None:
+        self._stop_check()
+        limit = message.get("timeout_ms")
+        seconds = limit / 1000 if type(limit) is int and limit > 0 else 0.0
+        self.model.ask(Call(_key(message), obj(message.get("body")), seconds))
+
+    def _cancel(self, message: dict[str, Any]) -> None:
+        self.model.cancel(message.get("id"))
+        self.tools.cancel(_key(message))
+
+    def _answered(self, call: Call) -> None:
+        self.model.over()
+        answer = call.answer
+        if answer is None:
+            return
+        spent = Spent.from_usage(answer.get("usage"))
+        self._tell({"spent": spent.entry()})
+        if not call.of_the_request:
+            return
+        self._answers += 1
+        usage = obj(answer.get("usage"))
+        counts = {k: usage[k] for k in ("prompt_tokens", "completion_tokens") if k in usage}
+        self.kept.audit.record(
+            "model_call", step=self._answers - 1, seconds=round(call.took, 2), **counts
+        )
+        self.kept.transcript.assistant(
+            self.kept.session, answer, step=self._answers, seconds=call.took, mode="normal"
+        )
+        timings = obj(answer.get("timings"))
+        made, ms = timings.get("predicted_n"), timings.get("predicted_ms")
+        if type(made) is int and isinstance(ms, int | float) and ms > 0:
+            self._written[0] += made
+            self._written[1] += ms
+        thought = answer.get("reasoning_content")
+        if isinstance(thought, str):
+            self.steps.progress(Progress("thinking", 0, call.took))
+            self._show(self.steps.thought(thought))
+        self._unstarted.clear()
+        for asked in objs(answer.get("tool_calls")):
+            key, function = str(asked.get("id", "")), obj(asked.get("function"))
+            self._calls[key] = (str(function.get("name", "")), _arguments(function))
+            self._unstarted.append(key)
+
+    def _progress(self) -> None:
+        written, now = self.model.written, self.clock()
+        if written is None or written.doing == "reply" or now - self._told_at < PROGRESS_S:
+            return
+        self._told_at = now
+        parts = progress_parts(written.doing, written.tokens, written.rate)
+        beside = {"tokens": parts.tokens, "rate": parts.rate, "step": self._answers + 1}
+        self._show(
+            {"kind": "progress", "label": parts.verb, **{k: v for k, v in beside.items() if v}}
+        )
+
+    # Tools
+
+    def _tool_call(self, message: dict[str, Any]) -> None:
+        """Start a tool of this server. `HostTools` refuses one this request does not have."""
+        self._stop_check()
+        self.asked.add(str(message.get("name", "")))
+        new, self._heard = self._heard, []
+        self.tools.start(_key(message), message, new)
+
+    def _check(self, message: dict[str, Any]) -> None:
+        """Say whether an edit or command of the engine may begin. The model may be asked."""
+        self._stop_check()
+        key, name, args = _key(message), str(message.get("name", "")), obj(message.get("args"))
+
+        def decide() -> None:
+            self._say("checked", id=key, **self.limits.allows(name, args))
+
+        threading.Thread(target=decide, name="jarvis-web-check", daemon=True).start()
+
+    def _tool_ended(self, question: str, call: str, result: dict[str, object]) -> None:
+        self._tell({"web_state": result.pop("web_state", None)})
+        origin = str(result.get("origin", ""))
+        if origin != "own":
+            origin = origin if origin in ORIGINS else Origin.WEB.value
+            self._origins.add(origin)
+            # What only this text names is no wish of the user's, for a command's hosts either.
+            self._saw(Heard(origin, str(result.get("text", ""))))
+        if call and self._checkpoint is not None:  # a restart from now on finds it
+            obj(self._checkpoint["finished"])[call] = result
+            self._save()
+        self._say("tool_result", id=question, result=result)
+
+    def _saw(self, heard: Heard) -> None:
+        """Keep what the request read from outside, for the checks here and those of the tools."""
+        take_in(self.request, heard)
+        if heard.text and self.request.heard_text:
+            self._heard.append(self.request.heard_text[-1])
+
+    def _approve(self, message: dict[str, Any]) -> None:
+        """Answer for the user, whom nobody asks in Jarvis Web.
+
+        What may run was decided with the offer: a yes goes only to an action of a tool this request
+        has. The tool's own checks still come after it, and the engine's edits and commands have
+        theirs in `_check`.
+        """
+        self._stop_check()
+        action = obj(message.get("action"))
+        ours = action.get("kind") == "remote" and action.get("op") in self.tools.names
+        answer = "once" if ours else "deny"
+        self._say("approval", id=_key(message), hash=message.get("hash"), answer=answer)
+
+    def _read_results(self, message: dict[str, Any]) -> None:
+        self._say("pages", id=_key(message), pages=[])
+
+    # What the page is shown
+
+    def _event(self, message: dict[str, Any]) -> None:
+        event = obj(message.get("event"))
+        kind = event.get("type")
+        if kind == "call":
+            self._started(str(event.get("id", "")))
+        elif kind == "result":
+            self._ended(event)
+        elif kind == "context":
+            self._meter(event)
+        elif kind == "plan":
+            rows = [
+                {"content": row.get("content"), "status": row.get("status")}
+                for row in objs(event.get("entries"))
+            ]
+            self._tell({"todos": rows})
+        elif kind == "progress" and event.get("phase") == "compacting":
+            self._show({"kind": "status", "label": COMPACTING["memory_summarizing"]})
+        elif kind == "compacted":
+            after = {key: event.get(key) for key in ("before", "after", "failed")}
+            self._tell({"compacted": {**after, "conversation": event.get("of") == "chat"}})
+
+    def _meter(self, event: dict[str, Any]) -> None:
+        used, window = event.get("used"), event.get("window")
+        self._tell({"context": {"used": used, "window": window, "estimated": self._answers == 0}})
+
+    def _started(self, key: str) -> None:
+        if key not in self._unstarted:  # no call of the model's last answer
+            return
+        self._unstarted.remove(key)
+        name, args = self._calls[key]
+        if name in OWN_TOOLS:
+            return
+        op = STEP_NAMES.get(name, name)
+        if name not in self.tools.names:  # those record their own calls, once checked
+            short = {k: v[:LONGEST_ARGUMENT] for k, v in args.items() if isinstance(v, str)}
+            told = with_digests(args, HASHED)
+            told.update({k: v for k, v in short.items() if k not in HASHED})
+            self.kept.audit.record("tool_call", op=op, args=told)
+        self.steps.call(CallShown(op, args, key))
+        self._show(self.steps.event({"event": "tool_call", "op": op, "action": key, "args": args}))
+
+    def _ended(self, event: dict[str, Any]) -> None:
+        key, outcome = str(event.get("id", "")), str(event.get("outcome", ""))
+        if key not in self._calls:
+            return
+        name, args = self._calls[key]
+        if name in OWN_TOOLS:
+            return
+        if key in self._unstarted:
+            self._started(key)
+        op, ok = STEP_NAMES.get(name, name), outcome == "ok"
+        text = str(event.get("text", ""))
+        self._private = True
+        if (origin := READS.get(name)) is not None:
+            heard = Heard(origin.value, text)
+            self._saw(read_by_engine(name, heard) if ok else heard)
+        code = _category(event, outcome)
+        self._outcomes[code] = self._outcomes.get(code, 0) + 1
+        self.receipts.ended(name, args, code, event.get("exit_code"))
+        told = self.steps.call(CallShown(op, args, key, text=text, ok=ok))
+        about: dict[str, object] = {"op": op, "action": key}
+        ended = {"event": _ENDED.get(outcome, "tool_result"), "ok": ok}
+        self._show(self.steps.event({**about, **ended}))
+        self._show(told)
+        self._show(self.steps.event({**about, "event": "tool_outcome", "outcome": code}))
+        self.kept.transcript.tool_result(
+            self.kept.session, key, name, text, ok=ok, origin=Origin.FILE.value
+        )
+
+    def _steered(self, message: dict[str, Any]) -> None:
+        ids = message.get("ids")
+        taken = len(self.steers) + (len(ids) if isinstance(ids, list) else 0)
+        for words in self._sent[len(self.steers) : taken]:
+            self.steers.append(words)
+            self.request.added(words)
+            self.limits.steered()
+            self.tools.added(words)
+            self.kept.transcript.user(
+                self.kept.session, words, origin=Origin.OWNER_SPEECH.value, steering=True
+            )
+        self._tell({"steered": len(self.steers)})
+
+    # What is kept
+
+    def _audit(self, message: dict[str, Any]) -> None:
+        event = obj(message.get("event"))
+        name = str(event.pop("event", ""))[:40] or "engine"
+        plain = {k: v for k, v in event.items() if isinstance(v, str | int | float | bool)}
+        self.kept.audit.record(name, **{k: v for k, v in plain.items() if k not in {"ts", "event"}})
+
+    def begin(self, resume: Mapping[str, object] | None) -> None:
+        """Note, before the engine starts, that it is the one that answers this request."""
+        self._checkpoint = dict(resume) if resume else self._fresh(None)
+        known = obj(self._checkpoint.get("provenance"))
+        self._origins.update(o for o in known.get("outside", []) if isinstance(o, str))
+        for heard in objs(self._checkpoint.get("heard")):
+            self._saw(heard_again(heard))
+        self._strict = {key: True for key in ("private", "pictures") if known.get(key) is True}
+        self._save()
+
+    def _fresh(self, state: object) -> dict[str, object]:
+        return {"version": ENGINE_CHECKPOINT, "run": self.id, "state": state, "finished": {}}
+
+    def _checkpointed(self, message: dict[str, Any]) -> None:
+        self._stop_check()
+        self._checkpoint = self._fresh(message.get("state"))
+        self._save()
+        if (question := message.get("id")) is not None:  # an action waits for this
+            self._say("saved", id=question)
+
+    def _save(self) -> None:
+        if self._checkpoint is not None:
+            origins = sorted(self._origins)
+            self._checkpoint["steers"] = list(self.steers)
+            private = self._private or "private" in self._strict
+            self._checkpoint["provenance"] = {"outside": origins, "private": private}
+            # What only outside text names stays so after a restart (`Request.saw` bounds it).
+            texts = self.request.heard_text
+            self._checkpoint["heard"] = [heard_row(heard) for heard in texts]
+            if self.events.checkpoint is not None:
+                self.events.checkpoint(dict(self._checkpoint))
+
+    def _finish(self, message: dict[str, Any]) -> str:
+        """Return the reply, with what the chat keeps of the request.
+
+        Raises:
+            ModelCancelledError: the request was stopped, or its access ended.
+        """
+        self.tick()
+        self.outcome, code = str(message.get("outcome", "")), str(message.get("code", ""))
+        self.seen = obj(message.get("proof"))
+        self.receipts.wrote |= bool(self.seen.get("changed"))  # before a restart too
+        memory = kept_turn(message.get("turn"))
+        if memory is not None:
+            memory.update(self._strict)  # never less than what was known before a restart
+        if self.outcome == "stopped" or code == "revoked":
+            if self.events.web_turn is not None and memory is not None:
+                self.events.web_turn.memory = _stopped(memory, objs(message.get("receipts")))
+            raise ModelCancelledError
+        if self.outcome == "completed":
+            reply = str(message.get("reply", ""))
+        else:
+            reply = _failed(code, str(message.get("error", "")))
+        made, ms = self._written
+        stats = {
+            "outcomes": self._outcomes,
+            **({"tps": made / (ms / 1000)} if made and ms else {}),
+        }
+        done: dict[str, object] = {"stats": stats}
+        self.done = done
+        if memory is not None:
+            done["memory"] = memory
+        if (summary := kept_summary(message.get("chat"))) is not None:
+            done["summary"] = summary
+        return reply
+
+    def close(self, reply: str, change: object) -> str:
+        """Hand the reply on, with what the chat keeps and a change to one of the user's sites."""
+        self.tick()
+        if intent := self.limits.intent():
+            obj(self.done["stats"])["intent"] = intent
+        site = {"site_change": change} if change else {}
+        return (
+            self.events.accept(json.dumps({"done": reply, **self.done, **site}).encode()) or reply
+        )
+
+
+def read_by_engine(name: str, heard: Heard) -> Heard:
+    """Return what a file tool of the engine printed, a listing's names apart from its text.
+
+    A name a listing shows is no word of a file that names it: the user's own file may be acted
+    on by it, as with the listings of the Python worker (`grounding.workspace_source`).
+    """
+    row = _LISTED.get(name)
+    if row is None:
+        return heard
+    entries: dict[FileReference, None] = {}
+    prose: list[str] = []
+    for line in heard.text.splitlines():
+        if (found := row.fullmatch(line)) is None:
+            prose.append(line)
+            continue
+        said = found.groupdict()
+        path = said.get("path") or said.get("dir") or said.get("file") or ""
+        shown = path if "path" in said else path.rsplit("/", 1)[-1]
+        source = STEP_NAMES.get(name, name)
+        entries[FileReference(f"{WORKSPACE}/{path}", "", source, WORKSPACE, shown)] = None
+        prose.append(said.get("text") or "")
+    return heard._replace(listing=True, entries=tuple(entries), prose="\n".join(prose))
+
+
+def _stopped(turn: dict[str, Any], receipts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Return the turn of a stopped request, with the calls that may have done something."""
+    open_ended = [f"{r.get('op')} (unconfirmed)" for r in receipts if r.get("certain") is False]
+    done = [part for part in (str(turn.get("actions") or ""),) if part]
+    named = [*done, *(one for one in open_ended if one not in ", ".join(done))]
+    return {**turn, "actions": ", ".join(named), "unfinished": "stopped"}
+
+
+def _failed(code: str, error: str) -> str:
+    """Return what the user reads of a request that failed, as the Python worker words it.
+
+    Raises:
+        WorkspaceError: this server started the engine wrongly.
+        ModelError: the engine ended early.
+    """
+    if code == "invalid_start":
+        log.error("The engine refused a web request: %.300s", error)
+        raise WorkspaceError
+    if code == "ended":
+        raise ModelError(error)
+    if code == "invalid_checkpoint":
+        return INTERRUPTED
+    if code in {"model", "no_answer", "invalid_response"} or not error:
+        return MAINTENANCE
+    return error
+
+
+def _taken[T](waiting: queue.SimpleQueue[T]) -> list[T]:
+    """Return what a queue holds now."""
+    found = []
+    while True:
+        try:
+            found.append(waiting.get_nowait())
+        except queue.Empty:
+            return found
+
+
+def _key(message: Mapping[str, object]) -> str:
+    key = message.get("id")
+    if not isinstance(key, str) or not 0 < len(key) <= LONGEST_KEY:
+        raise WorkspaceError
+    return key
+
+
+def _arguments(function: Mapping[str, object]) -> dict[str, Any]:
+    try:
+        return obj(json.loads(str(function.get("arguments") or "{}")))
+    except ValueError, RecursionError:
+        return {}
+
+
+def _category(event: Mapping[str, object], outcome: str) -> str:
+    """Return how a call ended in the chat's own words (`steps.CATEGORIES`)."""
+    reason = str(event.get("reason") or "")
+    reason = _REASONS.get(reason, reason)
+    if outcome == "ok":
+        return "ok"
+    if reason in CATEGORIES and reason != "ok":
+        return reason
+    if type(event.get("exit_code")) is int:
+        return "exit"
+    return outcome if outcome in CATEGORIES else "failed"

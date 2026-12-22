@@ -42,7 +42,7 @@ impl<H: Host> Runtime<H> {
                 work.filter(|m| m["role"] == "tool")
                     .filter_map(|m| m["content"].as_str().map(str::to_owned)),
             );
-            if turn["outside"].as_str().is_some_and(|s| !s.is_empty()) {
+            if turn["outside"].as_str().is_some_and(|s| !s.is_empty()) || turn["pictures"] == true {
                 seen.extend(turn["reply"].as_str().map(str::to_owned));
             }
         }
@@ -59,28 +59,25 @@ impl<H: Host> Runtime<H> {
     /// Whether an action has a target the user did not name. Without all the text from outside, that
     /// target may come from there.
     fn unnamed(&self, name: &str, args: &Value) -> bool {
-        let alone = |value: &str| self.host.named_outside(value, &[value.to_owned()]);
-        if tools::document(name) {
+        if tools::document(name) && self.given.defined(name).is_none() {
             let mut all = vec![];
             strings(args, &mut all);
             return self.host.document_allowed(args, &[])
                 && !self.host.document_allowed(args, &all);
         }
-        let targets: Vec<&str> = match name {
-            "run_command" => vec!["command"],
-            _ if name == "write_file" || tools::media(name) => vec!["path"],
-            _ if tools::local(name) => vec![],
-            _ => tools::lookup(name)
-                .filter(|spec| spec["effect"] == true)
-                .and_then(|spec| spec["targets"].as_array())
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect(),
+        let Some(spec) = self
+            .given
+            .lookup(name)
+            .filter(|spec| spec["effect"] == true)
+        else {
+            return false;
         };
-        targets
-            .iter()
-            .any(|key| args[*key].as_str().is_some_and(alone))
+        let mut targets = tools::targets(spec, args).into_iter();
+        targets.any(|text| self.not_the_users(text))
+    }
+    /// Whether this has words that the user did not write in this request.
+    fn not_the_users(&self, text: &str) -> bool {
+        self.host.named_outside(text, &[text.to_owned()])
     }
     pub(super) fn execute(
         &mut self,
@@ -90,7 +87,7 @@ impl<H: Host> Runtime<H> {
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<Value> {
-        if (t.denied || self.host.edit_denied()) && Turn::blocked_after_denial(name) {
+        if (t.denied || self.host.edit_denied()) && t.blocked_after_denial(name) {
             return Ok(denial("edit_denied"));
         }
         // A batch can still contain calls from before the last failed search.
@@ -122,8 +119,14 @@ impl<H: Host> Runtime<H> {
                     json!({"ok":false,"reason":"blocked","text":"Not saved: this request read text from outside. Ask the user to say what to remember in a message of their own."}),
                 );
             }
-            // Every later chat reads the notes, so a password or key never goes in one.
+            // A picture can hold such words, too. Only the user's own are known not to come from it.
             let note = args["note"].as_str().unwrap_or_default();
+            if t.pictures && args["action"] != "forget" && self.not_the_users(note) {
+                return Ok(
+                    json!({"ok":false,"reason":"blocked","text":"Not saved: this request has a picture, and the words in it cannot be compared with the note. Ask the user to say what to remember in a message of their own."}),
+                );
+            }
+            // Every later chat reads the notes, so a password or key never goes in one.
             if redacted(note) != note {
                 return Ok(
                     json!({"ok":false,"reason":"blocked","text":"Not saved: this looks like a password or key."}),
@@ -137,7 +140,9 @@ impl<H: Host> Runtime<H> {
             return Ok(json!({"ok":false,"started":false,"reason":"outside_target",
                 "text":"Not done: this request read more text from outside than can be compared, so it can act only on what the user named. Ask the user to name the target or command in a message of their own."}));
         }
-        if tools::media(name) {
+        // These names mean something only for the tools of the catalog.
+        let known = self.given.defined(name).is_none();
+        if known && tools::media(name) {
             if !self.active() || !self.host.allowed() || self.host.commands_blocked() || t.denied {
                 return Ok(denial("blocked"));
             }
@@ -164,7 +169,7 @@ impl<H: Host> Runtime<H> {
             }
             return Ok(result);
         }
-        if tools::document(name) {
+        if known && tools::document(name) {
             let source = args[if args["path"].is_string() {
                 "path"
             } else {
@@ -203,7 +208,7 @@ impl<H: Host> Runtime<H> {
             }
             return Ok(result);
         }
-        if tools::local(name) {
+        if known && tools::local(name) {
             let reviewed = t.interactive_auto
                 && t.edit_requested != Some(intent::Vote::Edit)
                 && (name == "write_file"
@@ -241,7 +246,12 @@ impl<H: Host> Runtime<H> {
             }
             return Ok(result);
         }
-        let spec = tools::lookup(name).context("Unknown operation")?;
+        let spec = self
+            .given
+            .lookup(name)
+            .context("Unknown operation")?
+            .clone();
+        let spec = &spec;
         // A page could ask to put files where anyone can read them.
         if name == "site_change"
             && !t.outside.is_empty()
@@ -255,17 +265,9 @@ impl<H: Host> Runtime<H> {
             );
         }
         if spec["effect"] == true {
-            for target in spec["targets"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                if let Some(path) = args[target].as_str()
-                    && self.host.named_outside(path, outside)
-                {
-                    return Ok(denial("outside_target"));
-                }
+            let mut targets = tools::targets(spec, args).into_iter();
+            if targets.any(|text| self.host.named_outside(text, outside)) {
+                return Ok(denial("outside_target"));
             }
             let decision=ui.approve(json!({"kind":"remote","op":name,"text":format!("{name}\n{}",serde_json::to_string_pretty(args)?),"args":args,"choices":["deny","once"]}));
             if decision != "once" || !self.active() || cancel.load(Ordering::Acquire) {

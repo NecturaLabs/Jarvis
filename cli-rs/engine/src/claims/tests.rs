@@ -406,3 +406,33 @@ fn a_copied_wrapper_around_a_source_never_reaches_the_reader() {
         assert_eq!(super::spoken(kept), kept);
     }
 }
+#[test]
+fn what_was_seen_is_told_apart_from_the_answer() {
+    let mut guard = Guard::default();
+    let mut run = |command: &str, result: serde_json::Value| {
+        guard.observe("run_command", &json!({"command":command}), &result);
+        guard.seen()
+    };
+    let passed = json!({"ok":true,"exit_code":0,"test_tail":"3 passed in 0.1s"});
+    let seen = run("pytest", passed);
+    assert_eq!(
+        (&seen["tested"], &seen["built"]),
+        (&json!(true), &json!(false))
+    );
+    let seen = run("bun run build", json!({"ok":true,"exit_code":0}));
+    assert_eq!(
+        (&seen["tested"], &seen["built"]),
+        (&json!(true), &json!(true))
+    );
+    let token = "curl -H 'Authorization: Bearer abcdefghijklmnopqrstuvwxyz123456'";
+    let seen = run(token, json!({"ok":false,"started":true,"uncertain":true}));
+    assert_eq!(seen["uncertain"], true);
+    assert_eq!(seen["failed"][0]["name"], "run_command");
+    assert!(!seen.to_string().contains("abcdefghijklmnop"), "{seen}");
+    guard.observe("write_file", &json!({"path":"a.py"}), &json!({"ok":true}));
+    let seen = guard.seen();
+    assert_eq!(
+        (&seen["tested"], &seen["built"]),
+        (&json!(false), &json!(false))
+    );
+}

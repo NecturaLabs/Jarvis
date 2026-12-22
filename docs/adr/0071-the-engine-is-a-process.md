@@ -32,7 +32,8 @@ and each tool that needs a key, an account, the PC or another user's data. `star
 request and says for each whether it runs `here`, in this process, or `there`. Only the file, search, shell,
 calculation and guide tools can run here, and only in a process started with a folder. For the web that is
 inside the user's sandbox. For the voice and `jarvisctl` every tool runs there. A tool that is not
-listed does not exist.
+listed does not exist. The other side can define a tool of its own in `start`, with its text for the model, its targets and
+where its results come from. The engine then holds it to the same rules, so no list of the web's tools is copied.
 
 **The protocol.** One JSON message per line, with a version agreed first. One request at a time. Every question
 has its own ID, and every line has a size limit in both directions. An unknown message, field, request or question ends the
@@ -49,10 +50,11 @@ input and output through `/proc`. Two things can prevent that:
 
 - The user who runs the process cannot read the program file. Linux then closes the process to that user's other
   programs from its first moment. The process checks this and works in a folder only if it holds.
-- Every command gets a process list of its own, in which the engine does not exist, as `webchat/shell.py` does today with
-  `bwrap --unshare-all`. This is planned and not built: the process does not wrap its commands yet. It suits a PC where one
-  user installs and runs everything. It will count only if the process itself starts every command that way, or
-  checks it, for background commands too. The word of the program that starts it is not enough.
+- Every command gets a process list of its own, in which the engine does not exist and which ends with the command, so
+  nothing is left behind. The process builds that sandbox itself, with `bwrap` and a seccomp filter, and tries it
+  once before it says it is ready. The file named with `--commands` only says what a command may see. The process
+  refuses one that shows its private folder, this file, `/proc` or the network's socket, or lets a command change the
+  program. This suits a PC where one user installs and runs everything.
 
 The web server still treats every message as if the sandbox's user had written it. The other side:
 
@@ -68,7 +70,9 @@ The web server still treats every message as if the sandbox's user had written i
 6. names the origin of every text in a request that the user did not write, and sends only the user's own words as `steer`.
    It repeats two refusals of the engine: no note (`remember`) in words the user did not write, and no site published
    once a request has read text from outside
-7. treats `event`, `finish` and the turn in it as text from the sandbox when it shows or saves them
+7. treats `event`, `finish` and the turn in it as text from the sandbox when it shows or saves them. The turn's marks
+   `outside`, `private` and `pictures` can only add to what the other side knows itself of the tools it ran, the parts it
+   sent and the earlier turns, and never take from it
 8. writes its own audit event for each tool it runs, and does not take the engine's events as proof
 9. keeps checkpoints and chats with the account they belong to, limits their size, and never lets a message name
    another account
@@ -92,12 +96,16 @@ with everything that was refused. An action that was running is reported to the 
 repeated. One that still waited for its approval is asked about again. A restart does not count as a cancel by the user.
 
 A process that is told to end, or loses its input, sends no more checkpoints, results or events: an action cut off with it has
-no result. A stop or sign-out that came before it still counts, and the request does not go on. A checkpoint stays
+no result. It still sends the audit event of a command or edit that had begun in it. A stop or sign-out that came before it still counts, and the request does not go on. A checkpoint stays
 under 32 MiB. Old work in it is shortened. If it had to leave out text from outside, the request acts only on what the
-user named afterwards, commands included. If it had to leave out other results, it saves no notes.
+user named afterwards, commands included. A change without a name or text, such as pausing music, is still asked about
+as always. If it had to leave out other results, it saves no notes.
 
 A checkpoint passes through the sandbox, so it can be changed there. The user's words, their origin, the mode and the
-effort come from `start`, and the words added later from the other side. A checkpoint with other words is refused. What the
+effort come from `start`, and the words added later from the other side. A checkpoint with other words is refused, also
+where they stand in the user's place among the work. Words the user added late count only for calls the model makes after
+it read them. The marks that a summary holds outside or private text only ever get stricter. The rest of the work in a
+checkpoint, such as answers, results and the engine's own notes, is text from the sandbox like the `body` of a model call. What the
 checkpoint alone holds could be lowered, so the other side keeps its own record of these and enforces them:
 
 - that the request read text from outside, and which

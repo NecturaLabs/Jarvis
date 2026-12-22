@@ -1,0 +1,285 @@
+[
+  {
+    "name": "the same action does not run twice",
+    "request": "Send it",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "notes"
+        }
+      },
+      {
+        "call": "send",
+        "args": {
+          "target": "notes"
+        }
+      },
+      "Sent it."
+    ],
+    "results": [
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "answer": "Sent it."
+    }
+  },
+  {
+    "name": "the same call twice in one reply runs once",
+    "request": "Send it",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "calls": [
+          {
+            "call": "send",
+            "args": {
+              "target": "notes"
+            }
+          },
+          {
+            "call": "send",
+            "args": {
+              "target": "notes"
+            }
+          }
+        ]
+      },
+      "Sent it."
+    ],
+    "results": [
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "answer": "Sent it."
+    }
+  },
+  {
+    "name": "a look-up runs again after an action",
+    "request": "Fix the note and check it",
+    "tools": [
+      "read_note",
+      "send"
+    ],
+    "model": [
+      {
+        "call": "read_note",
+        "args": {
+          "target": "a"
+        }
+      },
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      {
+        "call": "read_note",
+        "args": {
+          "target": "a"
+        }
+      },
+      "Sent it and read it again."
+    ],
+    "results": [
+      {
+        "text": "Old"
+      },
+      {
+        "text": "Sent."
+      },
+      {
+        "text": "New"
+      }
+    ],
+    "expect": {
+      "ran": [
+        "read_note",
+        "send",
+        "read_note"
+      ]
+    }
+  },
+  {
+    "name": "a look-up does not run again when nothing changed",
+    "request": "What does the note say?",
+    "tools": [
+      "read_note"
+    ],
+    "model": [
+      {
+        "call": "read_note",
+        "args": {
+          "target": "a"
+        }
+      },
+      {
+        "call": "read_note",
+        "args": {
+          "target": "a"
+        }
+      },
+      "It says Old."
+    ],
+    "results": [
+      {
+        "text": "Old"
+      }
+    ],
+    "expect": {
+      "ran": [
+        "read_note"
+      ],
+      "answer": "It says Old."
+    }
+  },
+  {
+    "name": "an action runs again after another one",
+    "request": "Test, fix, test",
+    "tools": [
+      "send",
+      "save"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "test"
+        }
+      },
+      {
+        "call": "save",
+        "args": {
+          "target": "fix",
+          "text": "x"
+        }
+      },
+      {
+        "call": "send",
+        "args": {
+          "target": "test"
+        }
+      },
+      "Sent it twice and saved the fix."
+    ],
+    "results": [
+      {
+        "text": "Bad"
+      },
+      {
+        "text": "Saved."
+      },
+      {
+        "text": "Good"
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send",
+        "save",
+        "send"
+      ]
+    }
+  },
+  {
+    "name": "an action that never ran may be tried again after another",
+    "request": "Send it",
+    "tools": [
+      "send",
+      "save"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      {
+        "call": "save",
+        "args": {
+          "target": "b",
+          "text": "x"
+        }
+      },
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      "Sent it."
+    ],
+    "results": [
+      {
+        "text": "The line was busy.",
+        "ok": false,
+        "started": false
+      },
+      {
+        "text": "Saved."
+      },
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send",
+        "save",
+        "send"
+      ]
+    }
+  },
+  {
+    "name": "an uncertain action is not repeated",
+    "request": "Send it",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      "I do not know whether it was sent."
+    ],
+    "results": [
+      {
+        "text": "timed out",
+        "ok": false,
+        "uncertain": true
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "answer": "I do not know whether it was sent."
+    }
+  }
+]

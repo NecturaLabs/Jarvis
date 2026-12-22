@@ -85,6 +85,18 @@ pub struct Conversation {
     pub data: Value,
 }
 
+/// Whether a value that comes back from elsewhere has the type this field of a chat must have.
+pub fn chat_field(key: &str, value: &Value) -> bool {
+    match key {
+        "summary" | "title" | "auto_title" => value.is_string(),
+        "summary_outside" | "summary_private" => value.is_boolean(),
+        "summary_upto" => value.is_u64(),
+        "compact_meta" => value.is_object(),
+        "token_ratio" => value.is_number(),
+        _ => false,
+    }
+}
+
 impl Conversation {
     pub fn new(folder: &Path, effort: &str, now: f64) -> Self {
         let sid = id()[..12].to_owned();

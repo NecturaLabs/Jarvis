@@ -1,4 +1,4 @@
-# The host's Rust programs (host-rs/), and Python's own tests of what each of them does.
+# The host's Rust programs (host-rs/ and the engine of cli-rs/), and Python's own tests of what each of them does.
 # Beside CI, only for changes that can break them, so no other change waits for a Rust build.
 name: Host programs
 
@@ -24,7 +24,12 @@ on:
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
+      - "cli-rs/Cargo.*"
       - "cli-rs/contracts/**"
+      - "cli-rs/engine/**"
+      - "cli-rs/local/**"
+      - "cli-rs/process/**"
+      - "cli-rs/secrets/**"
       - "contracts/cases/web_*.json"
       - "contracts/cases/sources.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
@@ -32,6 +37,7 @@ on:
       - "tests/rust_*.py"
       - "tests/test_hostprogram.py"
       - "tests/test_web*.py"
+      - "tests/webchat_engine.py"
       - ".github/workflows/host-programs.yml"
   pull_request:
     branches: [dev]
@@ -43,7 +49,12 @@ on:
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
+      - "cli-rs/Cargo.*"
       - "cli-rs/contracts/**"
+      - "cli-rs/engine/**"
+      - "cli-rs/local/**"
+      - "cli-rs/process/**"
+      - "cli-rs/secrets/**"
       - "contracts/cases/web_*.json"
       - "contracts/cases/sources.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
@@ -51,6 +62,7 @@ on:
       - "tests/rust_*.py"
       - "tests/test_hostprogram.py"
       - "tests/test_web*.py"
+      - "tests/webchat_engine.py"
       - ".github/workflows/host-programs.yml"
 
 permissions: {}
@@ -122,5 +134,62 @@ jobs:
         with:
           name: host-x86_64-unknown-linux-gnu
           path: host-rs/dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  engine:
+    name: Engine for x86_64-unknown-linux-gnu
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    env:
+      UV_PYTHON_PREFERENCE: managed
+      PIPEWIRE_REMOTE: /nonexistent
+      PULSE_SERVER: unix:/nonexistent
+      JARVIS_NEEDS_SANDBOX: "1" # a test that finds no sandbox fails instead of being skipped
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Allow sandboxes
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -qy bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --version
+
+      - name: Check, test and build the engine
+        working-directory: cli-rs
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal --component clippy
+          rustup override set 1.100.1
+          cargo clippy --locked -p jarvis-engine-process --all-targets -- -D warnings
+          cargo test --locked -p jarvis-engine-process
+          cargo build --release --locked -p jarvis-engine-process
+          mkdir "$RUNNER_TEMP/dist"
+          cp target/release/jarvis-engine "$RUNNER_TEMP/dist/"
+          (cd "$RUNNER_TEMP/dist" && ./jarvis-engine --version && sha256sum jarvis-engine | tee sha256.txt)
+
+      - name: Install uv and Python
+        run: |
+          set -euo pipefail
+          . tools/ci-tool-install.sh
+          ci_install_python
+
+      - name: Web requests on the engine and on the Python worker
+        run: |
+          set -euo pipefail
+          export JARVIS_ENGINE_PROGRAM="$RUNNER_TEMP/dist/jarvis-engine"
+          uv sync --locked
+          uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: engine-x86_64-unknown-linux-gnu
+          path: ${{ runner.temp }}/dist/
           if-no-files-found: error
           retention-days: 7

@@ -1,0 +1,138 @@
+"""Helpers: Jarvis Web on the real Rust engine in its real sandbox, with a model that is a list."""
+
+import json
+import os
+import subprocess
+from dataclasses import dataclass, field
+from functools import cache
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
+
+import pytest
+
+from jarvis.config import ModelConfig
+from jarvis.model import ModelCancelledError, StrataModel
+from jarvis_host.webchat.engine import BUILT, EngineSandbox, problem
+from jarvis_host.webchat.sandbox import Sandbox, worker_command
+from jarvis_host.webchat.shell import BWRAP
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from jarvis_host.webchat.workspaces import Workspaces
+
+PROGRAM = Path(os.environ.get("JARVIS_ENGINE_PROGRAM", BUILT))
+
+
+@cache
+def _missing() -> str:
+    if why := problem(PROGRAM):
+        return f"build the engine first: {why}"
+    if not Path(BWRAP).is_file():
+        return "bwrap is not installed"
+    tried = subprocess.run(
+        [BWRAP, "--unshare-all", "--ro-bind", "/", "/", "/usr/bin/true"],
+        capture_output=True,
+        check=False,
+    )
+    return "" if tried.returncode == 0 else "no sandbox can be made here"
+
+
+def require_engine() -> None:
+    """Skip where the engine cannot run, unless this run is there to test it."""
+    if why := _missing():
+        if os.environ.get("JARVIS_NEEDS_SANDBOX"):
+            pytest.fail(why)
+        pytest.skip(why)
+
+
+def said(text: str) -> dict[str, Any]:
+    """An answer in words."""
+    return {"role": "assistant", "content": text, "finish_reason": "stop"}
+
+
+def called(name: str, key: str = "", **args: object) -> dict[str, Any]:
+    """An answer that calls one tool."""
+    function = {"name": name, "arguments": json.dumps(args)}
+    call = {"id": key or f"call_{name}", "type": "function", "function": function}
+    return {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": f"I should use {name}.",
+        "tool_calls": [call],
+        "finish_reason": "tool_calls",
+        "usage": {"prompt_tokens": 900, "completion_tokens": 20},
+    }
+
+
+@dataclass
+class ListModel:
+    """Gives its answers in order and keeps what it was asked.
+
+    `scope` is what it says when the server asks what the user's words allow, and `scopes` holds
+    those questions apart.
+    """
+
+    answers: list[Any]
+    scope: dict[str, object] = field(default_factory=lambda: {"label": "CHANGE"})
+    scopes: list[dict[str, Any]] = field(default_factory=list)
+    asked: list[list[dict[str, Any]]] = field(default_factory=list)
+    given: list[dict[str, Any]] = field(default_factory=list)
+    missing: list[dict[str, Any]] = field(default_factory=list)  # asked with no answer left
+
+    def chat(
+        self, messages: list[dict[str, Any]], tools: list[Any], **more: object
+    ) -> dict[str, Any]:
+        """Give the next answer, or raise it when it is an error.
+
+        Raises:
+            ModelCancelledError: the call was stopped.
+        """
+        if more.get("require_tool") == "workspace_intent":
+            self.scopes.append(json.loads(messages[1]["content"]))
+            return called("workspace_intent", "scope", **self.scope) | {"content": None}
+        self.asked.append(messages)
+        self.given.append({"tools": tools, **more})
+        if cast("Callable[[], bool]", more["cancelled"])():
+            raise ModelCancelledError
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return cast("dict[str, Any]", answer(messages) if callable(answer) else answer)
+
+
+@dataclass
+class Folders:
+    """In place of `Workspaces`: a workspace that is a folder, not a mounted file."""
+
+    root: Path
+
+    def mount(self, profile: str) -> Path:
+        """Return the profile's folder."""
+        path = self.root / profile
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+
+def engine_sandbox(root: Path, monkeypatch: pytest.MonkeyPatch) -> EngineSandbox:
+    """An `EngineSandbox` whose every request the engine answers.
+
+    Its sandbox is the real one, without the systemd scope around it that only limits memory.
+    """
+    require_engine()
+    monkeypatch.setattr("jarvis_host.webchat.engine_sandbox.SCOPE", ())
+
+    def without_scope(profile: Path, workspace: Path, **more: object) -> list[str]:
+        command = cast("Callable[..., list[str]]", worker_command)(profile, workspace, **more)
+        return command[command.index("--") + 1 :]
+
+    monkeypatch.setattr("jarvis_host.webchat.engine.worker_command", without_scope)
+    folders = cast("Workspaces", Folders(root / "workspaces"))
+    return EngineSandbox(Sandbox(folders), PROGRAM)
+
+
+def with_model(monkeypatch: pytest.MonkeyPatch, model: ListModel) -> StrataModel:
+    """A `StrataModel` whose calls `model` answers: the engine's side copies the real class."""
+    chat = cast("Callable[..., Any]", lambda _self, *args, **more: model.chat(*args, **more))
+    monkeypatch.setattr(StrataModel, "chat", chat)
+    return StrataModel(ModelConfig(), "key")

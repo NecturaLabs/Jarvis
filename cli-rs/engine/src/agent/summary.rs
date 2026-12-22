@@ -319,7 +319,7 @@ impl<H: Host> Runtime<H> {
             let result = self
                 .host
                 .complete(request, cancel, &mut |_| {}, SUMMARY_WAIT)
-                .map_err(|failed| anyhow::Error::msg(failed.error.to_string()))?;
+                .map_err(|failed| failed.error)?;
             let choice = &result["choices"][0];
             if choice["finish_reason"] == "length" && !has_calls(&choice["message"]) && !last {
                 stricter = true;

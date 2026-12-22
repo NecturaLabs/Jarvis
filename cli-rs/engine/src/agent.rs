@@ -4,6 +4,7 @@ mod begin;
 mod checkpoint;
 mod dispatch;
 mod intent;
+mod notes;
 mod prompt;
 mod receipts;
 mod record;
@@ -17,7 +18,7 @@ mod title;
 mod window;
 
 use crate::{
-    Abilities, Call, Conversation, Host, Interaction, ModelError, Original, SearchLimits,
+    Abilities, Call, Conversation, Given, Host, Interaction, ModelError, Original, SearchLimits,
     Submission, asks, claims, clean,
     conversation::{self, digest, id},
     inert, redacted, test_summary, tools,
@@ -35,13 +36,13 @@ use arguments::{invalid_reason, validate};
 pub use begin::Asked;
 use begin::Begin;
 pub use checkpoint::{Since, Unreadable, shorten};
-use checkpoint::{acts, interrupted, pending};
+use checkpoint::{interrupted, pending};
 use dispatch::page_address;
 pub use receipts::display_outcome;
-use receipts::{denial, local_receipt, public_receipt, tool_event, tool_receipt};
+use receipts::{denial, local_receipt, masked, public_receipt, tool_event, tool_receipt};
 use replies::{
-    ANSWER_RECORDED, Draft, TYPED_COMMAND, explicit_answer, guessed, measured_completion,
-    picture_message, second_try, typed_call,
+    ANSWER_RECORDED, Draft, MAX_PARTS, TYPED_COMMAND, explicit_answer, guessed, joined, looped_at,
+    measured_completion, picture_message, second_try, typed_call,
 };
 use state::Turn;
 use steps::Limits;
@@ -108,6 +109,8 @@ pub struct Runtime<H> {
     pub mode: String,
     pub abilities: Abilities,
     pub effort: String,
+    /// The effort for the rest of this request, where a tool of the program raised it.
+    raised: Option<String>,
     pub vision: bool,
     pub sources: Vec<String>,
     /// How an answer names each of `sources`.
@@ -118,6 +121,10 @@ pub struct Runtime<H> {
     /// The last request was stopped before anything came of it, and is the user's again.
     pub given_back: bool,
     pub checks: Vec<Value>,
+    /// Tools the program defines itself.
+    pub given: Given,
+    /// What the last request changed and what was seen of it.
+    pub proof: Value,
     pub context: usize,
     pub selected: Option<String>,
     /// When this process took the request up.
@@ -136,6 +143,7 @@ impl<H: Host> Runtime<H> {
             mode: mode.into(),
             abilities,
             effort: effort.into(),
+            raised: None,
             vision: false,
             sources: vec![],
             places: vec![],
@@ -144,6 +152,8 @@ impl<H: Host> Runtime<H> {
             checks: vec![],
             outcome: String::new(),
             given_back: false,
+            given: Given::default(),
+            proof: Value::Null,
             context: 49152,
             selected: None,
             started: Instant::now(),
@@ -161,6 +171,7 @@ impl<H: Host> Runtime<H> {
     }
     fn schemas(&self, loaded: &[String]) -> Vec<Value> {
         tools::schemas(
+            &self.given,
             &self.host.settings(),
             &self.mode,
             self.host.access(),
@@ -170,8 +181,9 @@ impl<H: Host> Runtime<H> {
         )
     }
     /// A tool that is not switched off and could still never be used, with what it needs.
-    pub fn unusable(&self) -> Option<(&'static str, String)> {
+    pub fn unusable(&self) -> Option<(String, String)> {
         tools::unusable(
+            &self.given,
             &self.host.settings(),
             self.host.access(),
             &self.abilities,
@@ -300,10 +312,25 @@ impl<H: Host> Runtime<H> {
         self.host.set_mode(mode);
         self.mode = mode.into();
     }
+    fn effort_now(&self) -> &str {
+        self.raised.as_deref().unwrap_or(&self.effort)
+    }
+    /// Think harder for the rest of the request, never less.
+    fn raise(&mut self, effort: &str) {
+        let level = |word: &str| {
+            jarvis_contracts::EFFORTS
+                .iter()
+                .position(|(name, _)| *name == word)
+        };
+        if level(effort) > level(self.effort_now()) {
+            self.raised = Some(effort.to_owned());
+        }
+    }
     pub fn request(&self, messages: &[Value], schemas: &[Value], stream: bool) -> Value {
-        let (reply, think) = self.host.settings().budget(&self.effort);
+        let effort = self.effort_now();
+        let (reply, think) = self.host.settings().budget(effort);
         let mut req =
-            json!({"messages":messages,"max_tokens":reply+think,"reasoning_effort":self.effort});
+            json!({"messages":messages,"max_tokens":reply+think,"reasoning_effort":effort});
         if think == 0 {
             req["chat_template_kwargs"] = json!({"enable_thinking":false});
         } else {
@@ -339,13 +366,22 @@ impl<H: Host> Runtime<H> {
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<String> {
-        self.begin_turn(typed);
         let asked = Asked {
             input,
             typed,
             references,
+            beside: "",
             submission,
         };
+        self.turn_with(asked, cancel, ui)
+    }
+    pub fn turn_with(
+        &mut self,
+        asked: Asked<'_>,
+        cancel: &AtomicBool,
+        ui: &mut dyn Interaction,
+    ) -> Result<String> {
+        self.begin_turn(asked.typed);
         self.answer(Progress::default(), Begin::New(asked), cancel, ui)
     }
 
@@ -357,6 +393,7 @@ impl<H: Host> Runtime<H> {
         ui: &mut dyn Interaction,
     ) -> Result<String> {
         let result = self.generate(&mut progress, begin, cancel, ui);
+        self.proof = progress.proof();
         if result.is_err()
             && let Err(error) = self.keep_unfinished(progress, cancel.load(Ordering::Acquire), ui)
         {
@@ -376,6 +413,7 @@ impl<H: Host> Runtime<H> {
 
     fn begin_turn(&mut self, typed: &str) {
         self.receipts.clear();
+        self.raised = None;
         self.estimated_tps = None;
         self.sources.clear();
         self.places.clear();
@@ -456,6 +494,7 @@ impl<H: Host> Runtime<H> {
             input: text,
             typed: text,
             references: &[],
+            beside: "",
             submission: Submission::default(),
         });
         let reply = self.answer(progress, begin, cancel, ui)?;
@@ -464,6 +503,7 @@ impl<H: Host> Runtime<H> {
     /// Summarize older turns before or during a request. Either way the request goes on.
     fn compact_earlier(&mut self, cancel: &AtomicBool, ui: &mut dyn Interaction) -> Result<()> {
         ui.emit(json!({"type":"progress","phase":"compacting"}));
+        let before = self.context_estimate().used;
         let text = match self.compact("", cancel) {
             Ok(true) => "Conversation compacted",
             Ok(false) => return Ok(()),
@@ -477,6 +517,10 @@ impl<H: Host> Runtime<H> {
             }
         };
         let quiet = text == "Conversation compacted";
+        if self.abilities.steps {
+            let after = self.context_estimate().used;
+            ui.emit(json!({"type":"compacted","of":"chat","before":before,"after":after,"failed":!quiet}));
+        }
         let mut notice = json!({"type":"notice","text":text,"quiet":quiet});
         if quiet {
             notice["summary"] = self.host.conversation().data["summary"].clone();
@@ -496,3 +540,5 @@ mod fake;
 mod plan_tests;
 #[cfg(test)]
 mod refusal_tests;
+#[cfg(test)]
+mod replies_tests;

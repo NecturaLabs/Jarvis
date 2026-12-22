@@ -55,6 +55,7 @@ from jarvis_host.webchat.web_state import restore_web_state, snapshot_web_state
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
+    from contextlib import AbstractContextManager
 
     from jarvis.agent import Agent
     from jarvis.config import Effort
@@ -894,7 +895,7 @@ def _open_request(history: list[Message]) -> str:
 
 def _change_check(  # ruff: ignore[too-many-parameters] - current and user-authored task context
     model: StrataModel,
-    turns: ModelTurns | None,
+    turns: Callable[[], AbstractContextManager[object]] | None,
     metrics: dict[str, str | int],
     *,
     previous: str = "",
@@ -1019,7 +1020,91 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
     return _on_current_words(decide)
 
 
-def answer(  # ruff: ignore[too-many-parameters,too-many-locals] - one request and profile capabilities
+def task_check(
+    proof: Proof,
+    model: StrataModel,
+    turns: Callable[[], AbstractContextManager[object]] | None,
+    history: list[Message],
+) -> Callable[[Request], str]:
+    """Return the check of what the user's words allow, with the task they may go on with."""
+    previous = ""
+    if history[1:] and history[-2]["role"] == "user" and not history[-1].get("stopped"):
+        previous = history[-2]["content"]
+    goal = proof.unfinished(previous)
+    unfinished = next(
+        (
+            m["content"]
+            for m in reversed(history)
+            if m["role"] == "user" and goal and digest(m["content"]) == goal
+        ),
+        "",
+    )
+    asked = "" if unfinished else _open_request(history)[:3000]
+    return _change_check(
+        model,
+        turns,
+        proof.record.intent,
+        previous=previous[:3000],
+        unfinished=unfinished or asked,
+        asked=bool(asked),
+        proof=proof,
+    )
+
+
+def web_config(  # ruff: ignore[too-many-parameters] - what one request sets over the profile's own
+    *,
+    spotify: str = "",
+    search_url: str = "",
+    vision: bool = False,
+    videos: bool = False,
+    effort: str = "",
+    limits: object = None,
+    window: int | None = None,
+) -> config.Config:
+    """Return the profile's config as a web request runs under it.
+
+    What reaches past the workspace is switched off, and the server's limits hold.
+    """
+    saved = config.load()
+    disabled = {
+        **saved.boundaries.classes,
+        **dict.fromkeys(UNAVAILABLE if videos else UNAVAILABLE | {watch.NAME}, "deny"),
+    }
+    spotify = (
+        spotify if spotify and TokenStore(spotify, paths.spotify_token_file()).has_login() else ""
+    )
+    chat_limits, coding_limits = server_limits(saved, limits)
+    chat_limits = _workspace_limits(chat_limits, coding_limits)
+    thinking = effort_limits(chat_limits, effort or "high")
+    sized = _sized(window)
+    return saved.model_copy(
+        update={
+            "coding": saved.coding.model_copy(
+                update={
+                    "chat": coding_limits.model_copy(update={"auto": False}),
+                    "shell": saved.coding.shell.model_copy(update={"enabled": False}),
+                    "write_roots": [],
+                }
+            ),
+            "research": saved.research.model_copy(
+                update={"searxng_url": search_url or saved.research.searxng_url}
+            ),
+            "boundaries": saved.boundaries.model_copy(update={"classes": disabled}),
+            "chat": chat_limits.model_copy(update={"tools": "all", "browser": True, **thinking}),
+            "channels": saved.channels.model_copy(update={"shared": False}),
+            "plugins": config.PluginsConfig(),
+            "tools": config.ToolsConfig(web="python"),  # the sandbox does not hold the Rust program
+            "privacy": saved.privacy.model_copy(update={"transcripts": True}),
+            "spotify": saved.spotify.model_copy(update={"client_id": spotify}),
+            "strata": saved.strata.model_copy(
+                update={**sized, "mode": "remote", "remote_pictures": vision}
+            ),
+            "files": web_files(saved.files),
+        }
+    )
+
+
+def answer(  # ruff: ignore[too-many-parameters] - one request and profile capabilities
     model: StrataModel,
     history: list[Message],
     words: str,
@@ -1076,43 +1161,16 @@ def answer(  # ruff: ignore[too-many-parameters,too-many-locals] - one request a
     pictures = (pictures or []) if vision else []
     if sent_pictures and len(pictures) != sent_pictures:
         return UNREAD_PICTURES
-    saved = config.load()
-    disabled = {
-        **saved.boundaries.classes,
-        **dict.fromkeys(UNAVAILABLE if videos else UNAVAILABLE | {watch.NAME}, "deny"),
-    }
-    spotify = (
-        spotify if spotify and TokenStore(spotify, paths.spotify_token_file()).has_login() else ""
+    cfg = web_config(
+        spotify=spotify,
+        search_url=search_url,
+        vision=vision,
+        videos=videos,
+        effort=effort,
+        limits=limits,
+        window=window,
     )
-    chat_limits, coding_limits = server_limits(saved, limits)
-    chat_limits = _workspace_limits(chat_limits, coding_limits)
-    thinking = effort_limits(chat_limits, effort or "high")
-    sized = _sized(window)
-    cfg = saved.model_copy(
-        update={
-            "coding": saved.coding.model_copy(
-                update={
-                    "chat": coding_limits.model_copy(update={"auto": False}),
-                    "shell": saved.coding.shell.model_copy(update={"enabled": False}),
-                    "write_roots": [],
-                }
-            ),
-            "research": saved.research.model_copy(
-                update={"searxng_url": search_url or saved.research.searxng_url}
-            ),
-            "boundaries": saved.boundaries.model_copy(update={"classes": disabled}),
-            "chat": chat_limits.model_copy(update={"tools": "all", "browser": True, **thinking}),
-            "channels": saved.channels.model_copy(update={"shared": False}),
-            "plugins": config.PluginsConfig(),
-            "tools": config.ToolsConfig(web="python"),  # the sandbox does not hold the Rust program
-            "privacy": saved.privacy.model_copy(update={"transcripts": True}),
-            "spotify": saved.spotify.model_copy(update={"client_id": spotify}),
-            "strata": saved.strata.model_copy(
-                update={**sized, "mode": "remote", "remote_pictures": vision}
-            ),
-            "files": web_files(saved.files),
-        }
-    )
+    disabled = cfg.boundaries.classes
     proof = Proof(
         files_boundary(cfg),
         root=Path(cfg.files.workspace),
@@ -1122,28 +1180,7 @@ def answer(  # ruff: ignore[too-many-parameters,too-many-locals] - one request a
         resume=resume,
         recovering=recovering,
     )
-    previous = ""
-    if history[1:] and history[-2]["role"] == "user" and not history[-1].get("stopped"):
-        previous = history[-2]["content"]
-    goal = proof.unfinished(previous)
-    unfinished = next(
-        (
-            m["content"]
-            for m in reversed(history)
-            if m["role"] == "user" and goal and digest(m["content"]) == goal
-        ),
-        "",
-    )
-    asked = "" if unfinished else _open_request(history)[:3000]
-    proof.change_check = _change_check(
-        model,
-        turns,
-        proof.record.intent,
-        previous=previous[:3000],
-        unfinished=unfinished or asked,
-        asked=bool(asked),
-        proof=proof,
-    )
+    proof.change_check = task_check(proof, model, turns, history)
     if proof.reconcile:
         return INTERRUPTED
     inputs = attachment_note(proof.edits.root, pictures or [])
@@ -1193,12 +1230,17 @@ def answer(  # ruff: ignore[too-many-parameters,too-many-locals] - one request a
         finished = site_tools.deliver(
             finished,
             remembered,
-            verify=lambda: _site_complete(model, turns, proof.task.get("words", ""), reply),
+            verify=lambda: site_complete(model, turns, proof.task.get("words", ""), reply),
         )
     return finished
 
 
-def _site_complete(model: StrataModel, turns: ModelTurns | None, words: str, reply: str) -> bool:
+def site_complete(
+    model: StrataModel,
+    turns: Callable[[], AbstractContextManager[object]] | None,
+    words: str,
+    reply: str,
+) -> bool:
     """A final check can veto a staged release. It cannot authorize one or choose its target."""
     tool = "site_completion"
     gate = {

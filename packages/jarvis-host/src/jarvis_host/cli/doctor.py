@@ -734,6 +734,21 @@ def web_program_check(cfg: config.Config) -> _Checks:
     return _program_check("Jarvis Web's Rust program", path, front.problem(path))
 
 
+def engine_program_check(cfg: config.Config) -> _Checks:
+    """Say whom the Rust engine answers in Jarvis Web, and whether it can (ADR 0073)."""
+    listed = len(cfg.webchat.engine_accounts)
+    if cfg.webchat.engine != "rust" and not listed:
+        return [], []
+    from jarvis_host.webchat import engine  # ruff: ignore[import-outside-top-level] - as above
+
+    who = "all accounts" if cfg.webchat.engine == "rust" else f"{listed} of the accounts"
+    if cfg.webchat.engine == "rust" and listed:
+        who = f"all accounts but {listed}"
+    path = engine.program(cfg.webchat)
+    what = f"the Rust engine for {who} in Jarvis Web"
+    return _program_check(what, path, engine.problem(path), hostprogram.ENGINE)
+
+
 def tools_program_check(cfg: config.Config) -> _Checks:
     """Say whether the program that is to run the web tools can (ADR 0072), if one is."""
     if cfg.tools.web != "rust":
@@ -742,17 +757,19 @@ def tools_program_check(cfg: config.Config) -> _Checks:
     return _program_check("the web tools' Rust program", path, toolprogram.problem(path))
 
 
-def _program_check(what: str, path: Path, why: str) -> _Checks:
+def _program_check(
+    what: str, path: Path, why: str, workspace: hostprogram.Workspace = hostprogram.HOST
+) -> _Checks:
     """Fail for a program that is there and cannot be used. Without one Python does the work."""
     if not path.exists():
         return [], [f"note {what}: {why}, so Python does this"]
     if not why:
         return [(True, what, "")], []
     checkouts = hostprogram.checkouts_of(path)
-    folder = (*checkouts, hostprogram.CHECKOUT)[0] / "host-rs"
+    folder = (*checkouts, hostprogram.CHECKOUT)[0] / workspace.folder
     fix = (
         f"run cargo build --release --locked --manifest-path {folder / 'Cargo.toml'} "
-        f"--target-dir {folder / 'target'}"
+        f"--target-dir {folder / 'target'}{workspace.package and f' -p {workspace.package}'}"
     )
     if not checkouts:
         fix += f" and put the new program at {path}"
@@ -764,7 +781,7 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     cfg = load_config()
     checks, notes = essential_checks(cfg)
     checks.append(privacy.doctor_check())
-    programs = (web_program_check(cfg), tools_program_check(cfg))
+    programs = (web_program_check(cfg), engine_program_check(cfg), tools_program_check(cfg))
     checks.extend(check for found, _ in programs for check in found)
     notes.extend(note for _, noted in programs for note in noted)
     if cfg.strata.mode != "backend":

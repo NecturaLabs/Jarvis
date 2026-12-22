@@ -76,9 +76,12 @@ class _Cargo:
         if self.error is not None:
             raise self.error
         if self.builds:
-            sources = hostprogram.digest(root)
-            for name in hostprogram.NAMES:
-                path = root / "host-rs" / "target" / "release" / name
+            manifest = root.joinpath(args[args.index("--manifest-path") + 1])
+            folder = manifest.parent.name
+            made = hostprogram.HOST if folder == "host-rs" else hostprogram.ENGINE
+            sources = hostprogram.digest(root, made.sources)
+            for name in made.names:
+                path = root / made.built / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(
                     f"#!/bin/sh\necho {name} 0 protocol 1 sources {sources}\n", encoding="utf-8"
@@ -866,11 +869,12 @@ def programs(
     """Give the release sources of the programs, not pulled yet, and the computer a Cargo."""
     remote, _, _ = checkout
     del called  # which starts `cargo`
-    for name in hostprogram.SOURCES:
+    for name in {*hostprogram.HOST.sources, *hostprogram.ENGINE.sources}:
         path = remote / name if "Cargo" in name else remote / name / "a"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
-    (remote / "host-rs" / ".gitignore").write_text("target/\n", encoding="utf-8")
+    for folder in ("host-rs", "cli-rs"):
+        (remote / folder / ".gitignore").write_text("target/\n", encoding="utf-8")
     _git(remote, "add", "host-rs", "cli-rs", "contracts")
     _commit(remote, "with programs")
     program = tmp_path / "cargo"
@@ -896,15 +900,18 @@ def test_an_update_builds_the_programs_and_says_so(
     said = capsys.readouterr().out
     assert said.index("updated ") < said.index("building the Rust programs")
     assert "built the Rust programs" in said
-    (args,) = programs.calls
-    assert args[:3] == ("nice", "-n", "19")
-    assert "--locked" in args
-    assert args[-1] == str(local / "host-rs" / "target")
+    host, engine = programs.calls
+    for args, folder in ((host, "host-rs"), (engine, "cli-rs")):
+        assert args[:3] == ("nice", "-n", "19")
+        assert "--locked" in args
+        assert args[-1] == str(local / folder / "target")
+    assert "jarvis-engine-process" in engine  # not the terminal client beside it
     assert not hostprogram.outdated(local)
+    assert not hostprogram.outdated(local, hostprogram.ENGINE)
 
     assert cli.main(["update", "--apply"]) == 0
     assert "Rust" not in capsys.readouterr().out
-    assert len(programs.calls) == 1
+    assert len(programs.calls) == 2
 
 
 def test_an_update_with_nothing_to_pull_builds_what_is_missing(
@@ -913,14 +920,14 @@ def test_an_update_with_nothing_to_pull_builds_what_is_missing(
     _, local, _ = checkout
     _git(local, "pull", "--ff-only")
     assert cli.main(["update", "--apply"]) == 0
-    assert len(programs.calls) == 1
+    assert len(programs.calls) == 2
 
 
 @pytest.mark.parametrize(
     ("way", "why"),
     [
         ("exit", "cargo build failed"),
-        ("nothing", "cargo built no current jarvis-tools and jarvis-web"),
+        ("nothing", "cargo built no current jarvis-tools and jarvis-web and jarvis-engine"),
         ("error", "ran too long"),
         ("stopped", "interrupted"),
         ("worker", "the updated Jarvis could not check them"),

@@ -78,8 +78,7 @@ impl<H: Host> Runtime<H> {
         let mut actions = state.actions.clone();
         for receipt in &self.receipts {
             let name = receipt["op"].as_str().unwrap_or("other");
-            let effect = matches!(name, "write_file" | "run_command")
-                || tools::lookup(name).is_some_and(|spec| spec["effect"] == true);
+            let effect = matches!(name, "write_file" | "run_command") || self.given.acts(name);
             if effect
                 && receipt["started"] == true
                 && matches!(display_outcome(receipt), "uncertain" | "cancelled")
@@ -146,6 +145,15 @@ impl<H: Host> Runtime<H> {
         {
             let thought: String = state.thought.trim().chars().take(MAX_THOUGHT).collect();
             last["thought"] = json!(redacted(&thought));
+        }
+        if let Some(last) = self.host.conversation_mut().data["turns"]
+            .as_array_mut()
+            .and_then(|v| v.last_mut())
+        {
+            last["private"] = json!(state.private);
+            if state.pictures {
+                last["pictures"] = json!(true);
+            }
         }
         if let Some(kind) = unfinished
             && let Some(last) = self.host.conversation_mut().data["turns"]

@@ -58,6 +58,8 @@ pub struct Program {
     instructions: Texts,
     notes: Notes,
     timezone: jiff::tz::TimeZone,
+    /// The other side decides on each edit and command here.
+    checks: bool,
     /// Marks of the outside text the other side has been told.
     told: HashSet<u64>,
     marks: RandomState,
@@ -104,6 +106,7 @@ impl Program {
             instructions: start.instructions,
             notes: start.notes,
             timezone,
+            checks: start.checks,
             told: HashSet::new(),
             marks: RandomState::new(),
             no_commands: false,
@@ -143,15 +146,84 @@ impl Program {
     }
 }
 
+#[cfg(target_os = "linux")]
+type Reach = jarvis_local::confined::Reach;
+/// Only a command in a sandbox can be kept to a folder.
+#[cfg(not(target_os = "linux"))]
+type Reach = ();
+
+/// Whether the other side lets this edit or command begin here. An error is its result instead.
+fn checked(link: &Link, name: &str, args: &Value) -> Result<Reach, Value> {
+    let ask = json!({"name":name,"args":args});
+    if !Link::fits("check", &ask) {
+        return Err(json!({"ok":false,"started":false,"reason":"too_large",
+            "text":"Not done: this call is too long."}));
+    }
+    let answer = link.ask("check", ask, None, Duration::ZERO, |message| {
+        let Message::Checked {
+            ok,
+            text,
+            reason,
+            read_only,
+            folder,
+            ..
+        } = message
+        else {
+            return None;
+        };
+        Some(if !ok {
+            let reason = if reason.is_empty() {
+                "edit_scope"
+            } else {
+                &reason
+            };
+            Err(json!({"ok":false,"started":false,"reason":reason,"text":text}))
+        } else {
+            reach(read_only, folder, text)
+        })
+    });
+    answer.unwrap_or_else(|| {
+        Err(json!({"ok":false,"started":false,"reason":"cancelled",
+            "text":"Stopped before it began."}))
+    })
+}
+#[cfg(target_os = "linux")]
+fn reach(read_only: bool, folder: Option<String>, note: String) -> Result<Reach, Value> {
+    Ok(Reach {
+        read_only,
+        folder: folder.map(Into::into),
+        note,
+    })
+}
+#[cfg(not(target_os = "linux"))]
+fn reach(read_only: bool, folder: Option<String>, _note: String) -> Result<Reach, Value> {
+    if read_only || folder.is_some() {
+        return Err(json!({"ok":false,"started":false,"reason":"edit_scope",
+            "text":"Commands cannot be limited on this computer."}));
+    }
+    Ok(())
+}
+
 /// A result from the other side, without what the engine believes only of its own tools.
 pub fn received(mut result: Map<String, Value>) -> Value {
     result.retain(|key, value| {
-        !value.is_null() && !["tool_outcome", "model_text", "own_words"].contains(&key.as_str())
+        !value.is_null()
+            && !["tool_outcome", "model_text", "own_words", "images"].contains(&key.as_str())
     });
     if result.get("ok") == Some(&json!(false)) && !result.contains_key("text") {
         let reason = result.get("reason").and_then(Value::as_str);
         let text = format!("Action refused: {}", reason.unwrap_or("failed"));
         result.insert("text".into(), json!(text));
+    }
+    // The model sees them as it sees what a preview shows.
+    if let Some(pictures) = result.remove("pictures") {
+        let shown = pictures.as_array().into_iter().flatten().filter(|picture| {
+            let picture = picture.as_str().unwrap_or_default();
+            ["png", "jpeg", "webp", "gif"]
+                .iter()
+                .any(|kind| picture.starts_with(&format!("data:image/{kind};base64,")))
+        });
+        result.insert("images".into(), shown.cloned().collect());
     }
     if let Some(Value::String(text)) = result.get_mut("text")
         && let Some((end, _)) = text.char_indices().nth(MAX_TEXT)
@@ -283,6 +355,23 @@ impl Tools for Program {
         };
         let (name, args, outside) = (call.name, call.args, call.outside);
         let link = &self.link;
+        if self.checks && matches!(name, "write_file" | "run_command") {
+            match checked(link, name, args) {
+                Ok(reach) => {
+                    #[cfg(target_os = "linux")]
+                    {
+                        if local.confinement.is_none() && !reach.everything() {
+                            return Ok(json!({"ok":false,"started":false,"reason":"edit_scope",
+                                "text":"Commands cannot be limited here."}));
+                        }
+                        local.reach = reach;
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    let () = reach;
+                }
+                Err(refused) => return Ok(refused),
+            }
+        }
         // A yes counts only while the request may still go on.
         let approve = &mut |request| {
             let answer = approve(request);
@@ -300,7 +389,12 @@ impl Tools for Program {
         // What was approved for it says nothing about a call there.
         self.link.approved();
         // The tools here keep their own record. The other side gets the same one.
-        self.audit(&result["tool_outcome"])?;
+        let record = &result["tool_outcome"];
+        if record["started"] == true {
+            self.link.record(record);
+        } else {
+            self.audit(record)?;
+        }
         Ok(result)
     }
     fn built(&mut self, output: &str) {
@@ -464,6 +558,10 @@ impl Workspace for Program {
         self.local
             .as_ref()
             .map_or_else(String::new, Local::interrupted_changes)
+    }
+    fn opening(&self) -> Option<String> {
+        let text = &self.instructions.system;
+        (!text.is_empty()).then(|| text.clone())
     }
     /// Only what the other side sent. Nothing in the folder counts as an instruction.
     fn preferences(&self) -> Value {

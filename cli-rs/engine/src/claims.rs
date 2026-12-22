@@ -1,6 +1,6 @@
 //! Check answer text against the tools that actually ran in this turn.
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{collections::HashSet, sync::LazyLock};
 
 macro_rules! pattern {
@@ -37,6 +37,8 @@ pub struct Guard {
     built: bool,
     /// The page was opened in a browser and answered.
     watched: bool,
+    #[serde(skip)]
+    pub given: crate::Given,
 }
 
 const SCOPE: &str = "Report what the runner observed and what remains unchecked. Use exact measurements and exit codes. Avoid general verification claims.";
@@ -65,14 +67,17 @@ impl Guard {
 
     /// Read only the runner's status fields. The text may come from a file, command or website.
     pub fn observe(&mut self, name: &str, args: &Value, result: &Value) {
-        let Some(spec) = crate::tools::lookup(name) else {
+        let Some(spec) = self.given.lookup(name).cloned() else {
             return;
         };
         self.called.insert(name.to_owned());
-        if matches!(
-            name,
-            "no_action" | "todo_write" | "use_tools" | "read_guide"
-        ) {
+        let defined = self.given.defined(name).is_some();
+        if !defined
+            && matches!(
+                name,
+                "no_action" | "todo_write" | "use_tools" | "read_guide"
+            )
+        {
             return;
         }
         let ok = result["ok"] == true
@@ -89,7 +94,13 @@ impl Guard {
         if name == "web_search" && ok {
             self.sources += result["read"].as_u64().unwrap_or(0) as usize;
         }
-        if spec["effect"] != true && name != "preview_inspect" {
+        // A tool of the other side in the group `preview` looks at a page as well.
+        let page = if defined {
+            spec["group"] == "preview"
+        } else {
+            name.starts_with("preview_")
+        };
+        if spec["effect"] != true && name != "preview_inspect" && !page {
             return;
         }
         // A successful retry can resolve that failure, never a failure on another target.
@@ -98,7 +109,7 @@ impl Guard {
             .find_map(|key| args[*key].as_str())
             .unwrap_or_default();
         // Each look at a preview gets a new handle, so any later one that works settles it.
-        let attempt = if name.starts_with("preview_") {
+        let attempt = if page {
             ("preview".to_owned(), String::new())
         } else {
             (name.to_owned(), target.to_owned())
@@ -111,14 +122,14 @@ impl Guard {
                 self.built = ok;
             }
         }
-        if name.starts_with("preview_") && name != "preview_close" {
+        if page && name != "preview_close" {
             self.watched = ok;
         }
         if !ok && refused_early(result) {
             return; // It never ran. A corrected call is a new attempt.
         }
         if ok {
-            if name == "write_file" {
+            if self.given.writes(name) {
                 self.tested = false;
                 self.built = false;
                 self.watched = false;
@@ -142,6 +153,18 @@ impl Guard {
             self.missed.insert(attempt);
             self.uncertain |= result["uncertain"] == true;
         }
+    }
+
+    /// What was seen of the work, for whoever decides on it without the model's own words.
+    pub fn seen(&self) -> Value {
+        let mut failed: Vec<_> = self
+            .missed
+            .iter()
+            .map(|(name, target)| json!({"name":name,"target":crate::redacted(target)}))
+            .collect();
+        failed.sort_by_key(Value::to_string);
+        json!({"tested":self.tested,"built":self.built,"previewed":self.watched,
+            "uncertain":self.uncertain,"failed":failed})
     }
 
     pub fn review(&self, reply: &str) -> Result<String, String> {
@@ -181,6 +204,17 @@ impl Guard {
             "I couldn't confirm whether the action went through.".into()
         } else {
             "I couldn't confirm that the requested work was completed.".into()
+        }
+    }
+
+    /// What to say when something was done and the model has no words for it. None when nothing was.
+    pub fn wordless(&self) -> Option<String> {
+        if self.port.is_some() || self.uncertain {
+            Some(self.fallback())
+        } else if !self.missed.is_empty() {
+            Some("Some actions failed or were refused, so part of this may be unfinished.".into())
+        } else {
+            (self.wins > 0).then(|| "Done.".into())
         }
     }
 
@@ -240,10 +274,7 @@ impl Guard {
             .filter(|clause| past.is_match(clause) && !unsure.is_match(clause))
             .flat_map(|clause| named.captures_iter(clause))
             .map(|cap| cap[1].to_owned())
-            .find(|name| {
-                !self.called.contains(name)
-                    && crate::tools::lookup(name).is_some_and(|spec| spec["effect"] == true)
-            })
+            .find(|name| !self.called.contains(name) && self.given.acts(name))
     }
 
     fn check(&self, words: &str) -> Result<(), String> {

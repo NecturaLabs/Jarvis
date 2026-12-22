@@ -53,7 +53,8 @@ def _size(memory: dict[str, Any]) -> int:
     return len(json.dumps(memory, ensure_ascii=False).encode())
 
 
-def _marks(kept: dict[str, Any]) -> dict[str, Any]:
+def turn_marks(kept: dict[str, Any]) -> dict[str, Any]:
+    """Return what must be known of a turn too long to keep: where its text came from."""
     marks = {
         key: kept[key]
         for key in ("outside", "private", "actions", "looked", "uid")
@@ -71,7 +72,7 @@ def snapshot_turn(turn: Turn) -> dict[str, Any] | None:
     if _size(kept) <= MAX_TURN_MEMORY:
         return kept
     kept = asdict(replace(turn, work=[]))
-    return kept if _size(kept) <= MAX_TURN_MEMORY else _marks(kept) or None
+    return kept if _size(kept) <= MAX_TURN_MEMORY else turn_marks(kept) or None
 
 
 def clean_turn_memory(raw: object) -> dict[str, Any] | None:
@@ -162,8 +163,13 @@ def stopped_turn(web_turn: WebTurn, words: str, partial: str) -> dict[str, Any] 
     (what the steps were about, the summary of the work, the partial reply) goes where
     `Turn.messages` puts it inside the data mark. The calls and results the last checkpoint held
     are kept as the model read them, outside text wrapped as data; what later steps returned is
-    not known here, and the next request is told so.
+    not known here, and the next request is told so. The Rust engine says itself what a stopped
+    request did.
     """
+    if (told_by_engine := web_turn.memory) is not None:
+        done = str(told_by_engine.get("actions") or "")
+        first = f"{STOPPED_FIRST}, after: {done}" if done else STOPPED_FIRST
+        return {**told_by_engine, "reply": partial, "actions": first}
     numbered = {
         number: row
         for number, row in web_turn.steps.rows.items()
@@ -251,7 +257,7 @@ def remembered_turn(user: Message, assistant: Message) -> Turn:
 
 def sent_memory(history: list[Message]) -> list[Message]:
     """Return `history` with the newest kept turns that fit `MAX_SENT_MEMORY`, the rest without."""
-    marks = [_marks(m.get("memory") or {}) for m in history]
+    marks = [turn_marks(m.get("memory") or {}) for m in history]
     room = MAX_SENT_MEMORY - sum(_size(mark) for mark in marks if mark)
     overflowed = False
     sent: list[Message] = []

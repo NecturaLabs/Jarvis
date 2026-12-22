@@ -22,7 +22,7 @@ from jarvis.agent.constants import (
     SANDBOX_PLAYBACK,
     SWITCH_MODEL,
 )
-from jarvis.agent.content import uncertain_note
+from jarvis.agent.failures import failure
 from jarvis.agent.hooks import CallShown, Hooks, audit_args
 from jarvis.agent.turn import (
     FOUND_ABOVE,
@@ -45,16 +45,11 @@ from jarvis.grounding import (
 from jarvis.jsonutil import obj
 from jarvis.operations import (
     ArgumentError,
-    OperationError,
-    OperationNudgeError,
-    OperationRefusedError,
-    OperationStoppedError,
     Result,
-    UncertainOutcomeError,
     contained_call,
     validate_args,
 )
-from jarvis.policy import TRUSTED_ORIGINS, Origin, Verdict, action_hash, decide
+from jarvis.policy import Origin, Verdict, action_hash, decide
 from jarvis.redact import redact
 from jarvis.toolgroups import CORE_NAME
 
@@ -597,7 +592,10 @@ class AgentGate(AgentWords):
             self._audit.record("tool_denied", op=op.name, reason="private text, heard in PC audio")
             return _PRIVATE_OUT
         stopped = _SWITCHED_OFF if decision.verdict is Verdict.DENY else None
-        if stopped is None and (refused := self._outside_refused(op, args, turn)) is not None:
+        if (
+            stopped is None
+            and (refused := self.outside_refused(op, args, turn.request)) is not None
+        ):
             return refused  # after the grant and the switch, which are the owner's own say
         if stopped is None and op.prepare is not None:
             with self._contained_scope(op):
@@ -716,8 +714,8 @@ class AgentGate(AgentWords):
             return refused
         return op, args, asked_for, serious
 
-    def _outside_refused(
-        self, op: Operation, args: dict[str, Any], turn: TurnState
+    def outside_refused(
+        self, op: Operation, args: dict[str, Any], request: Request | None
     ) -> Result | None:
         """Refuse a side effect that outside text steered; None when it may be weighed (ADR 0042).
 
@@ -731,7 +729,6 @@ class AgentGate(AgentWords):
         target refusal alone. The owner's words win. Statements, never questions, for every
         channel; a scheduled job and PC audio keep their own refusals too.
         """
-        request = turn.request
         if request is None or not op.side_effect or not request.read_outside:
             return None
         job = _schedules_action(op, args)
@@ -912,66 +909,11 @@ class AgentGate(AgentWords):
     ) -> T | _Failed:
         """Run an operation's `prepare` or `run`; return its value, or the failure to report.
 
-        Only an `OperationError` carries text meant for the model, with the origin of its words.
-        Any other exception is a defect: its text stays in the service log.
+        `failure` says what the model reads of it.
         """
         try:
             return step(args)
-        except UncertainOutcomeError as exc:
-            self._audit.record("tool_uncertain", op=op.name, action=digest, error=str(exc))
-            log.warning("%s may or may not have gone through: %s", op.name, exc)
-            return _Failed(Result(uncertain_note(op, args), ok=False, uncertain=True))
-        except OperationStoppedError as exc:
-            self._audit.record(
-                "tool_stopped", op=op.name, action=digest, reason=str(exc)[:MAX_AUDIT_TEXT]
-            )
-            log.info("%s was stopped: %s", op.name, exc)
-            return _Failed(
-                Result(wording.line(wording.STOPPED, str(exc)), ok=False, category="cancelled")
-            )
-        except OperationError as exc:
-            self._audit.record(
-                "tool_blocked"
-                if self._registry.web_root
-                and (isinstance(exc, OperationRefusedError) or exc.category == "blocked")
-                else "tool_failed",
-                op=op.name,
-                action=digest,
-                error=str(exc)[:MAX_AUDIT_TEXT],
-            )
-            log.warning("%s failed: %s", op.name, exc)
-            prefix = wording.REFUSED if isinstance(exc, OperationRefusedError) else wording.FAILED
-            # Outside words are passed on as they came; Jarvis's own get the one shape.
-            reason = str(exc)
-            text = (
-                wording.line(prefix, reason)
-                if exc.origin in TRUSTED_ORIGINS
-                else f"{prefix}: {reason}"
-            )
-            return _Failed(
-                Result(
-                    text,
-                    exc.origin,
-                    ok=False,
-                    note=exc.note,
-                    category=exc.category
-                    or ("denied" if isinstance(exc, OperationRefusedError) else "failed")
-                    if self._registry.web_root
-                    else "",
-                ),
-                nudge=isinstance(exc, OperationNudgeError),
-            )
-        except Exception as exc:
-            self._audit.record("tool_failed", op=op.name, action=digest, error=type(exc).__name__)
-            log.exception("%s raised an unexpected error", op.name)
-            return _Failed(
-                Result(
-                    wording.line(
-                        wording.FAILED,
-                        "an internal error stopped it",
-                        wording.TELL_OWNER,
-                    ),
-                    ok=False,
-                    category="failed",
-                )
-            )
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - reported to the model
+            failed = failure(exc, op, args, web=bool(self._registry.web_root))
+            self._audit.record(failed.event, op=op.name, action=digest, **failed.fields)
+            return _Failed(failed.result, nudge=failed.nudge)

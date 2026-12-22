@@ -10,13 +10,16 @@ import re
 from typing import Final
 
 from jarvis import contract
+from jarvis.agent.longrun import heard_again, heard_row
 from jarvis_host.modes import MODES
 from jarvis_host.webchat.steps import shown
 
 CHECKPOINT_VERSION = 2
+ENGINE_CHECKPOINT = 3  # the Rust engine's
 MAX_TODOS: Final[int] = contract.LIMITS["todo"]["items"]
 MAX_TODO_TEXT: Final[int] = contract.LIMITS["todo"]["characters"]
 MAX_CHECKPOINT: Final = 1_000_000  # one checkpoint, as JSON
+MAX_ENGINE_CHECKPOINT: Final = 48 * 1024 * 1024  # the engine's own is at most 32 MiB
 MAX_WORDS: Final = 40_000
 MAX_SUMMARY: Final = 400_000
 MAX_STEER_WORDS: Final[int] = contract.LIMITS["message"]["characters"]
@@ -153,6 +156,42 @@ def _binding(raw: dict[str, object]) -> bool:
     )
 
 
+def _heard(raw: object) -> list[dict[str, object]]:
+    """Return the outside text a request read, each piece with its origin."""
+    pieces = [piece for piece in raw if isinstance(piece, dict)] if isinstance(raw, list) else []
+    return [heard_row(heard_again(piece)) for piece in pieces]
+
+
+def clean_engine_checkpoint(raw: dict[str, object]) -> dict[str, object] | None:
+    """Keep a snapshot of a request the Rust engine works on (`engine_turn`).
+
+    `state` is the engine's own and goes back only to it, which checks it again. `finished` holds
+    the results this server gave after it. A `state` of None is a request that had not begun.
+    """
+    state, finished, provenance = raw.get("state"), raw.get("finished"), raw.get("provenance")
+    steers = raw.get("steers")
+    if not (
+        isinstance(state, dict | None)
+        and isinstance(finished, dict)
+        and all(isinstance(result, dict) for result in finished.values())
+        and isinstance(provenance, dict)
+    ):
+        return None
+    words = {"words": "", "steers": steers}
+    if not (isinstance(steers, list) and _words_ok(words) and _plain([provenance, raw.get("run")])):
+        return None
+    clean: dict[str, object] = {
+        "version": ENGINE_CHECKPOINT,
+        "run": raw["run"],
+        "state": state,
+        "finished": finished,
+        "steers": list(steers),
+        "provenance": provenance,
+        "heard": _heard(raw.get("heard")),
+    }
+    return clean if len(json.dumps(clean, ensure_ascii=False)) <= MAX_ENGINE_CHECKPOINT else None
+
+
 def clean_checkpoint(raw: object) -> dict[str, object] | None:
     """Keep a snapshot of a running request, to resume it after a restart.
 
@@ -160,6 +199,8 @@ def clean_checkpoint(raw: object) -> dict[str, object] | None:
     `todos`, `mode`, `provenance`, `elapsed_s`, `thorough`), each bounded. The snapshot stays on
     the server and goes back only to this profile's own worker.
     """
+    if isinstance(raw, dict) and raw.get("version") == ENGINE_CHECKPOINT:
+        return clean_engine_checkpoint(raw)
     if (
         not isinstance(raw, dict)
         or type(raw.get("version")) is not int

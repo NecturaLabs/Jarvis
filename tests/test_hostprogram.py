@@ -53,11 +53,16 @@ def test_the_digest_is_the_one_the_build_works_out(tmp_path: Path) -> None:
     assert hostprogram.digest(tmp_path, tuple(case["roots"])) == case["digest"]
 
 
-def test_the_sources_are_the_ones_the_build_names() -> None:
+@pytest.mark.parametrize(
+    ("name", "workspace"), [("HOST", hostprogram.HOST), ("ENGINE", hostprogram.ENGINE)]
+)
+def test_the_sources_are_the_ones_the_build_names(
+    name: str, workspace: hostprogram.Workspace
+) -> None:
     build = (ROOT / "host-rs/program/src/build.rs").read_text(encoding="utf-8")
-    host = build.split("pub const HOST", 1)[1].split("];", 1)[0]
-    assert tuple(host.split('"')[1::2]) == hostprogram.SOURCES
-    assert hostprogram.digest(ROOT)
+    listed = build.split(f"pub const {name}:", 1)[1].split("];", 1)[0]
+    assert tuple(listed.split('"')[1::2]) == workspace.sources
+    assert hostprogram.digest(ROOT, workspace.sources)
 
 
 @pytest.mark.parametrize(
@@ -83,10 +88,13 @@ def test_a_program_of_the_checkout_is_used_only_while_its_sources_are_the_same(
     assert "built from other sources than" in hostprogram.problem(path, NAME, 1)
 
 
-def test_every_crate_a_program_is_made_of_is_among_the_sources() -> None:
-    host = ROOT / "host-rs"
-    members = tomllib.loads((host / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
-    left = [host / member for member in members["members"]]
+@pytest.mark.parametrize("workspace", [hostprogram.HOST, hostprogram.ENGINE])
+def test_every_crate_a_program_is_made_of_is_among_the_sources(
+    workspace: hostprogram.Workspace,
+) -> None:
+    folder = ROOT / workspace.folder
+    members = tomllib.loads((folder / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
+    left = [folder / member for member in members["members"]]
     seen: set[Path] = set()
     while left:
         crate = left.pop().resolve()
@@ -99,7 +107,7 @@ def test_every_crate_a_program_is_made_of_is_among_the_sources() -> None:
                 for made in manifest.get(kind, {}).values()
                 if isinstance(made, dict) and "path" in made
             ]
-    assert {str(crate.relative_to(ROOT)) for crate in seen} <= set(hostprogram.SOURCES)
+    assert {str(crate.relative_to(ROOT)) for crate in seen} <= set(workspace.sources)
 
 
 def test_what_no_program_is_built_from_changes_nothing(checkout: Path) -> None:

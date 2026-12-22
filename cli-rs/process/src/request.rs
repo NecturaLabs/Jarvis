@@ -9,7 +9,8 @@ use anyhow::{Context, Result, bail, ensure};
 use jarvis_engine::{
     Conversation, Submission,
     agent::{Asked, Runtime, Since, Unreadable, shorten},
-    tools,
+    conversation::chat_field,
+    given::{Given, OWN},
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -21,26 +22,41 @@ use std::{
     },
 };
 
-/// The engine answers these itself.
-const OWN: [&str; 3] = ["no_action", "todo_write", "use_tools"];
 /// Boundaries of this process never fall away, so the mode that lifts them does not exist here.
 const MODES: [&str; 5] = ["ask", "auto_edit", "plan", "read_only", "yolo"];
 
 pub fn run(start: Start, place: Option<&Place>, link: &Arc<Link>) -> Value {
     match prepare(start, place, link) {
-        Ok((rt, ask)) => carry_out(rt, ask, link),
+        Ok((mut rt, ask)) => {
+            let turns = rt.host.conv.turns().len();
+            let private = ask.private;
+            let mut compacted = None;
+            let result = match &ask.compact {
+                Some(focus) => summarize(&mut rt, focus, link).map(|done| {
+                    compacted = Some(done);
+                    String::new()
+                }),
+                None => carry_out(&mut rt, ask, link),
+            };
+            ended(&rt, result, turns, private, compacted, link)
+        }
         Err(error) => {
-            json!({"outcome":"failed","code":"invalid_start","error":format!("{error:#}")})
+            let why: String = format!("{error:#}").chars().take(1000).collect();
+            json!({"outcome":"failed","code":"invalid_start","error":why})
         }
     }
 }
 
 /// The request itself, once everything around it is set up.
 struct Ask {
+    compact: Option<String>,
     input: String,
     typed: String,
     outside: Vec<String>,
+    beside: String,
     pictures: Vec<String>,
+    /// Some of it is from the user's own files, commands or conversations.
+    private: bool,
     resume: Option<(Value, Since)>,
 }
 
@@ -73,14 +89,34 @@ fn prepare(
                 .all(|b| b.is_ascii_lowercase()),
         "Name what text from outside is called"
     );
-    let here = offered(&start.tools, place)?;
+    let given = defined(&mut start.tools)?;
+    let here = offered(&start.tools, &given, place)?;
     let conv = conversation(&mut start)?;
-    let (input, typed, outside) = words(&start.parts)?;
+    let compact = start.compact.take();
+    ensure!(
+        compact.is_none()
+            || start.parts.is_empty() && start.pictures.is_empty() && start.resume.is_none(),
+        "A summary comes with no request"
+    );
+    let (input, typed, outside, beside) = if compact.is_some() {
+        Default::default()
+    } else {
+        words(&start.parts)?
+    };
+    let private = |part: &Part| {
+        matches!(
+            part.origin.as_str(),
+            "file" | "shell" | "pc_audio" | "transcript"
+        )
+    };
     let ask = Ask {
+        compact,
         input,
         typed,
         outside,
+        beside,
         pictures: std::mem::take(&mut start.pictures),
+        private: start.parts.iter().any(private),
         resume: start.resume.take().map(taken_up),
     };
     let abilities = std::mem::take(&mut start.abilities);
@@ -88,6 +124,7 @@ fn prepare(
     let (window, vision, model) = (start.window, start.vision, start.model.clone());
     let host = Program::new(start, here, conv, place, &abilities, link.clone())?;
     let mut rt = Runtime::new(host, abilities, &mode, &effort);
+    rt.given = given;
     if let Some((name, needs)) = rt.unusable() {
         bail!("Tool {name:?} is offered but needs {needs}");
     }
@@ -109,13 +146,39 @@ fn taken_up(resume: Resume) -> (Value, Since) {
     (resume.checkpoint, since)
 }
 
+/// The tools that the other side defines. They run nowhere else.
+fn defined(offers: &mut [Offer]) -> Result<Given> {
+    let (mut all, mut words) = (vec![], vec![]);
+    for offer in offers {
+        if let Some(text) = offer.description.take() {
+            ensure!(
+                offer.runs == Side::Here,
+                "Tool {:?} runs on the other side, where a definition describes it",
+                offer.name
+            );
+            words.push((offer.name.clone(), text));
+        }
+        if let Some(definition) = offer.definition.take() {
+            ensure!(
+                offer.runs == Side::There,
+                "Tool {:?} is defined by the side that does not run it",
+                offer.name
+            );
+            all.push((offer.name.clone(), definition));
+        }
+    }
+    Given::new(all)
+        .and_then(|given| given.reword(words))
+        .map_err(anyhow::Error::msg)
+}
+
 /// The tools that run in this process. Everything not offered stays off.
-fn offered(offers: &[Offer], place: Option<&Place>) -> Result<BTreeSet<String>> {
+fn offered(offers: &[Offer], given: &Given, place: Option<&Place>) -> Result<BTreeSet<String>> {
     let mut here = BTreeSet::new();
     let mut seen = BTreeSet::new();
     for offer in offers {
         let name = offer.name.as_str();
-        ensure!(tools::lookup(name).is_some(), "Unknown tool {name:?}");
+        ensure!(given.lookup(name).is_some(), "Unknown tool {name:?}");
         ensure!(seen.insert(name), "Tool {name:?} is offered twice");
         if offer.runs == Side::There || OWN.contains(&name) {
             continue;
@@ -133,13 +196,18 @@ fn offered(offers: &[Offer], place: Option<&Place>) -> Result<BTreeSet<String>> 
     Ok(here)
 }
 
-/// What the model reads, what the user wrote of it, and what came from elsewhere.
-fn words(parts: &[Part]) -> Result<(String, String, Vec<String>)> {
-    let (mut input, mut typed, mut outside) = (vec![], vec![], vec![]);
+/// What the model reads, what the user wrote of it, what came from elsewhere, and what the other
+/// side adds in its own words.
+fn words(parts: &[Part]) -> Result<(String, String, Vec<String>, String)> {
+    let (mut input, mut typed, mut outside, mut own) = (vec![], vec![], vec![], vec![]);
     for part in parts {
         if part.origin == "user" {
             input.push(part.text.clone());
             typed.push(part.text.as_str());
+            continue;
+        }
+        if part.origin == "own" {
+            own.push(part.text.as_str());
             continue;
         }
         ensure!(
@@ -155,7 +223,12 @@ fn words(parts: &[Part]) -> Result<(String, String, Vec<String>)> {
         outside.push(part.text.clone());
     }
     ensure!(!input.is_empty(), "The request has no words");
-    Ok((input.join("\n\n"), typed.join("\n"), outside))
+    Ok((
+        input.join("\n\n"),
+        typed.join("\n"),
+        outside,
+        own.join("\n\n"),
+    ))
 }
 
 /// Take the chat only as far as every field has the type the engine expects.
@@ -164,20 +237,18 @@ fn conversation(start: &mut Start) -> Result<Conversation> {
     conv.sid = start.session.clone();
     conv.meta["session_id"] = json!(start.session);
     for (key, value) in std::mem::take(&mut start.chat.meta) {
-        let valid = match key.as_str() {
-            "title" | "auto_title" => value.is_string(),
-            "token_ratio" => value.is_number(),
-            _ => bail!("Unknown chat field {key:?}"),
-        };
-        ensure!(valid, "Invalid chat field {key:?}");
+        ensure!(
+            matches!(key.as_str(), "title" | "auto_title" | "token_ratio"),
+            "Unknown chat field {key:?}"
+        );
+        ensure!(chat_field(&key, &value), "Invalid chat field {key:?}");
         conv.meta[&key] = value;
     }
     for (key, value) in std::mem::take(&mut start.chat.data) {
         let valid = match key.as_str() {
-            "summary" => value.is_string(),
-            "summary_outside" | "summary_private" => value.is_boolean(),
-            "summary_upto" => value.is_u64(),
-            "compact_meta" => value.is_object(),
+            "summary" | "summary_outside" | "summary_private" | "summary_upto" | "compact_meta" => {
+                chat_field(&key, &value)
+            }
             "plan" => value
                 .as_array()
                 .is_some_and(|rows| rows.iter().all(Value::is_object)),
@@ -201,8 +272,20 @@ fn turn(value: &Value) -> bool {
                 .is_some_and(|rows| rows.iter().all(|row| row["role"].is_string())))
 }
 
-fn carry_out(mut rt: Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Value {
-    let turns = rt.host.conv.turns().len();
+/// Summarize the older turns because the user asked. False when there is nothing to summarize.
+fn summarize(rt: &mut Runtime<Program>, focus: &str, link: &Arc<Link>) -> Result<bool> {
+    let before = rt.context_estimate().used;
+    let done = rt.compact_on_request(focus, &link.cancel)?;
+    if done && rt.abilities.steps {
+        let after = rt.context_estimate().used;
+        let event =
+            json!({"type":"compacted","of":"chat","before":before,"after":after,"failed":false});
+        link.tell("event", json!({"event":event}));
+    }
+    Ok(done)
+}
+
+fn carry_out(rt: &mut Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Result<String> {
     let mut page = Page {
         link: link.clone(),
         checkpoints: rt.abilities.checkpoints,
@@ -211,22 +294,27 @@ fn carry_out(mut rt: Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Value {
         input: &ask.input,
         typed: &ask.typed,
         references: &ask.outside,
+        beside: &ask.beside,
         submission: Submission {
             pictures: ask.pictures,
             originals: vec![],
         },
     };
-    let result = match ask.resume {
+    match ask.resume {
         Some((state, since)) => rt.resume(state, since, asked, &link.cancel, &mut page),
-        None => rt.turn_parts(
-            asked.input,
-            asked.typed,
-            asked.references,
-            asked.submission,
-            &link.cancel,
-            &mut page,
-        ),
-    };
+        None => rt.turn_with(asked, &link.cancel, &mut page),
+    }
+}
+
+/// What goes into `finish`.
+fn ended(
+    rt: &Runtime<Program>,
+    result: Result<String>,
+    turns: usize,
+    private: bool,
+    compacted: Option<bool>,
+    link: &Arc<Link>,
+) -> Value {
     let is = |flag: &AtomicBool| flag.load(Ordering::Acquire);
     let (revoked, stopped, too_long) = (is(&link.revoked), is(&link.stopped), is(&link.too_long));
     if result.is_err() && link.over() && !(revoked || stopped || too_long) {
@@ -251,9 +339,18 @@ fn carry_out(mut rt: Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Value {
             json!({"outcome":"failed","code":code,"error":error.to_string()})
         }
     };
+    if let Some(done) = compacted {
+        out["compacted"] = json!(done);
+    }
     out["turn"] = json!(rt.host.conv.turns().get(turns));
+    if private && out["turn"].is_object() {
+        out["turn"]["private"] = json!(true);
+    }
     out["receipts"] = json!(rt.receipts);
     out["checks"] = json!(rt.checks);
+    if rt.proof.is_object() {
+        out["proof"] = rt.proof.clone();
+    }
     let data = &rt.host.conv.data;
     let keys = [
         "summary",
@@ -275,14 +372,29 @@ fn carry_out(mut rt: Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Value {
             out["chat"]["meta"][key] = rt.host.conv.meta[key].clone();
         }
     }
-    if !Link::fits("finish", &out)
+    fitting(out, |out| !Link::fits("finish", out))
+}
+
+/// Leave out of `finish` what makes it too long to send, the least needed first.
+fn fitting(mut out: Value, long: impl Fn(&Value) -> bool) -> Value {
+    if long(&out)
         && let Some(work) = out["turn"]["work"].as_array_mut()
     {
         shorten(work);
     }
-    if !Link::fits("finish", &out) {
-        out["turn"] = Value::Null;
-        out["receipts"] = json!([]);
+    for (key, less) in [
+        ("receipts", json!([])),
+        ("checks", json!([])),
+        ("proof", json!({})),
+        ("turn", Value::Null),
+    ] {
+        if long(&out) {
+            out[key] = less;
+        }
+    }
+    if long(&out) {
+        // Its reply or the chat itself.
+        return json!({"outcome":"failed","code":"too_large","error":"The answer is too long to send."});
     }
     out
 }
@@ -298,7 +410,52 @@ pub fn local(start: &Start, place: &Place, unattended: bool) -> Result<jarvis_lo
     )
     .map_err(anyhow::Error::msg)
     .context("The folder cannot be used")?;
+    #[cfg(target_os = "linux")]
+    {
+        local.confinement.clone_from(&place.confinement);
+    }
     local.set_one_shot(unattended);
+    local.commands_checked = start.checks;
     let _ = local.bind_scratch(&std::env::temp_dir(), &start.session);
     Ok(local)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_finish_is_never_too_long_to_send() {
+        let long = "tide".repeat(100);
+        let limit = |out: &Value| out.to_string().len() > 300;
+        let whole = |key: &str| {
+            let mut out = json!({"outcome":"completed","reply":"Done.","turn":{"request":"Go"},
+                "receipts":[{}],"checks":[{}],"proof":{"tested":true},"chat":{"data":{"summary":"Before"},"meta":{}}});
+            match key {
+                "reply" => out[key] = json!(long),
+                "turn" => out[key]["request"] = json!(long),
+                "chat" => out[key]["data"]["summary"] = json!(long),
+                _ => out[key] = json!([long]),
+            }
+            fitting(out, limit)
+        };
+        for (key, left) in [
+            ("turn", Value::Null),
+            ("receipts", json!([])),
+            ("checks", json!([])),
+            ("proof", json!({})),
+        ] {
+            let out = whole(key);
+            assert_eq!(out[key], left);
+            // The chat keeps the exchange unless that itself is too long.
+            assert_eq!(out["turn"].is_null(), key == "turn", "{key}");
+            assert_eq!(out["reply"], "Done.", "{key}");
+            assert_eq!(out["chat"]["data"]["summary"], "Before", "{key}");
+        }
+        for key in ["reply", "chat"] {
+            let out = whole(key);
+            assert_eq!(out["code"], "too_large", "{key}");
+            assert!(!limit(&out));
+        }
+    }
 }

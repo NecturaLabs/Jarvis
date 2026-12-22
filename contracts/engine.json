@@ -22,6 +22,38 @@
           {
             "name": "read_file",
             "runs": "here"
+          },
+          {
+            "name": "image_search",
+            "runs": "there",
+            "definition": {
+              "schema": {
+                "type": "function",
+                "function": {
+                  "name": "image_search",
+                  "description": "Find pictures on the web.",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "query": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "query"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "group": "core",
+              "effect": false,
+              "targets": [
+                "query"
+              ],
+              "verbatim": [],
+              "origin": "web"
+            }
           }
         ],
         "mode": "ask",
@@ -29,6 +61,7 @@
         "window": 32768
       },
       "optional": {
+        "compact": "the harbour",
         "pictures": [
           "data:image/png;base64,"
         ],
@@ -41,6 +74,7 @@
           "meta": {}
         },
         "instructions": {
+          "system": "You are Jarvis.",
           "user": "",
           "project": ""
         },
@@ -60,7 +94,8 @@
           "steers": [
             "In blue"
           ]
-        }
+        },
+        "checks": true
       }
     },
     "model_delta": {
@@ -111,6 +146,19 @@
         ]
       },
       "optional": {}
+    },
+    "checked": {
+      "required": {
+        "request": "r1",
+        "id": "q1",
+        "ok": true
+      },
+      "optional": {
+        "text": "Only shop can be changed.",
+        "reason": "scope",
+        "read_only": true,
+        "folder": "shop"
+      }
     },
     "saved": {
       "required": {
@@ -181,6 +229,15 @@
         ],
         "reviewed": false,
         "automatic": false
+      },
+      "optional": {}
+    },
+    "check": {
+      "required": {
+        "request": "r1",
+        "id": "q1",
+        "name": "write_file",
+        "args": {}
       },
       "optional": {}
     },
@@ -256,6 +313,7 @@
       },
       "optional": {
         "reply": "Hello",
+        "compacted": true,
         "code": "limit",
         "error": "The daily limit is used up",
         "turn": {},
@@ -268,7 +326,23 @@
         ],
         "checks": [
           {}
-        ]
+        ],
+        "proof": {
+          "changed": [
+            "index.html"
+          ],
+          "tested": false,
+          "built": false,
+          "previewed": true,
+          "uncertain": false,
+          "failed": [
+            {
+              "name": "run_command",
+              "target": "make"
+            }
+          ],
+          "open_tasks": 0
+        }
       }
     },
     "error": {
