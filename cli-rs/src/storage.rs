@@ -1,11 +1,12 @@
 //! Client data. Keep erase, export and uninstall scopes independent.
 use crate::{Profile, Reply, profile::private_dir};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 pub use jarvis_engine::redacted;
+use jarvis_local::auditlog::{self, AuditLog};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
 };
@@ -42,7 +43,7 @@ pub fn lock(path: &Path) -> Result<File> {
         let _ = name;
         ensure!(!path.is_symlink(), "Invalid state lock");
         use std::os::windows::fs::OpenOptionsExt;
-        Ok(OpenOptions::new()
+        Ok(fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .share_mode(0)
@@ -109,9 +110,10 @@ pub fn archive(p: &Profile, dest: &Path) -> Result<Reply> {
     }
     fs::create_dir_all(dir)?;
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-    let mut paths: Vec<_> = ["audit.jsonl", "chat-conversation.json", "tui-history"]
-        .into_iter()
-        .map(|s| p.state.join(s))
+    let kept = ["chat-conversation.json", "tui-history"].map(str::to_owned);
+    let mut paths: Vec<_> = auditlog::files()
+        .chain(kept)
+        .map(|name| p.state.join(name))
         .collect();
     let sessions = p.state.join("sessions");
     if sessions.is_dir() {
@@ -191,13 +193,9 @@ pub fn forget(p: &Profile, everything: bool) -> Result<Reply> {
     }
     let _guard = lock(&p.state.join("sessions.lock"))?;
     let mut removed = vec![];
-    for name in [
-        "audit.jsonl",
-        "chat-conversation.json",
-        "tui-history",
-        "sessions",
-    ] {
-        erase(&p.state.join(name), name == "sessions", &mut removed)?;
+    let kept = ["chat-conversation.json", "tui-history", "sessions"].map(str::to_owned);
+    for name in auditlog::files().chain(kept) {
+        erase(&p.state.join(&name), name == "sessions", &mut removed)?;
     }
     Ok(Reply::fields(
         0,
@@ -239,29 +237,14 @@ pub fn confirm(question: &str) -> bool {
     io::stdin().read_line(&mut answer).is_ok()
         && matches!(answer.trim().to_ascii_lowercase().as_str(), "yes" | "y")
 }
+pub fn audit_log(p: &Profile) -> AuditLog<'_> {
+    AuditLog {
+        state: &p.state,
+        rules: p.audit_rules(),
+    }
+}
 pub fn audit(p: &Profile, event: &Value) -> Result<()> {
-    private_dir(&p.state)?;
-    let target = p.state.join("audit.jsonl");
-    if target.is_symlink() {
-        bail!("Refusing a linked audit file");
-    }
-    let mut options = OpenOptions::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut stream = options.append(true).create(true).open(target)?;
-    let mut record = event.clone();
-    record["at"] = json!(
-        jiff::Timestamp::now()
-            .strftime("%Y-%m-%dT%H:%M:%S%.f%:z")
-            .to_string()
-    );
-    let mut bytes = serde_json::to_vec(&record)?;
-    bytes.push(b'\n');
-    stream.write_all(&bytes)?;
-    Ok(())
+    Ok(audit_log(p).record(event)?)
 }
 
 /// Only offer approval when the user can inspect the whole, unmasked action.

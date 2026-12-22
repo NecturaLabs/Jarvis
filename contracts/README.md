@@ -9,6 +9,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `choices.json` | The values each option may have, in order, most with the label shown. |
 | `texts.json` | Sentences that more than one side says, or that one side recognizes when the other says it. Installed clients compare some of them, so reword one only if it is acceptable that an older client no longer recognizes it. |
 | `errors.json` | The error numbers an editor gets over ACP. |
+| `audit.json` | How the audit log is written: the name of the time and the one older clients gave it, the fields that hold words (`privacy.audit_text = "digest"` keeps only their length and SHA-256), how large a log gets, how many older ones stay, and the longest wait for its lock. |
 | `commands.json` | The slash commands: what each does in a few words, and the client's menu in order. |
 | `patterns.json` | How the text of some values must look, whole, as regular expressions that every language can run. |
 | `masks.json` | What is masked wherever text is kept or shown: `secrets`, `password_input` (how `sudo` is told to read a password), and `set_up`, what names how Jarvis is set up. Of a match, the groups `before` and `after` stay. `token_or_word` can be the end of an ordinary word ("risk-assessment"): after a letter, digit, `_` or `-` it counts only with a run of `token_run` letters and digits of two kinds. The patterns of `set_up` look around a match, so in Rust they need `fancy-regex`. |

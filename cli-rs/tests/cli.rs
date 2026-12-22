@@ -99,6 +99,7 @@ fn archive_excludes_sign_in_and_private_editor_and_recovery_data() {
         "sessions/abc.json",
         "tui-history",
         "audit.jsonl",
+        "audit.jsonl.2",
         "tester-auth.json",
         "memory.sqlite",
     ] {
@@ -109,15 +110,21 @@ fn archive_excludes_sign_in_and_private_editor_and_recovery_data() {
     let result = run(dir, &["archive", "archive.zip"], 0);
     assert_eq!(
         result["files"],
-        json!(["audit.jsonl", "tui-history", "sessions/abc.json"])
+        json!([
+            "audit.jsonl",
+            "audit.jsonl.2",
+            "tui-history",
+            "sessions/abc.json"
+        ])
     );
     let zip = zip::ZipArchive::new(std::fs::File::open(dir.join("archive.zip")).unwrap()).unwrap();
-    assert_eq!(zip.len(), 3);
+    assert_eq!(zip.len(), 4);
     run(dir, &["archive", "archive.zip"], 1);
     run(dir, &["forget"], 2);
     assert!(state.join("sessions/editor").exists());
     run(dir, &["forget", "--everything"], 0);
     assert!(!state.join("sessions").exists());
+    assert!(!state.join("audit.jsonl.2").exists());
     assert!(state.join("tester-auth.json").exists());
     assert!(state.join("memory.sqlite").exists());
 }

@@ -236,6 +236,9 @@ out of tool text and the audit log. Use `--read-only` or set `preview_open`
 to `"deny"` in the client's `[boundaries.classes]` to disable previews.
 The audit log’s version 1 tool outcomes contain categories, timing and a random
 attempt ID. Other audit events follow the configured text policy.
+The client keeps its audit log by the same rules as the host: events older than `privacy.keep_days` (default 30, `0`
+keeps them all) go when a session starts and when a full log is moved aside, at 5 MB with five older ones kept. With
+`privacy.audit_text = "digest"` words are kept only as their length and SHA-256.
 
 ## What leaves your PC
 

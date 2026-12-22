@@ -187,7 +187,6 @@ pub(crate) fn protected_dirs(state: &Path, root: &Path) -> Vec<PathBuf> {
             "sessions",
             TRUST,
             "trusted-folders.lock",
-            "audit.jsonl",
             "tester-auth.json",
             "sessions.lock",
             "auth.lock",
@@ -195,6 +194,7 @@ pub(crate) fn protected_dirs(state: &Path, root: &Path) -> Vec<PathBuf> {
         ] {
             dirs.push(state.join(name));
         }
+        dirs.extend(crate::auditlog::files().map(|name| state.join(name)));
     } else {
         dirs.push(state.to_path_buf());
     }

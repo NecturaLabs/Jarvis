@@ -282,21 +282,49 @@ impl Dir {
         Ok(())
     }
 
+    /// Open a file to read it, never through a link.
+    fn reading(&self, name: &str) -> io::Result<File> {
+        #[cfg(unix)]
+        {
+            let flags = OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::RDONLY;
+            Ok(at::openat(&self.file, name, flags, Mode::empty())?.into())
+        }
+        #[cfg(windows)]
+        {
+            windows_open(&self.path.join(name), false)
+        }
+    }
+
+    /// The first bytes of a file that others may be writing to.
+    pub(crate) fn head(&self, name: &str, most: usize) -> io::Result<Vec<u8>> {
+        let file = self.reading(name)?;
+        let info = inspect(&file)?;
+        if !info.regular || !info.single {
+            return Err(invalid());
+        }
+        let mut data = Vec::new();
+        file.take(most as u64).read_to_end(&mut data)?;
+        Ok(data)
+    }
+
+    /// Give a file another name in this folder, in place of what has it.
+    pub(crate) fn rename(&self, from: &str, to: &str) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            Ok(at::renameat(&self.file, from, &self.file, to)?)
+        }
+        #[cfg(windows)]
+        {
+            std::fs::rename(self.path.join(from), self.path.join(to))
+        }
+    }
+
     pub fn read(&self, name: &str, limit: usize) -> io::Result<(Vec<u8>, Info)> {
         let before = self.metadata(name)?;
         if !before.regular || !before.single || before.size > limit as u64 {
             return Err(invalid());
         }
-        #[cfg(unix)]
-        let file: File = at::openat(
-            &self.file,
-            name,
-            OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::RDONLY,
-            Mode::empty(),
-        )?
-        .into();
-        #[cfg(windows)]
-        let file = windows_open(&self.path.join(name), false)?;
+        let file = self.reading(name)?;
         if inspect(&file)? != before {
             return Err(invalid());
         }

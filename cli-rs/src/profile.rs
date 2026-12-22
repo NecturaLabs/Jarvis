@@ -1,6 +1,6 @@
 //! Use the client profile only. Never look in the host or coding agents' folders.
 use jarvis_contracts::{LIMITS, TEXTS};
-use jarvis_local::ProfileDir;
+use jarvis_local::{ProfileDir, auditlog};
 use serde_json::json;
 use std::time::{Duration, Instant};
 use std::{
@@ -230,6 +230,14 @@ impl Profile {
         self.setting(section, key)
             .and_then(Item::as_str)
             .unwrap_or(fallback)
+    }
+    /// What `[privacy]` says of the audit log.
+    pub fn audit_rules(&self) -> auditlog::Rules {
+        let words = self.setting("privacy", "audit_text").and_then(Item::as_str);
+        auditlog::Rules {
+            keep_days: self.number("privacy", "keep_days", 30).min(3650) as u32,
+            digest: words == Some("digest"),
+        }
     }
     pub fn number(&self, section: &str, key: &str, default: usize) -> usize {
         self.setting(section, key)

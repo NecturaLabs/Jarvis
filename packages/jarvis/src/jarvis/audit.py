@@ -28,7 +28,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, BinaryIO, cast
 
-from jarvis import logfiles, steplog
+from jarvis import contract, logfiles, steplog
 from jarvis.files import write_atomic_bytes
 from jarvis.jsonutil import obj
 from jarvis.posixutil import (
@@ -49,16 +49,21 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-MAX_BYTES = 5 * 1024 * 1024
-GENERATIONS = 5  # older logs kept beside the current one
-LOCK_WAIT_S = 2.0
+_RULES = contract.AUDIT  # `cli-rs/local/src/auditlog.rs` writes the same log by them
+MAX_BYTES: int = _RULES["log_bytes"]
+GENERATIONS: int = _RULES["older_logs"]  # kept beside the current one
+LOCK_WAIT_S: float = _RULES["lock_wait_s"]
 _LOCK_POLL_S = 0.01
 _PRIVATE = 0o600
-_LINES_LOOKED_AT = 50  # damaged lines skipped at the start of a log to find when it began
+_LINES_LOOKED_AT: int = _RULES[
+    "lines_looked_at"
+]  # damaged lines skipped at the start of a log to find when it began
 # The fields that hold words (what was said, replied, asked of a tool) rather than names and
 # numbers: `digest_text` keeps them as a length and a SHA-256, and writes the others as they are.
-TEXT_FIELDS = ("text", "heard", "lead", "offer", "command")
-ARGS_FIELD = "args"  # the arguments of a tool call: each string in them is words
+TEXT_FIELDS: tuple[str, ...] = tuple(_RULES["text_fields"])
+ARGS_FIELD: str = _RULES[
+    "arguments_field"
+]  # the arguments of a tool call: each string in them is words
 
 
 def _line(entry: dict[str, object]) -> str:
@@ -109,10 +114,17 @@ def digest_text(entry: dict[str, object]) -> dict[str, object]:
 
 
 def _written_at(line: bytes) -> datetime | None:
-    """Return when the event on `line` was written, None when it cannot be read."""
+    """Return when the event on `line` was written, None when it cannot be read.
+
+    Older terminal clients wrote it under another name, as text or in seconds since 1970.
+    """
     try:
-        when = datetime.fromisoformat(str(obj(json.loads(line)).get("ts")))
-    except ValueError, TypeError, RecursionError:
+        event = obj(json.loads(line))
+        said = event.get(_RULES["time"], event.get(_RULES["older_time"]))
+        if isinstance(said, int | float) and not isinstance(said, bool):
+            return datetime.fromtimestamp(said, UTC)
+        when = datetime.fromisoformat(str(said))
+    except ValueError, TypeError, RecursionError, OverflowError, OSError:
         return None
     return when if when.tzinfo else when.replace(tzinfo=UTC)
 
