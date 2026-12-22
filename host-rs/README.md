@@ -134,7 +134,8 @@ into the contract, the Python model, `docs/configuration.md` and `config.example
 A library for `jarvisctl`, which does not use it yet: Python's `services.py` still writes these files. Both write from
 `contracts/services.json`, and answer the cases in `contracts/cases/services.json` with the same bytes. Those in
 `lifecycle.json` hold `start`, `stop` and `restart` to the same calls, words and exit codes, with a script in the place
-of `systemctl`. Those in `setup.json` do so for `setup`, and compare each file and folder it leaves behind.
+of `systemctl`. Those in `setup.json` and `uninstall.json` do so for `setup` and `uninstall`, and compare what they
+leave behind.
 
 | File | Holds |
 |---|---|
@@ -152,6 +153,7 @@ of `systemctl`. Those in `setup.json` do so for `setup`, and compare each file a
 | `services/src/saving.rs` | Saves settings under the lock Python takes, too |
 | `services/src/keys.rs`, `terminal.rs` | The model server's key, and how one is typed without being shown |
 | `services/src/workspace.rs` | Makes Jarvis's folder among the user's files, or says why it cannot be used |
+| `services/src/uninstall.rs` | What an uninstall stops, removes and keeps |
 | `services/src/record.rs` | The record of what an install made, for `uninstall` |
 | `services/src/python.rs` | Numbers and errors as Python writes them |
 | `services/examples/compare.rs` | Says whether an installed Jarvis has the same units and profile. It only reads. |

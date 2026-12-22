@@ -22,6 +22,7 @@ pub mod setup;
 mod strata;
 pub mod systemd;
 pub mod terminal;
+pub mod uninstall;
 pub mod units;
 pub mod workspace;
 

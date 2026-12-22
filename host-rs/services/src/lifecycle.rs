@@ -42,6 +42,20 @@ pub trait Talk {
     fn say_of(&mut self, who: &str, line: &str) {
         self.line(&format!("{who}: {line}"));
     }
+
+    /// Prints that something is done or, with the reason, that it could not be. A terminal may show
+    /// the first word in colour.
+    fn check(&mut self, what: &str, failed: Option<&str>) {
+        match failed {
+            None => self.line(&format!("ok   {what}")),
+            Some(why) => self.line(&format!("FAIL {what}  -> {why}")),
+        }
+    }
+
+    /// Prints something the user should know.
+    fn note(&mut self, line: &str) {
+        self.line(&format!("note {line}"));
+    }
 }
 
 /// Writes one event to the audit log: its name and what it holds.

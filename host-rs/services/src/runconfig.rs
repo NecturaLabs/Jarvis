@@ -217,3 +217,23 @@ pub fn model_title(strata: &Strata) -> Option<String> {
     let cut: String = title.chars().take(most - 1).collect();
     Some(format!("{}\u{2026}", cut.trim_end()))
 }
+
+/// Adds every absolute path in `value`, a run config or part of one. That is more than
+/// `named_files`: the options set by hand, the tokenizer and what only Strata reads.
+pub fn paths_in(value: &Value, found: &mut Vec<String>) {
+    match value {
+        Value::Object(parts) => parts.values().for_each(|part| paths_in(part, found)),
+        Value::Array(parts) => parts.iter().for_each(|part| paths_in(part, found)),
+        Value::String(text) => {
+            let text = match text.split_once('=') {
+                Some((flag, value)) if flag.starts_with("--") => value,
+                _ => text,
+            };
+            let parts = text.split(',').map(|part| split_scale(part).0);
+            let paths = [text].into_iter().chain(parts);
+            let paths = paths.filter(|path| path.starts_with('/') && !path.contains('\0'));
+            found.extend(paths.map(pure));
+        }
+        _ => {}
+    }
+}
