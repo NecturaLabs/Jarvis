@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 from dataclasses import dataclass, replace
+from functools import partial
 from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -48,8 +49,8 @@ from jarvis.toolgroups import USE_TOOLS
 from jarvis.transcript import Index, Transcript, TranscriptSearch
 from jarvis.web.guard import public_client
 from jarvis.web.page import PageReader
-from jarvis_host import modes as mode_state
 from jarvis_host import (
+    enginechoice,
     osskills,
     plugins,
     privacy,
@@ -59,6 +60,7 @@ from jarvis_host import (
     skills,
     voices,
 )
+from jarvis_host import modes as mode_state
 from jarvis_host.about import AboutOps
 from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
 from jarvis_host.media import download, rustmedia
@@ -67,12 +69,13 @@ from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc import hearing
 from jarvis_host.pc.apps import AppOps, PageOps
 from jarvis_host.pc.coding_shell import CodingShell
-from jarvis_host.pc.files import MAX_CONTENT, Boundary, FileOps
+from jarvis_host.pc.files import MAX_CONTENT, Boundary
 from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
 from jarvis_host.pc.media import MediaOps
 from jarvis_host.pc.power import PowerOps
 from jarvis_host.pc.processes import ProcessOps
 from jarvis_host.pc.rustdesktop import installed_programs, screenshot_ops, window_ops
+from jarvis_host.pc.rustfiles import file_ops
 from jarvis_host.pc.screenshot import save_folder
 from jarvis_host.pc.shell import ShellOps
 from jarvis_host.pc.stats import StatsOps
@@ -722,7 +725,8 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
         ).operations(),
         *VolumeOps(_wpctl).operations(),
         *MediaOps(_playerctl).operations(),
-        *FileOps(
+        *file_ops(
+            config.tools,
             boundary,
             max_chars=limits.tool_text_chars,
             part_chars=write_part_chars(limits),
@@ -1551,7 +1555,9 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         )
     start = mode or conversation_mode
     normal = agent_modes.setup(start or "normal") if agent_modes is not None else setup("normal")
-    agent = Agent(
+    # Jarvis Web chooses what works out its requests by itself (`[webchat] engine`).
+    made = Agent if web_turn else partial(enginechoice.agent_for, config.agent)
+    agent = made(
         # A fixed mode talks to the server as that mode's config sets it, not as the mode file says.
         (normal.model or model) if mode is not None and not model.remote else model,
         normal.registry,

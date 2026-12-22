@@ -17,7 +17,6 @@ from jarvis.agent.constants import (
     HEARD_JUST_BEFORE,
     HEARD_JUST_BEFORE_S,
     MAX_LOOK_UPS_KEPT,
-    PRIME_S,
     STOPPED,
 )
 from jarvis.agent.content import (
@@ -43,7 +42,6 @@ from jarvis.failures import MAX_AUDIT_TEXT, audit_args
 from jarvis.jsonutil import objs
 from jarvis.longterm.ops import SEARCH_NAME as MEMORY_SEARCH
 from jarvis.memory import NOTED, STEERED, Turn
-from jarvis.model import Thinking
 from jarvis.operations import (
     DATA_WRAP_CHARS,
     inert,
@@ -308,25 +306,21 @@ class Agent(AgentSteps):
                 {"role": "system", "content": self._instructions(owner=True)},
                 *remembered,
             ]
-            tools = self._offered(self._start_groups() if remembered else ())
+            groups = self._start_groups() if remembered else ()
+            tools = self._offered(groups)
             thinking = self._limits.thinking
             digest = _digest(messages, tools, None if thinking is None else thinking.effort)
             if digest == self._primed or not self._priming.acquire(blocking=False):
                 return None
             self._read_digest = self._prompt_digest()
             self._primed = digest
+            reads = self._reading(remembered, groups)
         finally:
             self._answering.release()
         began = self._clock()
         try:
             with self._modes.answering():  # no mode switch restarts the model under this call
-                self._model.chat(
-                    messages,
-                    tools,
-                    timeout_s=PRIME_S,
-                    max_tokens=1,
-                    thinking=None if thinking is None else Thinking(thinking.effort, 1),
-                )
+                reads()
         except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - the request reads it instead
             self._primed = ""
             log.warning("the model did not read the conversation ahead of the request: %s", exc)
@@ -715,7 +709,7 @@ class Agent(AgentSteps):
     @staticmethod
     def _deliver(reply: str, hooks: Hooks, turn: TurnState) -> None:
         """Speak what the owner has not heard yet of the final reply."""
-        if hooks.speak is None or hooks.cancelled() or hooks.steering():
+        if turn.said or hooks.speak is None or hooks.cancelled() or hooks.steering():
             return  # words said over it come first (`_steered_over`): the rest is not said
         rest = turn.stream.rest(reply) if turn.stream is not None else reply
         if rest.strip():

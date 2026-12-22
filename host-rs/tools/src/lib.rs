@@ -27,6 +27,7 @@ use jarvis_filter::{Filters, Verdict};
 use jarvis_program::log::{Event, Level, Outcome};
 use jarvis_system::scope::{Runner, Stop};
 use jarvis_tools_media::{Download, Failed, Media, Piece, Watch, bridge};
+use jarvis_tools_pc::apart;
 use jarvis_tools_spotify::{Memory, Spotify, Step, world::World};
 use jarvis_tools_web::{
     Web,
@@ -137,24 +138,29 @@ pub struct Place {
     pub networks: PathBuf,
     pub world: Arc<dyn World>,
     pub runner: Arc<dyn Runner>,
-    /// This program, for a sandbox to run its `bridge`.
+    /// This program, which starts itself for what [`helped`] does.
     pub program: PathBuf,
 }
 
-/// Does `bridge <folder> <port> <socket>` when the command line says so: the program is then in the
-/// sandbox of a download that it started itself.
-pub fn bridged() -> Option<ExitCode> {
+/// Does what the program starts itself for, when the command line says so: `bridge <folder> <port>
+/// <socket>` in the sandbox of a download, and `match` for the regular expression of a search.
+pub fn helped() -> Option<ExitCode> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [command, folder, port, socket] = &args[..] else {
-        return None;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (ran, failed) = match args[..] {
+        ["bridge", folder, port, socket] => {
+            let port = port.parse().ok();
+            let ran =
+                port.and_then(|port| bridge::run(folder.as_ref(), port, socket.as_ref()).ok());
+            (ran, "the bridge of a download could not run")
+        }
+        [apart::COMMAND] => {
+            let ran = apart::run().ok().map(|()| ExitCode::SUCCESS);
+            (ran, "the matcher of a search could not go on")
+        }
+        _ => return None,
     };
-    (command == "bridge").then(|| {
-        let ran = port
-            .parse()
-            .ok()
-            .and_then(|port| bridge::run(folder.as_ref(), port, socket.as_ref()).ok());
-        ran.unwrap_or_else(|| jarvis_program::failed("the bridge of a download could not run"))
-    })
+    Some(ran.unwrap_or_else(|| jarvis_program::failed(failed)))
 }
 
 /// Runs until Python closes the socket. `connect` makes the network, given Python's certificate
@@ -229,7 +235,8 @@ async fn run(
     let program = Arc::new(Program {
         web: Web::new(wire.clone(), &place.networks),
         spotify: Spotify::new(wire.clone(), place.world),
-        media: Media::new(wire, place.networks, place.runner, place.program),
+        media: Media::new(wire, place.networks, place.runner, &place.program),
+        itself: place.program,
         say,
         turns: Semaphore::new(AT_ONCE),
         sessions: Mutex::default(),
@@ -283,6 +290,8 @@ struct Program {
     web: Web,
     spotify: Spotify,
     media: Media,
+    /// Its own file.
+    itself: PathBuf,
     say: mpsc::UnboundedSender<Line>,
     turns: Semaphore,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
@@ -339,7 +348,8 @@ impl Program {
             }
             Said::Cancel { id } => {
                 lock(&self.asked).retain(|(call, _), _| *call != id);
-                if let Some((work, _)) = lock(&self.running).remove(&id) {
+                if let Some((work, stop)) = lock(&self.running).remove(&id) {
+                    stop.set();
                     work.abort();
                 }
             }
@@ -403,6 +413,24 @@ impl Program {
                 .spotify
                 .call(session, &call.name, step, &args, setting, &asks);
             return answered.await.unwrap_or(Value::Null);
+        }
+        if jarvis_tools_pc::knows(&call.name) {
+            let Call {
+                request,
+                name,
+                args,
+                setting,
+                stop,
+                ..
+            } = call;
+            let itself = self.itself.clone();
+            let work = move || {
+                let work = || jarvis_tools_pc::call(&name, args, setting, &itself, &stop);
+                jarvis_program::request::within_here(&request, work)
+            };
+            // An empty one: it failed inside, and what it did until then is not known.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
         if jarvis_tools_desktop::knows(&call.name) {
             let work = move || {
@@ -728,6 +756,7 @@ mod tests {
                 Arc::new(Systemd),
                 "/nonexistent",
             ),
+            itself: "/nonexistent".into(),
             say,
             turns: Semaphore::new(AT_ONCE),
             sessions: Mutex::default(),
@@ -893,6 +922,24 @@ mod tests {
             });
             let step = json!({"step": "run", "args": {}});
             answer_of("spotify_refresh", step, setting).await;
+            let file = std::env::temp_dir().join(format!("my-plan-{}", std::process::id()));
+            let socket = std::os::unix::net::UnixListener::bind(&file); // cannot be opened to read
+            let boundary = json!({
+                "home": "/nonexistent",
+                "read_roots": ["/"],
+                "write_roots": [],
+                "deny": [],
+                "deny_paths": [],
+                "protected": [],
+                "hidden_allow": [],
+                "workspace": null,
+                "workspace_given": null,
+                "opens_every_name": false,
+            });
+            let setting = json!({"boundary": boundary, "room": 4000});
+            answer_of("read_file", json!({"path": file}), setting).await;
+            drop(socket);
+            let _ = std::fs::remove_file(file);
             return;
         }
         let name = "tests::each_call_has_a_line_that_says_how_it_ended_and_not_what_it_asked";
@@ -902,7 +949,9 @@ mod tests {
             .output()
             .unwrap();
         let said = String::from_utf8(child.stderr).unwrap();
-        assert!(!said.contains("secret-plan"), "{said}");
+        for private in ["secret-plan", "my-plan"] {
+            assert!(!said.contains(private), "{said}");
+        }
         let lines: Vec<Value> = said
             .lines()
             .filter_map(|line| serde_json::from_str(line).ok())
@@ -921,7 +970,17 @@ mod tests {
                 ["0f3c5a7e", "fetch", "failed", "panicked"],
                 ["0f3c5a7e", "not-a-code", "refused", "left-to-python"],
                 ["0f3c5a7e", "spotify_refresh", "failed", "auth"],
+                ["0f3c5a7e", "read_file", "failed", "failed"],
             ]
+        );
+        let file: Vec<_> = lines
+            .iter()
+            .filter(|line| line["event"] == "files.failed")
+            .map(|line| (&line["request"], &line["what"], &line["error"]))
+            .collect();
+        assert_eq!(
+            file,
+            [(&json!("0f3c5a7e"), &json!("read"), &json!("unopened"))]
         );
     }
 }

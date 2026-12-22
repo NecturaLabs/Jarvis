@@ -51,7 +51,7 @@ const EDIT: usize = 4 * 1024 * 1024;
 const SCAN: usize = 16 * 1024 * 1024;
 
 fn digest(data: impl AsRef<[u8]>) -> String {
-    format!("{:x}", Sha256::digest(data.as_ref()))
+    jarvis_contracts::words::hex(&Sha256::digest(data.as_ref()))
 }
 fn valid_digest(s: &str) -> bool {
     s.len() == 64

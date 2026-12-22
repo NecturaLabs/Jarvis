@@ -144,7 +144,7 @@ impl Runner for Relay {
 }
 
 fn main() -> anyhow::Result<ExitCode> {
-    if let Some(done) = jarvis_tools::bridged() {
+    if let Some(done) = jarvis_tools::helped() {
         return Ok(done);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
