@@ -45,7 +45,6 @@ _NO_MORE_CALLS: Final = Result(TEXTS["request"]["no_more_calls"], ok=False)
 _NO_TIME: Final = Result(
     "Not run: this request ran out of time. Report unfinished work.", ok=False, category="timeout"
 )
-_NOT_OFFERED: Final = Result(TEXTS["request"]["no_such_tool"], ok=False)
 
 
 class EngineCalls(EngineGiven):
@@ -97,9 +96,8 @@ class EngineCalls(EngineGiven):
         if isinstance(parsed, Result):
             return parsed
         op, args = parsed
-        if op.offered is not None and not op.offered():  # switched off since the request began
-            self._audit.record("tool_not_offered", op=op.name, group="none")
-            return _NOT_OFFERED
+        if (hint := self._not_offered(op, turn)) is not None:  # or switched off since it began
+            return hint
         asked_for = action_hash(op.name, args)
         again = self._remembered_read(op, args, asked_for, turn) or self._found_above(
             op, args, asked_for, turn

@@ -103,7 +103,7 @@ class EngineGiven(Agent):
         limits = self._limits
         return {
             "session": SESSION,
-            "tools": self._engine_tools(),
+            "tools": self._engine_tools(groups),
             "mode": MODE,
             "effort": limits.thinking.effort if limits.thinking is not None else "none",
             "window": limits.context_tokens,
@@ -173,9 +173,16 @@ class EngineGiven(Agent):
             **({"thinking_tokens": low, "thinking_raised_tokens": high} if high else {}),
         }
 
-    def _engine_tools(self) -> list[dict[str, object]]:
-        """Return the tools of this mode as the engine is told of them; all of them run here."""
+    def _engine_tools(self, groups: Sequence[str]) -> list[dict[str, object]]:
+        """Return the tools of this mode as the engine is told of them; all of them run here.
+
+        Without `use_tools` the engine offers whatever it is told of. So where the owner denied it,
+        it is told of the core tools and those of `groups` alone.
+        """
         tools: list[dict[str, object]] = []
+        loads = self._registry.get(USE_TOOLS)
+        told = {CORE_NAME, *groups}
+        shut = self._routed and loads is not None and not self._may_run(loads)
         for schema in self._registry.tool_schemas():
             name = schema["function"]["name"]
             op = self._registry.get(name)
@@ -185,6 +192,8 @@ class EngineGiven(Agent):
                 continue  # switched off: the model answers in words
             if name in _ENGINES_OWN and not self._may_run(op):
                 continue  # the engine would answer it by itself
+            if shut and self._registry.group_for(name) not in told:
+                continue
             offer: dict[str, object] = {"name": name, "runs": "there"}
             if name not in _ENGINES_OWN:
                 offer["definition"] = self._definition(op, schema)

@@ -790,6 +790,61 @@ def test_use_tools_is_not_left_to_the_engine_when_the_owner_denied_it(tmp_path: 
     assert offered == [True, False]
 
 
+def test_a_group_that_nobody_may_load_is_not_offered_or_run(tmp_path: Path) -> None:
+    ran: list[object] = []
+    play = _op("spotify_play", lambda args: (ran.append(args), Result("On."))[1], side_effect=True)
+    ops = [_op("stay_quiet"), play, use_tools_operation(["music"])]
+    plan = [*_asks("stay_quiet"), *_calls("spotify_play"), _ends("No.")]
+    classes = {"use_tools": "deny"}
+    limits = Limits(tools="routed")
+    run = _plays(
+        tmp_path, plan, answers=[called("spotify_play")], ops=ops, classes=classes, limits=limits
+    )
+
+    run.agent.handle("play a song", Hooks())
+
+    offered = [tool["name"] for tool in run.heard("start")[0]["tools"]]
+    assert offered == ["stay_quiet", NO_ACTION]
+    assert not ran
+    assert [event["group"] for event in run.events("tool_not_offered")] == ["music"]
+
+
+def test_an_interrupt_does_not_wait_for_a_tool(tmp_path: Path) -> None:
+    ended = threading.Event()
+
+    def send(_args: dict[str, Any]) -> Result:
+        ended.wait(5)
+        return Result("Sent.")
+
+    def looks() -> bool:
+        if began.is_set():
+            raise KeyboardInterrupt
+        return False
+
+    began = threading.Event()
+    op = _op("send", lambda args: (began.set(), send(args))[1], side_effect=True)
+    run = _plays(tmp_path, [*_calls("send"), _ends("Sent.")], ops=[op])
+    at = time.monotonic()
+
+    with pytest.raises(KeyboardInterrupt):
+        run.agent.handle("send it", Hooks(cancelled=looks))
+
+    assert time.monotonic() - at < 3
+    ended.set()
+
+
+def test_a_front_end_that_fails_costs_only_its_own_request(tmp_path: Path) -> None:
+    def breaks(_text: str) -> None:
+        raise RuntimeError("no window")
+
+    run = _plays(tmp_path, [_event("say", text="Dry."), {"wait": "never"}], [_ends("Never.")])
+    with pytest.raises(RuntimeError, match="no window"):
+        run.agent.handle("rain?", Hooks(speak=breaks))
+    (tmp_path / "plans").write_text(json.dumps([[_ends("Here.")]]), encoding="utf-8")
+
+    assert run.agent.handle("and now?", Hooks()) == "Here."
+
+
 @pytest.mark.parametrize(
     "wrong",
     [
@@ -879,11 +934,16 @@ def test_a_call_after_the_time_of_the_request_is_refused_here(tmp_path: Path) ->
 
 def test_half_a_character_of_the_model_reaches_the_engine_as_a_mark(tmp_path: Path) -> None:
     half = "\ud83d"
+    asked: list[object] = []
+    look = _op("look", lambda args: (asked.append(args["what"]), Result("Seen."))[1])
     plan = [*_asks("look"), *_calls("look", what=half), *_asks("look", key="q2"), _ends("Dry.")]
     answers: list[dict[str, Any] | Exception] = [called("look", what=half), said(f"Dry {half}.")]
-    run = _plays(tmp_path, plan, answers=answers, ops=[_op("look")])
+    run = _plays(tmp_path, plan, answers=answers, ops=[look])
 
     assert run.agent.handle("rain?", Hooks(speak=lambda _text: None)) == "Dry."
 
-    assert run.heard("model_result")[1]["response"]["choices"][0]["message"]["content"] == "Dry ?."
-    assert run.results()[0]["ok"] is False  # as always: it can be neither written nor sent
+    assert (
+        run.heard("model_result")[1]["response"]["choices"][0]["message"]["content"]
+        == "Dry \ufffd."
+    )
+    assert asked == ["\ufffd"]

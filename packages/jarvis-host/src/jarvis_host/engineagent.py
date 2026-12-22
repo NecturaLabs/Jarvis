@@ -221,6 +221,8 @@ class EngineAgent(EngineTold):
             only_answers, body = self._as_it_may_answer(work, self._thinks_as_set(body))
             work.goes_on = False
             tools = self._read = objs(body.get("tools"))
+            groups = {self._registry.group_for(tool["function"]["name"]) for tool in tools}
+            turn.offered = tuple(group for group in groups if group is not None)
             turn.estimate = tokens(json.dumps(tools)) + sum(
                 message_cost(message) for message in objs(body.get("messages"))
             )

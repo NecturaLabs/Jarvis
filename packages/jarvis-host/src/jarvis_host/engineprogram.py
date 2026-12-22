@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
+from jarvis.jsonutil import json_line, read_json
 from jarvis.logline import event
 from jarvis_host import hostprogram
 from jarvis_host.enginelink import NAME, PROTOCOL, problem
@@ -61,8 +62,7 @@ class Line:
         Raises:
             EngineLostError: the engine ended, or did not read for `SEND_S`.
         """
-        # Half a character, as in a file name that is no UTF-8, would make the line unreadable.
-        line = json.dumps(message, ensure_ascii=False).encode(errors="replace") + b"\n"
+        line = json_line(message)
         try:
             with self._writing:
                 self.link.sendall(line)
@@ -160,10 +160,10 @@ class EngineProgram:
         try:
             with reader:
                 for raw in reader:
-                    line.said.put(json.loads(raw))
+                    line.said.put(read_json(raw))
         except ConnectionError:
             pass  # it was killed with a line unread: below says that it ended
-        except OSError, ValueError, RecursionError:
+        except OSError, ValueError:
             LOG.exception("The engine said something that cannot be read.")
         finally:  # whatever it was: a request that waits hears that there is no more
             with self._lock:

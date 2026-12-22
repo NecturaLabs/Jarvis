@@ -159,25 +159,25 @@ class EngineRequest:
     def run(self, start: Mapping[str, object]) -> dict[str, Any]:
         """Send `start` and answer what the engine asks until it ends the request.
 
-        A tool that still runs then is waited for, and what it did is kept (`Side.ran`).
-
-        Raises:
-            EngineLostError: the engine ended, hangs, did not stop when it was told to, or said
-                something that makes no sense.
+        A tool that still runs then is waited for, and what it did is kept (`Side.ran`). When the
+        engine ended, hangs, does not stop or makes no sense, that is an `EngineLostError`.
         """
         self.line = self.engine()
         self._last = time.monotonic()
+        waits = True
         try:
             self._send("start", **start)
             return self._until_finished()
-        except EngineLostError:
+        except BaseException as exc:
             self.line.cut()  # whatever it still does of this request reaches no other
+            waits = isinstance(exc, Exception)  # who pressed Ctrl+C waits for no tool
             raise
         finally:
             self._over = True
             if self._model is not None:
                 self._model.stopped.set()
-            self._settle()
+            if waits:
+                self._settle()
 
     def _until_finished(self) -> dict[str, Any]:
         while True:
