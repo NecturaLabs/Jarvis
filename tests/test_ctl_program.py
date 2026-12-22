@@ -1072,3 +1072,83 @@ def test_a_systemd_that_does_not_answer_is_left_to_python(environment: Path, uni
     units("", "inactive")
 
     assert _ask(environment).returncode == 7
+
+
+@pytest.mark.parametrize(
+    ("settings", "said"),
+    [
+        ("", "LiveKit hey_jarvis, yo_jarvis (threshold 0.5)"),
+        (
+            """wake_words = ["yo_jarvis", "b"]
+wake_threshold = 0.25
+[audio.wake_thresholds]
+b = 0.7
+off_one = 0.9
+""",
+            "LiveKit yo_jarvis, b (threshold 0.25; b 0.7)",
+        ),
+        ('wake_engine = "azure"\n', "Azure keyword model (not set)"),
+        (
+            'wake_engine = "azure"\nazure_keyword_model = "/a b/{model}.table"\n',
+            "Azure keyword model /a b/{model}.table",
+        ),
+    ],
+)
+def test_the_wake_words_and_their_models_are_told(
+    environment: Path,
+    state: Path,
+    capsys: pytest.CaptureFixture[str],
+    settings: str,
+    said: str,
+) -> None:
+    del state
+    _set_audio(settings)
+    models = config.load().data_dir / "wake"
+    models.mkdir(parents=True)
+    for name in ("yo_jarvis.onnx", "off_one.onnx", "Not-One.onnx", ".onnx", "a.txt"):
+        (models / name).touch()
+    (models / "folder.onnx").mkdir()
+
+    lines = _same(environment, capsys, "wake").stdout.splitlines()
+
+    assert lines[0] == f"wake word: {said}"
+    assert "folder" not in " ".join(lines[1:])
+    assert any(line.startswith("  off off_one") for line in lines)
+    told = json.loads(_same(environment, capsys, "wake", "--agent").stdout)
+    assert (told["output"], told["errors"]) == (lines, [])
+
+
+@pytest.mark.usefixtures("state")
+@pytest.mark.parametrize("command", ["speed", "pc-audio", "wake"])
+def test_a_setting_is_shown_and_never_changed_here(
+    environment: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    _set_audio("speech_speed = 1\nlisten_to_pc = true\n")
+    before = (paths.config_dir() / "config.toml").read_bytes()
+
+    assert _same(environment, capsys, command).returncode == 0
+    assert json.loads(_same(environment, capsys, "--agent", command).stdout)["ok"] is True
+
+    given = {"speed": "1.5", "pc-audio": "off", "wake": "azure"}[command]
+    assert _ask(environment, command, given).returncode == 7
+    assert (paths.config_dir() / "config.toml").read_bytes() == before
+    (paths.config_dir() / "config.toml").write_text("[audio]\nspeech_speed = 9\n")
+    assert _ask(environment, command).returncode == 7  # Python says what is wrong with it
+    _set_audio("")
+    (paths.state_dir() / "profile").write_text("sandbox\n", encoding="utf-8")
+    assert _ask(environment, command).returncode == 7
+
+
+@pytest.mark.usefixtures("state")
+def test_an_app_name_that_breaks_a_line_is_told_to_an_agent_by_python(
+    environment: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _set_audio('listen_to_pc = true\npc_audio_apps = ["a\u2028b"]\n')
+
+    assert "a\u2028b" in _same(environment, capsys, "pc-audio").stdout
+    assert _ask(environment, "pc-audio", "--agent").returncode == 7
+
+
+def _set_audio(lines: str) -> None:
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    (paths.config_dir() / "config.toml").write_text(f"[audio]\n{lines}", encoding="utf-8")

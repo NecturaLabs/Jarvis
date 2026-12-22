@@ -45,6 +45,22 @@
       "log": "live log (Ctrl+C to leave; Jarvis keeps running):"
     }
   },
+  "shown": {
+    "wake_folder": "wake",
+    "wake_suffix": ".onnx",
+    "said": {
+      "speed": "speech speed: {speed}",
+      "wake": "wake word: {summary}",
+      "azure": "Azure keyword model {model}",
+      "azure_not_set": "(not set)",
+      "livekit": "LiveKit {words} (threshold {threshold}{own})",
+      "livekit_own": "; {name} {threshold}",
+      "wake_on": "  on  {name}{threshold}{missing}",
+      "wake_off": "  off {name}{threshold}{missing}",
+      "wake_own": " (threshold {threshold})",
+      "wake_no_file": " (no file {file})"
+    }
+  },
   "groups": [
     {
       "title": "Everyday",

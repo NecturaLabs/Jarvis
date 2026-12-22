@@ -11,7 +11,13 @@ use jarvis_services::{Mode, Place, Strata, systemd::Systemd};
 use jarvis_settings::{folders::Folders, words::strip};
 use serde_json::{Map, Value};
 
-use crate::{door::Answer, journal, line::LINE, logs, private, status, strata::Server};
+use crate::{
+    door::Answer,
+    journal,
+    line::{LINE, filled},
+    logs, private, status,
+    strata::Server,
+};
 
 const DAY: f64 = 86_400.0;
 /// The version of the saved authority over what is heard on the PC.
@@ -43,7 +49,7 @@ pub fn answer(state: &Path, python: &Path) -> Option<Answer> {
     };
     let shown = |state| LINE.overview.units.get(state).unwrap_or(state);
     let services = [("jarvis", &**shown(&voice)), ("server", &**shown(&server))];
-    let audio = audio(&settings["audio"], &state.join("pc-audio-authority.json"))?;
+    let audio = audio(&settings["audio"], state)?;
     let mut lines = vec![
         said("services", &services) + &model,
         said("pc_audio", &[("summary", &audio)]),
@@ -64,25 +70,16 @@ pub fn answer(state: &Path, python: &Path) -> Option<Answer> {
     Some(Answer::Said(lines.join("\n") + "\n", 0))
 }
 
-/// The sentence `name` with each value in the place of its `{name}`. What a value holds is not
-/// looked at again.
-fn said(name: &str, about: &[(&str, &str)]) -> String {
-    let mut parts = LINE.overview.said[name].split('{');
-    let mut whole = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        let (name, after) = part.split_once('}').unwrap_or_default();
-        let value = about.iter().find(|(known, _)| *known == name);
-        whole += value.map_or("", |(_, value)| value);
-        whole += after;
-    }
-    whole
+/// The sentence `name` of the overview.
+pub fn said(name: &str, about: &[(&str, &str)]) -> String {
+    filled(&LINE.overview.said[name], about)
 }
 
 /// Whether the PC's sound is listened to, of which programs, and whether callers have authority.
-fn audio(settings: &Value, saved: &Path) -> Option<String> {
+pub fn audio(settings: &Value, state: &Path) -> Option<String> {
     let apps = settings["pc_audio_apps"].as_array()?;
     let apps: Vec<&str> = apps.iter().map(Value::as_str).collect::<Option<_>>()?;
-    let granted = granted(&apps, saved)?;
+    let granted = granted(&apps, &state.join("pc-audio-authority.json"))?;
     if settings["listen_to_pc"] != true {
         let name = if granted {
             "audio_off_granted"

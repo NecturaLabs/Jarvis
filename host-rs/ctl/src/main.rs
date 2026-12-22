@@ -9,6 +9,7 @@ mod logs;
 mod overview;
 mod performance;
 mod private;
+mod shown;
 mod status;
 mod strata;
 mod wrap;
