@@ -111,7 +111,10 @@ mod tests {
         let cut = format!("{}-b", "a".repeat(LONGEST_SLUG - 1));
         assert_eq!(slug(cut.chars()), "a".repeat(LONGEST_SLUG - 1));
         for (length, fits) in [(LONGEST_NAME, true), (LONGEST_NAME + 1, false)] {
-            assert_eq!(is_path(&format!("artifacts/notes/{}", "a".repeat(length))), fits);
+            assert_eq!(
+                is_path(&format!("artifacts/notes/{}", "a".repeat(length))),
+                fits
+            );
         }
     }
 }

@@ -2,7 +2,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use jarvis_contracts::{
     LIMITS,
-    artifacts::{CATEGORIES, LONGEST_TITLE, LARGEST as MAX_CONTENT, extension, is_path as is_artifact, kind, slug},
+    artifacts::{
+        CATEGORIES, LARGEST as MAX_CONTENT, LONGEST_TITLE, extension, is_path as is_artifact, kind,
+        slug,
+    },
 };
 use reqwest::Url;
 use serde_json::{Value, json};
