@@ -6,6 +6,7 @@ use jarvis_tools_web::{
     address::Target,
     body::{self, Fault},
     client::{Ask, Client, Manner, Reach, Trouble},
+    until::Until,
 };
 
 use crate::facts::{FACTS, seconds};
@@ -36,6 +37,8 @@ pub struct Letter<'a> {
     /// Its type and text, when there is one.
     pub body: Option<(&'static str, String)>,
     pub token: Option<&'a str>,
+    /// It is not sent after this. `None` is for what changes nothing at Spotify.
+    pub until: Option<Until>,
 }
 
 /// Sends `letter` once. Each silence may last `silence` seconds.
@@ -67,6 +70,7 @@ pub async fn send(
         target: &target,
         headers: &headers,
         body,
+        until: letter.until,
     };
     let manner = Manner {
         reach: Reach::Service,

@@ -26,6 +26,7 @@ use crate::{
     address::Target,
     facts::{FACTS, seconds},
     guard::{self, Refusal},
+    until::Until,
     wire::{Opened, Owed, Secure, Watched, Wire},
 };
 
@@ -84,6 +85,14 @@ pub struct Ask<'a> {
     /// They go out in their order, after the ones every request has.
     pub headers: &'a HeaderMap,
     pub body: Bytes,
+    /// Nothing is sent after this. `None` is for what changes nothing.
+    pub until: Option<Until>,
+}
+
+impl Ask<'_> {
+    fn is_late(&self) -> bool {
+        self.until.is_some_and(Until::is_over)
+    }
 }
 
 /// Why there is no answer, and whether the request may have reached the site.
@@ -190,6 +199,7 @@ impl Client {
             target,
             headers,
             body: Bytes::new(),
+            until: None,
         };
         let plain = !target.secure || lock(&self.kept.plain).contains(&target.host);
         let answer = self.ask(&ask, manner, !plain).await;
@@ -229,7 +239,9 @@ impl Client {
             http2: http2 && target.secure,
             reach: manner.reach,
         };
-        while let Some(kept) = self.kept(&place) {
+        while !ask.is_late()
+            && let Some(kept) = self.kept(&place)
+        {
             match self.send(kept, ask).await {
                 Err(None) => {} // it had closed before the request left: take another
                 Err(Some(trouble)) => {
@@ -240,6 +252,9 @@ impl Client {
                 }
                 Ok(answer) => return Ok(answer),
             }
+        }
+        if ask.is_late() {
+            return Err(Unanswered::unsent(Trouble::Slow));
         }
         let new = self
             .connect(place, manner)
@@ -308,7 +323,8 @@ impl Client {
         Err(last)
     }
 
-    /// Sends one request. `Err(None)` says that the connection had closed and nothing was sent.
+    /// Sends one request. `Err(None)` says that nothing was sent: the connection had closed, or it is
+    /// too late, which only the last moment before it can tell.
     async fn send(
         &self,
         mut connection: Connection,
@@ -321,6 +337,9 @@ impl Client {
                 sender.ready().await.map_err(|_| None)?;
                 let request = request(ask, target.path.clone(), Some(target.authority()))
                     .ok_or(Some(Trouble::Unreadable))?;
+                if ask.is_late() {
+                    return Err(None);
+                }
                 sender
                     .try_send_request(request)
                     .await
@@ -330,6 +349,9 @@ impl Client {
                 sender.ready().await.map_err(|_| None)?;
                 let request =
                     request(ask, target.whole(), None).ok_or(Some(Trouble::Unreadable))?;
+                if ask.is_late() {
+                    return Err(None);
+                }
                 sender
                     .try_send_request(request)
                     .await

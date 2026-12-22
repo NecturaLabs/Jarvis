@@ -9,6 +9,7 @@ use http::{Method, header};
 use jarvis_tools_web::{
     client::{Client, text_of},
     service, text,
+    until::Until,
 };
 use jiff::{Timestamp, fmt::rfc2822, tz::TimeZone};
 use serde_json::{Map, Value};
@@ -75,13 +76,16 @@ struct Kept {
     retry_after: f64,
 }
 
+/// What one account's calls share, and until when this one may change something.
+#[derive(Clone)]
 pub struct Api {
     pub tokens: Tokens,
     client: Client,
     pub world: Arc<dyn World>,
     /// Told when what must outlive this program changes.
-    pub changed: Notify,
-    kept: Mutex<Kept>,
+    pub changed: Arc<Notify>,
+    kept: Arc<Mutex<Kept>>,
+    until: Until,
 }
 
 /// One request, by its path below the API.
@@ -117,9 +121,25 @@ impl Api {
             tokens,
             client,
             world,
-            changed: Notify::new(),
-            kept: Mutex::default(),
+            changed: Arc::default(),
+            kept: Arc::default(),
+            until: Until::default(),
         }
+    }
+
+    /// The same for a call that sends no command after `until`.
+    #[must_use]
+    pub fn until(&self, until: Until) -> Self {
+        Self {
+            until,
+            ..self.clone()
+        }
+    }
+
+    /// Saves the login that a finished consent page grants, as `Tokens::exchange` does.
+    pub async fn sign_in(&self, code: &str, callback: &str, verifier: &str) -> Done<()> {
+        let login = self.tokens.exchange(code, callback, verifier, self.until);
+        login.await
     }
 
     fn kept(&self) -> MutexGuard<'_, Kept> {
@@ -227,6 +247,7 @@ impl Api {
                 .as_ref()
                 .map(|body| ("application/json", body.to_string())),
             token: Some(token),
+            until: (method != Method::GET).then_some(self.until),
         };
         net::send(&self.client, letter, FACTS.limits.silence_s, true).await
     }

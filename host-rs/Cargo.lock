@@ -1018,6 +1018,7 @@ dependencies = [
  "jarvis-contracts",
  "jiff",
  "rcgen",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",

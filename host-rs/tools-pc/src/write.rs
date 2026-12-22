@@ -21,11 +21,11 @@ use std::{
 };
 
 use jarvis_system::file::is_swapped;
+use jarvis_tools_web::until::Until;
 use rustix::{
     fs::{AtFlags, CWD, FileType, Mode, OFlags, mkdirat, openat, renameat, unlinkat},
     io::Errno,
     process::{getegid, geteuid, getgroups},
-    time::{ClockId, clock_gettime},
 };
 use serde::{Deserialize, Serialize};
 
@@ -71,23 +71,6 @@ pub struct Write {
     /// Until when it may be made. Without it, it is too late.
     #[serde(default)]
     until: Until,
-}
-
-/// In seconds of the clock that runs on while this program is stopped or the PC sleeps. The caller's
-/// is the same one, so the time that a call waited to be read counts.
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
-pub struct Until(f64);
-
-impl Until {
-    #[expect(clippy::cast_precision_loss, reason = "no clock runs that long")]
-    fn now() -> f64 {
-        let now = clock_gettime(ClockId::Boottime);
-        now.tv_sec as f64 + now.tv_nsec as f64 / 1e9
-    }
-
-    fn is_over(self) -> bool {
-        Self::now() >= self.0
-    }
 }
 
 /// What a write is bound to, for its next step.

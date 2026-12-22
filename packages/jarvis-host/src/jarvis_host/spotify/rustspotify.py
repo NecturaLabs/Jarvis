@@ -158,6 +158,9 @@ class RustSpotifyOps(SpotifyOps):
             "search_pages": settings.search_pages,
             "library_refresh_s": settings.library_refresh_s,
             "playlist_changes": settings.playlist_changes,
+            # The program sends no command after this, long before nobody waits for its answer any
+            # more. The clock is the one that runs on while the program is stopped.
+            "until": time.clock_gettime(time.CLOCK_BOOTTIME) + WITHIN_S / 2,
             "before": {
                 "blocked": self.api.held(),
                 "queued": [
