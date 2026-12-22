@@ -613,7 +613,9 @@ def test_a_run_goes_on_as_the_owners_only_while_the_account_is(tmp_path: Path, s
     assert first.drain(wait_s=10) == 1
     (tmp_path / "profiles" / "mine").mkdir(parents=True, exist_ok=True)
     second, sandbox2 = _open()
-    accounts = SimpleNamespace(store=SimpleNamespace(is_owner={"mine": still}.__getitem__))
+    accounts = SimpleNamespace(
+        store=SimpleNamespace(is_owner={"mine": still}.__getitem__, prepare=lambda: None)
+    )
     Server(0, Site("", tmp_path, second, cast("Any", accounts)), bind=False).server_close()
     sandbox2.gate.set()
     assert second.resume_runs(tmp_path, lambda profile: _chats(tmp_path, profile)) == 1
