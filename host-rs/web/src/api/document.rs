@@ -2,16 +2,21 @@
 //! in Rust.
 //!
 //! An account's document may hold anything. Its header lets only the scripts of Jarvis's own reports
-//! run, and nothing is loaded from elsewhere. Opened outside a frame, no script runs at all.
+//! run, and nothing is loaded from elsewhere. Opened outside a frame, no script runs at all. Elements
+//! that a browser asks others for whatever the header says are taken out.
 
+use std::sync::LazyLock;
+
+use anyhow::Context as _;
+use fancy_regex::Regex;
 use http::StatusCode;
 use jarvis_contracts::artifacts::{LARGEST, is_path, kind};
 
 use super::{
-    Answer, Api, Asked, Halt, POLICY, Said,
+    AfterChange as _, Answer, Api, Asked, Halt, POLICY, Said,
     artifacts::text,
     files::{Access, UNAVAILABLE, UNREADABLE, no},
-    shared::{HTML, MOST_FIELDS, NOT_FOUND, PAGE, page, plainly},
+    shared::{MOST_FIELDS, NOT_FOUND, PAGE, page, plainly},
 };
 use crate::{
     pages,
@@ -21,6 +26,7 @@ use crate::{
 };
 
 const DOCUMENT: &str = "/document";
+const DNS_PREFETCH: &str = "X-DNS-Prefetch-Control";
 
 /// The artifact whose document is at `path`.
 fn artifact(path: &str) -> Option<&str> {
@@ -33,7 +39,24 @@ pub fn is_document(path: &str) -> bool {
     artifact(path).is_some()
 }
 
-/// `said` with the header of a document that only this site, or its page elsewhere, may frame.
+/// What a browser asks others for at once: where a tag of that kind begins.
+static CLOSED: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    let kinds = pages::rules("closed").join("|");
+    Regex::new(&format!("(?i)<(?={kinds})")).ok()
+});
+
+/// `document` as it is sent: nothing in it makes a browser turn to others at once. No policy stops
+/// `<link rel=preconnect>`, and a frame inside could hold one written in entities. A refresh is
+/// stopped only after its host was looked up. Such a tag is sent as a comment.
+fn closed(document: &str) -> anyhow::Result<String> {
+    let kinds = CLOSED.as_ref().context("the tags to close are unknown")?;
+    Ok(kinds.try_replacen(document, 0, "<!")?.into_owned())
+}
+
+/// `said` with the headers of a document that only this site, or its page elsewhere, may frame.
+///
+/// They hold two policies, and a script has to pass both: a hash alone also lets a script from
+/// anywhere run that names it in `integrity`, and its address is asked for before it is checked.
 fn sealed(asked: &Asked<'_>, mut said: Said, page: &str) -> Said {
     let is_framed = asked.call.is_framed;
     let rights = pages::rules("rights").iter();
@@ -52,7 +75,10 @@ fn sealed(asked: &Asked<'_>, mut said: Said, page: &str) -> Said {
         format!(" {page}")
     };
     rules.push(format!("frame-ancestors 'self'{page}"));
-    said.extra.push((POLICY, rules.join("; ")));
+    let inline = pages::rules("inline").iter();
+    let policies = inline.fold(rules.join("; "), |all, one| all + ", " + one);
+    said.extra.push((POLICY, policies));
+    said.extra.push((DNS_PREFETCH, "off".to_owned()));
     said
 }
 
@@ -62,26 +88,27 @@ impl Api {
         let visitor = self.visitor(asked)?;
         let share = self.shared(artifact(&asked.wanted.path).unwrap_or_default())?;
         let content = match share.filter(|share| kind(&share.path) == "html") {
-            Some(share) if self.is_open(&share, &visitor)? => self.seen(asked, &share, true)?,
+            Some(share) if self.is_open(&share, &visitor)? => self.seen(asked, &share)?,
             _ => Err(no(NOT_FOUND)),
         };
-        let said = content.map_or_else(plainly, |words| page(StatusCode::OK, words));
+        let said = match content {
+            Ok(words) => page(StatusCode::OK, closed(&words).after_change()?),
+            Err(refused) => plainly(refused),
+        };
         Ok(sealed(asked, said, ""))
     }
 
     /// `/api/artifact/preview?path=<path>&revision=<revision>`
     pub(super) fn preview(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
-        let said = self.own_html(asked, user)?;
-        let said = said.map_or_else(plainly, |content| Said {
-            kind: HTML.to_owned(),
-            body: content.into(),
-            ..Said::empty(StatusCode::OK, Vec::new())
-        });
+        let said = match self.own_html(asked, user)? {
+            Ok(content) => page(StatusCode::OK, closed(&content).after_change()?),
+            Err(refused) => plainly(refused),
+        };
         Ok(sealed(asked, said, &self.page))
     }
 
     /// One of the account's own HTML artifacts, as it is or as the revision asked for.
-    fn own_html(&self, asked: &Asked<'_>, user: &Identity) -> Result<Result<Vec<u8>, Said>, Halt> {
+    fn own_html(&self, asked: &Asked<'_>, user: &Identity) -> Result<Result<String, Said>, Halt> {
         let query = Query::read(&asked.call.query, MOST_FIELDS).unwrap_or_default();
         let path = query.only("path").filter(|path| is_path(path));
         let Some(path) = path.filter(|path| kind(path) == "html") else {
@@ -95,12 +122,12 @@ impl Api {
             Access::Refused(why) => return Ok(Err(no(why))),
         };
         let content = match download::whole(&root, path, LARGEST, query.only("revision")) {
-            Ok(content) if str::from_utf8(&content).is_err() => {
-                return Ok(Err(no((415, text("no_text")))));
-            }
-            Ok(content) => content,
+            Ok(content) => String::from_utf8(content),
             Err(Wrong::Stale) => return Ok(Err(no((409, text("changed"))))),
             Err(_) => return Ok(Err(no(UNREADABLE))),
+        };
+        let Ok(content) = content else {
+            return Ok(Err(no((415, text("no_text")))));
         };
         let bytes = i64::try_from(content.len()).unwrap_or(i64::MAX);
         let refused = self.meter(asked, &user.profile, Way::Down, bytes, true)?;

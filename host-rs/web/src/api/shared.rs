@@ -81,13 +81,23 @@ impl Api {
         Ok(shows.then_some(share))
     }
 
-    /// The text of an artifact that the visitor may see. Its bytes count as its owner's download,
-    /// where they are sent.
+    /// Whether the file of `share` surely is what was approved, without reading it.
+    fn is_as_approved(&self, share: &Share) -> anyhow::Result<bool> {
+        if !self.has_workspaces()? {
+            return Ok(false);
+        }
+        let Access::Folder(root, _) = self.workspace(&share.profile, false)?.0 else {
+            return Ok(false);
+        };
+        let changed = download::changed(&root, &share.path);
+        Ok(changed.is_ok_and(|changed| share.is_since(changed)))
+    }
+
+    /// The text of an artifact that the visitor may see. Its bytes count as its owner's download.
     pub(super) fn seen(
         &self,
         asked: &Asked<'_>,
         share: &Share,
-        counts: bool,
     ) -> Result<Result<String, Said>, Halt> {
         if !self.has_workspaces()? {
             return Ok(Err(no(UNAVAILABLE)));
@@ -103,9 +113,7 @@ impl Api {
             return Ok(Err(no(NOT_FOUND)));
         }
         let bytes = i64::try_from(content.len()).unwrap_or(i64::MAX);
-        if counts
-            && let Some(refused) = self.meter(asked, &share.profile, Way::Down, bytes, true)?
-        {
+        if let Some(refused) = self.meter(asked, &share.profile, Way::Down, bytes, true)? {
             return Ok(Err(refused));
         }
         Ok(String::from_utf8(content).map_err(|_| no((415, text("no_text")))))
@@ -145,10 +153,14 @@ impl Api {
             return Ok(page(StatusCode::FORBIDDEN, gate));
         }
         let kind = kind(&share.path);
-        let is_framed = kind == "html"; // its document counts where that is sent
-        let content = match self.seen(asked, &share, !is_framed)? {
-            Ok(content) => content,
-            Err(refused) => return Ok(plainly(refused)),
+        let is_framed = kind == "html";
+        let content = if is_framed && self.is_as_approved(&share)? {
+            String::new() // it is read for its frame
+        } else {
+            match self.seen(asked, &share)? {
+                Ok(content) => content,
+                Err(refused) => return Ok(plainly(refused)),
+            }
         };
         let viewer = visitor.1.filter(|_| visitor.0.is_none());
         let mut said = page(
@@ -184,7 +196,7 @@ impl Api {
             });
             return Ok(shown(asked, Said::json(StatusCode::FORBIDDEN, &sign_in)));
         }
-        let content = match self.seen(asked, &share, true)? {
+        let content = match self.seen(asked, &share)? {
             Ok(content) => content,
             Err(refused) => return Ok(shown(asked, refused)),
         };
