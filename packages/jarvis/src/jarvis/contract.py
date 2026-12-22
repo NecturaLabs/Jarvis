@@ -39,6 +39,8 @@ WEB: Final[dict[str, Any]] = _read("web")
 SPOTIFY: Final[dict[str, Any]] = _read("spotify")
 # What a line of the logs holds, the same from every program (`jarvis.logline`).
 LOGS: Final[dict[str, Any]] = _read("logs")
+# Which shell commands are serious, the same in Python and in Rust.
+SERIOUS: Final[dict[str, Any]] = _read("serious")
 # What the video tools know and say, the same in Python and in Rust.
 MEDIA: Final[dict[str, Any]] = _read("media")
 # What is said of a file that is not read, the same in Python and in Rust.

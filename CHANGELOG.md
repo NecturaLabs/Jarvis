@@ -1251,6 +1251,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   words about maintenance.
 - When the model stops answering after Jarvis already did something, Jarvis Web says what was done and that it is
   under maintenance. Before, it gave the desktop's words about the model.
+- Jarvis takes two more kinds of shell command as serious: one that Python starts with `-m` and no space after it, as in
+  `python -mpdm run sudo reboot`, and one of Jarvis's own that `xargs` starts. A command with many `env` in a row or
+  deep nesting no longer takes long to judge or fails: Jarvis takes it as serious.
 - Words you say over an answer that Jarvis gave on the last step of a request, or after its time ran out, are answered.
   Before, that request never ended.
 - Jarvis Web always says that a file is too large when it is. Before, it could report another error, depending on timing.

@@ -23,6 +23,7 @@ def checkout(tmp_path: Path) -> Path:
         "tools/src/lib.rs",
         "system/a",
         "tools-media/a",
+        "tools-pc/a",
         "tools-spotify/a",
         "tools-web/a",
         "engine/a",

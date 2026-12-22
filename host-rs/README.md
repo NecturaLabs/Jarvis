@@ -74,12 +74,13 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-media/src/bridge.rs` | `jarvis-tools bridge`: what runs in that sandbox and leads to the proxy |
 | `tools-media/src/download.rs` | One download into the user's folder |
 | `tools-media/src/watch.rs`, `video.rs` | One video watched: its sound, frames and facts, and what FFprobe and FFmpeg are asked |
+| `tools-pc/src/serious.rs`, `words.rs` | Why a shell command is serious, and how a shell splits it |
 | `system/src/scope.rs` | A program in a systemd scope: its time, its output and its end |
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
 
 `lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:
 raise `PROTOCOL` in both when a message changes. Words, limits and tables come from `contracts/`:
-`web.json`, `spotify.json`, `media.json` and `files.json`. The `tools-` libraries and `system` know nothing of the
+`web.json`, `spotify.json`, `media.json`, `files.json` and `serious.json`. The `tools-` libraries and `system` know nothing of the
 socket, so the engine can use them.
 
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:

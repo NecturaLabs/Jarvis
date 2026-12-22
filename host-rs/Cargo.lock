@@ -894,6 +894,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-tools-pc"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "jarvis-tools-spotify"
 version = "0.1.0"
 dependencies = [

@@ -12,6 +12,7 @@
     "host-rs/system",
     "host-rs/tools",
     "host-rs/tools-media",
+    "host-rs/tools-pc",
     "host-rs/tools-spotify",
     "host-rs/tools-web",
     "host-rs/web",
