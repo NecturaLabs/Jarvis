@@ -31,6 +31,16 @@ pub fn current(place: &Place) -> Mode {
     }
 }
 
+/// How long the model of `mode` took to load the last time, if that was ever measured.
+pub fn load_seconds(place: &Place, mode: Mode) -> Option<f64> {
+    let state = saved(&format!("{}/mode.json", place.state))?;
+    let name = match mode {
+        Mode::Normal => "normal",
+        Mode::Coding => "coding",
+    };
+    state.get("load_s")?.get(name)?.as_f64()
+}
+
 fn saved(path: &str) -> Option<Value> {
     let file = jarvis_system::file::written(Path::new(path))?;
     let found = file.metadata().ok()?;

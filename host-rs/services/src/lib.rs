@@ -8,6 +8,7 @@ mod contract;
 mod engine;
 pub mod files;
 pub mod lifecycle;
+pub mod loading;
 pub mod memory;
 pub mod mode;
 mod place;

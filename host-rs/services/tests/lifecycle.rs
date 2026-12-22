@@ -3,11 +3,17 @@
 
 mod laid_out;
 
-use std::{cell::RefCell, fs, path::Path};
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+    path::Path,
+    sync::{Arc, atomic::AtomicBool},
+    time::Duration,
+};
 
 use jarvis_services::{
     Place, Strata,
-    lifecycle::{Lifecycle, Talk},
+    lifecycle::{Lifecycle, Talk, Waiting},
     mode, units, write_strata_profile,
 };
 use rustix::{
@@ -158,4 +164,56 @@ fn every_command_does_what_python_does() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+/// Starts Jarvis with a wait on a terminal, and returns what it said and how often it asked
+/// whether the model is loaded.
+fn waited(loaded: impl Fn(u32) -> bool, interrupted: bool, skips: bool) -> (Said, u32) {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path().to_str().unwrap();
+    for folder in ["units/", "bin/"] {
+        laid_out::write(home, folder, &"".into());
+    }
+    if skips {
+        laid_out::write(home, "units/jarvis.service.skips", &"".into());
+    }
+    fs::copy(STAND_IN, format!("{home}/bin/systemctl")).unwrap();
+    let place = laid_out::place(home, false, &Value::Null);
+    let asked = Cell::new(0);
+    let ask = |_: &Strata| {
+        asked.set(asked.get() + 1);
+        loaded(asked.get())
+    };
+    let waiting = Waiting {
+        loaded: &ask,
+        screen: Box::new(std::io::sink()),
+        interrupted: Arc::new(AtomicBool::new(interrupted)),
+        most: Duration::from_millis(300),
+        pause: Duration::from_millis(20),
+    };
+    let mut said = Said::default();
+    let audit = |_: &str, _: Map<String, Value>| {};
+    let mut lifecycle = Lifecycle::new(&place, &mut said, &audit).waiting(waiting);
+    assert_eq!(lifecycle.start(), 0);
+    (said, asked.get())
+}
+
+#[test]
+fn a_start_on_a_terminal_waits_for_the_model() {
+    let both = "jarvis: active, model server: active\n";
+    let (said, asked) = waited(|times| times == 3, false, false);
+    assert_eq!((said.out.as_str(), asked), (both, 3));
+
+    let (said, _) = waited(|_| false, false, false);
+    let slow = "jarvis: the model is still loading; jarvisctl status says when it is ready\n";
+    assert_eq!(said.out, format!("{slow}{both}"));
+
+    let (said, asked) = waited(|_| false, true, false);
+    let left = "jarvis: stopped waiting; the model goes on loading in the background\n";
+    assert_eq!((said.out, asked), (format!("{left}{both}"), 0));
+
+    // Without the voice service nobody asks for the model, so there is nothing to wait for.
+    let (said, asked) = waited(|_| false, false, true);
+    let stopped = "jarvis: inactive, model server: active\n";
+    assert_eq!((said.out.as_str(), asked), (stopped, 0));
 }

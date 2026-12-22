@@ -147,10 +147,10 @@ def _wait_for_model(cfg: config.Config) -> None:
         with load_bar(mode):
             loaded = _wait_until_loaded(server, time.monotonic() + START_WAIT_S)
     except KeyboardInterrupt:
-        print("jarvis: stopped waiting; the model goes on loading in the background")
+        print(f"jarvis: {said('wait_ended')}")
         return
     if not loaded:
-        print("jarvis: the model is still loading; jarvisctl status says when it is ready")
+        print(f"jarvis: {said('still_loading')}")
 
 
 def _wait_until_loaded(server: StrataModel, deadline: float) -> bool:

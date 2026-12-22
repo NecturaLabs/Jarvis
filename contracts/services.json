@@ -147,6 +147,19 @@
       "--conversation-cache-min-tokens": "conversation_cache_min_tokens"
     }
   },
+  "loading": {
+    "counted": "copied cache complement through layer (\\d+)/(\\d+)",
+    "counted_step": "Copying experts, layer {layer} of {layers}",
+    "steps": [
+      ["starting the engine", "Starting the engine"],
+      ["loading the experts", "Reading the model into memory"],
+      ["filling the gpu's expert cache", "Filling the graphics card's cache"],
+      ["allocating", "Setting memory aside"],
+      ["almost ready", "Almost ready"],
+      ["session is up", "Ready"]
+    ],
+    "unnamed_step": "Loading the model"
+  },
   "said": {
     "control": "{what} holds a control character and cannot be written into a systemd unit",
     "backslash": "{what} ends in a backslash and cannot be written into a systemd unit",
@@ -176,6 +189,8 @@
     "unit_not_prepared": "could not prepare {unit}. Check jarvisctl setup and jarvisctl doctor.",
     "settings_left": "the model server's settings were left as they were: {why}",
     "without_lock": "restarting without the modes' lock: {why}",
+    "wait_ended": "stopped waiting; the model goes on loading in the background",
+    "still_loading": "the model is still loading; jarvisctl status says when it is ready",
     "voice_not_restarted": "the voice service was not restarted",
     "request_cut": "a request that was being answered was cut off by the model server's restart"
   }

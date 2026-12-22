@@ -23,7 +23,19 @@ pub struct Contract {
     /// How much of `MemoryHigh` `MemoryMax` is.
     pub memory_max_percent: u128,
     pub profile: Profile,
+    pub loading: Loading,
     said: HashMap<String, String>,
+}
+
+/// How the lines Strata writes while it loads a model are read, and what is shown for them.
+#[derive(Deserialize)]
+pub struct Loading {
+    /// The one step that counts, as a regular expression.
+    pub counted: String,
+    pub counted_step: String,
+    /// What a line has in it, in small letters, and what is shown then.
+    pub steps: Vec<(String, String)>,
+    pub unnamed_step: String,
 }
 
 #[derive(Deserialize)]

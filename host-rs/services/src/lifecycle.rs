@@ -1,12 +1,23 @@
 //! `jarvisctl start`, `stop` and `restart`: the voice service and the model server.
 
-use std::{fs, path::Path, time::SystemTime};
+use std::{
+    fs,
+    io::{self, Write},
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant, SystemTime},
+};
 
 use serde_json::{Map, Value};
 
 use crate::{
     Refused,
     contract::said,
+    loading::{Bar, interrupted},
     memory, mode,
     place::Place,
     profile::write_strata_profile,
@@ -34,6 +45,32 @@ pub struct Lifecycle<'a> {
     systemd: Systemd<'a>,
     talk: &'a mut dyn Talk,
     audit: Audit<'a>,
+    waiting: Option<Waiting<'a>>,
+}
+
+/// How `start` waits on a terminal until the model is loaded.
+pub struct Waiting<'a> {
+    /// Asks the model server whether the model is loaded.
+    pub loaded: &'a dyn Fn(&Strata) -> bool,
+    /// Where the progress is drawn.
+    pub screen: Box<dyn Write + Send>,
+    /// Whether the user has had enough of it.
+    pub interrupted: Arc<AtomicBool>,
+    pub most: Duration,
+    pub pause: Duration,
+}
+
+impl<'a> Waiting<'a> {
+    /// Waits ten minutes at most, and until Ctrl+C.
+    pub fn on_terminal(loaded: &'a dyn Fn(&Strata) -> bool) -> Self {
+        Self {
+            loaded,
+            screen: Box::new(io::stderr()),
+            interrupted: interrupted(),
+            most: Duration::from_secs(600),
+            pause: Duration::from_secs(1),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,7 +97,15 @@ impl<'a> Lifecycle<'a> {
             systemd: Systemd { place },
             talk,
             audit,
+            waiting: None,
         }
+    }
+
+    /// Has `start` show how far the model is loaded and wait for it.
+    #[must_use]
+    pub fn waiting(mut self, waiting: Waiting<'a>) -> Self {
+        self.waiting = Some(waiting);
+        self
     }
 
     /// Starts both services, unless the model would take memory that another program needs. Returns
@@ -79,10 +124,42 @@ impl<'a> Lifecycle<'a> {
         }
         self.systemd.reset_failed(&[STRATA, JARVIS], self.talk);
         let code = self.systemd.run(&["start", STRATA, JARVIS], self.talk);
+        if let Some(waiting) = self.waiting.take().filter(|_| code == 0) {
+            self.wait_for_model(waiting, &strata);
+        }
         self.say_both();
         match code {
             0 => i32::from(self.not_started(&strata, "start")),
             code => code,
+        }
+    }
+
+    /// Shows the load of the model until it is there or cannot come. Whatever ends the wait, the
+    /// model goes on loading.
+    fn wait_for_model(&mut self, waiting: Waiting<'_>, strata: &Strata) {
+        let until = Instant::now() + waiting.most;
+        let expected = mode::load_seconds(self.place, mode::current(self.place));
+        let bar = Bar::of_server(self.place, expected, waiting.screen);
+        let ended = loop {
+            if waiting.interrupted.load(Ordering::Relaxed) {
+                break Some("wait_ended");
+            }
+            if Instant::now() >= until {
+                break Some("still_loading");
+            }
+            // Only the voice service asks for the model: with either stopped, none comes.
+            let run = self.systemd.runs(STRATA) && self.systemd.runs(JARVIS);
+            if !run || (waiting.loaded)(strata) {
+                break None;
+            }
+            let next = Instant::now() + waiting.pause;
+            while Instant::now() < next && !waiting.interrupted.load(Ordering::Relaxed) {
+                thread::sleep(waiting.pause.min(Duration::from_millis(50)));
+            }
+        };
+        drop(bar);
+        if let Some(why) = ended {
+            self.talk.say(&said(why, &[]));
         }
     }
 
