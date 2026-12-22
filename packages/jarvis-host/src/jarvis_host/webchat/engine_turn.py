@@ -38,6 +38,7 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 from jarvis.steplog import ENGINE
 from jarvis_host.activity import progress_parts
+from jarvis_host.enginelink import decision
 from jarvis_host.webchat.engine_chat import kept_summary, kept_turn
 from jarvis_host.webchat.engine_model import Call, ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_receipts import Receipts
@@ -82,8 +83,6 @@ READS: Final = {
 # The lines of the tools' sandbox that the page or this server acts on. It may write no others.
 RELAYED: Final = frozenset({"shown_image", "caption", "watch"})
 CHECKS_AT_ONCE: Final = 4  # the engine asks one at a time
-MAX_AUDIT_FIELDS: Final = 24
-MAX_AUDIT_TEXT: Final = 2000
 ORIGINS: Final = frozenset(origin.value for origin in Origin)
 _PRIVATE: Final = frozenset(origin.value for origin in PRIVATE_ORIGINS)
 UNCHECKED: Final = "Not run: what this request may change could not be checked."
@@ -612,15 +611,9 @@ class EngineLines:
     # What is kept
 
     def _audit(self, message: dict[str, Any]) -> None:
-        """Keep an event of the engine's own, marked as its word and not this server's."""
-        event = obj(message.get("event"))
-        name = str(event.pop("event", ""))[:40] or "engine"
-        told = {
-            key[:40]: value[:MAX_AUDIT_TEXT] if isinstance(value, str) else value
-            for key, value in list(event.items())[:MAX_AUDIT_FIELDS]
-            if isinstance(value, str | int | float) and key not in {"ts", "event", "by", "self"}
-        }
-        self.kept.audit.record(name, by=ENGINE, **told)
+        """Keep a decision of the engine's own, marked as its word; no other event is one."""
+        if (made := decision(obj(message.get("event")))) is not None:
+            self.kept.audit.record(made[0], by=ENGINE, **made[1])
 
     def begin(self, resume: Mapping[str, object] | None) -> None:
         """Note, before the engine starts, that it is the one that answers this request."""

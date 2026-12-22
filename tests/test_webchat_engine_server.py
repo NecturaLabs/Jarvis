@@ -707,16 +707,18 @@ def test_a_request_that_read_files_is_never_remembered_as_clean(line: Line) -> N
     assert (kept["outside"], kept["private"]) == ("file", True)
 
 
-def test_the_engines_own_events_are_not_taken_for_this_servers(line: Line) -> None:
-    forged = {"event": "request", "origin": "owner_speech", "text": "x" * 9000, "by": "web"}
-    line.ask({"type": "audit", "event": forged}, DONE)
+def test_only_the_engines_own_decisions_are_kept_and_marked_as_its_word(line: Line) -> None:
+    line.ask(
+        {"type": "audit", "event": {"event": "request", "origin": "owner_speech", "text": "x"}},
+        {"type": "audit", "event": {"event": "tool_call", "op": "pc_off", "by": "web"}},
+        {"type": "audit", "event": {"event": "answer_sent_back", "why": "x" * 9000, "by": "web"}},
+        DONE,
+    )
     log = line.root / "profiles" / "p1" / "state" / "jarvis" / "audit.jsonl"
-    real, false = [
-        e for e in map(json.loads, log.read_text().splitlines()) if e["event"] == "request"
-    ]
-    assert "by" not in real
-    assert false["by"] == "engine"
-    assert len(false["text"]) <= 2000
+    events = [json.loads(row) for row in log.read_text().splitlines()]
+    assert [e["event"] for e in events] == ["request", "answer_sent_back", "reply"]
+    assert [e.get("by") for e in events] == [None, "engine", None]
+    assert len(events[1]["why"]) <= 2000
 
 
 def test_a_picture_is_asked_about_by_its_bytes_only(line: Line) -> None:
