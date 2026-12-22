@@ -560,7 +560,9 @@ impl Tools for Program {
 }
 
 /// What a result begins with when its call did not work.
-const FAILED: [&str; 5] = jarvis_contracts::CHOICES.at("failed_call").list();
+const FAILED: [&str; 5] = jarvis_contracts::Json::new(jarvis_contracts::REPLIES)
+    .at("failed_call")
+    .list();
 /// What the chat so far says that the model did not make up, the newest first. A failed call can
 /// repeat the model's own words, and a sum always does before its answer.
 fn given_before(messages: &[Value]) -> Vec<&str> {

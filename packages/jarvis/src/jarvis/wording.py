@@ -22,7 +22,7 @@ from jarvis import contract
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-PREFIXES: Final = tuple(contract.CHOICES["failed_call"])
+PREFIXES: Final = tuple(contract.REPLIES["failed_call"])
 REFUSED, FAILED, NOT_RUN, UNCERTAIN, STOPPED = PREFIXES
 QUIET = "Quiet"  # not a failure: the request ends in silence (`stay_quiet`)
 
