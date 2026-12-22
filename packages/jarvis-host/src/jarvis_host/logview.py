@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from string import octdigits
 from typing import cast
 
+from jarvis.logline import TRACEBACK
 from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT
 
 FIELDS = "MESSAGE,PRIORITY,_SYSTEMD_USER_UNIT,USER_UNIT,COREDUMP_USER_UNIT"
@@ -17,7 +18,6 @@ _MODEL_PROBE = re.compile(r'HTTP Request: GET https?://[^\s?"#]+/v1/models "HTTP
 _TERMINAL_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)")
 _CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\ud800-\udfff]")
 _MAX_OCTET = 255
-_TRACEBACK = "Traceback (most recent call last):"
 _SOURCE_COLOURS = {"Jarvis": "1;36", "Strata": "1;35", "Speech": "1;34"}
 _LEVEL_COLOURS = {
     "CRIT": "1;31",
@@ -102,7 +102,7 @@ class LogView:
                 if level == "INFO" and component == "httpx" and _MODEL_PROBE.fullmatch(message):
                     return None
             elif level in {"INFO", "LOG"}:
-                if message.startswith(_TRACEBACK):
+                if message.startswith(TRACEBACK):
                     self._carried = "ERROR"
                 level = self._carried or level
         elif source == "Strata" and not component:

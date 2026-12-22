@@ -13,6 +13,7 @@ use std::{
     thread,
 };
 
+use jarvis_contracts::LOGS;
 use jiff::{Timestamp, tz::TimeZone};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Map, Value};
@@ -24,6 +25,8 @@ const JARVIS: &str = "jarvis.service";
 const STRATA: &str = "jarvis-strata.service";
 const SPEECH: &str = "jarvis-speech.service";
 const FIELDS: &str = "MESSAGE,PRIORITY,_SYSTEMD_USER_UNIT,USER_UNIT,COREDUMP_USER_UNIT";
+/// How the lines of an error in Python begin.
+const TRACEBACK: &str = LOGS.at("traceback").words();
 /// The journal's priorities, by number.
 const LEVELS: [&str; 8] = [
     "CRIT", "CRIT", "CRIT", "ERROR", "WARN", "NOTE", "INFO", "DEBUG",
@@ -155,7 +158,7 @@ impl View {
                     return None;
                 }
             } else if is_plain {
-                if message.starts_with("Traceback (most recent call last):") {
+                if message.starts_with(TRACEBACK) {
                     self.carried = "ERROR".into();
                 }
                 if !self.carried.is_empty() {
