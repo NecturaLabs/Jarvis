@@ -19,7 +19,6 @@ from jarvis.agent.constants import CUT_SHORT as CUT_SHORT
 from jarvis.agent.constants import FAILED_REMINDER as FAILED_REMINDER
 from jarvis.agent.constants import GO_ON as GO_ON
 from jarvis.agent.constants import HEARD_JUST_BEFORE_S as HEARD_JUST_BEFORE_S
-from jarvis.agent.constants import HEARD_NEVER_CHANGES as HEARD_NEVER_CHANGES
 from jarvis.agent.constants import LOOKED_REMINDER as LOOKED_REMINDER
 from jarvis.agent.constants import MAX_CALLS_PER_TURN as MAX_CALLS_PER_TURN
 from jarvis.agent.constants import MAX_DONE_SHOWN as MAX_DONE_SHOWN
@@ -74,3 +73,4 @@ from jarvis.agent.loop import Agent as Agent
 from jarvis.agent.stream import ReplyStream as ReplyStream
 from jarvis.agent.turn import TurnState as TurnState
 from jarvis.agent.turn import kept_work as kept_work
+from jarvis.callgate import HEARD_NEVER_CHANGES as HEARD_NEVER_CHANGES

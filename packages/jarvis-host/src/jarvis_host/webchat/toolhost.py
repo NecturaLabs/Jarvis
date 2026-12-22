@@ -11,7 +11,6 @@ for all. This program writes `ready`, `result`, `finished`, the questions `scope
 the worker's own lines `alive`, `watch` and `shown_image`.
 """
 
-import base64
 import contextlib
 import json
 import math
@@ -27,14 +26,14 @@ from typing import TYPE_CHECKING, Any, Self
 from jarvis import config
 from jarvis.agent.calls import think_harder
 from jarvis.agent.constants import THINK_HARDER
-from jarvis.agent.failures import failure
-from jarvis.agent.hooks import audit_args
 from jarvis.agent.limits import Limits
 from jarvis.agent.longrun import heard_again, take_in
+from jarvis.failures import audit_args, failure
 from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis.operations import ArgumentError, Request, Result, request_scope, validate_args
 from jarvis.policy import Origin, Verdict, action_hash, decide
+from jarvis_host import enginelink
 from jarvis_host.app import build, files_boundary
 from jarvis_host.media import watch
 from jarvis_host.webchat import download, shell, worker
@@ -51,7 +50,6 @@ if TYPE_CHECKING:
 
     from jarvis.model import Thinking
     from jarvis.operations import Operation, Registry
-    from jarvis.pictures import Picture
     from jarvis_host.app import Jarvis
     from jarvis_host.web.found import Found
 
@@ -117,27 +115,14 @@ def origin_of(op: Operation) -> str:
 
 
 def definition(op: Operation) -> dict[str, object]:
-    """Return what the engine must know of an operation: the fields of its own catalogue."""
-    return {
-        "schema": {
-            "type": "function",
-            "function": {
-                "name": RENAMED.get(op.name, op.name),
-                "description": _OTHER_NAMES.sub(lambda m: RENAMED[m[0]], op.description),
-                "parameters": op.parameters,
-            },
-        },
-        "group": "preview" if op.name.startswith("browser_") else "core",
-        "effect": op.side_effect,
-        "targets": sorted(op.target_args),
-        "verbatim": sorted(op.verbatim),
-        "origin": origin_of(op),
-    }
-
-
-def data_url(picture: Picture) -> str:
-    """Return a picture as the engine and the model take it."""
-    return f"data:{picture.mime};base64,{base64.b64encode(picture.data).decode('ascii')}"
+    """Return what the engine must know of an operation, under the name the engine has for it."""
+    group = "preview" if op.name.startswith("browser_") else "core"
+    said = replace(
+        op,
+        name=RENAMED.get(op.name, op.name),
+        description=_OTHER_NAMES.sub(lambda m: RENAMED[m[0]], op.description),
+    )
+    return enginelink.definition(said, origin_of(op), group)
 
 
 @dataclass(slots=True)
@@ -255,22 +240,10 @@ class ToolHost:
         if op is not None and result.ok and op.first_note and op.name not in self.introduced:
             self.introduced.add(op.name)
             notes.append(op.first_note)
-        looks = (*((result.look,) if result.look is not None else ()), *result.looks)
         if result.delivered is not None:
             result.delivered(result.text)
-        return {
-            "ok": result.ok,
-            "text": result.text,
-            "origin": "own" if result.origin is Origin.TOOL_STATUS else result.origin.value,
-            "note": "\n".join(notes),
-            **({"reason": result.category} if result.category and not result.ok else {}),
-            "acted": result.acted or (result.ok and op is not None and op.side_effect),
-            "uncertain": result.uncertain,
-            "truncated": result.truncated,
-            **({"effort": result.effort} if result.effort else {}),
-            "pictures": [data_url(look) for look in looks],
-            "web_state": snapshot_web_state(self.found),
-        }
+        web_state = snapshot_web_state(self.found)
+        return {**enginelink.told(result, op, notes), "web_state": web_state}
 
 
 @dataclass(slots=True)

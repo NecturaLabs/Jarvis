@@ -14,18 +14,14 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final
 
-from jarvis.jsonutil import obj, objs
 from jarvis.logfiles import carrying
 from jarvis.model import (
     ModelCancelledError,
-    ModelContextError,
     ModelError,
-    ModelMemoryError,
-    ModelMissingError,
-    Thinking,
 )
+from jarvis_host.enginelink import ask_model, completion, failure
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
@@ -36,7 +32,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-MAX_TOKENS: Final = 65_536 + 32_768  # the engine's own limits for a reply and for thinking
 CHARS_PER_TOKEN: Final = 4
 MOST_WAITING: Final = 8  # calls in line of one request; each may be megabytes long
 WAIT_S: Final = 0.1
@@ -170,22 +165,12 @@ class ModelCalls:
     def _answer(self, call: Call) -> dict[str, Any]:
         if call.stopped.is_set():
             raise ModelCancelledError
-        body = call.body
-        thinking = _thinking(body)
-        most = _count(body.get("max_tokens"), MAX_TOKENS) or MAX_TOKENS
-        model = self.model
-        if body.get("temperature") == 0:  # a question with a fixed choice of answers
-            model = model.with_mode_settings(model.config.model_copy(update={"temperature": 0.0}))
-        return model.chat(
-            messages(body.get("messages")),
-            objs(body.get("tools")),
-            require_tool=_required(body.get("tool_choice")),
-            timeout_s=call.seconds,
-            on_delta=self._piece if call.of_the_request else None,
-            # `chat` adds the thinking to the answer's own room; the engine has it included.
-            max_tokens=max(1, most - (thinking.tokens if thinking else 0)),
-            thinking=thinking,
+        return ask_model(
+            self.model,
+            call.body,
+            seconds=call.seconds,
             cancelled=call.stopped.is_set,
+            on_delta=self._piece if call.of_the_request else None,
         )
 
     def _piece(self, delta: Delta) -> None:
@@ -238,61 +223,3 @@ class OwnCalls:
         finally:
             self.calls.done.put(call)
             self.calls.wake()
-
-
-def messages(raw: object) -> list[dict[str, Any]]:
-    """Return the messages of a call. Of a picture only its own bytes pass, never an address."""
-    asked = objs(raw)
-    for message in asked:
-        if not isinstance(parts := message.get("content"), str | None):
-            message["content"] = [part for part in objs(parts) if _shown(part)]
-    return asked
-
-
-def _shown(part: Mapping[str, object]) -> bool:
-    if part.get("type") == "image_url":
-        return str(obj(part.get("image_url")).get("url")).startswith("data:image/")
-    return part.get("type") == "text" and isinstance(part.get("text"), str)
-
-
-def _count(raw: object, most: int) -> int:
-    return min(raw, most) if type(raw) is int and raw > 0 else 0
-
-
-def _thinking(body: Mapping[str, object]) -> Thinking | None:
-    effort, tokens = (
-        body.get("reasoning_effort"),
-        _count(body.get("reasoning_budget_tokens"), 32768),
-    )
-    if effort in {"low", "medium", "high"} and tokens:
-        return Thinking(cast("Any", effort), tokens)
-    return None
-
-
-def _required(choice: object) -> bool | str:
-    if choice == "required":
-        return True
-    name = obj(obj(choice).get("function")).get("name")
-    return name if isinstance(name, str) else False
-
-
-def completion(answer: Mapping[str, Any]) -> dict[str, object]:
-    """Return an answer of `StrataModel.chat` in the shape the server sent it in."""
-    beside = {"finish_reason", "usage", "timings"}
-    message = {key: value for key, value in answer.items() if key not in beside}
-    finish = answer.get("finish_reason") or ("tool_calls" if answer.get("tool_calls") else "stop")
-    return {
-        "choices": [{"message": message, "finish_reason": finish}],
-        "usage": answer.get("usage") or {},
-    }
-
-
-def failure(exc: ModelError) -> dict[str, object]:
-    """Return why there is no answer. The line of the call in the log (`steplog`) has the error."""
-    if isinstance(exc, ModelCancelledError):
-        return {"text": "Stopped.", "code": "stopped"}
-    if isinstance(exc, ModelContextError):
-        text = "This request is too long for the model."
-        return {"text": text, "code": "context"}
-    lasting = isinstance(exc, ModelMemoryError | ModelMissingError)
-    return {"text": "The model did not answer.", "code": "model", "passing": not lasting}

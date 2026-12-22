@@ -210,6 +210,7 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `OpenMeteo._lock`, `Searxng._lock`, `PageReader._lock` (`web/`) | Making the one HTTP client. |
 | `ArcticShift._lock` | The HTTP client and the time until which each address is busy. |
 | `_IMPORTING` (`web/page.py`) | The first import of trafilatura. |
+| `EngineProgram._lock`, `Line._writing` (`engineprogram.py`) | The running `jarvis-engine` and its crashes; what is written to it. |
 | `ToolProgram._lock` (`toolprogram.py`, re-entrant) | The running `jarvis-tools`, its crashes, the calls it answers and what is written to it. |
 | `Browser._lock` (`web/browser.py`, re-entrant) | The browser session: one command, expiry or close at a time. |
 | `_IN_USE_LOCK` | The session folders in use in this process. |
@@ -321,10 +322,10 @@ its own action count, so the cap never lifts. `jarvisctl forget --everything` de
 
 The code AGENTS.md ("Boundaries") calls security-sensitive:
 
-- the policy engine: `policy.py`, `operations.py`, `shortcuts.py`, `ratelimit.py` and the call path
+- the policy engine: `policy.py`, `callgate.py`, `operations.py`, `shortcuts.py`, `ratelimit.py` and the call path
   in `agent/`;
 - the refusals that stand in for asking (ADR 0041): the PC-audio grant and the serious check in
-  `agent/`, `pc/serious.py` and each operation's `serious`;
+  `callgate.py`, `pc/serious.py` and each operation's `serious`;
 - the audit log: `audit.py`, `redact.py` (secret masking) and the export `archivezip.py`;
 - the Spotify OAuth flow and token files: `spotify/`, `secretfile.py`;
 - the units and the config that become systemd lines: `services.py`, `config.py`;

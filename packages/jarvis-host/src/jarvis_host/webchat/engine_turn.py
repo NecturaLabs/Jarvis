@@ -20,8 +20,9 @@ from typing import TYPE_CHECKING, Any, Final
 
 from jarvis.agent.constants import LOOKED_ENOUGH, MAINTENANCE
 from jarvis.agent.content import ON_THE_PC_VALUES
-from jarvis.agent.hooks import CallShown, Progress, with_digests
+from jarvis.agent.hooks import CallShown, Progress
 from jarvis.agent.longrun import heard_again, heard_row, take_in
+from jarvis.failures import with_digests
 from jarvis.jsonutil import obj, objs
 from jarvis.logfiles import carrying
 from jarvis.memory import PRIVATE_ORIGINS, origin_name
@@ -66,7 +67,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-LONGEST_LINE: Final = 34 * 1024 * 1024  # a checkpoint may be 32 MiB
 PROGRESS_S: Final = 0.2
 LONGEST_KEY: Final = 64
 # The engine's name of a tool, where the page and the chat's steps know it by another.

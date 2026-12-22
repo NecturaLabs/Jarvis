@@ -15,7 +15,6 @@ import os
 import threading
 import time
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import config, logfiles
@@ -26,8 +25,8 @@ from jarvis.operations import Request
 from jarvis.policy import Origin
 from jarvis.ratelimit import ActionRate
 from jarvis.transcript import PICTURES, Transcript, index_note
-from jarvis_host import hostprogram
 from jarvis_host.childlog import ChildLog
+from jarvis_host.enginelink import LONGEST_LINE, NAME, PROTOCOL, data_url, timezone
 from jarvis_host.hostprogram import log_level
 from jarvis_host.webchat import toolhost
 from jarvis_host.webchat.engine_chat import chat_data, marks
@@ -36,7 +35,7 @@ from jarvis_host.webchat.engine_network import CommandNetwork
 from jarvis_host.webchat.engine_sandbox import prepared
 from jarvis_host.webchat.engine_scope import Lookups, RequestLimits
 from jarvis_host.webchat.engine_tools import FINISH_S, Described, HostTools, fingerprint, named
-from jarvis_host.webchat.engine_turn import HERE, LONGEST_LINE, EngineLines, Kept
+from jarvis_host.webchat.engine_turn import HERE, EngineLines, Kept
 from jarvis_host.webchat.memories import recalled
 from jarvis_host.webchat.profile import settings
 from jarvis_host.webchat.profilefiles import checked, held
@@ -70,8 +69,8 @@ from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping, Sequence
+    from pathlib import Path
 
-    from jarvis.config_webchat import WebchatConfig
     from jarvis.model import StrataModel
     from jarvis.pictures import Picture
     from jarvis_host.webchat.sandbox import Process
@@ -83,23 +82,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-PROTOCOL: Final = 1  # `VERSION` in cli-rs/process/src/messages.rs
-NAME: Final = "jarvis-engine"
-BUILT = hostprogram.BUILT / NAME
 NO_LIMIT_S: Final = 86_400.0  # the most the engine takes
 STOP_S: Final = 3.0  # the engine ends its commands and says what was done
 END_S: Final = 2.0
 SITES: Final = "site_manage"
-
-
-def program(settings: WebchatConfig) -> Path:
-    """Return the engine to start: the one named in the settings, or the checkout's own build."""
-    return Path(settings.engine_program).expanduser() if settings.engine_program else BUILT
-
-
-def problem(path: Path) -> str:
-    """Return why the engine at `path` cannot be used, or "" when it can."""
-    return hostprogram.problem(path, NAME, PROTOCOL)
 
 
 def settings_of(profile: Path) -> config.Config:
@@ -120,13 +106,6 @@ def earlier(profile: Path, session: str) -> str:
     A folder of them that is a link is a `WorkspaceError`.
     """
     return index_note(checked(profile, transcript_folder(profile)), session).for_web().text
-
-
-def timezone() -> str:
-    """Return the name of this PC's time zone: the sandbox's own clock is in UTC."""
-    with contextlib.suppress(OSError, ValueError):
-        return str(Path("/etc/localtime").resolve().relative_to("/usr/share/zoneinfo"))
-    return "UTC"
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,7 +249,7 @@ class EngineSandbox:
             **({"log_request": known} if (known := logfiles.current().get("request")) else {}),
             "session": session or run.id,
             "parts": [{"text": text, "origin": "user"} for text in (words, *waiting)],
-            "pictures": [toolhost.data_url(picture) for picture in run.pictures],
+            "pictures": [data_url(picture) for picture in run.pictures],
             "checks": True,
             "mode": "yolo",
             "effort": starts_at,

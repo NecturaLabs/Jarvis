@@ -17,7 +17,6 @@ from jarvis.agent.constants import (
     HEARD_BEFORE_STEER,
     LAST_STEP_REMINDER,
     LOOKED_ENOUGH,
-    MAX_AUDIT_TEXT,
     MAX_GO_ON,
     MAX_STREAMED_CHARS,
     MIN_CALL_S,
@@ -38,6 +37,7 @@ from jarvis.agent.hooks import Progress, Steer
 from jarvis.agent.narration import narration_of
 from jarvis.agent.stream import Meter, ReplyStream, StreamStopped, both_listeners
 from jarvis.agent.turn import hold_outside
+from jarvis.failures import MAX_AUDIT_TEXT
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import HEARD_STEERED, MAX_THOUGHT, NOTED, STEERED, tokens
 from jarvis.model import ModelCancelledError

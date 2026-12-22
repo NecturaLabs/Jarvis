@@ -24,9 +24,9 @@ from jarvis.audit import AuditLog
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.ratelimit import ActionRate
 from jarvis.transcript import Transcript
+from jarvis_host.enginelink import MAX_TOKENS
 from jarvis_host.webchat import engine, engine_turn
 from jarvis_host.webchat.engine import EngineSandbox
-from jarvis_host.webchat.engine_model import MAX_TOKENS
 from jarvis_host.webchat.engine_sandbox import Prepared
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.sandbox import Limits, Sandbox

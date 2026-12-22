@@ -62,12 +62,12 @@ def test_going_back_leaves_the_engine_only_what_it_had_begun(
         named = config.WebchatConfig(engine_program=str(tmp_path / "jarvis-engine"), **settings)
         return entry.with_engine(worker, named, store)
 
-    monkeypatch.setattr(entry.engine, "problem", lambda _path: "")
+    monkeypatch.setattr(entry.enginelink, "problem", lambda _path: "")
     back = chosen()
     assert back.takes("p1", None, cut)
     assert not back.takes("p1", None, None)
     assert chosen(engine_accounts=["ada"]).takes("p2", None, None)
-    monkeypatch.setattr(entry.engine, "problem", lambda _path: "it is missing")
+    monkeypatch.setattr(entry.enginelink, "problem", lambda _path: "it is missing")
     assert chosen() is worker
     assert chosen(engine="rust") is worker
 

@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from jarvis.agent.hooks import Hooks
     from jarvis.agent.stream import ReplyStream
     from jarvis.model import Thinking
-    from jarvis.operations import Operation, Request
+    from jarvis.operations import Request
 
 log = logging.getLogger(__name__)
 
@@ -279,15 +279,6 @@ class TurnState:
                 return
             self.unbound.add(key)
         self.seen.discard(key)
-
-
-@dataclass(frozen=True, slots=True)
-class ApprovedCall:
-    """A call the policy allowed and the owner approved where asked: only its run is left."""
-
-    op: Operation
-    args: dict[str, Any]
-    digest: str
 
 
 REPEATED = Result(TEXTS["request"]["repeated"], ok=False)

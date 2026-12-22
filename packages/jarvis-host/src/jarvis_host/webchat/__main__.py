@@ -14,10 +14,10 @@ from urllib.parse import urlsplit
 
 from jarvis import config, logfiles
 from jarvis.logline import event, ms_since
-from jarvis_host import hostprogram, services, stratalog
+from jarvis_host import enginelink, hostprogram, services, stratalog
 from jarvis_host.app import strata_model, switched_off
 from jarvis_host.logsetup import log_start, setup_logging
-from jarvis_host.webchat import engine, front
+from jarvis_host.webchat import front
 from jarvis_host.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, OAuthProvider
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.coldstore import start_sweeper
@@ -348,8 +348,8 @@ def with_engine(
         if not found:
             LOG.warning("[webchat] engine_accounts names an account that has not signed in.")
         others.update(found)
-    path = engine.program(settings)
-    why = engine.problem(path)
+    path = enginelink.program(settings.engine_program)
+    why = enginelink.problem(path)
     if settings.engine == "python" and not others and why:
         return sandbox  # with a usable engine, a request it began before a restart goes on
     if why:

@@ -468,7 +468,7 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
    (`longterm/`, [ADR 0040](../adr/0040-long-term-memory.md)) and adds the few memories that bear on
    them after the request, as data, for that request only; never for a request heard in PC audio, a
    scheduled one or one Jarvis began itself.
-5. Each call goes through `Agent._run_calls` (`_screened`, `_guarded`, `_admitted`, `_decided`, then `_attempt`):
+5. Each call goes through `Agent._run_calls` (`_screened`, `_guarded`, `_admitted`, `_decided`, then `CallGate.attempt`):
    - `operations.validate_args` checks it against the operation's schema; an unknown name or bad
      argument is refused and audited. An amount past either end of its range (`Operation.clamped`:
      a volume, a skip count, a timer's minutes) is brought to that end instead: a volume of 200 is
@@ -486,7 +486,7 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
      any request heard in PC audio: `Agent.handle` runs each request in its own `request_scope`).
    - **The cap on actions**: a side effect the policy lets through is refused when
      `ratelimit.ActionRate` has no room (`full`, which counts nothing); it takes its place (`take`)
-     only once it may run, right before `op.run` (`Agent._run_counted`), so a refused action takes
+     only once it may run, right before `op.run` (`CallGate.run_counted`), so a refused action takes
      none. Past `boundaries.max_actions` in the window it is refused,
      audited as `action_limit`, and the owner hears why.
    - **The call is bound to one exact action**: `action_hash` of the operation and its final

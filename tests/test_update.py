@@ -13,6 +13,7 @@ from jarvis import config, paths
 from jarvis.audit import AuditLog
 from jarvis_host import (
     cli,
+    control,
     hostprogram,
     installed,
     modes,
@@ -21,6 +22,7 @@ from jarvis_host import (
     services,
     update,
 )
+from jarvis_host import paths as host_paths
 from jarvis_host.cli import doctor as cli_doctor
 from jarvis_host.cli import entry as cli_entry
 
@@ -290,6 +292,32 @@ def test_an_update_whose_services_do_not_load_is_not_healthy(
 
     with pytest.raises(ImportError, match=broken):
         cli.finish_update()
+
+
+def test_an_updates_own_process_reads_the_hosts_files_not_the_clients(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # `python -c` starts it, so nothing before it chose between `jarvis-host` and `jarvis`: it said
+    # that a voice service that was up did not answer, and the update went back.
+    asked: list[Path] = []
+
+    def answer(_command: str, **_more: object) -> dict[str, object]:
+        asked.append(control.socket_path())
+        return {"ok": True}
+
+    paths.select_app(paths.USER_APP)  # what a new process begins with
+    host = host_paths.host_config_dir() / "config.toml"
+    host.parent.mkdir(parents=True)
+    host.write_text('[persona]\nname = "Host"\n', encoding="utf-8")
+    read: list[str] = []
+    monkeypatch.setattr(cli_doctor, "_write_migrated", lambda cfg: read.append(cfg.persona.name))
+    monkeypatch.setattr(control, "send", answer)
+    monkeypatch.setattr(sys, "argv", ["-c", "ready", "voice"])
+
+    assert cli.finish_update() == 0
+
+    assert read == ["Host"]
+    assert [path.parent.name for path in asked] == [paths.HOST_APP]
 
 
 @pytest.mark.parametrize(("phase", "written"), [("health", False), ("ready", True)])

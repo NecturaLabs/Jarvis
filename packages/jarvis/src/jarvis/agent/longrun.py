@@ -35,7 +35,6 @@ from jarvis.agent.constants import (
     LEDGER_LINE,
     MIN_FOLD,
     NO_ACTION,
-    PATH_ARG,
     SUMMARY_CHUNK_SHARE,
     SUMMARY_GOAL_SHARE,
     SUMMARY_TOKENS,
@@ -55,6 +54,7 @@ from jarvis.agent.digest import (
 from jarvis.agent.limits import call_name
 from jarvis.agent.turn import REPEATED, kept_work
 from jarvis.agent.usage import AgentUsage
+from jarvis.callgate import PATH_ARG
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import CHARS_PER_TOKEN, HEARD_STEERED, NOTED, STEERED, tokens
 from jarvis.model import ModelCancelledError

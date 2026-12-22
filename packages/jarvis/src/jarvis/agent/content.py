@@ -23,26 +23,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from jarvis.memory import Conversation
-    from jarvis.operations import Operation
 
 log = logging.getLogger(__name__)
-
-
-def uncertain_note(op: Operation, args: dict[str, Any]) -> str:
-    """Return what the model is told when `op` may or may not have taken effect: what it was."""
-    try:
-        what = op.spoken_summary(args).strip().rstrip(".")
-    except Exception:
-        log.exception("the summary of %s failed", op.name)
-        what = ""
-    reason = (
-        f"it may or may not have gone through ({what})"
-        if what
-        else ("it may or may not have gone through")
-    )
-    return wording.line(
-        wording.UNCERTAIN, reason, "Don't try it again; tell the owner it may not have worked."
-    )
 
 
 def wrapped_data(origin: str, text: str, cap: int) -> str:

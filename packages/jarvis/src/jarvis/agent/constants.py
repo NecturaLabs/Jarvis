@@ -64,36 +64,11 @@ SUMMARY_NOTE_CHARS = 600  # of one other message, in the same
 LEDGER_KEEP = 120  # calls a checkpoint names since the last summary
 LEDGER_LINE = 160  # characters of one
 TOUCHED_KEEP = 200  # files a summary names
-MAX_AUDIT_TEXT = 300
 STILL_WAITING_S = 15.0
 MAX_STREAMED_CHARS = 4000  # no more is spoken before an answer is whole (no_action's reply cap)
 NO_ACTION = "no_action"
 THINK_HARDER = "think_harder"
 SWITCH_MODEL = "switch_model"
-# What a caller heard in PC audio may use in the sandbox besides the contained operations
-# (ADR 0043): reads that touch nothing of the PC and keep nothing.
-# The PC's load, specs and volume are looks, not acts (the owner, 2026-12-03): a heard call that
-# would set the volume is refused before (`HEARD_NEVER_CHANGES`).
-SANDBOX_CALLER_READS = frozenset(
-    {"calculate", "time_now", "weather", "stay_quiet", "pc_stats", "pc_volume"}
-)
-# Spotify playback in the sandbox, on the owner's account, for anyone it hears (the owner,
-# 2026-12-03): playing, queueing and controlling it, never its volume or the owner's library.
-SANDBOX_PLAYBACK = frozenset(
-    {
-        "spotify_play",
-        "spotify_queue",
-        "spotify_pause",
-        "spotify_resume",
-        "spotify_next",
-        "spotify_previous",
-        "spotify_seek",
-        "spotify_shuffle",
-        "spotify_repeat",
-        "spotify_now_playing",
-    }
-)
-SANDBOX_NEVER = frozenset({"spotify_set_volume", "spotify_change_volume"})  # for no one there
 
 
 # What a remembered turn keeps of its look-ups, so a follow-up can go back to the same page.
@@ -226,23 +201,12 @@ WORDS_REMINDER = (
     "System check: your last answer had no words. Answer the owner now, in words, from what the "
     "tools returned; if they did not answer it, say so plainly."
 )
-# Operations a request heard in PC audio may never change, granted or not (#81): the owner's
-# volume. A call without arguments only reads it. Shutting down the PC is serious and refused
-# there too, and closing or stopping a program the call did not open is refused by those tools.
-HEARD_NEVER_CHANGES = frozenset({"pc_volume", "spotify_set_volume", "spotify_change_volume"})
-# Of those, called with no argument it only reads: a look-up PC audio may make (ADR 0031).
-HEARD_READS_BARE = frozenset({"pc_volume"})
-# Effects with no target to compare once outside text came into a request (ADR 0042): the volume
-# and the PC's power. Each runs then only if that tool already ran before the text, or the owner
-# said every number of the call (`grounding.asked_amount`).
-BY_EFFECT = frozenset({"pc_power", *HEARD_NEVER_CHANGES})
 # Listings that print paths: a call's `path` argument that is one of the paths a listing printed is
 # not refused by that listing's own text (the path has to come from it). Every listing is kept as
 # outside text, since a file's line, a window title or a process name is for anyone to write.
 PRINTS_PATHS = frozenset({"list_dir", "search_files", "artifact_list"})
 OPEN_APP = "open_app"  # offered where Jarvis can see and open the owner's programs
 READ_FILE = "read_file"  # its heading names the file it read (`grounding.read_path`)
-PATH_ARG = "path"  # the name of an argument that holds a path on the PC (`write_file`)
 
 
 # What a stay_quiet call beside a failed one is told instead: the owner hears of the failure.

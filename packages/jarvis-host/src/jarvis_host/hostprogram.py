@@ -1,8 +1,8 @@
 """How this process starts the Rust programs of `host-rs/` (ADR 0070, 0072, 0073, 0075-0077).
 
 A program gets nothing of this process but one end of a private pair of sockets, as its standard
-input, and the way to the user's systemd if it starts programs itself. When either end closes, the
-other reads its end, so neither outlives the other.
+input (for the engine its standard output, too), and the way to the user's systemd if it starts
+programs itself. When either end closes, the other reads its end, so neither outlives the other.
 
 A program carries a digest of the sources it was built from. One that lies in a checkout is used
 only while that checkout has the same sources, so that no older guard answers after an update.
@@ -198,11 +198,14 @@ def _is_current(said: list[str], checkout: Path) -> bool:
         return False
 
 
-def start(path: Path, theirs: socket.socket, *, session: bool = False) -> Process:
+def start(
+    path: Path, theirs: socket.socket, *, session: bool = False, answers: bool = False
+) -> Process:
     """Start the program at `path` with the socket `theirs`. Its log lines join this process's.
 
-    With `session` it can start scopes with the user's systemd (`SESSION`). A file that cannot be
-    started raises `OSError`.
+    With `session` it can start scopes with the user's systemd (`SESSION`). With `answers` it writes
+    to its standard output, which is then the same socket. A file that cannot be started raises
+    `OSError`.
     """
     env = {name: os.environ[name] for name in SESSION if session and name in os.environ}
     said = ChildLog(path.name, trusted=True)
@@ -210,7 +213,7 @@ def start(path: Path, theirs: socket.socket, *, session: bool = False) -> Proces
         process = subprocess.Popen(
             [str(path)],
             stdin=theirs.fileno(),
-            stdout=subprocess.DEVNULL,
+            stdout=theirs.fileno() if answers else subprocess.DEVNULL,
             stderr=said.fileno(),
             env=env,
             cwd="/",
