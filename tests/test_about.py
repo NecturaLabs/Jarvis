@@ -465,6 +465,16 @@ def test_looking_up_t3_code_runs_no_program(
     assert "T3 Code" in facts(Config(acp=AcpConfig(push_to_t3=True)), "chat", LIMITS)
 
 
+def test_with_a_speech_server_it_does_not_say_voxtype_hears_here() -> None:
+    audio = AudioConfig(speech_server="http://100.64.0.9:8178", transcribe_model="local-model")
+
+    text = facts(Config(audio=audio), "chat", LIMITS)
+
+    assert "the owner's own speech server" in text
+    assert "Voxtype" not in _split(text)[0]
+    assert "local-model" not in text
+
+
 def test_about_reports_the_persona() -> None:
     persona = PersonaConfig(personality="a helper", traits=("calm",), address="sir")
 

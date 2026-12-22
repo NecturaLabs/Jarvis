@@ -50,6 +50,7 @@ SCREEN_LOCK_CACHE_S = 5.0  # how long the answer to "is the screen locked" is ke
 PAUSED_POLL_S = 1.0  # how often a paused PC-audio watcher looks whether Jarvis was resumed
 SCREEN_LOCK_MAX_S = 60.0  # the longest it is kept while the screen stays locked (it doubles)
 SORRY_INTERNAL = "Something went wrong on my side, so that request stopped."
+UNHEARD = "I can't reach what turns speech into text."
 NO_SPEECH = "no speech"  # why a capture that timed out before any speech ended
 END_OF_SPEECH = "end of speech"  # why a capture that ended on trailing silence ended
 WAKING = "One moment, waking up."

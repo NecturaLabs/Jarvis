@@ -712,9 +712,10 @@ the reply and collapse into a step summary once the answer begins.
 **Dictate** (the microphone) adds speech to the message box for up to five minutes. With a speech server set
 ([speech-server.md](speech-server.md)) the words appear while you speak, after what the box already held, and a
 later pass may still correct them. Editing meanwhile keeps your edit: only words said after it are added. Select
-the button again to finish, or send: the message goes once its last words are in. Without a speech server, or
-when it does not answer, the words appear once, when you finish, from Voxtype with the voice's own settings
-(voxtype-web.toml in Jarvis's config folder). With `audio.clean_speech` the noise
+the button again to finish, or send: the message goes once its last words are in. Without a speech server, the
+words appear once, when you finish, from Voxtype with the voice's own settings (voxtype-web.toml in Jarvis's
+config folder). A server that does not answer gives no words, and the page says speech is unavailable. With
+`audio.clean_speech` the noise
 behind your speech is turned down for the words that stay, not for those shown while you speak, so the last pass may
 correct some. The page asks the browser not to remove noise itself
 ([measurements](models.md#turning-noise-down-first)). If the connection breaks, the page uploads the recording it
@@ -1131,7 +1132,7 @@ with Bun) and builds into `packages/jarvis-host/src/jarvis_host/webchat/ui/` via
 **Settings → Diagnostics** opens with **Core**, the services behind Jarvis Web: the page itself, the AI model, web
 search, speech to text, spoken replies and the wake word. Each is **Available** (green), **Degraded**
 (yellow) or **Unavailable** (red). The model is degraded while it loads or requests wait in line for it, and speech
-to text while the speech server is off and this PC does its work. Jarvis checks the search and speech servers at
+to text is unavailable while the speech server is off. Jarvis checks the search and speech servers at
 most every 15 seconds, without searching or transcribing anything. Below it, **Server hardware** shows as bars how busy the PC's processor
 and graphics card are and how much memory and video memory are in use (blue, amber from 70%, red from 90%). Then come
 the version, the terms of use and what is recorded. The page and its API name no

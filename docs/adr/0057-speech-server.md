@@ -1,6 +1,7 @@
 # ADR: Speech to text may run on another machine of the owner's
 
-**Status:** accepted; amended 2026-12-10 (below): `large-v3` with beam search, long recordings in parts
+**Status:** accepted; amended 2026-12-10 (below): `large-v3` with beam search, long recordings in parts; amended
+2026-12-22 (below): no fallback to Voxtype on this PC
 **Date:** 2026-12-10
 **Amends:** [ADR 0005](0005-local-only.md), [ADR 0020](0020-model-on-another-machine.md)
 
@@ -88,6 +89,31 @@ compressed to `q5_0` with `--beam-size 5`, and Jarvis sends a recording of more 
   recordings against 7). A short request is transcribed in about 0.4 s, not the 0.3 s above.
 
 Voxtype on this PC keeps turbo as the fallback.
+
+## Amendment (2026-12-22): the server alone hears
+
+The owner decided that this PC is not the fallback: with `audio.speech_server` set, only the server turns speech
+into text. It replaces the fallback to Voxtype in option 1, in the decision's point on a failing server and in the
+amendment above, and the consequence that requests cost the model what they did before while the server is off.
+Voxtype is not started to transcribe, its settings file is not written and its model file is not read, pinned or
+looked for. With the setting empty nothing changes: Voxtype hears on this PC.
+
+A server that fails now costs the words, so the client tries harder:
+
+- There is no rest after a failure in which recordings are refused unasked: each is sent. Only the calls another
+  soon replaces, live words and the wake word's ping, are tried once and left out for 5 s after a failure.
+- A recording whose connection fails or breaks off, or that gets a 5xx, is sent once more after half a second. An
+  answer that takes too long is not asked for again.
+- The wait for an answer is 20 s, not 5 s: a late answer beats none, and a busy server hears one recording at a
+  time. A stopped request gives up the wait at once.
+
+When that fails too, Jarvis says that it can't reach what turns speech into text, Jarvis Web says speech is
+unavailable, and a video goes on without its sound. `jarvisctl doctor` reports a server that is off as a failed
+check, and `jarvisctl update` still goes on without it.
+
+- **Good:** no transcription runs on the model's card or processor, whatever happens to the server.
+- **Bad:** while the second machine is off, Jarvis hears nothing that needs words. The wake word still wakes it,
+  and typing still works.
 
 ## Related
 

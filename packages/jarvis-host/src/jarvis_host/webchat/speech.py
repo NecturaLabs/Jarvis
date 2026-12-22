@@ -28,6 +28,7 @@ import threading
 import time
 import wave
 from dataclasses import dataclass, field
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
@@ -566,8 +567,18 @@ class Speech:
         return self.speaker is not None or _voice_files(self.cfg)
 
     def hearing(self) -> State:
-        """Whether speech becomes text now; "degraded" is here, while the speech server is off."""
+        """Whether speech becomes text now."""
         return self._models().hearing()
+
+    def not_heard(self) -> tuple[HTTPStatus, str]:
+        """Return what to answer for a recording that got no words.
+
+        With a speech server set it alone turns speech into text, so no words means that is
+        unavailable.
+        """
+        if self.cfg.audio.speech_server:
+            return HTTPStatus.SERVICE_UNAVAILABLE, "Speech is unavailable."
+        return HTTPStatus.UNPROCESSABLE_ENTITY, "Jarvis couldn't make out that recording."
 
 
 @contextlib.contextmanager

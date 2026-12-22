@@ -40,8 +40,9 @@ Passes over a WebSocket, and the wake word in the browser.
 - `speechproc/dictation.py` transcribes the sound since the last cut about every 0.6 s, always with Whisper's full
   window. After 20 s the sound is cut at its quietest moment and the words before it are settled, so a pass takes
   as long in the fifth minute as in the first. A pass that would wait is skipped: whole recordings go first.
-- Live words come only from the speech server. Without one, or when it does not answer, the words come once, at
-  the end, from Voxtype. If the connection fails, the page still holds the recording and uploads it as before.
+- Live words come only from the speech server. Without one, the words come once, at the end, from Voxtype; one
+  that does not answer gives none ([ADR 0057](0057-speech-server.md), amended 2026-12-22). If the connection
+  fails, the page still holds the recording and uploads it as before.
 - Hands-free, the page runs the models `audio.wake_words` names in a worker, on ONNX Runtime's WebAssembly build,
   with their own thresholds. Signed-in people's pages fetch them from the backend and keep them. Before a wake
   word is heard no sound leaves the device and none is kept.

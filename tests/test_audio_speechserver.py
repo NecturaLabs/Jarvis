@@ -1,10 +1,11 @@
-"""Speech to text on another machine of the owner's, and when Voxtype hears instead."""
+"""Speech to text on another machine of the owner's, which alone hears when it is set."""
 
 import http.server
 import io
 import re
 import socket
 import threading
+import time
 import wave
 from typing import TYPE_CHECKING, override
 
@@ -12,11 +13,13 @@ import httpx
 import numpy as np
 import pytest
 
-from jarvis import config
+from jarvis import config, paths
 from jarvis_host import audio as audio_module
 from jarvis_host.audio import speechserver
 from jarvis_host.audio.speechserver import (
-    REST_S,
+    AGAIN_S,
+    PASSING_READ_S,
+    PASSING_REST_S,
     TAILSCALE_LINK,
     SpeechServer,
     SpeechServerError,
@@ -24,7 +27,7 @@ from jarvis_host.audio.speechserver import (
 )
 from jarvis_host.audio.stt import StopRun, stoppable
 from jarvis_host.audioerror import AudioProgramStoppedError
-from jarvis_host.cli import doctor
+from jarvis_host.cli import common, doctor
 from jarvis_host.cli.run import transcribers
 from jarvis_host.media import watch
 
@@ -57,7 +60,14 @@ def _client(
 ) -> tuple[SpeechServer, _Server]:
     server = _Server(reply)
     now = clock or [0.0]
-    return SpeechServer(URL, transport=httpx.MockTransport(server), clock=lambda: now[0]), server
+    client = SpeechServer(
+        URL, transport=httpx.MockTransport(server), clock=lambda: now[0], pause=_no_pause
+    )
+    return client, server
+
+
+def _no_pause(_seconds: float) -> None:
+    """Send a second time at once."""
 
 
 def test_the_words_come_back_on_one_line() -> None:
@@ -156,9 +166,12 @@ def test_a_part_of_a_long_recording_with_nothing_said_adds_no_words() -> None:
     assert client.transcribe(_loud(62), ["en"]) == "Play jazz."
 
 
-def test_a_long_recording_is_heard_here_when_one_part_gets_no_answer() -> None:
-    answers = iter([httpx.Response(200, json={"text": "Play jazz."}), httpx.Response(500)])
-    client = SpeechServer(URL, transport=httpx.MockTransport(lambda _: next(answers)))
+def test_a_long_recording_is_given_up_when_one_part_gets_no_answer_twice() -> None:
+    heard = httpx.Response(200, json={"text": "Play jazz."})
+    answers = iter([heard, httpx.Response(500), httpx.Response(500)])
+    client = SpeechServer(
+        URL, transport=httpx.MockTransport(lambda _: next(answers)), pause=_no_pause
+    )
     with pytest.raises(SpeechServerError):
         client.transcribe(_loud(62), ["en"])
 
@@ -196,18 +209,135 @@ def test_an_answer_that_is_no_transcript_is_an_error(reply: httpx.Response | Exc
         client.transcribe(SOUND, ["en"])
 
 
-def test_a_server_that_failed_is_left_alone_for_a_while() -> None:
+def _answering(*replies: httpx.Response | Exception) -> tuple[SpeechServer, list[float]]:
+    """Return a client of a server that answers with `replies` in turn, and its pauses."""
+    left = list(replies)
+    pauses: list[float] = []
+
+    def serve(_request: httpx.Request) -> httpx.Response:
+        reply = left.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    client = SpeechServer(URL, transport=httpx.MockTransport(serve), pause=pauses.append)
+    return client, pauses
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.ConnectError("refused"),
+        httpx.ConnectTimeout("no route"),
+        httpx.ReadError("reset"),
+        httpx.WriteError("broken pipe"),
+        httpx.RemoteProtocolError("broke off"),
+        httpx.Response(500),
+        httpx.Response(503),
+    ],
+)
+def test_a_recording_the_server_missed_is_sent_a_second_time(
+    failure: httpx.Response | Exception,
+) -> None:
+    client, pauses = _answering(failure, httpx.Response(200, json={"text": "Play jazz."}))
+
+    assert client.transcribe(SOUND, ["en"]) == "Play jazz."
+    assert pauses == [AGAIN_S]
+
+
+def test_a_recording_is_not_sent_a_third_time() -> None:
+    client, server = _client(httpx.ConnectError("off"))
+    with pytest.raises(SpeechServerError):
+        client.transcribe(SOUND, ["en"])
+    assert len(server.sent) == 2
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        httpx.ReadTimeout("slow"),
+        httpx.WriteTimeout("slow"),
+        httpx.Response(404),
+        httpx.Response(200, text="not json"),
+    ],
+)
+def test_what_a_second_try_would_not_mend_is_sent_once(reply: httpx.Response | Exception) -> None:
+    client, server = _client(reply)
+    with pytest.raises(SpeechServerError):
+        client.transcribe(SOUND, ["en"])
+    assert len(server.sent) == 1
+
+
+def test_the_next_recording_is_sent_to_a_server_that_just_failed() -> None:
+    client, server = _client(httpx.ConnectError("off"))
+    with pytest.raises(SpeechServerError):
+        client.transcribe(SOUND, ["en"])
+    server.reply = httpx.Response(200, json={"text": "back"})
+    assert client.transcribe(SOUND, ["en"]) == "back"
+
+
+def test_small_calls_leave_a_server_that_failed_alone_for_a_while() -> None:
     clock = [100.0]
     client, server = _client(httpx.ConnectError("off"), clock)
     with pytest.raises(SpeechServerError):
-        client.transcribe(SOUND, ["en"])
-    clock[0] += REST_S - 1
+        client.transcribe(SOUND, ["en"], passing=True)
+    assert len(server.sent) == 1  # one try: another such call follows soon
+    clock[0] += PASSING_REST_S - 1
+    with pytest.raises(SpeechServerError):
+        client.transcribe(SOUND, ["en"], passing=True)
+    assert len(server.sent) == 1
     with pytest.raises(SpeechServerError):
         client.transcribe(SOUND, ["en"])
-    assert len(server.sent) == 1  # the second request went straight to the fallback
+    assert len(server.sent) == 3  # a whole recording is sent whatever failed before it
     server.reply = httpx.Response(200, json={"text": "back"})
-    clock[0] += 2
-    assert client.transcribe(SOUND, ["en"]) == "back"
+    clock[0] += PASSING_REST_S + 1
+    assert client.transcribe(SOUND, ["en"], passing=True) == "back"
+
+
+def test_a_recording_waits_for_a_busy_server_longer_than_a_small_call_does() -> None:
+    waits: list[float] = []
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        waits.append(request.extensions["timeout"]["read"])
+        return httpx.Response(200, json={"text": "hi"})
+
+    client = SpeechServer(URL, transport=httpx.MockTransport(serve))
+    client.transcribe(SOUND, ["en"])
+    client.transcribe(SOUND, ["en"], passing=True)
+
+    whole, passing = waits
+    assert whole >= 20
+    assert passing == pytest.approx(PASSING_READ_S + 0.1)
+
+
+def test_a_stop_ends_the_wait_for_an_answer_at_once() -> None:
+    stop = StopRun()
+    answer = threading.Event()
+
+    def hang(_request: httpx.Request) -> httpx.Response:
+        stop.stop()
+        answer.wait(5)
+        return httpx.Response(200, json={"text": "too late"})
+
+    client = SpeechServer(URL, transport=httpx.MockTransport(hang))
+    began = time.monotonic()
+    try:
+        with stoppable(stop), pytest.raises(AudioProgramStoppedError):
+            client.transcribe(SOUND, ["en"])
+        assert time.monotonic() - began < 2
+    finally:
+        answer.set()
+
+
+def test_a_stop_before_the_second_try_sends_no_more() -> None:
+    stop = StopRun()
+    server = _Server(httpx.ConnectError("off"))
+    client = SpeechServer(
+        URL, transport=httpx.MockTransport(server), pause=lambda _seconds: stop.stop()
+    )
+    with stoppable(stop), pytest.raises(AudioProgramStoppedError):
+        client.transcribe(SOUND, ["en"])
+    assert len(server.sent) == 1
 
 
 def _said(text: str, code: str) -> httpx.Response:
@@ -324,7 +454,7 @@ def test_a_server_that_goes_on_answering_is_given_up(reply: str) -> None:
 
     with pytest.raises(SpeechServerError):
         client.transcribe(SOUND, ["en"])
-    assert given[0] < 20
+    assert given[0] < 30
 
 
 def test_a_stopped_request_is_not_heard_again_in_another_language() -> None:
@@ -351,18 +481,16 @@ def test_a_stopped_request_gives_no_words() -> None:
 
 
 @pytest.mark.parametrize(
-    ("reply", "read"), [(httpx.Response(200, json={"text": ""}), 0), (httpx.ConnectError("off"), 1)]
+    "reply", [httpx.Response(200, json={"text": ""}), httpx.ConnectError("off")]
 )
-def test_the_wake_word_readies_the_server_or_the_model_here_when_it_is_off(
-    reply: httpx.Response | Exception, read: int
+def test_the_wake_word_readies_the_server_with_one_try(
+    reply: httpx.Response | Exception,
 ) -> None:
     client, server = _client(reply)
-    here: list[None] = []
 
-    client.wake(lambda: here.append(None)).join(5)
+    client.wake().join(5)
 
     assert len(server.sent) == 1
-    assert len(here) == read
 
 
 def test_an_address_has_one_client_in_the_process_and_none_without_one() -> None:
@@ -396,7 +524,7 @@ def test_any_other_address_is_refused(url: str) -> None:
         config.AudioConfig(speech_server=url)
 
 
-# What Jarvis does with one: the server first, Voxtype on this PC when it gives no transcript.
+# What Jarvis does with one: the server alone hears; Voxtype on this PC only when none is set.
 
 LOCAL = "heard here"
 SAMPLES = np.zeros(1600, dtype=np.int16)
@@ -409,7 +537,15 @@ class _Asked:
         self.says = list(says)
         self.calls: list[tuple[str, str]] = []
 
-    def transcribe(self, _samples: object, languages: Sequence[str] = (), prompt: str = "") -> str:
+    def transcribe(
+        self,
+        _samples: object,
+        languages: Sequence[str] = (),
+        prompt: str = "",
+        *,
+        passing: bool = False,
+    ) -> str:
+        assert not passing  # a whole recording is never a passing call
         self.calls.append((",".join(languages), prompt))
         text = self.says.pop(0)
         if text is None:
@@ -455,14 +591,28 @@ def test_a_request_is_heard_by_the_server_and_nothing_runs_here(
     assert not voxtype
 
 
-def test_a_request_the_server_does_not_answer_is_heard_here(
+def _voxtype_files() -> list[str]:
+    return [path.name for path in paths.config_dir().glob("voxtype*.toml")]
+
+
+def test_a_request_the_server_does_not_answer_is_not_heard_here(
     monkeypatch: pytest.MonkeyPatch, voxtype: list[dict[str, object]]
 ) -> None:
     _with_server(monkeypatch, None)
     request, _ = transcribers(config.Config(audio=_audio()), lambda: "Jarvis.")
 
+    with pytest.raises(SpeechServerError):
+        request(SAMPLES)
+    assert not voxtype
+    assert not _voxtype_files()
+
+
+@pytest.mark.usefixtures("voxtype")
+def test_without_a_server_voxtype_hears_on_settings_of_jarviss_own() -> None:
+    request, _ = transcribers(config.Config(), lambda: "")
+
     assert request(SAMPLES) == LOCAL
-    assert [(run["hint"], run["hide_card"]) for run in voxtype] == [("Jarvis.", True)]
+    assert "voxtype.toml" in _voxtype_files()
 
 
 def test_the_server_detects_among_several_languages_and_hears_another_again_in_the_first(
@@ -487,16 +637,16 @@ def test_a_language_not_configured_is_not_taken_from_the_server_either(
     assert not voxtype
 
 
-def test_the_hint_goes_to_the_server_and_not_to_an_engine_here_that_cannot_use_it(
+def test_the_hint_goes_to_the_server_whatever_engine_voxtype_is_set_to(
     monkeypatch: pytest.MonkeyPatch, voxtype: list[dict[str, object]]
 ) -> None:
-    asked = _with_server(monkeypatch, None)
+    asked = _with_server(monkeypatch, "play jazz")
     audio = _audio(transcribe_engine="gguf", transcribe_model="/m/q.gguf")
     request, _ = transcribers(config.Config(audio=audio), lambda: "Jarvis.")
 
-    assert request(SAMPLES) == LOCAL
+    assert request(SAMPLES) == "play jazz"
     assert asked.calls == [("en", "Jarvis.")]
-    assert not voxtype[0]["hint"]
+    assert not voxtype
 
 
 def test_a_videos_sound_is_heard_by_the_server_in_any_language(
@@ -506,10 +656,11 @@ def test_a_videos_sound_is_heard_by_the_server_in_any_language(
     heard = watch.transcriber(_audio())
 
     assert heard(SAMPLES.tobytes(), 90.0) == "bonjour"
-    assert not voxtype
-    assert heard(SAMPLES.tobytes(), 90.0) == LOCAL
+    with pytest.raises(SpeechServerError):
+        heard(SAMPLES.tobytes(), 90.0)
     assert asked.calls == [("", "")] * 2
-    assert voxtype[0]["timeout_s"] == pytest.approx(90.0)
+    assert not voxtype
+    assert not _voxtype_files()
 
 
 @pytest.mark.parametrize("room", [True, False])
@@ -523,6 +674,20 @@ def test_a_videos_sound_keeps_off_a_card_without_room(
     watch.transcriber(config.AudioConfig())(SAMPLES.tobytes(), 90.0)
 
     assert voxtype[0]["hide_card"] is not room
+    assert voxtype[0]["timeout_s"] == pytest.approx(90.0)
+
+
+def test_with_a_server_no_speech_model_here_is_counted_or_looked_for() -> None:
+    audio = _audio(transcribe_model="/models/speech.bin", transcribe_pin=True)
+
+    assert common.speech_model_file(audio) is None
+    assert common.pinned_bytes(audio) == 0
+    checks, _ = doctor.essential_checks(config.Config(audio=audio))
+    assert not any("speech model" in what for _, what, _ in checks)
+    alone, _ = doctor.essential_checks(
+        config.Config(audio=config.AudioConfig(transcribe_model="/models/speech.bin"))
+    )
+    assert any("speech model" in what for _, what, _ in alone)
 
 
 @pytest.mark.parametrize("answers", [True, False])
@@ -537,6 +702,7 @@ def test_the_doctor_says_whether_the_server_answers(
     assert ok is answers
     assert URL in what
     assert "docs/speech-server.md" in fix
+    assert "Voxtype" not in fix
 
 
 @pytest.mark.parametrize(
@@ -563,7 +729,7 @@ def test_asking_whether_it_answers_sends_no_sound(
 def test_an_update_is_not_failed_by_a_server_that_is_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`jarvisctl update` rolls back when an essential check fails; Voxtype still hears."""
+    """`jarvisctl update` rolls back when an essential check fails, and no update mends a server."""
     asked = _with_server(monkeypatch)
     monkeypatch.setattr(asked, "answers", lambda: False, raising=False)
 
@@ -580,7 +746,9 @@ def test_noise_is_turned_down_before_transcribing_only_when_wanted(
     server = _with_server(monkeypatch, "hello")
     answer = server.transcribe
     monkeypatch.setattr(
-        server, "transcribe", lambda sound, *asked: sounds.append(sound) or answer(sound, *asked)
+        server,
+        "transcribe",
+        lambda sound, *asked, **how: sounds.append(sound) or answer(sound, *asked, **how),
     )
     monkeypatch.setattr("jarvis_host.audio.clean.for_hearing", lambda _dir: lambda sound: sound + 7)
 

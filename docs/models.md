@@ -1717,8 +1717,8 @@ What Jarvis gets ready ahead of a request, so the request does not wait for it:
 
 ## Speech to text: Voxtype
 
-With `audio.speech_server` set, a Whisper server on another machine of yours is asked first and Voxtype is the
-fallback; [speech-server.md](speech-server.md) has its setup and measurements.
+With `audio.speech_server` set, a Whisper server on another machine of yours transcribes and Voxtype does not,
+so what follows applies without one; [speech-server.md](speech-server.md) has its setup and measurements.
 
 Jarvis writes each request to a private temporary WAV file and runs `voxtype transcribe`, never the Voxtype
 daemon and never your Voxtype config or recordings. Each run is

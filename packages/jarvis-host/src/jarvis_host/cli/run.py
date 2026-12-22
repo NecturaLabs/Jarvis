@@ -1,7 +1,6 @@
 """`jarvisctl run`: the voice service, its parts wired together."""
 
 import fcntl
-import functools
 import logging
 import os
 import re
@@ -238,8 +237,6 @@ def _voxtype(audio: config.AudioConfig, settings: Path) -> Heard:
         card = cardroom.on_card(engine, model_file)
         every, first = with_card if card else on_cpu
         hide = whisper and not card
-        # Only Whisper reads `--initial-prompt`; another engine would ignore the hint.
-        primed = primed if whisper else ""
         text = transcribe(samples, engine, model, primed, settings=every, hide_card=hide)
         if several and foreign_language(text, languages):
             text = transcribe(samples, engine, model, primed, settings=first, hide_card=hide)
@@ -248,10 +245,11 @@ def _voxtype(audio: config.AudioConfig, settings: Path) -> Heard:
     return heard
 
 
-def on_server(audio: config.AudioConfig) -> Heard | None:
+def on_server(audio: config.AudioConfig, *, passing: bool = False) -> Heard | None:
     """Return what hears a recording on the owner's speech server, or None when none is set.
 
-    It raises `SpeechServerError` when the server does not answer.
+    It raises `SpeechServerError` when the server gives no transcript. `passing` is for words
+    heard while they are said (`SpeechServer.transcribe`).
     """
     from jarvis_host.audio import foreign_language  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
     from jarvis_host.audio.speechserver import speech_server  # ruff: ignore[import-outside-top-level] - as above
@@ -262,28 +260,10 @@ def on_server(audio: config.AudioConfig) -> Heard | None:
     languages = audio.transcribe_languages
 
     def heard(samples: NDArray[np.int16], primed: str) -> str:
-        text = server.transcribe(samples, languages, primed)
+        text = server.transcribe(samples, languages, primed, passing=passing)
         if len(languages) > 1 and foreign_language(text, languages):
-            text = server.transcribe(samples, languages[:1], primed)
+            text = server.transcribe(samples, languages[:1], primed, passing=passing)
         return text
-
-    return heard
-
-
-def _server_first(audio: config.AudioConfig, here: Heard) -> Heard:
-    """Return what hears a recording on the owner's speech server, or with `here` without it."""
-    from jarvis_host.audio.speechserver import SpeechServerError  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
-
-    there = on_server(audio)
-    if there is None:
-        return here
-
-    def heard(samples: NDArray[np.int16], primed: str) -> str:
-        try:
-            return there(samples, primed)
-        except SpeechServerError as exc:
-            log.warning("%s; transcribing on this PC", exc)
-            return here(samples, primed)
 
     return heard
 
@@ -307,18 +287,18 @@ def transcribers(
 ) -> tuple[Transcriber, Transcriber]:
     """Return the request transcriber (with the vocabulary hint) and the plain one (without).
 
-    Both ask the owner's speech server first when one is set (`audio.speech_server`), and Voxtype
-    on this PC when there is none or it does not answer. Voxtype runs with Jarvis's own settings,
-    written here to `settings_file` in Jarvis's config folder; the owner's Voxtype config is never
-    touched. Voxtype rereads the file for each run, so a command trying another engine beside a
-    running Jarvis writes its own. With `audio.clean_speech` the noise behind the speech is turned
-    down first, by what `removal` returns; the recording itself stays as it was for whoever else
-    keeps it.
+    Both ask the owner's speech server when one is set (`audio.speech_server`), and only it: they
+    raise `SpeechServerError` when it gives no transcript. Without one they run Voxtype on this PC
+    with Jarvis's own settings, written here to `settings_file` in Jarvis's config folder; the
+    owner's Voxtype config is never touched. Voxtype rereads the file for each run, so a command
+    trying another engine beside a running Jarvis writes its own. With `audio.clean_speech` the
+    noise behind the speech is turned down first, by what `removal` returns; the recording itself
+    stays as it was for whoever else keeps it.
     """
     from jarvis_host.audio import foreign_language  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
     audio = cfg.audio
-    hear = _server_first(audio, _voxtype(audio, paths.config_dir() / settings_file))
+    hear = on_server(audio) or _voxtype(audio, paths.config_dir() / settings_file)
     clean = removal(cfg) if audio.clean_speech else None
 
     def heard(samples: NDArray[np.int16], primed: str) -> str:
@@ -866,10 +846,10 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     # warm, so the first request does not wait for them.
     if jarvis.ops is not None:
         jarvis.ops.start_refresh(refresh_stop)
-    model_file = speech_model_file(cfg.audio)
+    model_file = speech_model_file(cfg.audio)  # none with a speech server
     read_ahead = FileWarmer(model_file).start  # from the disk while the request is still being said
     server = speech_server(cfg.audio.speech_server)
-    ready_speech = read_ahead if server is None else functools.partial(server.wake, read_ahead)
+    ready_speech = read_ahead if server is None else server.wake
     mic.start()
     pinned = _pin_speech_model(cfg.audio, model_file)  # held for as long as the service runs
     start.phase("audio")
@@ -1199,7 +1179,7 @@ def _pin_speech_model(audio: config.AudioConfig, model_file: Path | None) -> Pin
     """Start holding the speech model's file in memory (`audio.transcribe_pin`); None when not."""
     from jarvis_host.audio import PinOnThread  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
-    if not audio.transcribe_pin:
+    if not audio.transcribe_pin or audio.speech_server:
         return None
     if model_file is None:
         log.warning("audio.transcribe_pin: Jarvis cannot tell which file this speech model is")

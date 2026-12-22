@@ -12,7 +12,7 @@ export interface WakeCallbacks {
   onWords: (words: string) => void;
   onFinal: (heard: Heard) => void;
   onCancelled: () => void;
-  onLost: () => void;
+  onLost: (why?: string) => void;
   onFail: () => void;
   onShare: (share: number) => void;
   onPhrases: (phrases: string[]) => void;
@@ -116,7 +116,7 @@ export async function openWakeListen(api: string, cb: WakeCallbacks): Promise<Wa
   };
   socket.onmessage = ({ data }) => {
     if (closed) return;
-    const event = JSON.parse(String(data)) as { type?: string; text?: string; clip?: string };
+    const event = JSON.parse(String(data)) as { type?: string; text?: string; clip?: string; error?: string };
     if (event.type === "wake") {
       // Never send sound past the local filter for a wake word that this page sent no speech for.
       if (dictating || !wakeExpected(burstAt, Date.now())) {
@@ -141,7 +141,7 @@ export async function openWakeListen(api: string, cb: WakeCallbacks): Promise<Wa
       const wasDictating = dictating;
       dictating = false;
       tell(null);
-      if (wasDictating) cb.onLost();
+      if (wasDictating) cb.onLost(event.error);
     }
   };
 

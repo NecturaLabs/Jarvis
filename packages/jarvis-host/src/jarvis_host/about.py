@@ -275,6 +275,19 @@ def _wake_lines(audio: AudioConfig) -> tuple[str, str]:
     return names, f"Wake word models (LiveKit): {', '.join(audio.wake_words)}."
 
 
+def _speech_to_text(audio: AudioConfig) -> str:
+    if audio.speech_server:
+        return "Speech to text: the owner's own speech server."
+    return "Speech to text: Voxtype, run on this PC."
+
+
+def _speech_model(audio: AudioConfig) -> list[str]:
+    if audio.speech_server:
+        return []
+    engine = f", engine {audio.transcribe_engine}" if audio.transcribe_engine else ""
+    return [f"Speech to text model: {audio.transcribe_model}{engine}."]
+
+
 def _model_lines(config: Config) -> tuple[str, list[str]]:
     """Return the model as a plain line, and the technical lines for the details."""
     if config.strata.mode == "remote":
@@ -409,7 +422,6 @@ def facts(  # ruff: ignore[too-many-parameters] - report context is keyword-only
     wake, wake_detail = _wake_lines(audio)
     overrides = ", ".join(f"{op} {cls}" for op, cls in sorted(bounds.classes.items())) or "none"
     replies = "spoken" if channel == "voice" else "written"
-    engine = f", engine {audio.transcribe_engine}" if audio.transcribe_engine else ""
     where = (
         "one agent on this PC, no hosted model"
         if config.strata.mode == "remote"
@@ -429,7 +441,7 @@ def facts(  # ruff: ignore[too-many-parameters] - report context is keyword-only
         persona_line(config.persona),
         f"This conversation: the {channel}; replies are {replies}.",
         model,
-        "Speech to text: Voxtype, run on this PC.",
+        _speech_to_text(audio),
         _voice_line(config),
         (
             f"Wake word: {wake}; a follow-up within {_seconds(audio.follow_up_s)} needs no wake"
@@ -456,7 +468,7 @@ def facts(  # ruff: ignore[too-many-parameters] - report context is keyword-only
     details = [
         "Licence: GPL-3.0-or-later.",
         *model_details,
-        f"Speech to text model: {audio.transcribe_model}{engine}.",
+        *_speech_model(audio),
         wake_detail,
         (
             f"Files: read in {', '.join(files.read_roots) or 'nowhere'}; written in"

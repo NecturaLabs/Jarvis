@@ -198,19 +198,22 @@ def speech_server_check(cfg: config.Config) -> list[tuple[bool, str, str]]:
     server = speech_server(cfg.audio.speech_server)
     if server is None:
         return []
-    fix = "start it there (docs/speech-server.md); until then Voxtype transcribes on this PC"
+    fix = "start it there (docs/speech-server.md); until then Jarvis can't turn speech into text"
     return [(server.answers(), f"speech server {cfg.audio.speech_server}", fix)]
 
 
 def _whisper_model(cfg: config.Config) -> list[tuple[bool, str, str]]:
     """Return the check that the speech model Jarvis asks Voxtype for is there.
 
-    That is a downloaded Whisper model, or the file a Parakeet, Cohere or GGUF engine is given;
-    other engines keep their models in their own forms, so Voxtype itself reports on those.
+    There is none with a speech server set. Otherwise that is a downloaded Whisper model, or the
+    file a Parakeet, Cohere or GGUF engine is given; other engines keep their models in their own
+    forms, so Voxtype itself reports on those.
     """
     from jarvis_host import audio as audio_module  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
     audio = cfg.audio
+    if audio.speech_server:
+        return []
     name = audio.transcribe_model
     if audio_module.model_in_settings(audio.transcribe_engine, name):
         fix = "download it, or point audio.transcribe_model at the model file"
@@ -768,8 +771,7 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     checks.extend(check for found, _ in programs for check in found)
     notes.extend(note for _, noted in programs for note in noted)
     if cfg.strata.mode != "backend":
-        # Not among the essential ones: without the server Jarvis still hears, so an update that
-        # finds it off is a good one.
+        # Not among the essential ones: no update mends a server that is off, so none is undone.
         checks.extend(speech_server_check(cfg))
         checks.extend(speech_process_checks(cfg, no_service=args.no_service))
     notes.extend(_migration_notes())

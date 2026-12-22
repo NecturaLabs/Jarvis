@@ -210,6 +210,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- With `audio.speech_server` set, only that server turns speech into text: Voxtype on this PC no longer takes
+  over when it fails, and its settings and model are left alone. A recording is sent again once after a failed
+  connection or a 5xx, and waits up to 20 s for a busy server. When that fails too, Jarvis says it can't reach
+  what turns speech into text, Jarvis Web says speech is unavailable, and a video goes on without its sound.
+  With the setting empty nothing changes (ADR 0057).
 - `jarvisctl --version` and `--help` answer several times faster: a command's code loads only
   once the command line is read.
 - Jarvis Web starts on each message sooner: the process that answers it no longer loads the

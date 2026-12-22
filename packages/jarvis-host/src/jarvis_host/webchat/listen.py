@@ -234,7 +234,7 @@ def _converse(link: Link, dictation: Listening, listener: Listener) -> None:
         _follow(link, dictation, listener.alive)
         finish(link, listener, dictation)
     except HearingError as exc:
-        could_not_hear(link, exc)
+        could_not_hear(link, listener, exc)
     link.close()
 
 
@@ -263,15 +263,18 @@ def finish(link: Link, listener: Listener | WakeListener, dictation: Listening) 
             else ""
         )
     except (HearingError, OSError) as exc:
-        could_not_hear(link, exc)
+        could_not_hear(link, listener, exc)
     else:
         link.send("final", text=words, clip=clip)
 
 
-def could_not_hear(link: Link, why: Exception) -> None:
+def could_not_hear(link: Link, listener: Listener | WakeListener, why: Exception) -> None:
     """Tell the page that nothing came of its recording."""
     log.warning("a dictation could not be finished: %s", type(why).__name__)
-    link.send("error", error="Jarvis couldn't make out that recording.")
+    error = "Jarvis couldn't make out that recording."
+    if isinstance(why, HearingError):
+        error = listener.speech.not_heard()[1]
+    link.send("error", error=error)
 
 
 def _until_stopped(link: Link, dictation: Listening, alive: Callable[[], bool]) -> Iterator[None]:

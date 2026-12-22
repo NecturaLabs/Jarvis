@@ -484,13 +484,12 @@ class RemoteEngine:
 
     def hearing(self) -> State:
         """Whether speech becomes text now; it does not without the process."""
-        states: dict[object, State] = {"available": "available", "degraded": "degraded"}
         try:
             state = self._client.ask("status", patient=False).get("hearing")
         except OSError as exc:
             log.debug("the speech process does not say whether it hears: %s", exc)
             return "unavailable"
-        return states.get(state, "unavailable")
+        return "available" if state == "available" else "unavailable"
 
 
 @contextlib.contextmanager

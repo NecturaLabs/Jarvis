@@ -3497,7 +3497,7 @@ export function App() {
       changeView("chat");
     },
     onAsked: submitAsked,
-    onLost: () => setErrorText("Jarvis couldn’t hear your request: the connection failed. Say it again."),
+    onLost: (why) => setErrorText(why ?? "Jarvis couldn’t hear your request: the connection failed. Say it again."),
   });
   const listening = ["loading", "listening", "held", "hearing"].includes(handsFree.view.kind);
   listeningRef.current = listening;

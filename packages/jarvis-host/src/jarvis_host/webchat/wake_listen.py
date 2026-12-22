@@ -219,7 +219,7 @@ def _dictate_turn(link: Link, listener: WakeListener, initial_pcm: bytes) -> Non
             if _collect(link, listener, initial_pcm, dictation):
                 finish(link, listener, dictation)
     except HearingError as exc:
-        could_not_hear(link, exc)
+        could_not_hear(link, listener, exc)
     except SpeechBusyError:
         link.send("error", error="Jarvis is already listening to you.")
     except SpeechError:

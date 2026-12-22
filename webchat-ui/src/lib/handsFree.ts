@@ -17,7 +17,7 @@ export interface Parts {
     onWords: (words: string) => void;
     onFinal: (heard: Heard) => void;
     onCancelled: () => void;
-    onLost: () => void;
+    onLost: (why?: string) => void;
     onFail: () => void;
     onShare: (share: number) => void;
   }): Promise<WakeListenSession>;
@@ -36,8 +36,8 @@ export interface Told {
   state(state: HandsFreeState): void;
   woken(): void;
   asked(heard: Heard): void;
-  /** The connection failed while a request was being said. */
-  lost(): void;
+  /** A request being said was lost: `why` in the server's words, none when the connection failed. */
+  lost(why?: string): void;
 }
 
 /**
@@ -85,10 +85,10 @@ export class HandsFree {
           this.hearing = false;
           this.listen();
         },
-        onLost: () => {
+        onLost: (why) => {
           if (this.stopped) return;
           this.hearing = false;
-          this.told.lost();
+          this.told.lost(why);
           this.listen();
         },
         onFail: () => this.fail("Listening for the wake word stopped working. Turn it on again."),

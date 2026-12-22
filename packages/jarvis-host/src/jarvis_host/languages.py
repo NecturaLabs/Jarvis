@@ -256,7 +256,7 @@ class Engine:
     @property
     def shown(self) -> str:
         """The engine and model as one says them: `whisper small.en`."""
-        return f"{self.engine or 'whisper'} {Path(self.model).name or self.model}"
+        return f"{self.engine or 'whisper'} {Path(self.model).name or self.model}".strip()
 
     def hears(self, code: str) -> bool | None:
         """Whether the engine hears `code`; None when Jarvis cannot tell."""
@@ -288,6 +288,8 @@ def _parakeet(model: str) -> tuple[frozenset[str] | None, str]:
 
 def engine(audio: config.AudioConfig) -> Engine:
     """Return the engine and model `audio` sets, with the languages Jarvis knows it hears."""
+    if audio.speech_server:
+        return Engine("speech server", "", None, "the speech server's own model decides that")
     name, model = audio.transcribe_engine, audio.transcribe_model
     file = Path(model).name.lower()
     codes: frozenset[str] | None

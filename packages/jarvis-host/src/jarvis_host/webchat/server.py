@@ -1301,7 +1301,7 @@ class Handler(HttpHandler):
                 "Wait for your previous recording to finish transcribing.",
             )
         except SpeechError:
-            self._error(HTTPStatus.UNPROCESSABLE_ENTITY, "Jarvis couldn't make out that recording.")
+            self._error(*speech.not_heard())
         else:
             self._json({"text": words, "clip": clip})
 
