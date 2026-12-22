@@ -96,7 +96,10 @@ type _Make = Callable[..., _Program]
 
 
 @pytest.fixture
-def program(tmp_path: Path) -> Iterator[_Make]:
+def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Make]:
+    monkeypatch.setattr(
+        hostprogram, "END_S", 1.0
+    )  # some of the scripts end only when they are killed
     made: list[_Program] = []
 
     def make(body: str, version: str = _VERSION) -> _Program:
@@ -278,8 +281,10 @@ def test_a_call_past_its_time_is_cancelled_and_not_asked_for_again(program: _Mak
 
     with pytest.raises(TimeoutError):
         _ask(script.link, within=0.3)
-    script.link.close()
 
+    until = time.monotonic() + 5
+    while len(script.told) < 3 and time.monotonic() < until:
+        time.sleep(0.01)  # it is ended behind the call's back, and writes down what it was told
     call, cancel = script.told[1:]
     assert cancel == {"type": "cancel", "id": call["id"]}
 
