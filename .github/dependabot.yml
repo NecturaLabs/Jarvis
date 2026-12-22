@@ -24,9 +24,10 @@ updates:
     groups:
       actions-minor-and-patch:
         update-types: [minor, patch]
-  # The host's Rust program `jarvis-web` holds a network address.
+  # The host's Rust programs, one of which holds a network address, and the terminal client. They are one entry:
+  # host-rs builds crates of cli-rs, and both pin exact versions, so a shared crate has to move in both at once.
   - package-ecosystem: cargo
-    directory: /host-rs
+    directories: [/cli-rs, /host-rs]
     labels: [dependencies]
     schedule:
       interval: weekly
@@ -35,6 +36,33 @@ updates:
     open-pull-requests-limit: 5
     groups:
       cargo-minor-and-patch:
+        update-types: [minor, patch]
+      cargo-major:
+        group-by: dependency-name
+        update-types: [major]
+  # Jarvis Web's page. The built page is committed: rebuild it on the proposed branch.
+  - package-ecosystem: bun
+    directory: /webchat-ui
+    labels: [dependencies]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      page-minor-and-patch:
+        update-types: [minor, patch]
+  # The REA command line that coding sessions may use. docs/configuration.md names its version.
+  - package-ecosystem: bun
+    directory: /tools/rea
+    labels: [dependencies]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      rea-minor-and-patch:
         update-types: [minor, patch]
   # The pinned SearXNG image (deploy/searxng/compose.yaml); its digest moves with the tag.
   - package-ecosystem: docker-compose

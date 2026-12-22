@@ -53,6 +53,8 @@ pub struct Told {
     via: Via,
     began: Instant,
     ended: (Outcome, &'static str),
+    /// An answer that is made while it is sent, for the line at its end.
+    sending: Option<(Wanted, StatusCode)>,
 }
 
 impl Told {
@@ -63,6 +65,7 @@ impl Told {
             via,
             began: Instant::now(),
             ended: (Outcome::Stopped, ""),
+            sending: None,
         }
     }
 
@@ -87,6 +90,11 @@ impl Told {
             .count("status", status.as_u16().into())
             .outcome(outcome)
             .write();
+    }
+
+    /// As `answered`, once the answer is sent or its reader is gone.
+    pub fn sending(&mut self, wanted: &Wanted, status: StatusCode) {
+        self.sending = Some((wanted.clone(), status));
     }
 
     /// Logs a request that changed something and then failed, so that it has no answer.
@@ -168,6 +176,9 @@ impl Told {
 
 impl Drop for Told {
     fn drop(&mut self) {
+        if let Some((wanted, status)) = self.sending.take() {
+            self.answered(&wanted, status);
+        }
         let (outcome, why) = self.ended;
         let level = match outcome {
             Outcome::Failed => Level::Warning,

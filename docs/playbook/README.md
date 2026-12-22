@@ -36,9 +36,10 @@ fails or is skipped.
 
 ## Upkeep
 
-- Dependabot proposes package and action updates weekly, a week after each release (`cooldown`). The Python
-  interpreter (`.python-version`, `requires-python`) has no Dependabot ecosystem: bump it by hand, with the CI
-  run on the new version.
+- Dependabot proposes package and action updates weekly, a week after each release (`cooldown`). An update of
+  the page's packages fails CI until the page is rebuilt on its branch: `bun install --cwd webchat-ui`, then
+  `bun run --cwd webchat-ui build`, and commit what changed. The Python interpreter (`.python-version`,
+  `requires-python`) has no Dependabot ecosystem: bump it by hand, with the CI run on the new version.
 - [session-transitions.md](session-transitions.md): what Jarvis does at a lock, suspend, lost microphone
   or missing model drive, what was seen, and how to check each.
 - `tools/idle_check.py --unit jarvis.service --unit jarvis-strata.service` measures the "no CPU or GPU while

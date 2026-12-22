@@ -532,14 +532,14 @@ def test_doctor_says_whom_the_engine_answers_and_whether_it_can(tmp_path: Path) 
 
     path = tmp_path / "jarvis-engine"
     more: dict[str, Any] = {"engine_program": str(path)}
-    assert check(**more) == ([], [])
-    assert check(engine="rust", **more)[1][0].startswith("note the Rust engine for all accounts in")
+    assert check(engine="python", **more) == ([], [])
+    assert check(**more)[1][0].startswith("note the Rust engine for all accounts in")
     path.write_text(f"#!/bin/sh\necho jarvis-engine 0.1.0 protocol {enginelink.PROTOCOL}\n")
     path.chmod(0o755)
-    ((ok, what, _),), _ = check(engine_accounts=["a@tides.example"], **more)
+    ((ok, what, _),), _ = check(engine="python", engine_accounts=["a@tides.example"], **more)
     assert (ok, what) == (True, "the Rust engine for 1 of the accounts in Jarvis Web")
     path.write_text("#!/bin/sh\necho jarvis-engine 0.1.0 protocol 0\n")
-    ((ok, what, fix),), _ = check(engine="rust", engine_accounts=["a@tides.example"], **more)
+    ((ok, what, fix),), _ = check(engine_accounts=["a@tides.example"], **more)
     assert not ok
     assert "all accounts but 1" in what
     assert "host-rs/Cargo.toml" in fix
