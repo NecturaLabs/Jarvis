@@ -90,7 +90,10 @@ fn own_notes(progress: &Progress, asked: &str) -> bool {
         Some("assistant" | "tool") => true,
         _ => false,
     };
-    window.steers.len() == steers.len()
+    window.shortened.keys().all(|&at| {
+        work.get(at)
+            .is_some_and(|message| message["role"] == "tool")
+    }) && window.steers.len() == steers.len()
         && window
             .steers
             .iter()
@@ -195,6 +198,15 @@ impl<H: Host> Runtime<H> {
         work.truncate(lasting(progress));
         shorten(work);
         saved["rejected"] = Value::Null;
+        // The tasks in it are the model's words, which no later process could tell from others.
+        for message in saved["messages"].as_array_mut().into_iter().flatten() {
+            let text = message["content"]
+                .as_str()
+                .filter(|_| message["role"] == "user");
+            if let Some(text) = text.and_then(notes::without_tasks) {
+                message["content"] = json!(text);
+            }
+        }
         // A later process would not know another note as the engine's.
         debug_assert!(
             serde_json::from_value(saved.clone())

@@ -49,12 +49,15 @@ fn an_answer_that_says_the_same_over_and_over_stops_going_on() {
     }
     let line = "And the tide comes in. ";
     assert_eq!(looped_at(&format!("Well. {}", line.repeat(4))), None);
-    let text = format!("Well. {}And the ti", line.repeat(9));
+    // A table can have the same row a few times.
+    let row = "| Monday | closed | closed | closed |\n";
+    assert_eq!(looped_at(&row.repeat(20)), None);
+    let text = format!("Well. {}And the ti", line.repeat(60));
     let kept = &text[..looped_at(&text).unwrap()];
     assert_eq!(kept.matches("comes in").count(), 4, "{kept}");
     // Only its end counts.
     assert_eq!(
-        looped_at(&format!("{}Then it went out again.", line.repeat(9))),
+        looped_at(&format!("{}Then it went out again.", line.repeat(60))),
         None
     );
     let said = answer(vec![cut(&text), say("never asked for")], |_| {});
@@ -86,6 +89,31 @@ fn what_was_written_stays_when_the_rest_cannot_come() {
         rt.context = 32768
     });
     assert_eq!(said, format!("{}{END}", long.trim_end()));
+}
+
+#[test]
+fn a_call_in_place_of_the_rest_keeps_the_words_beside_it() {
+    let mut call = calls(&[("run_command", json!({"command":"ls"}))]);
+    call["choices"][0]["message"]["content"] = json!(" three.");
+    let (mut rt, world) = chat(vec![cut("One two"), call]);
+    let said = rt.turn("Tell me", &AtomicBool::new(false), &mut person(|_| "once"));
+    assert_eq!(said.unwrap(), format!("One two three.{END}"));
+    assert!(world.ran.borrow().is_empty());
+}
+
+#[test]
+fn every_answer_of_a_request_has_all_its_parts() {
+    // The first one is rejected, as nothing was sent.
+    let long = |text: &str, end: &str| {
+        let parts = (0..10).map(|n| cut(&format!("{text} {n}. ")));
+        parts.chain([say(end)]).collect::<Vec<_>>()
+    };
+    let script = [long("Tide", "I sent the email."), long("Ebb", "End.")].concat();
+    let said = answer(script, |_| {});
+    assert!(
+        said.starts_with("Ebb 0.") && said.ends_with("Ebb 9. End."),
+        "{said}"
+    );
 }
 
 #[test]

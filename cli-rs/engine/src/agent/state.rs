@@ -93,7 +93,7 @@ impl Turn {
             }
             _ => {
                 let key = digest(&format!("{name}:{args}"));
-                if name == "run_command" {
+                if self.given.kind(name) == "run_command" {
                     self.command_keys.insert(key.clone());
                 }
                 if self.given.defined(name).is_some() && !self.given.acts(name) {
@@ -157,16 +157,17 @@ impl Turn {
         args: &Value,
         result: &Value,
     ) {
+        let kind = self.given.kind(name);
         // What a defined tool shows can change with any action.
         let acted = result["ok"] == true && self.given.acts(name);
         let own = digest(&format!("{name}:{args}"));
-        let changed = name == "run_command" && result["started"] == true
-            || name == "write_file" && result["ok"] == true;
-        if changed || name.starts_with("preview_") && result["ok"] != true {
+        let changed = kind == "run_command" && result["started"] == true
+            || kind == "write_file" && result["ok"] == true;
+        if changed || kind.starts_with("preview_") && result["ok"] != true {
             for key in self.view_keys.drain() {
                 self.seen.remove(&key);
             }
-        } else if acted && !name.starts_with("preview_") && name != "serve_site" {
+        } else if acted && !kind.starts_with("preview_") && kind != "serve_site" {
             for key in self.view_keys.extract_if(|key| *key != own) {
                 self.seen.remove(&key);
             }
@@ -176,12 +177,12 @@ impl Turn {
                 self.seen.remove(&key);
             }
         }
-        if name == "run_command" && result["started"] == true {
+        if kind == "run_command" && result["started"] == true {
             for key in self.file_reads.drain().flat_map(|(_, keys)| keys) {
                 self.seen.remove(&key);
             }
         }
-        if !matches!(name, "read_file" | "write_file") {
+        if !matches!(kind, "read_file" | "write_file") {
             return;
         }
         let Some(path) = args["path"].as_str().and_then(revision_key) else {
@@ -224,9 +225,11 @@ impl Turn {
     pub(super) fn observe(&mut self, name: &str, result: &Value, fresh: bool, last: bool) {
         self.note_progress(name, result["ok"] == true, fresh);
         if fresh && (result["ok"] == true || result["dispatched"] == true) {
-            self.searches.record(name, result["ok"] == true);
+            self.searches
+                .record(self.given.kind(name), result["ok"] == true);
         }
-        if name == "run_command" && result["ends"] == true && result["ok"] != true {
+        if self.given.kind(name) == "run_command" && result["ends"] == true && result["ok"] != true
+        {
             if result["reason"] == "shell_check" && self.pending > 0 && !last {
                 self.inspection_only = true;
             } else {
@@ -416,18 +419,22 @@ impl Turn {
         matches!(
             self.edit_requested,
             Some(intent::Vote::Answer | intent::Vote::Incomplete)
-        ) && !(self.interactive_auto && matches!(name, "write_file" | "run_command"))
-            && (matches!(name, "write_file" | "run_command" | "serve_site")
-                || self.given.acts(name))
+        ) && self.changes(name)
+            // These two are looked at one by one where they run.
+            && !(self.interactive_auto
+                && matches!(name, "write_file" | "run_command")
+                && self.given.defined(name).is_none())
     }
     pub(super) fn blocked_after_denial(&self, name: &str) -> bool {
-        matches!(name, "run_command" | "write_file" | "serve_site")
-            || self.given.acts(name)
-            || name.starts_with("web_")
-            || name.starts_with("reddit_")
+        self.changes(name) || self.given.outward(name)
+    }
+    fn changes(&self, name: &str) -> bool {
+        self.given.acts(name)
+            || matches!(name, "run_command" | "write_file" | "serve_site")
+                && self.given.defined(name).is_none()
     }
     pub(super) fn offered(&self, name: &str) -> bool {
-        if self.searches.exhausted(name)
+        if self.searches.exhausted(self.given.kind(name))
             || self.vetoed(name)
             || self.denied && self.blocked_after_denial(name)
         {

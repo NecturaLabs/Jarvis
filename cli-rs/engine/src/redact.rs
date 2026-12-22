@@ -3,7 +3,7 @@ use regex::Regex;
 
 pub fn redacted(text: &str) -> String {
     static MASK: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
-        Regex::new(r"(?is)-----BEGIN[A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END[A-Z0-9 ]*PRIVATE KEY-----|$)|\b(?:\w*token|api[_-]?key|password|secret)=[^/\\\s]+|\bbearer +[A-Za-z0-9._~+/-]{16,}=*|(?:gh[pousr]_|github_pat_|sk-|xox[abprs]-)[a-z0-9_-]{10,}|A[KS]IA[0-9A-Z]{16}|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}|://[^\s:/@]+:[^\s/@]+@").unwrap()
+        Regex::new(r"(?is)-----BEGIN[A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END[A-Z0-9 ]*PRIVATE KEY-----|$)|\b(?:\w*token|\w*api[_-]?key|\w*password|\w*secret)=[^/\\\s]+|\bbearer +[A-Za-z0-9._~+/-]{16,}=*|(?:gh[pousr]_|github_pat_|sk-|xox[abprs]-)[a-z0-9_-]{10,}|A[KS]IA[0-9A-Z]{16}|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}|://[^\s:/@]+:[^\s/@]+@").unwrap()
     });
     if jarvis_secrets::credential_input(text) {
         return "[redacted]".into();

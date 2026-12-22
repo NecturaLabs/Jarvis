@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from jarvis.agent import Agent, Hooks, Limits
+from jarvis.agent.constants import STOPPED_REPLY
 from jarvis.audit import AuditLog
 from jarvis.noaction import no_action_operation
 from jarvis.operations import (
@@ -118,13 +119,18 @@ class Played:
         """Return what the case expects and did not get."""
         turn = self.agent.memory.turns[-1] if self.agent.memory.turns else None
         texts = [str(m.get("content")) for m in self.read]
+        # A stopped request ends without words, or with what it had done.
+        stopped = not self.answer or self.answer.startswith(STOPPED_REPLY)
         got = {
             "ran": self.ran,
             "answer": self.answer,
             "outside": bool(turn and turn.outside),
             "kept": turn.request if turn else "",
-            "outcome": "stopped" if self.stopped else "completed",
+            "outcome": "stopped" if stopped else "completed",
         }
+        # The reasons of a refusal are the engine's own words. What did not run is in `ran`.
+        unknown = expected.keys() - got.keys() - {"refused", "unsaid", "tells"}
+        assert not unknown, unknown
         wrong = [
             f"{key}: wanted {want!r}, got {got[key]!r}"
             for key, want in expected.items()

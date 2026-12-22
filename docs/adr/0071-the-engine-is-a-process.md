@@ -111,6 +111,7 @@ checkpoint alone holds could be lowered, so the other side keeps its own record 
 - what the user refused
 - in the mode `auto_edit`, whether the user asked for a change to files. A changed answer lets an edit run without a question
 - how many steps, calls and how much time the request has used
+- the effort, where a tool raised it. A higher one costs at most the `thinking_raised_tokens` of `limits`
 
 If a checkpoint cannot be read, the request fails and its words stay in the chat. The format has a number, a stored example
 of each format is read in the tests, and a new field gets a default.

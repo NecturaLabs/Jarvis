@@ -253,7 +253,8 @@ impl<H: Host> Runtime<H> {
             .clone();
         let spec = &spec;
         // A page could ask to put files where anyone can read them.
-        if name == "site_change"
+        if known
+            && name == "site_change"
             && !t.outside.is_empty()
             && matches!(
                 args["action"].as_str(),
@@ -275,7 +276,8 @@ impl<H: Host> Runtime<H> {
                 return Ok(denial("denied"));
             }
         }
-        if name == "web_read"
+        if known
+            && name == "web_read"
             && let Some(url) = args["url"].as_str()
         {
             let address = url::Url::parse(url)
@@ -294,7 +296,7 @@ impl<H: Host> Runtime<H> {
             }
             return Ok(result);
         }
-        if name == "web_search" && args["read"].is_u64() {
+        if known && name == "web_search" && args["read"].is_u64() {
             return self.search_and_read(args, t, cancel, ui);
         }
         self.host.execute(

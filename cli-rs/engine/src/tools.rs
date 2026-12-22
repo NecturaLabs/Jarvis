@@ -50,6 +50,18 @@ fn free_text<'a>(field: &Value, value: &'a Value, out: &mut Vec<&'a str>) {
         _ => {}
     }
 }
+/// Where the text of a result of the catalog's tools comes from.
+pub fn origin(name: &str) -> &'static str {
+    if name.starts_with("web_") || name.starts_with("reddit_") {
+        "web"
+    } else if name == "run_command" {
+        "shell"
+    } else if name.starts_with("spotify_") {
+        "spotify"
+    } else {
+        "file"
+    }
+}
 pub fn media(name: &str) -> bool {
     name.starts_with("preview_") || name == "serve_site"
 }

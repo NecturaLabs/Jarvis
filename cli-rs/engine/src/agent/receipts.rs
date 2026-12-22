@@ -178,10 +178,7 @@ pub(super) fn masked(value: &Value) -> Value {
         Value::Object(fields) => {
             let fields = fields.iter().map(|(key, value)| {
                 // `password: hunter2` is known by its name alone.
-                let named = value.as_str().is_some_and(|text| {
-                    let first = text.split_whitespace().next().unwrap_or_default();
-                    !first.is_empty() && redacted(&format!("{key}={first}")) == "[redacted]"
-                });
+                let named = !value.is_null() && redacted(&format!("{key}=x")) == "[redacted]";
                 let shown = if named {
                     json!("[redacted]")
                 } else {

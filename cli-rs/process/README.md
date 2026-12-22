@@ -99,7 +99,9 @@ came first, `finish` says so instead, and nothing may take the request up again.
   the work itself. `origin` says where the results come from: `own` is Jarvis's own text, `file` and `shell` are the user's
   files and commands, any other word is text from outside, and so is a result without it. Such a tool runs only
   `there`, and the engine keeps to the same rules with it: arguments, modes, approvals, targets and restarts. A
-  schema it cannot check is refused. It cannot stand for `use_tools`, `todo_write` or `no_action`.
+  schema it cannot check is refused. Its name decides nothing about what it may do. Under a name of the catalog, with the same
+  `effect` and an `origin` like that tool's (`web` for `web_search`, `shell` for `run_command`), it also gets the help the engine
+  has for that tool, such as a hint after searches that find nothing new, and its results count in `proof` in the same way. It cannot stand for `use_tools`, `todo_write` or `no_action`.
 - **A `description`** in a tool that runs `here` replaces the words of the catalog about it, which tell of the user's own
   computer. Its arguments and rules stay.
 - **`origin`** in the result of a defined tool replaces the one of its definition for this result. What counts as writing

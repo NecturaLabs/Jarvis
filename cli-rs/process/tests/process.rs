@@ -2306,6 +2306,9 @@ fn the_end_says_what_was_seen_of_the_work() {
     assert_eq!(seen("r2", &looks), proof("r2", true, &[]));
     let looks = [("browser_open", true), ("import_file", true)];
     assert_eq!(seen("r3", &looks), proof("r3", false, &[]));
+    // One that failed or was cut off may have written some of it.
+    let looks = [("browser_open", true), ("import_file", false)];
+    assert_eq!(seen("r5", &looks), proof("r5", false, &["import_file"]));
     let looks = [("browser_open", true), ("browser_open", false)];
     assert_eq!(seen("r4", &looks), proof("r4", false, &["preview"]));
 }
@@ -2345,6 +2348,57 @@ fn a_defined_tool_is_known_by_its_definition_and_not_by_its_name() {
         other.answer(&ask, "approval", no);
         other.reply("Not done.");
         other.next("finish");
+    }
+    // What it reads is told as its definition says, and goes to the other side as it came.
+    for name in [
+        "workspace_look",
+        "web_search",
+        "web_read",
+        "artifact_look",
+        "look_up",
+    ] {
+        let mut look = definition(name, false, json!({"origin":"file"}));
+        let fields = "/definition/schema/function/parameters/properties";
+        look.pointer_mut(fields).unwrap()["read"] = json!({"type":"integer","maximum":5});
+        other.start(name, "Look it up", json!({"tools":[look]}));
+        let args = json!({"query":"tide","read":2});
+        other.calls(name, args.clone());
+        let ask = other.next("tool_call");
+        assert_eq!(ask["args"], args, "{name}");
+        other.answer(
+            &ask,
+            "tool_result",
+            json!({"result":{"ok":true,"text":"High"}}),
+        );
+        let told = other.reply("High.");
+        assert_eq!(last(&told), "<data origin=\"file\">High</data>", "{name}");
+        let turn = &other.next("finish")["turn"];
+        assert_eq!(
+            (&turn["outside"], &turn["private"]),
+            (&json!(""), &json!(true)),
+            "{name}"
+        );
+    }
+    // After a no, only what stays here is offered.
+    for name in ["web_lookup", "net_lookup"] {
+        for (origin, stays) in [("web", false), ("file", true)] {
+            let tools = json!([
+                definition(name, false, json!({"origin":origin})),
+                definition("send", true, json!({})),
+            ]);
+            let request = format!("{name}-{origin}");
+            other.start(&request, "Send it", json!({"tools":tools}));
+            other.calls("send", json!({"query":"taxes.pdf"}));
+            let ask = other.next("approve");
+            other.answer(
+                &ask,
+                "approval",
+                json!({"hash":ask["hash"],"answer":"deny"}),
+            );
+            let call = other.reply("Not sent.");
+            assert_eq!(offered(&call).contains(&name), stays, "{request}");
+            other.next("finish");
+        }
     }
     // Notes reach every later chat, so their checks are the engine's.
     let remember = definition("remember", true, json!({}));
