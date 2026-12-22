@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 from jarvis.transcript import SESSION_ID, SUFFIX, freeze_transcript, session_of
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -171,12 +172,18 @@ def restore_recording(clip: Path) -> bool:
     return True
 
 
-def start_sweeper(profiles: Path, stop: threading.Event) -> threading.Thread:
-    """Freeze quiet sessions soon after the service starts, then every `SWEEP_EVERY_S`."""
+def start_sweeper(
+    profiles: Path, stop: threading.Event, forget_unsent: Callable[[Path], None]
+) -> threading.Thread:
+    """Freeze quiet sessions soon after the service starts, then every `SWEEP_EVERY_S`.
+
+    `forget_unsent` deletes the recordings below `profiles` that waited too long to be sent.
+    """
 
     def sweep() -> None:
         wait = FIRST_SWEEP_S
         while not stop.wait(wait):
+            forget_unsent(profiles)
             try:
                 if frozen := freeze_quiet_sessions(profiles):
                     log.info("compressed %d quiet web chat sessions", frozen)

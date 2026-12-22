@@ -860,14 +860,16 @@ def test_a_request_after_the_wake_word_is_never_scored_as_one(
             assert frames_at_end == list(range(1, turn + 1))
 
 
-def test_a_computer_dictates_over_its_own_socket(computer: Computer) -> None:
+def test_a_computer_dictates_and_its_recording_is_not_kept(
+    computer: Computer, tmp_path: Path
+) -> None:
     with computer.socket("/gateway/v1/listen") as ws:
         assert ws.receive() == {"type": "ready"}
         ws.send_bytes(LOUD.tobytes() * 25)
         ws.send_json({"type": "stop"})
-        final = _final(ws)
-        assert (final["type"], final["text"]) == ("final", "play some jazz")
+        assert _final(ws) == {"type": "final", "text": "play some jazz", "clip": ""}
         assert isinstance(ws.next(), CloseConnection)
+    assert not list(tmp_path.glob("profiles/*/state/jarvis/speech/pending/*"))
 
 
 def test_unavailable_voice_endpoints_refuse_a_computer(
