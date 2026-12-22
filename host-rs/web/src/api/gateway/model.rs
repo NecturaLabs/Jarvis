@@ -2,7 +2,10 @@
 //! a word of which model answers.
 
 use std::{
-    sync::{Mutex, PoisonError},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -86,8 +89,15 @@ impl TryFrom<Told> for Model {
 }
 
 impl Model {
-    /// Sends a request and waits for the head of the answer.
-    pub async fn ask(&self, method: Method, path: &str, body: Bytes) -> Result<Reply, Trouble> {
+    /// Sends a request and waits for the head of the answer. From when it `begins`, the model server
+    /// may be at work on it.
+    pub async fn ask(
+        &self,
+        method: Method,
+        path: &str,
+        body: Bytes,
+        begins: &AtomicBool,
+    ) -> Result<Reply, Trouble> {
         let mut request = Request::builder()
             .method(method)
             .uri(format!("{}{path}", self.base))
@@ -101,6 +111,7 @@ impl Model {
                 Some(sender) => (sender, false),
                 None => (self.connect().await?, true),
             };
+            begins.store(true, Ordering::Relaxed);
             let sent = timeout(self.patience, sender.try_send_request(request)).await;
             match sent.map_err(|_| Trouble::Lost)? {
                 Ok(reply) => {
@@ -119,7 +130,10 @@ impl Model {
                 }
                 Err(mut failed) => match failed.take_message() {
                     // The server closed a kept connection before anything was sent on it.
-                    Some(unsent) if !is_new => request = unsent,
+                    Some(unsent) if !is_new => {
+                        begins.store(false, Ordering::Relaxed);
+                        request = unsent;
+                    }
                     _ => return Err(Trouble::Lost),
                 },
             }

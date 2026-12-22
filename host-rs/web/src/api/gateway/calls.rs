@@ -4,7 +4,10 @@
 
 use std::{
     collections::BTreeMap,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -35,7 +38,7 @@ use crate::{
     told,
 };
 
-const BUSY_RETRY: &str = "2";
+pub const BUSY_RETRY: &str = "2";
 /// How long a computer may take nothing of its answer.
 const STALL: Duration = Duration::from_secs(30);
 /// A guess, for a call that ended before the model server said what it cost.
@@ -223,6 +226,8 @@ impl Told {
 
 /// How the model's answer to a call ended.
 enum Ended {
+    /// The computer left before anything was sent to the model server.
+    Left,
     /// It was given as a whole, or refused.
     Told(Said, Option<Spent>),
     /// It was streamed, as far as `whole` says.
@@ -368,6 +373,7 @@ impl Api {
                 told.spent = spent;
                 out.whole(said).await;
             }
+            Ended::Left => out.end(false).await,
             Ended::Streamed { whole, gone, spent } => {
                 if !whole && !gone {
                     failure(&caller.request, &caller.computer.profile, None);
@@ -389,11 +395,15 @@ impl Api {
         extra: Vec<(&'static str, String)>,
         out: &mut impl Exchange,
     ) -> Ended {
-        let asked = model.ask(Method::POST, "/chat/completions", sent);
+        let begins = AtomicBool::new(false);
+        let asked = model.ask(Method::POST, "/chat/completions", sent, &begins);
         let reply = if call.streams {
             tokio::select! {
                 reply = asked => reply,
                 () = out.gone() => {
+                    if !begins.load(Ordering::Relaxed) {
+                        return Ended::Left;
+                    }
                     let spent = call.guess(0);
                     self.count(caller, spent).await;
                     return Ended::Streamed { whole: false, gone: true, spent };
@@ -562,7 +572,7 @@ fn refused(caller: &Caller, status: StatusCode, kind: &str, words: &str) -> Said
 }
 
 /// The call did not begin, so the computer may send it again.
-fn not_started(mut said: Said) -> Said {
+pub fn not_started(mut said: Said) -> Said {
     said.extra = vec![
         ("Retry-After", BUSY_RETRY.to_owned()),
         ("Jarvis-Dispatch", "not-started".to_owned()),

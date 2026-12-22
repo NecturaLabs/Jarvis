@@ -1,5 +1,6 @@
 """Model calls of computers through the Rust program: what goes on, comes back and is counted."""
 
+import contextlib
 import json
 import logging
 import re
@@ -10,13 +11,13 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 from front_program import needs_program
 from front_sides import Side, kept_files, serving
 from test_webchat_front_gateway import ask, sign_in
-from waiting import wait_until
+from waiting import settle, wait_until
 
 from jarvis import logfiles
 from jarvis.config import ModelConfig
@@ -146,6 +147,9 @@ class _Handler(BaseHTTPRequestHandler):
         if how == "lost":
             self.close_connection = True
             return
+        if how == "thinks":  # as a model that reads a long prompt
+            self.strata.go_on.wait(5)
+            how = "plain" if body.get("stream") is not True else "slowly"
         if how in WHOLE and body.get("stream") is not True:
             self._send(*WHOLE[how])
             return
@@ -159,6 +163,9 @@ class _Handler(BaseHTTPRequestHandler):
         if how == "waits":
             self._wait()
             return
+        if how == "slowly":
+            self._go_on()
+            return
         pieces, breaks = STREAMS[how]
         for piece in pieces:
             self.wfile.write(f"{len(piece):x}\r\n".encode() + piece + b"\r\n")
@@ -166,6 +173,17 @@ class _Handler(BaseHTTPRequestHandler):
         self.close_connection = breaks
         if not breaks:
             self.wfile.write(b"0\r\n\r\n")
+
+    def _go_on(self) -> None:
+        """Say word after word, as a model does that nobody told to stop."""
+        for piece in (*[_said("a")] * 20, END + DONE):
+            try:
+                self.wfile.write(f"{len(piece):x}\r\n".encode() + piece + b"\r\n")
+            except OSError:
+                self.close_connection = True
+                return
+            time.sleep(0.02)
+        self.wfile.write(b"0\r\n\r\n")
 
     def _wait(self) -> None:
         """Say one word, and then nothing until told to go on or the reader leaves."""
@@ -462,6 +480,49 @@ def test_one_call_at_a_time_and_one_that_is_left_ends_at_once(pairs: tuple[Pair,
     kind, channel, _prompt, completion, _cached, _counted = _calls(rust)[-1]
     assert (kind, channel, completion) == ("its computer", "cli", 1)
     assert " 200 " in _alike(rust.side.send(plain(rust.side))).splitlines()[0]
+
+
+@pytest.mark.parametrize("stream", [True, False])
+@pytest.mark.parametrize("how", ["thinks", "slowly"])
+def test_leaving_costs_something_and_no_more_than_before(
+    pairs: tuple[Pair, Pair], how: str, *, stream: bool
+) -> None:
+    step = ask(COMPLETIONS, _call(how, stream=stream))
+    costs: list[tuple[int, int]] = []
+    for pair in pairs:
+        with _open(pair, step) as client:
+            assert wait_until(lambda pair=pair: bool(pair.strata.heard))
+            if how == "slowly" and stream:
+                assert b"200 OK" in client.recv(20)
+        settle(0.1)
+        pair.strata.go_on.set()
+        assert wait_until(lambda pair=pair: len(_calls(pair)) == 2)
+        _kind, _channel, prompt, completion, _cached, _counted = _calls(pair)[-1]
+        costs.append((cast("int", prompt), cast("int", completion)))
+    (prompt_before, completion_before), (prompt, completion) = costs
+    assert 0 < prompt <= prompt_before
+    assert completion <= completion_before
+
+
+def test_leaving_before_the_model_server_is_reached_costs_nothing(tmp_path: Path) -> None:
+    with socket.create_server(("127.0.0.1", 0), backlog=0) as full, contextlib.ExitStack() as held:
+        for _ in range(2):  # it takes nobody, and has no room for another who waits
+            waiting = held.enter_context(socket.socket())
+            waiting.setblocking(False)
+            waiting.connect_ex(full.getsockname())
+        address = f"http://127.0.0.1:{full.getsockname()[1]}/v1"
+        config = ModelConfig(base_url=address, model="m", request_timeout_s=30)
+        with serving(tmp_path, rust=True, model=StrataModel(config, "k")) as side:
+            sign_in(side, "tester")
+            key = f"{side.kept['tester profile']}:cli"
+            step = ask(COMPLETIONS, _call("plain", stream=True))
+            with socket.create_connection(("127.0.0.1", side.port)) as client:
+                client.sendall(step(side).encode())
+                assert wait_until(lambda: side.site.chat.holds(key))
+                settle(0.3)
+            assert wait_until(lambda: not side.site.chat.holds(key))
+            settle(0.1)
+            assert len(side.site.usage_store().calls()) == 1  # the seeded one
 
 
 def test_the_next_call_finds_the_turn_free(pairs: tuple[Pair, Pair]) -> None:

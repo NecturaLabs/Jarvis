@@ -6,7 +6,7 @@
 mod calls;
 pub mod model;
 
-use std::time::Duration;
+use std::{sync::atomic::AtomicBool, time::Duration};
 
 use bytes::Bytes;
 use http::{Method, StatusCode};
@@ -83,6 +83,20 @@ pub fn no_call() -> Said {
     let words = TEXTS.at("no_call").words();
     let error = json!({"error": {"message": words, "type": NO_CALL}});
     Said::json(StatusCode::BAD_REQUEST, &error)
+}
+
+/// What is said when there is no room for the body of a request. A model call hears that it did not
+/// begin, so its computer tries again.
+pub fn no_room(path: &str) -> Said {
+    let words = TEXTS.at("busy").words();
+    if is_call(path) {
+        let error = json!({"error": {"message": words, "type": "busy"}});
+        return calls::not_started(Said::json(StatusCode::SERVICE_UNAVAILABLE, &error));
+    }
+    let mut said = Said::error(StatusCode::TOO_MANY_REQUESTS, words);
+    said.extra
+        .push(("Retry-After", calls::BUSY_RETRY.to_owned()));
+    said
 }
 
 pub(super) fn route(is_post: bool, path: &str) -> Option<Route> {
@@ -177,7 +191,9 @@ impl Api {
     fn models(&self, asked: &Asked<'_>, profile: &str) -> Answer {
         let model = self.model.as_ref().ok_or(Halt::HandOn)?;
         let listed = Handle::current().block_on(async {
-            let mut reply = model.ask(Method::GET, "/models", Bytes::new()).await.ok()?;
+            let begins = AtomicBool::default(); // it costs nothing
+            let asked = model.ask(Method::GET, "/models", Bytes::new(), &begins);
+            let mut reply = asked.await.ok()?;
             let content = reply.rest().await.ok().filter(|_| !reply.is_refusal())?;
             model.keep(reply);
             let listed: Map<String, Value> = serde_json::from_slice(&content).ok()?;

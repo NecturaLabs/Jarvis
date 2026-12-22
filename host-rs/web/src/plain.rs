@@ -90,16 +90,23 @@ where
     let mut whole = Bytes::new();
     if let Some(wanted) = wanted {
         let (head, length) = wanted.body().unwrap_or_default();
-        let place = door.takes(&wanted, length).await;
-        let gathered = if place.is_some() {
-            let patience = api::patience(&wanted.path, length);
-            gather(&mut client, &mut read, head + length, patience).await?
-        } else {
-            Gathered::Short
+        let patience = api::patience(&wanted.path, length);
+        let mut unread = 0;
+        let gathered = match door.takes(&wanted, length, &mut told).await {
+            Ok(place) => {
+                let gathered = gather(&mut client, &mut read, head + length, patience).await?;
+                whole = place.hold(read.split().freeze());
+                Ok(gathered)
+            }
+            Err(answered) => {
+                unread = (head + length).saturating_sub(read.len());
+                whole = read.split().freeze();
+                Err(answered)
+            }
         };
-        whole = place.unwrap_or_default().hold(read.split().freeze());
         let answered = match gathered {
-            Gathered::Whole => {
+            Err(answered) => answered,
+            Ok(Gathered::Whole) => {
                 let body = whole.slice(head..head + length);
                 let answer = door.answer(&wanted, body, &mut told);
                 if api::gateway::is_call(&wanted.path) {
@@ -111,8 +118,8 @@ where
                     answer.await
                 }
             }
-            Gathered::Short => Answered::HandOn,
-            Gathered::Slow => Answered::Reply(door.too_slow(&wanted, &told)),
+            Ok(Gathered::Short) => Answered::HandOn,
+            Ok(Gathered::Slow) => Answered::Reply(door.too_slow(&wanted, &told)),
         };
         match answered {
             Answered::Reply(reply) => {
@@ -122,6 +129,7 @@ where
                 } else {
                     told.failed(CUT);
                 }
+                drain(&mut client, unread, patience).await;
                 return Ok(());
             }
             Answered::Failed => return client.shutdown().await,
@@ -137,6 +145,18 @@ where
 /// Waits until a client that has sent its whole request is gone.
 async fn left(client: &mut (impl AsyncRead + Unpin)) {
     while matches!(client.read(&mut [0; 64]).await, Ok(1..)) {}
+}
+
+/// Reads and drops the `left` bytes of a body once its answer is sent. A client may send all of it
+/// before it reads the answer, which a connection that closes earlier would lose.
+async fn drain(client: &mut (impl AsyncRead + Unpin), mut left: usize, patience: Patience) {
+    let start = Instant::now();
+    let mut dropped = vec![0; if left > 0 { PIECE } else { 0 }];
+    while left > 0
+        && let Ok(Ok(read @ 1..)) = timeout(patience.left(start), client.read(&mut dropped)).await
+    {
+        left = left.saturating_sub(read);
+    }
 }
 
 /// How the body of a request came.

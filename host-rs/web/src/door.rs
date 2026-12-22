@@ -14,7 +14,7 @@ use crate::{
     files::Files,
     head::LARGEST_HEAD,
     link::{Hello, Link},
-    told::Told,
+    told::{self, Told},
     words::strip,
 };
 
@@ -30,7 +30,7 @@ const MOST_HEADERS: usize = 64;
 pub struct Wanted {
     pub path: String,
     pub secure: bool,
-    from_page: bool,
+    pub from_page: bool,
     /// For what `api` answers.
     pub call: Option<Box<Call>>,
 }
@@ -201,11 +201,27 @@ impl Door {
         Answered::Reply(self.reply(wanted, said))
     }
 
-    /// Room for the body of a request, or `None` when that is left to the Python server.
-    pub async fn takes(&self, wanted: &Wanted, length: usize) -> Option<Place> {
-        match &self.api {
-            Some(api) => api.takes(wanted, length).await,
-            None => Some(Place::default()),
+    /// Room for the body of a request, or what happens to the request without reading it.
+    pub async fn takes(
+        &self,
+        wanted: &Wanted,
+        length: usize,
+        told: &mut Told,
+    ) -> Result<Place, Answered> {
+        let Some(api) = &self.api else {
+            return Ok(Place::default());
+        };
+        match api.takes(wanted, length).await {
+            Ok(place) => Ok(place),
+            Err(None) => Err(Answered::HandOn),
+            Err(Some(refused)) => {
+                let (said, account) = *refused;
+                let request = told.named(wanted).0;
+                told::refused(request, Some(&account), "large-body", "no-room");
+                told.account = account;
+                told.answered(wanted, said.status);
+                Err(Answered::Reply(self.reply(wanted, said)))
+            }
         }
     }
 

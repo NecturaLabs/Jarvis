@@ -11,6 +11,8 @@ mod own;
 mod owner;
 pub mod room;
 mod sign_in;
+#[cfg(test)]
+mod tests;
 
 use std::{
     cell::OnceCell,
@@ -428,16 +430,22 @@ impl Api {
         })
     }
 
-    /// Room for a body this large, or any of a computer: only for someone who may use the site now, and
-    /// while there is some. The Python server says what is wrong otherwise.
-    pub async fn takes(self: &Arc<Self>, wanted: &Wanted, length: usize) -> Option<Place> {
+    /// Room for a body this large, or any of a computer: only for someone who may use the site now.
+    /// Otherwise the Python server says what is wrong. Without room there is an answer for the
+    /// account, and the body is read by neither.
+    pub async fn takes(
+        self: &Arc<Self>,
+        wanted: &Wanted,
+        length: usize,
+    ) -> Result<Place, Option<Box<(Said, String)>>> {
         let is_from_computer = gateway::is_of_it(&wanted.path);
         let is_small = length <= LARGEST_BODY;
         if length == 0 || is_small && !is_from_computer {
-            return Some(Place::default());
+            return Ok(Place::default());
         }
         let (api, wanted) = (Arc::clone(self), wanted.clone());
-        let place = spawn_blocking(move || {
+        let path = wanted.path.clone();
+        let admitted = spawn_blocking(move || {
             let call = wanted.call.as_ref()?;
             let account = if is_from_computer {
                 api.may_use(&call.bearer).ok()??
@@ -449,12 +457,18 @@ impl Api {
                 }
                 user.profile
             };
-            if is_small {
-                return Some(Place::default());
-            }
-            api.room.take(account, length)
+            let place = if is_small {
+                Some(Place::default())
+            } else {
+                api.room.take(account.clone(), length)
+            };
+            Some((place, account))
         });
-        place.await.ok().flatten()
+        match admitted.await.ok().flatten() {
+            None => Err(None),
+            Some((Some(place), _)) => Ok(place),
+            Some((None, account)) => Err(Some(Box::new((gateway::no_room(&path), account)))),
+        }
     }
 
     /// Answers a request, `request` in the log, on a thread that may wait for a file. It goes on when

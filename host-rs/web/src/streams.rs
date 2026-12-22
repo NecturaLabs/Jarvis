@@ -134,8 +134,9 @@ async fn answer_here(
         return Answered::HandOn;
     };
     if let Some((_, length)) = wanted.body() {
-        let Some(place) = door.takes(&wanted, length).await else {
-            return Answered::HandOn;
+        let place = match door.takes(&wanted, length, told).await {
+            Ok(place) => place,
+            Err(answered) => return answered,
         };
         let gathered = gather(body, length, api::patience(&wanted.path, length)).await;
         body.first = place.hold(mem::take(&mut body.first));

@@ -66,7 +66,8 @@ to compare the two halves in use. Option 4 adds a program to install and configu
     short so that the browser does not take it for whole.
   - A body larger than any other (64,000 bytes) is read only for someone who is signed in.
   - Such a body is held whole until its answer is there. One account has room for 72 MiB of them, from the page
-    and its computers together, and all accounts for 144 MiB. A request without room goes to the Python server unread.
+    and its computers together, and all accounts for 144 MiB. Without room the request is answered with 429, unread. A model call
+    gets the busy answer it knows, after which its computer tries again.
   - Pictures for a message stay with the Python server until messages move.
 - The program answers an account's computers, too: what the account used, and the files of its workspace. A computer
   shows its access token, and a cookie counts for nothing there. The program checks the token and then how the
@@ -80,7 +81,7 @@ to compare the two halves in use. Option 4 adds a program to install and configu
     last of its answer. So its next call never finds its own turn taken.
   - The program gets the owner's key in the first message, as the client secrets, and never logs it.
   - What a call cost is counted before the line that reports it goes on. A call whose computer leaves ends at once,
-    also while the model still reads, and is charged by a guess.
+    also while the model still reads, and is charged by a guess. One that never reached the model server costs nothing.
 - During maintenance the program turns the same people away in the same words. It looks for the site's
   `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client

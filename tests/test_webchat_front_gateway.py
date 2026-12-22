@@ -4,11 +4,11 @@ import contextlib
 import json
 import logging
 import re
+import select
 import socket
 import sqlite3
 import ssl
 import threading
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from typing import TYPE_CHECKING, TypedDict, Unpack
@@ -34,12 +34,15 @@ from front_program import needs_program, program
 from front_sides import Side, Step, alike, both, get, kept_files, post, serving
 from h2.config import H2Configuration
 from h2.connection import H2Connection
-from waiting import wait_until
+from h2.events import ResponseReceived
+from waiting import settle, wait_until
 
 from jarvis import logfiles
 from jarvis_host.webchat import front, gateway_workspace, maintenance, workspace_api
 from jarvis_host.webchat.devices import Tokens
+from jarvis_host.webchat.gateway import COMPLETIONS
 from jarvis_host.webchat.server import Server
+from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.transport import ensure_self_signed_cert
 from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.workspaces import MAX_UPLOAD_BYTES, file_revision
@@ -371,37 +374,55 @@ def _started(side: Side, step: Step, size: int) -> socket.socket:
     return client
 
 
+def _reply(client: socket.socket) -> bytes:
+    """All that is answered to a client that still sends."""
+    reply = b""
+    while part := client.recv(65536):
+        reply += part
+    return reply
+
+
 def test_few_large_bodies_are_held_at_once(tmp_path: Path) -> None:
-    large = ask(WORKSPACE + "create", {})
     with serving(tmp_path / "state", rust=True) as side, contextlib.ExitStack() as opened:
         lend(side, tmp_path / "files")
         for who in WHO:
             sign_in(side, who)
+        side.site.terms().accept(side.kept["second profile"], TERMS_VERSION)
 
-        def start(step: Step, size: int) -> None:
-            opened.enter_context(_started(side, step, size))
+        def start(step: Step, size: int) -> socket.socket:
+            return opened.enter_context(_started(side, step, size))
+
+        def is_one_refused(*clients: socket.socket) -> bool:
+            """Whichever came last: the program looks at them at once."""
+            ready, _, _ = select.select(clients, [], [], 5)
+            assert len(ready) == 1
+            head, _, body = _reply(ready[0]).partition(b"\r\n\r\n")
+            assert b"\r\nRetry-After: 2" in head
+            assert body == b'{"error": "The server is busy. Try again shortly."}'
+            return head.startswith(b"HTTP/1.1 429 ")
 
         # One account's, from its computer and from the page: there is room for either alone.
-        start(large, 60 * MIB)
-        start(post("/api/files/create", {}, "tester"), 20 * MIB)
-        assert wait_until(lambda: len(side.handed_on) == 1)
-        # Another account has room of its own, and a third finds all of it taken.
-        start(ask(WORKSPACE + "create", {}, "second"), 60 * MIB)
-        start(ask(WORKSPACE + "create", {}, "owner"), 60 * MIB)
-        assert wait_until(lambda: len(side.handed_on) == 2)
+        large, page = ask(WORKSPACE + "create", {}), post("/api/files/create", {}, "tester")
+        assert is_one_refused(start(large, 60 * MIB), start(page, 20 * MIB))
+        opened.close()
+        # Each account has room of its own, but there is not enough for three.
+        settle(0.2)
+        several = [ask(WORKSPACE + "create", {}, who) for who in ("tester", "second", "owner")]
+        assert is_one_refused(*(start(step, 61 * MIB) for step in several))
+        # A model call is told that it did not begin: its computer then tries again.
+        call = _reply(start(ask(COMPLETIONS, {}), 24 * MIB))
+        assert call.startswith(b"HTTP/1.1 503 ")
+        assert b"\r\nJarvis-Dispatch: not-started" in call
+        assert b'"The server is busy. Try again shortly."' in call
         for name in ("a", "b"):  # a small one needs none
             step = ask(WORKSPACE + "create", {"path": name, "content": "x"})
             assert " 200 " in words(side, step)
-        assert len(side.handed_on) == 2
+        # What was too short is for the Python server, but nothing that had no room.
+        assert all(b"create" in request for request in side.handed_on)
+        assert len(side.handed_on) <= 1
         opened.close()
-
-        def is_answered_here() -> bool:
-            before = len(side.handed_on)
-            step = ask(WORKSPACE + "update", {"path": "a", "content": "x" * (3 * MIB)})
-            words(side, step)
-            return len(side.handed_on) == before
-
-        assert wait_until(is_answered_here)
+        step = ask(WORKSPACE + "update", {"path": "a", "content": "x" * (60 * MIB)})
+        assert wait_until(lambda: " 413 " in words(side, step))  # read whole, and then too large
 
 
 def test_the_streams_of_a_connection_hold_few_large_bodies(
@@ -439,28 +460,16 @@ def test_the_streams_of_a_connection_hold_few_large_bodies(
                 connection.send_headers(stream, head)
                 connection.send_data(stream, b"{")
             client.sendall(connection.data_to_send())
-            assert wait_until(lambda: len(handed_on) == 1), handed_on  # two fit
+            said: list[bytes] = []
+            while not said:
+                said.extend(
+                    dict(event.headers)[b":status"]
+                    for event in connection.receive_data(client.recv(65536))
+                    if isinstance(event, ResponseReceived)
+                )
+            assert said == [b"429"]  # two fit
+            assert not handed_on
         running.shutdown()
-
-
-def test_an_accounts_page_and_computers_walk_one_folder_at_a_time(tmp_path: Path) -> None:
-    with serving(tmp_path / "state", rust=True) as side:
-        lend(side, tmp_path / "files")
-        sign_in(side, "tester")
-        for above in range(200):  # empty folders: long to walk, and nothing to send
-            folder = files_of(side) / "wide" / str(above)
-            folder.mkdir(parents=True)
-            for name in range(400):
-                (folder / str(name)).mkdir()
-        query = "download?path=wide&format=zip&check=1"
-        steps = [ask(WORKSPACE + query), get(f"/api/{query}", "tester")] * 16
-        assert all(" 200 " in words(side, step) for step in steps[:2])
-        with ThreadPoolExecutor(len(steps)) as several:
-            asked = [several.submit(side.send, step(side)) for step in steps]
-        said = {reply.result().partition(b"\r\n")[0] for reply in asked}
-        # Each waits for the others of its account for a while, and is then told to try again.
-        assert said == {b"HTTP/1.1 200 OK", b"HTTP/1.1 429 Too Many Requests"}
-        assert not side.handed_on
 
 
 def test_nothing_changes_while_a_request_of_the_account_runs(sides: tuple[Side, Side]) -> None:
