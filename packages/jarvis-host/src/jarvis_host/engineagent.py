@@ -61,15 +61,16 @@ LOST_AFTER: Final = "Then I lost track of the rest."  # after an action: asking 
 class EngineAgent(EngineTold):
     """An `Agent` whose requests an engine works out; everything around a request is `Agent`'s."""
 
-    _engine: EngineProgram
+    engine: EngineProgram
     _busy: threading.Lock  # one request at a time is all an engine takes
     _read: Sequence[dict[str, Any]] = ()  # the tools the model last read in a request
 
     def use_engine(self, path: Path) -> None:
         """Have the engine at `path` answer from now on. It starts at once and stays."""
-        self._engine, self._busy = EngineProgram(path), threading.Lock()
-        weakref.finalize(self, self._engine.close)
-        threading.Thread(target=_begins, args=(self._engine,), name="jarvis-engine-start").start()
+        self.engine, self._busy = EngineProgram(path), threading.Lock()
+        weakref.finalize(self, self.engine.close)
+        starts = partial(_begins, self.engine)
+        threading.Thread(target=starts, name="jarvis-engine-start", daemon=True).start()
 
     # One request
 
@@ -89,7 +90,7 @@ class EngineAgent(EngineTold):
             return stopped_words(turn, hooks) if turn.stopped else out_of_time(turn)
         work = Work(turn, hooks, self._conversation())
         try:
-            request = EngineRequest(self._engine.line, self._side(work), hooks, cold=turn.cold)
+            request = EngineRequest(self.engine.line, self._side(work), hooks, cold=turn.cold)
             finish = request.run(self._start(work))
         except EngineLostError:
             log.error("the engine was lost during a request")  # ruff: ignore[logging-error-instead-of-exception] - the audit has it
@@ -150,7 +151,7 @@ class EngineAgent(EngineTold):
 
         def reads() -> None:
             with self._busy:
-                request = EngineRequest(self._engine.line, Side(ask=ask), Hooks())
+                request = EngineRequest(self.engine.line, Side(ask=ask), Hooks())
                 finish = request.run(start)
             if finish["outcome"] != "completed":
                 raise failure[0] if failure else EngineLostError

@@ -515,6 +515,9 @@ pub fn local(start: &Start, place: &Place, unattended: bool) -> Result<jarvis_lo
     }
     local.set_one_shot(unattended);
     local.commands_checked = start.checks;
+    local.hosted = start.checks;
+    local.shut = jarvis_local::Shut::new(&start.shut.names, &start.shut.paths)
+        .map_err(anyhow::Error::msg)?;
     let _ = local.bind_scratch(&std::env::temp_dir(), &start.session);
     Ok(local)
 }

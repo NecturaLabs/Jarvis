@@ -102,6 +102,7 @@
             "Uses tabs"
           ]
         },
+        "shut": {"names": ["*.key"], "paths": ["/work/private"]},
         "timezone": "Europe/Paris",
         "resume": {
           "checkpoint": {},

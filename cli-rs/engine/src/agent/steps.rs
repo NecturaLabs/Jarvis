@@ -59,7 +59,7 @@ pub(super) struct More {
 }
 impl More {
     /// What the other side allows with a result, such as for a thorough look.
-    fn allow(&mut self, more: &Value) {
+    pub(super) fn allow(&mut self, more: &Value) {
         let count = |key: &str| more[key].as_u64().unwrap_or(0).min(1_000_000) as usize;
         self.steps += count("steps");
         self.calls += count("calls");
@@ -1270,6 +1270,9 @@ impl<H: Host> Runtime<H> {
             if fresh {
                 state.file_revision(&|path| self.host.revision_key(path), name, &args, &result);
             }
+            if result["ok"] == true {
+                state.worked(name, &args);
+            }
             let call_stagnant = state.stagnant(kind, &args, &result);
             rejected_batch &= call_stagnant;
             let web_hint = state.web_retry_hint(kind, &args, &result, call_stagnant);
@@ -1288,6 +1291,7 @@ impl<H: Host> Runtime<H> {
                 }
             }
             state.note_lint(kind, &args, &result);
+            state.unlinted &= self.abilities.lints;
             let ok = result["ok"] == true;
             if ok && self.given.acts(name) {
                 state.actions.push(name.to_owned());
@@ -1336,13 +1340,15 @@ impl<H: Host> Runtime<H> {
             }
             let raw_text = result["text"].as_str().unwrap_or("Tool failed");
             let length = raw_text.chars().count();
-            let long = kind == "run_command" && length > COMMAND_CHARS;
-            let persisted_path = if long || result["model_text"].is_null() && length > 20000 {
+            let room = self.host.settings().result_chars;
+            let most = room.min(COMMAND_CHARS); // of a command
+            let long = kind == "run_command" && length > most;
+            let persisted_path = if long || result["model_text"].is_null() && length > room {
                 self.host.persist_output(uid, raw_text)
             } else {
                 None
             };
-            let mut content = raw_text.chars().take(20000).collect::<String>();
+            let mut content = raw_text.chars().take(room).collect::<String>();
             if own_refusal(&result) {
                 content = notes::named(&content, &self.abilities.person);
             }
@@ -1450,7 +1456,7 @@ impl<H: Host> Runtime<H> {
             if let Some(model) = result["model_text"].as_str() {
                 content = model.to_owned();
                 if long {
-                    content = summary::cut(model, COMMAND_CHARS);
+                    content = summary::cut(model, most);
                     content.push_str(saved.as_deref().unwrap_or_default());
                 }
                 if kind == "read_file" && ok {
@@ -1503,9 +1509,17 @@ impl<H: Host> Runtime<H> {
         } else {
             0
         };
+        let idle = self.host.settings().idle_answers;
+        if state.stalls(idle) {
+            let made = state.made.len();
+            self.host
+                .audit(&json!({"event":"no_progress","calls":state.idle,"made":made}))?;
+        }
         if spent {
             state.over = true;
             messages.push(json!({"role":"user","content":notes::LAST}));
+        } else if state.stalled {
+            messages.push(json!({"role":"user","content":notes::stalled(state.idle)}));
         } else if state.report_only() {
             messages.push(json!({"role":"user","content":notes::NO_EVIDENCE}));
         }
@@ -1569,6 +1583,11 @@ impl<H: Host> Runtime<H> {
         }
         let mut words = if state.over {
             cut_short(guard)
+        } else if state.stalled {
+            format!(
+                "I stopped because my last steps made nothing new. {}",
+                guard.fallback()
+            )
         } else {
             guard.fallback()
         };
@@ -1635,7 +1654,7 @@ impl Limits {
     fn lookups_left(&self, state: &Turn) -> Option<usize> {
         (self.lookups > 0).then(|| self.lookups.saturating_sub(state.lookups))
     }
-    fn last(&self, step: usize) -> bool {
+    pub(super) fn last(&self, step: usize) -> bool {
         !self.unlimited && step + 1 >= self.steps
     }
 }

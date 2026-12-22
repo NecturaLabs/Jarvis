@@ -28,6 +28,9 @@ pub struct Abilities {
     pub serves_sites: bool,
     /// The user can send pictures, and the model sees what a preview shows.
     pub pictures: bool,
+    /// Code written in a request goes through the project's linter before the answer. For a computer
+    /// that has the user's own tools: in an empty sandbox the model would go looking for one.
+    pub lints: bool,
     /// An answer names its sources.
     pub cites: bool,
     /// The model's reply arrives in parts.

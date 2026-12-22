@@ -1,10 +1,12 @@
 """The facts Jarvis shares with its terminal client and its web page (ADR 0068).
 
 Each is written once, in the repository's `contracts/`. The client embeds the files it needs when it
-is built, the page when it is bundled, and Python reads its JSON files here, once, at import.
+is built, the page when it is bundled, and Python reads its JSON files here, once, at import, or on
+demand (`settings`).
 `jarvis/contracts/` holds a link to each file read here, so a built package carries them.
 """
 
+import functools
 import json
 from importlib.resources import files
 from pathlib import Path
@@ -17,6 +19,12 @@ FOLDER: Final = (_LINKS / "limits.json").resolve().parent
 
 def _read(name: str) -> dict[str, Any]:
     return json.loads((_LINKS / f"{name}.json").read_text(encoding="utf-8"))
+
+
+@functools.cache
+def settings() -> dict[str, Any]:
+    """What every setting of the host may be, read when asked for: few need this large file."""
+    return _read("settings")
 
 
 # How large and how long things may be, by what they are about.

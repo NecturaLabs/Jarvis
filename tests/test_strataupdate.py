@@ -33,7 +33,7 @@ def _check(*, engine: str = "current", control: str = "current") -> dict[str, ob
     }
 
 
-def _engine_row(folder: str, **flags: bool) -> dict[str, object]:
+def _engine_row(folder: str, **more: bool | str) -> dict[str, object]:
     row: dict[str, object] = {
         "family": "qwen",
         "folder": folder,
@@ -43,7 +43,7 @@ def _engine_row(folder: str, **flags: bool) -> dict[str, object]:
         "running": False,
         "pinned": False,
     }
-    return {**row, **flags}
+    return {**row, **more}
 
 
 class FakeStrata:
@@ -202,7 +202,7 @@ def test_old_versions_go_and_the_ones_in_use_stay(cfg: config.Config) -> None:
     removed = strataupdate.remove_old(cfg, fake)
 
     assert removed == [f"engine {OLD_ENGINE}", "Control 0.1.66"]
-    assert ("components", "remove", OLD_ENGINE, "--json") in fake.calls
+    assert ("components", "remove", OLD_ENGINE, "--family", "qwen", "--json") in fake.calls
     assert not any("0.1.64" in " ".join(call) for call in fake.calls)
     assert (control / "0.1.70").is_dir()
     assert not (control / "0.1.66").exists()
@@ -302,6 +302,24 @@ def test_an_old_control_that_a_run_config_still_needs_is_not_removed(
 
     assert removed == []
     assert (old / "data" / "only-here.gguf").exists()
+
+
+def test_an_engine_for_one_kind_of_model_goes_by_its_own_folder(
+    cfg: config.Config, tmp_path: Path
+) -> None:
+    shape = services.strata_components(cfg) / "shapes" / "small" / "engine"
+    rows = [
+        _engine_row(folder, family="shape:small", path=str(shape / folder))
+        for folder in (OLD_ENGINE, "0.1.64-linux-x86_64-hip-rx7900")
+    ]
+    fake = FakeStrata({"components engines": {"ok": True, "families": [{"engines": rows}]}})
+    cfg = _served(cfg, tmp_path, str(shape / OLD_ENGINE / "tokenizer.bin"))
+
+    removed = strataupdate.remove_old(cfg, fake)
+
+    assert removed == ["engine 0.1.64-linux-x86_64-hip-rx7900"]  # a model needs the other
+    # Strata's `--family` does not take such a name.
+    assert ("components", "remove", "0.1.64-linux-x86_64-hip-rx7900", "--json") in fake.calls
 
 
 def test_an_old_control_goes_when_the_one_in_use_has_what_the_run_config_names(

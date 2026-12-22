@@ -14,6 +14,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
+from jarvis.agent.limits import Limits
 from jarvis.agent.narration import DEPTH, THOROUGH
 from jarvis.model import ModelCancelledError
 from jarvis.operations import OperationRefusedError, handling
@@ -25,6 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
+    from jarvis.config import ChatConfig
     from jarvis.operations import Request
     from jarvis_host.webchat.engine_model import OwnCalls
     from jarvis_host.webchat.store import Message
@@ -45,8 +47,20 @@ class Lookups:
 
     most: int = 0  # 0: no limit
     deep: int = 0  # of a request that asked for a thorough look; 0: no limit then
+    more: Mapping[str, int] = field(default_factory=dict[str, int])  # that request gets, on top
     done: int = 0
     thorough: bool = False
+
+    @classmethod
+    def of(cls, chat: ChatConfig, window: int) -> Lookups:
+        """Read them as the Python agent does, with the time and steps of a thorough look."""
+        limits = Limits.of(chat, window)
+        seconds = max(0, int(limits.thorough_seconds - limits.max_seconds))
+        return cls(
+            limits.max_lookups,
+            limits.thorough_lookups,
+            {"seconds": seconds, "steps": limits.deeper, "calls": limits.deeper},
+        )
 
     def _cap(self) -> int:
         if self.most and self.thorough:
@@ -63,10 +77,15 @@ class Lookups:
         cap = self._cap()
         return bool(cap and under_way) and self.done + under_way >= cap
 
-    def ended(self, args: Mapping[str, object]) -> None:
-        """Count one that brought something from the web, asked for with `args`."""
+    def ended(self, args: Mapping[str, object]) -> bool:
+        """Count one that brought something from the web, asked for with `args`.
+
+        Return whether the request is a thorough one from now on.
+        """
         self.done += 1
-        self.thorough |= args.get(DEPTH) == THOROUGH
+        deepened = not self.thorough and args.get(DEPTH) == THOROUGH
+        self.thorough |= deepened
+        return deepened
 
 
 @dataclass(slots=True)

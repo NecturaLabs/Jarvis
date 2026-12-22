@@ -5,6 +5,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from jarvis_host.logsetup import log_start, setup_logging
+from jarvis_host.settingscheck import compare_in_background
 
 if TYPE_CHECKING:
     import argparse
@@ -16,6 +17,7 @@ def cmd_speech(_args: argparse.Namespace) -> int:
 
     setup_logging("speech")
     log_start()
+    compare_in_background()
     process = SpeechProcess()
     try:
         process.start()

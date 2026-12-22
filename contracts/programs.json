@@ -2,13 +2,16 @@
   "programs": [
     "jarvis-engine",
     "jarvis-tools",
-    "jarvis-web"
+    "jarvis-web",
+    "jarvisctl"
   ],
   "sources": [
     "host-rs/Cargo.lock",
     "host-rs/Cargo.toml",
+    "host-rs/ctl",
     "host-rs/engine",
     "host-rs/program",
+    "host-rs/settings",
     "host-rs/system",
     "host-rs/tools",
     "host-rs/tools-media",

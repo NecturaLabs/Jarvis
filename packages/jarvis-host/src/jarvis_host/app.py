@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 from dataclasses import dataclass, replace
+from functools import partial
 from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -48,8 +49,7 @@ from jarvis.transcript import Index, Transcript, TranscriptSearch
 from jarvis.web.guard import public_client
 from jarvis.web.page import PageReader
 from jarvis_host import (
-    enginelink,
-    hostprogram,
+    enginechoice,
     osskills,
     plugins,
     privacy,
@@ -62,7 +62,6 @@ from jarvis_host import (
 from jarvis_host import modes as mode_state
 from jarvis_host.about import AboutOps
 from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
-from jarvis_host.engineagent import EngineAgent
 from jarvis_host.media import download, rustmedia
 from jarvis_host.notes import NotesStore
 from jarvis_host.owner import OwnerDetails
@@ -125,7 +124,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
 
     from jarvis.config import (
-        AgentConfig,
         AppConfig,
         ChatConfig,
         Config,
@@ -1392,18 +1390,6 @@ def self_note(config: Config, persona: PersonaStore, voice_control: VoiceControl
     return voice_note(gender) + persona.note()
 
 
-def _worked_out_by(section: AgentConfig) -> tuple[type[Agent], Path | None]:
-    """Return the kind of agent that answers, and the Rust engine it uses, if any (ADR 0071)."""
-    if section.engine != "rust":
-        return Agent, None
-    path = enginelink.program(section.engine_program)
-    if why := enginelink.problem(path):
-        why = hostprogram.nameless(why, path)
-        log.error("The Rust engine does not answer: %s. The Python agent does.", why)
-        return Agent, None
-    return EngineAgent, path
-
-
 def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statements] - what each front end sets, and the setup of both modes
     config: Config,
     *,
@@ -1575,8 +1561,9 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         )
     start = mode or conversation_mode
     normal = agent_modes.setup(start or "normal") if agent_modes is not None else setup("normal")
-    kind, engine = (Agent, None) if web_turn else _worked_out_by(config.agent)
-    agent = kind(
+    # Jarvis Web chooses what works out its requests by itself (`[webchat] engine`).
+    made = Agent if web_turn else partial(enginechoice.agent_for, config.agent)
+    agent = made(
         # A fixed mode talks to the server as that mode's config sets it, not as the mode file says.
         (normal.model or model) if mode is not None and not model.remote else model,
         normal.registry,
@@ -1605,8 +1592,6 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             else memory.recall
         ),
     )
-    if engine is not None and isinstance(agent, EngineAgent):
-        agent.use_engine(engine)
     forgetter.attach(agent)
     transcripts.attach(lambda: agent.memory.session)
     if watch is not None:

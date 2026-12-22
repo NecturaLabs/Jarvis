@@ -766,6 +766,21 @@ fn a_rebuilt_page_can_be_opened_again() {
 }
 
 #[test]
+fn a_replacement_that_was_questioned_may_be_sent_again() {
+    let mut turn = Turn::default();
+    let whole = json!({"path":"app","mode":"write","content":"one"});
+    let key = |path: &str| Some(path.to_owned());
+    for reason in ["invalid", "review"] {
+        turn.new_call("write_file", &whole);
+        let refused = json!({"ok":false,"reason":reason});
+        turn.file_revision(&key, "write_file", &whole, &refused);
+        assert_eq!(turn.new_call("write_file", &whole), reason == "review");
+        // Question after question about other texts ends like any other batch that did nothing.
+        assert!(turn.stagnant("write_file", &whole, &refused));
+    }
+}
+
+#[test]
 fn a_command_runs_again_once_something_changed() {
     let dir = tempfile::tempdir().unwrap();
     let (root, state) = (dir.path().join("work"), dir.path().join("state"));

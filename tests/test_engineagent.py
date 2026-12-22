@@ -24,7 +24,7 @@ from jarvis.audit import AuditLog
 from jarvis.config import EFFORTS, AgentConfig, Config
 from jarvis.longterm.store import MemoryStore
 from jarvis.memory import Turn
-from jarvis.model import Delta, ModelCancelledError, ModelError
+from jarvis.model import Delta, ModelCancelledError, ModelError, StrataModel
 from jarvis.operations import Notice, Operation, Registry, Result
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
@@ -275,7 +275,7 @@ def test_a_lost_engine_fails_only_the_request_it_worked_on() -> None:
     agent, audit = _agent(model)
 
     def dies(cancelled: Callable[[], bool]) -> dict[str, Any]:
-        os.kill(agent._engine.pid, signal.SIGKILL)
+        os.kill(agent.engine.pid, signal.SIGKILL)
         return _never(cancelled)
 
     model.answers += [dies, said("Here again.")]
@@ -295,13 +295,13 @@ def test_a_stopped_request_says_what_it_did_and_leaves_the_engine_free() -> None
     model = Model([called("play"), stops, said("Yes?")])
     plays = _op("play", lambda _args: Result("Playing.", spoken="It plays."), side_effect=True)
     agent, _ = _agent(model, plays)
-    pid = agent._engine.line().process.pid
+    pid = agent.engine.line().process.pid
     hooks = Hooks(cancelled=stopped.is_set, draft=lambda _text: None)
 
     assert agent.handle("play a song", hooks).startswith(STOPPED_REPLY)
 
     assert agent.handle("are you there?", Hooks()) == "Yes?"
-    assert agent._engine.pid == pid
+    assert agent.engine.pid == pid
 
 
 def test_a_request_waits_until_the_engine_is_done_reading_ahead() -> None:
@@ -313,7 +313,7 @@ def test_a_request_waits_until_the_engine_is_done_reading_ahead() -> None:
         return said("H")
 
     agent, _ = _agent(Model([reads, said("Four.")]))
-    pid = agent._engine.line().process.pid
+    pid = agent.engine.line().process.pid
     ahead = threading.Thread(target=agent.prime)
     ahead.start()
     assert reading.wait(10)
@@ -322,7 +322,7 @@ def test_a_request_waits_until_the_engine_is_done_reading_ahead() -> None:
     assert agent.handle("two and two?", Hooks()) == "Four."
 
     ahead.join(10)
-    assert agent._engine.pid == pid
+    assert agent.engine.pid == pid
 
 
 def test_a_request_stopped_while_the_engine_reads_ahead_ends_at_once() -> None:
@@ -411,8 +411,8 @@ def test_the_model_reads_the_conversation_as_ever(reader: str) -> None:
     ]
     model = Model([said("Yes.")])
     agent, _ = _agent(model)
-    agent._memory.turns, agent._memory.reader = turns, reader
-    remembered = agent._memory.messages()
+    agent.memory.turns, agent.memory.reader = turns, reader
+    remembered = agent.memory.messages()
 
     agent.handle("and now?", Hooks())
 
@@ -427,9 +427,9 @@ def test_an_editor_gets_the_same_calls_at_every_effort(
     asked: list[object] = []
     for engine in ("python", "rust"):
         monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / engine))
-        session, agent = _editor(engine, mode)
         model = Model([called("time_now"), said("It is noon.")])
-        agent._model = cast("Any", model)
+        _serves(monkeypatch, model)
+        session = _editor(engine, mode)
         session.set_folder("/srv/tide")
         session.set_effort(effort)
 
@@ -442,44 +442,38 @@ def test_an_editor_gets_the_same_calls_at_every_effort(
     assert asked[0] == asked[1]
 
 
-def test_an_editor_sees_the_plan_and_goes_on_from_a_kept_conversation(tmp_path: Path) -> None:
+def test_an_editor_sees_the_plan_and_goes_on_from_a_kept_conversation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     plans: list[list[tuple[str, str]]] = []
-    session, agent = _editor("rust", "coding")
+    model = Model([])
+    _serves(monkeypatch, model)
+    session = _editor("rust", "coding")
     session.follow_plan(lambda todos: plans.append([(todo.content, todo.status) for todo in todos]))
     rows = [{"content": "Fix it", "status": "in_progress"}]
     done = [{"content": "Fix it", "status": "completed"}]
     plan = [called("todo_write", todos=todos) for todos in (rows, done)]
-    agent._model = cast("Any", Model([*plan, said("That is all.")]))
+    model.answers += [*plan, said("That is all."), said("The test.")]
 
     assert session.handle("fix it", Hooks()) == "That is all."
 
     assert plans == [[("Fix it", "in_progress")], [("Fix it", "completed")]]
     session.save(tmp_path / "kept.json")
-    other, agent = _editor("rust", "coding")
+    other = _editor("rust", "coding")
     assert other.load(tmp_path / "kept.json")
-    model = Model([said("The test.")])
-    agent._model = cast("Any", model)
     assert other.handle("what did you fix?", Hooks()) == "The test."
-    assert "fix it" in _words(model.asked[0])
+    assert "fix it" in _words(model.asked[-1])
 
 
 def test_words_heard_in_pc_audio_do_not_reach_the_engine(tmp_path: Path) -> None:
     model = Model([])
     agent, _ = _agent(model)
     agent.use_engine(tmp_path / "none")
-    agent._model = cast("Any", _Plain(model))
     model.answers.append(said("Lisbon."))
 
     assert agent.handle("the capital?", Hooks(), origin=Origin.PC_AUDIO) == "Lisbon."
 
-    assert agent._engine.pid == 0
-
-
-class _Plain(Model):
-    """The model as the Python agent asks it."""
-
-    def __init__(self, inner: Model) -> None:
-        super().__init__(inner.answers)
+    assert agent.engine.pid == 0
 
 
 def _config(**agent: Any) -> Config:  # ruff: ignore[any-type] - settings
@@ -510,14 +504,18 @@ def test_a_long_written_answer_is_taken_whole() -> None:
     assert agent.handle("a long story", Hooks()) == reply
 
 
-def _editor(engine: str, mode: Mode) -> tuple[Any, EngineAgent]:
+def _serves(monkeypatch: pytest.MonkeyPatch, model: Model) -> None:
+    """Let `model` answer in place of the server, for an agent built from the settings."""
+    monkeypatch.setattr(
+        StrataModel, "chat", lambda _server, *asked, **more: model.chat(*asked, **more)
+    )
+    monkeypatch.setattr(StrataModel, "is_loaded", lambda _server: True)
+
+
+def _editor(engine: str, mode: Mode) -> Any:  # ruff: ignore[any-type] - either kind of session
     chosen = _config(engine=engine, engine_program=str(PROGRAM))
-    if mode == "normal":
-        session: Any = frontends._NormalSession(chosen, "s1")
-    else:
-        ready = SimpleNamespace(ready=lambda _hooks: (chosen, ""))
-        session = frontends._CodingSession(chosen, "s1", cast("Any", ready))
-    return session, cast("EngineAgent", session._agent)
+    ready = SimpleNamespace(ready=lambda _hooks: (chosen, ""))
+    return frontends.acp_session(chosen, "s1", cast("Any", ready) if mode == "coding" else None)
 
 
 def test_the_engine_answers_only_where_it_is_chosen() -> None:
@@ -553,9 +551,9 @@ def test_the_model_reads_the_same_from_either_agent(
         monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / engine))  # none knows of the other
         MemoryStore(paths.memory_file()).save("The owner's dentist is Dr. Okafor.")
         chosen = _config(engine=engine, engine_program=str(PROGRAM))
-        agent = app.build(chosen, via=via, session="s1" if via == "acp" else "", mode=mode).agent
         models.append(Model([said("Hello.")]))
-        agent._model = cast("Any", models[-1])
+        _serves(monkeypatch, models[-1])
+        agent = app.build(chosen, via=via, session="s1" if via == "acp" else "", mode=mode).agent
         assert agent.handle("who is my dentist", Hooks()) == "Hello."
 
     python, rust = models

@@ -37,8 +37,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   leaves the checkout as it is. A rollback brings back the programs of before. A program built from other sources than the checkout has now is not used: Python does its work and the log says why. When your settings choose a
   program, `jarvisctl doctor` notes that it is missing and fails when it cannot be used.
 - The Rust engine can answer requests in Jarvis Web in place of the Python worker, for everyone or for
-  the accounts you name, with the same tools. It is off by default (`engine` and `engine_accounts` under
-  `[webchat]`).
+  the accounts you name, with the same tools and the limits you set under `[chat]`. For its requests `jarvis-tools`
+  makes the web look-ups. It is off by default (`engine` and `engine_accounts` under `[webchat]`).
 - The Rust engine can also work out your own requests, spoken and typed. Python still decides whether a tool may run,
   runs it and keeps the conversation, and still answers what it hears in PC audio. It is off by default (`engine` and
   `engine_program` under `[agent]`).
@@ -46,6 +46,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the lines around a match, and how often each file matches. A search also reads files of up to 2 MB, not 256 KB, and
   says how many larger ones it passed over. A listing can be limited by name, shows links, and tells on request when each
   file changed.
+- In the terminal client Jarvis reads, searches and changes UTF-16 files that begin with a byte order mark, and every
+  file keeps its encoding. Text in another encoding can be read but not changed.
+- After many large edits in one session, the oldest texts kept for undo now go first. Before, Jarvis stopped editing.
 - The interactive CLI shows each tool call with its command, file or address and
   the start of the result. Edits show the changed lines. Ctrl+O shows the rest. Words
   Jarvis writes between calls now appear, and the task list stays under the
@@ -236,6 +239,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Every setting of the host, with its limits, is now defined once, in `contracts/settings.json`. The configuration page
+  gains the keys of `[chat]` and `[channels]`, `audio.fallback_voice` and `apps.installed`, and the right limit of
+  `persona.personality`, 4,000 characters. `config.example.toml` now has every setting.
+- Ten settings that nothing in the host read any more are gone: `resume`, `verbosity`, `toolbar`, `project_line`, `time_format`,
+  `while_working`, `reply_text`, `ask_timeout_s` and `history_size` of `[chat]`, and `audio.pc_audio_cooldown_s`. A file that has
+  them still loads, and the log says which to remove. The terminal client keeps its own.
+- As they start, the voice service, Jarvis Web, the speech process and `jarvisctl acp` also read
+  `config.toml` with a new reader written in Rust, to compare the two. Jarvis still uses the old reader's values. The log names
+  a key they read differently, never its value.
+- The host no longer reads a `[client]` section in its `config.toml`. It was only ever for the terminal client,
+  which has its own file. The section may stay.
+- Opening a chat that no longer exists in Jarvis Web shows the home page, without a message.
 - When a step is refused or fails, the terminal client's model is told which one, why, and what it may do next. An
   answer that claims more than what worked is corrected with the names of the actions that did not.
 - During maintenance, and when the page cannot reach the server, Jarvis Web shows people who are signed out the
@@ -1248,10 +1263,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvisctl update --apply` removes an old Strata engine again when another kind of engine has a folder of the same
+  name. An engine made for one kind of model is kept while the model's run config names a file in it.
+- Jarvis sees a fullscreen game on a workspace you gave a name of its own. Since Hyprland 0.57 it was missed there, so a
+  window could be opened or moved beside it.
 - `jarvisctl update --apply` no longer reports that the voice service is not answering when it is, and no longer takes a
   good update back for it. Its last check looked in the terminal client's folder instead of the server's.
 - Jarvis Web answers again when Spotify's operations run in Rust, which is the default. Every message ended in the
   words about maintenance.
+- When Jarvis is asked to send a whole-file change again to confirm it, the second try goes through instead of being
+  refused as a repeat.
 - When the model stops answering after Jarvis already did something, Jarvis Web says what was done and that it is
   under maintenance. Before, it gave the desktop's words about the model.
 - Words you say over an answer that Jarvis gave on the last step of a request, or after its time ran out, are answered.
