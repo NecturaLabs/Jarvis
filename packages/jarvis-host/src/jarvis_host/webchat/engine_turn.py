@@ -38,7 +38,7 @@ from jarvis_host.activity import progress_parts
 from jarvis_host.webchat.engine_chat import kept_summary, kept_turn
 from jarvis_host.webchat.engine_model import Call, ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_receipts import Receipts
-from jarvis_host.webchat.engine_scope import WORKSPACE
+from jarvis_host.webchat.engine_scope import ACTION_LIMIT, WORKSPACE
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.steps import CATEGORIES, COMPACTING, OperationSteps
 from jarvis_host.webchat.turn_memory import clean_turn_memory
@@ -51,6 +51,7 @@ if TYPE_CHECKING:
 
     from jarvis.audit import AuditLog
     from jarvis.operations import Request
+    from jarvis.ratelimit import ActionRate
     from jarvis.transcript import Transcript
     from jarvis_host.webchat.engine_scope import RequestLimits
     from jarvis_host.webchat.engine_tools import HostTools
@@ -90,6 +91,7 @@ _LISTED: Final = {
     "list_files": re.compile(r"dir  (?P<dir>.+)|file (?P<file>.+) \([\d.]+ (?:bytes|KB|MB)\)"),
     "search_files": re.compile(r"(?P<path>.+?):\d+: (?P<text>.*)"),
 }
+_SILENT: Final = "exit 0"  # all that is told of a command that worked and printed nothing
 OWN_TOOLS: Final = frozenset({"no_action", "todo_write", "use_tools"})
 _ENDED: Final = {
     "ok": "tool_result",
@@ -99,6 +101,7 @@ _ENDED: Final = {
     "uncertain": "tool_uncertain",
 }
 _REASONS: Final = {
+    ACTION_LIMIT: "blocked",
     "duplicate": "repeat",
     "invalid_arguments": "invalid",
     "edit_scope": "scope",
@@ -115,6 +118,25 @@ class Kept:
     transcript: Transcript
     audit: AuditLog
     session: str
+    actions: ActionRate
+    ended: bool = False
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def refused(self, op: str) -> str:
+        """Take an action's place in the window, or say why there is none (`max_actions`)."""
+        with self._lock:  # the profile's folders stay open until this is through
+            if self.ended:
+                return UNCHECKED
+            if self.actions.take():
+                return ""
+            limit, window_s = self.actions.limit, self.actions.window_s
+            self.audit.record("action_limit", op=op, limit=limit, window_s=window_s)
+            return self.actions.refusal()
+
+    def end(self) -> None:
+        """Let no check that is still under way write here: the folders are about to be closed."""
+        with self._lock:
+            self.ended = True
 
 
 @dataclass(slots=True)
@@ -321,7 +343,7 @@ class EngineLines:
         """Start a tool of this server. `HostTools` refuses one this request does not have."""
         self._stop_check()
         self.asked.add(str(message.get("name", "")))
-        self.tools.start(_key(message), message, self._heard, self.request)
+        self.tools.start(_key(message), message, self._heard, self.request, self.kept.refused)
 
     def _check(self, message: dict[str, Any]) -> None:
         """Say whether an edit or command of the engine may begin. The model may be asked.
@@ -337,7 +359,10 @@ class EngineLines:
         def decide() -> None:
             answer: dict[str, object] = {"ok": False, "text": UNCHECKED, "reason": "incomplete"}
             try:
-                answer = self.limits.allows(name, args)
+                allowed = self.limits.allows(name, args)
+                # A yes only once the action has its place.
+                full = self.kept.refused(name) if allowed.get("ok") is True else ""
+                answer = {"ok": False, "text": full, "reason": ACTION_LIMIT} if full else allowed
             except Exception:  # the engine waits for a word
                 log.exception("What a web request may change could not be checked.")
             finally:
@@ -437,7 +462,9 @@ class EngineLines:
             self._started(key)
         op, ok = STEP_NAMES.get(name, name), outcome == "ok"
         text = str(event.get("text", ""))
-        if (origin := READS.get(name)) is not None:
+        # The text may be cut, so nothing longer than this is known to hold no outside text.
+        silent = name == "run_command" and ok and text == _SILENT
+        if (origin := READS.get(name)) is not None and not silent:
             self._private = True
             self._origins.add(origin.value)
             heard = Heard(origin.value, text)
