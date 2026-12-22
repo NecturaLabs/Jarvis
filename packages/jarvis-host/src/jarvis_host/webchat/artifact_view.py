@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 _LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
 _INLINE_CODE_RE = re.compile(r"`([^`]+)`")
 _BOLD_RE = re.compile(r"\*\*([^*]+)\*\*")
+_NUMBER_STARS_RE = re.compile(r"(?<=[0-9])\*{1,2}(?=[0-9])")  # `2*3` and `2**3`, not emphasis
 _ITALIC_RE = re.compile(r"(?<!\*)\*([^*]+)\*(?!\*)")
 
 
@@ -24,6 +25,7 @@ def _inline_markdown(raw: str) -> str:
     """Render safe inline markdown after HTML-escaping `raw`."""
     escaped = html.escape(raw, quote=True)
     escaped = _INLINE_CODE_RE.sub(lambda m: f"<code>{m.group(1)}</code>", escaped)
+    escaped = _NUMBER_STARS_RE.sub(lambda m: "&#42;" * len(m.group()), escaped)
     escaped = _BOLD_RE.sub(lambda m: f"<strong>{m.group(1)}</strong>", escaped)
     escaped = _ITALIC_RE.sub(lambda m: f"<em>{m.group(1)}</em>", escaped)
     return _LINK_RE.sub(

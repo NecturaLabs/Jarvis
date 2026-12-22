@@ -1,4 +1,5 @@
 import { share_provider, web_setting } from "@contracts/choices.json";
+import { isDiscordId, isEmail } from "@/lib/access";
 import { account as wording } from "@contracts/texts.json";
 import * as React from "react";
 import {
@@ -255,7 +256,7 @@ export function WhitelistView({
         setFormHint("That looks like a Discord user ID — switch to Discord ID above.");
         return;
       }
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+      if (!isEmail(cleaned)) {
         setFormHint("Enter a valid Google email address (e.g. tester@example.com).");
         return;
       }
@@ -264,7 +265,7 @@ export function WhitelistView({
         setFormHint("That looks like an email — switch to Google email above.");
         return;
       }
-      if (!/^[0-9]{1,32}$/.test(cleaned)) {
+      if (!isDiscordId(cleaned)) {
         setFormHint("Enter a numeric Discord user ID (digits only, or paste a <@id> mention).");
         return;
       }

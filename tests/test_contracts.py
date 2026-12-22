@@ -1,6 +1,8 @@
 """`contracts/`: what Rust, Python and the web page share is written there and nowhere else."""
 
 import ast
+import base64
+import html
 import json
 import operator
 import os
@@ -10,15 +12,26 @@ from pathlib import Path
 from typing import Any, get_args
 
 import messages
+import numpy as np
 import pytest
 
 import jarvis
-from jarvis import config, config_migrate, contract, todos
+from jarvis import config, config_migrate, contract, model, todos
 from jarvis_host import activity
 from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
-from jarvis_host.webchat import artifact_store, devices, gateway, sandbox, steps, titles, usage
+from jarvis_host.webchat import (
+    artifact_store,
+    artifact_view,
+    devices,
+    gateway,
+    sandbox,
+    speech,
+    steps,
+    titles,
+    usage,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACTS = ROOT / "contracts"
@@ -211,3 +224,37 @@ def test_numbers_dates_and_notes_read_as_in_the_client_and_on_the_page() -> None
         assert [row["label"] for row in trace.rows.values()] == [case["text"]]
     for message, title in words["title"]:
         assert titles.provisional_title(message) == title
+
+
+@pytest.mark.parametrize("case", _cases("server_address"), ids=operator.itemgetter("address"))
+def test_a_server_address_is_checked_as_the_client_checks_it(case: dict[str, str]) -> None:
+    if "is" in case:
+        assert config.normalize_server_url(case["address"]) == case["is"]
+        return
+    with pytest.raises(
+        ValueError, match=re.escape(contract.TEXTS["server_address"][case["refused"]])
+    ):
+        config.normalize_server_url(case["address"])
+
+
+def test_models_stars_and_recordings_read_as_in_the_client_and_on_the_page() -> None:
+    words = json.loads((CONTRACTS / "cases/words.json").read_text(encoding="utf-8"))
+    for name, label in words["model"]:
+        assert model.short_model_name(name) == label
+    for text, shown in words["stars"]:
+        page = html.unescape(artifact_view.render_markdown_html(text))
+        assert page.strip() == f"<p>{shown}</p>"
+    wav = json.loads((CONTRACTS / "cases/wav.json").read_text(encoding="utf-8"))
+    recording = speech.wav_bytes(np.array(wav["samples"], dtype=np.int16), wav["rate"])
+    assert base64.b64encode(recording).decode() == wav["base64"]
+
+
+def test_the_client_knows_the_settings_there_are() -> None:
+    shared = json.loads((CONTRACTS / "help.json").read_text(encoding="utf-8"))
+    assert set(shared["config_fields"]) == set(config.Config.model_fields)
+    assert set(shared["client_fields"]) == set(config.ClientConfig.model_fields)
+
+
+def test_the_prompt_names_every_chart_the_page_draws() -> None:
+    prompt = (PACKAGE / "prompts/chat-web.md").read_text(encoding="utf-8")
+    assert f"({'/'.join(contract.CHOICES['chart'])}," in prompt

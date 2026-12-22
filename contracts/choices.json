@@ -196,5 +196,14 @@
     "expired_token",
     "invalid_grant",
     "unsupported_grant_type"
-  ]
+  ],
+  "chart": {
+    "bar": {},
+    "hbar": {},
+    "line": {},
+    "area": {},
+    "donut": {},
+    "scatter": {}
+  },
+  "agent_format_on": ["1", "true", "yes", "on"]
 }

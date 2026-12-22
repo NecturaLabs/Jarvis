@@ -202,15 +202,13 @@ function mathInlineRule(state: StateInline, silent: boolean): boolean {
   return true;
 }
 
-/** `2*3*4` is multiplication, never emphasis. */
+/** `2*3*4` is multiplication and `2**3` a power, never emphasis. */
 function digitStarRule(state: StateInline, silent: boolean): boolean {
-  const pos = state.pos;
-  const src = state.src;
-  if (src[pos] !== "*" || !/\d/.test(src[pos - 1] ?? "") || !/\d/.test(src[pos + 1] ?? "")) {
-    return false;
-  }
-  if (!silent) state.pending += "*";
-  state.pos++;
+  const { pos, src } = state;
+  const stars = /^\*{1,2}(?=\d)/.exec(src.slice(pos, pos + 3))?.[0];
+  if (!stars || !/\d/.test(src[pos - 1] ?? "")) return false;
+  if (!silent) state.pending += stars;
+  state.pos += stars.length;
   return true;
 }
 

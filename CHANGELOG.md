@@ -215,6 +215,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   its full figures, such as `12,345 to 3,400 tokens`, before and after a reload.
 - A refused file transfer says how long the wait is, without the server's own clock time.
 - A chat title typed in Jarvis Web is refused at once when it has more than 72 characters.
+- Jarvis Web finds questions at the end of a longer reply, too, and shows their choices below it, as the CLI does. The
+  CLI also accepts questions whose separating line holds spaces.
+- Shared pages show `2*3*4` and `2**3` as written. They were italic or bold before.
+- Jarvis Web says at once when an address you share with or allow is not one the server takes.
+- Slash commands that the CLI and Jarvis Web share have the same descriptions.
+- The Omarchy panel names each voice as Jarvis says it. It worked a name out of the voice's id before.
 - The voice chat dates requests as Jarvis Web does: `4:16 PM` today, then `Yesterday 9:56 PM` and `Nov 28, 9:56 PM`.
 - In hands-free mode, the web page sends speech of over 30 seconds in parts, as the CLI does. The server ignored
   the rest, so a wake word late in a long speech was missed. The page also ends the connection when the server

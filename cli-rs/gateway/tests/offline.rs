@@ -165,6 +165,23 @@ fn complete() -> Value {
 }
 
 #[test]
+fn server_addresses_are_checked_as_the_server_checks_its_own() {
+    let shared: Value =
+        serde_json::from_str(include_str!("../../../contracts/cases/server_address.json")).unwrap();
+    for case in shared.as_array().unwrap() {
+        let read = normalize_server_url(case["address"].as_str().unwrap());
+        match (case["is"].as_str(), case["refused"].as_str()) {
+            (Some(address), _) => assert_eq!(read.as_deref(), Ok(address)),
+            (_, Some(why)) => {
+                let words = jarvis_contracts::TEXTS.at("server_address").at(why).words();
+                assert_eq!(read.unwrap_err(), words, "{case}");
+            }
+            _ => panic!("{case}"),
+        }
+    }
+}
+
+#[test]
 fn server_validation_and_legacy_identity() {
     assert_eq!(
         normalize_server_url(" HTTPS://ExAmPlE.org/Base/// ").unwrap(),

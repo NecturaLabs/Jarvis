@@ -38,8 +38,15 @@
     "hours_max": 72,
     "title_characters": 200
   },
+  "compaction": {
+    "focus_characters": 500
+  },
+  "account": {
+    "email_characters": 254
+  },
   "device_code": {
-    "letters": 8
+    "letters": 8,
+    "token_s": 3600
   },
   "audio": {
     "rate_hz": 16000,

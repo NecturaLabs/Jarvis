@@ -971,6 +971,18 @@ fn model_label(id: &str, display: &str) -> String {
 }
 
 #[test]
+fn models_are_named_as_on_the_server() {
+    let shared: Value =
+        serde_json::from_str(include_str!("../../contracts/cases/words.json")).unwrap();
+    for case in shared["model"].as_array().unwrap() {
+        let (id, label) = (case[0].as_str().unwrap(), case[1].as_str().unwrap());
+        // An id that names no family and version is shown itself.
+        let shown = model_label("other", id);
+        assert_eq!(shown, if label.is_empty() { "Other" } else { label });
+    }
+}
+
+#[test]
 fn editor_replay_chunks_checked_text_and_limits_activity_fields() {
     let (tx, rx) = mpsc::channel();
     replay_activity(

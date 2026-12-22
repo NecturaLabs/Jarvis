@@ -25,5 +25,7 @@ LIMITS: Final[dict[str, dict[str, Any]]] = _read("limits")
 CHOICES: Final[dict[str, Any]] = _read("choices")
 # What is said in the same words on more than one side, by subject; {names} are filled in.
 TEXTS: Final[dict[str, dict[str, str]]] = _read("texts")
+# How the text of some values must look, whole, as regular expressions both sides can run.
+PATTERNS: Final[dict[str, str]] = _read("patterns")
 # The numbers that name what went wrong, for programs that read them.
 ERRORS: Final[dict[str, dict[str, int]]] = _read("errors")

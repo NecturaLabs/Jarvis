@@ -26,6 +26,8 @@ pub const CHOICES: Json = Json::new(include_str!("../../../contracts/choices.jso
 pub const TEXTS: Json = Json::new(include_str!("../../../contracts/texts.json"));
 /// The numbers that name what went wrong.
 pub const ERRORS: Json = Json::new(include_str!("../../../contracts/errors.json"));
+/// The slash commands, and what each does in a few words.
+pub const COMMANDS: Json = Json::new(include_str!("../../../contracts/commands.json"));
 /// The tools the client offers the model: name, description, arguments and what each one does.
 pub const CATALOG: &str = include_str!("../../../contracts/catalog.json");
 /// The client's commands, its help text and the settings it knows.

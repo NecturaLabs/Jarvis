@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 CODE_SECONDS: Final = 600
 POLL_SECONDS: Final = 5
 SLOW_DOWN_SECONDS: Final = 5
-ACCESS_SECONDS: Final = 3600
+ACCESS_SECONDS: Final[int] = contract.LIMITS["device_code"]["token_s"]
 REFRESH_SECONDS: Final = 30 * 86400
 IDLE_SECONDS: Final = 30 * 86400
 SEEN_INTERVAL: Final = 60

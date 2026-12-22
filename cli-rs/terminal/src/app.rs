@@ -20,23 +20,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-const COMMANDS: [(&str, &str); 15] = [
-    ("/help", "Commands and keyboard shortcuts"),
-    ("/config", "Open settings"),
-    ("/options", "Open settings"),
-    ("/clear", "Start a fresh conversation"),
-    ("/resume", "Resume a saved session"),
-    ("/rename", "Name this session"),
-    ("/effort", "Set thinking effort (none, low, medium, high)"),
-    ("/model", "Choose a model"),
-    ("/usage", "Account limits and reset times"),
-    ("/spotify", "Check, connect or disconnect Spotify"),
-    ("/wake", "Toggle wake listening (on/off)"),
-    ("/status", "Session and connection details"),
-    ("/compact", "Summarize earlier turns (optional focus)"),
-    ("/context", "Show context usage"),
-    ("/exit", "Exit Jarvis"),
-];
+/// The commands in the order the menu offers them, with what each does.
+const COMMANDS: [(&str, &str); 15] = {
+    let names: [&str; 15] = jarvis_contracts::COMMANDS.at("cli").list();
+    let mut commands = [("", ""); 15];
+    let mut at = 0;
+    while at < commands.len() {
+        let about = jarvis_contracts::COMMANDS.at("about").at(names[at]);
+        commands[at] = (names[at], about.words());
+        at += 1;
+    }
+    commands
+};
 
 fn commands(data: &Value) -> Vec<(String, String)> {
     let mut commands = vec![];

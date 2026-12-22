@@ -3135,6 +3135,20 @@ fn grouped_clarification_preserves_order_and_waits_for_the_last_answer() {
         menu::Picker::clarification("Which motion?\n\n1. Nod (Recommended)\n2. Wave\n3. Blink")
             .is_some()
     );
+    let shared: Value =
+        serde_json::from_str(include_str!("../../../contracts/cases/questions.json")).unwrap();
+    for case in shared.as_array().unwrap() {
+        let expected = case["questions"].as_array().unwrap();
+        let picker = menu::Picker::clarification(case["reply"].as_str().unwrap());
+        assert_eq!(picker.is_some(), !expected.is_empty(), "{case}");
+        let Some(mut picker) = picker else { continue };
+        for question in expected {
+            assert_eq!(picker.title, question[0]);
+            let (_own_answer, given) = picker.choices.split_last().unwrap();
+            assert_eq!(json!(given), question[1]);
+            picker.advance("Yes".into());
+        }
+    }
     // A question can follow a report. The report stays in the chat.
     for report in [
         "The board works.\n\nThe sound is open. Is it loud?\n\n",

@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 
 MIN_PREFIX = 2048
 MIN_SAVINGS = 256
-MAX_FOCUS_CHARS = 500
+MAX_FOCUS_CHARS: int = contract.LIMITS["compaction"]["focus_characters"]
 SUMMARY_TIMEOUT_S = 90.0
 DEFAULT_WINDOW = 24576
 KEEP_RECENT = (2, 1, 0)  # exchanges kept word for word: the most that leaves room and folds enough

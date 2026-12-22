@@ -157,9 +157,11 @@ impl Picker {
 
     /// The questions that end a reply. What comes before them, such as a report, stays in the chat.
     pub fn clarification(text: &str) -> Option<Self> {
-        let text = text
-            .trim()
-            .replace("\r\n", "\n")
+        let lines = text.trim().lines();
+        let text = lines
+            .map(|line| if line.trim().is_empty() { "" } else { line })
+            .collect::<Vec<_>>()
+            .join("\n")
             .replace("?\n\n1. ", "?\n1. ");
         let mut lines = text.lines().peekable();
         let mut spaced = String::new();

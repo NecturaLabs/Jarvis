@@ -39,5 +39,7 @@
     [" \u0000 ", "New chat"],
     ["wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww cut", "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"],
     ["éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé", "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"]
-  ]
+  ],
+  "model": [["Qwen4-35B-A3B", "Qwen 4"], ["gemma_3.5", "Gemma 3.5"], ["llama v3 large", "Llama 3"], ["folder/qwen4", ""], ["qwen4b", ""]],
+  "stars": [["2*3*4 = 24", "2*3*4 = 24"], ["2**3 and 4**5", "2**3 and 4**5"], ["x = 2*3", "x = 2*3"]]
 }

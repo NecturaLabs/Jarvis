@@ -1,15 +1,21 @@
 import { expect, test } from "bun:test";
 import speechBurst from "@contracts/cases/speech_burst.json";
 import stepLogs from "@contracts/cases/step_log.json";
+import questionCases from "@contracts/cases/questions.json";
+import wav from "@contracts/cases/wav.json";
 import words from "@contracts/cases/words.json";
 import { wake_listen } from "@contracts/limits.json";
 import messages from "@contracts/messages.json";
+import { splitQuestions } from "../src/components/Clarification";
+import { isDiscordId, isEmail } from "../src/lib/access";
 import { provisionalTitle, validateChatTitle } from "../src/lib/chatTitles";
 import { parseTokens } from "../src/lib/contextMeter";
 import { applyOperationEvent, compactionNote, resumedNote, settleOperations } from "../src/lib/operationActivity";
 import { addAnswer, queueFromEvent, sendNowAnswer, steerAnswer } from "../src/lib/queueView";
 import { formatReplyTiming } from "../src/lib/replyTiming";
 import { initialRun, reduceRun } from "../src/lib/runState";
+import { writeWav } from "../src/lib/sound";
+import { parseInlines } from "../src/markdown/parse";
 import { sentTime } from "../src/lib/sentTime";
 import { byteWords, resetTime, tokenWords, usedWords, waitWords } from "../src/lib/usage";
 import { VAD_CHUNK, VadBurstGate, vadConfig, wakeExpected, type GateEvent } from "../src/lib/wakeModel";
@@ -117,4 +123,25 @@ test("a chat has the title the server gives it", () => {
   for (const [message, title] of words.title as [string, string][]) expect(provisionalTitle(message)).toBe(title);
   expect(validateChatTitle(" Rain\u200b in\n May ")).toBe("Rain in May");
   expect(() => validateChatTitle("é".repeat(73))).toThrow("72");
+});
+
+test("questions at the end of a reply are found as in the terminal client", () => {
+  for (const { reply, before, questions } of questionCases) {
+    expect(splitQuestions(reply)).toEqual({ before, questions: questions.map(([title, options]) => ({ title, options })) } as never);
+  }
+});
+
+test("stars between digits are never emphasis", () => {
+  for (const [text, value] of words.stars) expect(parseInlines(text)).toEqual([{ type: "text", value }]);
+});
+
+test("a recording is written as the server writes one", async () => {
+  const file = new Uint8Array(await writeWav(Int16Array.from(wav.samples)).arrayBuffer());
+  expect(Buffer.from(file).toString("base64")).toBe(wav.base64);
+});
+
+test("an account is checked as the server checks it", () => {
+  for (const good of ["a.b+c@example.org", "A@Example.org"]) expect(isEmail(good)).toBe(true);
+  for (const bad of ["a@b", "a b@example.org", "é@example.org", "a@example.org.", `${"a".repeat(250)}@b.org`]) expect(isEmail(bad)).toBe(false);
+  expect([isDiscordId("123"), isDiscordId("12a"), isDiscordId("1".repeat(33))]).toEqual([true, false, false]);
 });
