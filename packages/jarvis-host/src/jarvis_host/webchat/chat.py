@@ -45,7 +45,7 @@ from jarvis_host.webchat.titles import (
     never_answered,
     provisional_title,
 )
-from jarvis_host.webchat.turn_memory import as_read, holds_outside
+from jarvis_host.webchat.turn_memory import as_read, holds_outside, stopped_turn
 from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.weblog import run_ended, run_failed, run_labels, run_started, title_labels
@@ -1092,7 +1092,7 @@ class ChatService:
                 kept=Kept(chats, key, title, display_words, web_turn, session, effort, sent),
             ):
                 return None
-            reply = self._finish_reply(reply, send, stream_speaker)
+            reply = self._finish_reply(reply, stream_speaker)
             if reply is None:
                 return None
             extra: dict[str, object] = {"site": web_turn.site} if web_turn.site else {}
@@ -1211,20 +1211,13 @@ class ChatService:
         return StreamSpeaker(self.speech, root, session, cancelled, emit if send else None)
 
     @staticmethod
-    def _finish_reply(
-        reply: object, send: Callable[..., None], speaker: StreamSpeaker | None
-    ) -> str | None:
+    def _finish_reply(reply: object, speaker: StreamSpeaker | None) -> str | None:
         """Return a whole reply, which a stop that comes from now on no longer takes away."""
         if reply is None:
             if speaker is not None:
                 speaker.abort()
             return None
-        if not isinstance(reply, str) or not reply.strip():
-            if speaker is not None:
-                speaker.abort()
-            send("error", error="The model returned an empty reply. Try sending again.")
-            return None
-        return reply
+        return reply if isinstance(reply, str) else None
 
     def _run_turn(  # ruff: ignore[too-many-parameters] - executes one turn with timing capture
         self,
@@ -1250,7 +1243,7 @@ class ChatService:
         try:
             self._ready(cancelled, send)
             timings["model_wait_s"] = round(self.clock() - began, 2)
-            return self._generate(
+            reply = self._generate(
                 chats,
                 history,
                 prompt_words,
@@ -1267,20 +1260,30 @@ class ChatService:
                 resume=resume,
                 checkpoint=checkpoint,
             )
+            if not isinstance(reply, str) or reply.strip() or cancelled():
+                return reply
+            told = "The model returned an empty reply. Try sending again."
         except ChatStoppedError, ModelCancelledError:
             return _STOPPED
         except (WorkspaceError, OSError) as exc:
             self._failed(ticket, exc)
-            send("error", error="This profile's isolated workspace is unavailable.")
+            told = "This profile's isolated workspace is unavailable."
         except ModelError as exc:
             self._failed(ticket, exc)
-            send("error", error=MAINTENANCE)
+            told = MAINTENANCE
         finally:
             timings["reply_s"] = round(self.clock() - began, 2)
             tps = stats.get("tps")
             if isinstance(tps, int | float) and not isinstance(tps, bool) and tps > 0:
                 timings["tps"] = round(float(tps), 1)
             self._last[chats.file.parent.name] = timings
+        if cancelled() or (ticket is not None and ticket.cut):
+            return _STOPPED
+        if web_turn.steps.acted():
+            # What it began may have been done: the chat keeps it, so the next request knows.
+            web_turn.memory = stopped_turn(web_turn, prompt_words, told, failed=True)
+            return told
+        send("error", error=told)
         return None
 
     def _failed(self, ticket: _Ticket | None, exc: Exception) -> None:

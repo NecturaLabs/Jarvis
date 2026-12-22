@@ -6,7 +6,7 @@
 use std::{collections::HashMap, sync::LazyLock};
 
 use caseless::default_case_fold_str;
-use jarvis_tools_web::text::{is_space, one_line};
+use jarvis_tools_web::text::{is_printable, is_space, one_line};
 use regex::Regex;
 use serde_json::{Map, Value};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
@@ -126,14 +126,6 @@ fn longest(
 /// How alike two names are by spelling, without case, spaces and punctuation.
 pub fn similarity(heard: &str, name: &str) -> f64 {
     ratio(&letters(heard), &letters(name))
-}
-
-pub fn is_printable(c: char) -> bool {
-    c == ' '
-        || !matches!(
-            c.general_category_group(),
-            GeneralCategoryGroup::Other | GeneralCategoryGroup::Separator
-        )
 }
 
 /// A name as one short line. Names are other people's text: a long or many-lined title must not

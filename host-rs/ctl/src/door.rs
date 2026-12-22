@@ -15,19 +15,31 @@ use std::{
     process::{Command, ExitCode},
 };
 
-use jarvis_program::build::{HOST, digest};
+use jarvis_contracts::CHOICES;
+use jarvis_program::{
+    build::{HOST, digest},
+    pyjson,
+};
+use jarvis_settings::folders::Folders;
+use serde_json::{Value, json};
 
-use crate::{help, line::LINE};
+use crate::{
+    help, journal,
+    line::{Asked, LINE},
+    logs, status,
+};
 
 /// Runs the command, or becomes the Python that does.
 pub fn open(environment: &Path, words: &[OsString]) -> ExitCode {
-    let own = || answer(environment, words);
-    // What goes wrong in here is no reason to leave a command undone.
-    if let Ok(Some(said)) = panic::catch_unwind(panic::AssertUnwindSafe(own)) {
-        return match io::stdout().write_all(said.as_bytes()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(_) => ExitCode::FAILURE,
-        };
+    match tried(|| answer(environment, words)) {
+        Some(Answer::Said(said)) => {
+            return match io::stdout().write_all(said.as_bytes()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            };
+        }
+        Some(Answer::Goes(on)) => return on(),
+        None => {}
     }
     let python = environment.join("bin/python");
     // `-P`: the folder a command is run in holds none of Jarvis's code.
@@ -42,27 +54,104 @@ pub fn open(environment: &Path, words: &[OsString]) -> ExitCode {
     ExitCode::from(127)
 }
 
-/// What this program prints for a command, or `None` for Python to answer.
-fn answer(environment: &Path, words: &[OsString]) -> Option<String> {
-    // Python writes this answer as JSON.
-    if env::var_os("JARVIS_AGENT_FORMAT").is_some() {
-        return None;
-    }
+/// The answer of `work`. What goes wrong in it is no reason to leave a command undone: Python does
+/// it then.
+fn tried(work: impl FnOnce() -> Option<Answer>) -> Option<Answer> {
+    const { assert!(cfg!(panic = "unwind"), "a panic must not end the program") }
+    panic::catch_unwind(panic::AssertUnwindSafe(work)).unwrap_or_default()
+}
+
+/// How this program answers a command.
+enum Answer {
+    Said(String),
+    /// It says something for as long as someone listens. Once that began, Python cannot take over.
+    Goes(Box<dyn FnOnce() -> ExitCode>),
+}
+
+/// What this program does for a command, or `None` for Python to do it.
+fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
     let words: Option<Vec<_>> = words.iter().map(|word| word.to_str()).collect();
     let words = words?;
+    let wanted = env::var_os("JARVIS_AGENT_FORMAT").is_some_and(|wanted| !wanted.is_empty());
+    let said = match page(environment, &words) {
+        Some(_) if wanted => return None, // Python writes this one as JSON
+        Some(page) => page,
+        None => {
+            let asked = Asked::read(&words)?;
+            let knows = matches!(asked.command, "logs" | "status") && current(environment);
+            return knows.then(|| command(&asked, wanted))?;
+        }
+    };
+    current(environment).then_some(Answer::Said(said))
+}
+
+/// A help page or the version.
+fn page(environment: &Path, words: &[&str]) -> Option<String> {
     let (last, before) = words.split_last()?;
     let page = matches!(*last, "-h" | "--help");
-    let said = match before {
-        [] if *last == "--version" => version(environment)?,
-        [] if page || *last == "help" => help::all(help::columns()),
-        [name] if page => help::of_command(name, LINE.command(name)?, help::columns()),
+    match before {
+        [] if *last == "--version" => version(environment),
+        [] if page || *last == "help" => Some(help::all(help::columns())),
+        [name] if page => {
+            let command = LINE.command(name)?;
+            Some(help::of_command(name, command, help::columns()))
+        }
         [name, action] if page => {
             let of = LINE.command(name)?.action(action)?;
-            help::of_action(&format!("{name} {action}"), of, help::columns())
+            Some(help::of_action(
+                &format!("{name} {action}"),
+                of,
+                help::columns(),
+            ))
         }
-        _ => return None,
-    };
-    current(environment).then_some(said)
+        _ => None,
+    }
+}
+
+/// What a command that only reads answers.
+fn command(asked: &Asked, wanted: bool) -> Option<Answer> {
+    let agent = asked.agent || (wanted && says_yes(&env::var("JARVIS_AGENT_FORMAT").ok()?)?);
+    let state = Folders::of_user()?.state.join("jarvis-host");
+    // The sandbox has folders of its own, which are checked before a command uses them.
+    if fs::read_to_string(state.join("profile")).is_ok_and(|chosen| chosen.trim() != "live") {
+        return None;
+    }
+    match asked.command {
+        // For an agent, these two have no end and so no answer.
+        "logs" if asked.is_bare() && !agent => Some(Answer::Goes(journal::follow()?)),
+        "logs" if asked.has("--follow") && !agent => {
+            Some(Answer::Goes(logs::follow(state.join("logs"), asked)?))
+        }
+        "logs" if !asked.is_bare() && !asked.has("--follow") => {
+            let records = logs::read(&state.join("logs"), asked)?;
+            Some(Answer::Said(if agent {
+                let count = records.len();
+                let records: Vec<_> = records.into_iter().map(Value::Object).collect();
+                let whole = json!({"command": "logs", "count": count, "records": records,
+                    "ok": true, "exit": 0});
+                pyjson::dumps_letters(&whole) + "\n"
+            } else if records.is_empty() {
+                "no log records match\n".into()
+            } else {
+                records
+                    .iter()
+                    .map(|record| logs::shown(record) + "\n")
+                    .collect()
+            }))
+        }
+        "status" => status::answer(asked, agent).map(Answer::Said),
+        _ => None,
+    }
+}
+
+/// Whether the variable for the agent format asks for it. `None` when Python has to say.
+fn says_yes(wanted: &str) -> Option<bool> {
+    const ON: [&str; 4] = CHOICES.at("agent_format_on").list();
+    let wanted = wanted
+        .trim()
+        .is_ascii()
+        .then(|| wanted.trim().to_ascii_lowercase())?;
+    Some(ON.contains(&wanted.as_str()))
 }
 
 /// Whether this program was built from the sources the checkout has now. An older one would answer
@@ -91,4 +180,15 @@ fn version(environment: &Path) -> Option<String> {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn python_does_what_a_panic_left_undone() {
+        assert!(tried(|| panic!("a fault in this program")).is_none());
+        assert!(tried(|| Some(Answer::Said("done".into()))).is_some());
+    }
 }

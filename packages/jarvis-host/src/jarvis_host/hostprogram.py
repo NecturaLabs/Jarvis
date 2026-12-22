@@ -77,7 +77,8 @@ CHECKOUT = checkout_above(Path(__file__))
 BUILT = CHECKOUT / "host-rs" / "target" / "release"
 LIST: Final = "contracts/programs.json"  # what `host-rs/` builds, and from what
 MOST_LINKS: Final = 40  # on one path, as in Linux itself
-SESSION: Final = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")  # how to reach the user's systemd
+# How to reach the user's systemd, and the time zone where it is not the PC's own.
+SESSION: Final = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "TZ")
 START_S = 10.0  # for a program to say that it is ready, or which version it is
 END_S = 5.0  # for a program to end once its socket is closed
 # Where the user's folders are: all of the environment that a program with a question gets.
@@ -97,6 +98,15 @@ def problem(path: Path, name: str, protocol: int) -> str:
         if not _is_current(said, checkout):
             return f"{path} was built from other sources than {checkout} has now"
     return ""
+
+
+def as_it_is(path: Path) -> tuple[int, ...]:
+    """Return what changes when the file at `path` is written again, or nothing without a file."""
+    try:
+        found = path.stat()
+    except OSError:
+        return ()
+    return (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns)
 
 
 def nameless(why: str, path: Path) -> str:
@@ -230,9 +240,9 @@ def start(
 ) -> Process:
     """Start the program at `path` with the socket `theirs`. Its log lines join this process's.
 
-    With `session` it can start scopes with the user's systemd (`SESSION`). With `answers` it writes
-    to its standard output, which is then the same socket. A file that cannot be started raises
-    `OSError`.
+    With `session` it can start scopes with the user's systemd and tell the time (`SESSION`). With
+    `answers` it writes to its standard output, which is then the same socket. A file that cannot be
+    started raises `OSError`.
     """
     env = {name: os.environ[name] for name in SESSION if session and name in os.environ}
     said = ChildLog(path.name, trusted=True)

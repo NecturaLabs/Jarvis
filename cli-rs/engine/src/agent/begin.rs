@@ -289,6 +289,7 @@ impl<H: Host> Runtime<H> {
             heard: overheard.unwrap_or_default().to_vec(),
             ..Turn::default()
         };
+        progress.state.window.ratio = self.token_ratio();
         progress
             .messages
             .push(json!({"role":"system","content":self.system_prompt()}));
@@ -298,7 +299,9 @@ impl<H: Host> Runtime<H> {
             progress.state.loaded = self.host.conversation().groups();
         }
         if !self.host.conversation().active_turns().is_empty()
-            && self.context_estimate().used >= self.compact_at()
+            && (self.context_estimate().used >= self.compact_at()
+                // An answer said aloud does not wait for a summary: there the oldest go to excerpts.
+                || (!self.abilities.speaks && self.left_out() > 0))
         {
             progress.state.window.history_tried = true;
             self.compact_earlier(cancel, ui)?;

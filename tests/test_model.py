@@ -2,9 +2,11 @@
 
 import itertools
 import json
+import ssl
 import threading
 from dataclasses import replace
 from datetime import date
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, cast, override
 
 import httpx
@@ -1229,3 +1231,24 @@ def test_local_gateway_reuses_a_live_client_across_relays(monkeypatch: pytest.Mo
             assert json.loads(reply.content())["choices"][0]["message"]["content"] == "ok"
     assert len(seen) == 2
     assert len(clients) == 1
+
+
+def test_the_certificates_are_read_once_and_not_for_each_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    read: list[object] = []
+    load = ssl.SSLContext.load_verify_locations
+
+    def loads(context: ssl.SSLContext, *where: Any, **more: Any) -> None:  # ruff: ignore[any-type] - passed on
+        read.append(context)
+        load(context, *where, **more)
+
+    monkeypatch.setattr(ssl.SSLContext, "load_verify_locations", loads)
+    with ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        for _ in range(3):  # it answers every request with an error
+            where = ModelConfig(base_url=f"http://127.0.0.1:{server.server_port}/v1")
+            assert StrataModel(where, "k").is_loaded() is None
+        server.shutdown()
+
+    assert len(read) <= 1

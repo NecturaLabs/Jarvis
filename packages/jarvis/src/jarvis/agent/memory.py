@@ -1,6 +1,7 @@
 """The `Agent` layer that owns the conversation: its session, forgetting, condensing and saving."""
 
 import logging
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from jarvis import paths, profiles
@@ -26,7 +27,7 @@ from jarvis.policy import TRUSTED_ORIGINS, Origin
 from jarvis.transcript import new_session_id
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from jarvis.agent.base import SharedSession
     from jarvis.agent.hooks import Hooks
@@ -344,29 +345,44 @@ class AgentMemory(AgentBase):
         and dropped; no tool runs and nothing is remembered. Return whether the model answered.
         """
         self._follow_mode()
-        thinking = self._limits.thinking
         self._follow_style()  # the prompt the first request sends, style note and all
         self._follow_index()
         self._read_digest = self._prompt_digest()
         self._primed = ""
+        reads = self._reading()
         began = self._clock()
         try:
             with self._modes.answering():  # no mode switch restarts the model under this call
-                self._model.chat(
-                    [
-                        {"role": "system", "content": self._instructions()},
-                        {"role": "user", "content": PRIME_WORDS},
-                    ],
-                    self._offered(()),
-                    timeout_s=PRIME_S,
-                    max_tokens=1,
-                    thinking=None if thinking is None else Thinking(thinking.effort, 1),
-                )
+                reads()
         except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - the first request reads it instead
             log.warning("the model did not read its prompt ahead of the first request: %s", exc)
             return False
         self._audit.record("prompt_primed", seconds=round(self._clock() - began, 2))
         return True
+
+    def _reading(
+        self, remembered: Sequence[dict[str, Any]] | None = None, groups: Sequence[str] = ()
+    ) -> Callable[[], object]:
+        """Return the call that has the model read what a request begins with, as it is now.
+
+        That is the prompt and the tools, and the conversation too when `remembered` holds it, with
+        the tool groups it starts with. One token is asked for and dropped. The call raises what the
+        model's own raises.
+        """
+        first = [{"role": "user", "content": PRIME_WORDS}]
+        messages = [
+            {"role": "system", "content": self._instructions()},
+            *(first if remembered is None else remembered),
+        ]
+        thinking = self._limits.thinking
+        return partial(
+            self._model.chat,
+            messages,
+            self._offered(tuple(groups)),
+            timeout_s=PRIME_S,
+            max_tokens=1,
+            thinking=None if thinking is None else Thinking(thinking.effort, 1),
+        )
 
     def _expire(self, now: float) -> None:
         """Forget the conversation after the idle time, with what operations kept from it.
@@ -454,7 +470,7 @@ class AgentMemory(AgentBase):
             if memory.over_budget():  # no summary, or one that left too little room
                 trimmed = True
                 summarized = bool(memory.summary)
-                dropped = memory.drop_to_fit()
+                dropped = memory.drop_to_fit(spare=True)
                 self._audit.record("memory_trimmed", turns=dropped)
                 done.append(f"forgot {_requests(dropped, 'the oldest')}" if dropped else "")
                 if summarized and not memory.summary:

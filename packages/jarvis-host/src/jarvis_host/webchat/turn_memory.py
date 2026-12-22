@@ -20,7 +20,7 @@ from jarvis.operations import REMEMBERED, REMEMBERED_LISTING, REMEMBERED_ORIGINS
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from jarvis_host.webchat.store import Message
     from jarvis_host.webchat.web_state import WebTurn
@@ -33,6 +33,7 @@ MAX_STOPPED_ACTIONS = 900  # characters of what a stopped request did, as the ne
 MAX_STOPPED_TARGETS = 900  # ... of what it did it to
 MAX_STOPPED_SUMMARY = 4000  # ... and of the summary of its work
 STOPPED_FIRST = "stopped by the user before it finished"
+FAILED_FIRST = "failed before it finished"
 LOST_RESULTS = "What the last steps returned was not kept: look again before stating any of it"
 
 
@@ -155,8 +156,26 @@ def _newest(parts: Sequence[str], limit: int) -> list[str]:
     return kept[::-1]
 
 
-def stopped_turn(web_turn: WebTurn, words: str, partial: str) -> dict[str, Any] | None:
+def _looked_at(web_turn: WebTurn, unread: Sequence[Mapping[str, Any]]) -> str:
+    """Return what the steps whose results were not kept were about, with the notes on the work."""
+    targets = [
+        f"{row['label']}: {about}"
+        for row in unread
+        if (about := row.get("call") or row.get("detail"))
+    ]
+    looked = "; ".join(_newest(targets, MAX_STOPPED_TARGETS))
+    summary = str((web_turn.checkpoint or {}).get("summary") or "").strip()
+    if summary and not web_turn.work:  # the kept work begins with it
+        looked += ("; " if looked else "") + f"notes on the work: {summary[:MAX_STOPPED_SUMMARY]}"
+    return looked
+
+
+def stopped_turn(
+    web_turn: WebTurn, words: str, partial: str, *, failed: bool = False
+) -> dict[str, Any] | None:
     """Return what the next request remembers of a stopped one, from what the server kept of it.
+
+    One that `failed` after its work began is told the same way, with the reply the user read.
 
     A worker sends its own memory only with a finished reply. Here what was done is told in the
     server's fixed step labels with how each ended. Everything that may repeat outside text
@@ -166,9 +185,10 @@ def stopped_turn(web_turn: WebTurn, words: str, partial: str) -> dict[str, Any] 
     not known here, and the next request is told so. The Rust engine says itself what a stopped
     request did.
     """
+    how = FAILED_FIRST if failed else STOPPED_FIRST
     if (told_by_engine := web_turn.memory) is not None:
         done = str(told_by_engine.get("actions") or "")
-        first = f"{STOPPED_FIRST}, after: {done}" if done else STOPPED_FIRST
+        first = f"{how}, after: {done}" if done else how
         return {**told_by_engine, "reply": partial, "actions": first}
     numbered = {
         number: row
@@ -191,18 +211,10 @@ def stopped_turn(web_turn: WebTurn, words: str, partial: str) -> dict[str, Any] 
         [f"{line} x{n}" if n > 1 else line for line, n in done.items()],
         MAX_STOPPED_ACTIONS,
     )
-    targets = [
-        f"{row['label']}: {about}"
-        for row in unread
-        if (about := row.get("call") or row.get("detail"))
-    ]
-    looked = "; ".join(_newest(targets, MAX_STOPPED_TARGETS))
-    summary = str((web_turn.checkpoint or {}).get("summary") or "").strip()
-    if summary and not work:  # the kept work begins with it
-        looked += ("; " if looked else "") + f"notes on the work: {summary[:MAX_STOPPED_SUMMARY]}"
+    looked = _looked_at(web_turn, unread)
     origin, private = _stopped_origin(web_turn)
-    done_first = f"{STOPPED_FIRST}, after: {'; '.join(told)}" if told else STOPPED_FIRST
-    return snapshot_turn(
+    done_first = f"{how}, after: {'; '.join(told)}" if told else how
+    kept = snapshot_turn(
         Turn(
             words,
             partial,
@@ -214,6 +226,7 @@ def stopped_turn(web_turn: WebTurn, words: str, partial: str) -> dict[str, Any] 
             when=time.time(),
         )
     )
+    return {**kept, "unfinished": "failed"} if failed and kept is not None else kept
 
 
 def remembered_turn(user: Message, assistant: Message) -> Turn:
