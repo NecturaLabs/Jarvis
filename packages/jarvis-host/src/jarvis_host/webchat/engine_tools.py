@@ -221,7 +221,10 @@ class HostTools:
             with self._lock:
                 left = list(self._asked)
             for question in left:  # nobody knows what became of them
-                self._over(question, _failed("Stopped. Its result is unknown.", started=True))
+                self._over(
+                    question,
+                    _failed("The tools ended early. What this call did is unknown.", started=True),
+                )
 
     def _line(self, line: bytes) -> None:
         message = obj(json.loads(line))
