@@ -17,6 +17,7 @@ from urllib.parse import urlencode
 import httpx
 
 from jarvis.secretfile import read_private
+from jarvis_host.webchat.browsers import SESSION_AGE, BrowserSessions
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -31,7 +32,6 @@ SESSION_COOKIE = "jarvis-chat"
 VIEWER_FLOW_PREFIX = "viewer:"
 MAX_OAUTH_CODE = 2048
 FLOW_AGE = 600
-SESSION_AGE = 14 * 86_400
 LAST_SEEN_INTERVAL = 60
 DISCORD_API = "https://discord.com/api/v10"
 GOOGLE_AVATAR_ORIGIN = "https://lh3.googleusercontent.com"
@@ -106,12 +106,13 @@ class Identity:
 
 
 @dataclass(frozen=True, slots=True)
-class AuthStore:
+class AuthStore(BrowserSessions):
     """Own the allowlist and local sessions separately from profile data."""
 
     file: Path
 
     @contextmanager
+    @override
     def _open(self) -> Generator[sqlite3.Connection]:
         self.file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         resolved = self.file.resolve()
@@ -163,6 +164,11 @@ class AuthStore:
                         );
                         CREATE INDEX IF NOT EXISTS email_session_principal
                             ON email_session(principal);
+                        CREATE TABLE IF NOT EXISTS session_browser (
+                            token TEXT PRIMARY KEY
+                                REFERENCES email_session(token) ON DELETE CASCADE,
+                            name TEXT NOT NULL, system TEXT NOT NULL, seen INTEGER NOT NULL
+                        );
                         CREATE VIEW IF NOT EXISTS approved_email AS
                             SELECT email FROM email_access WHERE permitted = 1
                             UNION
@@ -451,8 +457,9 @@ class AuthStore:
                 "JOIN email_access g ON g.email = p.email "
                 "WHERE p.profile = a.profile AND (d.owner = 1 OR "
                 "(p.provider = 'google' AND g.permitted = 1 AND g.owner = 1))), "
-                "a.profile, a.last_seen_at FROM email_session s "
+                "a.profile, a.last_seen_at, b.seen FROM email_session s "
                 "JOIN email_account a ON a.principal = s.principal "
+                "LEFT JOIN session_browser b ON b.token = s.token "
                 "JOIN approved_profile e ON e.profile = a.profile "
                 "WHERE s.token = ? AND s.expires > ?",
                 (key, now),
@@ -462,6 +469,8 @@ class AuthStore:
                     "UPDATE email_account SET last_seen_at = ? WHERE principal = ?",
                     (now, row[0]),
                 )
+            if row and row[6] is not None and now - int(row[6]) >= LAST_SEEN_INTERVAL:
+                db.execute("UPDATE session_browser SET seen = ? WHERE token = ?", (now, key))
         return (
             Identity(row[0], row[1], row[2], bool(row[3]), linked_profile=row[4]) if row else None
         )
@@ -496,8 +505,7 @@ class AuthStore:
     def close(self, token: str) -> None:
         """Expire the browser's current session."""
         if token:
-            with self._open() as db:
-                db.execute("DELETE FROM email_session WHERE token = ?", (_digest(token),))
+            self.close_key(_digest(token))
 
     @staticmethod
     def _owner_profiles(db: sqlite3.Connection) -> set[str]:

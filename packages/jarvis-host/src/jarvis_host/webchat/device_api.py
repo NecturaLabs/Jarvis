@@ -4,8 +4,9 @@ The CLI's routes take no cookie and no page origin: a browser on another site ca
 JSON, as the server answers no preflight but the page's. Each returns the body and the status.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http import HTTPStatus
+from operator import itemgetter
 from typing import TYPE_CHECKING, Final, Literal
 
 from jarvis_host.webchat.devices import (
@@ -20,6 +21,10 @@ from jarvis_host.webchat.devices import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
+
+    from jarvis_host.webchat.browsers import Browser
+    from jarvis_host.webchat.server import Site
 
 type Reply = tuple[dict[str, object], int]
 # Whether an account may use the gateway: gone for good, or waiting on new terms or the owner.
@@ -113,17 +118,45 @@ def cli_reply(store: DeviceStore, path: str, call: CliCall) -> Reply:
     return _CLI[path](store, call)
 
 
-def page_reply(
-    store: DeviceStore, path: str, body: dict[str, object], *, profile: str, session: str
-) -> Reply:
+@dataclass(frozen=True, slots=True)
+class Caller:
+    """The signed-in account asking, and the browser session it asks from."""
+
+    site: Site
+    profile: str
+    session: str  # the hash of the session's cookie
+    folder: Path  # the profile's own
+
+    def browsers(self) -> list[Browser]:
+        """The account's signed-in browsers; none in the local preview, where nobody signs in."""
+        store = self.site.auth_store
+        return store.browsers(self.profile) if store else []
+
+
+def end_session(caller: Caller) -> None:
+    """Sign one browser out: its waiting messages and its running reply end with it."""
+    chat = caller.site.chat
+    chat.queues.drop_session(caller.folder, caller.session)
+    chat.stop_session(caller.profile, caller.session)
+    if store := caller.site.auth_store:
+        store.close_key(caller.session)
+
+
+def _revoke(caller: Caller, device: object) -> Reply:
+    browser = next((b for b in caller.browsers() if b.id == device), None)
+    if browser is not None:
+        end_session(replace(caller, session=browser.key))
+    elif not isinstance(device, str) or not caller.site.computers().revoke(device, caller.profile):
+        return {"error": "That device is already signed out."}, HTTPStatus.NOT_FOUND
+    return devices_payload(caller), HTTPStatus.OK
+
+
+def page_reply(caller: Caller, path: str, body: dict[str, object]) -> Reply:
     """Answer one of `PAGE_ROUTES` for a signed-in account that accepted the terms."""
     if path == "/api/devices/revoke":
-        computer = body.get("id")
-        if not isinstance(computer, str) or not store.revoke(computer, profile):
-            return {"error": "That computer is not signed in."}, HTTPStatus.NOT_FOUND
-        return devices_payload(store, profile), HTTPStatus.OK
+        return _revoke(caller, body.get("id"))
     try:
-        return _decide(store, path, body.get("code"), profile=profile, session=session)
+        return _decide(caller, path, body.get("code"))
     except WrongCodesError:
         return {"error": WRONG_CODES_WORDS}, HTTPStatus.TOO_MANY_REQUESTS
     except DevicesBusyError:
@@ -132,7 +165,8 @@ def page_reply(
         }, HTTPStatus.CONFLICT
 
 
-def _decide(store: DeviceStore, path: str, code: object, *, profile: str, session: str) -> Reply:
+def _decide(caller: Caller, path: str, code: object) -> Reply:
+    store, profile, session = caller.site.computers(), caller.profile, caller.session
     missing: Reply = {"error": "No sign-in is waiting for that code."}, HTTPStatus.NOT_FOUND
     if path == "/api/devices/code":
         waiting = store.waiting(code, session)
@@ -150,6 +184,23 @@ def _decide(store: DeviceStore, path: str, code: object, *, profile: str, sessio
     return {"allowed": allow}, HTTPStatus.OK
 
 
-def devices_payload(store: DeviceStore, profile: str) -> dict[str, object]:
-    """The account's signed-in computers, as the Devices list shows them."""
-    return {"devices": [computer.entry() for computer in store.computers(profile)]}
+def devices_payload(caller: Caller) -> dict[str, object]:
+    """The account's signed-in browsers and computers: the asking one, then the latest used."""
+    devices: list[dict[str, object]] = [
+        {
+            "id": browser.id,
+            "kind": "browser",
+            "name": browser.name,
+            "system": browser.system,
+            "version": "",
+            "seen": browser.seen,
+            "current": browser.key == caller.session,
+        }
+        for browser in caller.browsers()
+    ]
+    devices += [
+        {**computer.entry(), "kind": "computer", "current": False}
+        for computer in caller.site.computers().computers(caller.profile)
+    ]
+    devices.sort(key=itemgetter("current", "seen"), reverse=True)
+    return {"devices": devices}

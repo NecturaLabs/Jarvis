@@ -83,6 +83,7 @@ import {
   readFlag,
   writeFlag,
 } from "@/lib/preferences";
+import { accountPrefs, changedPrefs, readNote, stillUnsaved, writeNote } from "@/lib/preferenceSync";
 import { TimeFormatContext } from "@/lib/sentTime";
 import { DEFAULT_EFFORT, chatEffort, latestEffortSaver } from "@/lib/effort";
 import { draftRestorable, keepDraft, takeDraft, withDeadline } from "@/lib/updateDraft";
@@ -268,6 +269,13 @@ function forgetCodingSwitch() {
 
 export function App() {
   const [prefs, setPrefs] = React.useState<AccessibilityPrefs>(() => readPrefs());
+  const prefsRef = React.useRef(prefs);
+  prefsRef.current = prefs;
+  /** The signed-in account whose settings these are; null before sign-in, when they stay in this browser. */
+  const prefsSubjectRef = React.useRef<string | null>(null);
+  /** Counts changes, so an answer asked for before one never undoes it. */
+  const prefsVersionRef = React.useRef(0);
+  const sendPrefsRef = React.useRef<() => Promise<void>>(async () => {});
   const [loading, setLoading] = React.useState(true);
   const [profile, setProfile] = React.useState<Profile | null>(null);
   const [gateState, setGateState] = React.useState<{
@@ -646,8 +654,15 @@ export function App() {
   React.useEffect(() => () => revokeSentBlobs(), [revokeSentBlobs]);
 
   const updatePrefs = React.useCallback((next: AccessibilityPrefs) => {
+    const changed = changedPrefs(prefsRef.current, next);
     applyPrefs(next);
     setPrefs(next);
+    prefsRef.current = next;
+    const subject = prefsSubjectRef.current;
+    if (!subject || Object.keys(changed).length === 0) return;
+    prefsVersionRef.current++;
+    writeNote({ subject, unsaved: { ...readNote()?.unsaved, ...changed } });
+    void sendPrefsRef.current();
   }, []);
 
   React.useEffect(() => {
@@ -657,8 +672,6 @@ export function App() {
   // Dynamic page title, favicon & background-tab notifications
   const [unread, setUnread] = React.useState<Unread>("");
   const activeNotifRef = React.useRef<Notification | null>(null);
-  const prefsRef = React.useRef(prefs);
-  prefsRef.current = prefs;
 
   const dismissNotification = React.useCallback(() => {
     setUnread("");
@@ -1010,6 +1023,41 @@ export function App() {
   }, [api]);
 
 
+  const sendingPrefs = React.useRef(false);
+  /** Send what the account has not got yet. What fails stays noted and goes with the next change or refresh. */
+  sendPrefsRef.current = async () => {
+    if (sendingPrefs.current) return;
+    sendingPrefs.current = true;
+    try {
+      for (;;) {
+        const note = readNote();
+        if (!note || note.subject !== prefsSubjectRef.current || Object.keys(note.unsaved).length === 0) return;
+        const sent = note.unsaved;
+        await api("/api/preferences", { preferences: sent });
+        prefsVersionRef.current++;
+        const now = readNote();
+        if (now?.subject === note.subject) writeNote({ ...now, unsaved: stillUnsaved(now.unsaved, sent) });
+      }
+    } catch { /* Kept in the note. */ } finally {
+      sendingPrefs.current = false;
+    }
+  };
+  /** Take on the account's settings as the server sent them, unless one changed here since it was asked. */
+  const adoptPrefs = React.useCallback((next: Profile, asked: number) => {
+    if (!next.subject || !next.consented || !next.preferences) return;
+    prefsSubjectRef.current = next.subject;
+    if (asked === prefsVersionRef.current) {
+      const { prefs: mine, unsaved } = accountPrefs(prefsRef.current, next.preferences, next.subject, readNote());
+      writeNote({ subject: next.subject, unsaved });
+      if (Object.keys(changedPrefs(prefsRef.current, mine)).length || mine.handsFree !== prefsRef.current.handsFree) {
+        applyPrefs(mine);
+        setPrefs(mine);
+        prefsRef.current = mine;
+      }
+    }
+    void sendPrefsRef.current();
+  }, []);
+
   const loadDiagnostics = React.useCallback(async () => {
     const epoch = sessionEpochRef.current;
     try {
@@ -1245,7 +1293,10 @@ export function App() {
       const initPath = requestedChat
         ? `/api/me?init=1&paged=1&chat=${encodeURIComponent(requestedChat)}`
         : "/api/me?init=1";
+      const askedPrefs = prefsVersionRef.current;
       const next = await loadInitialProfile(() => call(initPath));
+      prefsSubjectRef.current = null;
+      adoptPrefs(next, askedPrefs);
       if (next.status) applyServiceStatus(next.status, next);
 
       const nextSubj = next.subject ?? null;
@@ -1381,8 +1432,8 @@ export function App() {
         window.history.replaceState(null, "", url.pathname + url.search);
         void openConnections(
           linkParam === "connected"
-            ? "Sign-in methods linked."
-            : "Couldn’t link sign-ins. Check that the other account isn’t already linked to a different profile.",
+            ? "Account connected."
+            : "Couldn’t connect that account. It may already belong to another Jarvis profile.",
           linkParam === "connected" ? "ok" : "error",
         );
       } else if (spotifyParam && next.sandbox) {
@@ -1415,7 +1466,7 @@ export function App() {
       );
       setLoading(false);
     }
-  }, [api, applyServiceStatus, cacheChat, openChat, openConnections, pollChatTitle, renderLoadedChat, setRunInfo, stopAudio]);
+  }, [adoptPrefs, api, applyServiceStatus, cacheChat, openChat, openConnections, pollChatTitle, renderLoadedChat, setRunInfo, stopAudio]);
 
   connectRef.current = connect;
 
@@ -3458,11 +3509,13 @@ export function App() {
   const refreshRun = React.useCallback(async () => {
     const request = ++statusRequest.current;
     try {
+      const askedPrefs = prefsVersionRef.current;
       const next = (await (await api("/api/me?init=1")).json()) as Profile;
       if (next.subject !== activeSubjectRef.current) {
         if (request === statusRequest.current) void connectRef.current();
         return;
       }
+      if (request === statusRequest.current) adoptPrefs(next, askedPrefs);
       if (request === statusRequest.current && next.status) applyServiceStatus(next.status, next);
       // This page reads its own run as it goes.
       if (driverRef.current) return;
@@ -3478,7 +3531,7 @@ export function App() {
     } catch {
       if (request === statusRequest.current) applyServiceStatus(null);
     }
-  }, [api, applyServiceStatus, openChat, setRunInfo]);
+  }, [adoptPrefs, api, applyServiceStatus, openChat, setRunInfo]);
   refreshRunRef.current = refreshRun;
 
   /**

@@ -366,7 +366,7 @@ def web_facts(
     coding: bool = False,
     workspace_shell: bool = False,
 ) -> str:
-    """Return only model information the signed-in user can see in Diagnostics."""
+    """Return the only facts about itself Jarvis shares with a signed-in web user."""
     del coding, workspace_shell
     model_name = reported_model or config.model.model
     return (

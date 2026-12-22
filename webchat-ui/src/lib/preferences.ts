@@ -39,7 +39,7 @@ export function readPrefs(): AccessibilityPrefs {
 }
 
 /** The system asks every page for more contrast (`prefers-contrast: more`). */
-function systemContrast() {
+export function systemContrast() {
   return typeof matchMedia === "function" && matchMedia("(prefers-contrast: more)").matches;
 }
 
@@ -87,6 +87,10 @@ export function applyPrefs(prefs: AccessibilityPrefs): void {
   syncFlag("timeFormat", "jarvis-time-format", prefs.timeFormat === "24h" ? "24h" : null);
   syncFlag("handsFree", "jarvis-hands-free", prefs.handsFree ? "on" : null);
 }
+
+/** Whether this browser lets the page notify; each browser is asked on its own. */
+export type NotifyPermission = NotificationPermission | "unsupported";
+export const notifyPermission = (): NotifyPermission => typeof Notification === "undefined" ? "unsupported" : Notification.permission;
 
 export function nextTheme(current: ThemeMode): ThemeMode {
   const order: ThemeMode[] = ["system", "dark", "light"];

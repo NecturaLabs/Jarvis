@@ -169,6 +169,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Web's appearance and chat settings are saved to your account, so every browser you sign in to shows the
+  same ones. The first browser to open Web after this update brings its current settings along.
+  Hands-free listening stays with the browser.
+- **Computers** in Web's account settings is now **Devices**. It also lists signed-in browsers, marks the
+  one you are using and signs the others out.
+- Web's Diagnostics opens with **Core**: whether the AI model, web search, speech and the wake word work now. CPU,
+  RAM, GPU and VRAM are bars that turn amber at 70% and red at 90%. The page and its API no longer give the
+  model's name, request counts, your last reply, speech model names or workspace space. **Clock** in the chat
+  settings is now **Time Format**.
+
 - Web lists its pages in the sidebar, above your recent chats, in place of the bars at the top and
   bottom. On a phone, every page has one bar with the menu, the page's name and its actions. In a
   chat those are **Chat options** and, once it has messages, **New chat**. The pages are real links, so they can open in a new tab. On a desktop

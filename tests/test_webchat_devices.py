@@ -306,8 +306,12 @@ def test_login_through_the_routes(tmp_path: Path) -> None:
         }
         tokens = _poll_until(cli, poll)
         listed = browser.get("/api/devices").json()["devices"]
-        assert [d["id"] for d in listed] == [tokens["device"]]
-        assert "profile" not in listed[0]
+        assert [(d["kind"], d["current"]) for d in listed] == [
+            ("browser", True),
+            ("computer", False),
+        ]
+        assert listed[1]["id"] == tokens["device"]
+        assert not any("profile" in device for device in listed)
 
         renewed = cli.post(
             "/device/token",
@@ -322,7 +326,8 @@ def test_login_through_the_routes(tmp_path: Path) -> None:
             headers={"Authorization": f"Bearer {renewed.json()['access_token']}"},
         )
         assert out.status_code == 200
-        assert browser.get("/api/devices").json()["devices"] == []
+        left = browser.get("/api/devices").json()["devices"]
+        assert [device["kind"] for device in left] == ["browser"]
         browser.close()
 
 

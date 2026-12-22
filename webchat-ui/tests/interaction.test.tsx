@@ -86,7 +86,7 @@ test("the empty idle box has no action and an attachment keeps Send enabled", as
 
 test("compaction diagnostics distinguish failure and omit private summary text", () => {
   const event = { type: "compacted", failed: true, before: 5000, after: 5000, elapsed_ms: 1200, summary: "private" } as const;
-  expect(compactionFacts(event)).toBe("Summary failed · about 5000 to 5000 tokens · 1.2 s");
+  expect(compactionFacts(event)).toBe("Summary failed, about 5,000 to 5,000 tokens, 1.2 s");
   expect(compactionNote(5000, 5000, event).label).toContain("failed");
   expect(compactionFacts({ trimmed: true })).toBe("Trim");
 });

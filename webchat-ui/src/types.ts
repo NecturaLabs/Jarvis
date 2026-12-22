@@ -233,6 +233,8 @@ export interface ChatDetail {
 
 export interface Profile {
   subject: string | null;
+  /** The settings this account chose. Hands-free listening is each browser's own. */
+  preferences?: Partial<Omit<AccessibilityPrefs, "handsFree">>;
   name: string | null;
   avatar?: string;
   owner?: boolean;
@@ -285,36 +287,15 @@ export interface ProfileSettingsData {
 }
 
 export interface DiagnosticsData {
-  model: {
-    reachable: boolean;
-    name?: string;
-    state: string;
-    latency_ms?: number;
-    context?: number;
-    vision?: boolean;
-  };
-  line: {
-    running: number;
-    waiting: number;
-    slots: number;
-    mine_running?: boolean;
-    place?: number;
-    last?: TurnTimings;
-  };
-  speech: {
-    transcribe: boolean;
-    transcribe_model?: string;
-    transcribe_fallback?: string;
-    speak: boolean;
-  };
+  services: {
+    id: "web" | "model" | "search" | "hearing" | "voice" | "wake";
+    state: "available" | "starting" | "backup" | "unavailable";
+  }[];
+  context?: number | null;
   hardware?: {
     cpu?: { name?: string; percent?: number; temp_c?: number; cores?: number; threads?: number };
     ram?: { used?: number; total?: number };
     gpu?: { name?: string; percent?: number; temp_c?: number; vram_used?: number; vram_total?: number };
-  };
-  workspace?: {
-    used: number | null;
-    size: number;
   };
   recorded: {
     images?: boolean;

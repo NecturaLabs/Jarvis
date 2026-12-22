@@ -1,7 +1,7 @@
 import * as React from "react";
 import { flushSync } from "react-dom";
 import * as Tabs from "@radix-ui/react-tabs";
-import { Activity, ChevronLeft, ChevronRight, CircleUserRound, ExternalLink, Gauge, LogOut, MessageSquare, Palette, Sparkles } from "lucide-react";
+import { Activity, Check, ChevronLeft, ChevronRight, CircleUserRound, Gauge, LogOut, MessageSquare, Palette, Sparkles } from "lucide-react";
 import { DevicesSection } from "@/components/DevicesView";
 import { SlidingSegmentGroup, StatusMessage } from "@/components/Dialogs";
 import { DiagnosticsSettings, type DiagnosticsProps } from "@/components/DiagnosticsSettings";
@@ -13,7 +13,7 @@ import { ProfileLoadNotice, ProfileLoading } from "@/components/ui/profile-load"
 import { Switch } from "@/components/ui/switch";
 import { API, MAX_PERSONALITY_LEN, numberFormat } from "@/lib/api";
 import { failureText } from "@/lib/connection";
-import { DEFAULT_PREFS } from "@/lib/preferences";
+import { DEFAULT_PREFS, notifyPermission } from "@/lib/preferences";
 import type { AccessibilityPrefs, Profile, ProfileSettingsData } from "@/types";
 
 export type SettingsTab = "account" | "personality" | "appearance" | "chat" | "usage" | "diagnostics";
@@ -129,24 +129,19 @@ function AppearanceSettings({ prefs, onChange }: Prefs) {
       <SwitchRow id="set-links" name="Underline links" checked={prefs.underlineLinks}
         onToggle={(underlineLinks) => onChange({ ...prefs, underlineLinks })} />
       </SettingGroup>
-      <div className="setting-foot">
-        <p className="setting-about">Saved in this browser.</p>
-        {changed ? <Button variant="ghost" size="sm" onClick={reset}>Reset appearance</Button> : null}
-      </div>
+      {changed ? <Button variant="ghost" size="sm" className="justify-self-end" onClick={reset}>Reset appearance</Button> : null}
     </div>
   );
 }
 
-type Permission = NotificationPermission | "unsupported";
-const permissionNow = (): Permission => typeof Notification === "undefined" ? "unsupported" : Notification.permission;
-
 function ChatSettings({ prefs, onChange }: Prefs) {
-  const [permission, setPermission] = React.useState<Permission>(permissionNow);
+  const [permission, setPermission] = React.useState(notifyPermission);
   const notify = async (on: boolean) => {
-    let allowed = permissionNow();
+    let allowed = notifyPermission();
     if (on && allowed === "default") allowed = await Notification.requestPermission().catch(() => "default" as const);
     setPermission(allowed);
-    onChange({ ...prefs, notifications: on && allowed === "granted" });
+    // A browser that refuses them says nothing about the account's other browsers.
+    if (!on || allowed === "granted") onChange({ ...prefs, notifications: on });
   };
   return (
     <div className="settings-groups">
@@ -161,7 +156,7 @@ function ChatSettings({ prefs, onChange }: Prefs) {
         options={[{ value: "steer", label: "Steer" }, { value: "queue", label: "Queue" }]} />
       </SettingGroup>
       <SettingGroup title="Time and notifications">
-      <ChoiceRow id="set-clock" name="Clock" value={prefs.timeFormat} onSelect={(timeFormat) => onChange({ ...prefs, timeFormat })}
+      <ChoiceRow id="set-clock" name="Time Format" value={prefs.timeFormat} onSelect={(timeFormat) => onChange({ ...prefs, timeFormat })}
         options={[{ value: "12h", label: "4:54 PM" }, { value: "24h", label: "16:54" }]} />
       <SwitchRow id="set-notify" name="Notify me when a reply is ready"
         about={permission === "unsupported" ? "This browser has no notifications."
@@ -194,7 +189,27 @@ export interface AccountProps extends ConnectionsProps {
   onSignOut?: () => void;
 }
 
-/** Who is signed in, how, and on which computers. */
+/** One account Jarvis can use: what it is for, whether it is connected, and the button that changes that. */
+function ConnectionRow({ name, about, connected, children }: {
+  name: string;
+  about: string;
+  connected: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="setting-row">
+      <div className="min-w-0">
+        <p className="setting-name">
+          {name}{connected ? <> <span className="state" data-state="available"><Check aria-hidden="true" />Connected</span></> : null}
+        </p>
+        <p className="setting-about">{about}</p>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** Who is signed in, how, and on which devices. */
 function AccountSettings({ profile, onSignOut, ...props }: AccountProps) {
   const providers = (["discord", "google"] as const).filter((name) => props.loginProviders?.[name]);
   const linked = props.linkedSignins ?? [];
@@ -220,35 +235,25 @@ function AccountSettings({ profile, onSignOut, ...props }: AccountProps) {
         const label = provider === "discord" ? "Discord" : "Google";
         const isLinked = linked.includes(provider);
         return (
-          <div key={provider} className="setting-row">
-            <div className="min-w-0">
-              <p className="setting-name">{label}</p>
-              <p className="setting-about">{isLinked ? "You can sign in with it." : "Link it to sign in with either one."}</p>
-            </div>
+          <ConnectionRow key={provider} name={label} about={`Sign in with ${label}.`} connected={isLinked}>
             {isLinked || linked.length !== 1 ? null : (
-              <Button variant="secondary" size="sm" disabled={props.linkingProvider !== null} onClick={() => props.onLinkProvider(provider)}>
-                {props.linkingProvider === provider ? "Opening…" : `Link ${label}`}
+              <Button variant="secondary" size="sm" aria-label={`Connect ${label}`} disabled={props.linkingProvider !== null} onClick={() => props.onLinkProvider(provider)}>
+                {props.linkingProvider === provider ? "Opening…" : "Connect"}
               </Button>
             )}
-          </div>
+          </ConnectionRow>
         );
       })}
       {props.spotifyEnabled ? (
-        <div className="setting-row">
-          <div className="min-w-0">
-            <p className="setting-name">Spotify</p>
-            <p className="setting-about">{props.spotifyLinked ? "Jarvis plays music and finds your playlists." : "Let Jarvis play music and find your playlists."}</p>
-          </div>
+        <ConnectionRow name="Spotify" about="Play music and find your playlists." connected={!props.loading && props.spotifyLinked}>
           {props.loading ? null : props.spotifyLinked ? (
-            <Button variant="secondary" size="sm" disabled={props.disconnecting} onClick={props.onDisconnectSpotify}>
+            <Button variant="secondary" size="sm" aria-label="Disconnect Spotify" disabled={props.disconnecting} onClick={props.onDisconnectSpotify}>
               {props.disconnecting ? "Disconnecting…" : "Disconnect"}
             </Button>
           ) : (
-            <a href={`${API}/spotify/start`} className={buttonVariants({ variant: "secondary", size: "sm" })}>
-              Connect<ExternalLink className="size-3.5" aria-hidden="true" />
-            </a>
+            <a href={`${API}/spotify/start`} aria-label="Connect Spotify" className={buttonVariants({ variant: "secondary", size: "sm" })}>Connect</a>
           )}
-        </div>
+        </ConnectionRow>
       ) : null}
       </SettingGroup> : null}
       {profile.sandbox ? <DevicesSection /> : null}

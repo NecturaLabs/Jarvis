@@ -1,3 +1,4 @@
+import { numberFormat } from "@/lib/api";
 import { shortTokens } from "@/lib/runWords";
 import type { StepItem, StepStatus, StreamEvent } from "@/types";
 
@@ -116,9 +117,9 @@ export function compactionFacts(event: Partial<StreamEvent>): string {
     event.compacted ? "Manual summary" : event.conversation ? "Conversation summary" : "Work summary";
   const facts = [kind];
   if (event.before != null && event.after != null)
-    facts.push(`about ${event.before} to ${event.after} tokens`);
-  if (event.summary_tokens != null) facts.push(`${event.compacted ? "" : "~"}${event.summary_tokens} summary tokens`);
+    facts.push(`about ${numberFormat.format(event.before)} to ${numberFormat.format(event.after)} tokens`);
+  if (event.summary_tokens != null) facts.push(`${event.compacted ? "" : "~"}${numberFormat.format(event.summary_tokens)} summary tokens`);
   if (event.elapsed_ms != null) facts.push(`${(event.elapsed_ms / 1000).toFixed(1)} s`);
-  if (event.fixed_tokens != null) facts.push(`~${event.fixed_tokens} retained input tokens`);
-  return facts.join(" · ");
+  if (event.fixed_tokens != null) facts.push(`~${numberFormat.format(event.fixed_tokens)} retained input tokens`);
+  return facts.join(", ");
 }

@@ -1,12 +1,14 @@
-/** Computers signed in with `jarvis login` (ADR 0060): what the Devices list and the /device page show. */
+/** Signed-in browsers, and computers signed in with `jarvis login` (ADR 0061): what the Devices list and the /device page show. */
 
 export type Device = {
   id: string;
+  kind: "browser" | "computer";
   name: string;
   system: string;
   version: string;
-  created: number;
   seen: number;
+  /** The browser showing the list. */
+  current: boolean;
 };
 
 export type WaitingDevice = { name: string; system: string; version: string; expires: number };
@@ -26,7 +28,7 @@ export function codeFromLink(search: string): string {
   return normalizeCode(new URLSearchParams(search).get("code") ?? "");
 }
 
-/** When a computer was last seen, in words: "just now", "5 min ago", "3 h ago", "2 days ago". */
+/** When a device was last seen, in words: "just now", "5 min ago", "3 h ago", "2 days ago". */
 export function seenWords(seen: number, nowSeconds: number): string {
   const ago = Math.max(0, nowSeconds - seen);
   if (ago < 120) return "just now";
@@ -34,6 +36,20 @@ export function seenWords(seen: number, nowSeconds: number): string {
   if (ago < 86400) return `${Math.floor(ago / 3600)} h ago`;
   const days = Math.floor(ago / 86400);
   return days === 1 ? "yesterday" : `${days} days ago`;
+}
+
+/** What the Devices list calls it: "Firefox on Linux" for a browser, its own name for a computer. */
+export function deviceName(device: Pick<Device, "kind" | "name" | "system">): string {
+  if (device.kind === "computer") return device.name || "A computer";
+  const name = device.name || "Browser";
+  return device.system ? `${name} on ${device.system}` : name;
+}
+
+/** "Jarvis 0.1.0 on Linux" for a computer, "" for what it did not say and for a browser. */
+export function deviceClient(device: Pick<Device, "kind" | "system" | "version">): string {
+  if (device.kind !== "computer") return "";
+  if (!device.version) return device.system;
+  return `Jarvis ${device.version}${device.system ? ` on ${device.system}` : ""}`;
 }
 
 /** "laptop, Linux, Jarvis 0.1.0", leaving out what the computer did not say. */

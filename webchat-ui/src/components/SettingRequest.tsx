@@ -1,5 +1,5 @@
 import * as React from "react";
-import { DEFAULT_PREFS } from "@/lib/preferences";
+import { DEFAULT_PREFS, notifyPermission } from "@/lib/preferences";
 import { DEFAULT_EFFORT, EFFORT_LEVELS } from "@/lib/effort";
 import type { AccessibilityPrefs, EffortLevel, ProfileSettingsData } from "@/types";
 import { Button } from "@/components/ui/button";
@@ -74,7 +74,9 @@ function resolveItem(item: SettingProposal, controls: SettingControls) {
   const { name, raw, profile } = item;
   const { prefs, profile: data } = controls;
   const current = name === "effort" ? controls.effort :
-    profile ? data?.[name as ProfileKey] : prefs[name as keyof AccessibilityPrefs];
+    profile ? data?.[name as ProfileKey] :
+      name === "notifications" ? prefs.notifications && notifyPermission() === "granted" :
+        prefs[name as keyof AccessibilityPrefs];
   const value = raw === "reset" ? (name === "effort" ? DEFAULT_EFFORT :
     profile ? data?.defaults?.[name as ProfileKey] : DEFAULT_PREFS[name as keyof AccessibilityPrefs]) :
     name === "fallback_voice" && raw.toLowerCase() === "none" ? "" :

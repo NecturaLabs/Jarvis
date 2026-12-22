@@ -31,6 +31,7 @@ from jarvis_host.webchat import (
     site_api,
     site_relay,
     wake_listen,
+    webprefs,
     workspace_api,
 )
 from jarvis_host.webchat.artifact_store import VIEWER_AGE, VIEWER_COOKIE, ArtifactStore
@@ -53,10 +54,12 @@ from jarvis_host.webchat.chat import (
 from jarvis_host.webchat.device_api import (
     CLI_ROUTES,
     PAGE_ROUTES,
+    Caller,
     CliCall,
     Standing,
     cli_reply,
     devices_payload,
+    end_session,
     page_reply,
 )
 from jarvis_host.webchat.devices import DeviceStore
@@ -76,6 +79,7 @@ from jarvis_host.webchat.pagefiles import ASSET_DIR, ASSETS, UI_BUILD
 from jarvis_host.webchat.profile import SpotifyLink, change, preferences
 from jarvis_host.webchat.run_control import Sender
 from jarvis_host.webchat.runs import BUSY_ELSEWHERE, RESTARTING
+from jarvis_host.webchat.services import ServiceMonitor
 from jarvis_host.webchat.site_store import SiteStore
 from jarvis_host.webchat.speech import (
     MAX_AUDIO_BYTES,
@@ -93,7 +97,6 @@ from jarvis_host.webchat.titles import rename_chat
 from jarvis_host.webchat.usage import UsageStore
 from jarvis_host.webchat.workspaces import (
     MAX_EDIT_BYTES,
-    WORKSPACE_BYTES,
 )
 from jarvis_host.webchat.writes import write_in_pieces
 
@@ -133,6 +136,7 @@ class Site:
     sites: SiteStore | None = None  # hosted workspace sites, ADR 0061
     testers: TestersConfig = field(default_factory=TestersConfig)
     research: ResearchGateway = field(default_factory=ResearchGateway)
+    services: ServiceMonitor = field(default_factory=ServiceMonitor)
 
     @property
     def auth_store(self) -> AuthStore | None:
@@ -302,27 +306,13 @@ class Handler(HttpHandler):
             "ui_build": UI_BUILD,
         }
 
-    def _diagnostics(self, profile: str) -> dict[str, object]:
-        """Report what a tester may see of the service: no paths, keys or other profiles."""
+    def _diagnostics(self) -> dict[str, object]:
+        """Report what a tester may see of the service: no names, paths, keys or other profiles."""
         chat = self._site.chat
-        status = chat.model.probe()
-        disk = None
-        if chat.sandbox is not None:
-            used = chat.sandbox.workspaces.used(profile)
-            disk = {"size": WORKSPACE_BYTES, "used": used}
         return {
             "version": __version__,
-            "model": {
-                "reachable": status.reachable,
-                "state": status.state,
-                "name": status.name,
-                "context": status.context,
-                "vision": chat.vision_enabled(),
-                "latency_ms": status.latency_ms,
-            },
-            "line": chat.line(profile),
-            "speech": chat.speech.ready() if chat.speech else {"transcribe": False, "speak": False},
-            "workspace": disk,
+            "services": self._site.services.report(chat),
+            "context": chat.model_status().context,
             "recorded": {
                 "transcripts": True,
                 "speech": chat.speech is not None,
@@ -434,7 +424,11 @@ class Handler(HttpHandler):
             "terms": TERMS_VERSION,
             "consented": consented,
         }
+        if user is not None and (store := self._site.auth_store):
+            store.saw_browser(self._session_key(), self.headers.get("User-Agent", ""))
         if user is not None and consented:
+            root = self._history(self._profile(user)).file.parent
+            payload["preferences"] = webprefs.read(root)
             payload["context_window"] = self._site.chat.model_status().context
             payload["file_rename"] = self._site.chat.sandbox is not None
             payload["file_edit"] = self._site.chat.sandbox is not None
@@ -483,7 +477,7 @@ class Handler(HttpHandler):
             return
         history = self._history(account)
         simple: dict[str, Callable[[], None]] = {
-            "/api/diagnostics": lambda: self._json(self._diagnostics(account)),
+            "/api/diagnostics": lambda: self._json(self._diagnostics()),
             "/api/chats": lambda: self._json(run_control.chat_list(self._site.chat, history)),
             "/api/download": lambda: self._workspace(
                 workspace_api.ELSEWHERE
@@ -502,7 +496,7 @@ class Handler(HttpHandler):
             ),
             "/api/wake": lambda: self._json(self._wake_info()),
             "/api/vad/model": self._vad_model,
-            "/api/devices": lambda: self._json(devices_payload(self._site.computers(), account)),
+            "/api/devices": lambda: self._json(devices_payload(self._caller(account))),
             "/api/voice-preview": lambda: self._voice_preview(query),
         }
         simple.update(
@@ -841,9 +835,7 @@ class Handler(HttpHandler):
         user = self._identity()
         token = self._cookie(SESSION_COOKIE)
         if user is not None and token:
-            profile, session = self._profile(user), hashlib.sha256(token.encode()).hexdigest()
-            self._site.chat.queues.drop_session(self._history(profile).file.parent, session)
-            self._site.chat.stop_session(profile, session)
+            end_session(self._caller(self._profile(user)))
         store.close(token)
         self._headers(
             HTTPStatus.NO_CONTENT, "text/plain", 0, cookies=(self._set_cookie(SESSION_COOKIE),)
@@ -991,11 +983,9 @@ class Handler(HttpHandler):
         length = gateway_workspace.json_body_length(self.headers, max_bytes)
         return self._read_exact(length, deadline_s=self.upload_deadline(length))
 
-    def _devices_page(self, profile: str, body: dict[str, object]) -> None:
-        """Answer the `/device` page and the Devices list for a signed-in account."""
-        session = self._session_key() or "local"
-        store = self._site.computers()
-        self._json(*page_reply(store, self.path, body, profile=profile, session=session))
+    def _caller(self, profile: str) -> Caller:
+        folder = self._history(profile).file.parent
+        return Caller(self._site, profile, self._session_key() or "local", folder)
 
     def _device_cli(self) -> None:
         """Answer the CLI's device sign-in routes: no cookie, no page origin (ADR 0061)."""
@@ -1067,6 +1057,9 @@ class Handler(HttpHandler):
             ),
             "/api/access/revoke": lambda: self._revoke_access(user, body),
             "/api/speak": lambda: self._speak(profile, body),
+            webprefs.ROUTE: lambda: self._json(
+                *webprefs.reply(self._history(profile).file.parent, body)
+            ),
             "/api/run/follow": lambda: self._follow_run(profile, body),
             "/api/chats/rename": lambda: self._json(*rename_chat(self._history(profile), body)),
             "/api/chats/effort": lambda: self._json(
@@ -1116,7 +1109,11 @@ class Handler(HttpHandler):
                 self._workspace(workspace_api.delete(site.chat, profile, body)),
             )[1],
         }
-        simple.update(dict.fromkeys(PAGE_ROUTES, lambda: self._devices_page(profile, body)))
+        simple.update(
+            dict.fromkeys(
+                PAGE_ROUTES, lambda: self._json(*page_reply(self._caller(profile), self.path, body))
+            )
+        )
         simple.update(
             dict.fromkeys(
                 accounts.WRITES, lambda: self._json(*accounts.write(site, user, self.path, body))
