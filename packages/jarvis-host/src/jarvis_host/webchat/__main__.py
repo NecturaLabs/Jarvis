@@ -1,6 +1,7 @@
 """Serve Jarvis Chat or manage its tester allowlist."""
 
 import argparse
+import contextlib
 import logging
 import os
 import signal
@@ -24,6 +25,7 @@ from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.images import sweep
 from jarvis_host.webchat.profile import SpotifyLink
+from jarvis_host.webchat.profilefiles import held
 from jarvis_host.webchat.sandbox import Limits, Sandbox, speech_wanted
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.services import ServiceMonitor
@@ -226,8 +228,11 @@ def forget_worker_logs(profiles: Path, keep_days: int) -> None:
     ever delete the old ones, which may hold what was asked.
     """
     today = datetime.now().astimezone().date()
-    for logs in profiles.resolve().glob("*/state/jarvis/logs"):
-        if logs.resolve() == logs:  # a link a user's command made is not followed
+    for profile in profiles.resolve().glob("*/"):
+        with (
+            contextlib.suppress(OSError),  # there are none, or a link is there
+            held(profile, profile / "state/jarvis/logs", make=False) as logs,
+        ):
             logfiles.prune(logs, keep_days, today)
 
 

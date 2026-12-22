@@ -55,6 +55,8 @@ REFUSED_KEPT = (
 )
 MAX_CONNECTIONS = 48  # at once; Chrome opens about six per site
 MAX_PENDING = 8  # connections still waiting to authenticate
+LINGER_S = 1.0  # how long one that was turned away stays open, to read the answer
+MAX_LINGERING = 64
 # Name lookups at once, those the system never answered (each outlives its caller) included.
 MAX_LOOKUPS = 16
 HEAD_TIMEOUT_S = 2.0  # for a whole request head, however it trickles in
@@ -271,6 +273,7 @@ class _AdmittedServer(socketserver.ThreadingMixIn, socketserver.BaseServer):
         self._authenticated: set[socket.socket] = set()
         self._moved: dict[socket.socket, float] = {}  # relaying ones: when each last moved a byte
         self._lock = threading.Lock()
+        self._turned_away: deque[tuple[socket.socket, float]] = deque()  # and when each is closed
 
     def _admit(self, client: socket.socket) -> bool:
         with self._lock:
@@ -317,6 +320,23 @@ class _AdmittedServer(socketserver.ThreadingMixIn, socketserver.BaseServer):
             self._authenticated.discard(client)
             self._moved.pop(client, None)
 
+    def _close_turned_away(self, *, keep: int) -> None:
+        while self._turned_away and (
+            len(self._turned_away) > keep or self._turned_away[0][1] <= time.monotonic()
+        ):
+            self._turned_away.popleft()[0].close()
+
+    @override
+    def service_actions(self) -> None:
+        """Close the connections turned away a while ago, on the listening thread."""
+        super().service_actions()
+        self._close_turned_away(keep=MAX_LINGERING)
+
+    @override
+    def server_close(self) -> None:
+        super().server_close()
+        self._close_turned_away(keep=0)
+
     @override
     def process_request(
         self, request: socket.socket | tuple[bytes, socket.socket], client_address: object
@@ -325,7 +345,8 @@ class _AdmittedServer(socketserver.ThreadingMixIn, socketserver.BaseServer):
             return
         if not self._admit(request):
             _turn_away(request)
-            self.shutdown_request(request)
+            self._turned_away.append((request, time.monotonic() + LINGER_S))
+            self._close_turned_away(keep=MAX_LINGERING)
             return
         try:
             super().process_request(request, client_address)
@@ -776,10 +797,15 @@ _CHALLENGE = (b'Proxy-Authenticate: Basic realm="jarvis"',)
 
 
 def _turn_away(client: socket.socket) -> None:
-    """Answer a connection past the cap, on the listening thread: never wait on it."""
+    """Answer a connection past the cap, on the listening thread: never wait on it.
+
+    It is closed later: closing it with its request unread would take the answer back.
+    """
     with contextlib.suppress(OSError):
         client.settimeout(0.5)
     _reply(client, b"503 Service Unavailable")
+    with contextlib.suppress(OSError):
+        client.shutdown(socket.SHUT_WR)
 
 
 def _reply(

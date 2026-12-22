@@ -4,18 +4,17 @@ import contextlib
 import json
 import math
 import os
-import sqlite3
 import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 from uuid import UUID, uuid4
 from weakref import WeakValueDictionary
 
 from jarvis import contract
 from jarvis.transcript import COLD_SUFFIX, SESSION_ID, SUFFIX, new_session_id, session_of
+from jarvis_host.webchat.profilefiles import database, held
 from jarvis_host.webchat.reply_images import MAX_KEPT_IMAGES, MAX_REPLY_IMAGE_BYTES, ReplyImage
 from jarvis_host.webchat.steps import StepRow, read_trace
 from jarvis_host.webchat.turn_memory import clean_summary, trim_tail_boundary
@@ -23,12 +22,15 @@ from jarvis_host.webchat.verification import without_echoes
 from jarvis_host.webchat.wire import read_todos
 
 if TYPE_CHECKING:
+    import sqlite3
     from collections.abc import Callable, Generator, Sequence
+    from pathlib import Path
 
     from jarvis.pictures import Picture
 
 MAX_CHATS: int = contract.LIMITS["chat"]["listed"]
 MAX_TURNS = 100
+_TRANSCRIPTS = "state/jarvis/transcripts"
 _READY_LOCK = threading.Lock()
 _READY: set[tuple[Path, int, int]] = set()
 _OPENING: WeakValueDictionary[Path, threading.Lock] = WeakValueDictionary()
@@ -52,28 +54,29 @@ class Message(TypedDict):
 
 
 def _archive_deleted_transcript(root: Path, session: str) -> bool:
-    """Move a deleted chat's transcript under `transcripts/deleted/` without following symlinks."""
-    folder = root / "state" / "jarvis" / "transcripts"
-    if SESSION_ID.fullmatch(session):
-        with contextlib.suppress(OSError):
-            (folder.parent / "checks" / f"{session}.json").unlink(missing_ok=True)
-    src = folder / f"{session}{SUFFIX}"
-    if not src.is_file() and not src.is_symlink():
-        src = folder / f"{session}{COLD_SUFFIX}"  # compressed while its chat was quiet
-    archived = folder / "deleted"
-    if not SESSION_ID.fullmatch(session) or not folder.is_dir() or folder.is_symlink():
+    """Move a deleted chat's transcript under `transcripts/deleted/` without following links."""
+    if not SESSION_ID.fullmatch(session):
         return False
-    if src.is_symlink() or not src.is_file() or archived.is_symlink():
-        return False
+    folder = root / _TRANSCRIPTS
+    with contextlib.suppress(OSError), held(root, folder.parent / "checks", make=False) as checks:
+        (checks / f"{session}.json").unlink(missing_ok=True)
     try:
-        archived.mkdir(mode=0o700, exist_ok=True)
+        with held(root, folder, make=False) as transcripts:
+            src = transcripts / f"{session}{SUFFIX}"
+            if not os.path.lexists(src):
+                src = transcripts / f"{session}{COLD_SUFFIX}"  # compressed while its chat was quiet
+            return src.is_file(follow_symlinks=False) and _archive(root, src)
+    except OSError:
+        return False
+
+
+def _archive(root: Path, src: Path) -> bool:
+    with held(root, root / _TRANSCRIPTS / "deleted") as archived:
         dst = archived / src.name
         if dst.is_symlink():
             return False
         src.replace(dst)
-    except OSError:
-        return False
-    return True
+        return True
 
 
 def chat_id(value: object) -> str:
@@ -141,10 +144,10 @@ class _ChatDatabase:
     @contextmanager
     def _open(self) -> Generator[sqlite3.Connection]:
         self.file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        resolved = self.file.resolve()
+        resolved = self.file.parent.resolve() / self.file.name
         with _READY_LOCK:
             opening = _OPENING.setdefault(resolved, threading.Lock())
-        with contextlib.closing(sqlite3.connect(self.file, timeout=5.0)) as db:
+        with contextlib.closing(database(self.file, timeout=5.0)) as db:
             # Two simultaneous WAL upgrades can fail immediately despite busy_timeout.
             # Check readiness inside the same lock as setup, then release it before use.
             with opening:
@@ -155,7 +158,7 @@ class _ChatDatabase:
     @staticmethod
     def _configure(db: sqlite3.Connection, resolved: Path) -> None:
         try:
-            info = resolved.stat()
+            info = resolved.lstat()
             key = (resolved, info.st_dev, info.st_ino) if info.st_size > 0 else None
         except FileNotFoundError:
             key = None
@@ -244,7 +247,7 @@ class _ChatDatabase:
                         FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
                     );
                     """)
-            info = resolved.stat()
+            info = resolved.lstat()
             with _READY_LOCK:
                 _READY.add((resolved, info.st_dev, info.st_ino))
 
@@ -487,21 +490,16 @@ class Chats(_ChatDatabase):
 
     def archive_orphan_transcripts(self, *, keep: str = "") -> int:
         """Move transcripts of already-deleted chats into `transcripts/deleted/`."""
-        folder = self.file.parent / "state" / "jarvis" / "transcripts"
-        if not folder.is_dir() or folder.is_symlink():
+        root = self.file.parent
+        found: list[str] = []
+        with contextlib.suppress(OSError), held(root, root / _TRANSCRIPTS, make=False) as folder:
+            found = [session_of(p) for p in folder.iterdir() if p.is_file(follow_symlinks=False)]
+        if not found:
             return 0
-        active = self.active_sessions()
-        moved = 0
-        with contextlib.suppress(OSError):
-            for entry in os.scandir(folder):
-                session = session_of(Path(entry.name))
-                if not session or not entry.is_file(follow_symlinks=False):
-                    continue
-                if session == keep or session in active or not SESSION_ID.fullmatch(session):
-                    continue
-                if _archive_deleted_transcript(self.file.parent, session):
-                    moved += 1
-        return moved
+        kept = self.active_sessions() | {keep}
+        return sum(
+            _archive_deleted_transcript(root, session) for session in found if session not in kept
+        )
 
     def session(self, key: str) -> str:
         """Return the transcript session a saved chat is kept in, giving an older chat one.

@@ -85,7 +85,7 @@ impl Program {
         abilities: &Abilities,
         link: Arc<Link>,
     ) -> Result<Self> {
-        let local = place
+        let mut local = place
             .filter(|_| !here.is_empty())
             .map(|place| request::local(&start, place, abilities.unattended))
             .transpose()?;
@@ -103,6 +103,9 @@ impl Program {
             Some(name) => jiff::tz::TimeZone::get(name)?,
             None => jiff::tz::TimeZone::system(),
         };
+        if let Some(local) = &mut local {
+            local.zone.clone_from(&timezone);
+        }
         Ok(Self {
             conv,
             link,

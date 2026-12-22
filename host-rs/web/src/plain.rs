@@ -9,17 +9,17 @@ use std::{
     time::Duration,
 };
 
-use bytes::BytesMut;
+use bytes::{Bytes, BytesMut};
 use http::StatusCode;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::Semaphore,
-    time::timeout,
+    time::{Instant, timeout},
 };
 
 use crate::{
-    door::{Door, Look, Reply},
+    door::{Answered, Door, Look, Reply},
     head::{Framing, LARGEST_HEAD, ReplyHead},
     streams::CUT,
     told::{self, Full, Told, Via},
@@ -27,6 +27,9 @@ use crate::{
 
 /// How long a client may stay silent before its request is whole.
 const SILENCE: Duration = Duration::from_secs(10);
+/// How long the body of a request may take that this program answers, and pause.
+pub const WHOLE_BODY: Duration = Duration::from_secs(10);
+pub const BODY_PAUSE: Duration = Duration::from_secs(5);
 /// How long a client may take nothing of its reply.
 pub const STALL: Duration = Duration::from_secs(60);
 const PIECE: usize = 64 * 1024;
@@ -86,19 +89,59 @@ where
     };
     let _under_way = door.enter().await;
     let mut told = Told::new(Via::Http1);
-    if let Some(wanted) = wanted
-        && let Some(reply) = door.answer(&wanted).await
-    {
-        write_reply(&mut client, &reply).await?;
-        told.ok();
-        Ok(())
-    } else {
-        pass_on(client, &read, door, &mut told).await
+    if let Some(wanted) = wanted {
+        let (head, length) = wanted.body().unwrap_or_default();
+        let answered = match gather(&mut client, &mut read, head + length).await? {
+            Gathered::Whole => {
+                let body = Bytes::copy_from_slice(&read[head..head + length]);
+                door.answer(&wanted, body, &mut told).await
+            }
+            Gathered::Short => Answered::HandOn,
+            Gathered::Slow => Answered::Reply(door.too_slow(&wanted, &told)),
+        };
+        match answered {
+            Answered::Reply(reply) => {
+                write_reply(&mut client, &reply).await?;
+                told.ok();
+                return Ok(());
+            }
+            Answered::Failed => return client.shutdown().await,
+            Answered::HandOn => {}
+        }
     }
+    pass_on(client, &read, door, &mut told).await
+}
+
+/// How the body of a request came.
+pub enum Gathered {
+    Whole,
+    /// The client stopped sending before its end.
+    Short,
+    Slow,
+}
+
+/// Reads on until there are `whole` bytes.
+async fn gather(
+    client: &mut (impl AsyncRead + Unpin),
+    read: &mut BytesMut,
+    whole: usize,
+) -> io::Result<Gathered> {
+    let end = Instant::now() + WHOLE_BODY;
+    while read.len() < whole {
+        let left = end.saturating_duration_since(Instant::now());
+        match timeout(left.min(BODY_PAUSE), client.read_buf(read)).await {
+            Ok(Ok(0)) => return Ok(Gathered::Short),
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => return Err(error),
+            Err(_) => return Ok(Gathered::Slow),
+        }
+    }
+    Ok(Gathered::Whole)
 }
 
 async fn write_reply(client: &mut (impl AsyncWrite + Unpin), reply: &Reply) -> io::Result<()> {
-    let mut head = String::from("HTTP/1.1 200 OK\r\n");
+    let reason = reply.status.canonical_reason().unwrap_or_default();
+    let mut head = format!("HTTP/1.1 {} {reason}\r\n", reply.status.as_str());
     for (name, value) in &reply.headers {
         head.extend([name, ": ", value, "\r\n"]);
     }

@@ -839,8 +839,8 @@ def test_first_reply_and_simultaneous_readers_initialize_chat_once(
         if statement.startswith("PRAGMA journal_mode"):
             initializations.append(statement)
 
-    def traced(file: Path, *, timeout: float) -> sqlite3.Connection:
-        db = connect(file, timeout=timeout)
+    def traced(file: str, *, timeout: float, uri: bool) -> sqlite3.Connection:
+        db = connect(file, timeout=timeout, uri=uri)
         db.set_trace_callback(trace)
         return db
 

@@ -15,7 +15,9 @@ from jarvis_host.personaprompt import web_personality
 from jarvis_host.spotify.auth import TokenStore, authorize_callback, make_pkce
 from jarvis_host.spotify.rustspotify import save_callback
 from jarvis_host.webchat.auth import MAX_OAUTH_CODE, TOKEN, AuthError
+from jarvis_host.webchat.profilefiles import checked, held
 
+NOT_DISCONNECTED = "Could not disconnect Spotify. Try again."
 MAX_NAME = config.MAX_PERSONA_NAME
 MAX_PERSONALITY = config.MAX_PERSONALITY
 
@@ -32,8 +34,24 @@ def settings_path(root: Path) -> Path:
 
 
 def spotify_path(root: Path) -> Path:
-    """Find a web profile's Spotify grant, below its isolated state root."""
-    return root / "state" / "jarvis" / "spotify-token.json"
+    """Find a web profile's Spotify grant, below its isolated state root, in no linked folder.
+
+    Python and the program that uses the grant (`rustspotify`) follow no link at the file.
+    """
+    return checked(root, root / "state" / "jarvis") / "spotify-token.json"
+
+
+def settings(root: Path) -> config.Config:
+    """Return a web profile's own settings, the defaults when it has none.
+
+    An `OSError` means that the file, or a folder on the way, is a link or cannot be read.
+    """
+    file = settings_path(root)
+    try:
+        with held(root, file.parent, make=False) as folder:
+            return config.load(folder / file.name, links=False)
+    except FileNotFoundError:
+        return config.Config()
 
 
 def preferences(
@@ -43,7 +61,7 @@ def preferences(
     pockettts: PocketTtsConfig | None = None,
 ) -> dict[str, object]:
     """Return just the visible profile settings and catalogue."""
-    cfg = config.load(settings_path(root))
+    cfg = settings(root)
     defaults = config.Config()
     return {
         "defaults": {
@@ -91,8 +109,7 @@ def change(
     Raises:
         ValueError: a requested preference is invalid.
     """
-    file = settings_path(root)
-    saved = config.load(file)
+    saved = settings(root)
     known = {item.setting for item in voices.catalogue(bluetts=bluetts, pockettts=pockettts)}
     personality = body.get("personality", saved.persona.personality)
     voice = body.get("voice", saved.audio.voice)
@@ -113,7 +130,10 @@ def change(
         }
     )
     audio = saved.audio.model_copy(update={"voice": voice, "fallback_voice": fallback_voice})
-    config.save(saved.model_copy(update={"persona": persona, "audio": audio}), file, base=saved)
+    changed = saved.model_copy(update={"persona": persona, "audio": audio})
+    file = settings_path(root)
+    with held(root, file.parent) as folder:
+        config.save(changed, folder / file.name, base=saved, links=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,7 +202,10 @@ class SpotifyLink:
 
     def linked(self, root: Path) -> bool:
         """Say whether the profile has a grant without reading anyone else's token."""
-        return TokenStore(self.client_id, spotify_path(root)).has_login()
+        try:
+            return TokenStore(self.client_id, spotify_path(root)).has_login()
+        except OSError:  # a link is no login of this profile's
+            return False
 
     def disconnect(self, root: Path) -> None:
         """Erase only this profile's stored Spotify grant."""

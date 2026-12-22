@@ -36,7 +36,7 @@ _NOTES = (
     "The result remains unverified.",
     "The workspace was read-only for this command.",
 )
-_RECEIPT_SENTENCE = re.compile(
+RECEIPT_SENTENCE = re.compile(
     r"(?:"
     + "|".join(re.escape(note) for note in _NOTES)
     + r"|(?:Blocked checks|Failed checks|Measured in the preview): [a-z_]+(?:, [a-z_]+)*\."
@@ -86,12 +86,12 @@ def _without_note(line: str) -> str:
     if not line.startswith(LABEL):
         return line
     remaining = line[len(LABEL) :]
-    match = _RECEIPT_SENTENCE.match(remaining)
+    match = RECEIPT_SENTENCE.match(remaining)
     if match is None:
         return line
     while match is not None:
         remaining = remaining[match.end() :].lstrip(" \t")
-        match = _RECEIPT_SENTENCE.match(remaining)
+        match = RECEIPT_SENTENCE.match(remaining)
     return remaining if remaining.strip() else ""
 
 

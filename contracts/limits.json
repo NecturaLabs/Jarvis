@@ -23,6 +23,18 @@
     "items": 20,
     "characters": 500
   },
+  "trace": {
+    "calls": 100000,
+    "target_characters": 80,
+    "tool_characters": 40,
+    "call_characters": 240,
+    "summary_characters": 200,
+    "arguments_characters": 4000,
+    "output_characters": 12000,
+    "thought_characters": 32000,
+    "seconds": 86400,
+    "saved_characters": 640000
+  },
   "file_path": {
     "characters": 512,
     "depth": 16
@@ -49,7 +61,39 @@
   },
   "device_code": {
     "letters": 8,
-    "token_s": 3600
+    "token_s": 3600,
+    "valid_s": 600,
+    "poll_s": 5,
+    "slow_down_s": 5,
+    "waiting": 64,
+    "wrong": 5,
+    "wrong_s": 600,
+    "typed_characters": 32
+  },
+  "session": {
+    "idle_s": 1209600,
+    "cookie_s": 34560000,
+    "cookie_least_s": 604800,
+    "cookie_every_s": 86400,
+    "seen_s": 60,
+    "per_sign_in": 12,
+    "flow_s": 600,
+    "flows": 256
+  },
+  "computer": {
+    "per_account": 20,
+    "refresh_s": 2592000,
+    "idle_s": 2592000,
+    "name_characters": 64
+  },
+  "usage_window": {
+    "five_hours_s": 18000,
+    "week_s": 604800,
+    "transfer_s": 3600
+  },
+  "json_body": {
+    "bytes": 64000,
+    "device_bytes": 4096
   },
   "audio": {
     "rate_hz": 16000,

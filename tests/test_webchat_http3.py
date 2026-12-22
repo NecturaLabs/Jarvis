@@ -31,7 +31,9 @@ from front_program import needs_program, program
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
 from jarvis_host.webchat import front, server, transport
+from jarvis_host.webchat.auth import AuthStore, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.gateway import Exchange
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
@@ -182,6 +184,21 @@ def h3_server(
         yield srv, cert, srv.site.origin
 
 
+@pytest.fixture
+def accounts_server(
+    tmp_path: Path, serve: Callable[[Site, Path, Path], AbstractContextManager[Secure]]
+) -> Iterator[tuple[Secure, Path, str, str]]:
+    """A server with accounts, and the cookie of one that did not accept the terms yet."""
+    cert, key = ensure_self_signed_cert(tmp_path / "accounts-tls")
+    root = tmp_path / "accounts"
+    store = AuthStore(root / "access.sqlite3")
+    store.allow("someone@example.com", permitted=True)
+    token = store.grant(Identity("google:1", "Someone", email="someone@example.com"))
+    site = Site("", root, ChatService(_model()), google=GoogleAuth("c", "s", "/", store))
+    with serve(site, cert, key) as srv:
+        yield srv, cert, srv.site.origin, f"__Host-jarvis-chat={token}"
+
+
 def test_self_signed_cert_is_private_and_reused(tmp_path: Path) -> None:
     tls_dir = tmp_path / "tls"
     cert, key = ensure_self_signed_cert(tls_dir, ("chat.example.test", "127.0.0.1"))
@@ -324,17 +341,47 @@ def test_a_body_past_the_limit_is_refused_and_one_within_it_is_passed_on(
             assert headers[":status"] == str(status)
 
 
-@pytest.mark.parametrize("extra", [50, -1])
-def test_http3_does_not_act_on_a_body_of_another_length_than_it_says(
-    h3_server: tuple[Secure, Path, str], extra: int
+def test_a_body_said_to_be_past_the_limit_is_refused_before_anything_else(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    serve: Callable[[Site, Path, Path], AbstractContextManager[Secure]],
 ) -> None:
-    srv, cert, origin = h3_server
+    for module in (transport, front):
+        monkeypatch.setattr(module, "MAX_IMAGE_BYTES", 1000)
+    cert, key = ensure_self_signed_cert(tmp_path / "tls")
+    context = ssl.create_default_context(cafile=str(cert))
+    raw = [(b"content-length", b"1001")]
+    with (
+        serve(Site("", tmp_path, ChatService(_model())), cert, key) as srv,
+        httpx.Client(http2=True, verify=context, trust_env=False) as client,
+    ):
+        for _ in range(30):  # it names no origin of the site either, which only a head shows
+            reply = client.post(f"{srv.site.origin}/api/image", content=b"x" * 1001)
+            assert reply.status_code == 413
+        headers, _ = asyncio.run(
+            _h3_call(srv.port, cert, "POST", "/api/image", headers=raw, body=b"x" * 1001)
+        )
+        assert headers[":status"] == "413"
+
+
+@pytest.mark.parametrize("extra", [50, -1])
+@pytest.mark.parametrize("has_accounts", [False, True])
+def test_http3_does_not_act_on_a_body_of_another_length_than_it_says(
+    h3_server: tuple[Secure, Path, str],
+    accounts_server: tuple[Secure, Path, str, str],
+    extra: int,
+    *,
+    has_accounts: bool,
+) -> None:
+    srv, cert, origin, cookie = accounts_server if has_accounts else (*h3_server, "")
     body = json.dumps({"version": TERMS_VERSION}).encode()
     headers = [
         (b"origin", origin.encode()),
         (b"content-type", b"application/json"),
         (b"content-length", str(len(body)).encode()),
     ]
+    if cookie:
+        headers.append((b"cookie", cookie.encode()))
     sent = body + b" " * extra if extra > 0 else body[:extra]
 
     async def refusal() -> dict[str, str]:
@@ -359,6 +406,68 @@ def test_http3_does_not_act_on_a_body_of_another_length_than_it_says(
     if consent.exists():
         with contextlib.closing(sqlite3.connect(consent)) as db:
             assert db.execute("SELECT count(*) FROM consent").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("protocol", ["h2", "h3"])
+def test_an_account_changes_and_signs_out_over_a_stream(
+    accounts_server: tuple[Secure, Path, str, str], protocol: str
+) -> None:
+    srv, cert, origin, cookie = accounts_server
+    context = ssl.create_default_context(cafile=str(cert))
+
+    def ask(path: str, body: object = None) -> tuple[int, str, str]:
+        words = b"" if body is None else json.dumps(body).encode()
+        headers = {"cookie": cookie, "origin": origin}
+        if words:
+            headers |= {"content-type": "application/json", "content-length": str(len(words))}
+        method = "POST" if words else "GET"
+        if protocol == "h2":
+            with httpx.Client(http2=True, verify=context, trust_env=False) as client:
+                reply = client.request(method, f"{origin}{path}", headers=headers, content=words)
+            assert reply.http_version == "HTTP/2"
+            return reply.status_code, reply.headers.get("set-cookie", ""), reply.text
+        pairs = [(name.encode(), value.encode()) for name, value in headers.items()]
+        got, text = asyncio.run(_h3_call(srv.port, cert, method, path, headers=pairs, body=words))
+        return int(got[":status"]), got.get("set-cookie", ""), text.decode()
+
+    status, _, me = ask("/api/me")
+    assert (status, json.loads(me)["consented"]) == (200, False)
+    assert ask("/api/usage")[0] == 403
+    assert ask("/api/consent", {"version": "old"})[0] == 409
+    assert ask("/api/consent", {"version": TERMS_VERSION}) == (200, "", "{}")
+    assert '"tier": "T1"' in ask("/api/usage")[2]
+    status, cleared, text = ask("/auth/logout", {})
+    assert (status, text) == (204, "")
+    assert cleared.startswith("__Host-jarvis-chat=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+    assert json.loads(ask("/api/me")[2])["name"] is None
+
+
+@pytest.mark.parametrize("protocol", ["h2", "h3"])
+def test_cookies_in_fields_of_their_own_are_one_header(
+    accounts_server: tuple[Secure, Path, str, str], protocol: str
+) -> None:
+    """Browsers split them so that each compresses well (RFC 9113 section 8.2.3)."""
+    srv, cert, origin, cookie = accounts_server
+    fields = [("cookie", "a=b"), ("cookie", cookie), ("cookie", "c=d"), ("origin", origin)]
+    fields += [("content-type", "application/json"), ("content-length", "2")]
+
+    def ask(method: str, path: str, body: bytes = b"") -> tuple[int, str]:
+        sent = fields if body else fields[:4]
+        if protocol == "h2":
+            context = ssl.create_default_context(cafile=str(cert))
+            with httpx.Client(http2=True, verify=context, trust_env=False) as client:
+                reply = client.request(method, f"{origin}{path}", headers=sent, content=body)
+            return reply.status_code, reply.text
+        pairs = [(name.encode(), value.encode()) for name, value in sent]
+        got, text = asyncio.run(_h3_call(srv.port, cert, method, path, headers=pairs, body=body))
+        return int(got[":status"]), text.decode()
+
+    for path in ("/api/me", "/api/me?init=1"):  # the second is always the Python server's
+        assert json.loads(ask("GET", path)[1])["name"] == "Someone"
+    assert ask("POST", "/auth/logout", b"{}") == (204, "")
+    store = srv.site.auth_store
+    assert store is not None
+    assert store.session(cookie.partition("=")[2]) is None
 
 
 def test_http2_an_upload_refused_early_hears_why(h3_server: tuple[Secure, Path, str]) -> None:
@@ -788,6 +897,7 @@ class _Replies:
     def __init__(self) -> None:
         self.written = 0
         self.released = threading.Event()
+        self.waiting = threading.Event()
 
 
 @pytest.fixture
@@ -815,6 +925,17 @@ def replies_server(
                         part = piece[: int(size) - start]
                         self.wfile.write(part)
                         replies.written += len(part)
+                replies.released.set()
+            elif kind in {"line", "mute"}:
+                # As a call waits in the model's line, before its reply or in the middle of it.
+                if kind == "mute":
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.end_headers()
+                    self.wfile.write(b"5\r\nhello\r\n")
+                call = Exchange("GET", self.path, self.headers, self.rfile, self.connection)
+                replies.waiting.set()
+                while not call.gone():
+                    time.sleep(0.02)
                 replies.released.set()
             elif kind == "short":
                 self.send_header("Content-Length", "100")
@@ -1109,6 +1230,39 @@ def test_http3_resets_a_reply_cut_short(
     assert asyncio.run(exercise()) == {":reset": str(int(ErrorCode.H3_INTERNAL_ERROR))}
 
 
+@pytest.mark.parametrize("path", ["/line", "/mute"])
+def test_http3_a_waiting_call_is_dropped_when_its_client_cancels_and_no_sooner(
+    replies_server: tuple[Secure, Path, _Replies], path: str
+) -> None:
+    srv, cert, replies = replies_server
+
+    async def exercise() -> None:
+        async with _h3_connect(srv.port, cert) as client:
+            assert isinstance(client, _HeldH3Client)
+            call = asyncio.create_task(client.request("GET", f"127.0.0.1:{srv.port}", path))
+            assert await asyncio.to_thread(replies.waiting.wait, 3)
+            assert not await asyncio.to_thread(replies.released.wait, 0.4)
+            client.cancel_download()
+            assert await asyncio.to_thread(replies.released.wait, 2)
+            call.cancel()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("path", ["/line", "/mute"])
+def test_http2_a_waiting_call_is_dropped_when_its_client_cancels_and_no_sooner(
+    replies_server: tuple[Secure, Path, _Replies], path: str
+) -> None:
+    srv, cert, replies = replies_server
+    client = _H2Client(srv.port, cert, path)
+    with client.sock:
+        assert replies.waiting.wait(3)
+        assert not replies.released.wait(0.4)
+        client.conn.reset_stream(1)
+        client.sock.sendall(client.conn.data_to_send())
+        assert replies.released.wait(2)
+
+
 def test_http3_cancelled_download_leaves_nothing_waiting(
     replies_server: tuple[Secure, Path, _Replies],
 ) -> None:
@@ -1124,10 +1278,6 @@ def test_http3_cancelled_download_leaves_nothing_waiting(
             await _h3_stall(replies)
             assert not replies.released.is_set()
             client.cancel_download()
-            if isinstance(srv, front.FrontServer):
-                # Its library sees the stop once the connection has window again, which a client
-                # grants for what it drops: this one must first read what it was sent.
-                client.release()
             assert await asyncio.to_thread(replies.released.wait, 3)
             assert await asyncio.to_thread(_eventually, lambda: _bridge_tasks(srv) == 0)
             download.cancel()

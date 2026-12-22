@@ -140,7 +140,7 @@ class Program:
         """A call of a tool, by the name this program has for it."""
         if self.name == "rust":
             name = NAMES.get(name, name)
-            if name == "search_files":
+            if name == "search_files" and "pattern" in args:
                 args["query"] = args.pop("pattern")
         return called(name, key, **args)
 
@@ -512,6 +512,28 @@ class _Videos(VideoHost):
         return {"id": call["id"], "text": text, "note": "Answer from it.", "looks": [look]}
 
 
+def test_files_are_found_by_name_and_counted_without_a_command(web: Program) -> None:
+    files = web.files()
+    for name, text in {"a.py": "tide\ntide\n", "b.txt": "tide\n", ".rules": "tide\n"}.items():
+        (files / name).write_text(text)
+    model = ListModel(
+        [
+            web.called("search_files", "c1", path=".", glob="*.py"),
+            web.called("search_files", "c2", path=".", pattern="t.de$", regex=True, mode="count"),
+            web.called("search_files", "c3", path=".", pattern="tide", glob="b*", context=1),
+            said("Two files."),
+        ],
+        scope={"label": "READ"},
+    )
+    told = web.ask(model, "Count the tides. Run no commands.")
+    assert told.outcomes == ["done"] * 3, _results(model)
+    named, counted, found = _results(model)
+    assert "a.py" in named
+    assert "b.txt" not in named
+    assert [row in counted for row in ("a.py: 2", "b.txt: 1", ".rules: 1")] == [True] * 3
+    assert "b.txt:1: tide" in found
+
+
 def test_a_video_is_watched_by_the_server_and_its_pictures_are_seen(web: Program) -> None:
     videos = _Videos()
     web.sandbox = replace(web.sandbox, python=replace(web.sandbox.python, videos=videos))
@@ -596,12 +618,16 @@ class RestartError(Exception):
 def test_a_restart_goes_on_without_doing_anything_twice(web: Program) -> None:
     files, saved = web.files(), cast("list[dict[str, object]]", [])
 
+    restarted = threading.Event()
+
     def keep(snapshot: dict[str, object]) -> None:
-        saved.append(json.loads(json.dumps(snapshot)))
-        if (files / "log").exists() and len(model.asked) > 1:
+        saved.append(json.loads(text := json.dumps(snapshot)))
+        counted = cast("dict[str, int]", snapshot.get("budget", {}))  # what the worker saves
+        if counted.get("calls") or '"role": "tool"' in text:  # the command's result is in it
             raise RestartError
 
     def slow(_messages: object) -> dict[str, Any]:
+        restarted.wait(60)  # no step may follow the one that was saved
         return web.called("read_file", path="log")
 
     model = ListModel(
@@ -610,6 +636,7 @@ def test_a_restart_goes_on_without_doing_anything_twice(web: Program) -> None:
     words = "Add a line to the log."
     with pytest.raises(RestartError):
         web.ask(model, words, checkpoint=keep)
+    restarted.set()
     kept = clean_checkpoint(saved[-1])
     assert kept is not None
     model = ListModel([said("It is added.")])

@@ -1,6 +1,7 @@
 """Device sign-in for the tester CLI (ADR 0061): the store and the web chat's routes."""
 
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -394,3 +395,20 @@ def test_a_revoked_or_unconsenting_account_cannot_refresh(tmp_path: Path) -> Non
         assert gone.json()["error"] == "invalid_grant"
         assert not computers.computers()
         browser.close()
+
+
+def test_one_code_signs_in_one_computer_however_many_ask_at_once(tmp_path: Path) -> None:
+    store = DeviceStore(tmp_path / "devices.sqlite3")
+    for turn in range(12):
+        device, code = store.start("laptop", "Linux", "1")
+        assert store.decide(code, "session", f"profile-{turn}", allow=True)
+        start = threading.Barrier(8)
+
+        def poll(device: str = device, start: threading.Barrier = start) -> object:
+            start.wait()
+            return store.poll(device)
+
+        with ThreadPoolExecutor(8) as pool:
+            answers = [asked.result() for asked in [pool.submit(poll) for _ in range(8)]]
+        assert sum(isinstance(answer, Tokens) for answer in answers) == 1
+        assert len(store.computers(f"profile-{turn}")) == 1

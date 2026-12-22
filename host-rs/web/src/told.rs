@@ -8,10 +8,16 @@ use std::{
     io,
     sync::LazyLock,
     sync::atomic::{AtomicU64, Ordering},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
+use http::StatusCode;
 use jarvis_program::log::{Event, Level, Outcome, Sometimes};
+
+use crate::door::Wanted;
+
+/// A request that only read and took this long is worth a line.
+const SLOW: Duration = Duration::from_millis(2000);
 
 /// The way a request came.
 #[derive(Clone, Copy, Debug)]
@@ -31,9 +37,19 @@ impl Via {
     }
 }
 
+/// How a sign-in ended, or how another account was linked to the one signed in.
+#[derive(Debug)]
+pub struct SignIn {
+    pub provider: String,
+    pub outcome: Outcome,
+    pub linking: bool,
+}
+
 /// One request. Its line is written when this is dropped, so also when its connection ends first.
 pub struct Told {
     pub id: String,
+    /// Whose request it is, where this program knows, or "".
+    pub account: String,
     via: Via,
     began: Instant,
     ended: (Outcome, &'static str),
@@ -43,6 +59,7 @@ impl Told {
     pub fn new(via: Via) -> Self {
         Self {
             id: new_id(),
+            account: String::new(),
             via,
             began: Instant::now(),
             ended: (Outcome::Stopped, ""),
@@ -51,6 +68,91 @@ impl Told {
 
     pub fn ok(&mut self) {
         self.ended = (Outcome::Ok, "");
+    }
+
+    /// Logs a request that this program answered instead of the Python server, as that logs its own
+    /// (`weblog.Exchange`): one that only read, quickly and well, is a measurement.
+    pub fn answered(&self, wanted: &Wanted, status: StatusCode) {
+        let is_read = wanted.body().is_none();
+        let (level, outcome) = if status.is_server_error() {
+            (Level::Warning, Outcome::Failed)
+        } else if status.is_client_error() {
+            (Level::Info, Outcome::Refused)
+        } else if is_read && self.began.elapsed() < SLOW {
+            (Level::Debug, Outcome::Ok)
+        } else {
+            (Level::Info, Outcome::Ok)
+        };
+        self.line(wanted, level)
+            .count("status", status.as_u16().into())
+            .outcome(outcome)
+            .write();
+    }
+
+    /// Logs a request that changed something and then failed, so that it has no answer.
+    pub fn unfinished(&mut self, wanted: &Wanted, error: &anyhow::Error) {
+        self.failed("not-finished");
+        self.line(wanted, Level::Warning)
+            .outcome(Outcome::Failed)
+            .error(kind(error))
+            .write();
+    }
+
+    pub fn sign_in(&self, wanted: &Wanted, sign_in: &SignIn) {
+        self.of_account(Event::new(
+            Level::Info,
+            "web.signin.ended",
+            "A sign-in ended",
+        ))
+        .request(self.named(wanted).0)
+        .code("provider", &sign_in.provider)
+        .outcome(sign_in.outcome)
+        .flag("linking", sign_in.linking)
+        .write();
+    }
+
+    fn line(&self, wanted: &Wanted, level: Level) -> Event {
+        let (id, came_as) = self.named(wanted);
+        let method = if wanted.body().is_none() {
+            "GET"
+        } else {
+            "POST"
+        };
+        let line = self
+            .of_account(Event::new(
+                level,
+                "web.request.ended",
+                "A web request ended",
+            ))
+            .request(id)
+            .code("method", method)
+            .code("route", &wanted.path)
+            .took(self.began.elapsed());
+        match came_as {
+            Some(first) => line.code("came_as", first),
+            None => line,
+        }
+    }
+
+    fn of_account(&self, line: Event) -> Event {
+        if self.account.is_empty() {
+            line
+        } else {
+            line.code("account", &self.account)
+        }
+    }
+
+    /// The ID the client gave the request, with the one it had before; or that one alone.
+    fn named<'a>(&'a self, wanted: &'a Wanted) -> (&'a str, Option<&'a str>) {
+        let said = wanted
+            .call
+            .as_ref()
+            .map_or("", |call| call.request.as_str());
+        if is_id(said) && said != self.id {
+            (said, Some(&self.id))
+        } else {
+            (&self.id, None)
+        }
     }
 
     /// The request broke a limit or a rule, whose code is `why`.
@@ -82,6 +184,26 @@ impl Drop for Told {
         }
         line.write();
         rest(false);
+    }
+}
+
+/// As `patterns.request` in the contract.
+fn is_id(said: &str) -> bool {
+    (8..=32).contains(&said.len())
+        && said
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// What kind of error it was: its words may name a file or repeat what was asked.
+fn kind(error: &anyhow::Error) -> String {
+    if let Some(error) = error.downcast_ref::<rusqlite::Error>() {
+        let code = error.sqlite_error_code();
+        return code.map_or_else(|| "sqlite".to_owned(), |code| format!("sqlite:{code:?}"));
+    }
+    match error.downcast_ref::<io::Error>() {
+        Some(error) => format!("io:{:?}", error.kind()),
+        None => "unexpected".to_owned(),
     }
 }
 

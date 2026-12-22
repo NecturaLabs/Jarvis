@@ -1866,3 +1866,204 @@ fn saved_notes_last_in_their_own_scope_and_hold_only_the_users_words() {
         );
     }
 }
+
+#[test]
+fn files_are_searched_and_listed_as_agreed() {
+    let agreed: Value =
+        serde_json::from_str(include_str!("../../../contracts/cases/files.json")).unwrap();
+    let f = Fixture::new();
+    for (name, text) in agreed["files"].as_object().unwrap() {
+        let file = f.root.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text.as_str().unwrap()).unwrap();
+    }
+    let at = regex::Regex::new(r"^(.+?)([:-])(\d+)[:-] (.*)$").unwrap();
+    let sorted = |mut rows: Vec<Value>| {
+        rows.sort_by_key(Value::to_string);
+        rows
+    };
+    for case in agreed["cases"].as_array().unwrap() {
+        let (about, expect) = (&case["about"], &case["expect"]);
+        let mut args = case["args"].clone();
+        let lists = case["tool"] == "list";
+        if !lists && args["any_case"] != true {
+            args["match_case"] = json!(true); // any case is what it does by default
+        }
+        let asked = args.as_object_mut().unwrap();
+        asked.remove("any_case");
+        if let Some(text) = asked.remove("text") {
+            asked.insert("query".into(), text);
+        }
+        let mut l = f.local("ask", false);
+        let tool = if lists { "list_files" } else { "search_files" };
+        let result = call(&mut l, tool, args.clone());
+        if expect["refused"] == true {
+            assert_eq!(result["ok"], false, "{about}: {result}");
+            continue;
+        }
+        assert_eq!(result["ok"], true, "{about}: {result}");
+        let text = result["text"].as_str().unwrap();
+        let rows = text.lines().filter(|row| *row != "No entries.");
+        let mut found = json!({});
+        let mut put = |kind: &str, row: Value| {
+            let list = found
+                .as_object_mut()
+                .unwrap()
+                .entry(kind)
+                .or_insert(json!([]));
+            list.as_array_mut().unwrap().push(row);
+        };
+        for row in rows {
+            if lists {
+                let name = match row.split_once(' ').unwrap() {
+                    ("dir", name) => format!("{}/", name.trim()),
+                    (_, name) => name.rsplit_once(" (").unwrap().0.to_owned(),
+                };
+                put("names", json!(name));
+            } else if expect["counts"].is_object() {
+                let (path, count) = row.rsplit_once(": ").unwrap();
+                assert_eq!(expect["counts"][path].to_string(), count, "{about}");
+                put("counted", json!(path));
+            } else if expect["files"].is_array() {
+                put("files", json!(row));
+            } else if row != "--" {
+                let hit = at.captures(row).unwrap();
+                let line: u64 = hit[3].parse().unwrap();
+                let kind = if &hit[2] == ":" { "lines" } else { "around" };
+                put(kind, json!([&hit[1], line, &hit[4]]));
+            }
+        }
+        if let Some(counts) = expect["counts"].as_object() {
+            assert_eq!(found["counted"].as_array().unwrap().len(), counts.len());
+            continue;
+        }
+        for (kind, rows) in expect.as_object().unwrap() {
+            let found = found[kind].as_array().cloned().unwrap_or_default();
+            let rows = rows.as_array().unwrap().clone();
+            assert_eq!(sorted(found), sorted(rows), "{about}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_listing_tells_of_links_and_on_request_when_a_file_changed() {
+    let f = Fixture::new();
+    fs::write(f.root.join("a"), "one").unwrap();
+    std::os::unix::fs::symlink(&f.other, f.root.join("b")).unwrap();
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000);
+    let file = fs::File::options()
+        .write(true)
+        .open(f.root.join("a"))
+        .unwrap();
+    file.set_modified(at).unwrap();
+    let mut l = f.local("ask", false);
+    l.zone = jiff::tz::TimeZone::get("Asia/Tokyo").unwrap();
+    let listed = call(&mut l, "list_files", json!({}));
+    assert_eq!(listed["text"], "file a (3 bytes)\nlink b");
+    let listed = call(&mut l, "list_files", json!({"changed":true}));
+    assert_eq!(listed["text"], "file a (3 bytes, 2027-01-15 17:00)\nlink b");
+    let found = call(&mut l, "search_files", json!({"glob":"*"}));
+    assert_eq!(found["text"], "a", "a link is not followed");
+}
+
+#[test]
+fn a_search_shows_the_match_and_says_what_it_passed_over() {
+    let f = Fixture::new();
+    fs::create_dir(f.root.join("node_modules")).unwrap();
+    fs::write(
+        f.root.join("long"),
+        format!("{}needle{}", "x".repeat(500), "y".repeat(500)),
+    )
+    .unwrap();
+    fs::write(f.root.join("large"), "needle ".repeat(400_000)).unwrap();
+    fs::write(f.root.join("half"), "z".repeat(1_000_000) + "\nneedle").unwrap();
+    let mut l = f.local("ask", false);
+    let found = call(&mut l, "search_files", json!({"query":"needle"}));
+    let text = found["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("half:2: needle\nlong:1: …xxx") && text.contains("xneedley"),
+        "{text}"
+    );
+    assert_eq!(found["found"], 2);
+    let note = found["note"].as_str().unwrap();
+    assert!(
+        note.ends_with(
+            "Complete. Passed over 1 file larger than 2 MB. Folders left out: node_modules."
+        ),
+        "{note}"
+    );
+    let names = call(&mut l, "search_files", json!({"glob":"*"}));
+    assert!(
+        names["note"]
+            .as_str()
+            .unwrap()
+            .ends_with("Complete. Folders left out: node_modules.")
+    );
+}
+
+#[test]
+fn a_search_goes_on_where_its_page_ended() {
+    let f = Fixture::new();
+    for n in 0..30 {
+        fs::write(
+            f.root.join(format!("f{n:02}")),
+            "a\nb needle\nc\nd\ne\nf needle\n",
+        )
+        .unwrap();
+    }
+    let mut l = f.local("ask", false);
+    let mut args = json!({"query":"needle","context":1});
+    let (mut hits, mut pages) = (0, 0);
+    loop {
+        let page = call(&mut l, "search_files", args.clone());
+        assert_eq!(page["ok"], true, "{page}");
+        hits += page["found"].as_u64().unwrap();
+        pages += 1;
+        if page["truncated"] == false {
+            break;
+        }
+        args["offset"] = page["next_offset"].clone();
+        args["revision"] = page["revision"].clone();
+    }
+    assert_eq!((hits, pages > 1), (60, true));
+}
+
+#[test]
+fn a_page_goes_on_when_the_defaults_are_said_aloud() {
+    let f = Fixture::new();
+    fs::write(f.root.join("a"), "needle").unwrap();
+    let mut l = f.local("ask", false);
+    let first = call(&mut l, "search_files", json!({"query":"needle"}));
+    let said = json!({"query":"needle","mode":"content","context":0,"regex":false,
+        "revision":first["revision"]});
+    assert_eq!(call(&mut l, "search_files", said)["ok"], true);
+}
+
+#[cfg(unix)]
+#[test]
+fn what_cannot_be_read_is_told_and_ends_no_search() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let shut = f.root.join("shut");
+    fs::create_dir(&shut).unwrap();
+    fs::write(f.root.join("latin"), b"caf\xe9 budget").unwrap();
+    fs::write(f.root.join("one\ntwo"), "budget").unwrap();
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).unwrap();
+    let mut l = f.local("ask", false);
+    let found = call(&mut l, "search_files", json!({"query":"budget"}));
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(found["text"], "latin:1: caf\u{fffd} budget", "{found}");
+    assert!(
+        found["note"]
+            .as_str()
+            .unwrap()
+            .contains("Could not read 1 file or folder.")
+    );
+    let named = call(
+        &mut l,
+        "search_files",
+        json!({"path":"one\ntwo","glob":"*"}),
+    );
+    assert_eq!(named["ok"], false, "{named}");
+}

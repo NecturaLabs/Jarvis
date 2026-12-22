@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 FLOOD_S = 10.0  # connections turned away get one line in so many seconds
 SLOW_MS = 2000  # a request that only read and took this long is worth a line
 _ROUTE: Final = re.compile(
-    r"/(?:api|auth|artifact-auth|gateway(?:/v1)?|spotify)(?:/[a-z][a-z-]{0,30}){1,4}"
+    r"/(?:api|auth|artifact-auth|device|gateway(?:/v1)?|spotify)(?:/[a-z][a-z-]{0,30}){1,4}"
 )
 _SHARED: Final = re.compile(r"/(a|s|sites)/.*", re.DOTALL)
 

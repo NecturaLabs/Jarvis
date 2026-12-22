@@ -1,0 +1,842 @@
+//! Who may enter, the sign-ins they use, and the browser sessions open now.
+//!
+//! A person's email is kept as a hash alone. The statements are those of `webchat/auth.py` and
+//! `webchat/browsers.py`.
+
+use std::collections::{BTreeSet, HashMap};
+
+use rusqlite::{OptionalExtension as _, Transaction, params};
+use serde_json::{Value, json};
+
+use super::{Db, hashed, limit, now, token};
+use crate::words::{Patterns, TEXTS, lower, strip};
+
+/// A session ends when it is unused for so long.
+const IDLE_SECONDS: i64 = limit("session", "idle_s");
+/// The most a browser keeps a cookie.
+pub const COOKIE_SECONDS: i64 = limit("session", "cookie_s");
+/// Safari, and so every browser on an iPhone, keeps a cookie that comes with a background request no
+/// longer than this.
+const COOKIE_LEAST_SECONDS: i64 = limit("session", "cookie_least_s");
+/// A cookie is given again no more often than this.
+const COOKIE_EVERY_SECONDS: i64 = limit("session", "cookie_every_s");
+/// What a browser says that keeps every cookie in full. On an iPhone they say otherwise.
+const KEEP_IN_FULL: [&str; 2] = jarvis_contracts::CHOICES.at("cookie_engine").list();
+pub const FLOW_SECONDS: i64 = limit("session", "flow_s");
+const LAST_SEEN_SECONDS: i64 = limit("session", "seen_s");
+const MOST_FLOWS: i64 = limit("session", "flows");
+const MOST_SESSIONS: i64 = limit("session", "per_sign_in");
+const ACTIVE_PROFILE: &str = "JOIN approved_profile p ON p.profile = a.profile";
+
+/// Who a session belongs to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Identity {
+    pub principal: String,
+    pub name: String,
+    pub avatar: String,
+    pub owner: bool,
+    pub profile: String,
+}
+
+impl Identity {
+    pub fn provider(&self) -> &'static str {
+        provider_of(&self.principal)
+    }
+}
+
+/// Who a provider says someone is.
+#[derive(Debug, PartialEq)]
+pub struct Verified {
+    pub principal: String,
+    pub name: String,
+    pub avatar: String,
+    pub email: String,
+}
+
+fn provider_of(principal: &str) -> &'static str {
+    if principal.starts_with("google:") {
+        "google"
+    } else {
+        "discord"
+    }
+}
+
+/// A folder's name that says nothing of whose it is.
+fn profile_of(principal: &str) -> String {
+    format!("profile-{}", hashed(principal))
+}
+
+/// One signed-in browser.
+pub struct Browser {
+    pub key: String,
+    pub name: String,
+    pub system: String,
+    pub seen: i64,
+}
+
+impl Browser {
+    /// What the page calls this session: it opens nothing, and is not the session's hash.
+    pub fn id(&self) -> String {
+        format!("web-{}", &hashed(&format!("browser:{}", self.key))[..16])
+    }
+}
+
+/// A person on the access list, with the profiles they sign in to.
+pub struct Listed {
+    pub entry: Value,
+    pub profiles: Vec<String>,
+}
+
+/// Why an approval stays as it is.
+#[derive(Debug, PartialEq)]
+pub enum Kept {
+    /// What was typed names no account.
+    Invalid,
+    Missing(&'static str),
+    Forbidden(&'static str),
+}
+
+pub struct Access {
+    pub db: Db,
+    pub patterns: Patterns,
+}
+
+impl Access {
+    /// The account behind a session that is current and still approved. The session then lasts
+    /// from now on.
+    pub fn session(&self, key: &str) -> anyhow::Result<Option<Identity>> {
+        let now = now();
+        // Every table it changes is named: a file without one is for the Python server to prepare.
+        let found = self.db.read(|db| {
+            db.prepare_cached(&format!(
+                "SELECT s.principal, a.name, a.avatar, \
+                 EXISTS(SELECT 1 FROM email_account o \
+                 LEFT JOIN discord_access d ON d.principal = o.principal \
+                 JOIN email_access g ON g.email = o.email \
+                 WHERE o.profile = a.profile AND (d.owner = 1 OR \
+                 (o.provider = 'google' AND g.permitted = 1 AND g.owner = 1))), \
+                 a.profile, a.last_seen_at, b.seen FROM email_session s \
+                 JOIN email_account a ON a.principal = s.principal \
+                 LEFT JOIN session_browser b ON b.token = s.token \
+                 LEFT JOIN session_cookie c ON c.token = s.token \
+                 {ACTIVE_PROFILE} WHERE s.token = ? AND s.expires > ?"
+            ))?
+            .query_row(params![key, now], |row| {
+                let user = Identity {
+                    principal: row.get(0)?,
+                    name: row.get(1)?,
+                    avatar: row.get(2)?,
+                    owner: row.get(3)?,
+                    profile: row.get(4)?,
+                };
+                let seen: [Option<i64>; 2] = [row.get(5)?, row.get(6)?];
+                Ok((user, seen))
+            })
+            .optional()
+        })?;
+        let Some((mut user, seen)) = found else {
+            return Ok(None);
+        };
+        if user.profile.is_empty() {
+            user.profile = profile_of(&user.principal);
+        }
+        let [account, browser] =
+            seen.map(|seen| now - seen.unwrap_or_default() >= LAST_SEEN_SECONDS);
+        if account || browser {
+            self.db.change(|db| {
+                if account {
+                    db.execute(
+                        "UPDATE email_account SET last_seen_at = ? WHERE principal = ?",
+                        params![now, user.principal],
+                    )?;
+                }
+                if browser {
+                    // Selected, not given: a sign-out may have deleted the session just now.
+                    db.execute(
+                        "INSERT INTO session_browser \
+                         SELECT token, '', '', ? FROM email_session WHERE token = ? \
+                         ON CONFLICT(token) DO UPDATE SET seen = excluded.seen",
+                        params![now, key],
+                    )?;
+                    db.execute(
+                        "UPDATE email_session SET expires = ? WHERE token = ?",
+                        params![now + IDLE_SECONDS, key],
+                    )?;
+                    db.execute("DELETE FROM email_session WHERE expires <= ?", [now])?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(Some(user))
+    }
+
+    /// Remembers which browser a session is, by name and system alone.
+    pub fn saw_browser(&self, key: &str, agent: &str) -> anyhow::Result<()> {
+        let (name, system) = browser_of(agent);
+        let known = self.db.read(|db| {
+            db.prepare_cached("SELECT name, system FROM session_browser WHERE token = ?")?
+                .query_row([key], |row| {
+                    Ok(row.get_ref(0)?.as_str()? == name && row.get_ref(1)?.as_str()? == system)
+                })
+                .optional()
+        })?;
+        if known != Some(true) {
+            self.db.change(|db| {
+                db.execute(
+                    "INSERT INTO session_browser \
+                     SELECT token, ?, ?, ? FROM email_session WHERE token = ? \
+                     ON CONFLICT(token) DO UPDATE SET name = excluded.name, \
+                     system = excluded.system",
+                    params![name, system, now(), key],
+                )
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Whether a session's cookie is to be given again now. Notes that it is.
+    ///
+    /// That is once a day and only where it then lasts longer, so none in use ever ends.
+    pub fn cookie_due(&self, key: &str, agent: &str) -> anyhow::Result<bool> {
+        let keeps = if KEEP_IN_FULL.iter().any(|engine| agent.contains(engine)) {
+            COOKIE_SECONDS
+        } else {
+            COOKIE_LEAST_SECONDS
+        };
+        let until = now() + keeps;
+        let due = until - COOKIE_EVERY_SECONDS;
+        let is_due = self.db.read(|db| {
+            db.prepare_cached("SELECT 1 FROM session_cookie WHERE token = ? AND until <= ?")?
+                .exists(params![key, due])
+        })?;
+        if !is_due {
+            return Ok(false);
+        }
+        // Checked again: another request may have been given it just now.
+        let given = self.db.change(|db| {
+            db.execute(
+                "UPDATE session_cookie SET until = ? WHERE token = ? AND until <= ?",
+                params![until, key, due],
+            )
+        })?;
+        Ok(given == 1)
+    }
+
+    /// The browsers signed in to a profile, the latest used first.
+    pub fn browsers(&self, profile: &str) -> anyhow::Result<Vec<Browser>> {
+        self.db.read(|db| {
+            db.prepare_cached(
+                "SELECT s.token, COALESCE(b.name, ''), COALESCE(b.system, ''), \
+                 COALESCE(b.seen, s.expires - ?) AS seen FROM email_session s \
+                 JOIN email_account a ON a.principal = s.principal \
+                 LEFT JOIN session_browser b ON b.token = s.token \
+                 WHERE a.profile = ? AND s.expires > ? ORDER BY seen DESC, s.rowid DESC",
+            )?
+            .query_map(params![IDLE_SECONDS, profile, now()], |row| {
+                Ok(Browser {
+                    key: row.get(0)?,
+                    name: row.get(1)?,
+                    system: row.get(2)?,
+                    seen: row.get(3)?,
+                })
+            })?
+            .collect()
+        })
+    }
+
+    pub fn close(&self, key: &str) -> anyhow::Result<()> {
+        self.db
+            .change(|db| db.execute("DELETE FROM email_session WHERE token = ?", [key]))?;
+        Ok(())
+    }
+
+    /// The providers an account can sign in with.
+    pub fn providers(&self, profile: &str) -> anyhow::Result<Vec<String>> {
+        self.db.read(|db| {
+            db.prepare_cached(
+                "SELECT provider FROM email_account WHERE profile = ? ORDER BY provider",
+            )?
+            .query_map([profile], |row| row.get(0))?
+            .collect()
+        })
+    }
+
+    pub fn approved(&self, profile: &str) -> anyhow::Result<bool> {
+        self.db.read(|db| {
+            db.prepare_cached("SELECT 1 FROM approved_profile WHERE profile = ?")?
+                .exists([profile])
+        })
+    }
+
+    pub fn is_owner(&self, profile: &str) -> anyhow::Result<bool> {
+        Ok(self.db.read(owners)?.contains(profile))
+    }
+
+    /// Remembers a sign-in at a provider that is under way.
+    pub fn begin(&self, state: &str, exchange: &str) -> anyhow::Result<()> {
+        let now = now();
+        self.db.change(|db| {
+            db.execute("DELETE FROM flow WHERE expires <= ?", [now])?;
+            db.execute(
+                "INSERT INTO flow VALUES (?, ?, ?)",
+                params![hashed(state), exchange, now + FLOW_SECONDS],
+            )?;
+            db.execute(
+                "DELETE FROM flow WHERE rowid IN (SELECT rowid FROM flow \
+                 WHERE verifier LIKE '%:%' ORDER BY rowid DESC LIMIT -1 OFFSET ?)",
+                [MOST_FLOWS],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// What `begin` was told, left as it is. It names the table a sign-in needs, as `session` does.
+    pub fn peek(&self, state: &str) -> anyhow::Result<Option<String>> {
+        self.db.read(|db| {
+            db.query_row(
+                "SELECT f.verifier FROM flow f LEFT JOIN session_cookie c ON c.token = f.state \
+                 WHERE f.state = ? AND f.expires > ?",
+                params![hashed(state), now()],
+                |row| row.get(0),
+            )
+            .optional()
+        })
+    }
+
+    /// What `begin` was told, once.
+    pub fn take(&self, state: &str) -> anyhow::Result<Option<String>> {
+        self.db.change(|db| {
+            db.query_row(
+                "DELETE FROM flow WHERE state = ? AND expires > ? RETURNING verifier",
+                params![hashed(state), now()],
+                |row| row.get(0),
+            )
+            .optional()
+        })
+    }
+
+    /// Opens a session for someone who is on the access list, and returns its token.
+    pub fn grant(&self, user: &Verified) -> anyhow::Result<Option<String>> {
+        let (token, now) = (token()?, now());
+        let (key, provider) = (hashed(&user.email), provider_of(&user.principal));
+        let opened = self.db.change(|db| {
+            db.execute("DELETE FROM email_session WHERE expires <= ?", [now])?;
+            if provider == "discord" {
+                remember_discord_email(db, &user.principal, &key)?;
+            }
+            db.execute(
+                "INSERT OR IGNORE INTO email_account \
+                 (email, provider, principal, profile, name, avatar, joined_at, last_seen_at, \
+                 last_activity_at, last_activity) \
+                 SELECT email, ?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6, 'Signed in' FROM email_access \
+                 WHERE email = ?7 AND (email IN (SELECT email FROM approved_email) OR \
+                 ?2 IN (SELECT principal FROM discord_access))",
+                params![
+                    provider,
+                    user.principal,
+                    profile_of(&user.principal),
+                    user.name,
+                    user.avatar,
+                    now,
+                    key
+                ],
+            )?;
+            let opened = db.execute(
+                &format!(
+                    "INSERT INTO email_session SELECT ?, a.principal, ? FROM email_account a \
+                     {ACTIVE_PROFILE} WHERE a.principal = ? AND a.email = ?"
+                ),
+                params![hashed(&token), now + IDLE_SECONDS, user.principal, key],
+            )?;
+            if opened == 0 {
+                return Ok(false);
+            }
+            db.execute(
+                "INSERT INTO session_cookie VALUES (?, ?)",
+                params![hashed(&token), now + COOKIE_SECONDS],
+            )?;
+            db.execute(
+                "UPDATE email_account SET name = ?1, avatar = ?2, \
+                 joined_at = CASE WHEN joined_at = 0 THEN ?3 ELSE joined_at END, \
+                 last_seen_at = ?3, \
+                 last_activity_at = CASE WHEN last_activity_at = 0 THEN ?3 \
+                 ELSE last_activity_at END, \
+                 last_activity = CASE WHEN last_activity = '' THEN 'Signed in' \
+                 ELSE last_activity END WHERE principal = ?4",
+                params![user.name, user.avatar, now, user.principal],
+            )?;
+            // One too many ends the one unused longest.
+            db.execute(
+                "DELETE FROM email_session WHERE rowid IN (SELECT rowid FROM email_session \
+                 WHERE principal = ? ORDER BY expires DESC, rowid DESC LIMIT -1 OFFSET ?)",
+                params![user.principal, MOST_SESSIONS],
+            )?;
+            Ok(true)
+        })?;
+        Ok(opened.then_some(token))
+    }
+
+    /// Adds another provider's sign-in to the account of a session that is still approved.
+    pub fn link(&self, session: &str, user: &Verified) -> anyhow::Result<bool> {
+        let (key, provider, now) = (hashed(&user.email), provider_of(&user.principal), now());
+        self.db.change(|db| {
+            let profile: Option<String> = db
+                .query_row(
+                    &format!(
+                        "SELECT a.profile FROM email_session s \
+                         JOIN email_account a ON a.principal = s.principal {ACTIVE_PROFILE} \
+                         WHERE s.token = ?1 AND s.expires > ?2 AND a.provider <> ?3 \
+                         AND NOT EXISTS (SELECT 1 FROM email_account other \
+                         WHERE other.profile = a.profile AND other.provider = ?3)"
+                    ),
+                    params![session, now, provider],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(profile) = profile else {
+                return Ok(false);
+            };
+            // A login that already shares a profile cannot take that profile to another one.
+            let paired = db
+                .prepare(
+                    "SELECT 1 FROM email_account a \
+                     JOIN email_account other ON other.profile = a.profile \
+                     WHERE a.principal = ? AND other.principal <> a.principal",
+                )?
+                .exists([&user.principal])?;
+            if paired {
+                return Ok(false);
+            }
+            db.execute(
+                "INSERT OR IGNORE INTO email_access (email, permitted, owner, invited_at) \
+                 VALUES (?, 0, 0, 0)",
+                [&key],
+            )?;
+            let linked = db.execute(
+                "INSERT OR IGNORE INTO email_account \
+                 (email, provider, principal, profile, name, avatar, joined_at, last_seen_at, \
+                 last_activity_at, last_activity) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?7, 'Linked account') \
+                 ON CONFLICT(email, provider) DO UPDATE \
+                 SET profile = excluded.profile, name = excluded.name, avatar = excluded.avatar, \
+                 joined_at = CASE WHEN email_account.joined_at = 0 \
+                 THEN excluded.joined_at ELSE email_account.joined_at END, \
+                 last_seen_at = excluded.last_seen_at \
+                 WHERE email_account.principal = excluded.principal",
+                params![
+                    key,
+                    provider,
+                    user.principal,
+                    profile,
+                    user.name,
+                    user.avatar,
+                    now
+                ],
+            )?;
+            if linked > 0 {
+                db.execute(
+                    "DELETE FROM email_session WHERE principal = ?",
+                    [&user.principal],
+                )?;
+            }
+            Ok(linked > 0)
+        })
+    }
+
+    /// Everyone approved, once however many approvals and sign-ins they have, the owner first.
+    pub fn listed(&self) -> anyhow::Result<Vec<Listed>> {
+        let people = self.db.read(people)?;
+        let mut listed: Vec<_> = people
+            .into_iter()
+            .map(|person| {
+                let entry = person.entry();
+                let listed = Listed {
+                    profiles: person.profiles.into_iter().collect(),
+                    entry,
+                };
+                (rank(&listed.entry), listed)
+            })
+            .collect();
+        listed.sort_by(|(one, _), (other, _)| one.cmp(other));
+        Ok(listed.into_iter().map(|(_, listed)| listed).collect())
+    }
+
+    /// Approves an account. Returns its ID on the list and whether it was there before, or
+    /// `None` when what was typed is no account of that provider.
+    pub fn approve(&self, provider: &str, typed: &str) -> anyhow::Result<Option<(String, bool)>> {
+        let typed = strip(typed);
+        let (table, id, known, statement) = match provider {
+            "google" => {
+                let Some(email) = self.patterns.email(typed) else {
+                    return Ok(None);
+                };
+                (
+                    "email_access",
+                    hashed(&email),
+                    "email = ? AND permitted = 1",
+                    "INSERT INTO email_access (email, permitted, owner, invited_at) \
+                     VALUES (?, 1, 0, ?) \
+                     ON CONFLICT(email) DO UPDATE SET permitted = 1, \
+                     invited_at = CASE WHEN email_access.permitted = 0 \
+                     OR email_access.invited_at = 0 \
+                     THEN excluded.invited_at ELSE email_access.invited_at END",
+                )
+            }
+            "discord" if self.patterns.is_discord(typed) => (
+                "discord_access",
+                typed.to_owned(),
+                "principal = ?",
+                "INSERT INTO discord_access (principal, owner, invited_at) VALUES (?, 0, ?) \
+                 ON CONFLICT(principal) DO UPDATE SET \
+                 invited_at = CASE WHEN discord_access.invited_at = 0 \
+                 THEN excluded.invited_at ELSE discord_access.invited_at END",
+            ),
+            _ => return Ok(None),
+        };
+        let already = self.db.change(|db| {
+            let already = db
+                .prepare(&format!("SELECT 1 FROM {table} WHERE {known}"))?
+                .exists([&id])?;
+            db.execute(statement, params![id, now()])?;
+            Ok(already)
+        })?;
+        Ok(Some((id, already)))
+    }
+
+    /// Takes back every approval of the person behind one of them, and ends their sessions.
+    /// Returns their profiles. An owner stays, and so does the one who asks.
+    pub fn revoke(
+        &self,
+        provider: &str,
+        target: &str,
+        asking: &str,
+    ) -> anyhow::Result<Result<Vec<String>, Kept>> {
+        let target = strip(target);
+        let (id, missing) = match provider {
+            "google" => {
+                let id = if is_hash(target) {
+                    Some(target.to_owned())
+                } else {
+                    self.patterns.email(target).map(|email| hashed(&email))
+                };
+                (id, TEXTS.at("revoke_no_google").words())
+            }
+            "discord" => (
+                self.patterns.is_discord(target).then(|| target.to_owned()),
+                TEXTS.at("revoke_no_discord").words(),
+            ),
+            _ => (None, ""),
+        };
+        let Some(id) = id else {
+            return Ok(Err(Kept::Invalid));
+        };
+        self.db.change(|db| {
+            let person = people(db)?.into_iter().find(|person| {
+                let mut approvals = person.approvals.iter();
+                approvals.any(|approval| approval.provider == provider && approval.id == id)
+            });
+            let Some(person) = person else {
+                return Ok(Err(Kept::Missing(missing)));
+            };
+            if person.owner {
+                let words = TEXTS.at("revoke_owner").words();
+                return Ok(Err(Kept::Forbidden(words)));
+            }
+            if person.profiles.contains(asking) {
+                let words = TEXTS.at("revoke_self").words();
+                return Ok(Err(Kept::Forbidden(words)));
+            }
+            for approval in &person.approvals {
+                let statement = if approval.provider == "google" {
+                    "UPDATE email_access SET permitted = 0, owner = 0 WHERE email = ?"
+                } else {
+                    "DELETE FROM discord_access WHERE principal = ?"
+                };
+                db.execute(statement, [&approval.id])?;
+            }
+            for profile in &person.profiles {
+                db.execute(
+                    "DELETE FROM email_session WHERE principal IN \
+                     (SELECT principal FROM email_account WHERE profile = ?)",
+                    [profile],
+                )?;
+            }
+            Ok(Ok(person.profiles.into_iter().collect()))
+        })
+    }
+}
+
+fn is_hash(words: &str) -> bool {
+    words.len() == 64
+        && words
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Keeps an approved Discord login with the email it now has. A new email ends the old sessions.
+fn remember_discord_email(
+    db: &Transaction<'_>,
+    principal: &str,
+    key: &str,
+) -> rusqlite::Result<()> {
+    db.execute(
+        "INSERT OR IGNORE INTO email_access (email, permitted, owner, invited_at) \
+         SELECT ?, 0, 0, 0 FROM discord_access WHERE principal = ?",
+        [key, principal],
+    )?;
+    let previous: Option<String> = db
+        .query_row(
+            "SELECT a.email FROM email_account a \
+             JOIN discord_access d ON d.principal = a.principal \
+             WHERE a.principal = ? AND a.email <> ?",
+            [principal, key],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(previous) = previous {
+        let changed = db.execute(
+            "UPDATE OR IGNORE email_account SET email = ? WHERE principal = ?",
+            [key, principal],
+        )?;
+        if changed > 0 {
+            db.execute(
+                "DELETE FROM email_session WHERE principal IN \
+                 (SELECT principal FROM email_account WHERE profile IN \
+                 (SELECT profile FROM email_account WHERE email = ?))",
+                [previous],
+            )?;
+            db.execute("DELETE FROM email_session WHERE principal = ?", [principal])?;
+        }
+    }
+    Ok(())
+}
+
+fn owners(db: &Transaction<'_>) -> rusqlite::Result<BTreeSet<String>> {
+    db.prepare_cached(
+        "SELECT DISTINCT p.profile FROM email_account p \
+         LEFT JOIN discord_access d ON d.principal = p.principal \
+         LEFT JOIN email_access g ON g.email = p.email \
+         WHERE d.owner = 1 OR (p.provider = 'google' AND g.permitted = 1 AND g.owner = 1)",
+    )?
+    .query_map([], |row| row.get(0))?
+    .collect()
+}
+
+/// One line of the access list: the hash of a Google email, or a Discord ID.
+struct Approval {
+    provider: &'static str,
+    id: String,
+    owner: bool,
+    invited: i64,
+}
+
+/// One sign-in that has used the service.
+struct Account {
+    email: String,
+    provider: String,
+    principal: String,
+    profile: String,
+    name: String,
+    avatar: String,
+    joined: i64,
+    seen: i64,
+    active: i64,
+    activity: String,
+}
+
+/// The approvals and sign-ins that together are one person.
+#[derive(Default)]
+struct Person {
+    approvals: Vec<Approval>,
+    profiles: BTreeSet<String>,
+    accounts: Vec<Account>,
+    owner: bool,
+}
+
+/// Every approval with the profiles it lets in, one group a person.
+///
+/// A Google approval lets in each profile with an account of that email; a Discord approval, each
+/// profile with an account of that login's email. Approvals that let in one same profile are one
+/// person's, so that taking back one takes back all that could still let them in.
+fn people(db: &Transaction<'_>) -> rusqlite::Result<Vec<Person>> {
+    let accounts: Vec<Account> = db
+        .prepare_cached(
+            "SELECT email, provider, principal, profile, name, avatar, joined_at, \
+             last_seen_at, last_activity_at, last_activity FROM email_account ORDER BY rowid",
+        )?
+        .query_map([], |row| {
+            Ok(Account {
+                email: row.get(0)?,
+                provider: row.get(1)?,
+                principal: row.get(2)?,
+                profile: row.get(3)?,
+                name: row.get(4)?,
+                avatar: row.get(5)?,
+                joined: row.get(6)?,
+                seen: row.get(7)?,
+                active: row.get(8)?,
+                activity: row.get(9)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut approvals: Vec<Approval> = Vec::new();
+    for (provider, statement) in [
+        (
+            "google",
+            "SELECT email, owner, invited_at FROM email_access WHERE permitted = 1 \
+             ORDER BY rowid",
+        ),
+        (
+            "discord",
+            "SELECT principal, owner, invited_at FROM discord_access ORDER BY rowid",
+        ),
+    ] {
+        let mut query = db.prepare_cached(statement)?;
+        let rows = query.query_map([], |row| {
+            Ok(Approval {
+                provider,
+                id: row.get(0)?,
+                owner: row.get(1)?,
+                invited: row.get(2)?,
+            })
+        })?;
+        for approval in rows {
+            approvals.push(approval?);
+        }
+    }
+    let email_of: HashMap<&str, &str> = accounts
+        .iter()
+        .map(|account| (account.principal.as_str(), account.email.as_str()))
+        .collect();
+    // The number of each approval's group, joined to another's whenever they share a profile.
+    let mut group: Vec<usize> = (0..approvals.len()).collect();
+    let mut group_of: HashMap<String, usize> = HashMap::new();
+    for (at, approval) in approvals.iter().enumerate() {
+        let email = match approval.provider {
+            "google" => Some(approval.id.as_str()),
+            _ => email_of.get(approval.id.as_str()).copied(),
+        };
+        for account in accounts.iter().filter(|a| Some(a.email.as_str()) == email) {
+            let mine = group[at];
+            let other = *group_of.entry(account.profile.clone()).or_insert(mine);
+            let (keep, drop) = (mine.min(other), mine.max(other));
+            for number in group.iter_mut().chain(group_of.values_mut()) {
+                if *number == drop {
+                    *number = keep;
+                }
+            }
+        }
+    }
+    let mut people: Vec<Person> = group.iter().map(|_| Person::default()).collect();
+    for (approval, number) in approvals.into_iter().zip(group) {
+        people[number].approvals.push(approval);
+    }
+    for account in accounts {
+        if let Some(number) = group_of.get(&account.profile) {
+            let person = &mut people[*number];
+            person.profiles.insert(account.profile.clone());
+            person.accounts.push(account);
+        }
+    }
+    people.retain(|person| !person.approvals.is_empty());
+    let owners = owners(db)?;
+    for person in &mut people {
+        person.owner = person.approvals.iter().any(|approval| approval.owner)
+            || !person.profiles.is_disjoint(&owners);
+        person
+            .approvals
+            .sort_by_key(|approval| (approval.provider != "google", approval.invited));
+    }
+    Ok(people)
+}
+
+impl Person {
+    /// This person as the owner's list shows them.
+    fn entry(&self) -> Value {
+        // The name and picture are a Google sign-in's first, then the earliest other one's.
+        let shown = self.accounts.iter().min_by_key(|account| {
+            let joined = if account.joined == 0 {
+                i64::MAX
+            } else {
+                account.joined
+            };
+            (account.provider != "google", joined)
+        });
+        let latest = self
+            .accounts
+            .iter()
+            .filter(|account| !account.activity.is_empty())
+            .min_by_key(|account| -account.active);
+        let known = |time: i64| Some(time).filter(|time| *time != 0);
+        let invited = self.approvals.iter().filter_map(|a| known(a.invited));
+        let joined = self.accounts.iter().filter_map(|a| known(a.joined));
+        let seen = self.accounts.iter().filter_map(|a| known(a.seen));
+        let first = &self.approvals[0];
+        let approvals = self.approvals.iter();
+        json!({
+            "provider": first.provider,
+            "id": first.id,
+            "label": shown.map_or("", |account| &account.name),
+            "avatar": shown.map_or("", |account| &account.avatar),
+            "owner": self.owner,
+            "active": !self.accounts.is_empty(),
+            "invited_at": invited.min(),
+            "joined_at": joined.min(),
+            "last_seen_at": seen.max(),
+            "last_activity_at": latest.and_then(|account| known(account.active)),
+            "last_activity": latest.map_or("", |account| &account.activity),
+            "approvals": approvals
+                .map(|a| json!({"provider": a.provider, "id": a.id}))
+                .collect::<Vec<_>>(),
+            "linked_providers": self
+                .accounts
+                .iter()
+                .map(|account| &account.provider)
+                .collect::<BTreeSet<_>>(),
+        })
+    }
+}
+
+/// The owner first, then who signed in, the latest seen first, then by name.
+fn rank(entry: &Value) -> (bool, bool, i64, String) {
+    let is = |name: &str| entry[name].as_bool().unwrap_or_default();
+    let words = |name: &str| entry[name].as_str().unwrap_or_default();
+    let label = lower(words("label"));
+    let name = if label.is_empty() {
+        words("id").to_owned()
+    } else {
+        label
+    };
+    let seen = entry["last_seen_at"].as_i64().unwrap_or_default();
+    (!is("owner"), !is("active"), -seen, name)
+}
+
+/// The names of the browser and the system in a `User-Agent`, each "" when it is not a known one.
+fn browser_of(agent: &str) -> (&'static str, &'static str) {
+    // The first that is found names it: most of them also claim to be Chrome or Safari.
+    const BROWSERS: [(&str, &str); 9] = [
+        ("Edg", "Edge"),
+        ("OPR/", "Opera"),
+        ("Vivaldi/", "Vivaldi"),
+        ("SamsungBrowser/", "Samsung Internet"),
+        ("Firefox/", "Firefox"),
+        ("FxiOS/", "Firefox"),
+        ("CriOS/", "Chrome"),
+        ("Chrome/", "Chrome"),
+        ("Safari/", "Safari"),
+    ];
+    const SYSTEMS: [(&str, &str); 7] = [
+        ("iPhone", "iPhone"),
+        ("iPad", "iPad"),
+        ("Android", "Android"),
+        ("Windows", "Windows"),
+        ("CrOS", "ChromeOS"),
+        ("Macintosh", "macOS"),
+        ("Linux", "Linux"),
+    ];
+    let first = |known: &[(&str, &'static str)]| {
+        let found = known.iter().find(|(mark, _)| agent.contains(mark));
+        found.map_or("", |(_, name)| *name)
+    };
+    (first(&BROWSERS), first(&SYSTEMS))
+}

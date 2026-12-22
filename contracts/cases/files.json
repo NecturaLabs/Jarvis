@@ -1,0 +1,41 @@
+{
+  "files": {
+    "readme.md": "# Boats\nThe ferry leaves at nine.\nThe FERRY returns at six.\n",
+    "notes/tides.txt": "high water\nlow water\nslack\nhigh water again\nebb\n",
+    "notes/a.b(c.txt": "a literal a.b(c here\naxb(c is no match\n",
+    "src/app.py": "import tides\n\ndef ferry():\n    return tides.high\n",
+    "src/deep/app_test.py": "def test_ferry():\n    assert ferry()\n",
+    "src/Main.PY": "print('ferry')\n",
+    ".hidden/plan.txt": "a hidden ferry\n",
+    ".env": "FERRY=1\n",
+    "node_modules/pkg/index.js": "ferry\n",
+    "photo.bin": "ferry\u0000ferry\n"
+  },
+  "cases": [
+    {"about": "plain text in every file, hidden ones too, but no binary and no packages", "tool": "search", "args": {"text": "ferry"}, "expect": {"lines": [[".hidden/plan.txt", 1, "a hidden ferry"], ["readme.md", 2, "The ferry leaves at nine."], ["src/Main.PY", 1, "print('ferry')"], ["src/app.py", 3, "def ferry():"], ["src/deep/app_test.py", 1, "def test_ferry():"], ["src/deep/app_test.py", 2, "assert ferry()"]]}},
+    {"about": "any case", "tool": "search", "args": {"text": "FERRY", "any_case": true, "glob": "readme*"}, "expect": {"lines": [["readme.md", 2, "The ferry leaves at nine."], ["readme.md", 3, "The FERRY returns at six."]]}},
+    {"about": "one case", "tool": "search", "args": {"text": "FERRY"}, "expect": {"lines": [[".env", 1, "FERRY=1"], ["readme.md", 3, "The FERRY returns at six."]]}},
+    {"about": "text is not read as an expression", "tool": "search", "args": {"text": "a.b(c"}, "expect": {"lines": [["notes/a.b(c.txt", 1, "a literal a.b(c here"]]}},
+    {"about": "a regular expression", "tool": "search", "args": {"text": "^(high|low) water$", "regex": true}, "expect": {"lines": [["notes/tides.txt", 1, "high water"], ["notes/tides.txt", 2, "low water"]]}},
+    {"about": "a regular expression in any case", "tool": "search", "args": {"text": "\\bferry (leaves|returns)\\b", "regex": true, "any_case": true}, "expect": {"lines": [["readme.md", 2, "The ferry leaves at nine."], ["readme.md", 3, "The FERRY returns at six."]]}},
+    {"about": "an expression that is none", "tool": "search", "args": {"text": "(high", "regex": true}, "expect": {"refused": true}},
+    {"about": "one folder", "tool": "search", "args": {"text": "ferry", "path": "src/deep"}, "expect": {"lines": [["src/deep/app_test.py", 1, "def test_ferry():"], ["src/deep/app_test.py", 2, "assert ferry()"]]}},
+    {"about": "one file", "tool": "search", "args": {"text": "ferry", "path": "src/app.py"}, "expect": {"lines": [["src/app.py", 3, "def ferry():"]]}},
+    {"about": "files of a name, in any case and at any depth", "tool": "search", "args": {"text": "ferry", "glob": "*.py"}, "expect": {"lines": [["src/Main.PY", 1, "print('ferry')"], ["src/app.py", 3, "def ferry():"], ["src/deep/app_test.py", 1, "def test_ferry():"], ["src/deep/app_test.py", 2, "assert ferry()"]]}},
+    {"about": "a name with a folder counts from the folder searched", "tool": "search", "args": {"path": "src", "glob": "deep/*"}, "expect": {"files": ["src/deep/app_test.py"]}},
+    {"about": "a star in a name with a folder also crosses folders", "tool": "search", "args": {"glob": "src/*.py"}, "expect": {"files": ["src/Main.PY", "src/app.py", "src/deep/app_test.py"]}},
+    {"about": "one letter and a set of letters", "tool": "search", "args": {"glob": "[r-t]*.?[!a-c]*"}, "expect": {"files": ["readme.md", "notes/tides.txt"]}},
+    {"about": "a bracket that never closes is a bracket", "tool": "search", "args": {"glob": "a.b([c*"}, "expect": {"files": []}},
+    {"about": "a glob that leaves the folder", "tool": "search", "args": {"glob": "../*"}, "expect": {"refused": true}},
+    {"about": "nothing to look for", "tool": "search", "args": {}, "expect": {"refused": true}},
+    {"about": "every file that can be searched", "tool": "search", "args": {"glob": "*"}, "expect": {"files": [".env", ".hidden/plan.txt", "notes/a.b(c.txt", "notes/tides.txt", "photo.bin", "readme.md", "src/Main.PY", "src/app.py", "src/deep/app_test.py"]}},
+    {"about": "just the files", "tool": "search", "args": {"text": "water", "mode": "files"}, "expect": {"files": ["notes/tides.txt"]}},
+    {"about": "how many lines of each file", "tool": "search", "args": {"text": "water|ferry", "regex": true, "any_case": true, "mode": "count"}, "expect": {"counts": {".env": 1, ".hidden/plan.txt": 1, "notes/tides.txt": 3, "readme.md": 2, "src/Main.PY": 1, "src/app.py": 1, "src/deep/app_test.py": 2}}},
+    {"about": "lines around a match, shown once where two matches meet", "tool": "search", "args": {"text": "high", "path": "notes", "context": 1}, "expect": {"lines": [["notes/tides.txt", 1, "high water"], ["notes/tides.txt", 4, "high water again"]], "around": [["notes/tides.txt", 2, "low water"], ["notes/tides.txt", 3, "slack"], ["notes/tides.txt", 5, "ebb"]]}},
+    {"about": "nothing found", "tool": "search", "args": {"text": "submarine"}, "expect": {"lines": []}},
+    {"about": "a folder, with what is hidden", "tool": "list", "args": {}, "expect": {"names": [".env", ".hidden/", "node_modules/", "notes/", "photo.bin", "readme.md", "src/"]}},
+    {"about": "names like this one, in any case", "tool": "list", "args": {"path": "src", "pattern": "*.py"}, "expect": {"names": ["src/Main.PY", "src/app.py"]}},
+    {"about": "a folder has a name too", "tool": "list", "args": {"pattern": "n*"}, "expect": {"names": ["node_modules/", "notes/"]}},
+    {"about": "no name like this one", "tool": "list", "args": {"pattern": "*.rs"}, "expect": {"names": []}}
+  ]
+}
