@@ -243,6 +243,9 @@ RECORDS: list[dict[str, object]] = [
 @pytest.fixture
 def logs(state: Path) -> Path:
     """Log files with four records, one line cut short and files that are no logs."""
+    today = state / "logs" / str(NOW.date())  # soon after midnight all four are of days before
+    today.mkdir(parents=True)
+    (today / "run-1.jsonl").touch()
     for record in RECORDS:
         at = record["ts"]
         assert isinstance(at, datetime)
