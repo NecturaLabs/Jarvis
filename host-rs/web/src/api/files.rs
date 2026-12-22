@@ -68,7 +68,7 @@ pub(super) const UNAVAILABLE: (u16, &str) = (404, text("unavailable"));
 pub(super) const REVISION_MISSING: (u16, &str) = (400, text("revision_missing"));
 const NOT_MOUNTED: (u16, &str) = (503, text("not_mounted"));
 const BUSY: (u16, &str) = (409, text("busy"));
-const UNREADABLE: (u16, &str) = (404, text("unreadable"));
+pub(super) const UNREADABLE: (u16, &str) = (404, text("unreadable"));
 const NO_SUCH_CONTENT: (u16, &str) = (400, text("content"));
 
 /// What a file is that was read or changed, or why it was not.

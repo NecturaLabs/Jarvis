@@ -5,6 +5,7 @@
 
 mod artifacts;
 mod chats;
+mod document;
 mod files;
 pub mod gateway;
 mod known;
@@ -294,6 +295,7 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         }
         (false, "/api/artifacts") => Member(Api::artifacts),
         (false, "/api/artifact") => Member(Api::artifact),
+        (false, "/api/artifact/preview") => Member(Api::preview),
         (true, "/api/artifacts/create") => Member(Api::create_artifact),
         (true, "/api/artifacts/save") => Member(Api::save_artifact),
         (true, "/api/artifacts/delete") => Member(Api::delete_artifact),
@@ -307,6 +309,7 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         }
         (true, shared::SIGN_OUT) => Anyone(Api::view_end),
         (false, path) if shared::is_page(path) => Anyone(Api::shared_page),
+        (false, path) if document::is_document(path) => Anyone(Api::shared_document),
         (false, "/api/reply-image") => Member(Api::reply_image),
         (true, "/api/chats/rename") => Member(Api::rename_chat),
         (true, "/api/chats/effort") => Member(Api::chat_effort),

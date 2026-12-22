@@ -598,7 +598,8 @@ def public_get(
     site: Site, path: str, query: str, visit: Visit
 ) -> ViewReply | workspace_api.Answer | None:
     """Answer `/a/<id>`, its document or `/api/shared/artifact` if `path` matches, else None."""
-    artifact_id = path.removeprefix(_PUBLIC_PREFIX).removesuffix(_DOCUMENT)
+    shown = path.removeprefix(_PUBLIC_PREFIX)
+    artifact_id = shown.removesuffix(_DOCUMENT)
     is_page = path.startswith(_PUBLIC_PREFIX) and artifact_id and "/" not in artifact_id
     if not is_page and path != "/api/shared/artifact":
         return None
@@ -606,7 +607,7 @@ def public_get(
     viewer = site.artifact_store().viewer_session(visit.viewer_cookie)
     if not is_page:
         return view_shared_json(ctx, query, web_user=user, viewer=viewer)
-    if path.endswith(_DOCUMENT):
+    if shown != artifact_id:
         return view_shared_document(
             ctx, artifact_id, web_user=user, viewer=viewer, framed=visit.framed
         )

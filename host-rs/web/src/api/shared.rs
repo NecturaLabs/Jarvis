@@ -26,10 +26,11 @@ use crate::{
 const COOKIE: &str = "jarvis-viewer";
 /// Marks a sign-in only to see a shared page, with the ID of the artifact after it.
 pub(super) const MARK: &str = "viewer:";
-const PAGE: &str = "/a/";
+pub(super) const PAGE: &str = "/a/";
+pub(super) const HTML: &str = "text/html; charset=utf-8";
 pub const SIGN_OUT: &str = "/artifact-auth/logout";
-const MOST_FIELDS: usize = 4;
-const NOT_FOUND: (u16, &str) = (404, text("not_found"));
+pub(super) const MOST_FIELDS: usize = 4;
+pub(super) const NOT_FOUND: (u16, &str) = (404, text("not_found"));
 
 /// Whether `path` is the page of an artifact.
 pub fn is_page(path: &str) -> bool {
@@ -38,7 +39,7 @@ pub fn is_page(path: &str) -> bool {
 }
 
 /// A refusal as a page of its own: its words alone.
-fn plainly(said: Said) -> Said {
+pub(super) fn plainly(said: Said) -> Said {
     let words = match &said.body {
         Content::Whole(body) => serde_json::from_slice(body).unwrap_or(Value::Null),
         Content::Pieces { .. } => Value::Null,
@@ -51,10 +52,10 @@ fn plainly(said: Said) -> Said {
     }
 }
 
-fn page(status: StatusCode, words: String) -> Said {
+pub(super) fn page(status: StatusCode, words: String) -> Said {
     Said {
         status,
-        kind: "text/html; charset=utf-8".to_owned(),
+        kind: HTML.to_owned(),
         body: words.into(),
         extra: Vec::new(),
         sign_in: None,
@@ -65,13 +66,13 @@ fn page(status: StatusCode, words: String) -> Said {
 type Visitor = (Option<Identity>, Option<Viewer>);
 
 impl Api {
-    fn visitor(&self, asked: &Asked<'_>) -> anyhow::Result<Visitor> {
+    pub(super) fn visitor(&self, asked: &Asked<'_>) -> anyhow::Result<Visitor> {
         let user = self.identity(asked)?;
         Ok((user, self.artifacts.viewer(asked.cookie(COOKIE))?))
     }
 
     /// What is shared under an ID, unless its owner may not use the site any more.
-    fn shared(&self, id: &str) -> anyhow::Result<Option<Share>> {
+    pub(super) fn shared(&self, id: &str) -> anyhow::Result<Option<Share>> {
         let Some(share) = self.artifacts.by_id(id)? else {
             return Ok(None);
         };
@@ -82,7 +83,7 @@ impl Api {
 
     /// The text of an artifact that the visitor may see. Its bytes count as its owner's download,
     /// where they are sent.
-    fn seen(
+    pub(super) fn seen(
         &self,
         asked: &Asked<'_>,
         share: &Share,
@@ -110,7 +111,7 @@ impl Api {
         Ok(String::from_utf8(content).map_err(|_| no((415, text("no_text")))))
     }
 
-    fn is_open(&self, share: &Share, (user, viewer): &Visitor) -> anyhow::Result<bool> {
+    pub(super) fn is_open(&self, share: &Share, (user, viewer): &Visitor) -> anyhow::Result<bool> {
         let account = user.as_ref().map_or("", |user| &user.profile);
         let discord = user.as_ref().filter(|user| user.provider() == "discord");
         let discord = discord.map_or("", |user| {

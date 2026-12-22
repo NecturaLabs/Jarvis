@@ -22,11 +22,11 @@ static PAGES: LazyLock<HashMap<&str, String>> = LazyLock::new(|| {
         .collect()
 });
 
-/// What a document in a frame may do.
-static RIGHTS: LazyLock<String> = LazyLock::new(|| {
-    let rights = ALL.get("document").and_then(|parts| parts.get("rights"));
-    rights.map_or_else(String::new, |rights| rights.join(" "))
-});
+/// What a document in a frame may do: its `rights`, the `scripts` that run and the rest of its `policy`.
+pub fn rules(name: &str) -> &'static [String] {
+    let rules = ALL.get("document").and_then(|parts| parts.get(name));
+    rules.map_or(&[], Vec::as_slice)
+}
 
 /// A part of a page with each `{name}` filled in. What is filled in is not looked at again.
 fn part(name: &str, with: &[(&str, &str)]) -> String {
@@ -85,7 +85,7 @@ pub fn artifact(share: &Share, kind: &str, content: &str, viewer: Option<&Viewer
     let with = [
         ("title", title.as_ref()),
         ("content", &content),
-        ("rights", &RIGHTS),
+        ("rights", &rules("rights").join(" ")),
         ("address", &document(share)),
     ];
     let content = part(kind, &with);

@@ -79,6 +79,7 @@ async fn all_of_it(api: &Arc<Api>, path: &str, profile: &'static str) -> Option<
         request: String::new(),
         is_from_elsewhere: false,
         navigates: false,
+        is_framed: false,
         head: 0,
         length: None,
     };
