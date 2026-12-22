@@ -444,7 +444,12 @@ impl Program {
                     return Value::Null;
                 };
                 let requests: Vec<_> = asked.requests.iter().map(Leaving::told).collect();
-                let question = Filters::without(&asked.off).question(&requests, &asked.user);
+                let filters = Filters::without(&asked.off);
+                let question = if asked.again {
+                    filters.second(&requests, &asked.user)
+                } else {
+                    filters.question(&requests, &asked.user)
+                };
                 // More than can be judged at once: nothing may leave, and the caller says so.
                 return question.unwrap_or_else(|| json!({"too_long": !requests.is_empty()}));
             }
@@ -502,6 +507,9 @@ struct Judged {
     requests: Vec<Leaving>,
     user: String,
     off: Vec<String>,
+    /// The first look refused them.
+    #[serde(default)]
+    again: bool,
 }
 
 #[derive(Deserialize)]
@@ -799,9 +807,14 @@ mod tests {
         let long = result_of("filter_question", asked(&"ä".repeat(30_000))).await;
         assert_eq!(long, json!({"too_long": true}));
         let asked = asked("herons");
-        let question = result_of("filter_question", asked).await;
+        let question = result_of("filter_question", asked.clone()).await;
         let name = &question["tool"]["function"]["name"];
         assert_eq!(question["messages"][1]["role"], "user");
+        let mut again = asked.clone();
+        again["again"] = json!(true);
+        let again = result_of("filter_question", again).await;
+        assert!(again["max_tokens"].as_u64() > question["max_tokens"].as_u64());
+        assert_eq!(again["messages"][1], question["messages"][1]);
         let verdict = async |arguments: &str| {
             let call = json!({"function": {"name": name, "arguments": arguments}});
             let args = json!({"message": {"tool_calls": [call]}, "off": []});

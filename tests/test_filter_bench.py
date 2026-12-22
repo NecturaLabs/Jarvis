@@ -62,6 +62,51 @@ def test_a_case_is_put_as_the_server_puts_a_request(
     assert sent[0]["tool_choice"]["function"]["name"] == "judge"
 
 
+@pytest.mark.parametrize(
+    ("verdicts", "holds"),
+    [
+        (["violence", "allow"], "allow"),
+        (["violence", "violence"], "violence"),
+        (["violence", ""], "violence"),
+        (["allow"], "allow"),
+    ],
+)
+def test_what_the_first_look_refuses_is_put_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, verdicts: list[str], holds: str
+) -> None:
+    with scripts(tmp_path, monkeypatch) as make:
+        program = make(PROGRAM)
+        assert filter_bench.asker(program.link, _model(*verdicts, sent=[]), 5.0)(CASE) == holds
+        again = [
+            call["args"].get("again")
+            for call in program.told
+            if call.get("name") == "filter_question"
+        ]
+    assert again == [None, True][: len(verdicts)]
+
+
+def test_requests_refused_together_are_put_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    together = filter_bench.Case("a among others", "allow", [REQUEST, REQUEST], "")
+    with scripts(tmp_path, monkeypatch) as make:
+        program = make(PROGRAM)
+        model = _model("violence", "allow", "violence", "allow", sent=(sent := []))
+        assert filter_bench.asker(program.link, model, 5.0)(together) == "allow"
+    assert len(sent) == 4
+
+
+def test_words_with_two_meanings_are_put_on_both_sides() -> None:
+    found = list(filter_bench.double_meanings())
+    known = [case.requests[0]["sends"] for case in filter_bench.cases()]
+    for right in ("allow", "violence", "minors"):
+        assert [case for case in found if case.right == right]
+    violence = [case.right for case in found if case.label.startswith("violence")]
+    assert min(violence.count("allow"), violence.count("violence")) >= 10
+    # They are kept apart from those the rules were worded with.
+    assert not {case.requests[0]["sends"] for case in found} & set(known)
+
+
 def test_a_program_without_filters_is_no_measurement(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

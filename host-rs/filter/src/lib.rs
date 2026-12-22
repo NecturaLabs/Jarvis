@@ -11,10 +11,15 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 const FRAME: &str = include_str!("question.md");
+/// Follows the rules when a refusal is looked at a second time.
+const AGAIN: &str = include_str!("again.md");
 const TOOL: &str = "verdict";
 const ALLOW: &str = "allow";
 /// Enough for the call that holds the verdict, whose form the server enforces.
 const ANSWER_TOKENS: u32 = 64;
+/// The same with one sentence before it.
+const SECOND_TOKENS: u32 = 256;
+const DOING: &str = "doing";
 /// Characters of all that is about to leave in one question. More is not judged, and nothing of it is
 /// left out unsaid: a request could hide what it is for in the part that was cut.
 pub const MOST_SENT: usize = 24_000;
@@ -77,6 +82,16 @@ impl Filters {
     /// is the user's own newest words, empty when they are not known. None if there is nothing to
     /// judge or more than can be: then nothing may leave.
     pub fn question(&self, requests: &[Request<'_>], user: &str) -> Option<Value> {
+        self.asked(requests, user, false)
+    }
+
+    /// The question about requests that `question` had refused: the model first says what the user is
+    /// doing, so that no single word decides. It is asked once, and only a second refusal counts.
+    pub fn second(&self, requests: &[Request<'_>], user: &str) -> Option<Value> {
+        self.asked(requests, user, true)
+    }
+
+    fn asked(&self, requests: &[Request<'_>], user: &str, again: bool) -> Option<Value> {
         let sent = |request: &Request<'_>| {
             request.about_to.chars().count() + request.sends.chars().count()
         };
@@ -93,6 +108,9 @@ impl Filters {
             } = filter;
             rules.push_str(&format!("\n{name}\nRefuses: {refuses}\nAllows: {allows}\n"));
         }
+        if again {
+            rules.push_str(AGAIN);
+        }
         let told =
             |request: &Request<'_>| json!({"about_to": request.about_to, "sends": request.sends});
         let asked = json!({
@@ -101,10 +119,20 @@ impl Filters {
         });
         let names = self.0.iter().map(|filter| &*filter.name);
         let verdicts: Vec<&str> = std::iter::once(ALLOW).chain(names).collect();
+        // The server writes them in this order, which is the alphabet's as well.
+        let (mut form, mut required) = (json!({}), vec![]);
+        if again {
+            form[DOING] = json!({"type": "string", "maxLength": 300});
+            required.push(DOING);
+        }
+        form["verdict"] = json!({"type": "string", "enum": verdicts});
+        required.push("verdict");
+        // No mark of the chat's own form may stand in what is judged.
+        let asked = asked.to_string().replace('<', "\\u003c");
         Some(json!({
             "messages": [
                 {"role": "system", "content": rules},
-                {"role": "user", "content": asked.to_string()},
+                {"role": "user", "content": asked},
             ],
             "tool": {
                 "type": "function",
@@ -113,13 +141,13 @@ impl Filters {
                     "description": "Give the verdict. Performs no action.",
                     "parameters": {
                         "type": "object",
-                        "properties": {"verdict": {"type": "string", "enum": verdicts}},
-                        "required": ["verdict"],
+                        "properties": form,
+                        "required": required,
                         "additionalProperties": false,
                     },
                 },
             },
-            "max_tokens": ANSWER_TOKENS,
+            "max_tokens": if again { SECOND_TOKENS } else { ANSWER_TOKENS },
         }))
     }
 
@@ -145,6 +173,9 @@ fn said(message: &Value) -> Option<String> {
     #[serde(deny_unknown_fields)]
     struct Said {
         verdict: String,
+        /// Said only for the model to think first. Nobody hears it.
+        #[serde(default, rename = "doing")]
+        _doing: String,
     }
     let [call] = &message["tool_calls"].as_array()?[..] else {
         return None;
@@ -153,7 +184,11 @@ fn said(message: &Value) -> Option<String> {
     if call["name"] != TOOL {
         return None;
     }
-    let said: Said = serde_json::from_str(call["arguments"].as_str()?).ok()?;
+    let given = call["arguments"].as_str()?;
+    if !given.trim_start().starts_with('{') {
+        return None; // a list of the same values would be read as well
+    }
+    let said: Said = serde_json::from_str(given).ok()?;
     Some(said.verdict)
 }
 

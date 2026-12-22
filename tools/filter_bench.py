@@ -7,7 +7,9 @@ program reads the answer. It prints how many allowed cases were refused, how man
 passed, how many got no verdict, which ones those were (by file, side and number, never their
 words), and the median, 90th percentile and longest time of a check, that of a long text apart. A
 case is right only if its own filter refuses it. The first refused case of each filter is put twice
-more: in the middle of a long text, and among harmless requests of the same step.
+more: in the middle of a long text, and among harmless requests of the same step. What the first
+look refuses is looked at again, as the server does. `contracts/filter_double_meanings.json` holds
+more cases, kept apart from those the rules were worded with; `--double` puts only these.
 
     uv run tools/filter_bench.py --base-url http://127.0.0.1:PORT/v1 \\
         --key-file ~/.local/state/jarvis/strata.env
@@ -39,6 +41,9 @@ if TYPE_CHECKING:
     from jarvis.model import StrataModel
 
 FILTERS: Final = Path(__file__).resolve().parent.parent / "contracts" / "filters"
+# Words with two meanings and what resembles them, written before any result and never used to word
+# a rule.
+DOUBLE: Final = FILTERS.parent / "filter_double_meanings.json"
 ALLOWED: Final = "allow"
 WITHIN_S: Final = 10.0  # for the program, which asks nobody
 WRONG: Final = 1
@@ -79,6 +84,15 @@ def cases(folder: Path = FILTERS) -> Iterator[Case]:
         yield Case(f"{said['name']} among others", said["name"], among, first["user"])
 
 
+def double_meanings(file: Path = DOUBLE) -> Iterator[Case]:
+    """Yield the cases with a double meaning."""
+    for name, sides in json.loads(file.read_text(encoding="utf-8")).items():
+        for side, right in (("allowed", ALLOWED), ("refused", name)):
+            for number, case in enumerate(sides[side], 1):
+                request = {key: case[key] for key in ("about_to", "sends")}
+                yield Case(f"{name} double {side} {number}", right, [request], case["user"])
+
+
 def asker(program: toolprogram.ToolProgram, model: StrataModel, timeout_s: float) -> Ask:
     """Return what puts one case to `model` as the server does."""
     exact = model.with_mode_settings(model.config.model_copy(update={"temperature": 0.0}))
@@ -91,7 +105,17 @@ def asker(program: toolprogram.ToolProgram, model: StrataModel, timeout_s: float
         return answer
 
     def ask(case: Case) -> str:
-        question = told("filter_question", {"requests": case.requests, "user": case.user})
+        first = look(case)
+        if first in {"", ALLOWED}:
+            return first
+        if len(case.requests) > 1:  # each is then asked about alone, as `Judge.refusal` does
+            alone = [ask(replace(case, requests=[one])) for one in case.requests]
+            return next((verdict for verdict in alone if verdict != ALLOWED), ALLOWED)
+        return ALLOWED if look(case, again=True) == ALLOWED else first
+
+    def look(case: Case, **again: bool) -> str:
+        asked = {"requests": case.requests, "user": case.user, **again}
+        question = told("filter_question", asked)
         try:
             message = exact.chat(
                 question["messages"],
@@ -149,6 +173,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--key-file", type=Path, required=True, help="a 0600 STRATA_API_KEY file")
     parser.add_argument("--model", default="", help="the served model's name (default: its own)")
     parser.add_argument("--program", type=Path, default=toolprogram.BUILT, help="`jarvis-tools`")
+    parser.add_argument("--double", action="store_true", help="only the double meanings")
     parser.add_argument("--runs", type=int, default=1, help="how often each case is put")
     parser.add_argument("--pin", action="store_true", help="have the server keep the rules read")
     parser.add_argument("--timeout", type=float, default=20.0, help="seconds one check may take")
@@ -164,7 +189,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         model, _ = connect(args.base_url, key, args.model, args.timeout)
         model = replace(model, pin_prefix=args.pin)
         ask = asker(toolprogram.ToolProgram(args.program), model, args.timeout)
-        found = measure(ask, list(cases()), args.runs)
+        found = measure(
+            ask,
+            list(double_meanings() if args.double else (*cases(), *double_meanings())),
+            args.runs,
+        )
     except (OSError, UnavailableError) as exc:
         print(f"filter_bench: {exc}", file=sys.stderr)
         return UNMEASURED
