@@ -38,9 +38,10 @@ Jarvis Web's server is moving to Rust one group of addresses at a time
 ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). The program `jarvis-web` holds the address. It serves the
 page's files and `/api/status`. It signs people and their computers in and out, and answers for their
 settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
-renames and deletes them. It lists, reads, changes and downloads the files of a workspace. Every other request
-goes to the Python server, and so does one it cannot read with certainty. `jarvisctl update --apply` brings the
-program, or you build it in the checkout:
+renames and deletes them. It lists, reads, changes and downloads the files of a workspace, for the page and
+for the terminal client, whose model calls it passes to a model server on this PC. Every other request goes to the
+Python server, and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
+you build it in the checkout:
 
 ~~~sh
 cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target
@@ -235,7 +236,7 @@ on every call that the account is still approved, has accepted the current terms
 The call waits in the model's line like a web chat request; a second call from the same account
 while one runs gets 409 with Retry-After. The server sends it to Strata with the owner's model and
 key, maps the client’s effort to the served model’s [effort levels](models.md),
-drops `strata_prefix` and `n`, and caps the reply at `[testers] reply_tokens`. The gateway
+drops `n` and every `strata_*` field, refuses a picture named by a path or an address, and caps the reply at `[testers] reply_tokens`. The gateway
 keeps no conversation text: it records each call's token counts, in usage.sqlite3 in the state
 directory, against the account's usage limits, which the web chat shares. Over a limit the call
 gets 429 with the time it resets, and the web chat refuses a message with the same words.

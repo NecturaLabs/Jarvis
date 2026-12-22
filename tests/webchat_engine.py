@@ -53,6 +53,14 @@ def require_sandbox(*, engine: bool = True) -> None:
         pytest.skip(why)
 
 
+def require_engine() -> None:
+    """Skip where no engine was built, unless this run is to test it."""
+    if why := problem(PROGRAM):
+        if os.environ.get("JARVIS_NEEDS_SANDBOX"):
+            pytest.fail(why)
+        pytest.skip(f"build the engine first: {why}")
+
+
 def require_tools() -> None:
     """Skip where the tool program is not built, unless this run is to test it."""
     if why := toolprogram.problem(TOOLS):

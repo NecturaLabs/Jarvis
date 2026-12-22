@@ -154,7 +154,7 @@ class Window:
         return {"used": self.used, "limit": self.limit, "resets": self.resets}
 
 
-PAUSED = "The owner paused this account for now."
+PAUSED: str = contract.TEXTS["gateway"]["paused"]
 
 
 def in_words(seconds: float) -> str:

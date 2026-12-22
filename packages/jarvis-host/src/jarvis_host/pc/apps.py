@@ -23,10 +23,10 @@ import re
 import shlex
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Final, Protocol
 from urllib.parse import urlsplit
 
-from jarvis import wording
+from jarvis import contract, wording
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -50,7 +50,7 @@ if TYPE_CHECKING:
 
 WORKSPACES = tuple(str(number) for number in range(1, 11))
 BACKGROUND = "background"
-SPECIAL = "special:jarvis"  # the background: a special workspace, shown only when toggled
+SPECIAL: Final[str] = contract.DESKTOP["background"]  # a special workspace, shown only when toggled
 DEFAULT_WORKSPACE = "1"  # where a program opens when the owner named no place
 OPEN_WAIT_S = 15.0
 SETTLE_S = 1.0

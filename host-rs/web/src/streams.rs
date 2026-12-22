@@ -3,7 +3,7 @@
 use std::{future::Future, io, mem, time::Duration};
 
 use bytes::{Buf, Bytes, BytesMut};
-use http::{HeaderMap, HeaderName, HeaderValue, StatusCode, request};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, request};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     net::unix::OwnedReadHalf,
@@ -11,10 +11,10 @@ use tokio::{
 };
 
 use crate::{
-    api::Content,
+    api::{self, Content, room::Patience},
     door::{Answered, Door, Look, Reply},
     head::{self, Framing, LARGEST_HEAD, ReplyHead},
-    plain::{BODY_PAUSE, Gathered, WHOLE_BODY},
+    plain::Gathered,
     told::{Told, Via},
 };
 
@@ -74,6 +74,7 @@ pub async fn serve(
 ) -> io::Result<()> {
     let under_way = door.enter().await;
     let mut told = Told::new(via);
+    let most = door.largest_body(request.method == Method::POST, request.uri.path());
     if let Some(head) = head::as_http1(request) {
         let mut body = Replayed {
             first: Bytes::new(),
@@ -92,7 +93,7 @@ pub async fn serve(
                 answer.head(failed, true).await?;
             }
             Answered::HandOn => {
-                let length = head::length(request);
+                let length = (head::length(request), most);
                 pass_on(&head, length, &mut body, &mut answer, door, &mut told).await?;
             }
         }
@@ -102,7 +103,7 @@ pub async fn serve(
         answer.head(refused, true).await?;
     }
     drop((told, under_way));
-    drain(body, door.largest_body()).await;
+    drain(body, most).await;
     Ok(())
 }
 
@@ -133,10 +134,13 @@ async fn answer_here(
         return Answered::HandOn;
     };
     if let Some((_, length)) = wanted.body() {
-        if !door.takes(&wanted, length).await {
-            return Answered::HandOn;
-        }
-        match gather(body, length).await {
+        let place = match door.takes(&wanted, length, told).await {
+            Ok(place) => place,
+            Err(answered) => return answered,
+        };
+        let gathered = gather(body, length, api::patience(&wanted.path, length)).await;
+        body.first = place.hold(mem::take(&mut body.first));
+        match gathered {
             Gathered::Whole => {}
             Gathered::Short => return Answered::HandOn,
             Gathered::Slow => return Answered::Reply(door.too_slow(&wanted, told)),
@@ -145,10 +149,11 @@ async fn answer_here(
     door.answer(&wanted, body.first.clone(), told).await
 }
 
-/// Reads a body of `length` bytes into its first part.
-async fn gather(body: &mut Replayed<'_, impl Body>, length: usize) -> Gathered {
-    let end = Instant::now() + WHOLE_BODY;
-    let mut read = BytesMut::with_capacity(length);
+/// Reads a body of `length` bytes into its first part, for as long as `patience` lasts.
+async fn gather(body: &mut Replayed<'_, impl Body>, length: usize, patience: Patience) -> Gathered {
+    let start = Instant::now();
+    // What a client says it will send takes no memory until it comes.
+    let mut read = BytesMut::new();
     let gathered = loop {
         if read.len() >= length {
             // More than was said is the client's mistake, for `pass_on` to refuse.
@@ -158,8 +163,7 @@ async fn gather(body: &mut Replayed<'_, impl Body>, length: usize) -> Gathered {
                 Gathered::Short
             };
         }
-        let left = end.saturating_duration_since(Instant::now());
-        match timeout(left.min(BODY_PAUSE), body.rest.next()).await {
+        match timeout(patience.left(start), body.rest.next()).await {
             Ok(Ok(Some(piece))) => read.extend_from_slice(&piece),
             Ok(_) => break Gathered::Short,
             Err(_) => break Gathered::Slow,
@@ -235,13 +239,13 @@ async fn send(reply: Reply, answer: &mut impl Answer) -> io::Result<bool> {
 
 async fn pass_on(
     head: &[u8],
-    length: Option<u64>,
+    (length, most): (Option<u64>, usize),
     body: &mut impl Body,
     answer: &mut impl Answer,
     door: &Door,
     told: &mut Told,
 ) -> io::Result<()> {
-    if length.is_some_and(|length| length > door.largest_body() as u64) {
+    if length.is_some_and(|length| length > most as u64) {
         // By its length alone: the Python server may refuse the head for another reason first.
         told.refused("too-large");
         let refused = ReplyHead::empty(StatusCode::PAYLOAD_TOO_LARGE);
@@ -259,7 +263,7 @@ async fn pass_on(
             match body.next().await {
                 Ok(Some(piece)) => {
                     sent += piece.len();
-                    if sent > door.largest_body() {
+                    if sent > most {
                         return Ended::TooLarge;
                     }
                     if length.is_some_and(|length| sent as u64 > length) {

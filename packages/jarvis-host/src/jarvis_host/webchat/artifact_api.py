@@ -301,7 +301,9 @@ def update_share(
     raw_list = body.get("whitelist")
     revision = body.get("revision")
     if revision is not None and not isinstance(revision, str):
-        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Provide a file revision.")
+        return workspace_api.Answer.error(
+            HTTPStatus.BAD_REQUEST, workspace_api.TEXTS["revision_missing"]
+        )
     if (
         not isinstance(rel, str)
         or not isinstance(mode, str)

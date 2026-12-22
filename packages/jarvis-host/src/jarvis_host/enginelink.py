@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
@@ -131,6 +132,10 @@ def completion(answer: Mapping[str, Any]) -> dict[str, object]:
     """Return an answer of `StrataModel.chat` in the shape the server sent it in."""
     beside = {"finish_reason", "usage", "timings"}
     message = {key: value for key, value in answer.items() if key not in beside}
+    for call in objs(message.get("tool_calls")):
+        function = obj(call.get("function"))
+        if isinstance(function.get("arguments"), dict):  # some servers send them read already
+            function["arguments"] = json.dumps(function["arguments"])
     finish = answer.get("finish_reason") or ("tool_calls" if answer.get("tool_calls") else "stop")
     return {
         "choices": [{"message": message, "finish_reason": finish}],
