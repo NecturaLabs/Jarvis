@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from jarvis import statusbell
+from jarvis import logfiles, statusbell
 from jarvis.addresses import private_endpoint
 from jarvis.config import STRATA_CONTEXT_MAX, STRATA_CONTEXT_MIN
 from jarvis.efforts import Routing
@@ -1029,7 +1029,9 @@ class StrataModel:
                 ended.set()
                 out.put(("done", answer))
 
-        threading.Thread(target=run, name="jarvis-model-call", daemon=True).start()
+        threading.Thread(
+            target=logfiles.carrying(run), name="jarvis-model-call", daemon=True
+        ).start()
         try:
             return self._awaited(out, deadline, on_delta, cancelled)
         finally:

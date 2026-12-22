@@ -48,12 +48,15 @@
     "tool.call.refused": "A tool call was refused: why",
     "tool.call.ended": "A tool call ended: which tool, how long and how large its answer is",
     "model.call.ended": "A model call ended: its time to the first piece and in all, and its tokens",
+    "voice.request.ended": "A spoken request ended, from the wake word to the last sound",
     "web.request.ended": "An HTTP request ended. One that only read, quickly and well, is DEBUG",
     "web.refused": "A limit or a rule refused something: what and why",
     "web.signin.ended": "A sign-in ended: with which provider and how",
     "web.run.started": "A message left the line and its answer begins: how long it waited",
     "web.run.ended": "The answer to a message ended: how, how long, and how long it waited for the model",
     "web.runs.resumed": "Requests that a restart cut go on",
+    "web.speech.ended": "A recording was transcribed, or words were spoken: how long it took",
+    "gateway.call.ended": "A computer's model call ended: its wait, its tokens and how it ended",
     "sandbox.ended": "The sandbox of a message ended: its exit code"
   }
 }

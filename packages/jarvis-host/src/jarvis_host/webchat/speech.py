@@ -40,6 +40,7 @@ from jarvis_host.speechproc.turns import StoppedError
 from jarvis_host.webchat.coldstore import opus_from_wav, restore_recording
 from jarvis_host.webchat.profile import settings_path
 from jarvis_host.webchat.runs import state_folder, transcript_folder
+from jarvis_host.webchat.weblog import speech_timed
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
@@ -282,7 +283,8 @@ class Speech:
         pcm = read_wav(data)
         with self._claim(self._hearing_profiles, root.name):
             try:
-                words = self._models().hear(pcm)
+                with speech_timed("hear"):
+                    words = self._models().hear(pcm)
             except HearingError as exc:
                 raise SpeechError from exc
             return words, self.keep_pending(root, pcm, words)
@@ -555,7 +557,8 @@ class Speech:
         from jarvis_host.speakable import speakable  # ruff: ignore[import-outside-top-level]
 
         words = speakable(text)[:MAX_SPOKEN_CHARS]
-        return self._models().speak(words, setting, fallback=fallback, stopped=stopped)
+        with speech_timed("speak", chars=len(words)):
+            return self._models().speak(words, setting, fallback=fallback, stopped=stopped)
 
     def can_speak(self) -> bool:
         """Whether a voice is there to speak replies now, without loading one."""

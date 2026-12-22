@@ -295,7 +295,12 @@ def speak(process: str) -> PipeHandler:
 
 
 def log_crashes() -> None:
-    """Log an exception nothing caught, in any thread, where it would only be printed."""
+    """Log an exception nothing caught, in any thread, where it would only be printed.
+
+    A handler that fails would print the record with its arguments, which may hold words: it no
+    longer does.
+    """
+    logging.raiseExceptions = False
 
     def told(
         kind: type[BaseException], exc: BaseException | None, tb: TracebackType | None

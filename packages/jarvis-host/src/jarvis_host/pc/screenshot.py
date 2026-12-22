@@ -73,8 +73,7 @@ def grim(args: list[str]) -> bytes:
         msg = f"the capture took longer than {GRIM_TIMEOUT_S:g} seconds"
         raise CaptureError(msg) from exc
     if done.returncode != 0 or not done.stdout:
-        said = done.stderr.decode("utf-8", "replace").strip().splitlines()
-        log.warning("grim failed: %s", said[-1] if said else f"exit {done.returncode}")
+        log.warning("grim failed: exit %s, %d bytes", done.returncode, len(done.stdout))
         msg = "the capture failed"
         raise CaptureError(msg)
     if len(done.stdout) > MAX_PICTURE_BYTES:

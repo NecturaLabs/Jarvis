@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Literal, cast, override
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from jarvis.logline import REQUEST, fields, message, trace
+from jarvis.logline import REQUEST, fields, kind, message, trace
 from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW
 from jarvis.redact import redact, redact_value
 from jarvis.secretfile import private_folder
@@ -219,8 +219,8 @@ class LogFiles(logging.Handler):
         """Write the record; a failing disk is said once on standard error and never raises."""
         try:
             data = self.format(record)
-        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - logging must never break the program
-            self.handleError(record)
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - logging must never break the program
+            sys.stderr.write(f"jarvis: a record of {record.name} was not logged: {kind(exc)}\n")
         else:
             self._put(record.created, record.levelno, data)
 

@@ -304,7 +304,7 @@ class Queues:
             else:
                 file.unlink(missing_ok=True)
         except OSError:
-            LOG.error("Could not save a web chat queue.")  # ruff: ignore[logging-error-instead-of-exception] - paths are private
+            LOG.exception("Could not save a web chat queue.")
 
 
 def _count(chats: dict[str, _Chat]) -> int:

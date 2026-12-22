@@ -17,7 +17,7 @@ from jarvis_host.app import SetupError, build
 from jarvis_host.cli.common import load_config
 from jarvis_host.cli.status import switch_model
 from jarvis_host.cli.units import StrataUnits
-from jarvis_host.logsetup import setup_logging
+from jarvis_host.logsetup import log_start, setup_logging
 
 if TYPE_CHECKING:
     import argparse
@@ -261,6 +261,7 @@ def cmd_acp(args: argparse.Namespace) -> int:
     """Speak the Agent Client Protocol on standard input and output, directly on local Strata."""
     cfg = load_config()
     setup_logging("acp")
+    log_start()
     first = _CodingFirst()
     coding = paths.profile() != paths.SANDBOX
     default: modes.Mode = "coding" if args.coding and coding else "normal"

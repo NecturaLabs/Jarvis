@@ -5488,7 +5488,7 @@ def test_each_spoken_request_records_its_timing_as_numbers_only() -> None:
     _run(_loop(Agent(reply), Mic(*REQUEST), speaker, audit=audit))
 
     (timing,) = (event for event in audit.events if event["event"] == "voice_timing")
-    fields = {k: v for k, v in timing.items() if k not in {"event", "ts"}}
+    fields = {k: v for k, v in timing.items() if k not in {"event", "ts", "request_id"}}
     assert {"capture_s", "stt_s", "agent_s", "spoken_s", "first_words_s", "first_audio_s"} <= set(
         fields
     )
@@ -5606,7 +5606,9 @@ def test_each_move_of_the_loop_is_audited_without_words() -> None:
     moves = [e for e in audit.events if e["event"] == "voice_state"]
     assert moves[-1]["state"] == "idle"
     assert "speak" in [e["state"] for e in moves]
-    assert all(set(e) <= {"event", "ts", "state", "origin"} for e in moves)  # never words
+    assert all(
+        set(e) <= {"event", "ts", "state", "origin", "request_id"} for e in moves
+    )  # never words
     taken = next(e for e in moves if e["state"] == "transcribe")
     assert taken["origin"] == Origin.OWNER_SPEECH.value
 

@@ -246,6 +246,8 @@ READER_THREADS_CAP = 16
 class StrataSetupError(ConfigError):
     """Something the Strata profile needs is missing from the Strata install."""
 
+    wordless = True
+
 
 def strata_components(config: Config) -> Path:
     """Return Strata's component folder: its engines, its Control and other models' engines."""

@@ -901,7 +901,7 @@ def test_a_microphone_copy_of_a_pc_capture_is_dropped_and_the_capture_answered(
 
     assert result.calls == [("close the game", Origin.PC_AUDIO)]
     (dropped,) = (e for e in result.events if e["event"] == "pc_duplicate_dropped")
-    assert set(dropped) == {"ts", "event", "overlap_s", "peak", "share", "lag_s"}
+    assert set(dropped) == {"ts", "event", "request_id", "overlap_s", "peak", "share", "lag_s"}
 
 
 def test_a_microphone_request_that_is_not_the_captures_words_is_answered_too() -> None:

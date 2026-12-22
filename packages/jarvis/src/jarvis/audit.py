@@ -261,8 +261,9 @@ class AuditLog:
                 try:
                     self._append(self._path, line)
                 except OSError:
-                    named = f"{event} {fields.get('op', '')}".strip()
-                    log.exception("the audit log could not be written; event: %s", named)
+                    # A refused call may name an operation the model made up.
+                    op = "" if event == "tool_denied" else f" {fields.get('op', '')}".rstrip()
+                    log.exception("the audit log could not be written; event: %s%s", event, op)
         for watcher in watchers:
             try:
                 watcher(dict(entry))

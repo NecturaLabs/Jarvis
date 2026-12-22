@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Protocol
 
+from jarvis import logfiles
 from jarvis_host.pc.shell import scope_pids
 
 if TYPE_CHECKING:
@@ -145,10 +146,16 @@ class Background:
         with self._lock:
             self._jobs[job.id] = job
         threading.Thread(
-            target=self._drain, args=(job,), name="jarvis-background-output", daemon=True
+            target=logfiles.carrying(self._drain),
+            args=(job,),
+            name="jarvis-background-output",
+            daemon=True,
         ).start()
         threading.Thread(
-            target=self._watch, args=(job,), name="jarvis-background-watch", daemon=True
+            target=logfiles.carrying(self._watch),
+            args=(job,),
+            name="jarvis-background-watch",
+            daemon=True,
         ).start()
         return job
 

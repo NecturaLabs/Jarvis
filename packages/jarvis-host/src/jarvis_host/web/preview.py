@@ -29,7 +29,7 @@ from urllib.parse import quote, unquote, urlsplit
 from jarvis.operations import OperationError
 from jarvis_host.pc.files import FileRefusalError
 from jarvis_host.web.browser import Browser, run_program
-from jarvis_host.web.proxy import LOOPBACK, EgressProxy
+from jarvis_host.web.proxy import LOOPBACK, EgressProxy, QuietErrors
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -50,6 +50,10 @@ HEADER = "X-Jarvis-Preview"  # carries the server's token, added by its proxy al
 _UNKNOWN_TYPE = "application/octet-stream"  # never sniffed into a page
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK | os.O_NOCTTY
+
+
+class _Server(QuietErrors, http.server.ThreadingHTTPServer):
+    """The preview's listener."""
 
 
 class FolderServer:
@@ -239,7 +243,7 @@ class FolderServer:
                 raise FileRefusalError(msg)
             if self.frozen:
                 self._freeze(root)
-            made = http.server.ThreadingHTTPServer((LOOPBACK, 0), handler)
+            made = _Server((LOOPBACK, 0), handler)
             startup.callback(made.server_close)
             made.daemon_threads = True
             self._server = made

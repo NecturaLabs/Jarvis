@@ -36,6 +36,7 @@ EVENT: Final = re.compile(contract.LOGS["patterns"]["event"])
 FIELD: Final = re.compile(contract.LOGS["patterns"]["field"])
 CODE: Final = re.compile(contract.LOGS["patterns"]["code"])
 NOT_A_CODE: Final = "not-a-code"  # in place of a value that could be somebody's words
+_OURS: Final = frozenset({"jarvis", "jarvis_host", "program", "root", "__main__"})
 _CAUSES = 5  # how many exceptions behind one are told
 
 
@@ -103,7 +104,12 @@ def trace(exc_info: ExcInfo) -> str:
 
 
 def message(record: logging.LogRecord) -> str:
-    """Return the record's message, with each exception among its arguments told by `kind`."""
+    """Return the record's message, with each exception among its arguments told by `kind`.
+
+    A library may log addresses, headers or page text, so of its messages only the constant is kept.
+    """
+    if record.name.partition(".")[0] not in _OURS:
+        return str(record.msg)
     args = record.args
     if isinstance(args, tuple) and any(isinstance(arg, BaseException) for arg in args):
         told = tuple(kind(arg) if isinstance(arg, BaseException) else arg for arg in args)

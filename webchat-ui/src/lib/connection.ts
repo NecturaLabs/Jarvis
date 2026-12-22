@@ -1,5 +1,5 @@
 import { service } from "@contracts/texts.json";
-import type { Profile } from "@/types";
+import type { Profile, StreamEvent } from "@/types";
 
 // Gateway failures and Cloudflare origin/tunnel outages, not application or auth errors.
 const UNAVAILABLE_STATUSES = new Set([502, 503, 504, 521, 522, 523, 524, 530]);
@@ -31,6 +31,12 @@ export function failureText(error: unknown, fallback: string, whenUnreachable: s
   if (couldNotReach(error)) return whenUnreachable;
   if (error instanceof ServiceUnavailableError) return MAINTENANCE;
   return error instanceof Error ? error.message : fallback;
+}
+
+/** Why a run ended in an error, with the reference its lines in the server's log can be found by. */
+export function runFailure(event: Pick<StreamEvent, "error" | "reference">): string {
+  const words = event.error || "Jarvis couldn’t finish that reply.";
+  return event.reference ? `${words} (Reference ${event.reference})` : words;
 }
 
 export async function loadInitialProfile(request: () => Promise<Response>): Promise<Profile> {

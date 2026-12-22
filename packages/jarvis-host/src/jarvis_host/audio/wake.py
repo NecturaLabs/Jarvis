@@ -459,7 +459,7 @@ class AzureWake:
             text = line.decode(errors="replace").rstrip()
             if text:
                 self._errors.append(text[:300])
-                log.debug("azure wake helper: %s", text)
+                log.debug("the Azure wake helper wrote %d characters", len(text))
 
     def _why(self) -> str:
         self._err_reader.join(timeout=AZURE_CLOSE_S)

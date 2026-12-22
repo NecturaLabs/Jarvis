@@ -1,0 +1,317 @@
+"""No log holds what anyone wrote, said, heard or read: whole requests, with every word marked."""
+
+import json
+import logging
+import os
+import sys
+import threading
+from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import TYPE_CHECKING, Any, cast, override
+
+import httpx
+import pytest
+from test_voice import CFG, REQUEST, Mic, Speaker, Vad, Wake
+from test_voice import Agent as VoiceAgent
+from waiting import wait_until
+
+from jarvis import logfiles, logline, steplog
+from jarvis.audit import AuditLog
+from jarvis.config import ModelConfig
+from jarvis.model import StrataModel
+from jarvis_host.logsetup import quiet_libraries
+from jarvis_host.voice import VoiceLoop
+from jarvis_host.webchat import sandbox
+from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.terms import TERMS_VERSION
+from jarvis_host.webchat.workspaces import Workspaces
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from pathlib import Path
+
+    from test_voice import Step
+
+    from jarvis.agent import Hooks
+    from jarvis.policy import Origin
+
+type Logs = Callable[[], list[dict[str, Any]]]
+
+ASKED = "marzipan"  # in what the user says or writes
+ANSWERED = "quagmire"  # in what the model answers
+READ = "zeppelin"  # in a tool's arguments and what comes back
+WORDS = (ASKED, ANSWERED, READ)
+REQUEST_ID = "a1" * 16
+
+
+@pytest.fixture
+def logs(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Logs]:
+    """Log everything there is to files; at the end no word may be in one, nor on stderr."""
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    level, folder = root.level, tmp_path / "logs"
+    root.setLevel(logging.DEBUG)
+    stderr = os.fdopen(os.dup(2), "w")
+    shown = logging.StreamHandler(stderr)
+    shown.setFormatter(logline.PlainFormatter())
+    root.addHandler(shown)
+    quiet_libraries()
+    files = logfiles.LogFiles(folder, "test", max_bytes=1 << 24, keep_days=7)
+    files.setFormatter(logfiles.JsonFormatter("test"))
+    root.addHandler(files)
+
+    def written() -> str:
+        return "".join(file.read_text(encoding="utf-8") for file in sorted(folder.glob("*/*")))
+
+    try:
+        yield lambda: [json.loads(line) for line in written().splitlines()]
+        everything = written() + capfd.readouterr().err
+        assert everything
+        assert not [word for word in WORDS if word in everything.casefold()]
+    finally:
+        root.removeHandler(files)
+        root.removeHandler(shown)
+        root.setLevel(level)
+        files.close()
+        stderr.close()
+
+
+def _speak(
+    agent: VoiceAgent, *steps: Step, heard: str = "Hi.", speaker: Speaker | None = None
+) -> AuditLog:
+    """Run a voice loop over a microphone that hears `steps`; return its audit log."""
+    audit = AuditLog(None)
+    ears = (Mic(*steps), Wake(), Vad())
+    loop = VoiceLoop(agent, *ears, speaker or Speaker(), CFG, lambda _samples: heard, audit=audit)
+    loop.run(lambda: False)
+    return audit
+
+
+def _named(logs: Logs, name: str) -> list[dict[str, Any]]:
+    return [line for line in logs() if line.get("event") == name]
+
+
+def test_a_spoken_request_is_followed_by_one_id_and_without_its_words(logs: Logs) -> None:
+    agent = VoiceAgent(lambda _text, _hooks, _origin: f"The {ANSWERED} is done.")
+
+    audit = _speak(agent, *REQUEST, heard=f"Buy {ASKED}.")
+
+    assert agent.calls
+    (ended,) = _named(logs, "voice.request.ended")
+    assert (ended["outcome"], ended["answered"], ended["channel"]) == ("ok", True, "voice")
+    (timing,) = (e for e in _named(logs, "agent.noted") if e["what"] == "voice_timing")
+    assert timing["stt_s"] >= 0
+    assert timing["request"] == ended["request"]
+    assert {e["request_id"] for e in audit.events if e["event"] == "voice_timing"} == {
+        ended["request"]
+    }
+
+
+def test_two_spoken_requests_have_two_ids(logs: Logs) -> None:
+    _speak(VoiceAgent(), *REQUEST, *REQUEST)
+
+    first, second = _named(logs, "voice.request.ended")
+    assert first["request"] != second["request"]
+
+
+def test_a_spoken_request_that_fails_says_how_and_where_without_its_words(logs: Logs) -> None:
+    def fail(text: str, _hooks: Hooks, _origin: Origin) -> str:
+        msg = f"cannot do {text}"
+        raise ValueError(msg)
+
+    class Broken(Speaker):
+        @override
+        def say(self, text: str) -> None:
+            msg = f"cannot say {text}"
+            raise RuntimeError(msg)
+
+    _speak(VoiceAgent(fail), *REQUEST, heard=f"Buy {ASKED}.", speaker=Broken())
+
+    (ended,) = _named(logs, "voice.request.ended")
+    assert (ended["outcome"], ended["error"]) == ("failed", "ValueError")
+    failed = next(line for line in logs() if "ValueError" in line.get("exc", ""))
+    assert failed["request"] == ended["request"]
+    assert "in fail" in failed["exc"]
+
+
+class _Strata(ThreadingHTTPServer):
+    """A model server on this PC that calls a tool with marked words, then answers with others."""
+
+    daemon_threads = True
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), _Answers)
+        self.asked: list[dict[str, Any]] = []
+        self.fails = False
+
+
+class _Answers(BaseHTTPRequestHandler):
+    @override
+    def log_message(self, format: str, *args: object) -> None:
+        return
+
+    def _answer(self, body: bytes, status: int = 200, kind: str = "application/json") -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        model = {"id": "fixture", "status": {"value": "loaded"}, "context_length": 49152}
+        self._answer(json.dumps({"data": [model]}).encode())
+
+    def do_POST(self) -> None:
+        asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if "messages" not in asked:
+            self._answer(b"{}")
+            return
+        strata = cast("_Strata", self.server)
+        strata.asked.append(asked)
+        if strata.fails:
+            self._answer(json.dumps({"error": {"message": f"no {ASKED}"}}).encode(), 400)
+            return
+        if len(strata.asked) == 1:
+            wanted = {"path": f"{READ}.txt"}
+            call = {"name": "read_file", "arguments": json.dumps(wanted)}
+            delta: dict[str, Any] = {
+                "tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": call}]
+            }
+            finish = "tool_calls"
+        else:
+            delta, finish = {"content": f"The {ANSWERED} is ready."}, "stop"
+        piece = {"choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+        self._answer(
+            f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n".encode(), kind="text/event-stream"
+        )
+
+
+@pytest.fixture
+def strata() -> Iterator[_Strata]:
+    server = _Strata()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+class _Folders(Workspaces):
+    """Workspaces that are plain folders: no disk image is made or mounted."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root, root)
+
+    @override
+    def mount(self, profile: str) -> Path:
+        folder = self.root / profile / "workspace"
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+
+def _send(tmp_path: Path, strata: _Strata, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Send one message to a whole Jarvis Web, its worker a process of its own; its events."""
+    monkeypatch.setattr(
+        sandbox,
+        "worker_command",
+        lambda *_args, **_kwargs: [sys.executable, "-P", "-s", "-m", "jarvis_host.webchat.worker"],
+    )
+    url = f"http://127.0.0.1:{strata.server_address[1]}/v1"
+    model = StrataModel(ModelConfig(base_url=url, model="fixture"), "fixture", pin_prefix=False)
+    service = ChatService(model, sandbox=sandbox.Sandbox(_Folders(tmp_path / "workspaces")))
+    server = Server(0, Site("", tmp_path / "web", service))
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    server.site = replace(server.site, origin=origin, loopback=origin)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    body = {"message": f"Buy {ASKED}.", "request": REQUEST_ID}
+    try:
+        with httpx.Client(
+            base_url=origin, headers={"Origin": origin}, timeout=60, trust_env=False
+        ) as client:
+            client.post("/api/consent", json={"version": TERMS_VERSION})
+            with client.stream("POST", "/api/send", json=body) as response:
+                events = [json.loads(line) for line in response.iter_lines() if line]
+        assert wait_until(lambda: service.run_of("local") is None), "the run never ended"
+    finally:
+        server.shutdown()
+        server.server_close()
+    return events
+
+
+def test_a_web_message_is_followed_by_the_pages_own_id_through_its_worker(
+    logs: Logs, strata: _Strata, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events = _send(tmp_path, strata, monkeypatch)
+
+    assert events[-1]["type"] == "done", events[-1]
+    assert ANSWERED in json.dumps(events)
+    lines = [line for line in logs() if line.get("request") == REQUEST_ID]
+    names = [line.get("event") for line in lines]
+    assert names.count("web.run.ended") == 1
+    worker = [line for line in lines if line["process"] == "web-worker"]
+    assert {"model.call.ended", "tool.call.started", "tool.call.ended"} <= {
+        line.get("event") for line in worker
+    }
+    assert len({line["account"] for line in lines if "account" in line}) == 1
+
+
+def test_a_web_message_the_model_fails_says_so_under_the_same_id(
+    logs: Logs, strata: _Strata, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    strata.fails = True
+
+    _send(tmp_path, strata, monkeypatch)
+
+    failed = [
+        line for line in _named(logs, "model.call.ended") if line.get("request") == REQUEST_ID
+    ]
+    assert failed[0]["process"] == "web-worker"
+    assert (failed[0]["outcome"], failed[0]["error"]) == ("failed", "ModelError")
+
+
+def test_a_web_message_that_fails_is_found_by_the_reference_the_page_shows(
+    logs: Logs, strata: _Strata, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_args: object, **_kwargs: object) -> str:
+        msg = f"cannot answer: Buy {ASKED}."
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(sandbox.Sandbox, "reply", fail)
+
+    events = _send(tmp_path, strata, monkeypatch)
+
+    (error,) = (event for event in events if event["type"] == "error")
+    assert REQUEST_ID.startswith(error["reference"])
+    lines = [line for line in logs() if str(line.get("request", "")).startswith(error["reference"])]
+    (ended,) = (line for line in lines if line.get("event") == "web.run.ended")
+    assert (ended["outcome"], ended["error"]) == ("failed", "RuntimeError")
+    assert any("in fail" in line.get("exc", "") for line in lines)
+
+
+def test_what_the_agent_notes_is_logged_as_names_and_numbers(logs: Logs) -> None:
+    steplog.noted("tool_call", {"op": "read_file", "verdict": "run", "args": {"path": READ}})
+    steplog.noted("tool_denied", {"op": READ, "reason": f"unknown operation {READ!r}"})
+    steplog.noted("tool_denied", {"op": "open_app", "reason": "not available in the sandbox"})
+    steplog.noted("model_call", {"level": 3, "name": 4, "message": ASKED, "prompt_tokens": 12})
+    steplog.noted("sound_not_played", {"reason": READ, "stopped": True})
+
+    started, unknown, denied, call, sound = logs()
+    assert (started["event"], started["op"], started["verdict"]) == (
+        "tool.call.started",
+        "read_file",
+        "run",
+    )
+    assert "op" not in unknown
+    assert (denied["op"], denied["reason"]) == ("open_app", "not-available-in-the-sandbox")
+    assert (call["what"], call["prompt_tokens"]) == ("model_call", 12)
+    assert (sound["reason"], sound["stopped"]) == ("other", True)
+
+
+def test_a_library_is_quoted_without_the_values_it_logs(logs: Logs) -> None:
+    logging.getLogger("trafilatura.core").warning("not a page: %s", f"https://example.com/{READ}")
+    logging.getLogger("hpack.hpack").debug("Decoded %s", READ)
+
+    (line,) = logs()
+    assert line["msg"] == "not a page: %s"

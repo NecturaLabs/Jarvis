@@ -45,7 +45,7 @@ from jarvis_host.webchat.titles import (
 from jarvis_host.webchat.turn_memory import as_read, holds_outside, stopped_turn
 from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.web_state import WebTurn
-from jarvis_host.webchat.weblog import run_ended, run_failed, run_labels, run_started
+from jarvis_host.webchat.weblog import run_ended, run_failed, run_labels, run_started, title_labels
 from jarvis_host.webchat.workspaces import WorkspaceError, meter_written
 
 if TYPE_CHECKING:
@@ -151,6 +151,7 @@ class _TitleJob:
     stop: threading.Event = field(default_factory=threading.Event)
     session: str = ""
     retried: bool = False
+    request: str = ""
 
 
 STOP_KEPT_S = 60.0  # how long a stop for a request not seen yet waits for it
@@ -473,7 +474,8 @@ class ChatService:
                 infer = idle and left > 0 and not job.stop.is_set()
                 self._current_title = job
             try:
-                self._name_chat(job, infer=infer)
+                with title_labels(job.request, job.chats.file.parent.name, job.session):
+                    self._name_chat(job, infer=infer)
             finally:
                 with self._turn:
                     self._current_title = None
@@ -1132,7 +1134,8 @@ class ChatService:
                 **extra,
             )
             if until:
-                self._queue_title(_TitleJob(chats, key, until, display_words, reply))
+                named = _TitleJob(chats, key, until, display_words, reply, request=web_turn.run_id)
+                self._queue_title(named)
             speaking = stream_speaker.finish_later(reply) if stream_speaker else None
         finally:
             _let_play(stream_speaker, speaking)

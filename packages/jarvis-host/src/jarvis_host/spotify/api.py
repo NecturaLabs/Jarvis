@@ -212,7 +212,9 @@ class SpotifyApi:
             status = response.status_code
             if status == HTTPStatus.UNAUTHORIZED:
                 if refreshed:
-                    log.warning("Spotify %s %s: 401 again after a token refresh", method, path)
+                    log.warning(
+                        "Spotify %s %s: 401 again after a token refresh", method, _place(path)
+                    )
                     msg = f"Spotify no longer accepts the login. {LOGIN_AGAIN}"
                     raise SpotifyLoginExpired(msg, status=status)
                 refreshed = force = True
@@ -230,7 +232,9 @@ class SpotifyApi:
                 self._sleep(wait)
                 continue
             if not read and status in _UPSTREAM_TIMEOUTS:
-                log.warning("Spotify %s %s: %s after the command was sent", method, path, status)
+                log.warning(
+                    "Spotify %s %s: %s after the command was sent", method, _place(path), status
+                )
                 msg = (
                     "Spotify did not answer after the command was sent; it may or may not have run"
                 )
@@ -241,7 +245,7 @@ class SpotifyApi:
     def _transport_failure(
         method: str, path: str, exc: httpx.HTTPError, *, read: bool
     ) -> SpotifyError | UncertainOutcomeError:
-        log.warning("Spotify %s %s failed: %s", method, path, type(exc).__name__)
+        log.warning("Spotify %s %s failed: %s", method, _place(path), type(exc).__name__)
         if not read and isinstance(exc, _MAY_HAVE_BEEN_SENT):
             msg = "Spotify did not answer after the command was sent; it may or may not have run"
             return UncertainOutcomeError(msg)
@@ -305,7 +309,7 @@ class SpotifyApi:
             SpotifyError: the 429 says the developer quota is used up; waiting will not help.
         """
         reason, _message = self._error_info(response)
-        log.warning("Spotify %s %s: 429 %s", method, path, reason)
+        log.warning("Spotify %s %s: 429 %s", method, _place(path), reason)
         if reason == _QUOTA:
             self._block(QUOTA_BLOCK_S, quota=True)
             msg = f"Spotify's daily request limit for this app is used up. {wording.NO_RETRY}"
@@ -317,7 +321,7 @@ class SpotifyApi:
         status = response.status_code
         if status >= HTTPStatus.BAD_REQUEST:
             reason, message = self._error_info(response)
-            log.warning("Spotify %s %s: %s %s", method, path, status, reason)
+            log.warning("Spotify %s %s: %s %s", method, _place(path), status, reason)
             no_device = reason == _NO_DEVICE or (
                 status == HTTPStatus.NOT_FOUND
                 and (_NO_DEVICE in response.text or "no active device" in message.casefold())
@@ -493,6 +497,11 @@ class SpotifyApi:
         else:  # keep what was loaded before; ask again in a minute, whatever age a caller allows
             cache.retry_after = now + _LIBRARY_RETRY_S
         return cache.result, loaded
+
+
+def _place(path: str) -> str:
+    """Return `path` for the log, without the ID of a playlist."""
+    return re.sub(r"(?<=/playlists/)[^/]+", "{id}", path)
 
 
 def _spoken(seconds: float) -> str:

@@ -21,6 +21,7 @@ browser session together is capped (`MAX_BYTES`), so a page cannot fill the disk
 import base64
 import contextlib
 import hmac
+import logging
 import operator
 import re
 import secrets
@@ -28,6 +29,7 @@ import selectors
 import socket
 import socketserver
 import ssl
+import sys
 import threading
 import time
 from collections import deque
@@ -41,6 +43,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis.web.guard import Resolver
+
+log = logging.getLogger(__name__)
 
 LOOPBACK = "127.0.0.1"
 USER = "jarvis"  # the credential's user name; its password is each proxy's own
@@ -340,7 +344,16 @@ class _AdmittedServer(socketserver.ThreadingMixIn, socketserver.BaseServer):
                 self._release(request)
 
 
-class _Server(_AdmittedServer, socketserver.ThreadingTCPServer):
+class QuietErrors(socketserver.BaseServer):
+    """A server that logs what went wrong with a connection, never its address or its words."""
+
+    @override
+    def handle_error(self, request: object, client_address: object) -> None:
+        """Log the exception being handled; the standard one prints it whole."""
+        log.warning("a connection of %s failed", type(self).__name__, exc_info=sys.exception())
+
+
+class _Server(QuietErrors, _AdmittedServer, socketserver.ThreadingTCPServer):
     """TCP loopback server with bounded pending and total connections."""
 
     def __init__(
@@ -352,7 +365,7 @@ class _Server(_AdmittedServer, socketserver.ThreadingTCPServer):
         super().__init__((LOOPBACK, 0), handler)
 
 
-class _UnixServer(_AdmittedServer, socketserver.ThreadingUnixStreamServer):
+class _UnixServer(QuietErrors, _AdmittedServer, socketserver.ThreadingUnixStreamServer):
     """Private Unix-socket server with the same bounded admission control."""
 
     def __init__(

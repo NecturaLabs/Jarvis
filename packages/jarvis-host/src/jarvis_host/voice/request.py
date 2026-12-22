@@ -439,7 +439,7 @@ class VoiceRequest(VoiceAcknowledge):
         from_owner = origin is Origin.OWNER_SPEECH
         recording = keep_for_debugging(samples) if from_owner else None
         if is_phantom(text) or (not text and not from_owner):
-            log.info("ignored a phantom or empty transcript: %r", text)
+            log.info("ignored a phantom or empty transcript (%d characters)", len(text))
             self._ended(kept, "no_request")
             return
         if not text:
@@ -448,7 +448,7 @@ class VoiceRequest(VoiceAcknowledge):
                 self._say("I didn't catch that.")
                 self._answered = True
             return
-        log.info("heard (%s): %r", origin.value, text)
+        log.info("heard a request (%s, %d characters)", origin.value, len(text))
         started = time.perf_counter()
         agent_s = self._think(
             text,

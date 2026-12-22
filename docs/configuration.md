@@ -106,8 +106,8 @@ and each start of the voice service make `~/.config/jarvis` 0700 and the files J
 left. `jarvisctl doctor` fails with the `chmod` command to run when other users can still read any of them. Your
 own skills in `skills/` are yours: Jarvis never changes their modes.
 
-The service log (`jarvisctl logs`, the journal) is at INFO: what Jarvis heard, each wake word's score, what it
-decided and why, and any warnings. Beside it Jarvis writes the same records as JSON lines to log files with
+The service log (`jarvisctl logs`, the journal) is at INFO: each wake word's score, what Jarvis did and
+how long it took, and any warnings, never what was said. Beside it Jarvis writes the same records as JSON lines to log files with
 request labels, and keeps them for a week (`[logging]` below; `jarvisctl logs --files` reads them). The
 environment variable `JARVIS_LOG_LEVEL` sets another level for both, over `logging.level`. `DEBUG` adds each
 request's sound levels and timings, and the routine lines INFO leaves out (a wake word's second mention, a clean

@@ -7,6 +7,7 @@ as a measurement (DEBUG). An idle page writes nothing.
 import logging
 import re
 import time
+from contextlib import contextmanager
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
 
@@ -14,11 +15,12 @@ from jarvis import logfiles
 from jarvis.logline import HEADER, event, ms_since
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Generator, Mapping
     from contextlib import AbstractContextManager
     from email.message import Message
 
     from jarvis_host.webchat.runs import Run
+    from jarvis_host.webchat.usage import Spent
 
 log = logging.getLogger(__name__)
 
@@ -77,12 +79,15 @@ class Exchange:
 
 
 def refused(what: str, why: str) -> None:
-    """Log that a limit or a rule said no: `what` was asked for, and the code of the reason."""
+    """Log that a limit or a rule said no: `what` was asked for, and the code of the reason.
+
+    `upstream` is no refusal: the model server did not answer.
+    """
     event(
         log,
         "web.refused",
         "A limit or a rule refused something",
-        outcome="refused",
+        outcome="failed" if why == "upstream" else "refused",
         what=what,
         reason=why,
     )
@@ -110,6 +115,68 @@ def run_labels(run: Run, session: str) -> AbstractContextManager[dict[str, str]]
     return logfiles.request_labels(
         channel="web", source="typed", request=run.request, account=run.profile, session=session
     )
+
+
+def title_labels(
+    request: str, profile: str, session: str
+) -> AbstractContextManager[dict[str, str]]:
+    """Label what is logged while the chat of the message `request` gets its name."""
+    return logfiles.request_labels(
+        channel="web", source="job", request=request, account=profile, session=session
+    )
+
+
+@contextmanager
+def speech_timed(what: str, chars: int | None = None) -> Generator[None]:
+    """Log how long the speech inside took: `hear`, `dictate` or `speak`."""
+    began = time.perf_counter()
+    failed: list[Exception] = []
+    try:
+        yield
+    except Exception as exc:
+        failed.append(exc)
+        raise
+    finally:
+        event(
+            log,
+            "web.speech.ended",
+            "A recording was transcribed, or words were spoken",
+            what=what,
+            chars=chars,
+            outcome="failed" if failed else "ok",
+            error=next(iter(failed), None),
+            duration_ms=ms_since(began),
+        )
+
+
+class GatewayCall:
+    """One model call of a computer that uses the gateway, from its head to its one line."""
+
+    def __init__(self) -> None:
+        """Begin now, waiting for the model's turn."""
+        self._came = time.perf_counter()
+        self._waited: int | None = None  # none: its turn never came
+        self.spent: Spent | None = None  # what it cost, once that is known
+
+    def begins(self) -> None:
+        """Its turn came."""
+        self._waited = ms_since(self._came)
+
+    def ended(self, gone: Callable[[], bool]) -> None:
+        """Log the call. One that cost nothing failed, or its computer is `gone`."""
+        spent = self.spent
+        outcome = "ok" if spent is not None else "stopped" if gone() else "failed"
+        event(
+            log,
+            "gateway.call.ended",
+            "A computer's model call ended",
+            outcome=outcome,
+            waited_ms=self._waited,
+            duration_ms=ms_since(self._came),
+            prompt_tokens=None if spent is None else spent.prompt,
+            cached_tokens=None if spent is None else spent.cached,
+            completion_tokens=None if spent is None else spent.completion,
+        )
 
 
 def run_started(waited: float, pictures: int, queued: bool, resumed: bool) -> None:  # ruff: ignore[boolean-annotated-positional-parameter] - said in the line's own order

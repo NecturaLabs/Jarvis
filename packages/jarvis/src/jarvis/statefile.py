@@ -54,6 +54,8 @@ class StateFileError(ValueError):
 class NewerStateError(ValueError):
     """A state file written by a newer Jarvis, which this one must not read or replace."""
 
+    wordless = True
+
 
 def set_aside_copies(path: Path) -> list[Path]:
     """Return the copies of the file at `path` that were set aside, now or by an earlier release."""

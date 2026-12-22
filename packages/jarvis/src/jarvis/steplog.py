@@ -8,7 +8,8 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any, Final
 
-from jarvis.logline import CODE, event, ms_since
+from jarvis.logline import CODE, FIELD, event, ms_since
+from jarvis.policy import OpClass
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -18,35 +19,52 @@ log = logging.getLogger(__name__)
 # The reasons of a refusal that are constants of the code. Others may repeat what was asked.
 _REASONS: Final = frozenset(
     {
+        *(f"class {cls.value}" for cls in OpClass),
+        "after outside text",
+        "an address or markup",
         "arguments are not JSON",
+        "claims a deed",
         "environment changed",
         "heard without the owner's grant",
         "no sound on this channel",
         "not available in the sandbox",
         "not available to PC audio in the sandbox",
+        "not grounded in the owner's words",
+        "picture",
         "private text, heard in PC audio",
         "serious, PC audio just played",
         "serious, heard in PC audio",
         "serious, scheduled",
+        "style",
+        "too long",
         "volume, heard in PC audio",
     }
 )
 _NAMES: Final = {"tool_call": "tool.call.started", "tool_rejected": "tool.call.refused"}
-_SAID: Final = ("op", "ok", "verdict", "seconds", "chars", "calls", "steps", "count")
+_NAMED: Final = ("op", "verdict")  # the fields of an audit event that are names of the code
+_TAKEN: Final = frozenset({"log", "name", "message", "level", "outcome", "what"})
 
 
 def noted(name: str, fields: Mapping[str, object]) -> None:
-    """Log that the agent noted `name` in the audit log, with those `fields` that are no words."""
+    """Log that the agent noted `name` in the audit log, with its numbers and its names."""
     if not log.isEnabledFor(logging.INFO):
         return
     kept: dict[str, object] = {
-        key: fields[key] for key in _SAID if isinstance(fields.get(key), str | int | float)
+        key: value
+        for key, value in fields.items()
+        if FIELD.fullmatch(key)
+        and key not in _TAKEN
+        and (
+            isinstance(value, int | float)
+            or (key in _NAMED and isinstance(value, str) and CODE.fullmatch(value))
+        )
     }
-    kept = {k: v for k, v in kept.items() if not isinstance(v, str) or CODE.fullmatch(v)}
     if "reason" in fields:
         reason = str(fields["reason"])
         plain = reason.replace(",", "").replace("'", "").replace(" ", "-")
-        kept["reason"] = plain if reason in _REASONS or CODE.fullmatch(reason) else "other"
+        kept["reason"] = plain if reason in _REASONS else "other"
+    if name == "tool_denied" and kept.get("reason") == "other":
+        kept.pop("op", None)  # no operation there is: a name the model made up
     if name == "tool_rejected":
         kept["outcome"] = "refused"
     known = _NAMES.get(name)

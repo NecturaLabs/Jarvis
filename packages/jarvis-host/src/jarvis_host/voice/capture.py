@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import numpy as np
 
+from jarvis import logfiles
 from jarvis_host.audio import AudioError, StopRun, keyword_tail, stoppable, write_wav
 from jarvis_host.voice.constants import (
     EARLY_AFTER_S,
@@ -125,7 +126,10 @@ class EarlyTranscript:
                 return
             run = _EarlyRun(pause, samples)
             run.thread = threading.Thread(
-                target=self._work, args=(run,), name="jarvis-stt-early", daemon=True
+                target=logfiles.carrying(self._work),
+                args=(run,),
+                name="jarvis-stt-early",
+                daemon=True,
             )
             self._run = run
             self._runs += 1
@@ -322,5 +326,5 @@ def keep_for_debugging(samples: NDArray[np.int16]) -> Path | None:
     except OSError as exc:
         log.warning("could not keep the utterance for debugging: %s", exc)
         return None
-    log.info("saved the utterance to %s", path)
+    log.info("saved the utterance as %s", path.name)
     return path

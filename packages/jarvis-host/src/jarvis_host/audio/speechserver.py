@@ -79,6 +79,8 @@ def _check_stop() -> None:
 class SpeechServerError(AudioError):
     """The speech server gave no transcript: the request is transcribed on this PC."""
 
+    wordless = True
+
 
 @functools.cache
 def speech_server(url: str) -> SpeechServer | None:

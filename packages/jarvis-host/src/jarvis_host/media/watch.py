@@ -717,7 +717,7 @@ class Watcher:
         argv = sound_command(job.seen, probe, *part, job.folder)
         ran = self._sandboxed("sound", argv, job, PASS_DEADLINE_S, KEEP_PASS)
         if ran.status != 0:
-            log.warning("FFmpeg's sound pass ended %s: %s", ran.status, ran.output[-300:])
+            log.warning("FFmpeg's sound pass ended with status %s", ran.status)
             msg = (
                 "the video could not be read through"
                 if ran.status is not None
@@ -731,7 +731,7 @@ class Watcher:
         argv = frames_command(job.seen, moments, job.folder)
         ran = self._sandboxed("frames", argv, job, PASS_DEADLINE_S, KEEP_PASS)
         if ran.status != 0:
-            log.warning("FFmpeg's frame pass ended %s: %s", ran.status, ran.output[-300:])
+            log.warning("FFmpeg's frame pass ended with status %s", ran.status)
         shown = []
         for index, moment in enumerate(moments):
             data = _regular(job.folder / f"frame-{index}.png", MAX_FRAME_BYTES)

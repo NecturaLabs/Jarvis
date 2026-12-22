@@ -28,6 +28,7 @@ from jarvis import contract
 from jarvis.client.research import ROUTES as WEB_ROUTES
 from jarvis.jsonutil import obj
 from jarvis.model import ModelError, RelayConnectError, RelayError
+from jarvis_host.webchat import weblog
 from jarvis_host.webchat.chat import ChatBusyError, ChatDrainingError, ChatStoppedError
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.usage import PAUSED, Spent, Usage, UsageStore
@@ -209,7 +210,8 @@ class Exchange:
 
 
 def error(message: str, kind: str, **more: object) -> dict[str, object]:
-    """An OpenAI-shaped error answer."""
+    """An OpenAI-shaped error answer; the log gets its `kind`."""
+    weblog.refused("gateway-call", kind)
     return {"error": {"message": message, "type": kind, **more}}
 
 
@@ -382,11 +384,15 @@ class Gateway:
         )
         stop = threading.Event()
 
+        call = weblog.GatewayCall()
+
         def count(spent: Spent) -> None:  # before the answer ends, so no call outruns its count
+            call.spent = spent
             self.usage.record(computer.profile, spent, device=computer.id, channel="cli")
 
         try:
             with self.chat.claim(line_key, uuid4().hex, stop, lambda _place: exchange.gone()):
+                call.begins()
                 self._forward(exchange, body, extra, count)
         except ChatBusyError, ChatDrainingError:
             exchange.answer(
@@ -397,6 +403,8 @@ class Gateway:
             return
         except ChatStoppedError:  # the computer left while it waited: nothing was sent on
             return
+        finally:
+            call.ended(exchange.gone)
 
     def _forward(
         self,

@@ -1224,7 +1224,7 @@ class Handler(HttpHandler):
         except ChatStoppedError:  # Stop came first, over a slow link: nothing runs
             self._finished("stopped")
         except sqlite3.Error:
-            LOG.error("Could not read or update a chat database.")  # ruff: ignore[logging-error-instead-of-exception] - paths are private
+            LOG.exception("Could not read or update a chat database.")
             self._finished("error", error="Could not save this reply. Try again.")
         else:
             self._pump(
@@ -1314,7 +1314,7 @@ class Handler(HttpHandler):
         except ValueError:
             self._error(HTTPStatus.BAD_REQUEST, "Record between half a second and five minutes.")
         except OSError as exc:  # the disk, or the connection: the error names no path
-            LOG.warning("A web recording could not be received or kept (%s).", type(exc).__name__)
+            LOG.warning("A web recording could not be received or kept: %s", exc)
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't keep that recording.")
         except SpeechBusyError:
             self._error(
@@ -1419,7 +1419,7 @@ class Handler(HttpHandler):
         except ImageUploadError as exc:
             self._error(HTTPStatus.UNPROCESSABLE_ENTITY, str(exc))
         except OSError as exc:  # the disk, or the connection: the error names no path
-            LOG.warning("A web image could not be received or kept (%s).", type(exc).__name__)
+            LOG.warning("A web image could not be received or kept: %s", exc)
             self._error(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
                 "Jarvis couldn't keep that image. Try again.",

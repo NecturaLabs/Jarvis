@@ -199,7 +199,7 @@ def open_regular(path: Path, shown: str, *, single: bool) -> tuple[int, os.stat_
         msg = f"There's no file at {shown}."
         raise FileRefusalError(msg) from exc
     except OSError as exc:
-        log.warning("%s could not be opened: %s", shown, exc)
+        log.warning("a file could not be opened: %s", exc)
         msg = (
             f"The way to {shown} changed (a folder became a link), so it was not read."
             if exc.errno in _SWAPPED
@@ -216,7 +216,7 @@ def open_regular(path: Path, shown: str, *, single: bool) -> tuple[int, os.stat_
         msg = f"{shown} is a folder."
         raise FileRefusalError(msg, note="Use list_dir to see inside it.") from exc
     except OSError as exc:
-        log.warning("%s could not be opened: %s", shown, exc)
+        log.warning("a file could not be opened: %s", exc)
         msg = f"{shown} could not be opened."
         raise FileRefusalError(msg) from exc
     finally:
@@ -640,7 +640,7 @@ class FileOps:
         try:
             folder = _open_folder(path)
         except OSError as exc:
-            log.warning("%s could not be listed: %s", shown, exc)
+            log.warning("a folder could not be listed: %s", exc)
             msg = (
                 f"The way to {shown} changed (a folder became a link), so it was not listed."
                 if exc.errno in _SWAPPED or isinstance(exc, FileNotFoundError)
@@ -673,7 +673,7 @@ class FileOps:
             with os.scandir(folder) as found:
                 entries = list(itertools.islice(found, MAX_SCANNED + 1))
         except OSError as exc:
-            log.warning("%s could not be listed: %s", shown, exc)
+            log.warning("a folder could not be listed: %s", exc)
             msg = f"{shown} could not be listed."
             raise FileRefusalError(msg) from exc
         rows: list[tuple[bool, str, str]] = []
@@ -774,7 +774,7 @@ class FileOps:
         try:
             folder = _open_folder(path.parent if single else path)
         except OSError as exc:
-            log.warning("%s could not be searched: %s", shown, exc)
+            log.warning("a folder could not be searched: %s", exc)
             msg = (
                 f"The way to {shown} changed (a folder became a link), so it was not searched."
                 if exc.errno in _SWAPPED or isinstance(exc, FileNotFoundError)
@@ -1088,7 +1088,7 @@ class FileOps:
             try:
                 info = os.lstat(given)
             except OSError as exc:
-                log.warning("workspace %s cannot be read: %s", given, exc)
+                log.warning("the workspace cannot be read: %s", exc)
                 problem = "cannot be read"
             else:
                 judged = (info.st_dev, info.st_ino)
@@ -1171,7 +1171,7 @@ class FileOps:
         except OSError as exc:
             if exc.errno in _SWAPPED or isinstance(exc, FileNotFoundError):
                 raise FileRefusalError(changed) from exc
-            log.warning("%s could not be written: %s", shown, exc)
+            log.warning("a file could not be written: %s", exc)
             msg = f"{shown} could not be written."
             raise FileRefusalError(msg) from exc
         target = _Target(
@@ -1192,7 +1192,7 @@ class FileOps:
         except FileRefusalError:
             raise
         except OSError as exc:
-            log.warning("%s could not be written: %s", shown, exc)
+            log.warning("a file could not be written: %s", exc)
             msg = f"{shown} could not be written."
             raise FileRefusalError(msg) from exc
         finally:
@@ -1518,7 +1518,7 @@ def _read_text(
             os.open(path.name, flags, dir_fd=folder) if folder is not None else os.open(path, flags)
         )
     except OSError as exc:
-        log.warning("%s could not be read: %s", shown, exc)
+        log.warning("a file could not be read: %s", exc)
         msg = f"{shown} could not be read."
         raise FileRefusalError(msg) from exc
     with os.fdopen(fd, "rb") as handle:

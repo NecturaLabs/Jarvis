@@ -653,9 +653,10 @@ class Browser:
         failed = next((row for row in rows if row.get("success") is not True), None)
         why = _why(failed.get("error")) if failed is not None else ""
         if not why and failed is not None:
-            # Not for the model (it may hold the page's words), but kept here so a failure that
-            # names no reason can be looked into.
-            log.warning("the browser couldn't %s: %.300s", what, failed.get("error"))
+            # Not for the model, and the page's words may be in it: the log gets what is known.
+            said = str(failed.get("error"))
+            known = next((known for known in _KNOWN_FAILURES if known in said), "")
+            log.warning("the browser couldn't %s: %s", what, known or f"{len(said)} characters")
         msg = f"the browser couldn't {what}" + (f": {why}" if why else "")
         raise BrowserError(msg)
 
@@ -1085,6 +1086,20 @@ _NET_WORDS = {
     "ERR_NAME_NOT_RESOLVED": "no site has that name",
     "ERR_INTERNET_DISCONNECTED": "this PC is offline",
 }
+
+
+# What the browser and its driver say in constant words: enough for the log to tell a fault by.
+_KNOWN_FAILURES = (
+    "Target page, context or browser has been closed",
+    "Execution context was destroyed",
+    "Unable to capture screenshot",
+    "WebSocket",
+    "Timed out after",
+    "timed out",
+    "not found",
+    "not visible",
+    "No page",
+)
 
 
 def _why(error: object) -> str:

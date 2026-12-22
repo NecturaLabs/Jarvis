@@ -16,9 +16,24 @@ log = logging.getLogger(__name__)
 
 
 MIB = 1 << 20
-# Libraries that log routine work at INFO: a line for every HTTP request (each model call and
-# readiness check) and for every wake-word model load. Their warnings and errors still show.
-QUIET_LIBRARIES = ("httpx", "livekit")
+# Libraries that log routine work: a line for every HTTP request (each model call and readiness
+# check) or wake-word model load, and at DEBUG every header (`hpack`, cookies included) or page.
+# Their warnings and errors still show.
+QUIET_LIBRARIES = (
+    "PIL",
+    "asyncio",
+    "courlan",
+    "h2",
+    "hpack",
+    "htmldate",
+    "http3",
+    "httpcore",
+    "httpx",
+    "livekit",
+    "quic",
+    "trafilatura",
+    "urllib3",
+)
 
 
 def _log_settings() -> logfiles.LoggingConfig:

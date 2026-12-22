@@ -23,6 +23,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from jarvis import logfiles
 from jarvis.operations import (
     ArgumentError,
     OperationError,
@@ -245,7 +246,10 @@ class TurnVideos:
             self._began = time.monotonic()
             self._watching = True
             self._thread = threading.Thread(
-                target=self._run, args=(call,), name="jarvis-web-video", daemon=True
+                target=logfiles.carrying(self._run),
+                args=(call,),
+                name="jarvis-web-video",
+                daemon=True,
             )
             self._thread.start()
 
@@ -263,7 +267,7 @@ class TurnVideos:
                 self._watching = False
             log.info(
                 "a web chat profile's video watch %s in %.0f s (workspace %s)",
-                "failed: " + str(answer["error"])[:200] if "error" in answer else "ended",
+                "failed" if "error" in answer else "ended",
                 time.monotonic() - began,
                 self._workspace.name,
             )

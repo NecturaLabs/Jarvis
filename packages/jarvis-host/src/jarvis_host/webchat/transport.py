@@ -13,6 +13,7 @@ import asyncio
 import contextlib
 import datetime as dt
 import ipaddress
+import logging
 import os
 import re
 import socket
@@ -57,6 +58,8 @@ if TYPE_CHECKING:
     from aioquic.quic.connection import NetworkAddress, QuicConnection
 
     from jarvis_host.webchat.server import Site
+
+log = logging.getLogger(__name__)
 
 LOOPBACK = "127.0.0.1"
 MAX_STREAMS_PER_CONN = 32
@@ -866,6 +869,14 @@ async def _handle_h1_tls(
         bridge_sock.close()
 
 
+def _failed_alone(_loop: asyncio.AbstractEventLoop, context: dict[str, object]) -> None:
+    """Log an exception nobody waited for; the loop's own report repeats its message."""
+    exc = context.get("exception")
+    log.warning(
+        "a connection failed: %s", exc if isinstance(exc, Exception) else "without an exception"
+    )
+
+
 class TlsHttp3Server:
     """Loopback HTTPS server speaking HTTP/3 (QUIC/UDP), HTTP/2 (TLS/TCP), and HTTP/1.1."""
 
@@ -950,6 +961,7 @@ class TlsHttp3Server:
 
     async def _serve(self) -> None:
         self._loop = asyncio.get_running_loop()
+        self._loop.set_exception_handler(_failed_alone)
         ssl_ctx = self._ssl_context()
         quic_cfg = self._quic_config()
         tcp_sem = asyncio.Semaphore(MAX_TCP_CONNS)

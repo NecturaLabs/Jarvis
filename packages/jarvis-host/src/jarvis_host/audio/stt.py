@@ -347,7 +347,7 @@ def lock_state(
     answer = done.stdout.decode(errors="replace").strip()
     if done.returncode == 0 and answer in {"true", "false"}:
         return answer == "true"
-    log.warning("could not read whether the screen is locked: %r", answer)
+    log.warning("could not read whether the screen is locked: exit %s", done.returncode)
     return None
 
 
@@ -558,7 +558,7 @@ class VoxtypeWatch:
         for line in proc.stdout or ():
             state = parse_voxtype_status(line)
             if state is None:
-                self._unreadable(f"unreadable status {line[:200]!r}")
+                self._unreadable(f"unreadable status of {len(line)} bytes")
                 continue
             self._complained = False
             self._state = state

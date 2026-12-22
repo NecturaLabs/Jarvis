@@ -665,7 +665,7 @@ def delete_chat(
     try:
         deleted = history.delete(key)
     except sqlite3.Error:
-        LOG.error("Could not update a chat database.")  # ruff: ignore[logging-error-instead-of-exception] - paths are private
+        LOG.exception("Could not update a chat database.")
         return {"error": "Jarvis couldn't delete that chat."}, HTTPStatus.INTERNAL_SERVER_ERROR
     dropped = service.queues.drop(history.file.parent, key)
     if not (deleted or dropped):
@@ -689,7 +689,7 @@ def delete_chats(
     try:
         deleted = history.delete_many(keys)
     except sqlite3.Error:
-        LOG.error("Could not update a chat database.")  # ruff: ignore[logging-error-instead-of-exception] - paths are private
+        LOG.exception("Could not update a chat database.")
         return {"error": "Jarvis couldn't delete those chats."}, HTTPStatus.INTERNAL_SERVER_ERROR
     for key in keys:
         if service.queues.drop(history.file.parent, key) and key not in deleted:

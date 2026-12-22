@@ -60,7 +60,7 @@ import {
   stoppedNotice,
 } from "@/lib/noticeWords";
 import { applyOperationEvent, settleOperations } from "@/lib/operationActivity";
-import { BusyChatError, failureText, loadInitialProfile, ServiceUnavailableError } from "@/lib/connection";
+import { BusyChatError, failureText, loadInitialProfile, runFailure, ServiceUnavailableError } from "@/lib/connection";
 import { useCloseRequest } from "@/lib/closeRequest";
 import { normalizeTodos } from "@/lib/todos";
 import { createThrottle, openedContext } from "@/lib/contextMeter";
@@ -3225,7 +3225,7 @@ export function App() {
           streamPlayer?.stop(false);
           if (event.reattach) imagesTaken = true;
           if (event.busy_chat) throw new BusyChatError(event.error || "Jarvis is working in another chat.", event.busy_chat);
-          throw new Error(event.error || "Jarvis couldn’t finish that reply.");
+          throw new Error(runFailure(event));
         }
       };
 
