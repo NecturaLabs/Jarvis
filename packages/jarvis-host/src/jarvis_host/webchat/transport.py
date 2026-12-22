@@ -77,6 +77,11 @@ _HOP_HEADERS = frozenset(
 )
 
 
+def alt_svc(port: int) -> str:
+    """Return the `Alt-Svc` header that tells a client of HTTP/3 on `port`."""
+    return f'h3=":{port}"; ma=86400'
+
+
 def san_entries(hostnames: Sequence[str]) -> list[x509.GeneralName]:
     """Build Subject Alternative Names for loopback plus any extra valid hostnames."""
     entries: list[x509.GeneralName] = [
@@ -971,7 +976,7 @@ class TlsHttp3Server:
         if not self.site.origin:
             origin = f"https://{self._host}:{bound_port}"
             self._backend.site = replace(self.site, origin=origin, loopback=origin)
-        self._backend.alt_svc = f'h3=":{bound_port}"; ma=86400'
+        self._backend.alt_svc = alt_svc(bound_port)
         self._stop_event = asyncio.Event()
         self._ready.set()
         try:

@@ -714,6 +714,7 @@ version = "0.1.0"
 source = { editable = "packages/jarvis-host" }
 dependencies = [
     { name = "aioquic" },
+    { name = "certifi" },
     { name = "cryptography" },
     { name = "h2" },
     { name = "httpcore" },
@@ -730,6 +731,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "aioquic", specifier = "==1.9.3" },
+    { name = "certifi", specifier = "==2026.11.20" },
     { name = "cryptography", specifier = "==51.0.1" },
     { name = "h2", specifier = "==4.4.1" },
     { name = "httpcore", specifier = "==1.0.9" },

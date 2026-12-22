@@ -15,6 +15,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `engine.json` | What the engine's process and the program that runs it send each other, in the form of `messages.json`. `call` and `turn` may be null. [Its README](../cli-rs/process/README.md) says what each message means. |
 | `catalog.json` | The tools the terminal client offers the model, with their descriptions and arguments. |
 | `help.json` | The terminal client's commands, help text and settings names. |
+| `web.json` | What the web tools of the host share: the services and limits, the words for each failure, and the tables of countries, regions and weather. |
 | `guides/` | `system.md`, the text the terminal client's prompt begins with, and the guides that both the client and the server give the model. |
 | `cases/` | Inputs with the answer each side that has the rule must give, for rules that more than one language has to run. |
 
@@ -22,6 +23,7 @@ How each side reads them:
 
 - **Rust:** the crate `cli-rs/contracts` embeds the files the client needs.
   `LIMITS.at("message").at("characters").whole()` is read while the client is compiled, so a name that is missing is a build error.
+  `host-rs/tools-web` reads `web.json`.
 - **Python:** `jarvis/contract.py` reads them once at import: `contract.LIMITS["message"]["characters"]`.
   The folder `contracts` beside it holds a link to each JSON file that `contract.py` reads. A new one needs its
   link. The security guide is read as a skill, through its link in `jarvis/prompts/skills/`.

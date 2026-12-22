@@ -1,0 +1,66 @@
+# ADR: Move the web tools to Rust behind a program that Python asks
+
+**Status:** accepted
+**Date:** 2026-12-22
+
+## Context and problem statement
+
+Jarvis's tools move from Python to Rust, group by group, so that the engine in `cli-rs/engine/` can run them
+itself one day. The first group reaches the open web: search,
+pages, Reddit, the weather and the time elsewhere. Text from outside decides which address is opened, so
+the check that keeps requests off this PC and the home network must not weaken for a moment, and there must be
+a quick way back.
+
+Reading a page also means finding its main text. Python uses `trafilatura` for that, and the model has been
+tested on its words.
+
+## Considered options
+
+1. A library crate for the tools, and a small program that Python starts and asks over a private socket.
+2. A Python extension built from the crate.
+3. Wait for the engine and move the tools with it.
+4. One program for the web server and the tools.
+
+## Decision outcome
+
+Chosen option: 1. The engine can use the crate as it is, and until then a crash ends the program and not
+Jarvis. An extension would share Jarvis's process and need a build for each Python version. Waiting would
+put two large changes in one step. The web server's program faces the internet and gets no tools.
+
+- `host-rs/tools-web` is the library and `host-rs/tools` the program `jarvis-tools`. `[tools] web` is `python`
+  or `rust`, with `python` as the default. `hostprogram.py` starts both Rust programs of the host in the same way:
+  with no environment and one private socket.
+- `time_now` and `weather` run whole in Rust. For search, pages, pictures and Reddit the program makes every
+  request and returns what came back. Python keeps what a conversation remembers: result numbers, pages
+  read, sites that refused. Each answer holds what that needs, so the memory can move later without a change to
+  the crate.
+- Python keeps turning HTML into text. The closest Rust reader (`trafilatura` 0.6.1) gave the same bytes on 21 of 967
+  pages and the same words on 100, measured on 2026-12-22 with 767 pages of free documentation and 200 made-up ones.
+- The program checks every connection: the port, every address the name leads to, and this PC's own networks.
+  It connects to an address it checked, never to the name. It asks Python before it follows a redirect.
+- A refusal is an answer. Python tries nothing again that the program refused. When the program is missing or has
+  another protocol, Python makes the call. When it crashes, a page read goes on from the last redirect, with the
+  redirects and time that are left, and asks only the unfinished address again. A search, weather or Reddit call
+  starts over if the program had it for at most five seconds, and has failed otherwise. The archive's pauses still
+  hold, and a crash counts as the longest wait it may just have asked for (3 seconds).
+- A program that says nothing in time is ended and replaced. Its call has failed and is not made again.
+- After five such ends in a minute, or when the program cannot start, Python answers until Jarvis starts again.
+- A site whose encryption the program does not know is also read by Python, under Python's own guard.
+- The cookies of pages go when a new conversation starts, in both languages. Connections are shared, as they carry nothing of it.
+- Jarvis Web's sandboxed worker stays on Python, because its sandbox does not hold the program.
+
+## Consequences
+
+- **Good:** on a local server a search takes 0.08 ms instead of 0.23 ms and a weather call 0.05 ms instead of 0.23 ms.
+  Eight pages at once take 1.3 ms instead of 2.8 ms.
+- **Good:** both languages are held to the same cases for addresses, redirects, bodies and Reddit's limits.
+- **Bad:** reading a page still takes 17 ms, nearly all of it Python finding the text.
+- **Bad:** two copies of the client code until Python's is removed. The program holds about 4 MB of memory.
+- The program's encryption and HTTP/2 differ from Python's in detail, which some sites look at. No test asks a
+  real site, so whether one of them treats the program differently is unknown.
+
+## Related
+
+- [ADR 0068](0068-one-contract-folder.md): where shared facts live
+- [ADR 0070](0070-the-web-server-moves-to-rust.md): the workspace, and the program that holds the web server's address
+- `host-rs/tools-web/`, `host-rs/tools/`, `toolprogram.py`, `hostprogram.py`, `web/rustclients.py`

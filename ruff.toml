@@ -23,12 +23,16 @@ known-first-party = ["jarvis", "jarvis_host"]
 # The fuzz harnesses are scripts run by path, like the tools.
 "fuzz/*.py" = ["INP001"]
 # Fixtures several test modules import by name (pytest's pythonpath), like the tests themselves.
+"tests/front_plugin.py" = ["INP001"]
+"tests/front_program.py" = ["INP001"]
 "tests/gateway_client.py" = ["INP001"]
 "tests/messages.py" = ["INP001"]
 "tests/strata_fixture.py" = ["INP001"]
 "tests/scripted_model.py" = ["INP001"]
 "tests/speech_paths.py" = ["INP001"]
 "tests/waiting.py" = ["INP001"]
+"tests/rust_relay.py" = ["INP001"]
+"tests/rust_web_plugin.py" = ["INP001"]
 # The OAuth callback test makes a real request to the in-process loopback server with the standard
 # library's client (the tests keep httpx out of it); tests/conftest.py allows only loopback ports a test bound.
 "tests/test_spotify_auth.py" = ["TID251"]

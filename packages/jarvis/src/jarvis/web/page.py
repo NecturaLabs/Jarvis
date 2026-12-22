@@ -29,12 +29,14 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from types import ModuleType
 
-MAX_REDIRECTS = 5
+_LIMITS = contract.WEB["limits"]
+_SAID = contract.WEB["said"]["page"]  # why a page was not read
+MAX_REDIRECTS: int = _LIMITS["redirects"]
 # A whole read, every redirect, header and chunk: the guard's connection ends each read at it, so
 # a server that sends a byte at a time cannot go past. A hop begun just before it may still spend
 # its DNS lookup (5 s) and its connect and read timeouts, cut at it: the worst case is about 20 s,
 # inside the agent's 90 s.
-READ_LIMIT_S = 15.0
+READ_LIMIT_S: float = _LIMITS["page_s"]
 MAX_TITLE = 160
 MAX_PAGE_IMAGES = 24  # pictures of one page kept, in its order
 MIN_IMAGE_SIDE = 64  # a picture said to be smaller than this is an icon or a pixel
@@ -64,14 +66,14 @@ _TEXT_TYPES = frozenset(
 _PICTURE_TYPES = frozenset(contract.CHOICES["picture_type"])
 # Markdown first: a site that offers a page as Markdown (Cloudflare's "Markdown for Agents") then
 # answers with its clean text, and every other site answers with the HTML it always did.
-_ACCEPT_PAGE = "text/markdown, text/html;q=0.9, text/plain;q=0.8, application/json;q=0.5"
+_ACCEPT_PAGE: str = contract.WEB["accept"]
 _ACCEPT_PICTURE = ",".join(contract.CHOICES["picture_type"])
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 
 
 # What a read says when it is refused because its site answered 403 earlier; Jarvis's own words,
 # never the site's name (that is outside text).
-REFUSED_EARLIER = "that site refused to be read earlier in this conversation"
+REFUSED_EARLIER: str = _SAID["refused_earlier"]
 
 
 class PageError(Exception):
@@ -109,7 +111,7 @@ class Page:
 
 
 @dataclass(frozen=True, slots=True)
-class _Body:
+class Body:
     """What one address answered in the end: the bytes (capped), their type and text encoding."""
 
     url: str
@@ -118,13 +120,19 @@ class _Body:
     encoding: str
 
 
+def fetched(url: str, data: bytes, kind: str, content_type: str) -> Body:
+    """Return what the Rust program fetched, with the encoding its `Content-Type` header names."""
+    named = httpx.Response(HTTPStatus.OK, headers=[(b"content-type", content_type.encode())])
+    return Body(url, data, kind, named.charset_encoding or "")
+
+
 def _picture_address(image: str, page: str) -> str:
     """Return a page's picture at its full address, or "" when Jarvis may not open it."""
     if not image.strip():
         return ""
     try:
         return check_url(urljoin(page, image.strip()))
-    except PageError:
+    except PageError, ValueError:  # the second from `urljoin`, for `//[`
         return ""
 
 
@@ -165,7 +173,7 @@ def _inflater(encoding: str) -> Callable[[bytes, int], bytes] | None:
     try:
         return inflater(encoding)
     except UnknownCompressionError as exc:
-        msg = "the page came in a compression you can't read"
+        msg = _SAID["compression"]
         raise PageError(msg) from exc
 
 
@@ -289,16 +297,16 @@ def check_url(url: str) -> str:
         port = parts.port
         _ = httpx.URL(url).host  # what the client will do with it, which urlsplit does not say
     except (ValueError, httpx.InvalidURL, UnicodeError) as exc:
-        msg = "that address is not a valid web address"
+        msg = _SAID["invalid"]
         raise PageError(msg) from exc
     if parts.scheme not in {"http", "https"} or not parts.hostname:
-        msg = "only http and https pages can be opened"
+        msg = _SAID["scheme"]
         raise PageError(msg)
     if parts.username is not None or parts.password is not None:
-        msg = "an address with a user name or password is not opened"
+        msg = _SAID["user"]
         raise PageError(msg)
     if port not in {None, 80, 443}:
-        msg = "only the standard web ports are opened"
+        msg = _SAID["port"]
         raise PageError(msg)
     return url
 
@@ -579,6 +587,23 @@ def _markdown(text: str) -> tuple[str, str]:
     return "", text
 
 
+def _title_and_picture(trafilatura: ModuleType, source: object, url: str) -> tuple[str, str]:
+    """Return a page's title and its own picture's address as the page writes it.
+
+    Read from a copy, since a reader may trim the tree it is given.
+    """
+    try:
+        meta = trafilatura.extract_metadata(copy.deepcopy(source), default_url=url)
+    except ValueError:
+        # A picture address like `//[`: trafilatura joins it to the page's own, which it finds in a
+        # `<link>` or is told.
+        tree = copy.deepcopy(source)
+        for link in cast("_Element", tree).xpath("//link"):
+            link.drop_tree()
+        meta = trafilatura.extract_metadata(tree)
+    return str(meta.title or ""), str(meta.image or "")
+
+
 def _extract(html: str, url: str) -> tuple[str, str, str, tuple[tuple[str, str], ...]]:
     """Return the page's title, main text, own picture and the pictures it shows.
 
@@ -590,11 +615,8 @@ def _extract(html: str, url: str) -> tuple[str, str, str, tuple[tuple[str, str],
     if tree is not None:
         _without_hidden_and_excess(cast("_Element", tree))
         images = _pictures(cast("_Element", tree), url)
-    # The title too comes from what is shown (trafilatura takes it from an `<h1>`); a copy,
-    # since either reader may trim the tree it is given.
-    meta = trafilatura.extract_metadata(
-        copy.deepcopy(tree) if tree is not None else html, default_url=url
-    )
+    # The title too comes from what is shown (trafilatura takes it from an `<h1>`).
+    title, image = _title_and_picture(trafilatura, tree if tree is not None else html, url)
     text = _main_text(
         trafilatura, copy.deepcopy(tree) if tree is not None else html, url, precise=True
     )
@@ -602,14 +624,13 @@ def _extract(html: str, url: str) -> tuple[str, str, str, tuple[tuple[str, str],
         # A listing page (an index of articles or releases) has no one main text for precision
         # to keep, though it shows plenty; recall keeps its entries, from the same shown tree.
         text = _main_text(trafilatura, tree if tree is not None else html, url, precise=False)
-    title = meta.title or ""
     if not text.strip():
         # Nothing shown to read: a page built by scripts often keeps its content as data for
         # search engines or for its own framework (`jarvis.web.structured`).
         data_title, text = structured.read(html)
         title = title or data_title
-    image = _picture_address(str(meta.image or ""), url)
-    return " ".join(title.split())[:MAX_TITLE], text or "", image, images
+    own = _picture_address(image, url)
+    return " ".join(title.split())[:MAX_TITLE], text or "", own, images
 
 
 class PageReader:
@@ -644,7 +665,7 @@ class PageReader:
         Raises:
             NoTextError: the page has no readable text (a `PageError`).
         """
-        body = self._follow(url, _TEXT_TYPES, self._max_bytes, picture=False, refuse=refuse)
+        body = self.fetch(url, picture=False, limit=self._max_bytes, refuse=refuse)
         text = _decoded(body.data, _charset(body.data, body.kind, body.encoding))
         if body.kind == "text/plain" or body.kind in _JSON_TYPES:
             return Page(body.url, "", " ".join(text.split()))
@@ -669,57 +690,94 @@ class PageReader:
             PageError: the address or a redirect is refused, the answer failed, is not a
                 picture, or is larger than `max_picture_bytes`.
         """
-        body = self._follow(
-            url, _PICTURE_TYPES, self._max_picture_bytes, picture=True, refuse=refuse
-        )
+        # One byte more than may be shown, so a picture over the limit can be told apart.
+        limit = self._max_picture_bytes + 1
+        body = self.fetch(url, picture=True, limit=limit, refuse=refuse)
         if len(body.data) > self._max_picture_bytes:
             msg = "that picture is too big to show"
             raise PageError(msg)
         return body.data
 
-    def _follow(
+    def fetch(
         self,
         url: str,
-        kinds: frozenset[str],
-        limit: int,
         *,
         picture: bool,
+        limit: int,
         refuse: Callable[[str], bool] | None = None,
-    ) -> _Body:
-        """Return what `url` answers in the end, one checked redirect hop at a time.
+    ) -> Body:
+        """Return at most `limit` bytes of the page or picture `url` leads to.
 
-        A picture's body is read to one byte past `limit`, so one over it can be told apart. An
-        address `refuse` is true for, the first or a redirect's target, is not requested.
+        A `PageError` says that the address or a redirect is refused, or that the answer failed or
+        is of another kind.
+        """
+        self._admit(url, refuse)
+        return self._fetched(url, picture=picture, limit=limit, refuse=refuse)
+
+    @staticmethod
+    def _admit(url: str, refuse: Callable[[str], bool] | None) -> None:
+        """Check an address, the first or a redirect's target, before anything is sent to it.
 
         Raises:
-            PageError: a refused address, a failed or slow answer, a type outside `kinds`, or
-                too many redirects.
+            PageError: it may not be opened, or `refuse` is true for it.
         """
-        current = check_url(url)
-        if refuse is not None and refuse(current):
-            raise PageError(REFUSED_EARLIER, status=HTTPStatus.FORBIDDEN, url=current)
+        check_url(url)
+        if refuse is not None and refuse(url):
+            raise PageError(REFUSED_EARLIER, status=HTTPStatus.FORBIDDEN, url=url)
+
+    def _fetched(
+        self, url: str, *, picture: bool, limit: int, refuse: Callable[[str], bool] | None
+    ) -> Body:
+        """Return at most `limit` bytes of what an admitted `url` answers in the end (`_follow`)."""
         # Each read keeps its own deadline: two pages of one request may be read side by side.
         deadline = self._clock() + READ_LIMIT_S
+        return self._follow(url, picture=picture, limit=limit, refuse=refuse, deadline=deadline)
+
+    def _follow(  # ruff: ignore[too-many-parameters] - what a read asks for, and what it has left
+        self,
+        url: str,
+        *,
+        picture: bool,
+        limit: int,
+        refuse: Callable[[str], bool] | None,
+        deadline: float,
+        hops: int = MAX_REDIRECTS + 1,
+    ) -> Body:
+        """Return what an admitted `url` answers in the end, one checked redirect at a time.
+
+        Raises:
+            PageError: a refused redirect, a failed or slow answer, a type that is not a page's (or
+                a picture's), or no address left among `hops`.
+        """
+        current = url
+        kinds = _PICTURE_TYPES if picture else _TEXT_TYPES
         accept = _ACCEPT_PICTURE if picture else _ACCEPT_PAGE
-        for _ in range(MAX_REDIRECTS + 1):
+        for _ in range(hops):
             self._in_time(deadline)
-            body, location, status = self._fetch(
-                current, accept, kinds, limit + 1 if picture else limit, deadline=deadline
-            )
+            body, location, status = self._fetch(current, accept, kinds, limit, deadline=deadline)
             if status in _REDIRECTS:
                 if not location:
-                    msg = "the page redirected nowhere"
+                    msg = _SAID["nowhere"]
                     raise PageError(msg)
-                current = check_url(urljoin(current, location))
-                if refuse is not None and refuse(current):
-                    raise PageError(REFUSED_EARLIER, status=HTTPStatus.FORBIDDEN, url=current)
+                try:
+                    current = urljoin(current, location)
+                except ValueError as exc:
+                    msg = _SAID["unread"]
+                    raise PageError(msg) from exc
+                self._admit(current, refuse)
                 continue
             if status != HTTPStatus.OK:
-                msg = f"the page answered {status}"
+                msg = _SAID["status"].format(status=status)
                 raise PageError(msg, status=status, url=current)
-            return _Body(current, body.data, body.kind, body.encoding)
-        msg = "the page redirected too many times"
+            return Body(current, body.data, body.kind, body.encoding)
+        msg = _SAID["redirects"]
         raise PageError(msg)
+
+    def forget(self) -> None:
+        """Drop the cookies that sites set: the next conversation is a new visitor."""
+        with self._lock:
+            if self._http is not None:
+                self._http.cookies.clear()
 
     def _client(self) -> httpx.Client:
         """Return the web client, made on first use (once, however many reads start at once).
@@ -743,7 +801,7 @@ class PageReader:
         limit: int,
         *,
         deadline: float,
-    ) -> tuple[_Body, str, int]:
+    ) -> tuple[Body, str, int]:
         """Return the body (capped at `limit`), any redirect target and the status.
 
         Raises:
@@ -758,13 +816,13 @@ class PageReader:
             with self._client().stream("GET", url, headers=headers, extensions=within) as resp:
                 return self._body(resp, kinds, limit, deadline=deadline)
         except httpx.ConnectError as exc:
-            msg = "that site can't be reached from here"
+            msg = _SAID["unreachable"]
             raise PageError(msg) from exc
         except httpx.TimeoutException as exc:
-            msg = "the page took too long to answer"
+            msg = _SAID["slow"]
             raise PageError(msg) from exc
         except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as exc:
-            msg = "the page couldn't be read"
+            msg = _SAID["unread"]
             raise PageError(msg) from exc
 
     def _in_time(self, deadline: float) -> None:
@@ -774,32 +832,28 @@ class PageReader:
             PageError: the time is up.
         """
         if self._clock() > deadline:
-            msg = "the page took too long to answer"
+            msg = _SAID["slow"]
             raise PageError(msg)
 
     def _body(
         self, resp: httpx.Response, kinds: frozenset[str], limit: int, *, deadline: float
-    ) -> tuple[_Body, str, int]:
+    ) -> tuple[Body, str, int]:
         """Read at most `limit` bytes of an answer of a type in `kinds`, or note its redirect.
 
         Raises:
             PageError: the answer is of another type, arrives too slowly or is badly compressed.
         """
         if resp.status_code in _REDIRECTS:
-            empty = _Body("", b"", "", "")
+            empty = Body("", b"", "", "")
             return empty, resp.headers.get("location", ""), resp.status_code
         if resp.status_code != HTTPStatus.OK:
             # An error's body is never used, and one that cannot be read must not hide its status.
-            return _Body(str(resp.url), b"", "", ""), "", resp.status_code
+            return Body(str(resp.url), b"", "", ""), "", resp.status_code
         kind = resp.headers.get("content-type", "").split(";", 1)[0].strip().lower()
         # A page sent with no type at all is known by what it holds (`_sniffed`), as a browser does.
         sniff = not kind and kinds is _TEXT_TYPES
         if kind not in kinds and not sniff:
-            msg = (
-                "that address is not a picture"
-                if kinds is _PICTURE_TYPES
-                else ("that address is not a web page")
-            )
+            msg = _SAID["not_picture" if kinds is _PICTURE_TYPES else "not_page"]
             raise PageError(msg)
         inflate = _inflater(resp.headers.get("content-encoding", ""))
         chunks: list[bytes] = []
@@ -810,7 +864,7 @@ class PageReader:
             try:
                 chunk = inflate(raw_chunk, limit - size + 1) if inflate else raw_chunk
             except zlib.error as exc:
-                msg = "the page's compressed text is broken"
+                msg = _SAID["broken"]
                 raise PageError(msg) from exc
             chunks.append(chunk)
             size += len(chunk)
@@ -819,9 +873,9 @@ class PageReader:
             self._in_time(deadline)
         raw = b"".join(chunks)[:limit]
         if sniff and not (kind := _sniffed(raw)):
-            msg = "that address is not a web page"
+            msg = _SAID["not_page"]
             raise PageError(msg)
-        return _Body(str(resp.url), raw, kind, resp.charset_encoding or ""), "", resp.status_code
+        return Body(str(resp.url), raw, kind, resp.charset_encoding or ""), "", resp.status_code
 
 
 def public_download(url: str, limit: int, *, cancelled: Callable[[], bool]) -> bytes:

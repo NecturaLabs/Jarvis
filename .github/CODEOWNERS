@@ -22,6 +22,8 @@
 /packages/jarvis/src/jarvis/secretfile.py      @Nectura
 /packages/jarvis/src/jarvis/config.py          @Nectura
 /packages/jarvis/src/jarvis/config_testers.py  @Nectura
+/packages/jarvis/src/jarvis/config_tools.py    @Nectura
+/packages/jarvis/src/jarvis/config_webchat.py  @Nectura
 /packages/jarvis/src/jarvis/voiceconfig.py     @Nectura
 /packages/jarvis/src/jarvis/addresses.py       @Nectura
 /packages/jarvis/src/jarvis/config_merge.py    @Nectura
@@ -62,10 +64,14 @@
 /packages/jarvis-host/src/jarvis_host/pc/processes.py        @Nectura
 /packages/jarvis-host/src/jarvis_host/wakeclips.py           @Nectura
 /packages/jarvis-host/src/jarvis_host/privacy.py             @Nectura
+/packages/jarvis-host/src/jarvis_host/hostprogram.py         @Nectura
+/packages/jarvis-host/src/jarvis_host/toolprogram.py         @Nectura
 /deploy/                                       @Nectura
 /cli-rs/                                       @Nectura
+/host-rs/                                      @Nectura
 /contracts/                                    @Nectura
 /packages/jarvis/src/jarvis/contract.py        @Nectura
 /packages/jarvis/src/jarvis/contracts/         @Nectura
 /.github/workflows/native-client.yml           @Nectura
 /.github/workflows/web-client.yml              @Nectura
+/.github/workflows/host-programs.yml           @Nectura

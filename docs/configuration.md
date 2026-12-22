@@ -1355,6 +1355,25 @@ the hidden files under home stay shut unless you open them.
 
 `jarvisctl forget --everything` deletes everything Jarvis kept about you at once ([privacy](privacy.md#removing-it)).
 
+## `[tools]`: tools run by the Rust program
+
+Jarvis reads this section when it starts ([ADR 0072](adr/0072-the-web-tools-move-to-rust.md)). To build the program,
+run `cargo build --release --locked --manifest-path host-rs/Cargo.toml` in the checkout.
+
+| Key | Default | Allowed | What it does |
+|---|---|---|---|
+| `web` | `"python"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-tools` answers the time and weather, and makes the requests for web search, pages, pictures and Reddit. Python still turns a page into text. Without a usable program Python answers and the log says why. Jarvis Web's own tools stay on Python. |
+| `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
+
+## `[webchat]`: the server at Jarvis Web's address
+
+`jarvisctl webchat serve` reads this section when it starts ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)).
+
+| Key | Default | Allowed | What it does |
+|---|---|---|---|
+| `server` | `"python"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-web` holds the address and hands on to the Python server what it does not answer itself. Without a usable program the Python server serves alone and the log says why. |
+| `program` | `""` | a whole path, or one from `~` | The `jarvis-web` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. |
+
 ## `[testers]`: tester accounts and their limits
 
 Only the web chat's backend reads this section ([ADR 0061](adr/0061-testers-run-jarvis-on-their-own-computer.md)).

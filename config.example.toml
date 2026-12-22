@@ -11,6 +11,12 @@ branch = "dev"
 # Use jarvisctl update --auto on or off to manage the user timer.
 auto = false
 
+# Which server holds Jarvis Web's address: "python", or "rust" for the program built in host-rs/
+# (docs/web-chat.md). `program` names another build of it.
+[webchat]
+server = "python"
+program = ""
+
 # Skill plugins from marketplaces in the Claude Code format. Nothing is downloaded until a plugin is
 # enabled (`jarvisctl plugins install PLUGIN@MARKETPLACE` does it); Jarvis uses only a plugin's skills.
 [plugins]
@@ -317,6 +323,12 @@ page_chars = 2800
 reddit_comments = 6
 read_ahead = 2
 read_first = 0  # results a search reads when the call does not say (up to 3)
+
+# Which side runs the web tools: "python", or "rust" for the program built in host-rs/
+# (docs/configuration.md). `program` names another build of it.
+[tools]
+web = "python"
+program = ""
 
 # The headless browser (agent-browser, when it is on PATH): pages that need scripts, a search
 # box, a picture of the page. [chat] and [agent] each switch its tools on with `browser`. It has

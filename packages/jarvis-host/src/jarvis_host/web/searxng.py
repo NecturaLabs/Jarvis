@@ -10,19 +10,24 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from jarvis import contract
 from jarvis.jsonutil import obj, objs
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-MAX_TITLE = 160
-MAX_SNIPPET = 300
-MAX_REFUSALS = 6
-MAX_REASON = 60
-MAX_ANSWERS = 2  # SearXNG's direct answers (a conversion, a definition) passed on with the results
-MAX_ANSWER = 300
-MAX_ENGINE_NAME = 40
-TIMEOUT = httpx.Timeout(15.0, connect=2.0)
+_LIMITS = contract.WEB["limits"]
+_SAID = contract.WEB["said"]["search"]
+MAX_TITLE: int = _LIMITS["search_title"]
+MAX_SNIPPET: int = _LIMITS["search_snippet"]
+MAX_REFUSALS: int = _LIMITS["search_refusals"]
+MAX_REASON: int = _LIMITS["search_reason"]
+MAX_ANSWERS: int = _LIMITS[
+    "search_answers"
+]  # SearXNG's direct answers (a conversion, a definition) passed on with the results
+MAX_ANSWER: int = _LIMITS["search_answer"]
+MAX_ENGINE_NAME: int = _LIMITS["search_engine"]
+TIMEOUT = httpx.Timeout(_LIMITS["search_s"], connect=_LIMITS["search_connect_s"])
 HEALTH_TIMEOUT = httpx.Timeout(1.0)
 log = logging.getLogger(__name__)
 
@@ -183,6 +188,15 @@ class Searxng:
         except httpx.HTTPError:
             return False
 
+    @staticmethod
+    def _note_engines(answered: list[str], silent: list[str]) -> None:
+        """Log which engines gave results and which did not answer, by name only."""
+        log.info(
+            "search engines: answered %s; did not answer %s",
+            ", ".join(answered) or "none",
+            ", ".join(silent) or "none",
+        )
+
     def _answer(self, params: dict[str, str | int]) -> dict[str, object]:
         """Return SearXNG's whole answer for `params`; one without results only if all answered.
 
@@ -201,27 +215,23 @@ class Searxng:
                 f"{self._base}/search", params={**params, "format": "json", "safesearch": 1}
             )
         except httpx.HTTPError as exc:
-            msg = "search isn't running on this PC"
+            msg = _SAID["down"]
             raise SearchUnavailableError(msg) from exc
         if response.status_code != HTTPStatus.OK:
-            msg = "search gave an error"
+            msg = _SAID["error"]
             raise SearchUnavailableError(msg)
         try:
             answer = obj(response.json())
             results = objs(answer.get("results"))
         except ValueError as exc:
-            msg = "search's answer could not be read"
+            msg = _SAID["unreadable"]
             raise SearchUnavailableError(msg) from exc
-        log.info(
-            "search engines: answered %s; did not answer %s",
-            ", ".join(_answered_by(results)) or "none",
-            ", ".join(_engine_names(answer.get("unresponsive_engines"))) or "none",
-        )
+        self._note_engines(_answered_by(results), _engine_names(answer.get("unresponsive_engines")))
         refused = _refusals(answer.get("unresponsive_engines"))
         if not results and refused:
             # Engines that refuse this PC (a CAPTCHA, a rate limit) leave an empty answer that is
             # not "nothing found"; SearXNG keeps them suspended for a while.
-            msg = f"the search engines did not answer ({refused})"
+            msg = _SAID["engines"].format(refused=refused)
             raise SearchUnavailableError(msg, outside=True)
         return answer
 

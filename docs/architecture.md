@@ -27,18 +27,20 @@
 Remote clients run wake, agent, policy, tools, audit and speech. They send a key,
 inputs, tool results and images to Strata, often via SSH. Backend setup uses
 `default.target`. Voice runs independently.
-See [ADR 0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md).
+See [0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md).
 
 ## Modules
 
 Paths are relative to either Python package.
 
-- What the client, the host and the page share is written once in `contracts/`
-  ([ADR 0068](adr/0068-one-contract-folder.md)).
-- The terminal client is `cli-rs/`, a separate Rust program ([its README](../cli-rs/README.md),
-  [ADR 0065](adr/0065-native-client.md)). Its agent is the crate [`cli-rs/engine/`](../cli-rs/engine/README.md).
-  [`cli-rs/process/`](../cli-rs/process/README.md) runs it for other programs ([ADR 0071](adr/0071-the-engine-is-a-process.md)). No program does yet.
-  Everything below is Python.
+- What client, host and page share is written once in `contracts/`
+  ([0068](adr/0068-one-contract-folder.md)).
+- [`cli-rs/`](../cli-rs/README.md) is the terminal client, in Rust ([0065](adr/0065-native-client.md)). Its agent is
+  [`engine/`](../cli-rs/engine/README.md). [`process/`](../cli-rs/process/README.md) runs that for other
+  programs ([0071](adr/0071-the-engine-is-a-process.md)). None does yet.
+- [`host-rs/`](../host-rs/README.md) has `jarvis-web` for Jarvis Web's address
+  ([0070](adr/0070-the-web-server-moves-to-rust.md)) and `jarvis-tools` for the web tools
+  ([0072](adr/0072-the-web-tools-move-to-rust.md)).
 - `client/` holds the web chat's document tools: `document_tools.py`, `documents.py`, `document_create.py`,
   `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists the web lookups a gateway accepts.
 - `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and
@@ -57,7 +59,7 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 | `wakeclips.py`, `voicelibrary.py` | Off by default: microphone wake clips (ADR 0038); every request, for training (ADR 0044). | Hold up the voice loop; clip PC audio. |
 | `espeak.py` | espeak-ng from Piper's wheel: phonemes for Kokoro and how a name sounds. | Call espeak without Piper's lock. |
 | `kokoro.py`, `wordtimes.py`, `bluetts.py`, `pockettts.py`, `pocket_tone.py`, `speakable.py`, `vendor/renikud_onnx.py`, `pcm.py` | ONNX synthesis, voice EQ, sayable words. | Play audio; download. |
-| `speechproc/`: `server.py`, `client.py`, `wire.py`, `engine.py`, `bank.py`, `turns.py`, `dictation.py`, `base.py`, `backend.py`, `remote.py` | The speech models at work, in place or in `jarvisctl speech` for voice and web ([ADR 0069](adr/0069-one-speech-process.md)). | Log words; answer another user. |
+| `speechproc/`: `server.py`, `client.py`, `wire.py`, `engine.py`, `bank.py`, `turns.py`, `dictation.py`, `base.py`, `backend.py`, `remote.py` | The speech models, in place or in `jarvisctl speech` ([0069](adr/0069-one-speech-process.md)). | Log words; answer another user. |
 | `cloning/`: `recordings.py`, `voice.py`, `pocket.py`, `judges.py`, `fit.py`, `say.py` | Makes BlueTTS and Pocket TTS voices (`tools/voice_clone.py`). | Be imported elsewhere. |
 | `phonemes.py` | The table from espeak phonemes to Kokoro's. | Import beyond the standard library. |
 | `speechtest.py` | `jarvisctl speech-test`: record, score and compare a private speech set. | Open the mic or run Voxtype itself; send anything. |
@@ -143,8 +145,9 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 
 | Module | Owns | Must not |
 |---|---|---|
+| `hostprogram.py`, `toolprogram.py`, `web/rustclients.py` | Run `host-rs/` programs. | Pass on the environment; retry a refusal. |
 | `toolswitch.py` | Each tool's on/off setting for `jarvisctl tools` and the chat. | Switch off how Jarvis answers. |
-| `cli/`: `start.py`, `entry.py`, `common.py`, `units.py`, `webchat_cmd.py`, `parser.py`, `setup.py`, `speechproc.py`, `doctor.py`, `lifecycle.py`, `settings.py`, `status.py`, `performance.py`, `frontends.py`, `run.py`, `speech.py`, `say.py`, `data.py`, `uninstall.py` | `jarvis` and the voice service's wiring. | Logic tests need elsewhere. |
+| `cli/`: `start.py`, `entry.py`, `common.py`, `units.py`, `webchat_cmd.py`, `parser.py`, `setup.py`, `speechproc.py`, `doctor.py`, `lifecycle.py`, `settings.py`, `status.py`, `performance.py`, `frontends.py`, `run.py`, `speech.py`, `say.py`, `data.py`, `uninstall.py` | `jarvisctl` and the wiring. | Logic tests need elsewhere. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
 | `logsetup.py`, `logview.py`, `logfiles.py` | Log setup; the journal view; JSON logs, 3 days. | Read the journal; run a timer. |
 | `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |
@@ -185,7 +188,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `calc.py` | `calculate`: exact arithmetic. | Run the text; compute without a bound. |
 | `sysinfo.py` | `Sampler`: CPU, memory and GPU readings. | Start a program. |
 | `activity.py` | `AuditTail` and how the chat shows each event. | Write the log. |
-| `config.py`, `voiceconfig.py`, `addresses.py`, `config_merge.py`, `config_migrate.py`, `config_testers.py`, `bounds.py` | `config.toml`: the validated, versioned schema, saves, migration, tester limits. | Accept an unknown key; save a stale snapshot; change a key's meaning silently. |
+| `config.py`, `voiceconfig.py`, `addresses.py`, `config_merge.py`, `config_migrate.py`, `config_testers.py`, `config_tools.py`, `config_webchat.py`, `bounds.py` | `config.toml`: versioned schema, saves, migration, tester limits. | Accept an unknown key; save a stale snapshot; change a key's meaning silently. |
 | `filedefaults.py` | The file-access defaults: desktop settings read by default, system folders, the deny-entry form. | Read or write a file. |
 
 ### Terminal and editor sessions
@@ -229,7 +232,7 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `paths.py` | XDG paths. | |
-| `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `writes.py`, `auth.py`, `chat.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
+| `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `writes.py`, `auth.py`, `chat.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
 | `webchat/`: `sandbox.py`, `worker.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `outside_host.py`, `seccomp.py`, `usrview.py`, `profile.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `wire.py` | Isolated workers | |
 | `webchat/`: `speech.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, images, health | |
 | `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `site_relay.py`, `download.py`, `gateway_socket.py` | Sign-in, gateway, limits, sites | [Testers](testers.md) |
@@ -254,7 +257,7 @@ Wake word, capture, transcription, model and policy-checked tools, then speech p
 
 ## Threads and processes
 
-Short-lived threads speak, watch barge-in, warm models, transcribe early and run look-ups; Voxtype, PipeWire and Strata are separate processes: [threads and processes](reference/support-and-state.md#threads-and-processes).
+Short threads speak, watch barge-in, warm models, transcribe early and look up; Voxtype, PipeWire and Strata are processes: [threads and processes](reference/support-and-state.md#threads-and-processes).
 
 ## Voice and terminal sessions
 
@@ -263,7 +266,7 @@ The Omarchy service and `jarvisctl acp` use the host model directly. The inline 
 
 ## Where state lives
 
-`paths.py` alone knows the folders: config in `~/.config/jarvis-host/`, state in `~/.local/state/jarvis-host/`, models in `data_dir` (the sandbox's in them). JSON state goes through `statefile.py`; each file and its version: [where state lives](reference/support-and-state.md#where-state-lives).
+`paths.py` knows the folders: config in `~/.config/jarvis-host/`, state in `~/.local/state/jarvis-host/`, models in `data_dir` (the sandbox's in them). JSON state goes through `statefile.py`; each file and its version: [where state lives](reference/support-and-state.md#where-state-lives).
 
 ## Security-sensitive code
 

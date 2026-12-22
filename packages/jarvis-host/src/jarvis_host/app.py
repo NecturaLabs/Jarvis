@@ -116,7 +116,7 @@ from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.sysinfo import Sampler
 from jarvis_host.voices import SET_VOICE, with_voice
-from jarvis_host.web import browser, browserops, preview
+from jarvis_host.web import browser, browserops, preview, rustclients
 from jarvis_host.web.arctic import ArcticShift
 from jarvis_host.web.openmeteo import OpenMeteo
 from jarvis_host.web.ops import Clients, Found, WebOps
@@ -572,18 +572,16 @@ def web_ops(  # ruff: ignore[too-many-parameters] - the config; the rest are opt
     owner: OwnerDetails | None = None,
     memories: Callable[[str], list[str]] | None = None,
 ) -> WebOps:
-    """Build the channel's web tools: lazy clients, findings, pictures, speech, owner, memories.
-
-    With `deepens` a written channel's searches take a `depth` too (`WebOps`).
-    """
+    """Build the channel's web tools (`WebOps`). Its clients open nothing until they are used."""
+    clients = Clients(
+        search=Searxng(config.research.searxng_url),
+        weather=OpenMeteo(factory=public_client),
+        reddit=ArcticShift(factory=public_client),
+        pages=PageReader(factory=public_client),
+    )
     return WebOps(
         config,
-        Clients(
-            search=Searxng(config.research.searxng_url),
-            weather=OpenMeteo(factory=public_client),
-            reddit=ArcticShift(factory=public_client),
-            pages=PageReader(factory=public_client),
-        ),
+        rustclients.chosen_clients(config, clients),
         shown=shown,
         found=found,
         spoken=spoken,

@@ -53,6 +53,8 @@ HTTPCORE_FILES = {
 # Files that may import subprocess: the only places that start another program.
 SUBPROCESS_FILES = {
     "jarvis/client/pdf.py": "Poppler's readers in an offline bwrap namespace, for a PDF copy",
+    "jarvis_host/hostprogram.py": "Jarvis's own Rust programs, `jarvis-web` at the web server's "
+    "address (ADR 0070) and `jarvis-tools` (ADR 0072), with no environment and one private socket",
     "jarvis_host/webchat/sandbox.py": "each browser chat turn's worker, in its own systemd scope "
     "and bwrap with only its profile mounted (ADR 0046), and `cat` in a scope that wants "
     "the speech process's unit while the server runs (ADR 0069)",
@@ -567,6 +569,25 @@ def test_the_tree_starts_programs_only_from_the_launchers() -> None:
 def test_the_tree_names_no_hosted_service() -> None:
     findings = _scan_tree(scan_urls)
     assert not findings, _report(findings)
+
+
+def test_the_rust_programs_and_the_contracts_name_no_hosted_service() -> None:
+    files = [
+        REPOSITORY / "contracts" / "web.json",
+        *(REPOSITORY / "host-rs").glob("*/src/**/*.rs"),
+    ]
+    named = {
+        (file.name, urlsplit(address).hostname)
+        for file in files
+        for address in re.findall(r"(?:https?|wss?)://[^\s\"'<>`{}\\)]+", file.read_text("utf-8"))
+    }
+    # A host in a sentence or a test is made up, or left to be filled in.
+    outside = {
+        (name, host) for name, host in named if host and not host.endswith((".example", ".test"))
+    }
+
+    assert {host for name, host in outside if name == "web.json"}, "the services are named there"
+    assert {(name, host) for name, host in outside if host not in ALLOWED_HOSTS} == set()
 
 
 def test_the_tree_never_points_into_the_owners_voxtype_config() -> None:
