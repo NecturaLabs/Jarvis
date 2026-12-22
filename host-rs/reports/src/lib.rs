@@ -241,10 +241,14 @@ pub fn call(name: &str, args: Value) -> Option<Value> {
     })
 }
 
-/// Its message names only fields: never what they hold.
+/// Its message names only fields: never what they hold. A list is no form, though serde takes one.
 fn form<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
-    serde_json::from_value(value)
-        .map_err(|_| Wrong::new("The fields of the report do not have the form of the tool."))
+    let form = if value.is_object() {
+        serde_json::from_value(value).ok()
+    } else {
+        None
+    };
+    form.ok_or_else(|| Wrong::new("The fields of the report do not have the form of the tool."))
 }
 
 fn checked(report: Report) -> Result<Report> {

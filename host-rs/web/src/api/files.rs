@@ -100,11 +100,11 @@ fn incomplete() -> Said {
 /// What a change says of each kind of error: a file that changed, one in the way, a request that
 /// cannot be, a file that is too large, and any other.
 pub(super) struct Words {
-    stale: (u16, &'static str),
+    pub(super) stale: (u16, &'static str),
     exists: (u16, &'static str),
     value: (u16, &'static str),
     large: (u16, &'static str),
-    other: (u16, &'static str),
+    pub(super) other: (u16, &'static str),
 }
 
 const NEVER: (u16, &str) = (500, "");
@@ -144,7 +144,7 @@ pub(super) const CREATING: Words = Words {
     large: NEVER,
     other: (400, text("create_failed")),
 };
-const UPDATING: Words = Words {
+pub(super) const UPDATING: Words = Words {
     stale: (409, text("update_stale")),
     exists: (404, text("update_failed")),
     value: (400, text("create_invalid")),

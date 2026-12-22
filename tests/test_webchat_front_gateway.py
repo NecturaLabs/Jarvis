@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import pytest
+import rust_reports
 from front_files import (
     FILES,
     FOLDERS,
@@ -41,7 +42,13 @@ from waiting import settle, wait_until
 from jarvis import logfiles
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
-from jarvis_host.webchat import front, gateway_workspace, maintenance, workspace_api
+from jarvis_host.webchat import (
+    front,
+    gateway_reports,
+    gateway_workspace,
+    maintenance,
+    workspace_api,
+)
 from jarvis_host.webchat.devices import Tokens
 from jarvis_host.webchat.gateway import COMPLETIONS
 from jarvis_host.webchat.server import Server
@@ -277,6 +284,89 @@ def test_a_computer_makes_the_same_changes(sides: tuple[Side, Side]) -> None:
     transfers = rust["usage.sqlite3 transfer"]
     assert "'cli')" in transfers
     assert "'web')" not in transfers
+
+
+REPORT = {
+    "kind": "report",
+    "title": "Tides",
+    "sections": [{"name": "Answer", "icon": "summary", "content": "High at **noon**."}],
+}
+TIDES, OLD_PAGE = "artifacts/research/tides.html", "artifacts/html/page.html"
+NOTE = "artifacts/notes/b.md"
+CHECKED = {"status": "Checked"}
+# What the client sent before the servers built the page (`mutate` in its workspace.rs).
+BY_AN_OLD_CLIENT = (
+    ("create", {"path": "artifacts/html/b.html", "content": "<p>x", "overwrite": False}),
+    ("update", {"path": TIDES, "revision": "NOW", "content": "<p>x"}),
+)
+REPORTS: list[tuple[str, Step]] = [
+    ("make one", _change("create", {"path": TIDES, "report": REPORT, "overwrite": False})),
+    ("make it again", _change("create", {"path": TIDES, "report": REPORT})),
+    ("read it", ask(f"{WORKSPACE}file?path={TIDES}")),
+    ("change it", _change("update", {"path": TIDES, "report": CHECKED, "revision": "NOW"})),
+    ("read it changed", ask(f"{WORKSPACE}file?path={TIDES}")),
+    *(
+        (f"no page {number}", _change(change, body))
+        for number, (change, body) in enumerate(
+            (
+                ("update", {"path": TIDES, "report": CHECKED}),
+                ("update", {"path": TIDES, "report": CHECKED, "revision": OLD}),
+                ("update", {"path": TIDES, "report": {"titel": "x"}, "revision": "NOW"}),
+                ("update", {"path": TIDES, "report": [], "revision": "NOW"}),
+                ("update", {"path": "artifacts/plans/no.html", "report": {}, "revision": OLD}),
+                ("update", {"path": OLD_PAGE, "report": CHECKED, "revision": "NOW"}),
+                ("create", {"path": OLD_PAGE, "report": {**REPORT, "kind": "page"}}),
+                ("create", {"path": "artifacts/html/b.html", "report": {**REPORT, "sections": []}}),
+                ("create", {"path": "artifacts/html/b.html", "report": REPORT, "content": "x"}),
+                ("create", {"path": "artifacts//html/b.HTM", "content": "x", "encoding": "base64"}),
+                ("create", {"path": "artifacts/b.html", "report": REPORT}),
+                ("create", {"path": "artifacts/notes/b.md", "report": REPORT}),
+                ("create", {"path": "site/index.html", "report": REPORT}),
+                ("create", {"path": "artifacts/../b.html", "content": "x"}),
+                *(
+                    ("rename", {"path": NOTE, "name": name, "revision": "NOW"})
+                    for name in ("b.html", "b.HTM")
+                ),
+                ("rename", {"path": "artifacts//notes/b.md", "name": "b.html", "revision": "NOW"}),
+            )
+        )
+    ),
+    *(
+        (f"no page by an old client: {change}", _change(change, body))
+        for change, body in BY_AN_OLD_CLIENT
+    ),
+    ("a page elsewhere", _change("create", {"path": "site/index.html", "content": "<p>x"})),
+    ("an old page is read as it is", ask(f"{WORKSPACE}file?path={OLD_PAGE}")),
+    *(
+        (f"a {kind} is renamed", _change("rename", {"path": path, "name": name, "revision": "NOW"}))
+        for kind, path, name in (("page", OLD_PAGE, "b2.html"), ("note", NOTE, "b2.md"))
+    ),
+]
+
+
+@pytest.mark.skipif(not rust_reports.PROGRAM, reason="JARVIS_TOOLS_PROGRAM names no jarvis-tools")
+def test_a_computer_makes_the_same_reports(
+    sides: tuple[Side, Side], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gateway_reports, "builder", rust_reports.reports)
+    for side in sides:
+        page = files_of(side) / OLD_PAGE
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text("<p>Made before</p>")
+        note = files_of(side) / NOTE
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text("<script>1</script>")
+    for name, step in REPORTS:
+        answer = alike_on_both(sides, name, step, handed_on=False)
+        assert not (name.startswith("no page") and "200 OK" in answer), name
+        if "old client" in name:
+            assert "Tell the user to run jarvis update" in answer, name
+        assert not (name.startswith("a ") and "200 OK" not in answer), name
+    pages = [(files_of(side) / TIDES).read_text() for side in sides]
+    assert pages[0] == pages[1]
+    assert "Checked" in pages[0]
+    kept = {path.name for path in (files_of(sides[1]) / "artifacts").rglob("b*")}
+    assert kept == {"b2.html", "b2.md"}
 
 
 def test_who_is_let_in_is_the_same(sides: tuple[Side, Side]) -> None:

@@ -6,6 +6,7 @@
 mod calls;
 mod messages;
 pub mod model;
+mod reports;
 
 use std::{sync::atomic::AtomicBool, time::Duration};
 
@@ -110,11 +111,11 @@ pub(super) fn route(is_post: bool, path: &str) -> Option<Route> {
         // `Api::answer` has it answered elsewhere.
         (true, "chat/completions") => |_, _, _| Err(Halt::HandOn),
         (false, "workspace/files") => |api, asked, profile| api.files(asked, profile, true),
-        (false, "workspace/file") => |api, asked, profile| api.files(asked, profile, false),
+        (false, "workspace/file") => Api::file_with_report,
         (false, "workspace/download") => Api::download,
-        (true, "workspace/create") => Api::create_file,
-        (true, "workspace/update") => Api::update_file,
-        (true, "workspace/rename") => Api::rename_file,
+        (true, "workspace/create") => Api::create_or_build,
+        (true, "workspace/update") => Api::update_or_build,
+        (true, "workspace/rename") => Api::rename_no_page,
         (true, "workspace/delete" | "workspace/delete-if-current") => Api::delete_file,
         _ => return None,
     }))

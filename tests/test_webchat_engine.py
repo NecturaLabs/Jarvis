@@ -21,7 +21,7 @@ from webchat_engine import (
     with_model,
 )
 
-from jarvis import logfiles
+from jarvis import contract, logfiles
 from jarvis.config import ToolsConfig
 from jarvis.model import ModelCancelledError
 from jarvis.pictures import Picture
@@ -573,5 +573,5 @@ def test_the_engine_writes_no_page_among_the_artifacts(
 
     assert [step["outcome"] for step in steps if step["kind"] == "tool_done"] == ["blocked"]
     results = [m["content"] for m in model.asked[1] if m["role"] == "tool"]
-    assert "site_manage" in results[0]
+    assert contract.TEXTS["artifacts"]["page"] in results[0]
     assert not (sandbox.workspaces.mount("p1") / "artifacts").exists()

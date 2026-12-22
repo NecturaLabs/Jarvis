@@ -80,10 +80,7 @@ def validate_artifact_path(rel: str) -> tuple[str, str]:
     return category, name
 
 
-PAGE_REFUSED = (
-    "A web page among the artifacts can only be a report or plan that artifact_create builds. "
-    "Write any other page outside artifacts/ and host it with site_manage."
-)
+PAGE_REFUSED: str = contract.TEXTS["artifacts"]["page"]
 
 
 def stamp(text: str) -> str:
@@ -279,10 +276,7 @@ _FIELDS = ("status", "facts", "sections", "sources")
 CHANGED = "The artifact changed meanwhile. Show it again with artifact_list before changing it."
 # It never quotes the report: its text is a file's, and only a result says so.
 UNSEEN = "Not changed. Show what it holds with artifact_list and its path first, then change it."
-NOT_BUILT = (
-    "This page is not a report or plan that Jarvis built, so it cannot be changed here. Make a "
-    "report or plan with artifact_create, or host the page with site_manage."
-)
+NOT_BUILT: str = contract.TEXTS["artifacts"]["not_built"]
 
 
 def _new_path(args: dict[str, Any]) -> str:

@@ -11,7 +11,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
 from urllib.parse import urlsplit
 
-from jarvis_host.webchat import maintenance, site_api, workspace_api
+from jarvis_host.webchat import gateway_reports, maintenance, site_api, workspace_api
 from jarvis_host.webchat.gateway import STANDING_REFUSALS, TEXTS, bearer, error
 
 if TYPE_CHECKING:
@@ -108,6 +108,14 @@ class WorkspaceGateway:
     def _meter(self) -> workspace_api.Meter:
         return workspace_api.Meter(self.site.usage_store(), source="cli")
 
+    def _saved(self, profile: str, body: dict[str, object], *, new: bool) -> workspace_api.Answer:
+        """Save a file that brings its content, or the page of a report."""
+        filled = gateway_reports.with_page(self.site.chat, profile, body, new=new)
+        if isinstance(filled, workspace_api.Answer):
+            return filled
+        save = workspace_api.create if new else workspace_api.update
+        return save(self.site.chat, profile, filled, meter=self._meter())
+
     def _linked(self, answer: workspace_api.Answer) -> workspace_api.Answer:
         """Give each site its whole address: a computer has no page the link could belong to."""
         body = answer.body or {}
@@ -135,6 +143,8 @@ class WorkspaceGateway:
             )
             if answer.status == HTTPStatus.OK and answer.body and "revision" in answer.body:
                 answer.body["conditional_delete"] = True
+            if url.path.endswith("/file"):
+                return gateway_reports.with_report(self.site.chat, auth, answer)
             return answer
         return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "No such route.")
 
@@ -156,13 +166,9 @@ class WorkspaceGateway:
         if not isinstance(body, dict):
             return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Invalid request.")
         handlers: dict[str, Callable[[], workspace_api.Answer]] = {
-            "/gateway/v1/workspace/create": lambda: workspace_api.create(
-                self.site.chat, auth, body, meter=self._meter()
-            ),
-            "/gateway/v1/workspace/update": lambda: workspace_api.update(
-                self.site.chat, auth, body, meter=self._meter()
-            ),
-            "/gateway/v1/workspace/rename": lambda: workspace_api.rename(
+            "/gateway/v1/workspace/create": lambda: self._saved(auth, body, new=True),
+            "/gateway/v1/workspace/update": lambda: self._saved(auth, body, new=False),
+            "/gateway/v1/workspace/rename": lambda: gateway_reports.rename(
                 self.site.chat, auth, body
             ),
             "/gateway/v1/workspace/delete-if-current": lambda: workspace_api.delete(

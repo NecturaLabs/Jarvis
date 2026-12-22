@@ -35,7 +35,6 @@
     "delete_stale": "This file changed. Read it again before deleting.",
     "delete_invalid": "Use a valid workspace path to delete.",
     "delete_failed": "This path could not be deleted.",
-    "revision_missing": "Provide a file revision.",
     "rename": "Choose a file and enter its new name.",
     "rename_stale": "This file changed. Refresh its preview before renaming.",
     "rename_exists": "An entry with that name already exists.",
@@ -66,6 +65,9 @@
   "artifacts": {
     "none": "This artifact could not be found.",
     "create": "Give a title, a category, the content, and the kind markdown or code.",
+    "page": "A web page among the artifacts can only be a report or plan that artifact_create builds. Write any other page outside artifacts/ and host it as a Site.",
+    "old_client": "This jarvis client is too old for reports and plans, so nothing was saved. Tell the user to run jarvis update and ask again. Do not save the page in another way or under another name.",
+    "not_built": "This page is not a report or plan that Jarvis built, so it cannot be changed here. Make a report or plan with artifact_create, or host the page as a Site.",
     "save": "Choose an artifact to save.",
     "delete": "Choose an artifact to delete.",
     "path": "Choose a valid artifact path.",

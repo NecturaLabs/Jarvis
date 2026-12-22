@@ -287,10 +287,8 @@ they have `target="_blank"`. A page that needs scripts of its own is a hosted si
 
 ### Hosted sites
 
-Ask Jarvis to build a website, or ask for a detailed research report or plan in browser chat
-(which defaults to a private one-page sidebar-navigation site artifact built from Jarvis's
-shipped light/dark `report` and `plan` starter templates; ask for a `.md`
-file explicitly when you want plain Markdown instead). The reply includes a private **Open site**
+Ask Jarvis to build a website or a web app. A detailed report or plan is an
+[artifact](#artifacts-and-read-only-sharing) instead. The reply includes a private **Open site**
 link after verification. Only you can open it while signed in. To share with anyone who has
 the link, request public sharing or choose **Make public** in **Sites**. A review or code sample
 does not create a site. A draft stays in Files.

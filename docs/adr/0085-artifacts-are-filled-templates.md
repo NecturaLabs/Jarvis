@@ -52,7 +52,17 @@ keeps the long writing.
 - **Bad:** code is coloured by one simple reading for all languages, less exactly than the model did it.
 - How much time and how many tokens it saves is not measured yet.
 
-Jarvis Web and the chat on this computer build artifacts this way. The terminal client follows.
+### The terminal client
+
+The client sends what a page is made from, and the server builds it: `report` stands in place of `content` when a file
+is created or changed, and beside it when one is read. So the client holds no template, and each of any age gets the
+design of today. It treats what a page was made from as text from outside, like any file it reads.
+
+- **A client from before** sends the page itself. The server refuses it and names `jarvis update`, in words that also
+  keep the model from saving the page elsewhere.
+- **A server from before** misses the content of a report and saves nothing. The client says that the server is too old.
+- **A new name makes no page.** The server refuses to rename another file under `artifacts/` to `.html`, because its
+  content could be anything. An HTML artifact may get another name. No route moves a file to another folder.
 
 ## Related
 
