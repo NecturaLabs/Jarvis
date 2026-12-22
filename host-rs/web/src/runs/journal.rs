@@ -2,7 +2,7 @@
 
 use std::{
     fs::File,
-    io::{BufRead as _, BufReader},
+    io::{self, BufRead as _, BufReader},
     path::Path,
 };
 
@@ -45,34 +45,41 @@ impl Event {
     }
 }
 
-/// Gives each numbered event of a run's file to `take`, until that has enough. Damaged lines are
-/// left out, and so is one that a crash cut short.
-pub fn read(file: &Path, mut take: impl FnMut(u64, Bytes) -> bool) {
-    let Ok(file) = File::open(file) else {
-        return;
-    };
-    let mut lines = BufReader::new(file);
-    loop {
-        let mut line = Vec::new();
-        if lines.read_until(b'\n', &mut line).is_err() || line.last() != Some(&b'\n') {
-            return;
-        }
-        let Ok(head) = serde_json::from_slice::<Head>(&line) else {
-            continue;
-        };
-        let Some(seq) = head.seq.as_u64().filter(|seq| *seq > 0) else {
-            continue;
-        };
-        // Older files hold words that could still be replaced. Only their number may be told.
-        let is_draft = head.kind == "draft" || head.kind == "text" && head.accepted != true;
-        let line = if is_draft {
-            format!("{{\"type\": \"progress\", \"phase\": \"generating\", \"seq\": {seq}}}\n")
-                .into()
-        } else {
-            line.into()
-        };
-        if !take(seq, line) {
-            return;
+/// The numbered events of a run's file, in order. Damaged lines are left out, and so is one that a
+/// crash cut short.
+pub struct Journal(BufReader<File>);
+
+impl Journal {
+    pub fn open(file: &Path) -> io::Result<Self> {
+        Ok(Self(BufReader::new(File::open(file)?)))
+    }
+}
+
+impl Iterator for Journal {
+    type Item = (u64, Bytes);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let mut line = Vec::new();
+            self.0.read_until(b'\n', &mut line).ok()?;
+            if line.last() != Some(&b'\n') {
+                return None;
+            }
+            let Ok(head) = serde_json::from_slice::<Head>(&line) else {
+                continue;
+            };
+            let Some(seq) = head.seq.as_u64().filter(|seq| *seq > 0) else {
+                continue;
+            };
+            // Older files hold words that could still be replaced. Only their number may be told.
+            let is_draft = head.kind == "draft" || head.kind == "text" && head.accepted != true;
+            let line = if is_draft {
+                format!("{{\"type\": \"progress\", \"phase\": \"generating\", \"seq\": {seq}}}\n")
+                    .into()
+            } else {
+                line.into()
+            };
+            return Some((seq, line));
         }
     }
 }
@@ -95,11 +102,10 @@ mod tests {
             r#"{"type": "done", "seq": 5"#,
         ];
         std::fs::write(&file, lines.join("\n")).unwrap();
-        let mut told = Vec::new();
-        read(&file, |seq, line| {
-            told.push((seq, String::from_utf8(line.into()).unwrap()));
-            true
-        });
+        let told = Journal::open(&file).unwrap();
+        let told: Vec<_> = told
+            .map(|(seq, line)| (seq, String::from_utf8(line.into()).unwrap()))
+            .collect();
         std::fs::remove_file(&file).unwrap();
         let generating = |seq| {
             let words = r#"{"type": "progress", "phase": "generating", "seq": "#;

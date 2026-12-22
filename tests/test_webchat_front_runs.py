@@ -83,6 +83,15 @@ class _Running:
     def page(self, after: int = 0, **more: object) -> _Page:
         return _Page(self.side, {"chat": self.run.chat, "after": after, **more})
 
+    def sign_out(self) -> None:
+        """End every session of the tester, as another browser or the owner may."""
+        with closing(sqlite3.connect(self.side.store.file)) as db, db:
+            db.execute(
+                "DELETE FROM email_session WHERE principal IN "
+                "(SELECT principal FROM email_account WHERE profile = ?)",
+                (self.side.kept["tester profile"],),
+            )
+
 
 @pytest.fixture(params=["python", pytest.param("rust", marks=needs_program)])
 def side(request: pytest.FixtureRequest, tmp_path: Path) -> Generator[Side]:
@@ -177,18 +186,27 @@ def test_events_that_left_the_memory_come_from_the_file(
 def test_a_page_whose_session_ended_gets_no_more(running: _Running) -> None:
     with running.page() as page, running.page() as other:
         assert page.next() is not None
-        with closing(sqlite3.connect(running.side.store.file)) as db, db:
-            db.execute(
-                "DELETE FROM email_session WHERE principal IN "
-                "(SELECT principal FROM email_account WHERE profile = ?)",
-                (running.side.kept["tester profile"],),
-            )
+        running.sign_out()
         settle(1.1)
         _todo(running.run, "last")
         _todo(running.run, "too late")
         for told in (page, other):
             assert "too late" not in _words(told.rest())
     assert running.run.going()
+
+
+def test_a_session_that_ended_gets_no_more_of_what_it_missed(
+    running: _Running, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runs, "MEMORY_BYTES", 600)  # so the page reads the file
+    for number in range(48):
+        _todo(running.run, f"{number} {'x' * 1024 * 1024}")
+    with running.page() as page:
+        assert page.next() is not None
+        settle(0.3)  # what the page does not take yet waits on the way to it
+        running.sign_out()
+        settle(1.1)
+        assert len(page.rest()) < 48
 
 
 def test_nobody_else_follows_a_run(running: _Running) -> None:

@@ -23,7 +23,8 @@ def feed(site: Site, question: dict[str, object], held: socket.socket) -> None:
 
     The first line is `end` and the one event that says what became of the request, or `run` and
     what names it. The program then asks for the events, or closes `held`. Those that are kept in
-    memory come first, up to an empty line, and then each new one until the run is over.
+    memory come first, up to an empty line, and then each new one. Another empty line says that
+    the run is over: the end of `held` without one is a break.
     """
     history = Chats(site.root / "profiles" / str(question["profile"]) / "chat.sqlite3")
     request = question["request"]
@@ -51,5 +52,7 @@ def _send(run: Run, held: socket.socket) -> None:
                 held.sendall(line)
             elif select.select([held], [], [], 0)[0]:  # it says nothing more: that is its end
                 return
+        if not sub.dropped:
+            held.sendall(b"\n")
     finally:
         run.unsubscribe(sub)

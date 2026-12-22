@@ -123,6 +123,8 @@ to compare the two halves in use. Option 4 adds a program to install and configu
     8 MiB behind is let go, and follows again from the last event it read.
   - It checks each second that something is sent whether the page's session still stands.
   - Sound is passed on and never kept, as before.
+  - The Python server says when a run is over. If its socket ends without that, the pages' answers are cut off,
+    and they follow again.
 - During maintenance the program turns the same people away in the same words. It looks for the site's
   `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client

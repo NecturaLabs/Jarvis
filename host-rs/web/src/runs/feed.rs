@@ -23,7 +23,7 @@ use tokio::{
     time::{Instant, timeout},
 };
 
-use super::journal::{self, Event};
+use super::journal::{Event, Journal};
 
 /// The newest events that are kept here. Older ones are in the run's file.
 const KEPT: usize = 4 * 1024 * 1024;
@@ -32,6 +32,8 @@ const MOST_BEHIND: usize = 8 * 1024 * 1024;
 const PING: Duration = Duration::from_secs(5);
 /// How often it is asked whether the page may still follow.
 const CHECK: Duration = Duration::from_secs(1);
+/// How much of a run's file is read at once.
+const BATCH: usize = 256 * 1024;
 /// How long the Python server may take to say what runs: it waits for a message on its way.
 const LONGEST: Duration = Duration::from_secs(30);
 
@@ -104,7 +106,8 @@ async fn next(lines: &mut BufReader<UnixStream>) -> std::io::Result<Option<Bytes
     Ok(line.ends_with(b"\n").then(|| line.into()))
 }
 
-/// Takes each event as it is made, until the run is over or no page follows it any more.
+/// Takes each event as it is made, until the run is over or no page follows it any more. An empty
+/// line says that it is over. An end without one is a broken link, which the pages hear as that.
 async fn take(mut lines: BufReader<UnixStream>, feed: Weak<Feed>, mut gone: oneshot::Receiver<()>) {
     loop {
         let line = tokio::select! {
@@ -114,11 +117,12 @@ async fn take(mut lines: BufReader<UnixStream>, feed: Weak<Feed>, mut gone: ones
         let Some(feed) = feed.upgrade() else {
             return;
         };
+        let mut kept = feed.lock();
         match line {
-            Ok(Some(line)) => feed.lock().pass(&Event::made(line)),
-            _ => {
-                let mut kept = feed.lock();
+            Ok(Some(line)) if line != "\n" => kept.pass(&Event::made(line)),
+            ended => {
                 kept.is_over = true;
+                kept.is_broken = !matches!(ended, Ok(Some(_)));
                 kept.pages.clear();
                 return;
             }
@@ -142,7 +146,10 @@ struct Kept {
     events: VecDeque<(u64, Bytes)>,
     bytes: usize,
     pages: Vec<Reader>,
+    /// No event comes any more.
     is_over: bool,
+    /// The Python server did not say that it is.
+    is_broken: bool,
 }
 
 /// Where the events for one page go, and how many bytes of them it has not taken yet.
@@ -238,71 +245,131 @@ impl Feed {
     }
 }
 
+/// How the answer to a page ends before its run does.
+enum End {
+    /// As it should: the page knows that it has all it gets.
+    Well,
+    /// Cut off: the page knows that something is missing.
+    Cut,
+}
+
+/// A page's answer: its events go out through `give`, and it is asked whether it may still follow.
+struct Reply<M> {
+    out: mpsc::Sender<Bytes>,
+    may_follow: M,
+    checked: Instant,
+}
+
+impl<M, F> Reply<M>
+where
+    M: Fn() -> F,
+    F: Future<Output = Option<bool>>,
+{
+    async fn give(&mut self, line: Bytes) -> Result<(), End> {
+        self.out.send(line).await.map_err(|_| End::Cut)?;
+        if self.checked.elapsed() < CHECK {
+            return Ok(());
+        }
+        self.checked = Instant::now();
+        match (self.may_follow)().await {
+            Some(true) => Ok(()),
+            Some(false) => Err(End::Well),
+            None => Err(End::Cut),
+        }
+    }
+}
+
 impl Page {
     /// Sends the page all of it on `out`, while `may_follow` says that it still may. An empty piece
     /// ends it well: without one the page knows that something is missing.
-    pub async fn send<F>(mut self, out: mpsc::Sender<Bytes>, may_follow: impl Fn() -> F)
+    pub async fn send<F>(self, out: mpsc::Sender<Bytes>, may_follow: impl Fn() -> F)
     where
         F: Future<Output = Option<bool>>,
     {
-        let mut checked = Instant::now();
-        let _ = self.pass_on(&out, &mut checked, may_follow).await;
+        let mut reply = Reply {
+            out,
+            may_follow,
+            checked: Instant::now(),
+        };
+        if !matches!(self.pass_on(&mut reply).await, Err(End::Cut)) {
+            let _ = reply.out.send(Bytes::new()).await;
+        }
     }
 
-    async fn pass_on<F>(
-        &mut self,
-        out: &mpsc::Sender<Bytes>,
-        checked: &mut Instant,
-        may_follow: impl Fn() -> F,
-    ) -> Option<()>
+    async fn pass_on<M, F>(mut self, reply: &mut Reply<M>) -> Result<(), End>
     where
+        M: Fn() -> F,
         F: Future<Output = Option<bool>>,
     {
-        out.send(self.feed.announced()).await.ok()?;
-        if self.first > self.after + 1
-            && let Some(file) = self.feed.run.file.clone()
-        {
-            let (out, after, first) = (out.clone(), self.after, self.first);
-            let older = move || {
-                let mut sent = after;
-                journal::read(&file, |seq, line| {
-                    if seq >= first {
-                        return false;
-                    }
-                    if seq <= sent {
-                        return true;
-                    }
-                    sent = seq;
-                    out.blocking_send(line).is_ok()
-                });
-            };
-            spawn_blocking(older).await.ok()?;
+        reply.give(self.feed.announced()).await?;
+        if self.first > self.after + 1 {
+            self.older(reply).await?;
         }
         for line in std::mem::take(&mut self.missed) {
-            out.send(line).await.ok()?;
+            reply.give(line).await?;
         }
         loop {
             let event = tokio::select! {
-                () = out.closed() => return None,
+                () = reply.out.closed() => return Err(End::Cut),
                 event = timeout(PING, self.events.recv()) => event,
             };
             let line = match event {
-                Ok(None) => break,
+                Ok(None) if self.feed.lock().is_broken => return Err(End::Cut),
+                Ok(None) => return Ok(()),
                 Ok(Some(line)) => {
                     self.behind.fetch_sub(line.len(), Ordering::Relaxed);
                     line
                 }
                 Err(_) => Bytes::from_static(b"{\"type\": \"ping\"}\n"),
             };
-            out.send(line).await.ok()?;
-            if checked.elapsed() >= CHECK {
-                *checked = Instant::now();
-                if !may_follow().await? {
-                    break;
+            reply.give(line).await?;
+        }
+    }
+
+    /// Sends what is only in the run's file. It is read a batch at a time, so that a page that takes
+    /// it slowly holds no thread.
+    async fn older<M, F>(&self, reply: &mut Reply<M>) -> Result<(), End>
+    where
+        M: Fn() -> F,
+        F: Future<Output = Option<bool>>,
+    {
+        let Some(file) = self.feed.run.file.clone() else {
+            return Ok(());
+        };
+        let Ok(mut journal) = spawn_blocking(move || Journal::open(&file))
+            .await
+            .map_err(|_| End::Cut)?
+        else {
+            return Ok(());
+        };
+        let mut sent = self.after;
+        loop {
+            let batch = move || {
+                let mut bytes = 0;
+                let mut lines = Vec::new();
+                while bytes < BATCH
+                    && let Some((seq, line)) = journal.next()
+                {
+                    bytes += line.len();
+                    lines.push((seq, line));
+                }
+                (journal, lines)
+            };
+            let (rest, lines) = spawn_blocking(batch).await.map_err(|_| End::Cut)?;
+            if lines.is_empty() {
+                return Ok(());
+            }
+            journal = rest;
+            for (seq, line) in lines {
+                if seq >= self.first {
+                    return Ok(());
+                }
+                if seq > sent {
+                    sent = seq;
+                    reply.give(line).await?;
                 }
             }
         }
-        out.send(Bytes::new()).await.ok()
     }
 }
 
@@ -337,13 +404,38 @@ mod tests {
     #[tokio::test]
     async fn a_page_hears_what_the_chat_is_called_now() {
         let started = "{\"type\": \"started\", \"title\": \"New\", \"seq\": 1}\n";
-        let (feed, theirs) = followed(started).await;
-        drop(theirs);
+        let (feed, mut theirs) = followed(started).await;
+        theirs.write_all(b"\n").await.unwrap();
         let (out, taken) = mpsc::channel(16);
         feed.follow(0).send(out, || stands(())).await;
         let said = all(taken).await;
         assert!(said.starts_with("{\"type\": \"run\", \"chat\": \"c\", \"title\": \"New\", "));
         assert!(said.ends_with(started));
+    }
+
+    #[tokio::test]
+    async fn a_page_hears_that_the_link_to_the_python_server_broke() {
+        let event = "{\"type\": \"todos\", \"seq\": 1}\n";
+        for (sent, ends_well) in [
+            (event.to_owned() + "\n", true),
+            (event.to_owned(), false),
+            (event.to_owned() + "{\"type\": \"to", false),
+        ] {
+            let (feed, mut theirs) = followed("").await;
+            let (out, mut taken) = mpsc::channel(16);
+            let page = feed.follow(0);
+            theirs.write_all(sent.as_bytes()).await.unwrap();
+            drop(theirs);
+            page.send(out, || stands(())).await;
+            let mut pieces = Vec::new();
+            while let Some(piece) = taken.recv().await {
+                pieces.push(piece);
+            }
+            assert_eq!(pieces[1], event);
+            assert_eq!(pieces.len(), 2 + usize::from(ends_well));
+            assert_eq!(pieces.last().unwrap().is_empty(), ends_well);
+            assert!(!feed.goes_on());
+        }
     }
 
     #[tokio::test]
@@ -363,7 +455,7 @@ mod tests {
         assert!(slow.behind.load(Ordering::Relaxed) <= MOST_BEHIND + each + 100);
         assert!(feed.lock().bytes <= KEPT);
         assert_eq!(slow.events.len(), 7); // it still gets these, and then its answer ends
-        drop(theirs);
+        theirs.write_all(b"\n").await.unwrap();
         assert_eq!(taken.recv().await.unwrap(), Bytes::new());
         quick.await.unwrap();
         assert!(!feed.goes_on());
