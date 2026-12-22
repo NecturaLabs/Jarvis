@@ -1260,6 +1260,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A shared Markdown table with many columns and nearly empty rows no longer makes a page of many times its size. A row
+  now has only the cells written in it.
 - **Sign out** on a shared artifact works in a browser. It was answered with an error, and the visitor stayed signed in.
 - An artifact shared with someone's Google address opens for them when they are signed in to Jarvis Web with it. They
   were asked to sign in again.

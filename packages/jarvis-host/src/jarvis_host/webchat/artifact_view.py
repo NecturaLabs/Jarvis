@@ -18,7 +18,8 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.artifact_store import ArtifactShare, ViewerIdentity
 
 _PAGES: Final = {name: "\n".join(lines) for name, lines in contract.PAGES["artifact"].items()}
-_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+# Both parts end early: a search that ran on to the text's end from each `[` would take minutes.
+_LINK_RE = re.compile(r"\[([^\[\]]+)\]\((https?://[^)\s]{1,4096})\)")
 _INLINE_CODE_RE = re.compile(r"`([^`]+)`")
 _BOLD_RE = re.compile(r"\*\*([^*]+)\*\*")
 _NUMBER_STARS_RE = re.compile(r"(?<=[0-9])\*{1,2}(?=[0-9])")  # `2*3` and `2**3`, not emphasis
@@ -55,10 +56,10 @@ def _table_row(cells: list[str], aligns: list[str], *, header: bool = False) -> 
     tag = "th" if header else "td"
     scope = ' scope="col"' if header else ""
     fields = []
-    for index, align in enumerate(aligns):
-        value = _inline_markdown(cells[index]) if index < len(cells) else ""
+    # Only the cells a row has: one for every column would let a small text fill the memory.
+    for cell, align in zip(cells, aligns, strict=False):
         alignment = f' class="text-{align}"' if align else ""
-        fields.append(f"<{tag}{scope}{alignment}>{value}</{tag}>")
+        fields.append(f"<{tag}{scope}{alignment}>{_inline_markdown(cell)}</{tag}>")
     return f"<tr>{''.join(fields)}</tr>"
 
 

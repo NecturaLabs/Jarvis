@@ -89,17 +89,54 @@ fn with_emphasis(words: &str) -> String {
     kept
 }
 
+/// The address of a link at the start of `words`, up to its `)`.
+fn address(words: &str) -> Option<&str> {
+    const LONGEST: usize = 4096;
+    let after = ["https://", "http://"].map(|begin| words.strip_prefix(begin));
+    let after = after.into_iter().flatten().next()?;
+    let is_end = |(_, letter): &(usize, char)| *letter == ')' || is_space(*letter);
+    let (length, end) = after.char_indices().take(LONGEST + 1).find(is_end)?;
+    (length > 0 && end == ')').then(|| &words[..words.len() - after.len() + length])
+}
+
+/// Links, each from the bracket next to its words on.
+fn with_links(words: &str) -> String {
+    let mut kept = String::with_capacity(words.len());
+    let mut done = 0;
+    let mut begin = None;
+    let mut at = 0;
+    while let Some(bracket) = words[at..].find(['[', ']']).map(|found| at + found) {
+        at = bracket + 1;
+        if words[bracket..].starts_with('[') {
+            begin = Some(bracket);
+            continue;
+        }
+        let Some(begin) = begin.take().filter(|begin| begin + 1 < bracket) else {
+            continue;
+        };
+        let Some(address) = words[at..].strip_prefix('(').and_then(address) else {
+            continue;
+        };
+        kept.push_str(&words[done..begin]);
+        let name = &words[begin + 1..bracket];
+        kept.push_str(&format!(
+            "<a href=\"{address}\" rel=\"noopener noreferrer\">{name}</a>"
+        ));
+        done = at + address.len() + 2;
+        at = done;
+    }
+    kept.push_str(&words[done..]);
+    kept
+}
+
 /// What may be in a line, once the line is escaped.
 fn inline(raw: &str) -> String {
     static CODE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new("`([^`]+)`").ok());
     static BOLD: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\*\*([^*]+)\*\*").ok());
-    static LINK: LazyLock<Option<Regex>> =
-        LazyLock::new(|| Regex::new(r"\[([^\]]+)\]\((https?://[^)\s\x1c-\x1f]+)\)").ok());
     let words = escaped(raw).into_owned();
     let words = replaced(CODE.as_ref(), words, "<code>${1}</code>");
     let words = replaced(BOLD.as_ref(), with_sums(&words), "<strong>${1}</strong>");
-    let link = "<a href=\"${2}\" rel=\"noopener noreferrer\">${1}</a>";
-    replaced(LINK.as_ref(), with_emphasis(&words), link)
+    with_links(&with_emphasis(&words))
 }
 
 /// The value of a digit of any script: each has its ten in a row, from the zero on.
@@ -190,6 +227,8 @@ fn alignment(cell: &str) -> Option<&'static str> {
     })
 }
 
+/// A row has the cells written in it and no more: filled up to the headings, a few lines would make
+/// a page of many times their size.
 fn row(cells: &[String], columns: &[&str], is_header: bool) -> String {
     let (tag, scope) = if is_header {
         ("th", " scope=\"col\"")
@@ -197,8 +236,8 @@ fn row(cells: &[String], columns: &[&str], is_header: bool) -> String {
         ("td", "")
     };
     let mut row = "<tr>".to_owned();
-    for (at, column) in columns.iter().enumerate() {
-        let words = cells.get(at).map_or_else(String::new, |cell| inline(cell));
+    for (cell, column) in cells.iter().zip(columns) {
+        let words = inline(cell);
         let class = match *column {
             "" => String::new(),
             column => format!(" class=\"text-{column}\""),
@@ -311,20 +350,85 @@ mod tests {
         }
     }
 
+    /// Texts that a page could grow from, or stand still at.
+    const PARTS: [&str; 33] = [
+        "[a](",
+        "&",
+        "1. a\n",
+        "[a](b)*c*`d`",
+        "~~a",
+        "[see [a](http://b)",
+        "[",
+        "*",
+        "**a",
+        "`",
+        "[a](http://",
+        "[a](http://b)",
+        "1*",
+        "|",
+        "[a]",
+        "a*b ",
+        "\"",
+        "\\|",
+        "||",
+        "|a",
+        "|:-:",
+        "|-",
+        ":-:|",
+        "- a\n1. a\n",
+        "- a\n",
+        "9) ",
+        "# a\n",
+        "```\n",
+        "> ",
+        "\n",
+        "|\n",
+        "|a\n|:-:\n\n",
+        "\u{661}. a\n",
+    ];
+
+    /// Holds a text to a page of at most 40 times its size, about what a line of `|` alone makes.
+    fn grows_no_faster(words: &str) {
+        let page = html(words);
+        let start: String = words.chars().take(60).collect();
+        assert!(
+            page.len() <= 40 * words.len() + 200,
+            "{} of {start:?}",
+            page.len()
+        );
+    }
+
+    #[test]
+    fn a_page_grows_with_its_text_alone() {
+        for (columns, rows) in [(1024, 2048), (4, 100), (1, 5000)] {
+            for row in ["|\n", "||\n", "a|\n"] {
+                let head = format!("{}\n{}\n", "|a".repeat(columns), "|:-:".repeat(columns));
+                grows_no_faster(&(head + &row.repeat(rows)));
+            }
+        }
+        for first in PARTS {
+            grows_no_faster(&first.repeat(500));
+            for second in PARTS {
+                grows_no_faster(&format!("{first}{second}").repeat(100));
+                grows_no_faster(&(first.repeat(100) + "\n" + &second.repeat(100)));
+            }
+        }
+        // The same texts on every run: a small generator with a fixed start.
+        let mut state = 8_u32;
+        for _ in 0..500 {
+            let mut words = String::new();
+            for _ in 0..200 {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                words.push_str(PARTS[(state >> 16) as usize % PARTS.len()]);
+            }
+            grows_no_faster(&words);
+        }
+    }
+
     #[test]
     fn no_text_takes_long() {
         let began = Instant::now();
-        for part in [
-            "[",
-            "*",
-            "**a",
-            "`",
-            "[a](http://",
-            "1*",
-            "|",
-            "[a]",
-            "a*b ",
-        ] {
+        for part in PARTS {
             html(&part.repeat(262_144 / part.len()));
         }
         assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
