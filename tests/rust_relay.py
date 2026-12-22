@@ -5,6 +5,7 @@ where names lead and what connections end at is answered here.
 """
 
 import contextlib
+import json
 import os
 import socket
 import threading
@@ -52,12 +53,13 @@ class Network[C](Protocol):
 
 @dataclass(frozen=True, slots=True)
 class World:
-    """The time and the chance a test gives the program instead of the computer's."""
+    """The time, the chance and the programs a test gives the program instead of the computer's."""
 
     now: Callable[[], float]
     sleep: Callable[[float], None]
     rng: random.Random
     wall: Callable[[], float] = time.time
+    run: Callable[[dict[str, Any]], dict[str, Any]] | None = None
 
     def answer(self, what: str, asked: list[str]) -> str | None:
         """Return what the program asked for, or None when it is not this world's to answer."""
@@ -72,6 +74,8 @@ class World:
             case "sample":
                 below, count = map(int, asked)
                 return " ".join(map(str, self.rng.sample(range(below), count)))
+            case "run" if self.run is not None:
+                return json.dumps(self.run(json.loads(" ".join(asked))))
             case _:
                 return None
 
@@ -79,8 +83,15 @@ class World:
 class Relay[C]:
     """Serves `network` to one test build of the program."""
 
-    def __init__(self, network: Network[C], folder: Path, world: World | None = None) -> None:
-        """Listen for one build, with a script in `folder` that starts it.
+    def __init__(
+        self,
+        network: Network[C],
+        folder: Path,
+        world: World | None = None,
+        *,
+        build: str | Path = RELAYED,
+    ) -> None:
+        """Listen for one `build`, with a script in `folder` that starts it.
 
         Without a `world` the program goes by the computer's own clock.
         """
@@ -98,7 +109,7 @@ class Relay[C]:
         clock = "test" if world is not None else "computer"
         start.write_text(
             f'#!/bin/sh\n[ "$1" = --version ] && exec echo {NAME} test protocol {PROTOCOL}\n'
-            f"exec {RELAYED} {self._server.getsockname()[1]} {networks} {clock}\n",
+            f"exec {build} {self._server.getsockname()[1]} {networks} {clock}\n",
             encoding="utf-8",
         )
         start.chmod(0o700)

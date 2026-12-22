@@ -845,6 +845,7 @@ dependencies = [
  "jarvis-log",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]
@@ -855,14 +856,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-system"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "rustix",
+ "tokio",
+]
+
+[[package]]
 name = "jarvis-tools"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "jarvis-program",
+ "jarvis-system",
+ "jarvis-tools-media",
  "jarvis-tools-spotify",
  "jarvis-tools-web",
  "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "jarvis-tools-media"
+version = "0.1.0"
+dependencies = [
+ "jarvis-program",
+ "jarvis-system",
+ "jarvis-tools-web",
+ "rustix",
  "serde",
  "serde_json",
  "tokio",
@@ -896,6 +921,7 @@ dependencies = [
  "bytes",
  "cookie_store",
  "flate2",
+ "getrandom 0.4.4",
  "http",
  "http-body-util",
  "hyper",
@@ -907,6 +933,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "subtle",
  "tokio",
  "tokio-rustls",
  "unicode-normalization",

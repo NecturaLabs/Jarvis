@@ -13,6 +13,8 @@ workspace = true
 [dependencies]
 anyhow = "=1.0.105"
 jarvis-program = { path = "../program" }
+jarvis-system = { path = "../system" }
+jarvis-tools-media = { path = "../tools-media" }
 jarvis-tools-spotify = { path = "../tools-spotify" }
 jarvis-tools-web = { path = "../tools-web" }
 rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }

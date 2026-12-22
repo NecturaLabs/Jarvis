@@ -39,7 +39,7 @@ from array import array
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
 
 from jarvis import paths
@@ -57,6 +57,7 @@ from jarvis.policy import Origin
 from jarvis.web.page import is_one_word
 from jarvis_host.audioerror import AudioError
 from jarvis_host.media import download
+from jarvis_host.media.download import LIMITS, say
 from jarvis_host.pc.files import FileRefusalError, open_regular
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
 from jarvis_host.pc.shell import SETPRIV, SYSTEMD_RUN, OpenRunner, run_in_scope
@@ -75,51 +76,56 @@ NAME = "watch_video"
 FFMPEG = "/usr/bin/ffmpeg"
 FFPROBE = "/usr/bin/ffprobe"
 BWRAP = download.BWRAP
-MAX_WATCH_S = 3600  # the longest stretch of video watched in one call
-MAX_FILE_BYTES = 8 * 1024**3  # a video file on the PC larger than this is not read
-MAX_DOWNLOAD_BYTES = 1_500_000_000  # every byte of one download, both ways, through its proxy
-DOWNLOAD_DEADLINE_S = 600.0
-DOWNLOAD_TRIES = 2  # a site's bot check that refused the first is asked once more
-BOT_CHECK_WAIT_S = 3.0
+MAX_WATCH_S: Final[int] = LIMITS["watched_s"]  # the longest stretch of video watched in one call
+# a video file on the PC larger than this is not read
+MAX_FILE_BYTES: Final[int] = LIMITS["file_bytes"]
+# every byte of one download, both ways, through its proxy
+MAX_DOWNLOAD_BYTES: Final[int] = LIMITS["watched_bytes"]
+DOWNLOAD_DEADLINE_S: Final[float] = LIMITS["watched_download_s"]
+# a site's bot check that refused the first is asked once more
+DOWNLOAD_TRIES: Final[int] = LIMITS["tries"]
+BOT_CHECK_WAIT_S: Final[float] = LIMITS["bot_check_wait_s"]
 # YouTube's bot check is asked per kind of player: these need no proof-of-origin token and were
 # served while the default ones were checked (2026-12-09), so the second try asks as them.
 OTHER_PLAYERS = ("--extractor-args", "youtube:player_client=web_embedded,android_vr")
-PROBE_DEADLINE_S = 30.0
-PASS_DEADLINE_S = 600.0  # one FFmpeg pass over the part watched
-MEMORY_MAX = "2G"
-TASKS_MAX = 256  # FFmpeg starts threads for each input, decoder and filter
-FRAMES = 8  # frames shown when the call does not say
-MAX_FRAMES = 16
-FRAME_SIDE = 1280  # pixels on a frame's longest side, as the model sees it: 720p's own
-MAX_FRAME_BYTES = 8 * 1024 * 1024
-SAMPLE_RATE = 16_000
+PROBE_DEADLINE_S: Final[float] = LIMITS["probe_s"]
+PASS_DEADLINE_S: Final[float] = LIMITS["pass_s"]  # one FFmpeg pass over the part watched
+MEMORY_MAX: Final[str] = LIMITS["memory"]
+# FFmpeg starts threads for each input, decoder and filter
+TASKS_MAX: Final[int] = LIMITS["watch_tasks"]
+FRAMES: Final[int] = LIMITS["frames"]  # frames shown when the call does not say
+MAX_FRAMES: Final[int] = LIMITS["most_frames"]
+# pixels on a frame's longest side, as the model sees it: 720p's own
+FRAME_SIDE: Final[int] = LIMITS["frame_side"]
+MAX_FRAME_BYTES: Final[int] = LIMITS["frame_bytes"]
+SAMPLE_RATE: Final[int] = LIMITS["sound_hz"]
 # The transcript is made, and marked, this many seconds at a time: in pieces of five minutes,
 # Whisper dropped most of the speech after a loud stretch (measured 2026-12-09 on a launch video).
-PIECE_S = 60
-SEARCH_S = 5  # a piece ends at the quietest moment within this many seconds of its mark
-QUIET_RMS = 30.0  # a piece this quiet throughout holds no speech: not transcribed
-TRANSCRIBE_FLOOR_S = 60.0  # Voxtype's time for one piece: at least this, and
-TRANSCRIBE_PER_S = 0.5  # this much per second of sound in it
-MAX_TRANSCRIPT_CHARS = 60_000
-NOT_HEARD = "(this part could not be transcribed)"
+PIECE_S: Final[int] = LIMITS["piece_s"]
+# a piece ends at the quietest moment within this many seconds of its mark
+SEARCH_S: Final[int] = LIMITS["search_s"]
+# a piece this quiet throughout holds no speech: not transcribed
+QUIET_RMS: Final[float] = LIMITS["quiet"]
+# Voxtype's time for one piece: at least this, and
+TRANSCRIBE_FLOOR_S: Final[float] = LIMITS["hear_s"]
+TRANSCRIBE_PER_S: Final[float] = LIMITS["hear_per_s"]  # this much per second of sound in it
+MAX_TRANSCRIPT_CHARS: Final[int] = LIMITS["transcript"]
+NOT_HEARD = say("watch", "unheard")
 # After two pieces in a row the rest is not tried: each may be waited for as long as a request.
-NOTHING_MORE_HEARD = "(nothing from here on could be transcribed)"
-CUT_SCENE = 0.30  # FFmpeg's scene score above which a frame starts a new shot
-KEEP_PROBE = 262_144  # bytes of FFprobe's answer kept
-KEEP_PASS = 16_384
+NOTHING_MORE_HEARD = say("watch", "unheard_on")
+# FFmpeg's scene score above which a frame starts a new shot
+CUT_SCENE: Final[float] = LIMITS["scene"]
+KEEP_PROBE: Final[int] = LIMITS["kept_probe"]  # bytes of FFprobe's answer kept
+KEEP_PASS: Final[int] = LIMITS["kept_output"]
 SOURCE_IN = "/in/video"  # where the sandbox sees a file on the PC
 VOXTYPE_SETTINGS = "voxtype-video.toml"
 FACTS_FILE, CUTS_FILE, SOUND_FILE = "facts.json", "cuts.txt", "sound.raw"
 MILLION = 1_000_000
+BUSY = say("watch", "busy")
 WATCHING = threading.Lock()  # one video at a time in this process, whichever channel asks
 LOCK_FILE = ".watching"  # and in the work folder, across Jarvis and the web chat's server
 RELAY: Callable[[dict[str, Any]], Result] | None = None  # set by the web chat worker only
 NOT_WATCHED = "only a web address (http or https) or a video file on this PC can be watched."
-BUSY = "another video is being watched; one is watched at a time. Ask again after it."
-TOO_LONG = (
-    "That video is {length} long; I watch at most an hour of one at a time. Say which part "
-    "(start and end) to watch."
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,6 +151,11 @@ class Facts:
     comments: int | None = None
 
 
+def at_home(path: Path) -> bool:
+    """Return whether a file is one of the user's own."""
+    return path.is_relative_to(Path.home())
+
+
 def clock(seconds: float) -> str:
     """Return `seconds` as a clock reading: `4:07`, or `1:02:30` from an hour."""
     whole = max(0, int(seconds))
@@ -153,7 +164,7 @@ def clock(seconds: float) -> str:
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
-def _frame_name(seconds: float) -> str:
+def frame_name(seconds: float) -> str:
     """Return a frame's name, in characters a picture note keeps (`look_content` drops `:`)."""
     whole = max(0, int(seconds))
     minutes, secs = divmod(whole, 60)
@@ -169,13 +180,11 @@ def window(duration: float, start: int | None, end: int | None) -> tuple[float, 
     begin = float(start or 0)
     stop = duration if end is None else min(float(end), duration)
     if begin >= duration:
-        msg = f"the video is only {clock(duration)} long; give a start before its end."
-        raise OperationError(msg)
+        raise OperationError(say("watch", "late_start", length=clock(duration)))
     if stop <= begin:
-        msg = "the end must come after the start."
-        raise OperationError(msg)
+        raise OperationError(say("watch", "early_end"))
     if stop - begin > MAX_WATCH_S:
-        raise OperationError(TOO_LONG.format(length=clock(stop - begin)))
+        raise OperationError(say("watch", "too_long", length=clock(stop - begin)))
     return begin, stop
 
 
@@ -246,8 +255,7 @@ def parse_probe(text: str) -> Probe:
     except TypeError, ValueError:
         duration = 0.0
     if not math.isfinite(duration) or duration <= 0 or not (video or audio):
-        msg = "that is not a video or recording I can read."
-        raise OperationError(msg)
+        raise OperationError(say("watch", "unreadable"))
     width = int(video[0].get("width") or 0) if video else 0
     height = int(video[0].get("height") or 0) if video else 0
     return Probe(duration, bool(video), bool(audio), width, height)
@@ -411,10 +419,10 @@ def _sound(path: Path) -> array[int]:
     return samples_of(download.read_regular(path, (MAX_WATCH_S + 60) * SAMPLE_RATE * 2) or b"")
 
 
-def _reason(status: int | None, output: str) -> str:
+def reason(status: int | None, output: str) -> str:
     """Return why yt-dlp failed, in `media_download`'s words, with this tool's own length."""
     reason = download.reason(status, output)
-    return "it is live, a playlist, or longer than an hour" if "longer than" in reason else reason
+    return say("why", "filter_watched") if reason == say("why", "filter") else reason
 
 
 def _cuts(path: Path) -> int:
@@ -457,24 +465,23 @@ class Watched:
         whole = begin <= 0 and stop >= self.probe.duration
         watched = "" if whole else f" Watched {clock(begin)} to {clock(stop)}."
         if not self.probe.audio:
-            spoken = "It has no sound."
+            spoken = say("watch", "no_sound")
         elif self.transcript:
-            spoken = f"What it says:\n{self.transcript}"
+            spoken = say("watch", "speech", words=self.transcript)
         else:
-            spoken = "No speech was heard in it."
+            spoken = say("watch", "no_speech")
         if not self.probe.video:
-            seen = "It has no pictures (sound only)."
+            seen = say("watch", "no_pictures")
         elif self.shown:
             names = ", ".join(p.name for p in self.shown)
-            seen = f"{len(self.shown)} frames follow, in order: {names}."
+            seen = say("watch", "frames", count=len(self.shown), names=names)
         else:
-            seen = "No frame could be taken from it."
+            seen = say("watch", "no_frames")
         return Result(
             f"{head}{watched}\n{spoken}\n{seen}",
             Origin.WEB if host else Origin.FILE,
             looks=self.shown,
-            note="Answer from the transcript and the frames; do not watch it again for the same "
-            "question.",
+            note=say("watch", "note"),
         )
 
 
@@ -491,7 +498,7 @@ class Watcher:
         proxy: Callable[[], EgressProxy] = lambda: EgressProxy(max_bytes=MAX_DOWNLOAD_BYTES),
         work: Callable[[], Path] = lambda: paths.state_dir() / "video",
         lock: Callable[[], Path] = lambda: paths.live_state_dir() / "video" / LOCK_FILE,
-        single: Callable[[Path], bool] = lambda path: path.is_relative_to(Path.home()),
+        single: Callable[[Path], bool] = at_home,
         sockets: Callable[[], Path] = paths.runtime_dir,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -679,8 +686,7 @@ class Watcher:
         """
         ran = self._sandboxed("probe", probe_command(job.seen), job, PROBE_DEADLINE_S, KEEP_PROBE)
         if ran.status != 0:
-            msg = "that is not a video or recording I can read."
-            raise OperationError(msg)
+            raise OperationError(say("watch", "unreadable"))
         return parse_probe(ran.output)
 
     def _pass(self, job: Job, probe: Probe, part: tuple[float, float]) -> int | None:
@@ -693,12 +699,9 @@ class Watcher:
         ran = self._sandboxed("sound", argv, job, PASS_DEADLINE_S, KEEP_PASS)
         if ran.status != 0:
             log.warning("FFmpeg's sound pass ended with status %s", ran.status)
-            msg = (
-                "the video could not be read through"
-                if ran.status is not None
-                else "reading the video took too long"
+            raise OperationError(
+                say("watch", "not_through" if ran.status is not None else "too_slow")
             )
-            raise OperationError(msg)
         return _cuts(job.folder / CUTS_FILE) if probe.video else None
 
     def _frames(self, job: Job, moments: Sequence[float]) -> list[Picture]:
@@ -714,7 +717,7 @@ class Watcher:
                 continue
             try:
                 shown.append(
-                    prepare(data, _frame_name(moment), max_side=FRAME_SIDE, drop_metadata=True)
+                    prepare(data, frame_name(moment), max_side=FRAME_SIDE, drop_metadata=True)
                 )
             except PictureError:
                 log.warning("a frame FFmpeg wrote could not be read as a picture")
@@ -731,8 +734,7 @@ class Watcher:
         request = current_request()
         for first, end in pieces(samples):
             if request is not None and request.cancelled():
-                msg = "watching the video was stopped."
-                raise OperationStoppedError(msg)
+                raise OperationStoppedError(say("watch", "stopped"))
             piece = samples[first:end]
             if quiet(piece):
                 continue
@@ -798,8 +800,8 @@ def _opened(path: Path, *, single: bool) -> tuple[int, Path]:
         raise OperationError(str(exc)) from exc
     if info.st_size > MAX_FILE_BYTES:
         os.close(fd)
-        msg = f"{path.name} is too large to watch (over {MAX_FILE_BYTES // 1024**3} GB)."
-        raise OperationError(msg)
+        size = MAX_FILE_BYTES // 1024**3
+        raise OperationError(say("watch", "too_large", name=path.name, size=size))
     return fd, path
 
 
@@ -815,12 +817,11 @@ def _fetched(ran: Ran, folder: Path) -> tuple[Path, Facts]:
     """
     if ran.status != 0:
         log.warning("yt-dlp ended %s while fetching a video to watch", ran.status)
-        msg = f"I couldn't get that video: {_reason(ran.status, ran.output)}."
-        raise OperationError(msg)
+        why = reason(ran.status, ran.output)
+        raise OperationError(say("watch", "no_video", why=why))
     made = download.only_file(folder)
     if made is None:
-        msg = "I couldn't get that video: it was not one video."
-        raise OperationError(msg)
+        raise OperationError(say("watch", "no_video", why=say("watch", "not_one")))
     said = (download.read_regular(folder / FACTS_FILE, 65_536) or b"").decode(errors="replace")
     return made, parse_facts(said)
 
@@ -887,10 +888,3 @@ def _transcriber(audio: AudioConfig) -> Callable[[bytes, float], str]:
         )
 
     return heard
-
-
-def operations(
-    audio: AudioConfig, admit: Callable[[str], str], readable: Callable[[str], Path]
-) -> list[Operation]:
-    """Return `watch_video`, over what `admit` and `readable` allow."""
-    return Watcher(admit, readable, transcriber(audio)).operations()

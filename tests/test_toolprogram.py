@@ -116,9 +116,11 @@ def test_a_call_is_answered_and_the_program_starts_once(program: Make) -> None:
     assert (second["session"], second["setting"]) == ("s", {"b": 2})
 
 
-def test_the_program_gets_nothing_of_this_process(
+def test_the_program_gets_nothing_of_this_process_but_the_way_to_systemd(
     program: Make, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    for name in hostprogram.SESSION:  # it runs videos' programs in scopes of the user's
+        monkeypatch.setenv(name, "/nonexistent")
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
     monkeypatch.setenv("JARVIS_TEST_SECRET", "x")
     script = program(
@@ -129,7 +131,8 @@ def test_the_program_gets_nothing_of_this_process(
     said = _ask(script.link)
 
     assert said is not None
-    assert [name for name in said["env"] if name != "LC_CTYPE"] == []  # Python's own, in the script
+    ours = [name for name in said["env"] if name != "LC_CTYPE"]  # Python's own, in the script
+    assert ours == sorted(hostprogram.SESSION)
     assert said["cwd"] == "/"
     # The socket, its errors, nowhere for output, and the listing itself; Python opens the script.
     assert len(said["files"]) <= 5
@@ -143,9 +146,11 @@ def test_a_conversation_that_ends_while_the_program_starts_does_not_block_it(
     assert _ask(script.link) == {}
     start = hostprogram.start
 
-    def start_and_forget(path: Path, theirs: socket.socket) -> hostprogram.Process:
+    def start_and_forget(
+        path: Path, theirs: socket.socket, *, session: bool
+    ) -> hostprogram.Process:
         script.link.forget("s")
-        return start(path, theirs)
+        return start(path, theirs, session=session)
 
     monkeypatch.setattr(hostprogram, "start", start_and_forget)
     again = threading.Thread(target=_ask, args=(script.link,), daemon=True)
@@ -617,7 +622,7 @@ def test_the_program_is_the_default_and_python_alone_is_chosen_by_name(tmp_path:
         pages=PageReader(http),
     )
     assert Config().tools.web == "rust"
-    alone = Config(tools=ToolsConfig(web="python", spotify="python"))
+    alone = Config(tools=ToolsConfig(web="python", spotify="python", media="python"))
     assert chosen_clients(alone, python) is python
     config = Config(tools=ToolsConfig(program=str(tmp_path / "mine")))
 
@@ -633,15 +638,22 @@ def test_the_program_is_the_default_and_python_alone_is_chosen_by_name(tmp_path:
 
 def test_the_doctor_says_whether_the_chosen_program_can_be_used(program: Make) -> None:
     script = program(_SILENT)
-    config = Config(tools=ToolsConfig(web="rust", spotify="python", program=str(script.path)))
+    config = Config(
+        tools=ToolsConfig(web="rust", spotify="python", media="python", program=str(script.path))
+    )
 
     assert doctor.tools_program_check(config) == (
         [(True, "the Rust program for web tools", "")],
         [],
     )
-    both = Config(tools=ToolsConfig(web="rust", spotify="rust", program=str(script.path)))
+    both = Config(
+        tools=ToolsConfig(web="rust", spotify="rust", media="python", program=str(script.path))
+    )
     (((_, what, _),), _) = doctor.tools_program_check(both)
     assert what == "the Rust program for web tools and Spotify"
+    every = both.model_copy(update={"tools": both.tools.model_copy(update={"media": "rust"})})
+    (((_, what, _),), _) = doctor.tools_program_check(every)
+    assert what == "the Rust program for web tools, Spotify and videos"
     script.path.write_text("not a program", encoding="utf-8")
     ((ok, what, fix),), _ = doctor.tools_program_check(config)
     assert not ok
@@ -651,7 +663,7 @@ def test_the_doctor_says_whether_the_chosen_program_can_be_used(program: Make) -
     checks, (note,) = doctor.tools_program_check(config)
     assert not checks
     assert "there is no program at" in note
-    alone = Config(tools=ToolsConfig(web="python", spotify="python"))
+    alone = Config(tools=ToolsConfig(web="python", spotify="python", media="python"))
     assert doctor.tools_program_check(alone) == ([], [])
 
 

@@ -41,18 +41,20 @@ and serves alone.
 ## `tools`: `jarvis-tools`
 
 Runs tools for the Python side ([ADR 0072](../docs/adr/0072-the-web-tools-move-to-rust.md)): the time and the
-weather whole, every request of web search, page reading and Reddit, and everything on Spotify
-([ADR 0075](../docs/adr/0075-spotify-moves-to-rust.md)). Python starts it with its first call when `[tools] web` or
-`[tools] spotify` is `rust` ([configuration](../docs/configuration.md#tools-tools-run-by-the-rust-program)).
+weather whole, every request of web search, page reading and Reddit, everything on Spotify
+([ADR 0075](../docs/adr/0075-spotify-moves-to-rust.md)), and downloading and watching videos
+([ADR 0076](../docs/adr/0076-videos-move-to-rust.md)). Python starts it with its first call when `[tools] web`,
+`spotify` or `media` is `rust` ([configuration](../docs/configuration.md#tools-tools-run-by-the-rust-program)).
 
 | File | Holds |
 |---|---|
 | `host-rs/tools/src/lib.rs` | The private socket to Python and its messages |
-| `host-rs/tools/examples/relayed.rs` | A build for tests whose network ends at a local server, which may also be its clock. Never installed. |
+| `host-rs/tools/examples/relayed.rs` | A build for tests whose network ends at a local server, which may also be its clock and stand in for the programs it starts. Never installed. |
 | `tools-web/src/lib.rs` | `Web::call`, one tool call and its answer |
 | `tools-web/src/guard.rs` | Which addresses may be reached |
 | `tools-web/src/address.rs` | Reading, checking and joining web addresses |
 | `tools-web/src/client.rs`, `wire.rs` | HTTP/1.1 and HTTP/2, TLS, names and sockets |
+| `tools-web/src/proxy.rs` | The only way out of a download's sandbox: public addresses, a credential and one count of bytes |
 | `tools-web/src/body.rs` | A body up to its limit, decompressed |
 | `tools-web/src/page.rs` | One page or picture, a checked redirect at a time, and cookies |
 | `tools-web/src/search.rs`, `archive.rs` | SearXNG, and Reddit's archive with its pauses |
@@ -63,11 +65,21 @@ weather whole, every request of web search, page reading and Reddit, and everyth
 | `tools-spotify/src/api.rs`, `net.rs` | Requests to Spotify: what is sent again and what never is, limits, the library |
 | `tools-spotify/src/tokens.rs` | The saved login, renewed under the lock Python takes too |
 | `tools-spotify/src/world.rs`, `facts.rs`, `failed.rs`, `log.rs` | Time and chance, the shared facts, failures, the log |
+| `tools-media/src/lib.rs` | `Media::download` and `Media::watch`, and what they ask of Python |
+| `tools-media/src/ytdlp.rs`, `sandbox.rs` | yt-dlp's command, its sandbox and why it failed |
+| `tools-media/src/bridge.rs` | `jarvis-tools bridge`: what runs in that sandbox and leads to the proxy |
+| `tools-media/src/download.rs` | One download into the user's folder |
+| `tools-media/src/watch.rs`, `video.rs` | One video watched: its sound, frames and facts, and what FFprobe and FFmpeg are asked |
+| `system/src/scope.rs` | A program in a systemd scope: its time, its output and its end |
+| `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
 
 `lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:
-raise `PROTOCOL` in both when a message changes. Words, limits and tables come from `contracts/web.json`
-and `contracts/spotify.json`. `tools-web` and `tools-spotify` know nothing of the socket, so the engine can use them
-as libraries.
+raise `PROTOCOL` in both when a message changes. Words, limits and tables come from `contracts/`:
+`web.json`, `spotify.json`, `media.json` and `files.json`. The `tools-` libraries and `system` know nothing of the
+socket, so the engine can use them.
+
+Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:
+`cargo test -p jarvis-system -- --ignored`, and `tests/test_media_program.py` with `-m local` and `JARVIS_TOOLS_RELAYED` set as below.
 
 ## `engine`: `jarvis-engine`
 
@@ -89,10 +101,11 @@ export JARVIS_TOOLS_RELAYED=$PWD/host-rs/target/release/examples/relayed
 uv run pytest -p rust_web_plugin tests/test_web.py tests/test_web_ops.py tests/test_web_fallbacks.py
 uv run pytest -p rust_spotify_plugin tests/test_spotify_ops.py tests/test_spotify_more.py tests/test_spotify_shortcuts.py
 uv run pytest tests/test_spotify_program.py
+uv run pytest -p rust_media_plugin tests/test_media_download.py tests/test_media_watch.py
 ~~~
 
-The `-p` commands run the web server's own tests with `jarvis-web` in front, and the web tools' and Spotify's with
-`jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
+The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify and
+the media tools with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
 moments. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
 (`tests/test_spotify_cases.py`), and `contracts/cases/web_*.json` holds what both languages must do with addresses,
 redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py` run it.

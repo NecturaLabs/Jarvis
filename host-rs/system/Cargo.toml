@@ -1,0 +1,19 @@
+[package]
+name = "jarvis-system"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "What several tools need of the computer: a program in a scope of its own, a file opened without links"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+getrandom = "=0.4.4"
+rustix = { version = "=1.1.6", features = ["event", "fs", "process", "time"] }
+tokio = { version = "=1.54.2", features = ["sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "=1.54.2", features = ["macros", "rt"] }
