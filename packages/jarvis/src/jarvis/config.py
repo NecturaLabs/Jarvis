@@ -37,7 +37,7 @@ from jarvis.bounds import MAX_SPEECH_SPEED, MIN_SPEECH_SPEED
 from jarvis.config_merge import changed_since, merge_toml
 from jarvis.config_testers import TestersConfig
 from jarvis.config_tools import ToolsConfig
-from jarvis.config_webchat import WebchatConfig
+from jarvis.config_webchat import WebchatConfig, whole_path
 from jarvis.filedefaults import (
     DEFAULT_WORKSPACE,
     DESKTOP_SETTINGS,
@@ -133,8 +133,8 @@ class ModelConfig(_Section):
 CHAT_MEMORY_FLOOR = 5000
 
 
-class AgentConfig(_Section):
-    """How much one spoken request may do, and how much of the talk Jarvis remembers.
+class RequestConfig(_Section):
+    """How much one request may do, and how much of the talk Jarvis remembers.
 
     `reply_tokens` caps what the model writes in one go, so a reply is kept short by the model,
     never cut afterwards. `memory_tokens` is the room the remembered conversation may take of the
@@ -178,7 +178,18 @@ class AgentConfig(_Section):
         return self
 
 
-class ChatConfig(AgentConfig):
+class AgentConfig(RequestConfig):
+    """How much one spoken request may do, and what works out the requests of every channel.
+
+    With `engine = "rust"` the program `jarvis-engine` does, but for words heard in PC audio
+    (ADR 0071). `engine_program` names it; empty: the one built in the checkout.
+    """
+
+    engine: Literal["python", "rust"] = "rust"
+    engine_program: Annotated[str, AfterValidator(whole_path)] = ""
+
+
+class ChatConfig(RequestConfig):
     """The same limits for typed requests (Jarvis Web, ACP), with room for longer, written work."""
 
     max_steps: int = Field(default=30, ge=1, le=100)

@@ -1,5 +1,6 @@
 """Read-only HTML viewer pages for shared workspace artifacts (markdown, HTML, code).
 
+The pages are written in `contracts/pages.json`, for this server and the Rust program.
 Every piece of user content is escaped; shared HTML artifacts render exclusively inside a
 sandboxed `<iframe sandbox="" srcdoc="...">` so untrusted scripts or forms cannot run against
 the Jarvis web origin or touch cookies.
@@ -9,12 +10,16 @@ from __future__ import annotations
 
 import html
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
+
+from jarvis import contract
 
 if TYPE_CHECKING:
     from jarvis_host.webchat.artifact_store import ArtifactShare, ViewerIdentity
 
-_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+_PAGES: Final = {name: "\n".join(lines) for name, lines in contract.PAGES["artifact"].items()}
+# Both parts end early: a search that ran on to the text's end from each `[` would take minutes.
+_LINK_RE = re.compile(r"\[([^\[\]]+)\]\((https?://[^)\s]{1,2048}+)\)")
 _INLINE_CODE_RE = re.compile(r"`([^`]+)`")
 _BOLD_RE = re.compile(r"\*\*([^*]+)\*\*")
 _NUMBER_STARS_RE = re.compile(r"(?<=[0-9])\*{1,2}(?=[0-9])")  # `2*3` and `2**3`, not emphasis
@@ -51,10 +56,10 @@ def _table_row(cells: list[str], aligns: list[str], *, header: bool = False) -> 
     tag = "th" if header else "td"
     scope = ' scope="col"' if header else ""
     fields = []
-    for index, align in enumerate(aligns):
-        value = _inline_markdown(cells[index]) if index < len(cells) else ""
+    # Only the cells a row has: one for every column would let a small text fill the memory.
+    for cell, align in zip(cells, aligns, strict=False):
         alignment = f' class="text-{align}"' if align else ""
-        fields.append(f"<{tag}{scope}{alignment}>{value}</{tag}>")
+        fields.append(f"<{tag}{scope}{alignment}>{_inline_markdown(cell)}</{tag}>")
     return f"<tr>{''.join(fields)}</tr>"
 
 
@@ -146,34 +151,13 @@ def render_markdown_html(text: str) -> str:
 
 
 def _page_shell(title: str, body: str, *, header_right: str = "") -> bytes:
-    safe_title = html.escape(title or "Artifact")
-    page = (
-        "<!doctype html>\n"
-        '<html lang="en">\n'
-        "<head>\n"
-        '  <meta charset="utf-8">\n'
-        '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        '  <meta name="color-scheme" content="light dark">\n'
-        f"  <title>{safe_title} · Jarvis Artifact</title>\n"
-        '  <link rel="icon" href="/mark.svg" type="image/svg+xml">\n'
-        '  <script src="/theme.js"></script>\n'
-        '  <link rel="stylesheet" href="/chat.css">\n'
-        "</head>\n"
-        "<body>\n"
-        '  <div class="doc-shell">\n'
-        '    <header class="doc-bar">\n'
-        '      <span class="brand"><span class="wordmark" translate="no">Jarvis</span>'
-        "Artifact</span>\n"
-        f"      {header_right}\n"
-        "    </header>\n"
-        '    <main class="document" tabindex="-1">\n'
-        f"{body}\n"
-        "    </main>\n"
-        "  </div>\n"
-        "</body>\n"
-        "</html>\n"
-    )
+    safe_title = html.escape(title or _PAGES["untitled"])
+    page = _PAGES["page"].format(title=safe_title, body=body, right=header_right)
     return page.encode("utf-8")
+
+
+def _who(viewer: ViewerIdentity) -> str:
+    return html.escape(viewer.email or viewer.discord_id or viewer.name)
 
 
 def render_artifact_page(
@@ -185,32 +169,16 @@ def render_artifact_page(
 ) -> bytes:
     """Render a read-only viewer page for markdown, sandboxed HTML, or code."""
     label = share.title or share.path.rsplit("/", 1)[-1]
-    safe_title = html.escape(label)
-    safe_path = html.escape(share.path)
-    safe_kind = html.escape(kind)
-    if kind == "markdown":
-        rendered = f'<article class="artifact-markdown">{render_markdown_html(content)}</article>'
-    elif kind == "html":
-        escaped_doc = html.escape(content, quote=True)
-        rendered = (
-            f'<iframe title="{safe_title}" class="artifact-frame" '
-            f'sandbox="" srcdoc="{escaped_doc}"></iframe>'
-        )
-    else:
-        rendered = f'<pre class="artifact-code"><code>{html.escape(content)}</code></pre>'
+    title = html.escape(label)
+    shown = render_markdown_html(content) if kind == "markdown" else html.escape(content)
     right = ""
     if viewer is not None:
-        who = html.escape(viewer.email or viewer.discord_id or viewer.name)
-        target = html.escape(share.id, quote=True)
-        right = (
-            f'<form method="post" action="/artifact-auth/logout?artifact={target}">'
-            f'<span class="version-note">{who} · View only</span> '
-            '<button type="submit" class="plain">Sign out</button></form>'
-        )
-    body = (
-        f"<h1>{safe_title}</h1>\n"
-        f'<p class="version-note">{safe_path} · {safe_kind} · Read-only view</p>\n'
-        f"{rendered}"
+        right = _PAGES["visitor"].format(who=_who(viewer), id=html.escape(share.id))
+    body = _PAGES["artifact"].format(
+        title=title,
+        path=html.escape(share.path),
+        kind=html.escape(kind),
+        content=_PAGES.get(kind, _PAGES["code"]).format(title=title, content=shown),
     )
     return _page_shell(label, body, header_right=right)
 
@@ -223,38 +191,17 @@ def render_signin_gate(
     viewer: ViewerIdentity | None = None,
 ) -> bytes:
     """Render the isolated view-only sign-in gate for a whitelisted artifact."""
-    safe_id = html.escape(artifact_id, quote=True)
-    buttons: list[str] = []
-    if google:
-        buttons.append(
-            f'<a class="primary" href="/artifact-auth/google/start?artifact={safe_id}">'
-            "Sign in with Google</a>"
-        )
-    if discord:
-        buttons.append(
-            f'<a class="primary" href="/artifact-auth/discord/start?artifact={safe_id}">'
-            "Sign in with Discord</a>"
-        )
-    providers_available = bool(buttons)
+    safe_id = html.escape(artifact_id)
+    names = [name for name, has in (("google", google), ("discord", discord)) if has]
+    unavailable = "" if names else _PAGES["unavailable"]
+    notice = _PAGES["signed_out"]
     if viewer is not None:
-        who = html.escape(viewer.email or viewer.discord_id or viewer.name)
-        notice = (
-            f'<p class="artifact-gate-notice">Signed in as <strong>{who}</strong>'
-            ", which is not on this artifact's "
-            "share list.</p>"
-        )
-        buttons.append(
-            f'<form method="post" action="/artifact-auth/logout?artifact={safe_id}">'
-            '<button type="submit" class="artifact-gate-switch">'
-            "Sign out and try another account</button></form>"
-        )
-    else:
-        notice = (
-            "<p>This shared artifact is restricted to specific people. Sign in below to view it. "
-            "This sign-in is view-only and separate from Jarvis chat access.</p>"
-        )
-    actions = " ".join(buttons)
-    unavailable = "" if providers_available else "<p>No sign-in provider is configured.</p>"
-    action_group = f'<div class="artifact-gate-actions">{actions}</div>' if actions else ""
-    body = f"<h1>Sign in to view artifact</h1>\n{notice}\n{unavailable}{action_group}"
-    return _page_shell("Sign in to view artifact", body)
+        names.append("switch")
+        notice = _PAGES["signed_in"].format(who=_who(viewer))
+    actions = " ".join(_PAGES[name].format(id=safe_id) for name in names)
+    body = _PAGES["gate"].format(
+        notice=notice,
+        unavailable=unavailable,
+        actions=_PAGES["actions"].format(actions=actions) if actions else "",
+    )
+    return _page_shell(_PAGES["gate_title"], body)

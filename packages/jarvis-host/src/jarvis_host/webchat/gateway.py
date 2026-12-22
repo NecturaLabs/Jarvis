@@ -21,7 +21,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Final, Protocol
 from uuid import uuid4
 
 from jarvis import contract
@@ -48,8 +48,10 @@ LOG = logging.getLogger(__name__)
 MODELS = "/gateway/v1/models"
 COMPLETIONS = "/gateway/v1/chat/completions"
 USAGE = "/gateway/v1/usage"
+TEXTS: dict[str, str] = contract.TEXTS["gateway"]
 GATEWAY_ROUTES = frozenset({MODELS, COMPLETIONS, USAGE, *WEB_ROUTES})
-MAX_CALL_BODY: int = contract.LIMITS["model_call"]["bytes"]  # a conversation with its pictures
+_CALL: Final = contract.LIMITS["model_call"]
+MAX_CALL_BODY: int = _CALL["bytes"]  # a conversation with its pictures
 BODY_S = 60.0  # the whole body arrives within this
 WRITE_S = 30.0
 BUSY_RETRY_S = 2
@@ -61,12 +63,12 @@ STANDING_REFUSALS: dict[str, tuple[int, str, str]] = {
     "revoked": (
         HTTPStatus.UNAUTHORIZED,
         "invalid_token",
-        "This account no longer has access. Ask the owner, then run jarvis login.",
+        TEXTS["revoked"],
     ),
     "terms": (
         HTTPStatus.FORBIDDEN,
         "terms",
-        "Accept the terms of use in the web chat first, then try again.",
+        TEXTS["terms"],
     ),
     "paused": (HTTPStatus.FORBIDDEN, "paused", PAUSED),
     "maintenance": (HTTPStatus.SERVICE_UNAVAILABLE, "maintenance", maintenance.WORDS),
@@ -216,6 +218,47 @@ def error(message: str, kind: str, **more: object) -> dict[str, object]:
     return {"error": {"message": message, "type": kind, **more}}
 
 
+def _messages(raw: object) -> list[dict[str, Any]] | None:
+    """The messages of a call made anew from what each may hold, or None when one holds more.
+
+    The model server may open a path or an address in a message by itself, on the owner's PC and
+    network. So a picture is here as its own bytes, and nothing unknown goes on.
+    """
+    if not isinstance(raw, list) or not raw:
+        return None
+    messages = [known for message in raw if (known := _message(message)) is not None]
+    return messages if len(messages) == len(raw) else None
+
+
+def _message(raw: object) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    message = {name: raw[name] for name in _CALL["message_fields"] if name in raw}
+    for name, value in message.items():
+        parts = {"content": _is_part, "tool_calls": _is_object}.get(name)
+        if isinstance(value, list) and parts is not None:
+            if not all(map(parts, value)):
+                return None
+        elif not (value is None or (isinstance(value, str) and name != "tool_calls")):
+            return None
+    return message
+
+
+def _is_object(value: object) -> bool:
+    return isinstance(value, dict)
+
+
+def _is_part(part: object) -> bool:
+    """Whether it is a text, or a picture that is here itself."""
+    match part:
+        case {"type": "text", "text": str(), **more}:
+            return not more
+        case {"type": "image_url", "image_url": {"url": str(url), **beside}, **more}:
+            return url.startswith("data:image/") and not beside and not more
+        case _:
+            return False
+
+
 def _counted_guess(body: dict[str, Any], pieces: int) -> Spent:
     """What a call cost when its computer left before Strata said: the body's size, the pieces."""
     size = len(json.dumps(body.get("messages", [])))
@@ -263,7 +306,7 @@ class Gateway:
         if computer is None:
             return (
                 HTTPStatus.UNAUTHORIZED,
-                error("Sign in again with jarvis login.", "invalid_token"),
+                error(TEXTS["sign_in"], "invalid_token"),
                 (("WWW-Authenticate", 'Bearer error="invalid_token"'),),
             )
         state = standing(computer.profile)
@@ -314,9 +357,7 @@ class Gateway:
         except ModelError, ValueError, AttributeError, OSError:
             listed = None
         if listed is None:
-            exchange.answer(
-                HTTPStatus.BAD_GATEWAY, error("The model server is not answering.", "upstream")
-            )
+            exchange.answer(HTTPStatus.BAD_GATEWAY, error(TEXTS["model_silent"], "upstream"))
             return
         data = []
         if isinstance(listed, list) and listed and isinstance(listed[0], dict):
@@ -335,14 +376,21 @@ class Gateway:
         exchange.answer(HTTPStatus.OK, {"object": "list", "data": data})
 
     def prepared(self, body: dict[str, Any]) -> dict[str, Any] | None:
-        """The call as it goes to Strata: the owner's model, no pinned prefix, a capped reply.
+        """The call as it goes to Strata: the owner's model, nothing set of Strata, a capped reply.
 
-        None when it is no chat completion at all.
+        None when it is no chat completion at all, or holds what the model server might open.
         """
-        messages = body.get("messages")
-        if not isinstance(messages, list) or not messages:
+        messages = _messages(body.get("messages"))
+        if messages is None:
             return None
-        sent = {key: value for key, value in body.items() if key not in {"strata_prefix", "n"}}
+        sent = {name: body[name] for name in _CALL["fields"] if name in body}
+        sent["messages"] = messages
+        if (chosen := sent.get("chat_template_kwargs")) is not None:
+            known = chosen if isinstance(chosen, dict) else {}
+            fields = _CALL["template_fields"]
+            sent["chat_template_kwargs"] = {
+                name: known[name] for name in fields if isinstance(known.get(name), bool)
+            }
         model = self.chat.model
         sent["model"] = model.config.model
         if isinstance(effort := sent.get("reasoning_effort"), str):
@@ -356,25 +404,21 @@ class Gateway:
                 sent[key] = cap
         if sent.get("stream") is True:
             sent["stream_options"] = {"include_usage": True}
-        else:
-            sent.pop("stream_options", None)
         return sent
 
     def _complete(self, exchange: CompletionExchange, computer: Computer, used: Usage) -> None:
         try:
             body = self.prepared(exchange.read_json())
-        except ValueError, TimeoutError:
+        except ValueError, TimeoutError, RecursionError:
             body = None
         if body is None:
-            exchange.answer(
-                HTTPStatus.BAD_REQUEST, error("Send a chat completion.", "invalid_request")
-            )
+            exchange.answer(HTTPStatus.BAD_REQUEST, error(TEXTS["no_call"], "invalid_request"))
             return
         line_key = f"{computer.profile}:cli"
         if self.chat.holds(line_key):
             exchange.answer(
                 HTTPStatus.CONFLICT,
-                error("Another call from this account is still running.", "busy"),
+                error(TEXTS["running"], "busy"),
                 (("Retry-After", str(BUSY_RETRY_S)), ("Jarvis-Dispatch", "not-started")),
             )
             return
@@ -399,7 +443,7 @@ class Gateway:
             call.busy = True
             exchange.answer(
                 HTTPStatus.SERVICE_UNAVAILABLE,
-                error("The server is busy. Try again shortly.", "busy"),
+                error(TEXTS["busy"], "busy"),
                 (("Retry-After", str(BUSY_RETRY_S)), ("Jarvis-Dispatch", "not-started")),
             )
             return
@@ -427,15 +471,13 @@ class Gateway:
         except RelayConnectError:
             exchange.answer(
                 HTTPStatus.SERVICE_UNAVAILABLE,
-                error("Could not connect to the model server.", "upstream"),
+                error(TEXTS["model_unreached"], "upstream"),
                 (("Retry-After", str(BUSY_RETRY_S)), ("Jarvis-Dispatch", "not-started")),
             )
             return
         except ModelError, OSError:
             LOG.warning("a gateway call could not reach the model server")
-            exchange.answer(
-                HTTPStatus.BAD_GATEWAY, error("The model server is not answering.", "upstream")
-            )
+            exchange.answer(HTTPStatus.BAD_GATEWAY, error(TEXTS["model_silent"], "upstream"))
             return
         if not self._passed(exchange, answer):
             return
@@ -463,9 +505,7 @@ class Gateway:
             exchange.write(content)
         else:
             LOG.warning("the model server answered a gateway call with %s", answer.status)
-            exchange.answer(
-                HTTPStatus.BAD_GATEWAY, error("The model server could not answer.", "upstream")
-            )
+            exchange.answer(HTTPStatus.BAD_GATEWAY, error(TEXTS["model_failed"], "upstream"))
         return False
 
     def _relay_stream(

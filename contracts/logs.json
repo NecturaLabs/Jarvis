@@ -51,6 +51,7 @@
   },
   "header": "Jarvis-Request",
   "line_bytes": 4096,
+  "traceback": "Traceback (most recent call last):",
   "events": {
     "program.started": "A long-running program started: its version and log level",
     "program.stopped": "It ended as it was told to",

@@ -254,7 +254,7 @@ class ToolProgram:
 
     def _start(self) -> _Running | None:
         """Start the program; None when it cannot run, or crashed too often (the lock is held)."""
-        if self._given_up == _as_it_is(self._path):
+        if self._given_up == hostprogram.as_it_is(self._path):
             return None
         now = time.monotonic()
         self._crashes = [at for at in self._crashes if now - at < CRASH_WINDOW_S]
@@ -296,7 +296,7 @@ class ToolProgram:
         return running
 
     def _give_up(self, why: str) -> None:
-        self._given_up = _as_it_is(self._path)
+        self._given_up = hostprogram.as_it_is(self._path)
         self._crashes.clear()
         # Most installs never built it, and the doctor says so: only one that is there, or that
         # the settings name, has failed.
@@ -348,15 +348,6 @@ def _reply(
     if said["type"] == "redirect":
         return {"go": redirect is not None and redirect(said["url"])}
     return back(said) if back is not None else None
-
-
-def _as_it_is(path: Path) -> tuple[int, ...]:
-    """Return what changes when the file at `path` is written again, or nothing without a file."""
-    try:
-        found = path.stat()
-    except OSError:
-        return ()
-    return (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns)
 
 
 def _line(**said: object) -> bytes:

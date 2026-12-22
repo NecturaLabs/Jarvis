@@ -99,7 +99,7 @@ def failed_note(text: str) -> bool:
     return text.startswith(tuple(f"{prefix}:" for prefix in wording.PREFIXES))
 
 
-def _names(pictures: Sequence[Picture]) -> str:
+def picture_names(pictures: Sequence[Picture]) -> str:
     """Return the pictures' names for a note, each quoted on one line, cut short, and inert.
 
     A picture's name can be a file's, which anyone may have chosen: no line break, bracket or
@@ -116,7 +116,7 @@ def with_pictures(text: str, pictures: Sequence[Picture]) -> str:
     """Return how a request with pictures is remembered: its words and the pictures' names."""
     if not pictures:
         return text
-    names = _names(pictures)
+    names = picture_names(pictures)
     return f"{text} (with {'a picture' if len(pictures) == 1 else 'pictures'}: {names})"
 
 
@@ -126,7 +126,7 @@ def picture_content(
     """Return a request's message content: the pictures, then the words and a note on them."""
     shared = "a picture" if len(pictures) == 1 else f"{len(pictures)} pictures"
     template = PICTURE_NOTE.replace("The owner", "The user") if web else PICTURE_NOTE
-    note = template.format(shared=shared, names=_names(pictures))
+    note = template.format(shared=shared, names=picture_names(pictures))
     return [
         *({"type": "image_url", "image_url": {"url": p.data_url()}} for p in pictures),
         {"type": "text", "text": f"{text}\n\n{note}"},
@@ -135,7 +135,7 @@ def picture_content(
 
 def look_content(pictures: Sequence[Picture]) -> list[dict[str, Any]]:
     """Return the message that shows the model the screenshots its calls just took."""
-    note = SCREENSHOT_NOTE.format(names=_names(pictures))
+    note = SCREENSHOT_NOTE.format(names=picture_names(pictures))
     return [
         *({"type": "image_url", "image_url": {"url": p.data_url()}} for p in pictures),
         {"type": "text", "text": note},

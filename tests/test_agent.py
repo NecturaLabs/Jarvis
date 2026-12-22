@@ -2210,6 +2210,23 @@ def test_when_the_summary_fails_the_oldest_turns_are_dropped_to_fit() -> None:
     assert agent.memory.cost() <= 700
 
 
+def test_while_summaries_fail_the_conversation_is_not_cut_after_each_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Each cut makes the server read the whole prompt again.
+    model = ScriptedModel([_say(f"Reply {number}. " + "tea " * 60) for number in range(40)])
+    agent, audit = _agent(model, [], limits=Limits(memory_tokens=2000))
+    monkeypatch.setattr(agent, "compact", lambda: False)
+
+    for number in range(40):
+        agent.handle(f"request {number}", NO_HOOKS)
+
+    cuts = [int(str(e["turns"])) for e in audit.events if e["event"] == "memory_trimmed"]
+    assert min(cuts) >= 3
+    assert len(cuts) <= 12
+    assert agent.memory.cost() > 1000
+
+
 def test_a_summary_cut_off_by_its_cap_keeps_only_its_whole_sentences() -> None:
     cut = {
         **_say("Kettles were descaled. They went on to talk about tea and"),

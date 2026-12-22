@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 from dataclasses import dataclass, replace
+from functools import partial
 from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -48,8 +49,8 @@ from jarvis.toolgroups import USE_TOOLS
 from jarvis.transcript import Index, Transcript, TranscriptSearch
 from jarvis.web.guard import public_client
 from jarvis.web.page import PageReader
-from jarvis_host import modes as mode_state
 from jarvis_host import (
+    enginechoice,
     osskills,
     plugins,
     privacy,
@@ -59,6 +60,7 @@ from jarvis_host import (
     skills,
     voices,
 )
+from jarvis_host import modes as mode_state
 from jarvis_host.about import AboutOps
 from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
 from jarvis_host.media import download, rustmedia
@@ -373,10 +375,12 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
     via: str | None = None,
     reported_model: str | None = None,
     web_owner: bool = False,
+    elsewhere: Collection[str] = (),
 ) -> str:
     """Render the shipped prompt for a channel with the owner's persona, skills and addendum.
 
     Voice asks for short spoken replies; chat for Markdown within its reply budget and format.
+    `elsewhere` names tools the model has that another program runs: a guide may need them too.
     """
     web = via == WEB_VIA
     user_audience = web
@@ -414,7 +418,9 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
         skill
         for skill in skills.usable(
             skills.guides(extra.skills, web=web),
-            None if registry is None else lambda tool: registry.get(tool) is not None,
+            None
+            if registry is None
+            else lambda tool: tool in elsewhere or registry.get(tool) is not None,
         )
         if skill.name not in extra.always_on(slot)  # their text is in the prompt already
     )
@@ -1400,6 +1406,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     web_checks: Callable[[], str] = str,
     web_owner: bool = False,
     web_workspace_shell: bool = False,
+    web_elsewhere: Collection[str] = (),
     coding_only: Sequence[Operation] = (),
     conversation_mode: mode_state.Mode | None = None,
     mode_changed: Callable[[str], None] = lambda _mode: None,
@@ -1409,6 +1416,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     `via` and `session` label audit events. The desktop follows `units` unless `mode` is fixed.
     Web keeps its own `conversation_mode`, shares a model across both modes and wraps each
     registry with the same per-request checks. `coding_only` adds tools just in Coding.
+    `web_elsewhere` are tools the program that asks the model has by itself.
 
     Raises:
         SetupError: the Spotify client ID or the Strata API key is missing, or
@@ -1518,6 +1526,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             via=via,
             reported_model=reported_model,
             web_owner=web_owner,
+            elsewhere=web_elsewhere,
         )
         client = (
             model.with_mode_settings(cfg.model)
@@ -1555,7 +1564,9 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         )
     start = mode or conversation_mode
     normal = agent_modes.setup(start or "normal") if agent_modes is not None else setup("normal")
-    agent = Agent(
+    # Jarvis Web chooses what works out its requests by itself (`[webchat] engine`).
+    made = Agent if web_turn else partial(enginechoice.agent_for, config.agent)
+    agent = made(
         # A fixed mode talks to the server as that mode's config sets it, not as the mode file says.
         (normal.model or model) if mode is not None and not model.remote else model,
         normal.registry,

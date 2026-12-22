@@ -38,9 +38,11 @@ Jarvis Web's server is moving to Rust one group of addresses at a time
 ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). The program `jarvis-web` holds the address. It serves the
 page's files and `/api/status`. It signs people and their computers in and out, and answers for their
 settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
-renames and deletes them. It lists, reads, changes and downloads the files of a workspace. Every other request
-goes to the Python server, and so does one it cannot read with certainty. `jarvisctl update --apply` brings the
-program, or you build it in the checkout:
+renames and deletes them. It lists, reads, changes and downloads the files of a workspace, for the page and
+for the terminal client, whose model calls it passes to a model server on this PC. It keeps saved artifacts, who may
+see them, and the pages others see of them. Every other request goes to the
+Python server, and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
+you build it in the checkout:
 
 ~~~sh
 cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target
@@ -95,6 +97,7 @@ verified email can admit the matching Google account.
 
 Add `--owner` to grant the owner role to the approved provider's profile. Revoke with
 `jarvisctl webchat revoke --state-dir DIR ACCOUNT` (Discord ID or Google email). Revocation ends affected sessions.
+What the account shared, documents and sites, is offline until one of its sign-ins is approved again.
 An independent approval can still admit the user again.
 
 To work on Jarvis without anyone using it, close Jarvis Web to everyone but its owners:
@@ -229,7 +232,7 @@ on every call that the account is still approved, has accepted the current terms
 The call waits in the model's line like a web chat request; a second call from the same account
 while one runs gets 409 with Retry-After. The server sends it to Strata with the owner's model and
 key, maps the client’s effort to the served model’s [effort levels](models.md),
-drops `strata_prefix` and `n`, and caps the reply at `[testers] reply_tokens`. The gateway
+passes on only the fields listed in `contracts/limits.json`, refuses a picture named by a path or an address, and caps the reply at `[testers] reply_tokens`. The gateway
 keeps no conversation text: it records each call's token counts, in usage.sqlite3 in the state
 directory, against the account's usage limits, which the web chat shares. Over a limit the call
 gets 429 with the time it resets, and the web chat refuses a message with the same words.
@@ -340,7 +343,8 @@ worker still offers the same permitted tools. The prompt asks Jarvis to
 avoid network tools when the user rules out browsing and never guess
 current facts.
 
-The worker lists only skills whose tools the profile can use. Jarvis can
+The worker lists only skills whose tools the profile can use. The Rust engine is not
+offered the guide to files, which explains the worker's file tools. Jarvis can
 request several at once, read the remaining parts and reconsider its choices
 when new facts or instructions change the task. If a long turn drops a
 guide page, the worker allows one reread of that page. A guide can never
@@ -622,7 +626,9 @@ The next request reads it with a note that you stopped it there and what it had 
 with how it ended, and the calls and results up to the run's last checkpoint, as Jarvis read them. For later
 steps it reads what they were about and that their results were not kept. Text it had read from outside, or may have, stays marked as data. One stopped before any of that is
 not saved. A run a restart cut is not saved at all: it resumes, and its one turn is saved when it
-ends. `GET /api/chat?chat=<id>` says `running: {started_at, seq}` when that chat has a run going on,
+ends. A request that failed after a step began is saved too, with what the page said of the failure as its reply and
+each step without a known end marked unconfirmed, so the next request knows what may have been done.
+`GET /api/chat?chat=<id>` says `running: {started_at, seq}` when that chat has a run going on,
 and `/api/me` says `run: {chat, title, started_at}` when any chat of the profile does. A run belongs
 to its profile: another profile's follow, stop or chat load finds nothing. A stream that falls more
 than 8 MiB behind is let go; the page follows again from the last number it read.
@@ -1257,6 +1263,7 @@ terms of use say so.
 The public root should return 200 and anonymous /api/chats requests should return 401.
 /auth/start and /auth/google/start should redirect to their configured providers with the public
 callback. After linking, both sign-in methods open the same conversations and workspace.
+If the linked sign-in had an account of its own, what that account shared goes offline.
 To stop the site, stop its user service and
 remove its proxy route and DNS record. Keep the private state and workspace images for a
 later restart.
