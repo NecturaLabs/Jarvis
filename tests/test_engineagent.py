@@ -21,7 +21,7 @@ from webchat_engine import PROGRAM, called, require_engine, said
 from jarvis import paths
 from jarvis.agent import Hooks, Limits, Steer
 from jarvis.agent.claims import model_failure
-from jarvis.agent.constants import LOST, NO_ACTION, STOPPED_REPLY, TOO_LONG
+from jarvis.agent.constants import LOST, NO_ACTION, NO_ENGINE, STOPPED_REPLY, TOO_LONG
 from jarvis.audit import AuditLog
 from jarvis.config import EFFORTS, AgentConfig, Config
 from jarvis.longterm.store import MemoryStore
@@ -586,17 +586,20 @@ def test_the_engine_answers_only_where_it_is_chosen() -> None:
     assert not isinstance(app.build(chosen, via=WEB_VIA).agent, EngineAgent)
 
 
-def test_an_engine_that_cannot_be_used_leaves_python_answering(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+def test_nobody_answers_for_an_engine_that_cannot_be_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _serves(monkeypatch, Model([]))
     missing = _config(engine_program=str(tmp_path / "none"))
 
-    assert not isinstance(app.build(missing).agent, EngineAgent)
+    assert app.build(missing).agent.handle("hello", Hooks()) == NO_ENGINE
 
-    assert "The Rust engine does not answer" in caplog.text
-    _, [note] = doctor.agent_program_check(missing)
-    assert note.startswith("note the Rust engine for your requests: ")
-    assert note.endswith("so Python does this")
+    [(ready, what, fix)], notes = doctor.agent_program_check(missing)
+    assert not ready
+    assert not notes
+    assert what.startswith("the Rust engine for your requests: there is no program at ")
+    assert what.endswith("so Jarvis answers none of them")
+    assert "jarvisctl update --apply" in fix
     assert doctor.agent_program_check(_config(engine="python")) == ([], [])
 
 

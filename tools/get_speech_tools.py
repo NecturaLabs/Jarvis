@@ -16,7 +16,7 @@ import tempfile
 from pathlib import Path
 
 import httpx
-from get_singer import TIMEOUT_S, Download, DownloadError, fetch
+from get_singer import TIMEOUT_S, Download, DownloadError, fetch, refuse_other
 
 from jarvis import config
 from jarvis_host import paths as host_paths
@@ -201,11 +201,13 @@ def export(model: str, parts: tuple[Download, ...], target: Path, client: httpx.
     """Make `target` from the checkpoint and source in `parts`; one already there is kept.
 
     Raises:
-        DownloadError: a part is not its pinned release, or the export failed.
+        DownloadError: a part is not its pinned release, the export failed, or something that is
+            no file has the name.
     """
     if target.is_file():
         print(f"{target.name} is already in place")
         return
+    refuse_other(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=".export-") as name:
         folder = Path(name)
@@ -226,6 +228,7 @@ def export(model: str, parts: tuple[Download, ...], target: Path, client: httpx.
         if subprocess.run(command, check=False).returncode != 0 or not made.is_file():
             msg = f"could not turn {model} into {target.name}"
             raise DownloadError(msg)
+        refuse_other(target)  # the export took a while
         made.replace(target)
     print(f"made {target}")
 

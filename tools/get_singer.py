@@ -4,10 +4,13 @@ Run it yourself, once: `uv run tools/get_singer.py` (or `--data-dir PATH`). Jarv
 downloads anything when it sings. Each file is fetched from its pinned upstream release over
 HTTPS, checked against its size and sha256 before it is kept, and only the runner, its
 libraries and its licence are taken out of the audio.cpp archive. About 1.3 GB in all.
+A file that is there already and is not the release's is never replaced: the tool names it and
+stops.
 """
 
 import argparse
 import hashlib
+import os
 import shutil
 import sys
 import tarfile
@@ -111,19 +114,35 @@ def _in_place(item: Download, target: Path) -> bool:
         return False
 
 
+def refuse_other(target: Path) -> None:
+    """Stop when anything is at `target`, a link that leads nowhere included.
+
+    Raises:
+        DownloadError: something is there, and it may be somebody's own.
+    """
+    if os.path.lexists(target):
+        msg = (
+            f"{target} is there already and is not this release's: move it away and run this again"
+        )
+        raise DownloadError(msg)
+
+
 def fetch(item: Download, folder: Path, client: httpx.Client) -> Path:
     """Put `item` in `folder`, checked, and return its path; a bad file is not kept.
 
-    A file already there that is the pinned release is not downloaded again. Nothing but the
-    finished file is left in `folder`, whatever stops the download (a Ctrl-C included).
+    A file already there that is the pinned release is not downloaded again, and any other one
+    stays as it is. Nothing but the finished file is left in `folder`, whatever stops the
+    download (a Ctrl-C included).
 
     Raises:
-        DownloadError: the server failed, or the size or sha256 is not the release's.
+        DownloadError: the server failed, the size or sha256 is not the release's, or another
+            file has the name.
     """
     target = folder / item.name
     if _in_place(item, target):
         print(f"{item.name} is already in place")
         return target
+    refuse_other(target)
     print(f"downloading {item.name} ({item.size:,} bytes)")
     with tempfile.NamedTemporaryFile(dir=folder, prefix=".part-", delete=False) as part:
         partial = Path(part.name)
@@ -142,7 +161,12 @@ def fetch(item: Download, folder: Path, client: httpx.Client) -> Path:
         partial.unlink(missing_ok=True)
         msg = f"{item.url} is not the pinned release (sha256 {digest})"
         raise DownloadError(msg)
-    partial.replace(target)
+    try:
+        refuse_other(target)  # the download took a while
+        partial.replace(target)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
     return target
 
 
@@ -178,12 +202,26 @@ def _extract(archive: Path, folder: Path) -> list[str]:
     return sorted(taken)
 
 
+def refuse_others_in(folder: Path) -> None:
+    """Stop, as `refuse_other`, unless `folder` is missing or holds only files of the bundle."""
+    if folder.is_symlink() or not folder.is_dir():
+        refuse_other(folder)
+        return
+    pinned = {file.name: file.sha256 for file in models.SOULX_RUNNER}
+    for found in sorted(folder.iterdir()):
+        regular = found.is_file() and not found.is_symlink()
+        if not regular or models.sha256_file(found) != pinned.get(found.name):
+            refuse_other(found)
+
+
 def _publish(staged: Path, folder: Path) -> None:
     """Put the checked folder `staged` in the place of `folder`, which may not exist yet.
 
     The old folder is moved aside first and removed last, so a reader finds the old bundle, the
-    new one or, for a moment, none, never a mix; a failure puts the old one back.
+    new one or, for a moment, none, never a mix; a failure puts the old one back. Only files of
+    the bundle are deleted from the old one, which stays when anything else is in it.
     """
+    refuse_others_in(folder)
     old = staged.with_name(f"{staged.name}-old")
     had = folder.exists()
     if had:
@@ -195,7 +233,9 @@ def _publish(staged: Path, folder: Path) -> None:
             old.replace(folder)
         raise
     if had:
-        shutil.rmtree(old)
+        for file in models.SOULX_RUNNER:
+            (old / file.name).unlink(missing_ok=True)
+        old.rmdir()
 
 
 def _staged(archive: Path, staged: Path) -> list[str]:
@@ -221,8 +261,9 @@ def unpack(archive: Path, folder: Path) -> list[str]:
     They are written to a new folder beside it and checked against the pinned bundle
     (`models.SOULX_RUNNER`) first, then that folder takes the old one's place, so a runner is
     only ever in place whole. Nothing is left beside it when the archive is refused, which
-    raises `_staged`'s DownloadError.
+    raises `_staged`'s DownloadError, or when something that is not the release's is in the way.
     """
+    refuse_others_in(folder)
     folder.parent.mkdir(parents=True, exist_ok=True)
     staged = Path(tempfile.mkdtemp(dir=folder.parent, prefix=f".{folder.name}-"))
     try:
@@ -250,11 +291,9 @@ def install(data_dir: Path) -> str:
         if runner_in_place(found.binary):
             print("the audio.cpp runner is already in place")
             return f"installed {soulx.MODEL}; the runner was already in place in {folder}"
-        archive = fetch(RUNNER, folder, client)
-    try:
-        taken = unpack(archive, found.binary.parent)
-    finally:
-        archive.unlink(missing_ok=True)
+        refuse_others_in(found.binary.parent)
+        with tempfile.TemporaryDirectory(dir=folder, prefix=".runner-") as name:
+            taken = unpack(fetch(RUNNER, Path(name), client), found.binary.parent)
     return f"installed {soulx.MODEL} and {len(taken)} runner files in {folder}"
 
 
