@@ -38,6 +38,7 @@ on:
       - "contracts/cases/media.json"
       - "contracts/cases/sources.json"
       - "contracts/cases/shown.json"
+      - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "tests/front_*.py"
       - "tests/rust_*.py"
@@ -72,6 +73,7 @@ on:
       - "contracts/cases/media.json"
       - "contracts/cases/sources.json"
       - "contracts/cases/shown.json"
+      - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "tests/front_*.py"
       - "tests/rust_*.py"
@@ -116,8 +118,8 @@ jobs:
           cargo test --locked
           cargo build --release --locked --bins --examples
           mkdir dist
-          cp target/release/jarvis-{engine,tools,web} dist/
-          (cd dist && sha256sum jarvis-* | tee sha256.txt)
+          cp target/release/jarvis-{engine,tools,web} target/release/jarvisctl dist/
+          (cd dist && sha256sum jarvis* | tee sha256.txt)
           dist/jarvis-engine --version
 
       - name: Install uv and Python

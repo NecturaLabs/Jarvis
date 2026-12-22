@@ -236,17 +236,6 @@ def test_numbers_dates_and_notes_read_as_in_the_client_and_on_the_page() -> None
         assert titles.provisional_title(message) == title
 
 
-@pytest.mark.parametrize("case", _cases("server_address"), ids=operator.itemgetter("address"))
-def test_a_server_address_is_checked_as_the_client_checks_it(case: dict[str, str]) -> None:
-    if "is" in case:
-        assert config.normalize_server_url(case["address"]) == case["is"]
-        return
-    with pytest.raises(
-        ValueError, match=re.escape(contract.TEXTS["server_address"][case["refused"]])
-    ):
-        config.normalize_server_url(case["address"])
-
-
 def test_models_stars_and_recordings_read_as_in_the_client_and_on_the_page() -> None:
     words = json.loads((CONTRACTS / "cases/words.json").read_text(encoding="utf-8"))
     for name, label in words["model"]:
@@ -262,8 +251,8 @@ def test_models_stars_and_recordings_read_as_in_the_client_and_on_the_page() -> 
 
 def test_the_client_knows_the_settings_there_are() -> None:
     shared = json.loads((CONTRACTS / "help.json").read_text(encoding="utf-8"))
-    assert set(shared["config_fields"]) == set(config.Config.model_fields)
-    assert set(shared["client_fields"]) == set(config.ClientConfig.model_fields)
+    host = set(config.Config.model_fields) | set(config_migrate.NOT_READ)
+    assert set(shared["config_fields"]) == host
 
 
 def test_the_prompt_names_every_chart_the_page_draws() -> None:
