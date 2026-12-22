@@ -5,7 +5,7 @@ import * as React from "react";
 import { serviceLabel } from "@/components/StatusDetails";
 import { AccountUsage, UsageView } from "@/components/UsageView";
 import { AppearanceDialog, SettingsDialog, settingsTabsFor, type SettingsTab } from "@/components/SettingsDialog";
-import { InstallClient, hasInstaller } from "@/components/InstallClient";
+import { InstallClient, hasInstaller, onDesktop } from "@/components/InstallClient";
 import { ChatView } from "@/components/ChatView";
 import { DeviceApprovalDialog } from "@/components/DevicesView";
 import { forgetDeviceCode, pendingDeviceCode } from "@/lib/devices";
@@ -292,7 +292,7 @@ export function App() {
   const [showInstaller, setShowInstaller] = React.useState(false);
   React.useEffect(() => {
     if (!hasInstaller) return;
-    const desktop = window.matchMedia("(min-width: 1024px) and (not (pointer: coarse))");
+    const desktop = onDesktop();
     const sync = () => {
       setShowInstaller(desktop.matches);
       if (!desktop.matches) setActiveView((view) => view === "install" ? "chat" : view);
@@ -1843,8 +1843,8 @@ export function App() {
   const known = !loading && !gateState && profile;
   React.useEffect(() => {
     if (known) keepShape({ owner: known.owner, local: known.local, sandbox: known.sandbox, speech: known.speech, hands_free: known.hands_free,
-      vision: known.vision, installer: showInstaller, chats: chats.length });
-  }, [known, showInstaller, chats.length]);
+      vision: known.vision, chats: chats.length });
+  }, [known, chats.length]);
   React.useEffect(() => { if (loadedQuery === "") keepShape({ rows: { memory: memories.length } }); }, [loadedQuery, memories.length]);
   React.useEffect(() => { if (whitelistData) keepShape({ rows: { whitelist: whitelistData.entries.length } }); }, [whitelistData]);
 

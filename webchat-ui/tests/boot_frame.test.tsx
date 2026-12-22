@@ -25,6 +25,8 @@ test("a refresh draws the sidebar, the page's name and its bars before the serve
   for (const words of ["New chat", "Memories", "Whitelist", "Files", "trips", 'placeholder="Search"']) expect(html).toContain(words);
   expect(count(html, "file-entry")).toBe(4);
   expect(html).toContain("inert");
+  browser("/?view=artifacts", shape);
+  expect(boot().match(/aria-current="page"[^>]*>.*?Files/)).not.toBeNull();
   // The page is there from the first paint: nothing fades in.
   expect(html).not.toContain("skeleton-fade");
 });

@@ -3,7 +3,6 @@ import type { ActiveView, Profile } from "@/types";
 /** What the app looked like last time, so a refresh can draw its frame before the server answers:
     which pages there are and how many rows each list had. No names, titles or other words are kept. */
 export interface Shape extends Pick<Profile, "owner" | "local" | "sandbox" | "speech" | "hands_free" | "vision"> {
-  installer?: boolean;
   chats?: number;
   rows?: Partial<Record<ActiveView, number>>;
 }
@@ -17,7 +16,7 @@ export function readShape(): Shape | null {
     if (!kept || typeof kept !== "object") return null;
     const rows = Object.fromEntries(Object.entries(kept.rows ?? {}).map(([view, n]) => [view, count(n, 12)]));
     return { owner: kept.owner === true, local: kept.local === true, sandbox: kept.sandbox === true, speech: kept.speech === true,
-      hands_free: kept.hands_free === true, vision: kept.vision === true, installer: kept.installer === true, chats: count(kept.chats, 24), rows };
+      hands_free: kept.hands_free === true, vision: kept.vision === true, chats: count(kept.chats, 24), rows };
   } catch { return null; }
 }
 

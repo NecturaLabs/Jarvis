@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ArrowLeft, AudioLines, Mic, Plus, Search } from "lucide-react";
-import { InstallClient, hasInstaller } from "@/components/InstallClient";
+import { InstallClient, hasInstaller, onDesktop } from "@/components/InstallClient";
 import { HomeGreeting, HomePanels } from "@/components/ChatHome";
 import { Header } from "@/components/Header";
 import { Sidebar } from "@/components/Sidebar";
@@ -146,7 +146,7 @@ export function BootFrame({ sidebarHidden = false }: { sidebarHidden?: boolean }
   const [shape] = React.useState(readShape);
   const url = new URL(location.href);
   const asked = readDestination(url);
-  const installer = Boolean(shape?.installer && hasInstaller);
+  const installer = hasInstaller && onDesktop().matches;
   const view = allowedView(asked.view, shape ?? {}, installer);
   const to = view === asked.view ? asked : { view, item: "", folder: "" };
   const chat = to.view === "chat";
@@ -156,7 +156,7 @@ export function BootFrame({ sidebarHidden = false }: { sidebarHidden?: boolean }
     <div aria-busy="true" inert data-alone={sidebarHidden || undefined}
       className="grid h-dvh grid-cols-[minmax(0,1fr)] bg-background text-foreground lg:grid-cols-[15.75rem_minmax(0,1fr)] lg:data-alone:grid-cols-[minmax(0,1fr)]">
       {shape ? (
-        <Sidebar profile={{ owner: shape.owner, local: shape.local, sandbox: shape.sandbox, subject: null, name: null }} placeholder={shape.chats ?? 0} activeView={to.view} installer={installer}
+        <Sidebar profile={{ owner: shape.owner, local: shape.local, sandbox: shape.sandbox, subject: null, name: null }} placeholder={shape.chats ?? 0} activeView={to.view === "artifacts" ? "files" : to.view} installer={installer}
           chats={[]} busy drawerOpen={false} hidden={sidebarHidden} onChangeView={noop} onHide={noop} onCloseDrawer={noop} onNewChat={noop}
           onOpenChat={noop} onRequestRenameChat={noop} onRequestDeleteChats={noop} onOpenSettings={noop} />
       ) : <aside className={cn("hidden lg:block", sidebarHidden && "lg:hidden")} />}

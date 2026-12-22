@@ -83,6 +83,8 @@ test("memories stay on screen while they load again, and give way only to a new 
   expect(searching).toContain("Likes tea");
   expect(searching).toContain("data-old");
   expect(memories({ items: [], loading: true, loaded: false })).toContain("Loading memories");
+  // A failed first load shows no placeholders, neither for the rows nor for the button.
+  expect(memories({ items: [], loaded: false, errorText: "Could not load memories." })).not.toContain("skeleton-block");
   const again = memories({ items: [], loading: true, searching: true, query: "x" });
   expect(again).not.toContain("Nothing about");
   expect(again).toContain("skeleton-block");

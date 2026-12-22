@@ -125,7 +125,7 @@ export function FilesView({
   layout,
   onLayoutChange,
   dirData,
-  disk = dirData,
+  disk,
   loadingDir,
   currentPath,
   selectedFile: savedFile,
@@ -390,8 +390,9 @@ export function FilesView({
   };
 
   const parts = currentPath ? currentPath.split("/").filter(Boolean) : [];
-  const used = disk?.used;
-  const total = disk?.size;
+  const storageOf = dirData ?? disk;
+  const used = storageOf?.used;
+  const total = storageOf?.size;
   const usagePct =
     typeof used === "number" && typeof total === "number" && total > 0
       ? Math.min(100, Math.round((used / total) * 100))
@@ -490,7 +491,7 @@ export function FilesView({
   return (
     <section aria-label="Workspace files" data-split={mobileDetailOpen || undefined} className="files-page flex min-h-0 flex-1 flex-col overflow-hidden">
       {actionHost && createPortal(
-        !disk && !errorText ? <ActionsSkeleton view="files" className={mobileDetailOpen ? "max-md:hidden" : undefined} /> :
+        !storageOf && !errorText ? <ActionsSkeleton view="files" className={mobileDetailOpen ? "max-md:hidden" : undefined} /> :
         <div className={cn("flex items-center gap-2", mobileDetailOpen && "max-md:hidden")}>
           <div className="me-2 max-sm:hidden">{storage}</div>
           {currentPath || dirData?.entries.length ? (
