@@ -2,18 +2,20 @@
 
 import base64
 import hashlib
+import io
 import json
 import re
 import socket
 import sqlite3
 import threading
 import time
+import zipfile
 from collections import Counter
 from collections.abc import Callable
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, cast, override
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -27,12 +29,15 @@ from jarvis_host.webchat.front import FrontServer
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.usage import Spent, UsageStore
+from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
     import pytest
+
+    from jarvis_host.webchat.sandbox import Sandbox
 
 type Line = tuple[tuple[str, object], ...]
 SITE = "https://chat.example.test"
@@ -169,6 +174,7 @@ def _seed(side: Side) -> None:
             site.terms().accept(user.profile, TERMS_VERSION)
         (site.root / "profiles" / user.profile).mkdir(parents=True)
     store.revoke_entry("google", "gone@example.com")
+    site.artifact_store().prepare()  # as the program has it done when it starts
     usage, now = site.usage_store(), time.time()
     replace(usage, clock=lambda: now).record(side.kept["tester profile"], Spent(1234, 56, 1000))
     usage.record_transfer(side.kept["tester profile"], "upload", 5000)
@@ -308,6 +314,8 @@ def alike(words: str) -> str:
         (r"__Host-[\w-]+=[\w-]{43}", "COOKIE"),
         (r"\b[A-Z]{4}-[A-Z]{4}\b", "CODE"),
         (r'"(id|device)": "[0-9a-f]{16}"', r"\1"),
+        (r'"id": "[\w-]{24}"', "ARTIFACT"),
+        (r'(/a/|artifact=|"artifact": ")[\w-]{24}(?![\w-])', r"\1ARTIFACT"),
     ):
         words = re.sub(pattern, name, words)
     return re.sub(r"\b1[78]\d{8}(\.\d+)?\b", from_now, words)
@@ -361,3 +369,104 @@ def alike_lines(side: Side, caplog: pytest.LogCaptureFixture) -> Counter[Line]:
         )
         for line in told(caplog)
     )
+
+
+@dataclass
+class Workspaces:
+    """Folders that stand in for the mounted disks of the accounts."""
+
+    root: Path
+    mounted: bool = True
+    asked: list[str] = field(default_factory=list[str])
+
+    def mount(self, profile: str) -> Path:
+        self.asked.append(profile)
+        if not self.mounted:
+            raise WorkspaceError
+        folder = self.root / profile
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    @staticmethod
+    def used(_profile: str) -> int:
+        return 4096
+
+
+@dataclass
+class Box:
+    """A sandbox, as far as the files need one."""
+
+    workspaces: Workspaces
+
+
+def lend(side: Side, folder: Path) -> Workspaces:
+    """Give the accounts of a server workspaces below `folder`."""
+    workspaces = Workspaces(folder)
+    side.site.chat.sandbox = cast("Sandbox", Box(workspaces))
+    return workspaces
+
+
+def files_of(side: Side, who: str = "tester") -> Path:
+    """Return the workspace of `who`."""
+    assert side.site.chat.sandbox is not None
+    return side.site.chat.sandbox.workspaces.mount(side.kept[f"{who} profile"])
+
+
+def reply_of(side: Side, request: str) -> tuple[str, bytes]:
+    """Send a request, and return the head and the body of the reply, its chunks put together."""
+    head, _, body = side.send(request).partition(b"\r\n\r\n")
+    if b"\r\nTransfer-Encoding: chunked" in head:
+        whole, left = b"", body
+        while True:
+            size, _, left = left.partition(b"\r\n")
+            if not (length := int(size, 16)):
+                assert left == b"\r\n"
+                break
+            whole += left[:length]
+            assert left[length : length + 2] == b"\r\n"
+            left = left[length + 2 :]
+        body = whole
+    elif found := re.search(rb"\r\nContent-Length: (\d+)", head):
+        assert len(body) == int(found[1])
+    return head.decode("latin-1"), body
+
+
+def _unzipped(body: bytes) -> str:
+    with zipfile.ZipFile(io.BytesIO(body)) as archive:
+        assert archive.testzip() is None
+        return repr(
+            [
+                (
+                    one.filename,
+                    one.date_time,
+                    one.external_attr,
+                    one.compress_type,
+                    one.file_size,
+                    hashlib.sha256(archive.read(one)).hexdigest(),
+                )
+                for one in archive.infolist()
+            ]
+        )
+
+
+def words_of(side: Side, step: Step) -> str:
+    """Return a reply without what differs between runs, a zip as what is in it."""
+    head, body = reply_of(side, step(side))
+    if "\r\nContent-Type: application/zip" in head:
+        said = _unzipped(body)
+    elif "\r\nContent-Type: application/json" in head:
+        said = re.sub(r'"revision": "[0-9a-f]{64}"', "REVISION", body.decode())
+    else:
+        said = body.decode("latin-1")
+    head = re.sub(r"\r\nContent-Length: \d+", "", head)  # a time may have a digit less
+    return alike(f"{head}\r\n\r\n{said}")
+
+
+def alike_on_both(sides: tuple[Side, Side], name: str, step: Step, *, handed_on: bool) -> str:
+    """Take one step on both servers, and return the reply they both gave."""
+    before = len(sides[1].handed_on)
+    python, rust = (words_of(side, step) for side in sides)
+    assert rust == python, name
+    assert python.startswith("HTTP/1.1 "), name
+    assert (len(sides[1].handed_on) > before) == handed_on, name
+    return python

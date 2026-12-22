@@ -1,0 +1,332 @@
+//! Markdown as safe HTML: headings, flat lists, tables, code and what may be in a line.
+//! `contracts/cases/artifact_page.json` holds the Python server to the same.
+
+use std::sync::LazyLock;
+
+use fancy_regex::Regex;
+
+use super::escaped;
+use crate::words::{is_space, strip};
+
+/// What ends a line for Python.
+const LINE_ENDS: [char; 10] = [
+    '\n', '\r', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}', '\u{2029}',
+];
+
+fn lines(words: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let mut rest = words;
+    while let Some(end) = rest.find(LINE_ENDS) {
+        lines.push(&rest[..end]);
+        rest = &rest[end..];
+        let ending = if rest.starts_with("\r\n") {
+            2
+        } else {
+            rest.chars().next().map_or(0, char::len_utf8)
+        };
+        rest = &rest[ending..];
+    }
+    if !rest.is_empty() {
+        lines.push(rest);
+    }
+    lines
+}
+
+/// Replaces what a pattern without look-around finds, in time that grows with the text alone.
+fn replaced(pattern: Option<&Regex>, words: String, with: &str) -> String {
+    match pattern {
+        Some(pattern) => pattern.replace_all(&words, with).into_owned(),
+        None => words,
+    }
+}
+
+/// Stars between two digits, as in `2*3` and `2**3`: they are a sum, and stay as they are.
+fn with_sums(words: &str) -> String {
+    let mut kept = String::with_capacity(words.len());
+    let mut rest = words;
+    let mut before = false;
+    while let Some(letter) = rest.chars().next() {
+        let stars = if before && letter == '*' {
+            rest.len() - rest.trim_start_matches('*').len()
+        } else {
+            0
+        };
+        let after = rest[stars..].chars().next();
+        if (1..=2).contains(&stars) && after.is_some_and(|after| after.is_ascii_digit()) {
+            kept.push_str(&"&#42;".repeat(stars));
+            rest = &rest[stars..];
+            before = false;
+        } else {
+            kept.push(letter);
+            rest = &rest[letter.len_utf8()..];
+            before = letter.is_ascii_digit();
+        }
+    }
+    kept
+}
+
+/// Words between two stars that stand alone.
+fn with_emphasis(words: &str) -> String {
+    let mut kept = String::with_capacity(words.len());
+    let mut at = 0;
+    while let Some(begin) = words[at..].find('*').map(|found| at + found) {
+        kept.push_str(&words[at..begin]);
+        let inner = &words[begin + 1..];
+        let end = inner.find('*').filter(|end| *end > 0);
+        let stands_alone = !words[..begin].ends_with('*')
+            && end.is_some_and(|end| !inner[end + 1..].starts_with('*'));
+        if let Some(end) = end.filter(|_| stands_alone) {
+            kept.push_str("<em>");
+            kept.push_str(&inner[..end]);
+            kept.push_str("</em>");
+            at = begin + 1 + end + 1;
+        } else {
+            kept.push('*');
+            at = begin + 1;
+        }
+    }
+    kept.push_str(&words[at..]);
+    kept
+}
+
+/// What may be in a line, once the line is escaped.
+fn inline(raw: &str) -> String {
+    static CODE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new("`([^`]+)`").ok());
+    static BOLD: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\*\*([^*]+)\*\*").ok());
+    static LINK: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"\[([^\]]+)\]\((https?://[^)\s\x1c-\x1f]+)\)").ok());
+    let words = escaped(raw).into_owned();
+    let words = replaced(CODE.as_ref(), words, "<code>${1}</code>");
+    let words = replaced(BOLD.as_ref(), with_sums(&words), "<strong>${1}</strong>");
+    let link = "<a href=\"${2}\" rel=\"noopener noreferrer\">${1}</a>";
+    replaced(LINK.as_ref(), with_emphasis(&words), link)
+}
+
+/// The value of a digit of any script: each has its ten in a row, from the zero on.
+fn digit(letter: char) -> Option<u32> {
+    static DIGIT: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\A\d\z").ok());
+    if letter.is_ascii() {
+        return letter.to_digit(10);
+    }
+    let is_one = |code: u32| {
+        let letter = char::from_u32(code).unwrap_or_default();
+        let is_one = |pattern: &Regex| pattern.is_match(letter.encode_utf8(&mut [0; 4]));
+        DIGIT
+            .as_ref()
+            .is_some_and(|digit| is_one(digit).unwrap_or(false))
+    };
+    let code = u32::from(letter);
+    if !is_one(code) {
+        return None;
+    }
+    let before = (1..).take_while(|less| is_one(code - less)).count();
+    u32::try_from(before % 10).ok()
+}
+
+/// The number of an item, `None` for one with a mark, and its words.
+fn item(line: &str) -> Option<(Option<u32>, &str)> {
+    const LONGEST: usize = 9;
+    let (number, rest) = if let Some(rest) = line.strip_prefix(['-', '+', '*']) {
+        (None, rest)
+    } else {
+        let digits: Vec<u32> = line.chars().map_while(digit).take(LONGEST + 1).collect();
+        if !(1..=LONGEST).contains(&digits.len()) {
+            return None;
+        }
+        let length: usize = line.chars().take(digits.len()).map(char::len_utf8).sum();
+        let number = digits.iter().fold(0, |number, digit| number * 10 + digit);
+        (Some(number), line[length..].strip_prefix(['.', ')'])?)
+    };
+    let words = rest.trim_start_matches(is_space);
+    (words.len() < rest.len()).then_some((number, words))
+}
+
+fn heading(line: &str) -> Option<(usize, &str)> {
+    let rest = line.trim_start_matches('#');
+    let level = line.len() - rest.len();
+    let words = rest.trim_start_matches(is_space);
+    ((1..=6).contains(&level) && words.len() < rest.len()).then_some((level, words))
+}
+
+/// The cells of a line, cut at each `|` without a `\` before it.
+fn cells(line: &str) -> Vec<String> {
+    let line = line.strip_prefix('|').unwrap_or(line);
+    let mut cells = Vec::new();
+    let mut begin = 0;
+    for (at, _) in line.match_indices('|') {
+        if !line[..at].ends_with('\\') {
+            cells.push(&line[begin..at]);
+            begin = at + 1;
+        }
+    }
+    let last = &line[begin..];
+    if !strip(last).is_empty() {
+        cells.push(last);
+    }
+    cells
+        .into_iter()
+        .map(|cell| strip(cell).replace(r"\|", "|"))
+        .collect()
+}
+
+fn has_cells(line: &str) -> bool {
+    let mut marks = line.match_indices('|');
+    marks.any(|(at, _)| !line[..at].ends_with('\\'))
+}
+
+/// Where the text of a column stands, by its line below the headings, or `None` when it is no such
+/// line.
+fn alignment(cell: &str) -> Option<&'static str> {
+    let inner = cell.strip_prefix(':').unwrap_or(cell);
+    let inner = inner.strip_suffix(':').unwrap_or(inner);
+    if inner.is_empty() || !inner.bytes().all(|byte| byte == b'-') {
+        return None;
+    }
+    Some(match (cell.starts_with(':'), cell.ends_with(':')) {
+        (true, true) => "center",
+        (true, false) => "start",
+        (false, true) => "end",
+        (false, false) => "",
+    })
+}
+
+fn row(cells: &[String], columns: &[&str], is_header: bool) -> String {
+    let (tag, scope) = if is_header {
+        ("th", " scope=\"col\"")
+    } else {
+        ("td", "")
+    };
+    let mut row = "<tr>".to_owned();
+    for (at, column) in columns.iter().enumerate() {
+        let words = cells.get(at).map_or_else(String::new, |cell| inline(cell));
+        let class = match *column {
+            "" => String::new(),
+            column => format!(" class=\"text-{column}\""),
+        };
+        row.push_str(&format!("<{tag}{scope}{class}>{words}</{tag}>"));
+    }
+    row + "</tr>"
+}
+
+/// Writes the table that begins with `line`, and returns how many of the lines after it are its
+/// own. `None` when there is no table.
+fn table(line: &str, after: &[&str], out: &mut Vec<String>) -> Option<usize> {
+    if !has_cells(line) {
+        return None;
+    }
+    let headers = cells(line);
+    let columns = cells(strip(after.first()?));
+    let columns: Vec<_> = columns
+        .iter()
+        .map(|cell| alignment(cell))
+        .collect::<Option<_>>()?;
+    if columns.is_empty() || columns.len() != headers.len() {
+        return None;
+    }
+    out.push("<div class=\"artifact-table\"><table>".to_owned());
+    out.push("<thead>".to_owned());
+    out.push(row(&headers, &columns, true));
+    out.push("</thead><tbody>".to_owned());
+    let is_row = |line: &&str| {
+        has_cells(line)
+            && !line.starts_with('#')
+            && !line.starts_with("```")
+            && item(line).is_none()
+    };
+    let rows = after[1..].iter().map(|line| strip(line)).take_while(is_row);
+    let before = out.len();
+    out.extend(rows.map(|line| row(&cells(line), &columns, false)));
+    let taken = 1 + out.len() - before;
+    out.push("</tbody></table></div>".to_owned());
+    Some(taken)
+}
+
+pub fn html(words: &str) -> String {
+    let lines = lines(words);
+    let mut out = Vec::new();
+    let mut at = 0;
+    let mut list = "";
+    while let Some(line) = lines.get(at) {
+        let line = strip(line);
+        at += 1;
+        if let Some((number, words)) = item(line) {
+            let kind = if number.is_some() { "ol" } else { "ul" };
+            if kind != list {
+                if !list.is_empty() {
+                    out.push(format!("</{list}>"));
+                }
+                out.push(match number {
+                    Some(number) if number != 1 => format!("<ol start=\"{number}\">"),
+                    _ => format!("<{kind}>"),
+                });
+                list = kind;
+            }
+            out.push(format!("<li>{}</li>", inline(words)));
+            continue;
+        }
+        if !list.is_empty() {
+            out.push(format!("</{list}>"));
+            list = "";
+        }
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with("```") {
+            let after = &lines[at..];
+            let is_end = |line: &&str| strip(line).starts_with("```");
+            let end = after.iter().position(is_end).unwrap_or(after.len());
+            let code = after[..end].join("\n");
+            out.push(format!("<pre><code>{}</code></pre>", escaped(&code)));
+            at += end + 1;
+        } else if let Some((level, words)) = heading(line) {
+            let level = (level + 1).min(6);
+            out.push(format!("<h{level}>{}</h{level}>", inline(words)));
+        } else if let Some(taken) = table(line, &lines[at..], &mut out) {
+            at += taken;
+        } else {
+            out.push(format!("<p>{}</p>", inline(line)));
+        }
+    }
+    if !list.is_empty() {
+        out.push(format!("</{list}>"));
+    }
+    out.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use serde_json::Value;
+
+    use super::*;
+
+    #[test]
+    fn a_text_becomes_the_page_that_python_makes() {
+        let cases = include_str!("../../../../contracts/cases/artifact_page.json");
+        let cases: Vec<[Value; 2]> = serde_json::from_str(cases).unwrap();
+        assert!(cases.len() > 20);
+        for [words, page] in cases {
+            assert_eq!(html(words.as_str().unwrap()), page, "{words}");
+        }
+    }
+
+    #[test]
+    fn no_text_takes_long() {
+        let began = Instant::now();
+        for part in [
+            "[",
+            "*",
+            "**a",
+            "`",
+            "[a](http://",
+            "1*",
+            "|",
+            "[a]",
+            "a*b ",
+        ] {
+            html(&part.repeat(262_144 / part.len()));
+        }
+        assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
+    }
+}

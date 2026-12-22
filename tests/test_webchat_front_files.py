@@ -3,7 +3,6 @@
 import base64
 import contextlib
 import hashlib
-import io
 import logging
 import os
 import re
@@ -11,8 +10,6 @@ import socket
 import sqlite3
 import threading
 import time
-import zipfile
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -22,71 +19,35 @@ from front_sides import (
     Line,
     Side,
     Step,
-    alike,
+    Workspaces,
     alike_lines,
+    alike_on_both,
     both,
+    files_of,
     get,
     kept_files,
+    lend,
     post,
     serving,
     told,
+    words_of,
 )
 from waiting import wait_until
 
 from jarvis import logfiles
 from jarvis_host.webchat import maintenance, workspace_api
 from jarvis_host.webchat.server import MAX_BODY, MAX_DOCUMENT_BODY, MAX_EDIT_BODY
-from jarvis_host.webchat.workspaces import WorkspaceError, file_revision
+from jarvis_host.webchat.workspaces import file_revision
 
 if TYPE_CHECKING:
     from collections import Counter
     from collections.abc import Generator, Mapping
 
-    from jarvis_host.webchat.sandbox import Sandbox
     from jarvis_host.webchat.usage import UsageStore
 
 pytestmark = needs_program
 STAMP = 1_766_000_001
 HANDED_ON = "handed on: "
-
-
-@dataclass
-class Workspaces:
-    """Folders that stand in for the mounted disks of the accounts."""
-
-    root: Path
-    mounted: bool = True
-    asked: list[str] = field(default_factory=list[str])
-
-    def mount(self, profile: str) -> Path:
-        self.asked.append(profile)
-        if not self.mounted:
-            raise WorkspaceError
-        folder = self.root / profile
-        folder.mkdir(parents=True, exist_ok=True)
-        return folder
-
-    @staticmethod
-    def used(_profile: str) -> int:
-        return 4096
-
-
-@dataclass
-class Box:
-    """A sandbox, as far as the files need one."""
-
-    workspaces: Workspaces
-
-
-def _lend(side: Side, folder: Path) -> Workspaces:
-    workspaces = Workspaces(folder)
-    side.site.chat.sandbox = cast("Sandbox", Box(workspaces))
-    return workspaces
-
-
-def _files(side: Side, who: str = "tester") -> Path:
-    assert side.site.chat.sandbox is not None
-    return side.site.chat.sandbox.workspaces.mount(side.kept[f"{who} profile"])
 
 
 WIDE = "Grüße, 世界\n".encode("utf-16")
@@ -180,8 +141,8 @@ def _below(folder: Path) -> dict[str, str]:
 def sides(tmp_path: Path) -> Generator[tuple[Side, Side]]:
     with both(tmp_path) as servers:
         for side, name in zip(servers, ("python files", "rust files"), strict=True):
-            _lend(side, tmp_path / name)
-            _seed(_files(side))
+            lend(side, tmp_path / name)
+            _seed(files_of(side))
             side.site.computers().prepare()  # as the program has it done when it starts
         yield servers
 
@@ -192,68 +153,10 @@ def change(path: str, body: Mapping[str, object], who: str = "tester", *, extra:
     def step(side: Side) -> str:
         sent = dict(body)
         if sent.get("revision") == "NOW":
-            sent["revision"] = file_revision((_files(side) / str(body["path"])).lstat())
+            sent["revision"] = file_revision((files_of(side) / str(body["path"])).lstat())
         return post(f"/api/files/{path}", sent, who, extra=extra)(side)
 
     return step
-
-
-def _reply(side: Side, request: str) -> tuple[str, bytes]:
-    """Send a request, and return the head and the body of the reply, its chunks put together."""
-    head, _, body = side.send(request).partition(b"\r\n\r\n")
-    if b"\r\nTransfer-Encoding: chunked" in head:
-        whole, left = b"", body
-        while True:
-            size, _, left = left.partition(b"\r\n")
-            if not (length := int(size, 16)):
-                assert left == b"\r\n"
-                break
-            whole += left[:length]
-            assert left[length : length + 2] == b"\r\n"
-            left = left[length + 2 :]
-        body = whole
-    elif found := re.search(rb"\r\nContent-Length: (\d+)", head):
-        assert len(body) == int(found[1])
-    return head.decode("latin-1"), body
-
-
-def _unzipped(body: bytes) -> str:
-    with zipfile.ZipFile(io.BytesIO(body)) as archive:
-        assert archive.testzip() is None
-        return repr(
-            [
-                (
-                    one.filename,
-                    one.date_time,
-                    one.external_attr,
-                    one.compress_type,
-                    one.file_size,
-                    hashlib.sha256(archive.read(one)).hexdigest(),
-                )
-                for one in archive.infolist()
-            ]
-        )
-
-
-def _words(side: Side, step: Step) -> str:
-    head, body = _reply(side, step(side))
-    if "\r\nContent-Type: application/zip" in head:
-        said = _unzipped(body)
-    elif "\r\nContent-Type: application/json" in head:
-        said = re.sub(r'"revision": "[0-9a-f]{64}"', "REVISION", body.decode())
-    else:
-        said = body.decode("latin-1")
-    head = re.sub(r"\r\nContent-Length: \d+", "", head)  # a time may have a digit less
-    return alike(f"{head}\r\n\r\n{said}")
-
-
-def _alike_on_both(sides: tuple[Side, Side], name: str, step: Step, *, handed_on: bool) -> str:
-    before = len(sides[1].handed_on)
-    python, rust = (_words(side, step) for side in sides)
-    assert rust == python, name
-    assert python.startswith("HTTP/1.1 "), name
-    assert (len(sides[1].handed_on) > before) == handed_on, name
-    return python
 
 
 def _text(words: bytes) -> str:
@@ -527,20 +430,20 @@ CHANGES: list[tuple[str, Step]] = [
 def _all(sides: tuple[Side, Side], steps: list[tuple[str, Step]]) -> None:
     assert len(dict(steps)) == len(steps)
     for name, step in steps:
-        _alike_on_both(sides, name, step, handed_on=name.startswith(HANDED_ON))
+        alike_on_both(sides, name, step, handed_on=name.startswith(HANDED_ON))
 
 
 def test_every_look_at_the_files_is_the_same_on_both(sides: tuple[Side, Side]) -> None:
-    before = [_below(_files(side)) for side in sides]
+    before = [_below(files_of(side)) for side in sides]
     _all(sides, LOOKS)
-    assert [_below(_files(side)) for side in sides] == before
+    assert [_below(files_of(side)) for side in sides] == before
     python, rust = (kept_files(side.site.root) for side in sides)
     assert rust == python
 
 
 def test_every_change_to_the_files_is_the_same_on_both(sides: tuple[Side, Side]) -> None:
     _all(sides, CHANGES)
-    python, rust = (_below(_files(side).parent) for side in sides)
+    python, rust = (_below(files_of(side).parent) for side in sides)
     names = [
         {name.replace(side.kept[f"{who} profile"], who): kept for name, kept in found.items()}
         for side, found in zip(sides, (python, rust), strict=True)
@@ -563,8 +466,8 @@ def test_both_servers_log_the_same_of_each_step_with_files(
     for rust in (False, True):
         caplog.clear()
         with serving(tmp_path / str(rust), rust=rust) as side:
-            _lend(side, tmp_path / f"{rust} files")
-            _seed(_files(side))
+            lend(side, tmp_path / f"{rust} files")
+            _seed(files_of(side))
             for _name, step in LOOKS[-30:] + CHANGES:
                 side.send(step(side))
             side.send(get("/api/files", extra=f"Jarvis-Request: {page}\r\n")(side))
@@ -595,13 +498,13 @@ def test_files_without_a_workspace_are_refused_alike(sides: tuple[Side, Side]) -
         assert side.site.chat.sandbox is not None
         cast("Workspaces", side.site.chat.sandbox.workspaces).mounted = False
     steps = [step for step in EACH if step[0] != "save" and step[0] != "rename"]
-    said = [_alike_on_both(sides, name, step, handed_on=False) for name, step in steps]
+    said = [alike_on_both(sides, name, step, handed_on=False) for name, step in steps]
     assert sum(" 503 " in reply for reply in said) == 5
     for side in sides:
         side.site.chat.sandbox = None
     # The program knows by now that there are workspaces: this one is just gone.
     steps = [step for step in steps if "nothing" not in step[0]]
-    said = [_alike_on_both(sides, name, step, handed_on=False) for name, step in steps]
+    said = [alike_on_both(sides, name, step, handed_on=False) for name, step in steps]
     assert all(" 404 " in reply for reply in said)
 
 
@@ -609,7 +512,7 @@ def test_a_server_without_workspaces_says_so(tmp_path: Path) -> None:
     with both(tmp_path) as sides:
         for name, step in EACH:
             if name not in {"save", "rename"}:
-                reply = _alike_on_both(sides, name, step, handed_on=False)
+                reply = alike_on_both(sides, name, step, handed_on=False)
                 assert " 404 " in reply
 
 
@@ -617,29 +520,29 @@ def test_a_file_changes_only_while_nothing_else_of_the_account_runs(
     sides: tuple[Side, Side],
 ) -> None:
     changes = [step for step in EACH if step[0] in {"save", "create", "rename", "delete"}]
-    before = [_below(_files(side)) for side in sides]
+    before = [_below(files_of(side)) for side in sides]
     with contextlib.ExitStack() as held:
         for side in sides:
             held.enter_context(side.site.chat.workspace_change(side.kept["tester profile"]))
         for name, step in changes:
-            assert " 409 " in _alike_on_both(sides, f"busy: {name}", step, handed_on=False)
+            assert " 409 " in alike_on_both(sides, f"busy: {name}", step, handed_on=False)
         look = get("/api/file?path=edit.txt", "tester")
-        assert " 200 " in _alike_on_both(sides, "a look", look, handed_on=False)
-    assert [_below(_files(side)) for side in sides] == before
+        assert " 200 " in alike_on_both(sides, "a look", look, handed_on=False)
+    assert [_below(files_of(side)) for side in sides] == before
     for name, step in changes:
-        assert " 200 " in _alike_on_both(sides, name, step, handed_on=False)
+        assert " 200 " in alike_on_both(sides, name, step, handed_on=False)
     for side in sides:
         assert not side.site.chat.holds(side.kept["tester profile"])
 
 
 def test_the_workspace_is_kept_until_a_change_is_made(tmp_path: Path) -> None:
     with serving(tmp_path / "state", rust=True) as side:
-        _lend(side, tmp_path / "files")
-        _seed(_files(side))
+        lend(side, tmp_path / "files")
+        _seed(files_of(side))
         profile = side.kept["tester profile"]
         create = change("create", {"path": "made", "content": "x"})
         said: list[str] = []
-        request = threading.Thread(target=lambda: said.append(_words(side, create)))
+        request = threading.Thread(target=lambda: said.append(words_of(side, create)))
         usage = side.site.root / "usage.sqlite3"
         with contextlib.closing(sqlite3.connect(usage, isolation_level=None)) as db:
             db.execute("BEGIN IMMEDIATE")  # the upload cannot be counted yet
@@ -648,18 +551,18 @@ def test_the_workspace_is_kept_until_a_change_is_made(tmp_path: Path) -> None:
             for _ in range(20):
                 assert side.site.chat.holds(profile)
                 time.sleep(0.01)
-            assert " 409 " in _words(side, change("delete", {"path": "gone.txt"}))
-            assert not (_files(side) / "made").exists()
+            assert " 409 " in words_of(side, change("delete", {"path": "gone.txt"}))
+            assert not (files_of(side) / "made").exists()
             db.execute("ROLLBACK")
         request.join(8)
         assert " 200 " in said[0]
-        assert (_files(side) / "made").exists()
+        assert (files_of(side) / "made").exists()
         assert not side.site.chat.holds(profile)
 
 
 def test_a_folder_of_any_depth_is_deleted_whole(sides: tuple[Side, Side]) -> None:
     for side in sides:
-        folder = os.open(_files(side), os.O_RDONLY)
+        folder = os.open(files_of(side), os.O_RDONLY)
         for _ in range(600):
             os.mkdir("d", dir_fd=folder)
             below = os.open("d", os.O_RDONLY, dir_fd=folder)
@@ -667,14 +570,14 @@ def test_a_folder_of_any_depth_is_deleted_whole(sides: tuple[Side, Side]) -> Non
             folder = below
         os.close(folder)
     delete = change("delete", {"path": "d", "recursive": True})
-    assert " 200 " in _alike_on_both(sides, "delete", delete, handed_on=True)
-    assert not any((_files(side) / "d").exists() for side in sides)
+    assert " 200 " in alike_on_both(sides, "delete", delete, handed_on=True)
+    assert not any((files_of(side) / "d").exists() for side in sides)
 
 
 def test_a_program_that_ends_gives_the_workspace_back(tmp_path: Path) -> None:
     with serving(tmp_path / "state", rust=True) as side:
-        workspaces = _lend(side, tmp_path / "files")
-        _seed(_files(side))
+        workspaces = lend(side, tmp_path / "files")
+        _seed(files_of(side))
         profile = side.kept["tester profile"]
         reached, on = threading.Event(), threading.Event()
         mount = workspaces.mount
@@ -722,7 +625,7 @@ def test_the_hour_has_a_limit_on_both(
         ("use", get("/api/usage", "tester")),
         ("the owner", get("/api/download?path=notes.txt", "owner")),
     ]
-    said = {name: _alike_on_both(sides, name, step, handed_on=False) for name, step in steps}
+    said = {name: alike_on_both(sides, name, step, handed_on=False) for name, step in steps}
     limited = {name for name, reply in said.items() if " 429 " in reply}
     assert limited == {"ask for much", "take much", "read much", "create much", "save much"}
 
@@ -731,11 +634,11 @@ def test_a_large_body_is_read_for_an_account_alone(sides: tuple[Side, Side]) -> 
     large = {"path": "made", "content": "x" * MAX_BODY}
     for who, status in (("", " 401 "), ("second", " 403 ")):  # who has not accepted the terms
         create = change("create", large, who)
-        assert status in _alike_on_both(sides, f"create as {who}", create, handed_on=True)
+        assert status in alike_on_both(sides, f"create as {who}", create, handed_on=True)
     for side in sides:
         maintenance.switch(side.site.root, closed=True)
     create = change("create", large)
-    assert " 503 " in _alike_on_both(sides, "create while closed", create, handed_on=True)
+    assert " 503 " in alike_on_both(sides, "create while closed", create, handed_on=True)
     for side in sides:
         maintenance.switch(side.site.root, closed=False)
     for name, most in (("save", MAX_EDIT_BODY), ("create", MAX_DOCUMENT_BODY)):
@@ -745,7 +648,7 @@ def test_a_large_body_is_read_for_an_account_alone(sides: tuple[Side, Side]) -> 
         def over(side: Side, step: Step = step, head: str = head) -> str:
             return re.sub(r"Content-Type: [^\r]+\r\nContent-Length: \d+\r\n", head, step(side))
 
-        assert " 400 " in _alike_on_both(sides, f"too large to {name}", over, handed_on=True)
+        assert " 400 " in alike_on_both(sides, f"too large to {name}", over, handed_on=True)
 
 
 def _opened(side: Side, step: Step) -> tuple[socket.socket, bytes]:
@@ -769,22 +672,22 @@ def test_an_account_takes_one_large_download_at_a_time(
     large, small = (get(f"/api/download?path={name}", "tester") for name in ("huge", "notes.txt"))
     ask = get("/api/download?path=huge&check=1", "tester")
     for side in sides:
-        with (_files(side) / "huge").open("wb") as file:
+        with (files_of(side) / "huge").open("wb") as file:
             file.truncate(workspace_api.MAX_DOWNLOAD_BYTES + 1)
-        assert " 200 " in _words(side, ask)  # asking keeps no place
+        assert " 200 " in words_of(side, ask)  # asking keeps no place
         client, _ = _opened(side, large)
         with client:
             for step in (large, ask):
-                assert " 429 " in _words(side, step)
-            assert " 200 " in _words(side, small)
+                assert " 429 " in words_of(side, step)
+            assert " 200 " in words_of(side, small)
             # A computer of the account downloads through the Python server, and counts with it.
             assert not workspace_api.LARGE.take(side.kept["tester profile"])
-        assert wait_until(lambda side=side: " 200 " in _words(side, ask))
+        assert wait_until(lambda side=side: " 200 " in words_of(side, ask))
 
 
 def test_a_download_that_cannot_end_is_cut_short(sides: tuple[Side, Side]) -> None:
     for side in sides:
-        file = _files(side) / "huge"
+        file = files_of(side) / "huge"
         with file.open("wb") as made:
             made.truncate(20_000_000)
         client, head = _opened(side, get("/api/download?path=huge", "tester"))
@@ -805,8 +708,8 @@ def test_a_download_is_logged_once_it_is_over(
     monkeypatch.setattr(caplog.handler, "formatter", logfiles.JsonFormatter("web"))
     caplog.set_level(logging.DEBUG)
     with serving(tmp_path / "state", rust=True) as side:
-        _lend(side, tmp_path / "files")
-        with (_files(side) / "huge").open("wb") as file:
+        lend(side, tmp_path / "files")
+        with (files_of(side) / "huge").open("wb") as file:
             file.truncate(20_000_000)
         client, _ = _opened(side, get("/api/download?path=huge", "tester"))
         with client:
@@ -820,7 +723,7 @@ def test_a_download_is_logged_once_it_is_over(
 
 def test_neither_follows_a_workspace_that_became_a_link(sides: tuple[Side, Side]) -> None:
     for side in sides:
-        folder = _files(side)
+        folder = files_of(side)
         for name in ("Sub", "drop"):
             moved = folder.parent / f"moved {name}"
             (folder / name).rename(moved)
@@ -837,10 +740,10 @@ def test_neither_follows_a_workspace_that_became_a_link(sides: tuple[Side, Side]
         ("delete", change("delete", {"path": "Sub/app.py"})),
         ("delete all", change("delete", {"path": "Sub/deeper", "recursive": True})),
     ]
-    outside = [_below(_files(side).parent / "moved Sub") for side in sides]
+    outside = [_below(files_of(side).parent / "moved Sub") for side in sides]
     for name, step in steps:
-        assert " 200 " not in _alike_on_both(sides, name, step, handed_on=False)
+        assert " 200 " not in alike_on_both(sides, name, step, handed_on=False)
     gone = change("delete", {"path": "drop", "recursive": True})
-    _alike_on_both(sides, "delete the link", gone, handed_on=False)
-    assert [_below(_files(side).parent / "moved Sub") for side in sides] == outside
-    assert all((_files(side).parent / "moved drop" / "a.txt").exists() for side in sides)
+    alike_on_both(sides, "delete the link", gone, handed_on=False)
+    assert [_below(files_of(side).parent / "moved Sub") for side in sides] == outside
+    assert all((files_of(side).parent / "moved drop" / "a.txt").exists() for side in sides)

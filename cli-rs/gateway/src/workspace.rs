@@ -1,6 +1,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use jarvis_contracts::{CHOICES, Json, LIMITS};
+use jarvis_contracts::{
+    LIMITS,
+    artifacts::{CATEGORIES, LONGEST_TITLE, LARGEST as MAX_CONTENT, extension, is_path as is_artifact, kind, slug},
+};
 use reqwest::Url;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -12,13 +15,6 @@ use crate::{
     tools::{answer, invalid_args, required},
 };
 
-const CATEGORIES: [&str; 5] = CHOICES.at("artifact_category").names();
-const KINDS: Json = CHOICES.at("kind_extension");
-const CODE: [(&str, &str); 33] = CHOICES.at("code_extension").pairs();
-const ARTIFACT: Json = LIMITS.at("artifact");
-const MAX_CONTENT: usize = ARTIFACT.at("bytes").whole();
-const MAX_NAME: usize = ARTIFACT.at("name_characters").whole();
-const MAX_SLUG: usize = ARTIFACT.at("slug_characters").whole();
 const MAX_PATH: usize = LIMITS.at("file_path").at("characters").whole();
 const MAX_DEPTH: usize = LIMITS.at("file_path").at("depth").whole();
 
@@ -45,81 +41,20 @@ fn composed(path: &str) -> String {
     path.nfc().collect()
 }
 
-fn valid_artifact(path: &str) -> bool {
-    let mut parts = path.split('/');
-    let (Some("artifacts"), Some(category), Some(file), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return false;
-    };
-    CATEGORIES.contains(&category)
-        && !file.contains("..")
-        && file.len() <= MAX_NAME
-        && file
-            .as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_alphanumeric)
-        && file
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-}
-
-fn extension(kind: &str, language: &str) -> Result<&'static str> {
-    Ok(match kind {
-        "markdown" => KINDS.at("markdown").list::<2>()[0],
-        "html" => KINDS.at("html").list::<2>()[0],
-        "code" => {
-            let language = language.trim().to_ascii_lowercase();
-            CODE.iter()
-                .find(|(name, _)| *name == language)
-                .map_or("txt", |(_, extension)| extension)
-        }
-        _ => return Err(invalid_args()),
-    })
-}
-
 /// Resolve the exact path for an artifact_create approval before dispatch.
 pub fn artifact_path(args: &Value) -> std::result::Result<String, String> {
     let title = required(args, "title")?;
     let category = required(args, "category")?;
-    if title.chars().count() > 120 || !CATEGORIES.contains(&category) {
+    if title.chars().count() > LONGEST_TITLE || !CATEGORIES.contains(&category) {
         return Err(invalid_args().into());
     }
-    let mut slug = String::new();
-    for c in title.nfkd().filter(char::is_ascii) {
-        if slug.len() == MAX_SLUG {
-            break;
-        }
-        if c.is_ascii_alphanumeric() {
-            slug.push(c.to_ascii_lowercase())
-        } else if !slug.is_empty() && !slug.ends_with('-') {
-            slug.push('-')
-        }
-    }
-    let slug = if slug.is_empty() {
-        "untitled"
-    } else {
-        slug.trim_end_matches('-')
-    };
+    let slug = slug(title.nfkd());
     let ext = extension(
         required(args, "kind")?,
         args["language"].as_str().unwrap_or(""),
-    )?;
+    )
+    .ok_or_else(invalid_args)?;
     Ok(format!("artifacts/{category}/{slug}.{ext}"))
-}
-
-fn kind(path: &str) -> &'static str {
-    const MARKDOWN: [&str; 2] = KINDS.at("markdown").list();
-    const HTML: [&str; 2] = KINDS.at("html").list();
-    let (_, end) = path.rsplit_once('.').unwrap_or_default();
-    let end = end.to_ascii_lowercase();
-    if MARKDOWN.contains(&end.as_str()) {
-        "markdown"
-    } else if HTML.contains(&end.as_str()) {
-        "html"
-    } else {
-        "code"
-    }
 }
 
 // Reserve the space the agent needs to escape the untrusted file text.
@@ -225,7 +160,7 @@ impl Gateway {
                 let item = entry["kind"].as_str().ok_or_else(Failure::invalid)?;
                 if artifacts
                     && (item != "file"
-                        || !valid_artifact(file)
+                        || !is_artifact(file)
                         || file.rsplit_once('/').map(|(p, _)| p) != Some(folder.as_str()))
                 {
                     continue;
@@ -480,7 +415,7 @@ impl Gateway {
         } else {
             required(args, "path")?
         };
-        if !valid_path(path) || (name.starts_with("artifact_") && !valid_artifact(path)) {
+        if !valid_path(path) || (name.starts_with("artifact_") && !is_artifact(path)) {
             return Err(invalid_args());
         }
         if name == "workspace_read" {

@@ -57,3 +57,5 @@ LOGS: Final[dict[str, Any]] = _read("logs")
 MEDIA: Final[dict[str, Any]] = _read("media")
 # What is said of a file that is not read, the same in Python and in Rust.
 FILES: Final[dict[str, Any]] = _read("files")
+# The pages the web server writes itself, in lines; {names} are filled in, once and with safe HTML.
+PAGES: Final[dict[str, dict[str, list[str]]]] = _read("pages")
