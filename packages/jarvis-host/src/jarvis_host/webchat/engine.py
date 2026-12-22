@@ -24,7 +24,7 @@ from jarvis.operations import Request
 from jarvis.policy import Origin
 from jarvis.ratelimit import ActionRate
 from jarvis.transcript import PICTURES, Transcript, index_note
-from jarvis_host import hostprogram, toolprogram
+from jarvis_host import enginelink, hostprogram, toolprogram
 from jarvis_host.childlog import ChildLog
 from jarvis_host.enginelink import LONGEST_LINE, NAME, PROTOCOL, data_url, timezone
 from jarvis_host.hostprogram import log_level
@@ -109,6 +109,14 @@ def earlier(profile: Path, session: str) -> str:
     return index_note(checked(profile, transcript_folder(profile)), session).for_web().text
 
 
+@dataclass(slots=True)
+class _Program:
+    """The engine's file as it was last looked at, and why it cannot be used, or ""."""
+
+    file: tuple[int, ...] = ()
+    why: str = ""
+
+
 @dataclass(frozen=True, slots=True)
 class EngineSandbox:
     """Answers with the engine or, by the settings, with the Python worker of `python`."""
@@ -119,6 +127,11 @@ class EngineSandbox:
     others: frozenset[str] = frozenset()  # the profiles the other one answers
     known: Described = field(default_factory=Described)
     tools: config.ToolsConfig = field(default_factory=config.ToolsConfig.without_program)
+    looked: _Program = field(init=False)  # `with_engine` looked at it just before
+
+    def __post_init__(self) -> None:
+        """Remember the file the engine is started from now."""
+        object.__setattr__(self, "looked", _Program(hostprogram.as_it_is(self.program)))
 
     @property
     def workspaces(self) -> Workspaces:
@@ -154,7 +167,7 @@ class EngineSandbox:
         window: int | None = None,
     ) -> str:
         """Run one request and return its reply. The parameters are those of `Sandbox.reply`."""
-        if not self.takes(profile.name, web_turn, resume):
+        if not self.takes(profile.name, web_turn, resume) or not self.usable():
             return self.python.reply(
                 profile, model, history, words,
                 cancelled=cancelled, draft=draft, session=session, vision=vision,
@@ -210,6 +223,16 @@ class EngineSandbox:
         tools.names = named(said.get("tools"))
         tools.acting = named(said.get("tools"), acting=True)
         return said
+
+    def usable(self) -> bool:
+        """Whether the engine can be started. It is looked at again when its file has changed."""
+        if (file := hostprogram.as_it_is(self.program)) != self.looked.file or not file:
+            why = enginelink.problem(self.program)
+            if why and why != self.looked.why:
+                shown = hostprogram.nameless(why, self.program)
+                log.error("The Rust engine does not answer: %s. The Python worker does.", shown)
+            self.looked.file, self.looked.why = file, why
+        return not self.looked.why
 
     def takes(
         self, profile: str, web_turn: WebTurn | None, resume: Mapping[str, object] | None
