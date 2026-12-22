@@ -136,7 +136,7 @@ def _printable(line: str) -> str:
     return text if len(text) <= PREVIEW_WIDTH else text[: PREVIEW_WIDTH - 1] + "\u2026"
 
 
-def _open_folder(
+def open_folder(
     folder: Path, *, create: int = 0, vet: tuple[int, Callable[[int], None]] | None = None
 ) -> int:
     """Open a resolved folder one name at a time from `/`, following no link on the way.
@@ -194,7 +194,7 @@ def open_regular(path: Path, shown: str, *, single: bool) -> tuple[int, os.stat_
         msg = f"{shown} is a folder."
         raise FileRefusalError(msg, note="Use list_dir to see inside it.")
     try:
-        folder = _open_folder(path.parent)
+        folder = open_folder(path.parent)
     except FileNotFoundError as exc:
         msg = f"There's no file at {shown}."
         raise FileRefusalError(msg) from exc
@@ -638,7 +638,7 @@ class FileOps:
         hidden = args.get("hidden") is True
         pattern = str(args.get("pattern", "")).casefold()
         try:
-            folder = _open_folder(path)
+            folder = open_folder(path)
         except OSError as exc:
             log.warning("a folder could not be listed: %s", exc)
             msg = (
@@ -772,7 +772,7 @@ class FileOps:
         """
         single = not path.is_dir()
         try:
-            folder = _open_folder(path.parent if single else path)
+            folder = open_folder(path.parent if single else path)
         except OSError as exc:
             log.warning("a folder could not be searched: %s", exc)
             msg = (
@@ -1165,7 +1165,7 @@ class FileOps:
         vet = self._ready_workspace(path, shown)
         mode, content = _how_written(args)
         try:
-            folder = _open_folder(path.parent, create=int(args.get("new_folders") or 0), vet=vet)
+            folder = open_folder(path.parent, create=int(args.get("new_folders") or 0), vet=vet)
         except FileRefusalError:
             raise
         except OSError as exc:

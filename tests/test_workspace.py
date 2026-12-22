@@ -663,7 +663,7 @@ def test_a_workspace_made_writable_between_judging_and_opening_is_refused(
     workspace.mkdir()
     workspace.chmod(0o700)
     bound = ops.bind_write({"path": "a.md", "content": "x"})
-    real = files_module._open_folder  # the seam under test
+    real = files_module.open_folder  # the seam under test
 
     def opened(
         folder: Path, *, create: int = 0, vet: tuple[int, Callable[[int], None]] | None = None
@@ -671,7 +671,7 @@ def test_a_workspace_made_writable_between_judging_and_opening_is_refused(
         workspace.chmod(0o777)  # after the judging, before the folder is opened
         return real(folder, create=create, vet=vet)
 
-    monkeypatch.setattr(files_module, "_open_folder", opened)
+    monkeypatch.setattr(files_module, "open_folder", opened)
 
     with pytest.raises(FileRefusalError, match="written by other users"):
         _write_op(ops).run(bound)
@@ -686,7 +686,7 @@ def test_a_workspace_swapped_for_another_folder_between_judging_and_opening_is_r
     workspace.mkdir()
     workspace.chmod(0o700)
     bound = ops.bind_write({"path": "a.md", "content": "x"})
-    real = files_module._open_folder  # the seam under test
+    real = files_module.open_folder  # the seam under test
 
     def opened(
         folder: Path, *, create: int = 0, vet: tuple[int, Callable[[int], None]] | None = None
@@ -695,7 +695,7 @@ def test_a_workspace_swapped_for_another_folder_between_judging_and_opening_is_r
         workspace.mkdir(mode=0o700)  # another folder, as private as the first
         return real(folder, create=create, vet=vet)
 
-    monkeypatch.setattr(files_module, "_open_folder", opened)
+    monkeypatch.setattr(files_module, "open_folder", opened)
 
     with pytest.raises(FileRefusalError, match="not the folder it was"):
         _write_op(ops).run(bound)

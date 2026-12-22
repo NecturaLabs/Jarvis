@@ -295,6 +295,8 @@ def test_a_web_message_the_model_fails_says_so_under_the_same_id(
     ]
     assert failed[0]["process"] == "web-worker"
     assert (failed[0]["outcome"], failed[0]["error"]) == ("failed", "ModelError")
+    (ended,) = _named(logs, "web.run.ended")  # the page shows a reply that says so, not an error
+    assert (ended["outcome"], ended["error"], ended["level"]) == ("failed", "ModelError", "WARNING")
 
 
 def test_a_web_message_that_fails_is_found_by_the_reference_the_page_shows(

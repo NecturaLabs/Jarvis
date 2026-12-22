@@ -47,7 +47,7 @@ from jarvis_host.pc.shell import Ran
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-    from jarvis_host.media.watch import Runner
+    from jarvis_host.pc.shell import OpenRunner
 
 
 URL = "https://video.example/watch?v=abc123"
@@ -174,7 +174,7 @@ class _Programs:
 
 def _watcher(
     tmp_path: Path,
-    programs: Runner,
+    programs: OpenRunner,
     heard: list[float] | Callable[[bytes, float], str] | None = None,
     swap: Callable[[Path], None] | None = None,
     single: Callable[[Path], bool] = lambda _path: True,

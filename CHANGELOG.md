@@ -1237,6 +1237,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Jarvis Web answers again when Spotify's operations run in Rust, which is the default. Every message ended in the
   words about maintenance.
+- When the model stops answering after Jarvis already did something, Jarvis Web says what was done and that it is
+  under maintenance. Before, it gave the desktop's words about the model.
 - Words you say over an answer that Jarvis gave on the last step of a request, or after its time ran out, are answered.
   Before, that request never ended.
 - Jarvis Web always says that a file is too large when it is. Before, it could report another error, depending on timing.
@@ -1886,6 +1888,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   an address with a space, line break or other control character is refused.
 - A download no longer waits forever when the downloader left a pipe in place of its file.
 - An address with a line break, met on a page, is no longer opened later in place of the clean one.
+- A command that still runs in the background can no longer make the next `run_command` open another folder of yours, by
+  putting a link where a project inside its own was, or where a tool folder of `[coding.shell] tool_paths` was. This
+  needs bubblewrap 0.10 or later; an older one runs nothing.
 - The CLI no longer deletes a remote file, changes a site or plays music under a name that only a web page or another
   outside text gave, not even after a yes. Say the name yourself and it does. Jarvis on the PC already worked this way.
 - The CLI saves no note from a request with a picture unless you wrote the note's words yourself, because the words in a

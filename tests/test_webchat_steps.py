@@ -367,6 +367,7 @@ def test_a_model_that_cannot_answer_reads_as_maintenance_on_the_web() -> None:
 
     for reply in (MODEL_DOWN, MODEL_MISSING, MODEL_NO_ROOM):
         assert web_reply(reply) == MAINTENANCE
+        assert web_reply(f"Note saved. {reply}") == f"Note saved. {MAINTENANCE}"  # after an action
     assert web_reply("Hello.") == "Hello."
 
 

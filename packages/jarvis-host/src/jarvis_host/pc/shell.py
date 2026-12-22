@@ -79,6 +79,22 @@ class Runner(Protocol):
         ...
 
 
+class OpenRunner(Protocol):
+    """Runs an argument list under a named scope (`run_in_scope`), given open files."""
+
+    def __call__(
+        self,
+        argv: list[str],
+        unit: str,
+        timeout_s: float,
+        keep: int,
+        *,
+        pass_fds: tuple[int, ...] = (),
+    ) -> Ran:
+        """Run `argv` with the files `pass_fds` open in it; then end the scope `unit`."""
+        ...
+
+
 def launcher_environment() -> dict[str, str]:
     """Return the environment `systemd-run` gets: only what it needs to reach the user manager."""
     keep = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
@@ -157,8 +173,10 @@ def _drain(stream: IO[bytes] | None, kept: bytearray, keep: int) -> None:
             kept.extend(chunk[:room])
 
 
-def start_in_scope(argv: list[str]) -> subprocess.Popen[bytes]:
+def start_in_scope(argv: list[str], pass_fds: tuple[int, ...]) -> subprocess.Popen[bytes]:
     """Start a background command's scope, its output and errors together on one pipe.
+
+    It is given the open files `pass_fds`, by number.
 
     The caller keeps it and ends its scope (`end_scope`); nothing here waits for it.
     """
@@ -171,6 +189,7 @@ def start_in_scope(argv: list[str]) -> subprocess.Popen[bytes]:
         stderr=subprocess.STDOUT,
         env=launcher_environment(),
         bufsize=0,
+        pass_fds=pass_fds,
     )
 
 

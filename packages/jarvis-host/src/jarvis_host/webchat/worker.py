@@ -340,7 +340,8 @@ MODEL_UNAVAILABLE = frozenset({MODEL_DOWN, REMOTE_MODEL_DOWN, MODEL_MISSING, MOD
 
 def web_reply(reply: str) -> str:
     """Return the reply as the web chat gives it: maintenance when the model could not answer."""
-    return MAINTENANCE if reply in MODEL_UNAVAILABLE else reply
+    down = next((said for said in MODEL_UNAVAILABLE if reply.endswith(said)), None)
+    return reply if down is None else reply.removesuffix(down) + MAINTENANCE
 
 
 class WebFiles(config.FilesConfig):
