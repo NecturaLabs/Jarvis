@@ -252,7 +252,8 @@ class ToolProgram:
         self._given_up = _as_it_is(self._path)
         self._crashes.clear()
         LOG.error(
-            "The tool program is not used until it is built again or Jarvis starts again: %s.", why
+            "The tool program is not used until it is built again or Jarvis starts again: %s.",
+            hostprogram.nameless(why, self._path),
         )
 
     def _listen(self, running: _Running, reader: BinaryIO) -> None:

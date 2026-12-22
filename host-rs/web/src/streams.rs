@@ -60,7 +60,7 @@ enum Ended {
 }
 
 /// The reply began and did not end.
-const CUT: &str = "reply-cut";
+pub const CUT: &str = "reply-cut";
 
 /// Answers one request, or lets the Python server answer it.
 pub async fn serve(

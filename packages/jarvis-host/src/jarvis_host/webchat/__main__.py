@@ -216,15 +216,16 @@ def print_usage(store: AuthStore, usage: UsageStore, now: float | None = None) -
     print(f"Strata cache hits in the last 24 h: {words}.")
 
 
-def forget_worker_logs(profiles: Path, keep_days: int) -> None:
-    """Delete the old log folders that the web's agents wrote in each profile before ADR 0074.
+def forget_worker_logs(profiles: Path) -> None:
+    """Delete the log folders that the web's agents wrote in each profile before ADR 0074.
 
-    Their lines go to this server's files now, so nothing else would ever delete these.
+    They may hold what was asked, and nothing else would ever delete them: the agents' lines go to
+    this server's files now.
     """
     today = datetime.now().astimezone().date()
-    for logs in profiles.glob("*/state/*/logs"):
-        if logs.resolve() == logs.absolute():  # a link a user's command made is not followed
-            logfiles.prune(logs, keep_days, today)
+    for logs in profiles.resolve().glob("*/state/jarvis/logs"):
+        if logs.resolve() == logs:  # a link a user's command made is not followed
+            logfiles.prune(logs, 0, today)
 
 
 def _usage(args: argparse.Namespace, cfg: config.Config, store: AuthStore) -> UsageStore:
@@ -322,7 +323,7 @@ def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired togethe
     began = time.perf_counter()
     setup_logging("web")
     stratalog.move_when_full()
-    forget_worker_logs(args.state_dir / "profiles", config.load().logging.keep_days)
+    forget_worker_logs(args.state_dir / "profiles")
     scheme = "https" if args.https or args.tls_cert or args.tls_key else "http"
     loopback = f"{scheme}://127.0.0.1:{args.port}"
     origin = args.origin or loopback

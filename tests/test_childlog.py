@@ -1,5 +1,6 @@
 """What a line of the logs may hold, and how the lines of started programs get there (ADR 0074)."""
 
+import io
 import json
 import logging
 import os
@@ -67,6 +68,9 @@ LINE: dict[str, Any] = {
     "duration_ms": 12,
     "status": 502,
 }
+
+
+INSIDE = LINE | {"event": "tool.call.ended", "tool": "read_file"}  # one a sandbox may say
 
 
 def test_an_event_holds_numbers_and_codes_and_no_words(root: Path) -> None:
@@ -152,14 +156,89 @@ def test_a_sandboxed_program_cannot_say_whose_request_it_is(root: Path) -> None:
     assert {key: entry[key] for key in labels} == labels
 
 
+def test_a_sandboxed_program_cannot_hide_words_in_names_numbers_or_codes(root: Path) -> None:
+    hidden = {
+        "logger": "jarvis.my_secret_plan",
+        "thread": "my_secret_plan",
+        "my_secret_plan": 1,
+        "chars": 10**40,
+        "file": "/home/me/my_secret_plan.pdf",
+        "tool": "http://203.0.113.9/my-secret-plan",
+        "reason": "203.0.113.9",
+        "error": "my_secret_plan" * 4,
+    }
+    run(say(LINE | hidden), ChildLog("web-worker", trusted=False))
+
+    (entry,) = logread.read(root)
+    assert not {"logger", "thread", "chars", "file", "tool", "reason", "error"} & entry.keys()
+    assert "secret" not in json.dumps(entry)
+
+
+def test_an_account_logs_only_so_fast_from_its_sandboxes(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(childlog, "_PACE", logfiles.Pace(3, 60.0))
+    for account in ("loud", "loud", "quiet"):
+        log = ChildLog("web-worker", trusted=False, labels={"account": account})
+        run(say(INSIDE, INSIDE), log)
+
+    accounts = [e["account"] for e in logread.read(root) if e.get("event") == INSIDE["event"]]
+    assert accounts == ["loud", "loud", "loud", "quiet", "quiet"]
+
+
 def test_what_a_sandboxed_program_prints_is_kept_only_before_its_first_line(root: Path) -> None:
-    code = say("bwrap: Can't find source path", LINE, WORDS, "[1, 2]")
+    why = f"bwrap: Can't find source path /{WORDS}: No such file or directory"
+    code = say(WORDS, why, INSIDE, "bwrap: later", "[1, 2]")
     run(code, ChildLog("web-worker", trusted=False))
 
     first, second, last = logread.read(root)
-    assert (first["event"], first["msg"]) == ("program.output", "bwrap: Can't find source path")
-    assert second["event"] == LINE["event"]
-    assert (last["event"], last["lines"]) == ("logs.dropped", 2)
+    assert (first["event"], first["msg"]) == ("program.output", "The sandbox was not started")
+    assert (first["program"], first["error"]) == ("bwrap", "ENOENT")
+    assert WORDS not in json.dumps(first)
+    assert second["event"] == INSIDE["event"]
+    assert (last["event"], last["lines"]) == ("logs.dropped", 3)
+
+
+@pytest.mark.parametrize("trusted", [True, False])
+def test_no_program_can_write_a_line_of_another(root: Path, *, trusted: bool) -> None:
+    forged = "ok\n<0>EMERGENCY forged\n2026-12-22 18:00:00 CRITICAL web.signin.ended: x"
+    shown = logging.StreamHandler(journal := io.StringIO())
+    shown.setFormatter(logline.PlainFormatter())
+    logging.getLogger().addHandler(shown)
+    try:
+        run(
+            say(LINE | {"msg": forged, "exc": f"Traceback (most recent call last):\n{forged}"}),
+            ChildLog("web-worker", trusted=trusted),
+        )
+    finally:
+        logging.getLogger().removeHandler(shown)
+
+    (entry,) = logread.read(root)
+    assert "\n" not in entry["msg"]
+    for text in (journal.getvalue(), logread.render(entry)):
+        _first, *below = text.rstrip().split("\n")
+        assert all(line.startswith("  ") for line in below), text
+
+
+def test_a_sandboxed_program_says_only_what_the_contract_lets_it(root: Path) -> None:
+    frame = '  File "/app/jarvis/agent.py", line 12, in answer'
+    error = f"Traceback (most recent call last):\n{frame}\n    {WORDS}\nOSError ENOENT: {WORDS}"
+    run(
+        say(
+            INSIDE | {"level": "CRITICAL", "msg": WORDS, "path": "/home/me/plan.txt", "chars": 3},
+            LINE | {"msg": WORDS, "logger": "jarvis.agent.loop", "at_line": 7, "exc": error},
+        ),
+        ChildLog("web-worker", trusted=False),
+    )
+
+    allowed, other = logread.read(root)
+    assert (allowed["level"], allowed["msg"]) == ("ERROR", "A tool call ended")
+    assert (allowed["tool"], allowed["chars"]) == ("read_file", 3)
+    assert "path" not in allowed
+    assert "event" not in other
+    assert (other["logger"], other["at_line"]) == ("jarvis.agent.loop", 7)
+    assert other["exc"] == f"Traceback (most recent call last):\n{frame}\nOSError ENOENT"
+    assert WORDS not in json.dumps([allowed, other])
 
 
 def test_fields_that_are_no_codes_are_not_repeated(root: Path) -> None:
@@ -225,7 +304,8 @@ def test_a_program_in_python_speaks_and_its_own_programs_do_not(root: Path) -> N
     run(code, ChildLog("web-worker", trusted=False))
 
     step, crash = logread.read(root)
-    assert step["msg"] == "a step"
+    assert "a step" not in step["msg"]
+    assert (step["logger"], step["at_line"]) == ("jarvis.agent", 10)
     assert (crash["event"], crash["error"]) == ("program.crashed", "ValueError")
     assert "my-secret-plan" not in json.dumps(crash)
 
@@ -270,17 +350,20 @@ def test_every_event_is_in_the_contract_and_every_one_there_is_logged() -> None:
     code = [
         *(repository / "packages").glob("*/src/**/*.py"),
         *(repository / "host-rs").glob("*/src/**/*.rs"),
+        *(repository / "cli-rs" / "log").glob("src/**/*.rs"),
+        *(repository / "cli-rs" / "process").glob("src/**/*.rs"),
     ]
     text = "\n".join(file.read_text(encoding="utf-8").split("#[cfg(test)]")[0] for file in code)
     # `event(log, "a.b", ...)`, `{"event": "a.b"}` and Rust's `Event::new(level, "a.b", ...)`; the
     # names an event is chosen from stand in a table (`_NAMES`) or beside `or`.
-    kinds = "program|logs|agent|tools?|model|web|front|sandbox|gateway|voice"
+    kinds = "engine|program|logs|agent|tools?|model|web|front|sandbox|gateway|voice"
     names = rf'"((?:{kinds})\.[a-z_]+(?:\.[a-z_]+)?)"'
     said = set(
-        re.findall(rf"(?:\blog,|\bLOG,|\"event\":|Event::new\([^\"]*|: |or )\s*{names}", text)
+        re.findall(rf"(?:\blog,|\bLOG,|\"event\":|(?:::new|\.line)\([^\"]*|: |or )\s*{names}", text)
     )
 
     known = contract.LOGS["events"]
+    assert set(contract.LOGS["sandboxed"]["events"]) <= known.keys()
     assert said - known.keys() == set()
     assert known.keys() - said == set()
     assert all(logline.EVENT.fullmatch(name) for name in known)

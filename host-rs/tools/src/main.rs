@@ -20,8 +20,11 @@ fn main() -> ExitCode {
     });
     match served {
         Ok(()) => ExitCode::SUCCESS,
-        // The outermost words are this program's own, and what caused it may name a file.
-        Err(error) => jarvis_program::failed(&error.to_string()),
+        // Only a sentence of this program's own is logged: what caused it may name a file.
+        Err(error) => {
+            let why = error.downcast_ref::<&'static str>();
+            jarvis_program::failed(why.copied().unwrap_or("something unexpected"))
+        }
     }
 }
 

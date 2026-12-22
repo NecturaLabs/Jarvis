@@ -666,9 +666,14 @@ name = "jarvis-contracts"
 version = "0.1.0"
 
 [[package]]
+name = "jarvis-log"
+version = "0.1.0"
+
+[[package]]
 name = "jarvis-program"
 version = "0.1.0"
 dependencies = [
+ "jarvis-log",
  "serde_json",
  "sha2",
 ]

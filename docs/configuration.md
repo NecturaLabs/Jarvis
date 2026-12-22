@@ -1430,7 +1430,7 @@ line of JSON. [Privacy](privacy.md) says what the files hold.
 | `level` | `"info"` | `"debug"`, `"info"`, `"warning"`, `"error"` | The least severe record the files (and the journal) keep. `JARVIS_LOG_LEVEL` overrides it. `jarvisctl restart` applies a change. |
 | `max_file_mb` | `10` | 1 to 1000 | A file is closed at this size and the next record starts a new one, named for its time, in the same folder. A new local date starts a new folder and file too. |
 | `keep_days` | `7` | 1 to 365 | How many date folders stay: today's and the ones before it. The older folders are deleted when a command starts logging and at each rollover, never on a timer. |
-| `max_total_mb` | `500` | 10 to 100000 | The most all log files may take. Past it the oldest are deleted, never today's. If today's alone pass it, they take only warnings and errors, and past twice the size nothing until the next day. |
+| `max_total_mb` | `500` | 10 to 100000 | The most all log files may take. Past it the oldest are deleted, never today's. If today's alone pass it, they take only warnings and errors, and past twice the size nothing until the next day. In a day, the requests of one account may fill a twentieth of it, and as much again with warnings and errors. Those of no account, such as everybody's who is not signed in, share one twentieth in each program. |
 
 `jarvisctl forget --everything` deletes the log folder.
 

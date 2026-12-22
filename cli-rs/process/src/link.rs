@@ -1,5 +1,9 @@
 //! The line to the other program: who may say what, and when.
-use crate::messages::{Message, Start, VERSION};
+use crate::{
+    log::{self, Log},
+    messages::{Message, Start, VERSION},
+};
+use jarvis_log::Outcome;
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
@@ -58,6 +62,7 @@ struct Open {
 }
 
 pub struct Link {
+    pub log: Log,
     pub cancel: AtomicBool,
     pub revoked: AtomicBool,
     pub stopped: AtomicBool,
@@ -80,6 +85,7 @@ impl Link {
     pub fn open() -> Arc<Self> {
         let (tx, rx) = channel();
         let link = Arc::new(Self {
+            log: Log::default(),
             cancel: AtomicBool::new(false),
             revoked: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
@@ -101,6 +107,22 @@ impl Link {
     /// The process was told to end or lost the other side, which is no stop by the user.
     pub fn over(&self) -> bool {
         self.gone.load(Ordering::Acquire)
+    }
+
+    /// Why the request ends before its time, if it does, as its log lines say it.
+    pub fn cut_off(&self) -> Option<Outcome> {
+        let is = |flag: &AtomicBool| flag.load(Ordering::Acquire);
+        if is(&self.revoked) {
+            Some(Outcome::Refused)
+        } else if is(&self.stopped) {
+            Some(Outcome::Stopped)
+        } else if is(&self.too_long) {
+            Some(Outcome::Failed)
+        } else if is(&self.gone) {
+            Some(Outcome::Cut)
+        } else {
+            None
+        }
     }
 
     pub fn active(&self) -> bool {
@@ -168,6 +190,7 @@ impl Link {
         }
         let broken = *held(&self.broken);
         Some(broken.map_or(ExitCode::SUCCESS, |text| {
+            let _ = jarvis_log::failed(text);
             self.send(&json!({"type":"error","text":text}));
             ExitCode::from(2)
         }))
@@ -185,6 +208,7 @@ impl Link {
         // Never outlive the other side for long, whatever the request is doing.
         std::thread::spawn(|| {
             std::thread::sleep(GRACE);
+            let _ = jarvis_log::failed("the request did not end in time");
             std::process::exit(1);
         });
     }
@@ -346,12 +370,17 @@ impl Link {
             return Err("A line was cut or too long.");
         }
         let mut open = held(&self.open);
-        if let Message::Hello { versions } = &message {
+        if let Message::Hello {
+            versions,
+            log_level,
+        } = &message
+        {
             if open.greeted || !versions.contains(&VERSION) {
                 return Err("No protocol version in common.");
             }
             open.greeted = true;
             drop(open);
+            log::started(log_level);
             self.send(
                 &json!({"type":"hello","version":VERSION,"engine":env!("CARGO_PKG_VERSION")}),
             );
@@ -429,6 +458,7 @@ mod tests {
         for gone in [false, true] {
             let (wake, inbox) = channel();
             let link = Link {
+                log: Log::default(),
                 cancel: AtomicBool::new(true),
                 revoked: AtomicBool::new(true),
                 stopped: AtomicBool::new(true),

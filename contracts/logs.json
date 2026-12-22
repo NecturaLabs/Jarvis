@@ -30,6 +30,24 @@
     "field": "[a-z][a-z0-9_]{0,31}",
     "code": "[A-Za-z0-9_.:/+*-]{1,96}"
   },
+  "sandboxed": {
+    "events": [
+      "program.started", "program.crashed", "program.failed", "program.panicked", "agent.noted",
+      "model.call.ended", "tool.call.started", "tool.call.refused", "tool.call.ended",
+      "engine.request.ended"
+    ],
+    "codes": [
+      "outcome", "error", "cause", "reason", "what", "op", "tool", "verdict", "finish",
+      "version", "log_level", "program", "file"
+    ],
+    "numbers": [
+      "duration_ms", "first_ms", "asked_ms", "elapsed_ms", "elapsed", "seconds", "window_s",
+      "prompt_tokens", "cached_tokens", "completion_tokens", "tokens", "chars", "before", "after",
+      "model_calls", "tool_calls", "summary_calls", "calls", "lookups", "turns", "messages", "steps",
+      "step", "part", "attempt", "folded", "kept", "pictures", "todos", "open_tasks", "exit_code",
+      "limit", "ok", "status", "line", "at_line", "dropped"
+    ]
+  },
   "header": "Jarvis-Request",
   "line_bytes": 4096,
   "events": {
@@ -47,14 +65,15 @@
     "agent.noted": "The agent noted a step in the audit log: which, without what was said",
     "tool.call.started": "A tool call was allowed and begins",
     "tool.call.refused": "A tool call was refused: why",
-    "tool.call.ended": "A tool call ended: which tool, how long and how large its answer is",
+    "tool.call.ended": "A tool call ended: which tool, how it ended and how long it took",
     "model.call.ended": "A model call ended: its time to the first piece and in all, and its tokens",
     "voice.request.ended": "A spoken request ended, from the wake word to the last sound",
     "web.request.ended": "An HTTP request ended. One that only read, quickly and well, is DEBUG",
     "front.request.ended": "A request left the front program: DEBUG unless something was wrong there",
-    "front.connection.refused": "The front program had too many connections: how many it turned away",
+    "front.connection.refused": "Too many connections, or requests in one: how many were turned away",
     "front.accept.failed": "The system gave the front program no connection",
     "tools.call.ended": "The tool program did a call: which, how long and how it ended",
+    "engine.request.ended": "The engine ended a request: how, how long, and its model and tool calls",
     "web.refused": "A limit or a rule refused something: what and why",
     "web.signin.ended": "A sign-in ended: with which provider and how",
     "web.run.started": "A message left the line and its answer begins: how long it waited",

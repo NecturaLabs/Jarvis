@@ -11,6 +11,9 @@ pub const VERSION: u64 = 1;
 pub enum Message {
     Hello {
         versions: Vec<u64>,
+        /// Lines below it are not logged. Empty means `INFO`.
+        #[serde(default)]
+        log_level: String,
     },
     Start(Box<Start>),
     /// A part of the model's reply, as it arrives.
@@ -153,6 +156,9 @@ pub struct Resume {
 #[serde(deny_unknown_fields)]
 pub struct Start {
     pub request: String,
+    /// What the other side calls this request in its own log. Only the log lines here name it.
+    #[serde(default)]
+    pub log_request: Option<String>,
     pub session: String,
     /// The request, each part with its origin.
     pub parts: Vec<Part>,

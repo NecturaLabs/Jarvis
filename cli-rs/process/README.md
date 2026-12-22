@@ -32,7 +32,7 @@ To the engine:
 
 | Type | Fields | Meaning |
 |---|---|---|
-| `hello` | `versions` | First message, with the versions the other side speaks |
+| `hello` | `versions`, `log_level` | First message, with the versions the other side speaks and the least severe lines to log |
 | `start` | see below | Begin a request. One at a time |
 | `model_delta` | `id`, `delta` | A part of the reply, as the model sends it |
 | `model_result` | `id`, `response` | The whole reply, in the format of a chat completion |
@@ -76,11 +76,20 @@ code `ended` then: no checkpoint, result or event, and no answer to an open ques
 of a command or edit that had begun here, as nobody else knows of it. If a `stop` or `revoked`
 came first, `finish` says so instead, and nothing may take the request up again.
 
+## The log
+
+The process writes a line to its standard error for each model call, tool and request that ended, as
+[`contracts/logs.json`](../../contracts/logs.json) says ([ADR 0074](../../docs/adr/0074-one-log-format-for-every-program.md)):
+names, numbers and how it ended, and nobody's words. `log_request` in
+`start` is what the other side calls the request in its own log. Only these lines name it: the model and the checkpoints
+never see it. Read the standard error without making the process wait, as `jarvis_host/childlog.py` does. Only wrong
+arguments are answered in plain text there.
+
 ## A request
 
 `start` needs `request`, `session`, `parts`, `tools`, `mode`, `effort`, `window` (the model's context in tokens) and
 `abilities.outside`, one word for what text from outside is called in the saved chat. The rest is in
-[`messages.rs`](src/messages.rs): `pictures`, `compact`, `model`, `vision`, `limits`, `chat`, `instructions`, `notes`, `timezone` and `resume`.
+[`messages.rs`](src/messages.rs): `pictures`, `compact`, `model`, `vision`, `limits`, `chat`, `instructions`, `notes`, `timezone`, `resume` and `log_request`.
 
 - **Parts.** Each has `text` and `origin`. Only `user` counts as the user's own words. `own` is for words of the
   other side itself beside the request, such as where attached files are: they follow the request unchanged and are

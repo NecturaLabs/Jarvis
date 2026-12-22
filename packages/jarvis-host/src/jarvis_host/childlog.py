@@ -3,13 +3,16 @@
 A program writes each line as `contracts/logs.json` says, to a pipe that never makes it wait: a line
 that does not fit is dropped and counted. This side checks every field, says itself which program it
 was and logs the line as its own, so one process writes the files. `ChildLog` is this side, and
-`speak` is the other for a program in Python; the Rust one is `host-rs/program/src/log.rs`.
+`speak` is the other for a program in Python; the Rust one is `cli-rs/log/src/lib.rs`.
 
 What a sandboxed program says is text that a user's commands may have written. It gets the labels of
-its request from here, never from itself, and may say so much and no more.
+its request from here, never from itself, and may say so much and no more. Of its lines only the
+events and fields that `sandboxed` in the contract names are kept, with a message from here: its own
+messages and errors could be anything, so for those the log says where in the code they are.
 """
 
 import contextlib
+import errno
 import fcntl
 import json
 import logging
@@ -19,12 +22,15 @@ import sys
 import threading
 import time
 from datetime import datetime
+from functools import lru_cache
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Self, cast, override
 
-from jarvis import logfiles
+from jarvis import contract, logfiles
 from jarvis.logline import (
     CODE,
     EVENT,
+    EVENTS,
     FIELD,
     LEVELS,
     LINE_BYTES,
@@ -49,16 +55,44 @@ MOST_FIELDS = 24
 TEXT_CHARS = 500  # of a message, or of a line that is no JSON
 EXC_CHARS = 8000
 CLOCK_S = 3600.0  # how far a program's clock may be off before its time is not believed
+LONGEST_MODULE = 80
+MOST_NUMBER = 2**53
 END_S = 0.5  # for the last lines, once a program has ended
 _LABELS: Final = ("request", "session", "account", "channel", "source")
 _CORE: Final = frozenset(
     {"ts", "level", "logger", "msg", "process", "pid", "thread", "exc", "event", *_LABELS}
 )
 _CONTROLS = re.compile(r"[^\S\n]|[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]")
+_SANDBOXED: Final = frozenset(contract.LOGS["sandboxed"]["events"])
+_THEIR_CODES: Final = frozenset(contract.LOGS["sandboxed"]["codes"])
+_THEIR_NUMBERS: Final = frozenset(contract.LOGS["sandboxed"]["numbers"])
+_THEIR_CODE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,47}|\d{1,4}(?:\.\d{1,4}){2}")
+_THEIR_FILE = re.compile(r"[a-z-]{1,20}(?:/[a-z_]{1,20}){1,4}\.rs")  # where a Rust program failed
+_OUR_CODE: Final = Path(logfiles.__file__).parents[1], Path(__file__).parents[1]
+_PACE = logfiles.Pace(1000, 30.0)  # of an account: the journal drops everybody's past 10,000
+# The lines of an error a sandboxed program may say: where it was and which kind, without messages.
+_ERROR = re.compile(
+    r"Traceback \(most recent call last\):|The above exception led to this one:"
+    r"|(?P<where>  File \"[\w./@+-]{1,300}\", line \d{1,7}, in [\w.<>]{1,100})"
+    r"|(?P<kind>[A-Z]\w{0,60}(?:Error|Exception|Exit|Interrupt|Timeout)(?: [A-Z0-9]{1,16})?)"
+    r"(?::.*)?"
+)
+_LAUNCHER = re.compile(r"(bwrap|systemd-run|prlimit): .*|Failed to start transient .*")
+_WHY: Final = {os.strerror(number): name for number, name in errno.errorcode.items()}
+
+
+def _line(value: object) -> str:
+    return _text(value, TEXT_CHARS).replace("\n", " ")
 
 
 def _text(value: object, most: int) -> str:
     return _CONTROLS.sub(" ", redact(str(value)[:most]))
+
+
+def _error(text: str) -> str:
+    """Return the lines of a sandboxed program's error that can hold nobody's words."""
+    found = (_ERROR.fullmatch(line) for line in text[:EXC_CHARS].splitlines())
+    return "\n".join(line["kind"] or line[0] for line in found if line is not None)
 
 
 class ChildLog:
@@ -76,7 +110,7 @@ class ChildLog:
         self._labels = dict(labels or {})
         self._log = logging.getLogger(f"program.{process}")
         self._pid = 0
-        self._structured = False  # its first line of JSON came: what is before is its launcher's
+        self._launched = trusted  # its launcher said why it did not start, or it started
         self._lines = 0
         self._bytes = 0
         self._left_out = 0
@@ -147,7 +181,11 @@ class ChildLog:
             return
         self._lines += 1
         self._bytes += len(line)
-        if not self._trusted and (self._lines > MOST_LINES or self._bytes > MOST_BYTES):
+        if not self._trusted and (
+            self._lines > MOST_LINES
+            or self._bytes > MOST_BYTES
+            or not _PACE.allows(self._labels.get("account", ""))
+        ):
             self._left_out += 1
             return
         try:
@@ -155,43 +193,59 @@ class ChildLog:
         except ValueError, RecursionError:
             said = None
         if isinstance(said, dict):
-            self._structured = True
+            self._launched = True
             self._log_line(*self._checked(cast("dict[str, Any]", said)))
-        elif self._trusted or not self._structured:
-            text = _text(line.decode("utf-8", "replace").rstrip(), TEXT_CHARS)
-            self._log_line(
-                logging.WARNING, time.time(), {"msg": text, "event": "program.output"}, {}, ""
-            )
-        else:
-            self._left_out += 1
+            return
+        text = _line(line.decode("utf-8", "replace").rstrip())
+        kept: dict[str, Value] = {}
+        if not self._trusted:
+            found = None if self._launched else _LAUNCHER.fullmatch(text)
+            if found is None:
+                self._left_out += 1
+                return
+            self._launched = True
+            kept = _of_the_launcher(found)
+            text = "The sandbox was not started"
+        self._log_line(
+            logging.WARNING, time.time(), {"msg": text, "event": "program.output"}, kept, ""
+        )
 
     def _checked(
         self, said: dict[str, Any]
     ) -> tuple[int, float, dict[str, object], dict[str, Value], str]:
         level = said.get("level")
         number = logging.getLevelNamesMapping()[level if level in LEVELS else "INFO"]
-        entry: dict[str, object] = {"msg": _text(said.get("msg", ""), TEXT_CHARS)}
         name = said.get("event")
-        if isinstance(name, str) and EVENT.fullmatch(name):
-            entry["event"] = name
-        for key in ("logger", "thread"):
-            if isinstance(value := said.get(key), str) and CODE.fullmatch(value):
-                entry[key] = value
+        exc = said.get("exc")
+        exc = exc if isinstance(exc, str) else ""
         if self._trusted:
-            entry |= _labels(said)
+            entry: dict[str, object] = {"msg": _line(said.get("msg", "")), **_labels(said)}
+            if isinstance(name, str) and EVENT.fullmatch(name):
+                entry["event"] = name
+            exc = _text(exc, EXC_CHARS)
+        else:
+            number = min(number, logging.ERROR)
+            entry = _of_the_sandbox(name)
+            exc = _error(exc)
+        for key in ("logger", "thread"):
+            if isinstance(value := said.get(key), str) and (
+                CODE.fullmatch(value) if self._trusted else key == "logger" and _is_ours(value)
+            ):
+                entry[key] = value
         kept: dict[str, Value] = {}
         for key, value in list(said.items())[: MOST_FIELDS + len(_CORE)]:
             if key in _CORE or value is None or not FIELD.fullmatch(key):
                 continue
+            if not self._trusted and not _may_say(key, value):
+                continue
             if key != "outcome" or value in OUTCOMES:
                 kept[key] = code(value)
-        exc = said.get("exc")
         return (
             number,
             _when(said.get("ts")),
             entry,
             dict(list(kept.items())[:MOST_FIELDS]),
-            _text(exc, EXC_CHARS) if isinstance(exc, str) else "",
+            exc,
         )
 
     def _log_line(
@@ -221,6 +275,48 @@ class ChildLog:
             **({"exc": exc} if exc else {}),
         }
         self._log.handle(record)
+
+
+def _of_the_launcher(found: re.Match[str]) -> dict[str, Value]:
+    """Return which launcher it was, and the system's error it ended with, if it is one."""
+    reason = found[0].rpartition(": ")[2]
+    return {
+        "program": found[1] or "systemd-run",
+        **({"error": _WHY[reason]} if reason in _WHY else {}),
+    }
+
+
+@lru_cache(maxsize=1024)
+def _is_module(name: str) -> bool:
+    """Say whether `name` is a module of Jarvis: nothing else can be told from words."""
+    parts = name.split(".")
+    if parts[0] not in {"jarvis", "jarvis_host"} or not all(part.isidentifier() for part in parts):
+        return False
+    return any(
+        root.joinpath(*parts).with_suffix(".py").is_file()
+        or root.joinpath(*parts, "__init__.py").is_file()
+        for root in _OUR_CODE
+    )
+
+
+def _is_ours(name: str) -> bool:
+    return len(name) <= LONGEST_MODULE and _is_module(name)
+
+
+def _may_say(key: str, value: object) -> bool:
+    """Say whether a sandboxed program may say `value` in the field `key`."""
+    if isinstance(value, bool | int | float):
+        return key in _THEIR_NUMBERS and abs(value) < MOST_NUMBER
+    if key not in _THEIR_CODES or not isinstance(value, str):
+        return False
+    return (_THEIR_FILE if key == "file" else _THEIR_CODE).fullmatch(value) is not None
+
+
+def _of_the_sandbox(name: object) -> dict[str, object]:
+    """Return the event `name` with the contract's words for it, or that something was logged."""
+    if isinstance(name, str) and name in _SANDBOXED:
+        return {"event": name, "msg": EVENTS[name].partition(":")[0]}
+    return {"msg": "A sandboxed program logged what `logger` has at `at_line`"}
 
 
 def _labels(said: dict[str, Any]) -> dict[str, str]:
@@ -259,16 +355,21 @@ class PipeHandler(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         """Write the record, or count it when the pipe is full."""
         try:
-            entry = json.loads(self.format(record))
-            if self._dropped:
-                entry["dropped"] = self._dropped
-            os.write(self._fd, fitted(entry))
+            os.write(self._fd, self._told(record))
         except BlockingIOError:
             self._dropped += 1
         except Exception:  # ruff: ignore[catch-exception-or-base-exception] - logging must never break the program
             self._dropped += 1
         else:
             self._dropped = 0
+
+    def _told(self, record: logging.LogRecord) -> bytes:
+        entry = json.loads(self.format(record))
+        if "event" not in entry:
+            entry["at_line"] = record.lineno
+        if self._dropped:
+            entry["dropped"] = self._dropped
+        return fitted(entry)
 
 
 def fitted(entry: dict[str, Any]) -> bytes:

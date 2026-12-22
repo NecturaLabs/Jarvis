@@ -83,7 +83,7 @@ impl Link {
         rustix::net::sockopt::socket_type(&socket)
             .ok()
             .filter(|kind| *kind == rustix::net::SocketType::SEQPACKET)
-            .context("`jarvisctl webchat` starts this program, with a socket to it")?;
+            .context("jarvisctl starts this program, with a socket to it")?;
         let socket = StdUnixStream::from(socket);
         socket.set_nonblocking(true)?;
         let (ask, asked) = mpsc::channel(64);
@@ -96,8 +96,7 @@ impl Link {
         let spoken: Spoken = serde_json::from_slice(&said).context("unreadable first message")?;
         anyhow::ensure!(
             spoken.protocol == PROTOCOL,
-            "this program speaks protocol {PROTOCOL} and Jarvis {}: build it again",
-            spoken.protocol
+            "Jarvis speaks another protocol, so build this program again"
         );
         let hello = serde_json::from_slice(&said).context("unreadable first message")?;
         Ok((link, hello, sockets))

@@ -163,7 +163,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `childlog.py`
 
-**Owns.** The log lines of the programs Jarvis starts: `ChildLog` gives one a pipe for its standard error that never makes it wait, checks every field of a line, and logs it under the program's name with the request the parent knows. A sandboxed program (`trusted=False`) says neither whose request it serves nor more than 5,000 lines or 4 MB. `speak` is the other end, for one written in Python. **Must not** believe a sandboxed program about its request, account or name.
+**Owns.** The log lines of the programs Jarvis starts: `ChildLog` gives one a pipe for its standard error that never makes it wait, checks every field of a line, and logs it under the program's name with the request the parent knows. A sandboxed program (`trusted=False`) says neither whose request it serves nor more than 5,000 lines or 4 MB, and of its lines only what `sandboxed` in `contracts/logs.json` names is kept: for the rest the log has the module and line in the code. `speak` is the other end, for one written in Python. **Must not** believe a sandboxed program about its request, account or name.
 
 ### `stratalog.py`
 

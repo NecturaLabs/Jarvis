@@ -6,9 +6,10 @@ import contextlib
 import json
 import logging
 import socket
+import sys
 import threading
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, cast, override
 from urllib.parse import quote, urlsplit
 
@@ -21,7 +22,7 @@ from jarvis_host.webchat.auth import (
 )
 from jarvis_host.webchat.pagefiles import CSP
 from jarvis_host.webchat.store import Chats
-from jarvis_host.webchat.weblog import Exchange
+from jarvis_host.webchat.weblog import Exchange, TurnedAway
 from jarvis_host.webchat.workspaces import WorkspaceStaleError
 from jarvis_host.webchat.writes import write_in_pieces
 
@@ -39,6 +40,68 @@ class Handed(socket.socket):
     """A connection the front program handed on, and the ID it logs the request under."""
 
     request_id: str = ""
+
+
+class BoundedServer(ThreadingHTTPServer):
+    """A server with room for so many connections, whose failed ones go to the log."""
+
+    daemon_threads = True
+
+    def __init__(
+        self,
+        address: tuple[str, int],
+        handler: type[BaseHTTPRequestHandler],
+        connections: int,
+        *,
+        bind: bool = True,
+    ) -> None:
+        """Serve at most `connections` at once."""
+        self._connections = threading.BoundedSemaphore(connections)
+        self._turned_away = TurnedAway()
+        super().__init__(address, handler, bind_and_activate=bind)
+
+    @override
+    def process_request(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]
+    ) -> None:
+        """Reserve a connection slot before creating a handler thread."""
+        if not self._connections.acquire(blocking=False):
+            self._turned_away.one_more()
+            self.shutdown_request(request)
+            return
+        self._turned_away.rest()
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._connections.release()
+            raise
+
+    @override
+    def process_request_thread(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]
+    ) -> None:
+        """Release the slot when the handler exits."""
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._connections.release()
+
+    @override
+    def server_close(self) -> None:
+        """Close the listener, and log what is left to say."""
+        super().server_close()
+        self._turned_away.rest(at_the_end=True)
+
+    @override
+    def handle_error(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]
+    ) -> None:
+        """Log what no handler logged under its request, without the address it came from."""
+        error = sys.exception()
+        if LOGGED not in getattr(error, "__notes__", ()) and not isinstance(
+            error, ConnectionError | TimeoutError
+        ):
+            LOG.error("A web connection failed.", exc_info=error)
 
 
 class HttpHandler(BaseHTTPRequestHandler):

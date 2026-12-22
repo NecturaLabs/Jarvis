@@ -4,13 +4,14 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
-description = "What every Rust program of the host has: its version line and what its panics say"
+description = "What every Rust program of the host has: its version line, its log and how Python tells an old build"
 publish = false
 
 [lints]
 workspace = true
 
 [dependencies]
+jarvis-log = { path = "../../cli-rs/log" }
 sha2 = { version = "=0.11.3", default-features = false }
 
 [dev-dependencies]

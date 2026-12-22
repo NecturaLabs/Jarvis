@@ -25,8 +25,9 @@ def checkout(tmp_path: Path) -> Path:
         "web/a",
     ):
         _write(folder / "host-rs" / name, name)
-    for name in ("cli-rs/Cargo.toml", "cli-rs/contracts/src/lib.rs", "contracts/a.json"):
-        _write(folder / name, name)
+    for name in ("Cargo.toml", "contracts/src/lib.rs", "log/src/lib.rs"):
+        _write(folder / "cli-rs" / name, name)
+    _write(folder / "contracts/a.json", "{}")
     return folder
 
 
@@ -68,6 +69,7 @@ def test_the_sources_are_the_ones_the_build_names() -> None:
         ("host-rs/tools/src/lib.rs", None),
         ("contracts/a.json", "changed"),
         ("cli-rs/contracts/src/lib.rs", "changed"),
+        ("cli-rs/log/src/lib.rs", "changed"),
         ("cli-rs/Cargo.toml", None),
     ],
 )

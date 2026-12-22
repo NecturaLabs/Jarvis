@@ -48,6 +48,7 @@ def quiet_libraries() -> None:
     """Log only the warnings and errors of libraries that log routine work."""
     for library in QUIET_LIBRARIES:
         logging.getLogger(library).setLevel(logging.WARNING)
+    logging.getLogger("quic").setLevel(logging.ERROR)  # it warns of each bad packet anybody sends
 
 
 def setup_logging(

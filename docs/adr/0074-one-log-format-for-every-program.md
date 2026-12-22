@@ -28,7 +28,7 @@ user's folder. Writing files themselves, each would need a path, the settings an
 everything else on the PC and cannot be limited for Jarvis alone. A collector is one more service to run, for one PC.
 
 **One format.** `contracts/logs.json` names the fields, levels, outcomes and events. Python writes with
-`logline.event`, Rust with `host-rs/program/src/log.rs`. A test fails when an event is logged that the contract does not
+`logline.event`, Rust with `cli-rs/log/src/lib.rs`. A test fails when an event is logged that the contract does not
 name.
 
 **No words.** The message of an event is a constant in the code. A field is a number, a boolean or a code: letters,
@@ -42,21 +42,26 @@ it.
 
 **The front program names a request first.** `jarvis-web` makes the ID and hands it on beside the socket, since the bytes of a
 request go on as they came. When the page or a client says its own ID, that one takes over, and `came_as` in the
-Python server's line says the first. `jarvis-tools` gets the ID with each call.
+Python server's line says the first. `jarvis-tools` gets the ID with each call, and `jarvis-engine` as `log_request` in
+`start`: only its log lines name it.
 
 **A log never holds a program up.** The parent gives the program a pipe that does not block. A line that does not fit is
 dropped, and the next one says how many were.
 
 **A sandbox is not believed.** A command of the user could write to the pipe. The parent sets the program, request and
-account itself, checks each field against the contract, stops after 5,000 lines, and keeps plain text only from
-before the first proper line, which is what the sandbox's own launcher says.
+account itself and stops after 5,000 lines or 4 MB. It keeps only the events and fields that `sandboxed` in the contract
+names, with the contract's own words, at most as errors. Of any other line it keeps the level and the place in the code, and
+of an error its kind and frames. When the sandbox's launcher says why it did not start, the log names the launcher and the
+system's error.
 
 **Limits.** Files roll over at 10 MB and at midnight. A week is kept, 500 MB at most, the oldest deleted first.
-Nothing runs on a timer.
+The requests of one account fill a twentieth of that a day at most, and so do those of no account in each program, such as before a sign-in. Then only their warnings
+and errors are kept, up to as much again, so nobody can push out the records of others. Nothing runs on a timer.
 
 ## Consequences
 
 - **Good:** one command shows what happened to a request in every program. One place limits, masks and deletes.
+- **Bad:** what a sandboxed program logs besides its events has to be looked up in the code, by module and line.
 - **Bad:** an error's own message is missing from the logs, so a new kind of error may need a code of its own before it can
   be understood. If the Python process dies, what its programs say afterwards is lost. Once no
   Python process starts them, a Rust program must write the files.
@@ -65,4 +70,4 @@ Nothing runs on a timer.
 
 - [ADR 0068](0068-one-contract-folder.md): where the format lives
 - [ADR 0071](0071-the-engine-is-a-process.md): why a sandboxed program is not believed
-- `jarvis/logline.py`, `jarvis/logfiles.py`, `jarvis/logread.py`, `jarvis_host/childlog.py`, `host-rs/program/src/log.rs`
+- `jarvis/logline.py`, `jarvis/logfiles.py`, `jarvis/logread.py`, `jarvis_host/childlog.py`, `cli-rs/log/src/lib.rs`

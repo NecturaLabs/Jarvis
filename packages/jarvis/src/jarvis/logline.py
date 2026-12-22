@@ -36,7 +36,7 @@ EVENT: Final = re.compile(contract.LOGS["patterns"]["event"])
 FIELD: Final = re.compile(contract.LOGS["patterns"]["field"])
 CODE: Final = re.compile(contract.LOGS["patterns"]["code"])
 NOT_A_CODE: Final = "not-a-code"  # in place of a value that could be somebody's words
-_OURS: Final = frozenset({"jarvis", "jarvis_host", "program", "root", "__main__"})
+_OURS: Final = frozenset({"jarvis", "jarvis_host", "program", "__main__"})
 _CAUSES = 5  # how many exceptions behind one are told
 
 
@@ -103,12 +103,17 @@ def trace(exc_info: ExcInfo) -> str:
     return "\n\nThe above exception led to this one:\n\n".join(reversed(parts))
 
 
+def ours(record: logging.LogRecord) -> bool:
+    """Say whether Jarvis's own code logged the record, not a library."""
+    return record.name.partition(".")[0] in _OURS
+
+
 def message(record: logging.LogRecord) -> str:
     """Return the record's message, with each exception among its arguments told by `kind`.
 
     A library may log addresses, headers or page text, so of its messages only the constant is kept.
     """
-    if record.name.partition(".")[0] not in _OURS:
+    if not ours(record):
         return str(record.msg)
     args = record.args
     if isinstance(args, tuple) and any(isinstance(arg, BaseException) for arg in args):
@@ -141,4 +146,12 @@ class PlainFormatter(logging.Formatter):
             line += f" [{' '.join(f'{name}={value}' for name, value in told.items())}]"
         if record.exc_info:
             line += "\n" + trace(record.exc_info)
-        return line
+        return below(line)
+
+
+def below(text: str) -> str:
+    """Return a record's `text` with every line after its first set in, so none looks like a record.
+
+    The journal reads a line that begins with `<0>` as an emergency.
+    """
+    return text.replace("\n", "\n  ")

@@ -106,14 +106,14 @@ def wake_word(cfg: config.Config) -> WakeWord | FallbackWake:
     if cfg.audio.wake_engine == "azure":
         model, python = azure_files(cfg)
         if not cfg.audio.azure_keyword_model or not model.is_file():
-            log.warning("no Azure keyword model at %r; using LiveKit's wake word", str(model))
+            log.warning("there is no Azure keyword model; using LiveKit's wake word")
         else:
             try:
                 wake = AzureWake(azure_wake_command(python, model))
             except AudioError as exc:
                 log.warning("the Azure wake word could not start (%s); using LiveKit's", exc)
             else:
-                log.info("listening with the Azure keyword model %s", model.name)
+                log.info("listening with the Azure keyword model")
                 return FallbackWake(wake, livekit)
     return livekit()
 
@@ -620,8 +620,8 @@ def _load_for_run() -> config.Config:
     for the watcher.
     """
     paths.restart_pending_file().unlink(missing_ok=True)
-    for place in privacy.narrow():
-        log.info("made %s private: it was open to other users", place)
+    for _place in privacy.narrow():
+        log.info("made a folder or file of Jarvis's private: it was open to other users")
     return _load_client()
 
 

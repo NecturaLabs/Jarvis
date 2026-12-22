@@ -3,6 +3,7 @@
 import contextlib
 import json
 import logging
+import os
 import re
 import time
 from collections import deque
@@ -11,6 +12,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from jarvis.bounds import DEFAULT_LOG_RECORDS
+from jarvis.logline import below
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
@@ -21,6 +23,7 @@ _SPAN = re.compile(r"\s*(\d+)\s*([smhd])\s*", re.IGNORECASE)
 _UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 _ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)")
 _CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\ud800-\udfff]")
+_TAIL_BYTES = 1 << 18  # longer than any line
 FOLLOW_S = 0.5  # how often the files are looked at while someone follows them
 # What a rendered line says in its own place; every other key is shown as `key=value`.
 _SHOWN: Final = frozenset(
@@ -135,7 +138,7 @@ def follow(
     wait: Callable[[float], None] = time.sleep,
 ) -> Generator[dict[str, Any]]:
     """Yield the records `read` returns, then each new one as it is written, until it is closed."""
-    seen = {path: _size(path) for path in _files(root, None)}
+    seen = {path: _whole(path) for path in _files(root, None)}
     yield from read(root, query, until=seen)  # what comes meanwhile is new below
     while True:
         new: list[dict[str, Any]] = []
@@ -148,9 +151,13 @@ def follow(
         wait(FOLLOW_S)
 
 
-def _size(path: Path) -> int:
+def _whole(path: Path) -> int:
+    """Return where the last whole line of a file ends: another may be half written by now."""
     try:
-        return path.stat().st_size
+        with path.open("rb") as file:
+            size = file.seek(0, os.SEEK_END)
+            begin = file.seek(max(0, size - _TAIL_BYTES))
+            return begin + file.read(size - begin).rfind(b"\n") + 1
     except OSError:  # deleted meanwhile
         return 0
 
@@ -179,4 +186,4 @@ def render(entry: dict[str, Any]) -> str:
         text += f" [{entry['process']}]"
     if entry.get("exc"):
         text += "\n" + str(entry["exc"])
-    return _clean(text).rstrip()
+    return below(_clean(text).rstrip())

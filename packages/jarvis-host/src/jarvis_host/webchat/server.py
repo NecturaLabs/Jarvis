@@ -5,12 +5,9 @@ import hashlib
 import json
 import logging
 import sqlite3
-import sys
-import threading
 import time
 from dataclasses import dataclass, field, replace
 from http import HTTPStatus
-from http.server import ThreadingHTTPServer
 from typing import TYPE_CHECKING, override
 from urllib.parse import parse_qs, urlsplit
 
@@ -68,7 +65,7 @@ from jarvis_host.webchat.device_api import (
 from jarvis_host.webchat.devices import DeviceStore
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.hardware import HARDWARE
-from jarvis_host.webchat.http_base import LOGGED, HttpHandler
+from jarvis_host.webchat.http_base import BoundedServer, HttpHandler
 from jarvis_host.webchat.images import (
     ALLOWED_MIMES,
     MAX_IMAGE_BYTES,
@@ -179,10 +176,8 @@ def _assistant_name(root: Path) -> str:
         return ""
 
 
-class Server(ThreadingHTTPServer):
+class Server(BoundedServer):
     """Keep the application behind a loopback-only listener."""
-
-    daemon_threads = True
 
     def __init__(self, port: int, site: Site, *, bind: bool = True) -> None:
         """Bind the site's local port with a bounded number of connections."""
@@ -190,8 +185,7 @@ class Server(ThreadingHTTPServer):
         site.chat.queue_refusal = lambda p, k, o: run_control.queue_refusal(self.site, p, k, o)
         site.chat.hosting = site_relay.SiteRelay(lambda: self.site)
         self.alt_svc: str | None = None
-        self._connections = threading.BoundedSemaphore(MAX_CONNECTIONS)
-        super().__init__(("127.0.0.1", port), Handler, bind_and_activate=bind)
+        super().__init__(("127.0.0.1", port), Handler, MAX_CONNECTIONS, bind=bind)
         if not bind:
             self.socket.close()
 
@@ -201,42 +195,6 @@ class Server(ThreadingHTTPServer):
         client, address = super().get_request()
         client.settimeout(10)
         return client, address
-
-    @override
-    def process_request(
-        self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]
-    ) -> None:
-        """Reserve a connection slot before creating a handler thread."""
-        if not self._connections.acquire(blocking=False):
-            weblog.refused("connection", "too-many")
-            self.shutdown_request(request)
-            return
-        try:
-            super().process_request(request, client_address)
-        except Exception:
-            self._connections.release()
-            raise
-
-    @override
-    def handle_error(
-        self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]
-    ) -> None:
-        """Log what no handler logged under its request, without the address it came from."""
-        error = sys.exception()
-        if LOGGED not in getattr(error, "__notes__", ()) and not isinstance(
-            error, ConnectionError | TimeoutError
-        ):
-            LOG.error("A web connection failed.", exc_info=error)
-
-    @override
-    def process_request_thread(
-        self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]
-    ) -> None:
-        """Release the slot when the handler exits."""
-        try:
-            super().process_request_thread(request, client_address)
-        finally:
-            self._connections.release()
 
 
 class Handler(HttpHandler):

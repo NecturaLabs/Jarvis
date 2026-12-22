@@ -5,7 +5,9 @@ as a measurement (DEBUG). An idle page writes nothing.
 """
 
 import logging
+import math
 import re
+import threading
 import time
 from contextlib import contextmanager
 from http import HTTPStatus
@@ -24,9 +26,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+FLOOD_S = 10.0  # connections turned away get one line in so many seconds
 SLOW_MS = 2000  # a request that only read and took this long is worth a line
 _ROUTE: Final = re.compile(
-    r"/(?:api|auth|artifact-auth|gateway|spotify)(?:/[a-z][a-z-]{0,30}){1,4}"
+    r"/(?:api|auth|artifact-auth|gateway(?:/v1)?|spotify)(?:/[a-z][a-z-]{0,30}){1,4}"
 )
 _SHARED: Final = re.compile(r"/(a|s|sites)/.*", re.DOTALL)
 
@@ -96,6 +99,43 @@ def refused(what: str, why: str) -> None:
         what=what,
         reason=why,
     )
+
+
+class TurnedAway:
+    """The connections there was no room for: under a flood, one line stands for many."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        """Begin with none."""
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._last = -math.inf
+        self._times = 0
+
+    def one_more(self) -> None:
+        """Count one, and log how many there were when it is time for a line."""
+        with self._lock:
+            self._times += 1
+        self.rest()
+
+    def rest(self, *, at_the_end: bool = False) -> None:
+        """Log those no line stands for yet, once it is time or `at_the_end` of the server."""
+        if not self._times:  # as for nearly every connection
+            return
+        with self._lock:
+            now = self._clock()
+            if not self._times or (now - self._last < FLOOD_S and not at_the_end):
+                return
+            self._last, times, self._times = now, self._times, 0
+        event(
+            log,
+            "web.refused",
+            "A limit or a rule refused something",
+            level=logging.WARNING,
+            outcome="refused",
+            what="connection",
+            reason="too-many",
+            times=times,
+        )
 
 
 def signed_in(cookie: str, outcome: str, *, linking: bool = False) -> None:

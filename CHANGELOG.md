@@ -13,6 +13,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   with new records, and `--program` and `--account` narrow them. Log files are kept for 7 days instead of 3
   and take 500 MB at most (`logging.keep_days`, `logging.max_total_mb`). An error is logged without its
   message, which may repeat what was asked, and the voice service no longer logs what it heard.
+  The log files that Jarvis Web's agents wrote in each account's own folder are deleted at its next start.
 - When a reply fails, Jarvis Web shows a short reference, by which `jarvisctl logs --request` finds what happened.
 - The voice service and Jarvis Web can share one copy of the speech models. Turn on `audio.speech_process`
   and run `jarvisctl setup`: `jarvis-speech.service` then holds the voices, the noise removal and the web's

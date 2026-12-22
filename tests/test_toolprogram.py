@@ -704,6 +704,7 @@ def test_a_program_that_was_given_up_is_used_once_it_is_built_again(
 
     assert script.link.call("x", {}, session="s", within=5.0) == {"ok": True}
     assert len([said for said in caplog.messages if "is not used until" in said]) == 1
+    assert str(script.path) not in caplog.text
 
 
 def test_the_program_is_named_by_a_whole_path() -> None:

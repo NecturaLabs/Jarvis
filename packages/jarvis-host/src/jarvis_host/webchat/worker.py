@@ -1346,8 +1346,8 @@ def _keep_newest(
     }
 
 
-def main() -> None:
-    """Read a request from the trusted server, stream drafts and return the final reply.
+def run() -> None:
+    """Do `main` as a process of its own.
 
     What it logs goes to its standard error as lines the server checks, labels with the request and
     writes to its own log files (`childlog`).
@@ -1357,6 +1357,11 @@ def main() -> None:
     childlog.speak("web-worker")
     childlog.log_crashes()
     log_start(began, level=logging.DEBUG)  # one a message
+    main()
+
+
+def main() -> None:
+    """Read a request from the trusted server, stream drafts and return the final reply."""
     beating = start_heartbeat()
     try:
         _serve_request()
@@ -1431,4 +1436,4 @@ def _serve_request() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    run()

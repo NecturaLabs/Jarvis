@@ -5,36 +5,42 @@ import logging
 import os
 import sys
 import threading
+from contextlib import contextmanager
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, cast, override
 
 import httpx
 import pytest
-from test_voice import CFG, REQUEST, SILENCE, Mic, Speaker, Vad, Wake
+from test_voice import CFG, REQUEST, SILENCE, Idle, Mic, PcAudio, Speaker, Vad, Wake
 from test_voice import Agent as VoiceAgent
 from waiting import wait_until
 
 from jarvis import logfiles, logline, steplog
+from jarvis.agent import Hooks
+from jarvis.agent.turn import Cues
 from jarvis.audit import AuditLog
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
+from jarvis_host.audio import Speaker as RealSpeaker
+from jarvis_host.audioerror import AudioError
 from jarvis_host.logsetup import quiet_libraries
 from jarvis_host.schedule import Due, Job
-from jarvis_host.voice import VoiceLoop
-from jarvis_host.webchat import sandbox
+from jarvis_host.voice import PcListener, VoiceLoop
+from jarvis_host.webchat import sandbox, weblog
 from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.chaterrors import ChatStoppedError
 from jarvis_host.webchat.server import Handler, Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.workspaces import Workspaces
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Generator, Iterator
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
     from test_voice import Step
 
-    from jarvis.agent import Hooks
     from jarvis.policy import Origin
 
 type Logs = Callable[[], list[dict[str, Any]]]
@@ -217,8 +223,13 @@ class _Folders(Workspaces):
         return folder
 
 
-def _send(tmp_path: Path, strata: _Strata, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
-    """Send one message to a whole Jarvis Web, its worker a process of its own; its events."""
+def _send(
+    tmp_path: Path,
+    strata: _Strata,
+    monkeypatch: pytest.MonkeyPatch,
+    ids: tuple[str, ...] = (REQUEST_ID,),
+) -> list[dict[str, Any]]:
+    """Send messages to a whole Jarvis Web, its worker a process of its own; the last's events."""
     monkeypatch.setattr(
         sandbox,
         "worker_command",
@@ -232,15 +243,16 @@ def _send(tmp_path: Path, strata: _Strata, monkeypatch: pytest.MonkeyPatch) -> l
     origin = f"http://127.0.0.1:{server.server_address[1]}"
     server.site = replace(server.site, origin=origin, loopback=origin)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    body = {"message": f"Buy {ASKED}.", "request": REQUEST_ID}
+    body, events = {"message": f"Buy {ASKED}."}, []
     try:
         with httpx.Client(
             base_url=origin, headers={"Origin": origin}, timeout=60, trust_env=False
         ) as client:
             client.post("/api/consent", json={"version": TERMS_VERSION})
-            with client.stream("POST", "/api/send", json=body) as response:
-                events = [json.loads(line) for line in response.iter_lines() if line]
-        assert wait_until(lambda: service.run_of("local") is None), "the run never ended"
+            for request in ids:
+                with client.stream("POST", "/api/send", json=body | {"request": request}) as reply:
+                    events = [json.loads(line) for line in reply.iter_lines() if line]
+                assert wait_until(lambda: service.run_of("local") is None), "the run never ended"
     finally:
         server.shutdown()
         server.server_close()
@@ -262,8 +274,13 @@ def test_a_web_message_is_followed_by_the_pages_own_id_through_its_worker(
         line.get("event") for line in worker
     }
     assert len({line["account"] for line in lines if "account" in line}) == 1
-    naming = [line for line in _named(logs, "model.call.ended") if line["process"] == "test"]
-    assert {line["request"] for line in naming} == {REQUEST_ID}  # the call that names the chat
+
+    def naming() -> set[str]:  # the call that names the chat, which starts once the answer is out
+        ended = _named(logs, "model.call.ended")
+        return {line["request"] for line in ended if line["process"] == "test"}
+
+    assert wait_until(lambda: bool(naming())), "the chat got no name"
+    assert naming() == {REQUEST_ID}
 
 
 def test_a_web_message_the_model_fails_says_so_under_the_same_id(
@@ -319,6 +336,103 @@ def test_a_web_request_that_breaks_has_its_id_beside_the_traceback(
     (ended,) = _named(logs, "web.request.ended")
     (broken,) = (line for line in logs() if "in fail" in line.get("exc", ""))
     assert (ended["outcome"], broken["request"]) == ("failed", ended["request"])
+
+
+def test_a_message_stopped_in_line_does_not_show_the_waits_of_the_one_before(
+    logs: Logs, strata: _Strata, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seated = cast("Callable[..., AbstractContextManager[float]]", ChatService.seated)
+    turns: list[None] = []
+
+    @contextmanager
+    def once(*where: object) -> Generator[float]:
+        turns.append(None)
+        if len(turns) > 1:
+            raise ChatStoppedError
+        with seated(*where) as waited:
+            yield waited
+
+    monkeypatch.setattr(ChatService, "seated", once)
+
+    _send(tmp_path, strata, monkeypatch, (REQUEST_ID, "b2" * 16))
+
+    first, second = _named(logs, "web.run.ended")
+    assert (first["outcome"], second["outcome"]) == ("ok", "stopped")
+    assert "waited_ms" in first
+    assert "waited_ms" not in second
+
+
+def test_a_client_that_goes_quiet_in_its_request_is_a_timeout(
+    logs: Logs, strata: _Strata, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def quiet(_self: Handler) -> None:
+        raise TimeoutError
+
+    monkeypatch.setattr(Handler, "do_GET", quiet)
+    server = Server(0, Site("", tmp_path / "web", ChatService(strata.model())))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(httpx.HTTPError):
+            httpx.get(f"http://127.0.0.1:{server.server_address[1]}/api/me", trust_env=False)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert [line["outcome"] for line in _named(logs, "web.request.ended")] == ["timeout"]
+
+
+def test_what_pc_audio_asked_is_told_from_the_microphone(logs: Logs) -> None:
+    pc = PcListener(PcAudio(*[SILENCE] * 3, *REQUEST, *[SILENCE] * 8), Wake(), Vad())
+    agent = VoiceAgent()
+    ears = (Mic(Idle(agent.called.is_set), *[SILENCE] * 3), Wake(), Vad())
+    audit = AuditLog(None)
+    loop = VoiceLoop(agent, *ears, Speaker(), CFG, lambda _samples: "Hi.", audit=audit, pc=pc)
+    loop.run(lambda: False)
+
+    assert wait_until(lambda: _named(logs, "voice.request.ended") != [])
+    assert {line["source"] for line in _named(logs, "voice.request.ended")} == {"pc"}
+
+
+def test_what_fails_while_a_reply_is_spoken_has_the_requests_id(logs: Logs) -> None:
+    def voice(_text: str) -> tuple[bytes, int]:
+        raise RuntimeError
+
+    speaker = RealSpeaker(voice, player=lambda _rate: ["true"])
+    for request in ("0f3c5a7e", "1f3c5a7e"):  # the speaker's one thread serves both
+        with logfiles.request_labels(channel="voice", source="mic", request=request):
+            speaker.queue("Done.")
+            with pytest.raises(AudioError):
+                speaker.wait()
+
+    failed = [line["request"] for line in logs() if "speech synthesis failed" in line["msg"]]
+    assert failed == ["0f3c5a7e", "1f3c5a7e"]
+
+
+def test_a_waiting_line_that_fails_has_the_requests_id(logs: Logs) -> None:
+    def fail() -> None:
+        raise RuntimeError
+
+    with logfiles.request_labels(channel="voice", source="mic", request="0f3c5a7e"):
+        lines = Cues(Hooks(waking=fail, still_waiting=fail), still_waiting_s=0.0)
+        lines.start()
+        assert wait_until(lambda: len(logs()) == 2)
+        lines.settle()
+
+    assert {line["request"] for line in logs()} == {"0f3c5a7e"}
+
+
+def test_connections_turned_away_get_one_line_for_many(logs: Logs) -> None:
+    now = [100.0]
+    turned_away = weblog.TurnedAway(lambda: now[0])
+    for _ in range(500):
+        turned_away.one_more()
+    turned_away.rest()  # a connection that was let in, too soon for a line
+    now[0] += weblog.FLOOD_S
+    turned_away.rest()
+    turned_away.one_more()
+    turned_away.rest(at_the_end=True)
+
+    assert [line["times"] for line in _named(logs, "web.refused")] == [1, 499, 1]
 
 
 def test_a_reminder_is_no_spoken_request(logs: Logs) -> None:

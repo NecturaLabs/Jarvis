@@ -81,6 +81,7 @@ impl Drop for Told {
             line = line.error(why);
         }
         line.write();
+        rest(false);
     }
 }
 
@@ -94,19 +95,59 @@ fn new_id() -> String {
     )
 }
 
-/// A connection was turned away: there are as many as may be. Under a flood one line stands for many.
-pub fn full(via: Via) {
-    static LATELY: Sometimes = Sometimes::new();
-    if let Some(times) = LATELY.now() {
+/// What there may be so many of at once and no more.
+#[derive(Clone, Copy, Debug)]
+pub enum Full {
+    Http1,
+    Http2,
+    Http3,
+    /// The requests of one HTTP/3 connection.
+    Http3Streams,
+}
+
+impl Full {
+    const ALL: [Self; 4] = [Self::Http1, Self::Http2, Self::Http3, Self::Http3Streams];
+
+    /// The way it came, and what was one too many.
+    fn name(self) -> (Via, &'static str) {
+        match self {
+            Self::Http1 => (Via::Http1, "connection"),
+            Self::Http2 => (Via::Http2, "connection"),
+            Self::Http3 => (Via::Http3, "connection"),
+            Self::Http3Streams => (Via::Http3, "request"),
+        }
+    }
+
+    fn write(self, times: u64) {
+        let (via, what) = self.name();
         Event::new(
             Level::Warning,
             "front.connection.refused",
-            "There were too many connections",
+            "There were too many at once",
         )
         .code("via", via.name())
+        .code("what", what)
         .outcome(Outcome::Refused)
         .count("times", times)
         .write();
+    }
+}
+
+static TURNED_AWAY: [Sometimes; 4] = [const { Sometimes::new() }; 4];
+
+/// One was turned away. Under a flood one line stands for many.
+pub fn full(of: Full) {
+    if let Some(times) = TURNED_AWAY[of as usize].now() {
+        of.write(times);
+    }
+}
+
+/// Logs the ones turned away that no line stands for yet, once it is time or `at_the_end`.
+pub fn rest(at_the_end: bool) {
+    for of in Full::ALL {
+        if let Some(times) = TURNED_AWAY[of as usize].rest(at_the_end) {
+            of.write(times);
+        }
     }
 }
 

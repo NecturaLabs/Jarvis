@@ -46,6 +46,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
+from jarvis import logfiles
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
 from jarvis_host.webchat.server import Server
 
@@ -869,8 +870,13 @@ async def _handle_h1_tls(
         bridge_sock.close()
 
 
+_LOUD = logfiles.Pace(20, 60.0)  # anybody can make a connection fail
+
+
 def _failed_alone(_loop: asyncio.AbstractEventLoop, context: dict[str, object]) -> None:
     """Log an exception nobody waited for; the loop's own report repeats its message."""
+    if not _LOUD.allows():
+        return
     exc = context.get("exception")
     log.warning(
         "a connection failed: %s", exc if isinstance(exc, Exception) else "without an exception"

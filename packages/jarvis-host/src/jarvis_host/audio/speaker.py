@@ -14,12 +14,14 @@ import signal
 import subprocess
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol
 
 import numpy as np
 
+from jarvis.logfiles import carrying
 from jarvis_host.audioerror import AudioError, AudioProgramStoppedError
 from jarvis_host.espeak import letter_a
 from jarvis_host.pcm import joined, nothing, to_int16
@@ -553,6 +555,10 @@ class _Sound:
         return rest
 
 
+def _call(run: Callable[[], None]) -> None:
+    run()
+
+
 @dataclass(slots=True)
 class _Playback:
     text: str = ""
@@ -560,6 +566,8 @@ class _Playback:
     track_reply: bool = False
     heard: bool = False  # stays counted if the same sentence is replayed after a hold
     after: Callable[[], object] | None = None  # waited for once made, before it plays
+    # Runs something with the log labels of the request that queued it.
+    within: Callable[[Callable[[], None]], None] = field(default_factory=lambda: carrying(_call))
 
 
 @dataclass(slots=True)
@@ -872,7 +880,8 @@ class Speaker:
                 if sound is None:
                     kept.append(played.item)
                 else:
-                    kept.extend(_Playback(sound=rest) for rest in sound.rest(now - played.start))
+                    rests = sound.rest(now - played.start)
+                    kept.extend(_Playback(sound=rest, within=played.item.within) for rest in rests)
             if self._doing is not None:  # synthesized meanwhile; dropped by the run's end
                 kept.append(self._doing[1])
             self._held = True
@@ -913,12 +922,7 @@ class Speaker:
                 self._close()
                 continue
             try:
-                self._speak(*item)
-            except AudioError as exc:
-                self._failed(exc)
-            except Exception as exc:
-                log.exception("speech synthesis failed")
-                self._failed(AudioError(f"speech synthesis failed: {exc}"))
+                item[1].within(partial(self._try, item))
             finally:
                 with self._lock:  # taken off the queue, so a hush did not count it
                     self._pending -= 1
@@ -926,6 +930,15 @@ class Speaker:
                     if self._doing is item:
                         self._doing = None
                     self._lock.notify_all()
+
+    def _try(self, item: _Item) -> None:
+        try:
+            self._speak(*item)
+        except AudioError as exc:
+            self._failed(exc)
+        except Exception as exc:
+            log.exception("speech synthesis failed")
+            self._failed(AudioError(f"speech synthesis failed: {exc}"))
 
     def _next(self) -> _Item | None:
         """Take the next item to play; None once the open player has lingered with nothing.

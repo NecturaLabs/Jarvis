@@ -18,6 +18,7 @@ deep in a tool carries them without being passed anything. A thread takes them a
 why something happened.
 """
 
+import collections
 import contextlib
 import json
 import logging
@@ -26,24 +27,27 @@ import re
 import secrets
 import shutil
 import sys
+import threading
+import time
 from contextvars import ContextVar
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Literal, cast, override
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from jarvis.logline import REQUEST, fields, kind, message, trace
+from jarvis.logline import REQUEST, fields, kind, message, ours, trace
 from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW
 from jarvis.redact import redact, redact_value
 from jarvis.secretfile import private_folder
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Generator, Mapping
     from pathlib import Path
 
 MAX_MESSAGE_CHARS = 8000  # a longer message is cut; a traceback gets twice as much
 _CUT = " [cut]"
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+SHARE = 20  # one account may fill this part of `max_total_mb` in a day, in one process
 _PAST_THE_CAP = ((2, logging.CRITICAL + 1), (1, logging.WARNING))
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9_-]+")
 # What a log record carries of its own; any other attribute came from `extra=`.
@@ -79,6 +83,28 @@ class LoggingConfig(BaseModel):
     max_file_mb: int = Field(default=10, ge=1, le=1000)
     keep_days: int = Field(default=7, ge=1, le=365)
     max_total_mb: int = Field(default=500, ge=10, le=100_000)
+
+
+class Pace:
+    """How much something may log: `most` lines in `seconds`, for each key by itself."""
+
+    def __init__(self, most: int, seconds: float) -> None:
+        """Begin with nothing logged."""
+        self._most = most
+        self._seconds = seconds
+        self._lock = threading.Lock()
+        self._began = 0.0
+        self._lines: collections.Counter[str] = collections.Counter()
+
+    def allows(self, key: str = "") -> bool:
+        """Count one more line, and say whether it may be logged."""
+        with self._lock:
+            now = time.monotonic()
+            if now - self._began >= self._seconds:
+                self._began = now
+                self._lines.clear()
+            self._lines[key] += 1
+            return self._lines[key] <= self._most
 
 
 _LABELS: ContextVar[dict[str, str] | None] = ContextVar("jarvis_log_labels", default=None)
@@ -181,10 +207,16 @@ class JsonFormatter(logging.Formatter):
             entry[name if name == "event" or name not in _CORE else f"x_{name}"] = value
         if record.exc_info:
             entry["exc"] = _cut(redact(trace(record.exc_info)), 2 * MAX_MESSAGE_CHARS)
-        for name, value in record.__dict__.items():
+        # What a library adds may be anything, such as an address.
+        for name, value in record.__dict__.items() if ours(record) else ():
             if name not in _STANDARD and name != "event":
                 entry[f"x_{name}" if name in _CORE else name] = redact_value(value)
         return json.dumps(entry, ensure_ascii=False, default=str)
+
+
+def _whose(labels: Mapping[str, object]) -> str:
+    named = (labels.get("process"), labels.get("channel"))
+    return str(labels.get("account") or "/".join(str(name or "") for name in named))
 
 
 def _safe(process: str) -> str:
@@ -211,6 +243,8 @@ class LogFiles(logging.Handler):
         self._fd: int | None = None
         self._day: date | None = None
         self._size = 0
+        self._shares: dict[str, int] = {}  # the bytes each account's requests wrote today
+        self._filled: set[str] = set()  # those whose share is full
         self._failed = False
         self.setFormatter(JsonFormatter(self._name))
 
@@ -222,11 +256,13 @@ class LogFiles(logging.Handler):
         except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - logging must never break the program
             sys.stderr.write(f"jarvis: a record of {record.name} was not logged: {kind(exc)}\n")
         else:
-            self._put(record.created, record.levelno, data)
+            labels = getattr(record, "line", None) or _LABELS.get() or {}
+            whose = _whose(labels) if "request" in labels else None
+            self._put(record.created, record.levelno, data, whose)
 
-    def _put(self, created: float, level: int, line: str) -> None:
+    def _put(self, created: float, level: int, line: str, whose: str | None) -> None:
         try:
-            self._write(created, level, (line + "\n").encode("utf-8", "replace"))
+            self._write(created, level, (line + "\n").encode("utf-8", "replace"), whose)
         except OSError as exc:
             self._close_file()
             if not self._failed:
@@ -235,21 +271,46 @@ class LogFiles(logging.Handler):
         else:
             self._failed = False
 
-    def _write(self, created: float, level: int, data: bytes) -> None:
+    def _write(self, created: float, level: int, data: bytes, whose: str | None) -> None:
         day = _local(created).date()
-        # A record stamped before the day the file rolled to (another thread's) stays in it.
+        # A record stamped before the day the file rolled to (another thread's) stays in it, and in
+        # the next one of that day: the day only goes forward.
         newer = self._day is None or day > self._day
+        if self._day is not None and not newer:
+            day = self._day
         full = self._size > 0 and self._size + len(data) > self._max
         if self._fd is None or newer or full:
             self._roll(created, day)
-        if level < self._least:
+        if level < self._least or (whose is not None and not self._fits(whose, level, len(data))):
             return
         fd = cast("int", self._fd)
         os.write(fd, data)
         self._size += len(data)
 
+    def _fits(self, whose: str, level: int, size: int) -> bool:
+        """Say whether the requests of `whose` account may write `size` more bytes today.
+
+        Requests that name none, as before a sign-in, share one per program and channel. Past its
+        share an account's requests write only warnings and errors, and past twice the share
+        nothing: nobody can push the records of others out of the files.
+        """
+        if not self._max_total:
+            return True
+        share = self._max_total // SHARE
+        written = self._shares.get(whose, 0) + size
+        if written > share and whose not in self._filled:
+            self._filled.add(whose)
+            self._say_full("The requests of one account filled its share of today's logs", whose)
+        if written > (2 * share if level >= logging.WARNING else share):
+            return False
+        self._shares[whose] = written
+        return True
+
     def _roll(self, created: float, day: date) -> None:
         self._close_file()
+        if day != self._day:
+            self._shares.clear()
+            self._filled.clear()
         folder = self._root / day.isoformat()
         private_folder(self._root)
         private_folder(folder)
@@ -283,17 +344,20 @@ class LogFiles(logging.Handler):
             logging.NOTSET,
         )
         if self._least:
-            said = {
-                "ts": datetime.now().astimezone().isoformat(timespec="milliseconds"),
-                "level": "WARNING",
-                "logger": __name__,
-                "msg": "Today's log files passed the size limit, so less is written",
-                "process": self._name,
-                "pid": os.getpid(),
-                "event": "logs.full",
-                "bytes": total,
-            }
-            os.write(cast("int", self._fd), json.dumps(said).encode() + b"\n")
+            self._say_full("Today's log files passed the size limit, so less is written")
+
+    def _say_full(self, words: str, whose: str = "") -> None:
+        said = {
+            "ts": datetime.now().astimezone().isoformat(timespec="milliseconds"),
+            "level": "WARNING",
+            "logger": __name__,
+            "msg": words,
+            "process": self._name,
+            "pid": os.getpid(),
+            "event": "logs.full",
+            **({"account": whose} if whose and "/" not in whose else {}),
+        }
+        os.write(cast("int", self._fd), json.dumps(said).encode() + b"\n")
 
     def _close_file(self) -> None:
         fd, self._fd = self._fd, None
@@ -329,7 +393,7 @@ class LogFiles(logging.Handler):
 def prune(root: Path, keep_days: int, today: date) -> list[str]:
     """Delete the date folders in `root` at least `keep_days` days before `today`; return them.
 
-    `keep_days` folders stay: today's and the ones before it. Today's is never deleted. Anything
+    `keep_days` folders stay: today's and the ones before it; none with 0. Anything
     else in `root`, and a link, is left alone.
     """
     gone: list[str] = []

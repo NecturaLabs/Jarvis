@@ -106,7 +106,7 @@ async fn run(
     };
     anyhow::ensure!(
         versions.contains(&PROTOCOL),
-        "this program speaks protocol {PROTOCOL}: build it again"
+        "Jarvis speaks another protocol, so build this program again"
     );
     let web = Web::new(connect(&certificates)?, networks);
     let (say, mut lines) = mpsc::unbounded_channel::<Value>();
@@ -275,7 +275,8 @@ impl Told {
 
     fn ended(&mut self, result: &Result<Value, JoinError>) {
         let (level, outcome, error) = match result {
-            Ok(Value::Null) => (Level::Warning, Outcome::Refused, "unknown-tool"),
+            // Python answers it: this program lacks the tool or its data, or cannot read the call.
+            Ok(Value::Null) => (Level::Info, Outcome::Refused, "left-to-python"),
             Ok(result) if result["ok"] == true => (Level::Info, Outcome::Ok, ""),
             Ok(_) => (Level::Info, Outcome::Failed, ""),
             Err(error) if error.is_cancelled() => (Level::Info, Outcome::Stopped, ""),
@@ -290,7 +291,7 @@ impl Told {
             line = line.error(error);
         }
         if let Ok(result) = result {
-            // The status a site answered with, and how long the archive asks to be left alone.
+            // The status a site answered with, how much a search found, and that the archive is busy.
             if let Some(status) = result["status"].as_u64() {
                 line = line.count("status", status);
             }
@@ -365,7 +366,7 @@ mod tests {
             redirects: Mutex::default(),
         });
         program.take(Said::ToolCall {
-            request: "r".into(),
+            request: "0f3c5a7e".into(),
             id: "1".into(),
             name: name.into(),
             args,
@@ -381,5 +382,45 @@ mod tests {
         let args = json!({"url": "http://public.example/", "limit": 10});
         assert_eq!(result_of("fetch", args).await, json!({}));
         assert_eq!(result_of("no such call", json!({})).await, Value::Null);
+    }
+
+    const SAYS: &str = "JARVIS_TEST_SAYS";
+
+    /// A child process does the calls, since what is logged goes to the whole process's output.
+    #[tokio::test]
+    async fn each_call_has_a_line_that_says_how_it_ended_and_not_what_it_asked() {
+        if std::env::var_os(SAYS).is_some() {
+            let args = json!({"url": "http://secret-plan.example/", "limit": 10});
+            result_of("fetch", args).await;
+            result_of("no such call", json!({"query": "secret-plan"})).await;
+            return;
+        }
+        let name = "tests::each_call_has_a_line_that_says_how_it_ended_and_not_what_it_asked";
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env(SAYS, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8(child.stderr).unwrap();
+        assert!(!said.contains("secret-plan"), "{said}");
+        let lines: Vec<Value> = said
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        let ended: Vec<_> = lines
+            .iter()
+            .filter(|line| line["event"] == "tools.call.ended")
+            .map(|line| {
+                let codes = ["request", "tool", "outcome", "error"];
+                codes.map(|name| line[name].as_str().unwrap_or_default())
+            })
+            .collect();
+        assert_eq!(
+            ended,
+            [
+                ["0f3c5a7e", "fetch", "failed", "panicked"],
+                ["0f3c5a7e", "not-a-code", "refused", "left-to-python"],
+            ]
+        );
     }
 }

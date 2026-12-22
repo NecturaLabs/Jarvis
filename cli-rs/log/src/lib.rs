@@ -1,7 +1,7 @@
-//! The log lines of the host's programs, as `contracts/logs.json` says (ADR 0074).
+//! The log lines of the Rust programs that Python starts, as `contracts/logs.json` says (ADR 0074).
 //!
 //! ```
-//! use jarvis_program::log::{Event, Level, Outcome};
+//! use jarvis_log::{Event, Level, Outcome};
 //! Event::new(Level::Info, "web.request.ended", "A web request ended")
 //!     .request("0123abcd")
 //!     .outcome(Outcome::Ok)
@@ -17,6 +17,7 @@
 use std::{
     fmt::{Display, Write as _},
     io::Write as _,
+    process::ExitCode,
     sync::atomic::{AtomicU8, AtomicU64, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -53,7 +54,7 @@ impl Level {
 }
 
 /// What may happen thousands of times a minute gets a line every `EVERY` at most, which says how
-/// many times it stands for.
+/// many times it stands for. Those after the last line are in `rest`, which someone has to ask for.
 pub struct Sometimes {
     /// In seconds since 1970; 0 before the first.
     last: AtomicU64,
@@ -73,14 +74,26 @@ impl Sometimes {
 
     /// Counts one more, and returns how many the line to write now stands for, if one is due.
     pub fn now(&self) -> Option<u64> {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        self.at(now.as_secs())
+        self.at(seconds())
+    }
+
+    /// How many no line stands for yet, once it is time for one, or `at_the_end` of the program.
+    pub fn rest(&self, at_the_end: bool) -> Option<u64> {
+        if self.since.load(Ordering::Relaxed) == 0 {
+            return None;
+        }
+        if at_the_end {
+            return Some(self.since.swap(0, Ordering::Relaxed));
+        }
+        self.due(seconds())
     }
 
     fn at(&self, now: u64) -> Option<u64> {
         self.since.fetch_add(1, Ordering::Relaxed);
+        self.due(now)
+    }
+
+    fn due(&self, now: u64) -> Option<u64> {
         let last = self.last.load(Ordering::Relaxed);
         if now.abs_diff(last) < EVERY {
             return None;
@@ -89,8 +102,15 @@ impl Sometimes {
         self.last
             .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
             .ok()?;
-        Some(self.since.swap(0, Ordering::Relaxed))
+        Some(self.since.swap(0, Ordering::Relaxed)).filter(|times| *times > 0)
     }
+}
+
+fn seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 /// How something ended.
@@ -226,6 +246,60 @@ impl Event {
     }
 }
 
+/// Logs that a program is ready. `level` is the `log_level` Python said, which holds from now on.
+pub fn ready(version: &str, level: &str) {
+    set_level(level);
+    Event::new(Level::Info, "program.started", "The program started")
+        .code("version", version)
+        .code("log_level", level)
+        .write();
+}
+
+/// Logs why a program ends that should not. The line holds the sentence `why` as one code: `no
+/// address to serve` as `no-address-to-serve`.
+pub fn failed(why: &'static str) -> ExitCode {
+    let why: String = why
+        .chars()
+        .map(|letter| {
+            if letter.is_ascii_alphanumeric() {
+                letter
+            } else {
+                '-'
+            }
+        })
+        .take(96)
+        .collect();
+    Event::new(
+        Level::Error,
+        "program.failed",
+        "The program could not start or go on",
+    )
+    .outcome(Outcome::Failed)
+    .code("reason", why)
+    .write();
+    ExitCode::FAILURE
+}
+
+/// Has every panic say only where it was: its message may hold part of a request, which never goes
+/// to the log.
+pub fn quiet_panics(name: &'static str) {
+    std::panic::set_hook(Box::new(move |panic| {
+        let line = Event::new(
+            Level::Error,
+            "program.panicked",
+            "A part of the program failed",
+        )
+        .code("program", name);
+        match panic.location() {
+            Some(place) => line
+                .code("file", place.file())
+                .count("line", u64::from(place.line())),
+            None => line,
+        }
+        .write();
+    }));
+}
+
 fn comma(line: &str) -> &'static str {
     if line.ends_with('{') { "" } else { "," }
 }
@@ -263,6 +337,8 @@ fn stamp(at: SystemTime) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use serde_json::Value;
 
     use super::*;
@@ -347,6 +423,11 @@ mod tests {
         assert_eq!([often.at(1000), often.at(1009)], [None, None]);
         assert_eq!(often.at(1010), Some(3));
         assert_eq!(often.at(500), Some(1), "the clock was set back");
+        assert_eq!(often.rest(true), None);
+        assert_eq!([often.at(501), often.at(502)], [None, None]);
+        assert_eq!(often.rest(false), Some(2), "long ago by now");
+        assert_eq!(often.at(seconds()), None);
+        assert_eq!([often.rest(false), often.rest(true)], [None, Some(1)]);
     }
 
     #[test]
@@ -361,5 +442,32 @@ mod tests {
             let at = UNIX_EPOCH + Duration::from_millis(seconds * 1000 + 7);
             assert_eq!(stamp(at), written);
         }
+    }
+
+    const FAILS: &str = "JARVIS_TEST_FAILS";
+
+    /// A child process fails here, since the hook is the whole process's.
+    #[test]
+    fn a_panic_says_where_and_not_what() -> std::io::Result<()> {
+        if std::env::var_os(FAILS).is_some() {
+            quiet_panics("a-program");
+            panic!("what the user asked");
+        }
+        let failed = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "tests::a_panic_says_where_and_not_what",
+                "--nocapture",
+            ])
+            .env(FAILS, "1")
+            .output()?;
+        let said = [failed.stdout, failed.stderr].concat();
+        let said = String::from_utf8_lossy(&said);
+        assert!(
+            said.contains(r#""program":"a-program","file":"log/src/lib.rs","line":"#),
+            "{said}"
+        );
+        assert!(!said.contains("what the user asked"), "{said}");
+        Ok(())
     }
 }

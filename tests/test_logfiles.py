@@ -198,6 +198,19 @@ def test_extra_fields_become_keys_and_cannot_overwrite_the_core_ones(root: Path)
     assert entry["x_ts"] == "forged"
 
 
+def test_what_a_library_adds_is_not_kept(root: Path) -> None:
+    handler = handler_for(root)
+    handler.handle(
+        record("to %s", name="httpcore", args=("the plan",), address="https://a.test/plan")
+    )
+    handler.handle(record("to %s", name="root", args=("the plan",)))
+    handler.close()
+
+    entries = lines(written(root)[0])
+    assert [entry["msg"] for entry in entries] == ["to %s", "to %s"]
+    assert "plan" not in json.dumps(entries)
+
+
 def test_an_exception_is_kept_with_its_traceback_and_without_its_message(root: Path) -> None:
     handler = handler_for(root)
     handler.handle(record("failed", logging.ERROR, exc_info=failure("broken")))
@@ -783,7 +796,7 @@ def test_jarvis_logs_refuses_a_bad_since(capsys: pytest.CaptureFixture[str]) -> 
 
 
 @pytest.mark.parametrize(
-    "option", [["--level", "error"], ["--since", "9999d"], ["--program", "run"]]
+    "option", [["--level", "error"], ["--since", "9999d"], ["--program", "run"], ["--limit", "0"]]
 )
 def test_a_filter_alone_reads_the_files(
     option: list[str], capsys: pytest.CaptureFixture[str]
@@ -834,6 +847,52 @@ def test_a_day_past_the_cap_takes_only_warnings_and_then_nothing(root: Path) -> 
     assert kept == [full, "trouble", full]
 
 
+def test_one_account_cannot_push_the_others_out_of_a_day(root: Path) -> None:
+    handler = logfiles.LogFiles(root, "web", max_bytes=1 << 20, keep_days=7, max_total=40_000)
+
+    def say(account: str, count: int, level: int = logging.INFO) -> None:
+        with logfiles.request_labels(channel="web", source="http", account=account):
+            for _ in range(count):
+                handler.handle(record("a request", level))
+
+    for account in ("loud", ""):  # signed in, and not
+        say(account, 30)
+        say(account, 30, logging.WARNING)
+    say("quiet", 1)
+    with logfiles.request_labels(channel="voice", source="mic"):
+        handler.handle(record("spoken"))
+    handler.handle(record("of no request"))
+    handler.close()
+
+    entries = lines(written(root)[0])
+    share = 40_000 // logfiles.SHARE
+    for account in ("loud", None):
+        theirs = [e for e in entries if e.get("account") == account and "request" in e]
+        theirs = [e for e in theirs if e["channel"] == "web"]
+        size = sum(len(json.dumps(e)) + 1 for e in theirs)
+        assert share < size <= 2 * share
+        assert {e["level"] for e in theirs} == {"INFO", "WARNING"}
+    assert sum(e.get("event") == "logs.full" for e in entries) == 2
+    assert [e["msg"] for e in entries if e.get("account") == "quiet"] == ["a request"]
+    assert [e["msg"] for e in entries[-2:]] == ["spoken", "of no request"]
+
+
+def test_a_line_of_yesterday_gives_an_account_no_new_share(root: Path) -> None:
+    _fill(root, "2026-06-28", "00-00-00-run.jsonl", size=30_000)
+    handler = logfiles.LogFiles(root, "web", max_bytes=1000, keep_days=7, max_total=60_000)
+    with logfiles.request_labels(channel="web", source="http", account="loud"):
+        for number in range(400):  # it fills a file, and the next one begins with a line of before
+            day, hour = (1, 0) if number % 3 else (30, 23)
+            month = 7 if number % 3 else 6
+            stamp = datetime(2026, month, day, hour, 40).astimezone().timestamp()
+            handler.handle(record("a request", created=stamp))
+    handler.close()
+
+    size = sum(path.stat().st_size for path in root.glob("*/*-web.jsonl"))
+    assert size < 2 * 60_000 // logfiles.SHARE
+    assert (root / "2026-06-28").exists()
+
+
 def test_following_shows_what_is_there_and_then_each_new_record(root: Path) -> None:
     handler = handler_for(root, "web")
     handler.handle(record("before"))
@@ -878,6 +937,28 @@ def test_a_record_written_while_the_first_are_read_is_shown_once(
     handler.close()
 
     assert sorted(seen) == ["before", "in a new file", "meanwhile"]
+
+
+def test_a_record_half_written_when_following_begins_is_shown_once_whole(root: Path) -> None:
+    handler = handler_for(root, "web")
+    handler.handle(record("before"))
+    handler.close()
+    (path,) = written(root)
+    line = path.read_bytes().replace(b"before", b"half written")
+    with path.open("ab") as file:
+        file.write(line[:40])
+
+    def rest(_seconds: float) -> None:
+        if path.read_bytes().endswith(line):
+            raise KeyboardInterrupt
+        with path.open("ab") as file:
+            file.write(line[40:])
+
+    seen: list[str] = []
+    with contextlib.suppress(KeyboardInterrupt):
+        seen.extend(entry["msg"] for entry in logread.follow(root, wait=rest))
+
+    assert seen == ["before", "half written"]
 
 
 def test_a_request_is_found_by_the_start_of_its_id_and_by_account_and_program(root: Path) -> None:

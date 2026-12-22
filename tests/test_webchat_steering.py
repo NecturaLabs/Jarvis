@@ -490,7 +490,7 @@ def test_the_worker_logs_to_the_server_that_started_it(monkeypatch: pytest.Monke
     spoke: list[str] = []
     monkeypatch.setattr(childlog, "speak", spoke.append)
     monkeypatch.setattr(childlog, "log_crashes", lambda: spoke.append("crashes, too"))
-    monkeypatch.setattr(worker, "_serve_request", lambda: None)
+    monkeypatch.setattr(worker, "main", lambda: None)
     monkeypatch.setattr(watch, "RELAY", None)
-    worker.main()
+    worker.run()
     assert spoke == ["web-worker", "crashes, too"]

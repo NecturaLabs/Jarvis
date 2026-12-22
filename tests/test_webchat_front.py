@@ -14,6 +14,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -333,9 +334,9 @@ def test_no_program_started_meanwhile_gets_a_request(
 
 @needs_program
 def test_a_request_has_one_id_in_the_program_and_behind_it(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    caplog.handler.setFormatter(logfiles.JsonFormatter("web"))  # as each record is made
+    monkeypatch.setattr(caplog.handler, "formatter", logfiles.JsonFormatter("web"))
 
     def told(name: str) -> list[dict[str, Any]]:
         said = [json.loads(line) for line in caplog.text.splitlines()]
@@ -360,6 +361,38 @@ def test_a_request_has_one_id_in_the_program_and_behind_it(
     assert behind["request"] == first["request"]
     assert "came_as" not in behind
     assert (named["request"], named["came_as"]) == (page, second["request"])
+
+
+@needs_program
+@pytest.mark.parametrize(
+    ("reply", "error"),
+    [
+        (b"", "no-reply"),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc", "reply-cut"),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc", None),
+    ],
+)
+def test_a_reply_that_breaks_off_is_a_failure_in_the_programs_line(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    reply: bytes,
+    error: str | None,
+) -> None:
+    class Broken(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.wfile.write(reply)
+
+    monkeypatch.setattr(server, "Handler", Broken)
+    monkeypatch.setattr(caplog.handler, "formatter", logfiles.JsonFormatter("web"))
+    with caplog.at_level(logging.DEBUG), _serving(tmp_path, rust=True) as running:
+        assert _get(running.server_address[1], "/api/me") == reply  # as it came
+        assert wait_until(lambda: "front.request.ended" in caplog.text)
+
+    said = [json.loads(line) for line in caplog.text.splitlines()]
+    (ended,) = (line for line in said if line.get("event") == "front.request.ended")
+    level, outcome = ("WARNING", "failed") if error else ("DEBUG", "ok")
+    assert (ended["level"], ended["outcome"], ended.get("error")) == (level, outcome, error)
 
 
 @needs_program
@@ -454,6 +487,27 @@ def test_without_a_usable_program_the_python_server_serves(
     said = caplog.text
     assert "The Python server holds the address" in said
     assert why in said
+    assert str(tmp_path) not in said
+
+
+def test_the_logs_a_worker_once_wrote_itself_are_deleted(tmp_path: Path) -> None:
+    (tmp_path / "disk").mkdir()
+    (tmp_path / "profiles").symlink_to(tmp_path / "disk")
+    logs = tmp_path / "disk" / "someone" / "state" / "jarvis" / "logs"
+    today = datetime.now().astimezone().date().isoformat()
+    for day in ("2026-01-01", today):
+        (logs / day).mkdir(parents=True)
+        (logs / day / "00-00-00-web.jsonl").write_text("{}\n", encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "2026-01-01").mkdir(parents=True)
+    linked = tmp_path / "disk" / "other" / "state" / "jarvis"
+    linked.mkdir(parents=True)
+    (linked / "logs").symlink_to(elsewhere)
+
+    entry.forget_worker_logs(tmp_path / "profiles")
+
+    assert not list(logs.iterdir())
+    assert (elsewhere / "2026-01-01").exists()
 
 
 def test_the_program_is_named_by_its_whole_path_and_told_nothing_of_the_server(

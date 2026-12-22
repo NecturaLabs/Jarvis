@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from jarvis.agent.constants import MAX_SECONDS, NO_ACTION
 from jarvis.agent.content import without_pictures
 from jarvis.jsonutil import obj, objs
+from jarvis.logfiles import carrying
 from jarvis.memory import PRIVATE_ORIGINS, answered_calls
 from jarvis.operations import REMEMBERED_PRIVATE, Result
 from jarvis.pictures import Picture
@@ -99,11 +100,14 @@ class Cues:
     def start(self) -> None:
         """Start the lines spoken while the model loads."""
         self._waking = threading.Thread(
-            target=self._say, args=(self._hooks.waking,), name="jarvis-waking", daemon=True
+            target=carrying(self._say),
+            args=(self._hooks.waking,),
+            name="jarvis-waking",
+            daemon=True,
         )
         self._waking.start()
         self._timer = threading.Timer(
-            self._still_waiting_s, self._say, args=(self._hooks.still_waiting,)
+            self._still_waiting_s, carrying(self._say), args=(self._hooks.still_waiting,)
         )
         self._timer.name = "jarvis-still-waiting"
         self._timer.daemon = True

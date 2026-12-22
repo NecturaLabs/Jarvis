@@ -40,6 +40,7 @@ SOURCES: Final = (
     "host-rs/web",
     "cli-rs/Cargo.toml",
     "cli-rs/contracts",
+    "cli-rs/log",
     "contracts",
 )
 MOST_LINKS: Final = 40  # on one path, as in Linux itself
@@ -61,6 +62,14 @@ def problem(path: Path, name: str, protocol: int) -> str:
         if not _is_current(said, checkout):
             return f"{path} was built from other sources than {checkout} has now"
     return ""
+
+
+def nameless(why: str, path: Path) -> str:
+    """Return why the program at `path` cannot be used as the logs say it: without the paths."""
+    why = why.replace(str(path), "the set path")
+    for checkout in checkouts_of(path):
+        why = why.replace(str(checkout), "its checkout")
+    return why
 
 
 def outdated(checkout: Path) -> list[str]:

@@ -38,7 +38,7 @@ use crate::{
     link::Certificate,
     plain::{self, STALL},
     streams::{self, Answer, Body, Fault},
-    told::{self, Via},
+    told::{self, Full, Via},
 };
 
 const STREAMS: u32 = 32;
@@ -130,7 +130,7 @@ pub async fn accept(listener: TcpListener, tls: Tls, door: Arc<Door>) {
                 return;
             };
             let Ok(_slot) = slots.try_acquire() else {
-                told::full(Via::Http2);
+                told::full(Full::Http2);
                 return; // the connection closes
             };
             if client.get_ref().1.alpn_protocol() == Some(b"h2") {
@@ -282,7 +282,7 @@ pub async fn accept_quic(endpoint: quinn::Endpoint, door: Arc<Door>) {
             continue;
         }
         let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
-            told::full(Via::Http3);
+            told::full(Full::Http3);
             incoming.refuse(); // the client goes on over TCP
             continue;
         };
@@ -321,7 +321,7 @@ async fn http3(
             let (send, receive) = stream.split();
             let mut answer = Http3Answer(send);
             let Ok(_slot) = slots.try_acquire() else {
-                told::full(Via::Http3);
+                told::full(Full::Http3Streams);
                 let full = ReplyHead::empty(http::StatusCode::SERVICE_UNAVAILABLE);
                 let _ = answer.head(full, true).await;
                 return;
