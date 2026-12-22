@@ -51,6 +51,7 @@ if TYPE_CHECKING:
     from jarvis.agent.turn import TurnState
     from jarvis.memory import Turn
     from jarvis.model import StrataModel
+    from jarvis_host.enginerequest import ToolCall
 
 log = logging.getLogger(__name__)
 
@@ -102,6 +103,7 @@ class EngineAgent(EngineTold):
             turn.cues.settle()
         if turn.switch:
             return ""
+        _tell_ends(objs(obj(finish.get("turn")).get("work")), request.ended_after)
         reply = self._ended(finish, work)
         return self._lost(turn, hooks, late=True) if request.late else reply
 
@@ -462,6 +464,14 @@ class _Written:
             self._arguments += piece.arguments
         reply = partial_reply(self._arguments) if self._replies else None
         return self._words if reply is None else reply
+
+
+def _tell_ends(work: Sequence[dict[str, Any]], calls: Sequence[ToolCall]) -> None:
+    """Put what tools did after the engine's end where it says that nobody knows."""
+    for call in calls:
+        rows = [row for row in work if row.get("tool_call_id") == call.call]
+        if rows:
+            rows[-1]["content"] = call.read
 
 
 def _in_words(message: dict[str, Any]) -> dict[str, Any]:

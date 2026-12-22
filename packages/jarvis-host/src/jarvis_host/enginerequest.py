@@ -78,6 +78,7 @@ class ToolCall:
     args: dict[str, Any]
     outcome: Any = None
     seconds: float | None = None
+    read: str = ""  # its result as the model reads it
 
 
 def _nothing(*_said: object) -> None:
@@ -153,6 +154,7 @@ class EngineRequest:
     _last: float = 0.0  # when the engine last said something
     _over: bool = False  # the engine works on it no more
     late: bool = False  # the engine let the request's time pass
+    ended_after: list[ToolCall] = field(default_factory=list[ToolCall])  # tools the engine missed
 
     def run(self, start: Mapping[str, object]) -> dict[str, Any]:
         """Send `start` and answer what the engine asks until it ends the request.
@@ -379,6 +381,7 @@ class EngineRequest:
     def _ran(self, call: ToolCall) -> None:
         result = self.side.ran(call)
         if self._over:
+            self.ended_after.append(call)
             return
         if result is None:
             self.stop()

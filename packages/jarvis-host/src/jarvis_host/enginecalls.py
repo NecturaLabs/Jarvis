@@ -199,7 +199,7 @@ class EngineCalls(EngineGiven):
     ) -> dict[str, object]:
         """Return a result as the engine takes it, noted for the checks to come."""
         call = self._as_call(asked)
-        read = self._tool_body(turn, call, op, result, note)
+        read = asked.read = self._tool_body(turn, call, op, result, note)
         text = result.text
         if brought(result):
             text = f"{text} {SEEN_NEXT if self._pictures else CANT_SEE}"

@@ -36,6 +36,7 @@ from jarvis_host import enginechoice
 from jarvis_host.app import no_action_operation
 from jarvis_host.engineagent import LOST, LOST_AFTER, EngineAgent
 from jarvis_host.enginelink import NAME, PROTOCOL
+from jarvis_host.router import use_tools_operation
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -192,7 +193,7 @@ def _audits(name: str, **more: object) -> Step:
 
 
 def _ends(reply: str = "", outcome: str = "completed", **more: object) -> Step:
-    turn = {"work": [], "reply": reply, "spoken": False}
+    turn = {"work": more.pop("work", []), "reply": reply, "spoken": False}
     return {"type": "finish", "outcome": outcome, "reply": reply, "turn": turn, **more}
 
 
@@ -633,6 +634,32 @@ def test_a_request_pc_audio_began_never_reaches_the_engine_once_the_owner_took_i
         assert words.count("CALLER") == words.count("<heard>CALLER")
 
 
+def test_the_next_request_reads_what_a_tool_did_after_the_stop(tmp_path: Path) -> None:
+    stopped = threading.Event()
+
+    def send(_args: dict[str, Any]) -> Result:
+        stopped.set()
+        time.sleep(0.3)
+        return Result("Sent to <harbour>.", Origin.WEB)
+
+    call = {"id": "m-t1", "type": "function", "function": {"name": "send", "arguments": "{}"}}
+    work = [
+        {"role": "assistant", "content": "", "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "m-t1", "content": "Stopped. Its result is unknown."},
+    ]
+    plan = [*_calls("send")[:-1], {"wait": "stop"}, _ends(outcome="stopped", work=work)]
+    limits = Limits(memory_detail="full")
+    op = _op("send", send, side_effect=True)
+    run = _plays(tmp_path, plan, [_ends("Yes.")], ops=[op], limits=limits)
+    run.agent.handle("send it", Hooks(cancelled=stopped.is_set))
+
+    run.agent.handle("did it go?", Hooks())
+
+    [_, again] = run.heard("start")
+    [kept] = [row for row in again["chat"]["data"]["turns"][0]["work"] if row["role"] == "tool"]
+    assert kept["content"] == '<data origin="web">Sent to &lt;harbour&gt;.</data>'
+
+
 @pytest.mark.parametrize("ending", ["lost", "stopped"])
 def test_a_tool_that_outlives_its_request_is_waited_for_and_kept(
     ending: str, tmp_path: Path
@@ -740,6 +767,27 @@ def test_a_tool_the_owner_denied_is_not_left_to_the_engine(tmp_path: Path) -> No
     assert "todo_write" not in [tool["name"] for tool in run.heard("start")[0]["tools"]]
     assert [event["op"] for event in run.events("tool_denied")] == ["todo_write"]
     assert not kept
+
+
+def test_use_tools_is_not_left_to_the_engine_when_the_owner_denied_it(tmp_path: Path) -> None:
+    ops = [_op("look"), use_tools_operation(["music", "web"])]
+    limits = Limits(tools="routed")
+    offered: list[bool] = []
+    for name, classes in (("allowed", {}), ("denied", {"use_tools": "deny"})):
+        folder = tmp_path / name
+        folder.mkdir()
+        call = _calls("use_tools", groups=["web"])
+        run = _plays(folder, [*call, _ends("No.")], ops=ops, classes=classes, limits=limits)
+
+        run.agent.handle("look it up", Hooks())
+
+        offered.append("use_tools" in [tool["name"] for tool in run.heard("start")[0]["tools"]])
+        assert [event["verdict"] for event in run.events("tool_call")] == [
+            "deny" if classes else "run"
+        ]
+        assert run.results()[0]["ok"] is not bool(classes)
+
+    assert offered == [True, False]
 
 
 @pytest.mark.parametrize(

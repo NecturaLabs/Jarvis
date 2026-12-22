@@ -34,6 +34,7 @@ from jarvis_host.app import no_action_operation, strata_key_file
 from jarvis_host.cli import doctor, frontends
 from jarvis_host.engineagent import LOST, EngineAgent
 from jarvis_host.personaprompt import WEB_VIA
+from jarvis_host.router import use_tools_operation
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -302,6 +303,39 @@ def test_a_stopped_request_says_what_it_did_and_leaves_the_engine_free() -> None
 
     assert agent.handle("are you there?", Hooks()) == "Yes?"
     assert agent.engine.pid == pid
+
+
+def test_the_next_request_reads_what_a_tool_did_after_the_stop() -> None:
+    stopped = threading.Event()
+
+    def send(_args: dict[str, Any]) -> Result:
+        stopped.set()
+        time.sleep(2.5)  # longer than the engine waits for it
+        return Result("Sent.")
+
+    model = Model([called("send"), said("Yes.")])
+    limits = Limits(memory_detail="full")
+    agent, _ = _agent(model, _op("send", send, side_effect=True), limits=limits)
+    agent.handle("send it", Hooks(cancelled=stopped.is_set))
+
+    agent.handle("did it go?", Hooks())
+
+    assert [row["content"] for row in model.asked[1] if row["role"] == "tool"] == ["Sent."]
+
+
+def test_a_denied_use_tools_brings_no_tools() -> None:
+    model = Model([called("use_tools", groups=["web"]), said("No.")])
+    registry = Registry([use_tools_operation(["web"]), no_action_operation(CHAT_REPLY)])
+    audit, limits = AuditLog(None), Limits(tools="routed")
+    classes: dict[str, Any] = {"use_tools": "deny"}
+    agent = EngineAgent(cast("Any", model), registry, "system", audit, classes, limits=limits)
+    agent.use_engine(PROGRAM)
+
+    assert agent.handle("look it up", Hooks()) == "No."
+
+    assert [event["op"] for event in _events(audit, "tool_denied")] == ["use_tools"]
+    assert not _events(audit, "tools_loaded")
+    assert model.more[1]["tools"] == model.more[0]["tools"]
 
 
 def test_a_request_waits_until_the_engine_is_done_reading_ahead() -> None:
