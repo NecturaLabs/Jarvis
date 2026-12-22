@@ -1,5 +1,6 @@
 """`[testers]` configuration: tier token limits and gateway caps (ADR 0061)."""
 
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -8,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from jarvis import contract
 
 _LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
+_PTT_KEY = re.compile(r"^[a-z0-9-]{1,24}$")
 
 
 def normalize_server_url(raw: str) -> str:
@@ -53,6 +55,19 @@ def check_client_temp_dir(value: str) -> str:
         return ""
     if "\0" in cleaned or not Path(cleaned).is_absolute():
         msg = "client.temp_dir must be an absolute path"
+        raise ValueError(msg)
+    return cleaned
+
+
+def check_ptt_key(value: str) -> str:
+    """Validate `[client] ptt_key`, the key that starts and stops push to talk.
+
+    Raises:
+        ValueError: it is not the name of one key.
+    """
+    cleaned = value.strip().lower()
+    if not _PTT_KEY.fullmatch(cleaned):
+        msg = "client.ptt_key must be a prompt_toolkit key name like 'c-g' or 'f4'"
         raise ValueError(msg)
     return cleaned
 

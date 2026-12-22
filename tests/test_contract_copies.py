@@ -22,7 +22,10 @@ ROOT = Path(__file__).resolve().parent.parent
 CONTRACTS = ROOT / "contracts"
 CODE = {
     "Python": [*(ROOT / "packages").glob("*/src/**/*.py")],
-    "Rust": [*(ROOT / "cli-rs").glob("**/src/**/*.rs")],
+    "Rust": [
+        *(ROOT / "cli-rs").glob("**/src/**/*.rs"),
+        *(ROOT / "host-rs").glob("**/src/**/*.rs"),
+    ],
     "page": [*(ROOT / "webchat-ui/src").glob("**/*.ts*")],
 }
 HOST = "packages/jarvis-host/src/jarvis_host/"
