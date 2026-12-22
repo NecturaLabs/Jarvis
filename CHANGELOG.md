@@ -33,8 +33,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   is off by default: set `desktop = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
-  (the terminal client's requests for them, too) and the owner's pages. It passes the terminal client's model
-  calls to a model server on the same PC. The Python server answers the rest, and everything without the program or with
+  (the terminal client's requests for them, too), saved and shared artifacts and the owner's pages. It passes the
+  terminal client's model calls to a model server on the same PC. The Python server answers the rest, and everything
+  without the program or with
   `server = "python"` under `[webchat]`.
 - `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for
   x64 Linux and uses it only if its SHA-256 and GitHub's attestation are right, which needs `gh`
@@ -1279,6 +1280,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   linked folder. They took it for somebody else's.
 - `jarvisctl setup` saves a relative path you give it, such as `--data-dir models`, as the full path. It was saved as
   written and meant another folder wherever Jarvis ran.
+- Jarvis Web is told again when to read its guides to designing a page, writing code and handling secrets. The Rust
+  engine had them, but its instructions no longer named them.
+- A new chat in Jarvis Web whose first message you interrupt is no longer reported as missing for a moment, which
+  could send the page back to the start.
 - Jarvis Web shows nothing that a removed account shared: its public documents and sites answer like links that do not
   exist. They are back when the account is approved again.
 - A shared document can no longer fill the memory of the web server (a small table with many columns and empty rows) or
@@ -1298,6 +1303,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The audit log of Jarvis Web takes only the Rust engine's own decisions from it, not any event the engine names.
 - A Word or Excel file with tags nested thousands deep no longer ends the terminal client; it is refused like any other
   damaged file.
+- **Sign out** on a shared artifact works in a browser. It was answered with an error, and the visitor stayed signed in.
+- An artifact shared with someone's Google address opens for them when they are signed in to Jarvis Web with it. They
+  were asked to sign in again.
 - `jarvisctl update --apply` removes an old Strata engine again when another kind of engine has a folder of the same
   name. An engine made for one kind of model is kept while the model's run config names a file in it.
 - Jarvis sees a fullscreen game on a workspace you gave a name of its own. Since Hyprland 0.57 it was missed there, so a

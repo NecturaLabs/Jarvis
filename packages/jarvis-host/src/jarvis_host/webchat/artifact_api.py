@@ -14,6 +14,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
 from urllib.parse import parse_qs
 
+from jarvis import contract
 from jarvis.artifacts import (
     ARTIFACTS_DIR,
     CATEGORIES,
@@ -47,11 +48,12 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from jarvis_host.webchat.auth import Identity
+    from jarvis_host.webchat.auth import AuthStore, Identity
     from jarvis_host.webchat.chat import ChatService
     from jarvis_host.webchat.server import Site
     from jarvis_host.webchat.usage import UsageStore
 
+TEXTS = contract.TEXTS["artifacts"]
 OWNER_READS: Final = frozenset({"/api/artifacts", "/api/artifact"})
 OWNER_WRITES: Final = frozenset(
     {
@@ -142,7 +144,7 @@ def read_artifact(
     try:
         validate_artifact_path(rel)
     except ValueError:
-        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "This artifact could not be found.")
+        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["none"])
     answer = workspace_api.files(
         chat,
         profile,
@@ -174,18 +176,14 @@ def create_artifact(
     language = body.get("language", "")
     overwrite = body.get("overwrite", False)
     if not isinstance(title, str) or not title.strip() or not isinstance(content, str):
-        return workspace_api.Answer.error(
-            HTTPStatus.BAD_REQUEST, "Provide title, category, kind, and content."
-        )
+        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["create"])
     if (
         category not in CATEGORIES
         or kind not in KINDS
         or not isinstance(language, str)
         or not isinstance(overwrite, bool)
     ):
-        return workspace_api.Answer.error(
-            HTTPStatus.BAD_REQUEST, "Provide title, category, kind, and content."
-        )
+        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["create"])
     rel = f"{ARTIFACTS_DIR}/{category}/{slugify(title)}{artifact_extension(str(kind), language)}"
     answer = workspace_api.create(
         chat,
@@ -218,11 +216,11 @@ def save_artifact(
     """Save owner edits to an existing artifact under `artifacts/`."""
     rel = body.get("path")
     if not isinstance(rel, str):
-        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Choose an artifact to save.")
+        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["save"])
     try:
         validate_artifact_path(rel)
     except ValueError:
-        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Choose a valid artifact path.")
+        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["path"])
     answer = workspace_api.save(
         chat, profile, body, edit_limit=MAX_ARTIFACT_BYTES, meter=workspace_api.Meter(usage)
     )
@@ -241,11 +239,11 @@ def delete_artifact(
     """Delete one owned artifact file and its sharing metadata."""
     rel = body.get("path")
     if not isinstance(rel, str):
-        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Choose an artifact to delete.")
+        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["delete"])
     try:
         validate_artifact_path(rel)
     except ValueError:
-        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Choose a valid artifact path.")
+        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["path"])
     answer = workspace_api.delete(chat, profile, {**body, "path": rel, "recursive": False})
     if answer.status == HTTPStatus.OK:
         store.remove(profile, rel)
@@ -261,11 +259,9 @@ def _publication(
     try:
         _, content = download_file(mount, rel, max_bytes=MAX_ARTIFACT_BYTES, revision=revision)
     except WorkspaceStaleError:
-        return workspace_api.Answer.error(
-            HTTPStatus.CONFLICT, "The artifact changed. Reopen it and review the saved version."
-        )
+        return workspace_api.Answer.error(HTTPStatus.CONFLICT, TEXTS["changed"])
     except WorkspaceTooLargeError, OSError:
-        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "Artifact unavailable.")
+        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["gone"])
     return Publication(title, hashlib.sha256(content).hexdigest())
 
 
@@ -273,18 +269,14 @@ def _parse_targets(raw_list: object) -> list[tuple[str, str]] | workspace_api.An
     parsed_list: list[tuple[str, str]] | None = None
     if raw_list is not None:
         if not isinstance(raw_list, list):
-            return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Provide a list of accounts.")
+            return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["list"])
         parsed_list = []
         for item in raw_list:
             if not isinstance(item, dict):
-                return workspace_api.Answer.error(
-                    HTTPStatus.BAD_REQUEST, "Each entry needs a provider and target."
-                )
+                return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["entry"])
             prov, target = item.get("provider"), item.get("target")
             if not isinstance(prov, str) or not isinstance(target, str):
-                return workspace_api.Answer.error(
-                    HTTPStatus.BAD_REQUEST, "Each entry needs a provider and target."
-                )
+                return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["entry"])
             try:
                 parsed_list.append(normalize_target(prov, target))
             except ValueError as exc:
@@ -310,7 +302,7 @@ def update_share(
         or not isinstance(mode, str)
         or (title is not None and not isinstance(title, str))
     ):
-        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Choose an artifact and mode.")
+        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["share"])
     parsed_list = _parse_targets(raw_list)
     if isinstance(parsed_list, workspace_api.Answer):
         return parsed_list
@@ -338,6 +330,7 @@ class SharedContext:
     chat: ChatService
     store: ArtifactStore
     usage: UsageStore
+    auth: AuthStore | None
     google: bool
     discord: bool
     shows: Callable[[str], bool]  # whether what an account shared is shown now
@@ -346,6 +339,18 @@ class SharedContext:
         """Find what is shared under an ID, unless its owner may not use the service any more."""
         share = self.store.get_by_id(artifact_id)
         return share if share is not None and self.shows(share.profile) else None
+
+
+def _may_view(
+    ctx: SharedContext, share: ArtifactShare, user: Identity | None, viewer: ViewerIdentity | None
+) -> bool:
+    profile = user.profile if user else ""
+    if can_view(share, owner_profile=profile, web_discord=_discord_id(user), viewer=viewer):
+        return True
+    if share.mode != "whitelist" or user is None or ctx.auth is None:
+        return False
+    google = [item.target for item in share.whitelist if item.provider == "google"]
+    return ctx.auth.signs_in_as(user.principal, google)
 
 
 def _read_shared_content(
@@ -357,9 +362,9 @@ def _read_shared_content(
     try:
         _, raw = download_file(mount, share.path, max_bytes=MAX_ARTIFACT_BYTES)
     except WorkspaceTooLargeError, ValueError, OSError:
-        return "", workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "Artifact not found.")
+        return "", workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["not_found"])
     if share.mode != "private" and not ctx.store.matches_content(share, raw):
-        return "", workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "Artifact not found.")
+        return "", workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["not_found"])
     if refused := workspace_api.Meter(ctx.usage, source="web").charge(
         share.profile, "download", len(raw)
     ):
@@ -367,9 +372,7 @@ def _read_shared_content(
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
-        return "", workspace_api.Answer.error(
-            HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "This artifact cannot be previewed."
-        )
+        return "", workspace_api.Answer.error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, TEXTS["no_text"])
     return text, None
 
 
@@ -383,24 +386,21 @@ def view_shared_page(
     """Serve the standalone read-only HTML viewer page at `/a/<id>`."""
     share = ctx.share(artifact_id)
     if share is None:
-        return ViewReply(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Artifact not found.")
-    allowed = can_view(
-        share,
-        owner_profile=web_user.profile if web_user else "",
-        web_email=web_user.email if web_user else "",
-        web_discord=_discord_id(web_user),
-        viewer=viewer,
-    )
-    if not allowed:
+        return ViewReply(
+            HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", TEXTS["not_found"].encode()
+        )
+    if not _may_view(ctx, share, web_user, viewer):
         if share.mode == "whitelist":
             gate = render_signin_gate(
                 share.id, google=ctx.google, discord=ctx.discord, viewer=viewer
             )
             return ViewReply(HTTPStatus.FORBIDDEN, "text/html; charset=utf-8", gate)
-        return ViewReply(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Artifact not found.")
+        return ViewReply(
+            HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", TEXTS["not_found"].encode()
+        )
     text, err = _read_shared_content(ctx, share)
     if err is not None:
-        msg = str((err.body or {}).get("error", "Artifact unavailable.")).encode("utf-8")
+        msg = str((err.body or {}).get("error", TEXTS["gone"])).encode("utf-8")
         return ViewReply(err.status, "text/plain; charset=utf-8", msg, extra=err.extra)
     page = render_artifact_page(
         share,
@@ -422,19 +422,12 @@ def view_shared_json(
     artifact_id = _query_one(query, "id")
     share = ctx.share(artifact_id)
     if share is None:
-        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "Artifact not found.")
-    allowed = can_view(
-        share,
-        owner_profile=web_user.profile if web_user else "",
-        web_email=web_user.email if web_user else "",
-        web_discord=_discord_id(web_user),
-        viewer=viewer,
-    )
-    if not allowed:
+        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["not_found"])
+    if not _may_view(ctx, share, web_user, viewer):
         if share.mode == "whitelist":
             return workspace_api.Answer.error(
                 HTTPStatus.FORBIDDEN,
-                "Sign in to view this artifact.",
+                TEXTS["sign_in"],
                 more={
                     "signin": True,
                     "google": ctx.google,
@@ -442,7 +435,7 @@ def view_shared_json(
                     "artifact": share.id,
                 },
             )
-        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "Artifact not found.")
+        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["not_found"])
     text, err = _read_shared_content(ctx, share)
     if err is not None:
         return err
@@ -502,6 +495,7 @@ def shared_context(site: Site) -> SharedContext:
         chat=site.chat,
         store=site.artifact_store(),
         usage=site.usage_store(),
+        auth=site.auth_store,
         google=site.google is not None,
         discord=site.auth is not None,
         shows=site.shows,

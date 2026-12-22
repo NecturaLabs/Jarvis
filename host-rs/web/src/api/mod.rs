@@ -3,6 +3,7 @@
 //! A request is checked in the order the Python server checks it. Until something is changed, a
 //! request that cannot be answered here is handed on, and the Python server answers it instead.
 
+mod artifacts;
 mod chats;
 mod files;
 pub mod gateway;
@@ -11,6 +12,7 @@ mod oauth;
 mod own;
 mod owner;
 pub mod room;
+mod shared;
 mod sign_in;
 #[cfg(test)]
 mod tests;
@@ -39,6 +41,7 @@ use crate::{
     store::{
         Db,
         access::{Access, Identity},
+        artifacts::Artifacts,
         chats::Files,
         consent::Consent,
         devices::Devices,
@@ -287,6 +290,21 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (true, "/api/files/delete") => {
             Member(|api, asked, user| api.delete_file(asked, &user.profile))
         }
+        (false, "/api/artifacts") => Member(Api::artifacts),
+        (false, "/api/artifact") => Member(Api::artifact),
+        (true, "/api/artifacts/create") => Member(Api::create_artifact),
+        (true, "/api/artifacts/save") => Member(Api::save_artifact),
+        (true, "/api/artifacts/delete") => Member(Api::delete_artifact),
+        (true, "/api/artifacts/share") => Member(Api::share_artifact),
+        (false, "/api/shared/artifact") => Anyone(Api::shared_artifact),
+        (false, "/artifact-auth/google/start") => {
+            Anyone(|api, asked| api.view_start(asked, api.google.as_ref()))
+        }
+        (false, "/artifact-auth/discord/start") => {
+            Anyone(|api, asked| api.view_start(asked, api.discord.as_ref()))
+        }
+        (true, shared::SIGN_OUT) => Anyone(Api::view_end),
+        (false, path) if shared::is_page(path) => Anyone(Api::shared_page),
         (false, "/api/reply-image") => Member(Api::reply_image),
         (true, "/api/chats/rename") => Member(Api::rename_chat),
         (true, "/api/chats/effort") => Member(Api::chat_effort),
@@ -333,10 +351,15 @@ pub fn patience(path: &str, length: usize) -> Patience {
     }
 }
 
+/// Whether a page's own form sends `path`: with a query, and with nothing in its body.
+pub fn is_form(path: &str) -> bool {
+    path == shared::SIGN_OUT
+}
+
 /// The most bytes a request for `path` may send, or `None` when this program does not answer it.
 pub fn largest_body(is_post: bool, path: &str) -> Option<usize> {
     route(is_post, path).map(|_| match path {
-        "/api/files/save" => LARGEST_EDIT,
+        "/api/files/save" | "/api/artifacts/create" | "/api/artifacts/save" => LARGEST_EDIT,
         "/api/files/create" => LARGEST_FILE,
         _ if gateway::is_of_it(path) => gateway::largest_body(path),
         _ if is_for_computers(path) => LARGEST_DEVICE_BODY,
@@ -364,6 +387,7 @@ pub struct Api {
     usage: Usage,
     settings: Choices,
     chats: Files,
+    artifacts: Artifacts,
     shown: Shown,
     /// Is there while the site serves its owners alone.
     maintenance: PathBuf,
@@ -408,6 +432,7 @@ impl Api {
             },
             settings: accounts.settings,
             chats: Files::new(accounts.profiles),
+            artifacts: Artifacts(db(accounts.artifacts, 10)),
             shown: Shown::new(accounts.shown)?,
             maintenance: accounts.maintenance,
             exchange: Exchange::new(
@@ -517,6 +542,7 @@ impl Api {
         let call = wanted.call.as_ref().ok_or(Halt::HandOn)?;
         let route = route(call.length.is_some(), &wanted.path).ok_or(Halt::HandOn)?;
         let body = match call.length {
+            Some(0) => Map::new(),
             // What is not a plain object is for the Python server to refuse.
             Some(_) if body.len() <= LARGEST_BODY => {
                 serde_json::from_slice(body).map_err(|_| Halt::HandOn)?

@@ -42,7 +42,9 @@
   "artifact": {
     "bytes": 262144,
     "slug_characters": 80,
-    "name_characters": 100
+    "name_characters": 100,
+    "title_characters": 120,
+    "people": 100
   },
   "site": {
     "hours_default": 12,

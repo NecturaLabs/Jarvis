@@ -39,7 +39,8 @@ Jarvis Web's server is moving to Rust one group of addresses at a time
 page's files and `/api/status`. It signs people and their computers in and out, and answers for their
 settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
 renames and deletes them. It lists, reads, changes and downloads the files of a workspace, for the page and
-for the terminal client, whose model calls it passes to a model server on this PC. Every other request goes to the
+for the terminal client, whose model calls it passes to a model server on this PC. It keeps saved artifacts, who may
+see them, and the pages others see of them. Every other request goes to the
 Python server, and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
 you build it in the checkout:
 
@@ -342,7 +343,8 @@ worker still offers the same permitted tools. The prompt asks Jarvis to
 avoid network tools when the user rules out browsing and never guess
 current facts.
 
-The worker lists only skills whose tools the profile can use. Jarvis can
+The worker lists only skills whose tools the profile can use. The Rust engine is not
+offered the guide to files, which explains the worker's file tools. Jarvis can
 request several at once, read the remaining parts and reconsider its choices
 when new facts or instructions change the task. If a long turn drops a
 guide page, the worker allows one reread of that page. A guide can never
@@ -1261,6 +1263,7 @@ terms of use say so.
 The public root should return 200 and anonymous /api/chats requests should return 401.
 /auth/start and /auth/google/start should redirect to their configured providers with the public
 callback. After linking, both sign-in methods open the same conversations and workspace.
+If the linked sign-in had an account of its own, what that account shared goes offline.
 To stop the site, stop its user service and
 remove its proxy route and DNS record. Keep the private state and workspace images for a
 later restart.
