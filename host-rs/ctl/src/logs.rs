@@ -56,11 +56,20 @@ pattern!(
 );
 // Python reads these otherwise: numbers with no limit, `NaN`, half a letter.
 pattern!(
-    HALF,
-    r"(\\u[dD][89abAB]..\\u[dD][c-fC-F]..)|\\u[dD][89a-fA-F][0-9a-fA-F]{2}"
+    PYTHONS,
+    r"[0-9]{19}|NaN|Infinity|\\u[dD][89a-fA-F]|-0[,\]}\s]"
 );
-pattern!(NO_NUMBER, r"([:,\[]\s*)(NaN|-?Infinity)");
-pattern!(PYTHONS, r"[0-9]{19}|NaN|Infinity|\\u[dD][89a-fA-F]");
+// The words, numbers and texts of a line of JSON, and what a text writes with a backslash.
+pattern!(
+    WORD,
+    r#""(?:[^"\\]|\\.)*"|NaN|-?Infinity|-?[0-9][0-9.eE+-]*"#
+);
+pattern!(
+    ESCAPED,
+    r"\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|\\u[dD][89a-fA-F][0-9a-fA-F]{2}|\\."
+);
+/// Begins a text that stands for a number. It is no letter, and none will be.
+const NUMBER: char = '\u{fdd0}';
 
 /// Which records are asked for.
 struct Query {
@@ -283,7 +292,7 @@ fn fresh(root: &Path, query: &Query, seen: &mut Seen) -> Vec<Record> {
         for line in lines(&path, *begin) {
             *begin += line.len() as u64;
             let line = String::from_utf8_lossy(&line);
-            // Python cannot take over any more. These differ in a word at most.
+            // Python cannot take over any more.
             let record = match parse(&line) {
                 Read::Record(record) => Some(record),
                 Read::Nothing => None,
@@ -298,17 +307,34 @@ fn fresh(root: &Path, query: &Query, seen: &mut Seen) -> Vec<Record> {
     new
 }
 
-/// A line with what only Python takes for JSON written in another way: half a letter, `NaN`.
+/// A line with what only Python takes for JSON written in another way: `NaN`, half a letter, and
+/// numbers that fit into no number here.
 fn mended(line: &str) -> String {
-    let line = HALF.replace_all(line, |found: &Captures| {
-        let letter = found.get(1); // both halves are there
-        letter.map_or_else(|| "\u{fffd}".into(), |both| both.as_str().to_owned())
-    });
-    let line = NO_NUMBER.replace_all(&line, |found: &Captures| {
-        let word = found[2].replace("NaN", "nan").replace("Infinity", "inf");
-        format!(r#"{}"{word}""#, &found[1])
-    });
-    line.into_owned()
+    let mend = |found: &Captures| {
+        let word = &found[0];
+        if word.starts_with('"') {
+            let whole = |found: &Captures| match &found[0] {
+                half if half.len() == 6 => "\u{fffd}".to_owned(),
+                whole => whole.to_owned(),
+            };
+            return ESCAPED.replace_all(word, whole).into_owned();
+        }
+        let number = match word {
+            "NaN" => "nan",
+            "-0" => return "0".into(),
+            _ if word.contains(['.', 'e', 'E']) || word.ends_with('y') => {
+                match word.replace("Infinity", "inf").parse::<f64>() {
+                    Ok(f64::INFINITY) => "inf",
+                    Ok(f64::NEG_INFINITY) => "-inf",
+                    _ => return word.to_owned(),
+                }
+            }
+            _ if word.parse::<i64>().is_ok() => return word.to_owned(),
+            whole => whole,
+        };
+        format!("\"{NUMBER}{number}\"")
+    };
+    WORD.replace_all(line, mend).into_owned()
 }
 
 /// Writes a line for whoever watches. Whether they still do.
@@ -353,7 +379,7 @@ fn files(root: &Path, first: Option<Date>) -> Vec<PathBuf> {
 /// What Python's `str` makes of a value.
 fn text(value: &Value) -> String {
     match value {
-        Value::String(words) => words.clone(),
+        Value::String(words) => words.strip_prefix(NUMBER).unwrap_or(words).to_owned(),
         _ => repr(value),
     }
 }
@@ -364,6 +390,7 @@ fn repr(value: &Value) -> String {
         Value::Bool(true) => "True".into(),
         Value::Bool(false) => "False".into(),
         Value::Number(_) => pyjson::dumps(value),
+        Value::String(words) if words.starts_with(NUMBER) => text(value),
         Value::String(words) => words::quoted(words),
         Value::Array(items) => {
             let items: Vec<_> = items.iter().map(repr).collect();

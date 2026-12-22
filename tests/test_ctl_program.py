@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis import __version__, contract, paths
+from jarvis import __version__, contract, logread, paths
 from jarvis_host import services
 from jarvis_host.cli import parser, start
 
@@ -479,9 +479,45 @@ def test_new_log_records_are_shown_as_they_are_written(environment: Path, logs: 
         assert started.wait(10) == 0
 
 
+def test_no_new_log_record_is_lost_for_what_only_python_takes_for_json(
+    environment: Path, logs: Path
+) -> None:
+    """Nothing can be left to Python any more, so each is shown as Python would show it."""
+    start_of = f'{{"ts": "{NOW.isoformat(timespec="milliseconds")}", "level": "INFO", "msg": '
+    lines = [
+        start_of + rest
+        for rest in (
+            '"loss: NaN now"}',
+            '"rows [NaN]"}',
+            '"text \\\\ud83d in words"}',
+            '"id 12345678901234567890123"}',
+            '"said: NaN, \\"Infinity\\"", "took": NaN, "most": [-Infinity, {"NaN": Infinity}]}',
+            '"\\\\\\ud83d \\ud83d\\ude00", "n": 18446744073709551616, "m": -9223372036854775809}',
+            '1e999, "x": [-1e999, 123456789012345678901.5, -0, 1E+2, "1e999"]}',
+            '"last"}',
+        )
+    ]
+
+    with _following(environment, "--follow", "--level", "info") as started:
+        assert started.stdout is not None
+        while "second" not in started.stdout.readline():
+            pass
+        with (logs / str(NOW.date()) / "run-1.jsonl").open("a", encoding="utf-8") as to:
+            to.write("".join(f"{line}\n" for line in lines))
+
+        shown = [started.stdout.readline()]
+        while shown[-1] and not shown[-1].endswith(": last\n"):
+            shown.append(started.stdout.readline())
+
+        assert shown == [logread.render(json.loads(line)) + "\n" for line in lines]
+
+
 @contextlib.contextmanager
-def _service(reply: bytes) -> Generator[None]:
-    """The voice service, as far as its control socket: it answers every request with `reply`."""
+def _service(reply: bytes, pause: float = 0) -> Generator[None]:
+    """The voice service, as far as its control socket: it answers every request with `reply`.
+
+    With `pause` it answers a byte at a time and waits as long before each.
+    """
     paths.runtime_dir().mkdir(parents=True, exist_ok=True)
     with socket.socket(socket.AF_UNIX) as door:
         door.bind(str(paths.runtime_dir() / "control.sock"))
@@ -491,9 +527,12 @@ def _service(reply: bytes) -> Generator[None]:
             with contextlib.suppress(OSError):
                 while True:
                     asking, _ = door.accept()
-                    with asking:
+                    with asking, contextlib.suppress(BrokenPipeError):
                         asked = asking.recv(4096)
-                        asking.sendall(reply if asked == b'{"command": "status"}\n' else b"?\n")
+                        assert asked == b'{"command": "status"}\n'
+                        for part in [bytes([one]) for one in reply] if pause else [reply]:
+                            time.sleep(pause)
+                            asking.sendall(part)
 
         served = threading.Thread(target=serve, daemon=True)
         served.start()
@@ -556,4 +595,29 @@ def test_python_reads_other_settings_for_the_status(environment: Path, settings:
     (paths.config_dir() / "config.toml").write_text(settings, encoding="utf-8")
 
     with _service(json.dumps(STATUS).encode() + b"\n"):
+        assert _ask(environment, "status", **os.environ).returncode == 7
+
+
+@pytest.mark.usefixtures("state")
+def test_a_service_that_answers_slowly_is_left_to_python_soon(environment: Path) -> None:
+    """Python waits for it again, and longer, so a wait here comes on top."""
+    with _service(json.dumps(STATUS).encode() + b"\n", pause=0.05):  # 6 s and more in all
+        began = time.monotonic()
+        assert _ask(environment, "status", **os.environ).returncode == 7
+        assert time.monotonic() - began < 3
+
+
+@pytest.mark.usefixtures("state")
+def test_a_service_with_too_many_waiting_is_left_to_python(environment: Path) -> None:
+    paths.runtime_dir().mkdir(parents=True, exist_ok=True)
+    place = str(paths.runtime_dir() / "control.sock")
+    with socket.socket(socket.AF_UNIX) as door, contextlib.ExitStack() as waiting:
+        door.bind(place)
+        door.listen(0)
+        for _ in range(3):
+            one = waiting.enter_context(socket.socket(socket.AF_UNIX))
+            one.setblocking(False)
+            with contextlib.suppress(BlockingIOError):
+                one.connect(place)
+
         assert _ask(environment, "status", **os.environ).returncode == 7

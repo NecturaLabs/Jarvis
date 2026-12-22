@@ -31,17 +31,15 @@ use crate::{
 
 /// Runs the command, or becomes the Python that does.
 pub fn open(environment: &Path, words: &[OsString]) -> ExitCode {
-    let own = || answer(environment, words);
-    // What goes wrong in here is no reason to leave a command undone.
-    match panic::catch_unwind(panic::AssertUnwindSafe(own)) {
-        Ok(Some(Answer::Said(said))) => {
+    match tried(|| answer(environment, words)) {
+        Some(Answer::Said(said)) => {
             return match io::stdout().write_all(said.as_bytes()) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(_) => ExitCode::FAILURE,
             };
         }
-        Ok(Some(Answer::Goes(on))) => return on(),
-        Ok(None) | Err(_) => {}
+        Some(Answer::Goes(on)) => return on(),
+        None => {}
     }
     let python = environment.join("bin/python");
     // `-P`: the folder a command is run in holds none of Jarvis's code.
@@ -54,6 +52,13 @@ pub fn open(environment: &Path, words: &[OsString]) -> ExitCode {
         python.display()
     );
     ExitCode::from(127)
+}
+
+/// The answer of `work`. What goes wrong in it is no reason to leave a command undone: Python does
+/// it then.
+fn tried(work: impl FnOnce() -> Option<Answer>) -> Option<Answer> {
+    const { assert!(cfg!(panic = "unwind"), "a panic must not end the program") }
+    panic::catch_unwind(panic::AssertUnwindSafe(work)).unwrap_or_default()
 }
 
 /// How this program answers a command.
@@ -175,4 +180,15 @@ fn version(environment: &Path) -> Option<String> {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn python_does_what_a_panic_left_undone() {
+        assert!(tried(|| panic!("a fault in this program")).is_none());
+        assert!(tried(|| Some(Answer::Said("done".into()))).is_some());
+    }
 }

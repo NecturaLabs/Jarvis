@@ -2,22 +2,24 @@
 
 use std::{
     env, fs,
-    io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _},
+    io::{ErrorKind, Read as _, Write as _},
     os::unix::net::UnixStream,
-    path::PathBuf,
-    time::Duration,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use jarvis_program::pyjson;
 use jarvis_settings::{folders::Folders, parse};
+use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType, socket_with};
 use serde_json::{Map, Value, json};
 
 use crate::line::Asked;
 
-/// How long the service has to answer here. Python then asks once more, and longer.
-const ANSWER: Duration = Duration::from_secs(2);
+/// How long the whole answer may take here. It takes milliseconds. Python then asks once more, and
+/// says what is wrong after its own wait, so this one is short.
+const ANSWER: Duration = Duration::from_millis(500);
 /// More than any status.
-const LONGEST: u64 = 1 << 20;
+const LONGEST: usize = 1 << 20;
 
 /// The answer, or `None` for Python: without the service it asks the model server.
 pub fn answer(asked: &Asked, agent: bool) -> Option<String> {
@@ -86,13 +88,35 @@ fn ask() -> Option<Map<String, Value>> {
         .unwrap_or_else(|| {
             PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw()))
         });
-    let mut service = UnixStream::connect(runtime.join("jarvis-host/control.sock")).ok()?;
-    service.set_read_timeout(Some(ANSWER)).ok()?;
+    let mut service = connect(&runtime.join("jarvis-host/control.sock"))?;
+    let end = Instant::now() + ANSWER;
     service.set_write_timeout(Some(ANSWER)).ok()?;
     service.write_all(b"{\"command\": \"status\"}\n").ok()?;
-    let mut line = Vec::new();
-    BufReader::new(service.take(LONGEST))
-        .read_until(b'\n', &mut line)
-        .ok()?;
-    serde_json::from_slice(&line).ok()
+    let mut read = Vec::new();
+    let mut part = [0; 4096];
+    while !read.contains(&b'\n') {
+        // However slowly the parts come, they come within the same half second.
+        let left = end.checked_duration_since(Instant::now())?;
+        service
+            .set_read_timeout(Some(left.max(Duration::from_millis(1))))
+            .ok()?;
+        match service.read(&mut part).ok()? {
+            0 => break,
+            more => read.extend_from_slice(&part[..more]),
+        }
+        if read.len() > LONGEST {
+            return None;
+        }
+    }
+    serde_json::from_slice(read.split(|&byte| byte == b'\n').next()?).ok()
+}
+
+/// Opens the service's socket without a wait, which has no end when too many wait there already.
+fn connect(path: &Path) -> Option<UnixStream> {
+    let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
+    let socket = socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None).ok()?;
+    net::connect(&socket, &SocketAddrUnix::new(path).ok()?).ok()?;
+    let service = UnixStream::from(socket);
+    service.set_nonblocking(false).ok()?;
+    Some(service)
 }
