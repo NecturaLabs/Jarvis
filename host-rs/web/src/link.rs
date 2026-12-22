@@ -28,8 +28,13 @@ use rustix::net::{
 use serde::{Deserialize, Serialize};
 use tokio::{io::Interest, net::UnixStream, sync::oneshot, time::timeout};
 
+use crate::{
+    store::{settings::Choices, usage::Limits},
+    words::Written,
+};
+
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `webchat/front.py`.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
@@ -39,8 +44,8 @@ const LARGEST_PACKET: usize = 256 * 1024;
 /// What the Python server says once, before anything else.
 #[derive(Deserialize)]
 pub struct Hello {
-    /// The `Host` values the site answers to, and whether each is reached over HTTPS.
-    pub hosts: Vec<(String, bool)>,
+    /// The `Host` values the site answers to, each with the origin it belongs to.
+    pub hosts: Vec<(String, String)>,
     /// The origin of the page when it is hosted apart, else "".
     pub page: String,
     pub content_security_policy: String,
@@ -52,6 +57,49 @@ pub struct Hello {
     /// The most bytes a request may send over HTTP/2 or HTTP/3.
     pub largest_body: usize,
     pub tls: Option<Certificate>,
+    /// Without it the Python server answers everything about accounts.
+    pub accounts: Option<Accounts>,
+}
+
+/// Where the accounts are kept and how they sign in.
+#[derive(Deserialize)]
+pub struct Accounts {
+    /// The folder with one of its own for each account.
+    pub profiles: PathBuf,
+    pub access: PathBuf,
+    pub consent: PathBuf,
+    pub devices: PathBuf,
+    pub usage: PathBuf,
+    /// The terms of use in force, by their date.
+    pub terms: String,
+    pub limits: Limits,
+    pub settings: Choices,
+    pub patterns: Written,
+    pub discord: Option<Provider>,
+    pub google: Option<Provider>,
+    /// The names Google gives itself in what it signs.
+    pub google_issuers: Vec<String>,
+    /// Where pictures of Google accounts come from.
+    pub google_pictures: String,
+    /// The certificate authorities Python trusts.
+    pub certificates: PathBuf,
+    /// What the providers are told is asking.
+    pub user_agent: String,
+}
+
+/// A provider people sign in with. It has no `Debug`, which would show the secret.
+#[derive(Deserialize)]
+pub struct Provider {
+    pub client_id: String,
+    pub client_secret: String,
+    pub authorization_url: String,
+    pub scope: String,
+    pub callback: String,
+    pub cookie: String,
+    pub exchange_url: String,
+    pub user_url: String,
+    /// Whether this program asks the provider who someone is. If not, the Python server does.
+    pub exchange: bool,
 }
 
 #[derive(Deserialize)]
@@ -70,18 +118,24 @@ struct Spoken {
 type Answer = oneshot::Sender<Bytes>;
 
 /// A question for the Python server, about what only its memory holds.
-#[derive(Clone, Copy, Serialize)]
+#[derive(Serialize)]
 #[serde(tag = "what", rename_all = "snake_case")]
-pub enum Question {
+pub enum Question<'a> {
     /// What `/api/status` says.
     Status,
+    /// What the service can do, with the account's running request once it accepted the terms.
+    Abilities { profile: Option<&'a str> },
+    /// Drops what a browser session queued and stops what it runs.
+    EndSession { profile: &'a str, session: &'a str },
+    /// Drops all that these accounts queued and stops what they run.
+    StopProfiles { profiles: &'a [String] },
 }
 
 #[derive(Serialize)]
-struct Asked {
+struct Asked<'a> {
     ask: u64,
     #[serde(flatten)]
-    question: Question,
+    question: Question<'a>,
 }
 
 /// Who waits for the public status: one question is under way for all who came before it.
@@ -140,7 +194,7 @@ impl Link {
     }
 
     /// The answer to a question as JSON, or `None` when the Python server could not tell it.
-    pub async fn ask(&self, question: Question) -> Option<Bytes> {
+    pub async fn ask(&self, question: Question<'_>) -> Option<Bytes> {
         let ask = self.numbers.fetch_add(1, Ordering::Relaxed);
         let words = serde_json::to_vec(&Asked { ask, question }).ok()?;
         let (answer, answered) = oneshot::channel();

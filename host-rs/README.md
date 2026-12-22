@@ -20,6 +20,11 @@ Holds Jarvis Web's address in front of the Python server
 | `quic.rs` | `quinn` as the `h3` crate wants it |
 | `streams.rs` | One HTTP/2 or HTTP/3 request passed on as HTTP/1.1 |
 | `head.rs` | Request and reply heads |
+| `api/mod.rs` | Who may ask what about accounts, and the shape of an answer |
+| `api/sign_in.rs`, `oauth.rs` | Signing in and out, and what Google or Discord says of a person |
+| `api/own.rs`, `owner.rs` | What an account sees and changes of itself, and the owner's pages |
+| `store/` | The files of accounts: access list and sessions, computers, consent, usage and settings |
+| `words.rs`, `pyjson.rs` | Text read and JSON written exactly as Python does |
 
 `link.rs` and `packages/jarvis-host/src/jarvis_host/webchat/front.py` are the two ends of one protocol.
 Raise `PROTOCOL` in both when a message changes. The Python server refuses a program with another number
@@ -56,7 +61,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --release --locked --bins --examples
 export JARVIS_WEB_PROGRAM=$PWD/target/release/jarvis-web PYTHONPATH=tests
-cd .. && uv run pytest tests/test_webchat_front.py tests/test_webchat_http3.py
+cd .. && uv run pytest tests/test_webchat_front.py tests/test_webchat_front_accounts.py tests/test_webchat_http3.py
 uv run pytest -p front_plugin tests/test_webchat_service.py
 export JARVIS_TOOLS_RELAYED=$PWD/host-rs/target/release/examples/relayed
 uv run pytest -p rust_web_plugin tests/test_web.py tests/test_web_ops.py tests/test_web_fallbacks.py

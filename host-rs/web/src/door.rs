@@ -3,15 +3,18 @@
 use std::{io, mem, sync::Arc, time::Duration};
 
 use bytes::Bytes;
+use http::StatusCode;
 use tokio::{
     net::UnixStream,
     sync::{Semaphore, SemaphorePermit},
 };
 
 use crate::{
+    api::{self, Api, Halt, Said},
     files::Files,
     head::LARGEST_HEAD,
     link::{Hello, Link},
+    words::strip,
 };
 
 const STATUS: &str = "/api/status";
@@ -22,11 +25,38 @@ const LONGEST_LINE: usize = 8 * 1024;
 const MOST_HEADERS: usize = 64;
 
 /// A request for something this program serves, from a site address it answers to.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Wanted {
-    path: String,
-    secure: bool,
+    pub path: String,
+    pub secure: bool,
     from_page: bool,
+    /// For what `api` answers.
+    pub call: Option<Call>,
+}
+
+/// What else `api` needs of a request.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Call {
+    pub query: String,
+    /// The site's own origin, as this client reached it.
+    pub origin: String,
+    /// The one header of cookies; more than one count for nothing.
+    pub cookies: Option<String>,
+    pub agent: String,
+    /// The token of `Authorization: Bearer`, or "".
+    pub bearer: String,
+    /// How long the head of the request is.
+    pub head: usize,
+    /// How long its body is, when it sends one.
+    pub length: Option<usize>,
+}
+
+impl Wanted {
+    /// How long the head and the body are, when a body follows.
+    pub fn body(&self) -> Option<(usize, usize)> {
+        let call = self.call.as_ref()?;
+        call.length.map(|length| (call.head, length))
+    }
 }
 
 /// What the bytes of a request read so far say.
@@ -40,9 +70,20 @@ pub enum Look {
     HandOn,
 }
 
+/// What `Door::answer` makes of a request.
+#[derive(Debug)]
+pub enum Answered {
+    Reply(Reply),
+    /// This program has no answer after all: the Python server gets the same bytes.
+    HandOn,
+    /// It failed after it changed something, so nobody else may take it up.
+    Failed,
+}
+
 /// An answer of this program: its headers in order, and its body.
 #[derive(Debug)]
 pub struct Reply {
+    pub status: StatusCode,
     pub headers: Vec<(&'static str, String)>,
     pub body: Bytes,
 }
@@ -51,18 +92,27 @@ pub struct Door {
     hello: Hello,
     files: Files,
     link: Arc<Link>,
+    api: Option<Arc<Api>>,
     requests: Semaphore,
 }
 
 impl Door {
-    pub fn new(mut hello: Hello, link: Arc<Link>) -> Self {
+    pub fn new(mut hello: Hello, link: Arc<Link>) -> anyhow::Result<Self> {
         let files = Files::new(mem::take(&mut hello.assets));
-        Self {
+        let accounts = hello.accounts.take();
+        let api = accounts
+            .map(|accounts| {
+                let (page, most) = (hello.page.clone(), hello.connections);
+                Api::new(accounts, page, most, Arc::clone(&link)).map(Arc::new)
+            })
+            .transpose()?;
+        Ok(Self {
             hello,
             files,
             link,
+            api,
             requests: Semaphore::new(REQUESTS as usize),
-        }
+        })
     }
 
     pub fn largest_body(&self) -> usize {
@@ -86,27 +136,53 @@ impl Door {
 
     /// Decides from the first bytes of an HTTP/1.1 request who answers it.
     ///
-    /// Only a request that both servers would read the same way is this program's: a plain `GET`
-    /// of an address it serves, whole, from a host of the site. Anything else is handed on as it
-    /// came, so its answer cannot differ.
+    /// Only a request that both servers would read the same way is this program's: of an address
+    /// it serves, whole, from a host of the site and, when it may change something, from the site
+    /// itself. Anything else is handed on as it came, so its answer cannot differ.
     pub fn look(&self, read: &[u8]) -> Look {
-        look(&self.hello, &self.files, read)
+        look(&self.hello, &self.files, self.api.is_some(), read)
     }
 
-    /// The answer to a request `look` gave this program, or `None` when it has none after all.
-    pub async fn answer(&self, wanted: &Wanted) -> Option<Reply> {
-        if wanted.path == STATUS {
-            let status = self.link.status().await?;
-            return Some(self.reply(wanted, "application/json", status));
+    /// The answer to a request `look` gave this program, with the whole body it sent.
+    pub async fn answer(&self, wanted: &Wanted, body: Bytes) -> Answered {
+        if let (Some(api), Some(_)) = (&self.api, &wanted.call) {
+            return match api.answer(wanted, body).await {
+                Ok(said) => Answered::Reply(self.reply(wanted, said)),
+                Err(Halt::HandOn) => Answered::HandOn,
+                Err(Halt::Broken(error)) => {
+                    eprintln!("jarvis-web: {} was not finished: {error:#}", wanted.path);
+                    Answered::Failed
+                }
+            };
         }
-        let (kind, body) = self.files.read(&wanted.path).await.ok()?;
-        Some(self.reply(wanted, kind, body))
+        let found = if wanted.path == STATUS {
+            let status = self.link.status().await;
+            status.map(|status| ("application/json".to_owned(), status))
+        } else {
+            let file = self.files.read(&wanted.path).await.ok();
+            file.map(|(kind, bytes)| (kind.to_owned(), bytes))
+        };
+        let Some((kind, body)) = found else {
+            return Answered::HandOn;
+        };
+        let said = Said {
+            status: StatusCode::OK,
+            kind,
+            body,
+            extra: Vec::new(),
+        };
+        Answered::Reply(self.reply(wanted, said))
     }
 
-    fn reply(&self, wanted: &Wanted, kind: &str, body: Bytes) -> Reply {
+    /// The answer to a client that is too slow with its body.
+    pub fn too_slow(&self, wanted: &Wanted) -> Reply {
+        self.reply(wanted, api::unreadable(&wanted.path))
+    }
+
+    fn reply(&self, wanted: &Wanted, said: Said) -> Reply {
         let hello = &self.hello;
         let mut headers = vec![
-            ("Content-Type", kind.to_owned()),
+            ("Content-Type", said.kind),
             ("Cache-Control", "no-store".to_owned()),
             ("X-Content-Type-Options", "nosniff".to_owned()),
             (
@@ -125,17 +201,25 @@ impl Door {
             headers.push(("Access-Control-Allow-Credentials", "true".to_owned()));
             headers.push(("Vary", "Origin".to_owned()));
         }
-        headers.push(("Content-Length", body.len().to_string()));
+        headers.extend(said.extra);
+        headers.push(("Content-Length", said.body.len().to_string()));
         if let Some(tls) = &hello.tls {
             headers.push(("Alt-Svc", tls.alt_svc.clone()));
         }
-        Reply { headers, body }
+        Reply {
+            status: said.status,
+            headers,
+            body: said.body,
+        }
     }
 }
 
-fn look(hello: &Hello, files: &Files, read: &[u8]) -> Look {
-    const START: &[u8] = b"GET /";
-    if !read.starts_with(&START[..read.len().min(START.len())]) {
+fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
+    const STARTS: [&[u8]; 2] = [b"GET /", b"POST /"];
+    if !STARTS
+        .iter()
+        .any(|start| read.starts_with(&start[..read.len().min(start.len())]))
+    {
         return Look::HandOn;
     }
     let Some(end) = read.iter().position(|byte| *byte == b'\n') else {
@@ -145,17 +229,26 @@ fn look(hello: &Hello, files: &Files, read: &[u8]) -> Look {
             Look::More
         };
     };
-    let target = read[..end]
-        .strip_prefix(b"GET ")
-        .and_then(|line| line.strip_suffix(b" HTTP/1.1\r"))
-        .filter(|target| target.iter().all(u8::is_ascii_graphic))
-        .and_then(|target| std::str::from_utf8(target).ok());
-    let Some(path) = target.and_then(|target| target.split(['?', '#']).next()) else {
+    let line = read[..end]
+        .strip_suffix(b" HTTP/1.1\r")
+        .filter(|line| line.iter().all(|byte| (b' '..=b'~').contains(byte)))
+        .and_then(|line| std::str::from_utf8(line).ok())
+        .and_then(|line| line.split_once(' '))
+        .filter(|(_, target)| !target.contains(' '));
+    let Some((method, target)) = line else {
         return Look::HandOn;
     };
-    if path != STATUS && !files.has(path) {
+    let is_post = method == "POST";
+    let before = target.split('#').next().unwrap_or_default();
+    let (path, query) = before.split_once('?').unwrap_or((before, ""));
+    let largest = api::largest_body(is_post, path).filter(|_| has_api);
+    let is_file = !is_post && (path == STATUS || files.has(path));
+    // Whoever changes something is told what a query means by the Python server.
+    if (largest.is_none() && !is_file) || (is_post && path != target) {
         return Look::HandOn;
     }
+    let head = read.windows(4).position(|bytes| bytes == b"\r\n\r\n");
+    let head = head.map(|at| at + 4);
     // The parser drops a space at the end of a line, which the Python server takes for part of the
     // value, and it lets a line end in a bare line feed.
     let is_odd = |bytes: &[u8]| match bytes {
@@ -163,19 +256,22 @@ fn look(hello: &Hello, files: &Files, read: &[u8]) -> Look {
         [before, b'\n'] => *before != b'\r',
         _ => false,
     };
-    if read.windows(2).any(is_odd) {
+    if read[..head.unwrap_or(read.len())].windows(2).any(is_odd) {
         return Look::HandOn;
     }
-    if !read.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+    let Some(head) = head else {
         return if read.len() > LARGEST_HEAD {
             Look::HandOn
         } else {
             Look::More
         };
-    }
+    };
     let mut headers = [httparse::EMPTY_HEADER; MOST_HEADERS];
     let mut request = httparse::Request::new(&mut headers);
-    if !matches!(request.parse(read), Ok(httparse::Status::Complete(_))) {
+    if !matches!(
+        request.parse(&read[..head]),
+        Ok(httparse::Status::Complete(_))
+    ) {
         return Look::HandOn;
     }
     let all = |wanted: &str| -> Vec<&[u8]> {
@@ -189,18 +285,60 @@ fn look(hello: &Hello, files: &Files, read: &[u8]) -> Look {
     let [host] = all("host")[..] else {
         return Look::HandOn;
     };
-    let secure = hello
-        .hosts
-        .iter()
-        .find_map(|(known, secure)| (known.as_bytes() == host).then_some(*secure));
-    match secure {
-        Some(secure) if all("expect").is_empty() => Look::Own(Wanted {
-            path: path.to_owned(),
-            secure,
-            from_page: !hello.page.is_empty() && all("origin") == [hello.page.as_bytes()],
-        }),
-        _ => Look::HandOn,
+    let mut hosts = hello.hosts.iter();
+    let Some((_, origin)) = hosts.find(|(known, _)| known.as_bytes() == host) else {
+        return Look::HandOn;
+    };
+    let from_page = !hello.page.is_empty() && all("origin") == [hello.page.as_bytes()];
+    if !all("expect").is_empty() {
+        return Look::HandOn;
     }
+    let mut length = None;
+    if is_post {
+        let is_ours = from_page || all("origin") == [origin.as_bytes()];
+        length = largest.and_then(|largest| body_length(&all, largest));
+        if length.is_none() || (!is_ours && !api::is_for_computers(path)) {
+            return Look::HandOn;
+        }
+    }
+    let first = |name| all(name).first().map(|value| latin1(value));
+    let call = largest.map(|_| Call {
+        query: query.to_owned(),
+        origin: origin.clone(),
+        cookies: first("cookie").filter(|_| all("cookie").len() == 1),
+        agent: first("user-agent").unwrap_or_default(),
+        bearer: first("authorization")
+            .filter(|_| all("authorization").len() == 1)
+            .and_then(|said| Some(strip(said.strip_prefix("Bearer ")?).to_owned()))
+            .unwrap_or_default(),
+        head,
+        length,
+    });
+    Look::Own(Wanted {
+        path: path.to_owned(),
+        secure: origin.starts_with("https://"),
+        from_page,
+        call,
+    })
+}
+
+/// The length of a JSON body no longer than `largest`, said once and plainly.
+fn body_length<'a>(all: &impl Fn(&str) -> Vec<&'a [u8]>, largest: usize) -> Option<usize> {
+    let ([length], [kind]) = (&all("content-length")[..], &all("content-type")[..]) else {
+        return None;
+    };
+    let kind = kind.split(|byte| *byte == b';').next()?;
+    let is_json = kind.trim_ascii().eq_ignore_ascii_case(b"application/json");
+    if !is_json || !all("transfer-encoding").is_empty() || !length.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let length = std::str::from_utf8(length).ok()?.parse().ok()?;
+    (1..=largest).contains(&length).then_some(length)
+}
+
+/// Bytes as the Python server reads them in a header.
+fn latin1(bytes: &[u8]) -> String {
+    bytes.iter().copied().map(char::from).collect()
 }
 
 #[cfg(test)]
@@ -209,11 +347,14 @@ mod tests {
 
     fn site() -> (Hello, Files) {
         let mut hello: Hello = serde_json::from_value(serde_json::json!({
-            "hosts": [["chat.test", true], ["127.0.0.1:8765", false]],
+            "hosts": [
+                ["chat.test", "https://chat.test"],
+                ["127.0.0.1:8765", "http://127.0.0.1:8765"],
+            ],
             "page": "https://page.test",
             "content_security_policy": "", "permissions_policy": "",
             "assets": {"/": ["/ui/index.html", "text/html"]},
-            "connections": 1, "largest_body": 1, "tls": null,
+            "connections": 1, "largest_body": 1, "tls": null, "accounts": null,
         }))
         .unwrap();
         let files = Files::new(mem::take(&mut hello.assets));
@@ -225,13 +366,14 @@ mod tests {
             path: "/".to_owned(),
             secure,
             from_page,
+            call: None,
         })
     }
 
     #[test]
     fn only_a_whole_plain_get_of_its_own_addresses_is_answered_here() {
         let (hello, files) = site();
-        let look = |request: &str| look(&hello, &files, request.as_bytes());
+        let look = |request: &str| look(&hello, &files, true, request.as_bytes());
         assert_eq!(
             look("GET /?link=failed HTTP/1.1\r\nHost: chat.test\r\n\r\n"),
             own(true, false)
@@ -242,7 +384,7 @@ mod tests {
         );
         for request in [
             "HEAD / HTTP/1.1\r\nHost: chat.test\r\n\r\n",
-            "GET /api/me HTTP/1.1\r\n",
+            "GET /api/chats HTTP/1.1\r\n",
             "GET / HTTP/1.0\r\nHost: chat.test\r\n\r\n",
             "GET /\r\n",
             "GET //chat.css HTTP/1.1\r\n",
@@ -262,17 +404,85 @@ mod tests {
     }
 
     #[test]
+    fn a_change_is_taken_only_from_the_site_and_with_a_plain_body() {
+        let (hello, files) = site();
+        let look = |request: &str| look(&hello, &files, true, request.as_bytes());
+        let post = |path: &str, headers: &str| {
+            format!("POST {path} HTTP/1.1\r\nHost: chat.test\r\n{headers}\r\n{{}}")
+        };
+        let ours = "Origin: https://chat.test\r\n";
+        let page = "Origin: https://page.test\r\n";
+        let body = "Content-Type: application/json\r\nContent-Length: 2\r\n";
+        for origin in [ours, page] {
+            let request = post("/api/consent", &format!("{origin}{body}"));
+            let Look::Own(wanted) = look(&request) else {
+                panic!("{request:?}");
+            };
+            assert_eq!(wanted.body(), Some((request.len() - 2, 2)));
+        }
+        assert!(matches!(look(&post("/device/start", body)), Look::Own(_)));
+        for (path, headers) in [
+            ("/api/consent", body.to_owned()),
+            ("/api/consent", format!("Origin: null\r\n{body}")),
+            (
+                "/api/consent",
+                format!("Origin: http://127.0.0.1:8765\r\n{body}"),
+            ),
+            ("/api/consent", format!("{ours}{ours}{body}")),
+            ("/api/consent", format!("{ours}{body}Content-Length: 2\r\n")),
+            (
+                "/api/consent",
+                format!("{ours}{body}Transfer-Encoding: chunked\r\n"),
+            ),
+            (
+                "/api/consent",
+                format!("{ours}{body}Expect: 100-continue\r\n"),
+            ),
+            ("/api/consent", format!("{ours}Content-Length: 2\r\n")),
+            (
+                "/api/consent",
+                format!("{ours}{}", body.replace("json", "jsonp")),
+            ),
+            (
+                "/api/consent",
+                format!("{ours}{}", body.replace(": 2", ": +2")),
+            ),
+            (
+                "/api/consent",
+                format!("{ours}{}", body.replace(": 2", ": 0")),
+            ),
+            (
+                "/api/consent",
+                format!("{ours}{}", body.replace(": 2", ": 64001")),
+            ),
+            ("/api/consent?x", format!("{ours}{body}")),
+            ("/api/me", format!("{ours}{body}")),
+            ("/device/start", body.replace(": 2", ": 4097")),
+        ] {
+            assert_eq!(
+                look(&post(path, &headers)),
+                Look::HandOn,
+                "{path} {headers:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_request_is_read_no_further_than_it_takes_to_decide() {
         let (hello, files) = site();
         let whole = b"GET / HTTP/1.1\r\nHost: chat.test\r\n\r\n";
         for end in 0..whole.len() {
-            assert_eq!(look(&hello, &files, &whole[..end]), Look::More, "{end}");
+            assert_eq!(
+                look(&hello, &files, true, &whole[..end]),
+                Look::More,
+                "{end}"
+            );
         }
-        assert_eq!(look(&hello, &files, b"POST"), Look::HandOn);
+        assert_eq!(look(&hello, &files, true, b"PUT"), Look::HandOn);
         let long = [b"GET /".as_slice(), &[b'a'; LONGEST_LINE]].concat();
-        assert_eq!(look(&hello, &files, &long), Look::HandOn);
+        assert_eq!(look(&hello, &files, true, &long), Look::HandOn);
         let many = [&whole[..16], &b"X-A: b\r\n".repeat(LARGEST_HEAD / 8)].concat();
-        assert_eq!(look(&hello, &files, &many), Look::HandOn);
+        assert_eq!(look(&hello, &files, true, &many), Look::HandOn);
     }
 
     #[test]
@@ -280,6 +490,9 @@ mod tests {
         let (hello, files) = site();
         let twice = "Origin: https://page.test\r\n".repeat(2);
         let request = format!("GET / HTTP/1.1\r\nHost: chat.test\r\n{twice}\r\n");
-        assert_eq!(look(&hello, &files, request.as_bytes()), own(true, false));
+        assert_eq!(
+            look(&hello, &files, true, request.as_bytes()),
+            own(true, false)
+        );
     }
 }

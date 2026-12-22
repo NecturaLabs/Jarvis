@@ -1,0 +1,183 @@
+//! What an account sees and changes of itself.
+
+use std::cmp::Reverse;
+
+use http::StatusCode;
+use serde_json::{Value, json};
+
+use super::{Answer, Api, Asked, Said, subject};
+use crate::{
+    link::Question,
+    store::{
+        access::{Browser, Identity},
+        clock,
+        devices::Refused,
+        settings,
+    },
+};
+
+const WRONG_CODES: &str =
+    "Too many wrong codes. Sign out of the web chat and in again to try more.";
+const TOO_MANY: &str = "This account has the most computers it may have. Sign one out first.";
+
+impl Api {
+    pub(super) fn me(&self, asked: &Asked<'_>) -> Answer {
+        if !asked.call.query.is_empty() {
+            return Err(super::Halt::HandOn); // it may ask for the chats too
+        }
+        let user = self.identity(asked)?;
+        let user = user.as_ref();
+        let consented = match user {
+            Some(user) => self.consent.accepted(&user.profile)?,
+            None => false,
+        };
+        if user.is_some() {
+            let session = asked.session();
+            self.access.saw_browser(&session, &asked.call.agent)?;
+        }
+        let member = user.filter(|_| consented);
+        let can = self.ask(Question::Abilities {
+            profile: member.map(|user| user.profile.as_str()),
+        })?;
+        let mut me = json!({
+            "subject": user.map(subject),
+            "name": user.map(|user| &user.name),
+            "avatar": user.map_or("", |user| &user.avatar),
+            "owner": user.is_some_and(|user| user.owner),
+            "local": false,
+            "login": {"discord": self.discord.is_some(), "google": self.google.is_some()},
+            "sandbox": can["sandbox"],
+            "speech": can["speech"],
+            "hands_free": can["hands_free"],
+            "vision": can["vision"],
+            "terms": self.consent.version,
+            "consented": consented,
+        });
+        if let Some(user) = member {
+            me["preferences"] = self.settings(user)?.into();
+            me["context_window"] = can["context_window"].clone();
+            me["file_rename"] = can["sandbox"].clone();
+            me["file_edit"] = can["sandbox"].clone();
+            me["spotify"] = can["spotify"].clone();
+            me["linked_signins"] = self.access.providers(&user.profile)?.into();
+            if let Some(run) = can.get("run") {
+                me["run"] = run.clone();
+            }
+        }
+        Ok(Said::json(StatusCode::OK, &me))
+    }
+
+    pub(super) fn preferences(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
+        // A page left open while another account signed in still shows the first one's settings.
+        if asked.words("subject") != Some(&subject(user)) {
+            let words = "Another account is signed in now. Reload the page.";
+            return Ok(Said::error(StatusCode::CONFLICT, words));
+        }
+        let chosen = asked.body.get("preferences").unwrap_or(&Value::Null);
+        let folder = self.profiles.join(&user.profile);
+        Ok(match settings::change(&folder, &self.settings, chosen)? {
+            Some(kept) => Said::json(StatusCode::OK, &json!({"preferences": kept})),
+            None => Said::error(
+                StatusCode::BAD_REQUEST,
+                "Choose one of the listed settings.",
+            ),
+        })
+    }
+
+    pub(super) fn usage(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
+        let mut page = json!({"usage": self.usage_of(&user.profile)?, "now": clock()});
+        if asked.call.query == "status=1" {
+            page["status"] = self.status()?;
+            page["subject"] = subject(user).into();
+            page["preferences"] = self.settings(user)?.into();
+        }
+        Ok(Said::json(StatusCode::OK, &page))
+    }
+
+    pub(super) fn usage_of(&self, profile: &str) -> anyhow::Result<Value> {
+        self.usage.of(profile, || self.access.is_owner(profile))
+    }
+
+    /// The account's signed-in browsers and computers: the asking one, then the latest used.
+    pub(super) fn devices_of(&self, asked: &Asked<'_>, user: &Identity) -> anyhow::Result<Value> {
+        let session = asked.session();
+        let browser = |browser: Browser| {
+            let current = browser.key == session;
+            let shown = json!({
+                "id": browser.id(),
+                "kind": "browser",
+                "name": browser.name,
+                "system": browser.system,
+                "version": "",
+                "seen": browser.seen,
+                "current": current,
+            });
+            (Reverse((current, browser.seen)), shown)
+        };
+        let browsers = self.access.browsers(&user.profile)?;
+        let mut devices: Vec<_> = browsers.into_iter().map(browser).collect();
+        for computer in self.devices.computers(&user.profile)? {
+            let mut shown = computer.entry();
+            shown["kind"] = "computer".into();
+            shown["current"] = false.into();
+            devices.push((Reverse((false, computer.seen)), shown));
+        }
+        devices.sort_by_key(|(order, _)| *order);
+        let devices: Vec<_> = devices.into_iter().map(|(_, shown)| shown).collect();
+        Ok(json!({"devices": devices}))
+    }
+
+    pub(super) fn device_code(&self, asked: &Asked<'_>, _: &Identity) -> Answer {
+        let code = asked.words("code").unwrap_or_default();
+        Ok(match self.devices.waiting(code, &asked.session())? {
+            Err(refused) => no(&refused),
+            Ok(None) => not_waiting(),
+            Ok(Some(waiting)) => Said::json(
+                StatusCode::OK,
+                &json!({
+                    "name": waiting.name,
+                    "system": waiting.system,
+                    "version": waiting.version,
+                    "expires": waiting.expires,
+                }),
+            ),
+        })
+    }
+
+    pub(super) fn decide(&self, asked: &Asked<'_>, user: &Identity, allow: bool) -> Answer {
+        let code = asked.words("code").unwrap_or_default();
+        let session = asked.session();
+        let decided = self.devices.decide(code, &session, &user.profile, allow)?;
+        Ok(match decided {
+            Err(refused) => no(&refused),
+            Ok(false) => not_waiting(),
+            Ok(true) => Said::json(StatusCode::OK, &json!({"allowed": allow})),
+        })
+    }
+
+    pub(super) fn revoke_device(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
+        let id = asked.words("id").unwrap_or_default();
+        let browsers = self.access.browsers(&user.profile)?;
+        if let Some(browser) = browsers.iter().find(|browser| browser.id() == id) {
+            self.end_session(&user.profile, &browser.key)?;
+        } else if !self.devices.revoke(id, &user.profile)? {
+            let words = "That device is already signed out.";
+            return Ok(Said::error(StatusCode::NOT_FOUND, words));
+        }
+        let devices = self.devices_of(asked, user);
+        let devices = super::AfterChange::after_change(devices)?;
+        Ok(Said::json(StatusCode::OK, &devices))
+    }
+}
+
+fn not_waiting() -> Said {
+    let words = "No sign-in is waiting for that code.";
+    Said::error(StatusCode::NOT_FOUND, words)
+}
+
+fn no(refused: &Refused) -> Said {
+    match refused {
+        Refused::WrongCodes => Said::error(StatusCode::TOO_MANY_REQUESTS, WRONG_CODES),
+        Refused::Busy => Said::error(StatusCode::CONFLICT, TOO_MANY),
+    }
+}

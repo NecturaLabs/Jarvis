@@ -39,10 +39,18 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   and from a host of the site. Over HTTP/1.1 it passes on every other request byte for byte, so the
   Python server's answer to a strange one cannot change. HTTP/2 and HTTP/3 requests become
   HTTP/1.1 with the checks `webchat/transport.py` makes.
+- The program answers for accounts: signing people and computers in and out, consent, settings, devices, usage,
+  and the owner's access and accounts pages. A request that may change something is taken only with an
+  exact site origin and a plain JSON body. When the program meets anything it does not read exactly as Python does,
+  a damaged file or a busy database, it hands on the same bytes, as long as nothing has changed. If a request
+  fails after a change, its connection ends without an answer, as in the Python server.
+- The program asks Google and Discord who someone is itself. It gets their addresses and the app's
+  secret in the first message over the private socket pair, never in its arguments or environment.
 - For each request it hands on, the program sends the Python server one end of a new socket pair.
 - Many readers of the public status share one answer of the Python server. None gets an answer
   from before it asked.
-- The program can ask the Python server for what only its memory holds. Each question has a number.
+- The program can ask the Python server for what only its memory holds, and to stop the runs of someone who
+  signed out or was revoked. Each question has a number.
 - While both halves use a file, neither changes it behind the other's back. The Python server alone makes
   the tables of a SQLite file. Both take its write lock before they read what they are about to change.
   For an account's settings file both hold a lock on its folder.
@@ -55,6 +63,9 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   little of the program's memory.
 - A stop signal does not end the program, because the Python server still tells open pages that it
   is stopping.
+
+SQLite is built in from its C source through `rusqlite`, which adds 3 MB to the program. The Python server
+has the same files open, and no Rust database reads and locks them the way SQLite does.
 
 HTTP/3 uses `quinn` and `h3`, joined by the adapter in `quic.rs`. The ready-made one does not tell when a
 client cancels a reply. The `h3` crate is at 0.0.9 and says it is experimental. The live service

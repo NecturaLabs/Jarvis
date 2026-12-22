@@ -1,18 +1,19 @@
 //! One request on a stream of an HTTP/2 or HTTP/3 connection.
 
-use std::{future::Future, io, time::Duration};
+use std::{future::Future, io, mem, time::Duration};
 
 use bytes::{Buf, Bytes, BytesMut};
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode, request};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     net::unix::OwnedReadHalf,
-    time::timeout,
+    time::{Instant, timeout},
 };
 
 use crate::{
-    door::{Door, Look, Reply},
+    door::{Answered, Door, Look, Reply},
     head::{self, Framing, LARGEST_HEAD, ReplyHead},
+    plain::{BODY_PAUSE, Gathered, WHOLE_BODY},
 };
 
 const PIECE: usize = 16 * 1024;
@@ -65,13 +66,20 @@ pub async fn serve(
 ) -> io::Result<()> {
     let under_way = door.enter().await;
     if let Some(head) = head::as_http1(request) {
-        if let Look::Own(wanted) = door.look(&head)
-            && let Some(reply) = door.answer(&wanted).await
-        {
-            send(reply, &mut answer).await?;
-        } else {
-            let length = head::length(request);
-            pass_on(&head, length, &mut body, &mut answer, door).await?;
+        let mut body = Replayed {
+            first: Bytes::new(),
+            rest: &mut body,
+        };
+        match answer_here(&head, &mut body, door).await {
+            Answered::Reply(reply) => send(reply, &mut answer).await?,
+            Answered::Failed => {
+                let failed = ReplyHead::empty(StatusCode::BAD_GATEWAY);
+                answer.head(failed, true).await?;
+            }
+            Answered::HandOn => {
+                let length = head::length(request);
+                pass_on(&head, length, &mut body, &mut answer, door).await?;
+            }
         }
     } else {
         let refused = ReplyHead::empty(StatusCode::BAD_REQUEST);
@@ -80,6 +88,61 @@ pub async fn serve(
     drop(under_way);
     drain(body, door.largest_body()).await;
     Ok(())
+}
+
+/// A body of which some was read already: that part comes first.
+struct Replayed<'a, B> {
+    first: Bytes,
+    rest: &'a mut B,
+}
+
+impl<B: Body> Body for Replayed<'_, B> {
+    async fn next(&mut self) -> io::Result<Option<Bytes>> {
+        if self.first.is_empty() {
+            self.rest.next().await
+        } else {
+            Ok(Some(mem::take(&mut self.first)))
+        }
+    }
+}
+
+/// The answer of this program, if it has one. What it read of the body stays there to be handed on.
+async fn answer_here(head: &[u8], body: &mut Replayed<'_, impl Body>, door: &Door) -> Answered {
+    let Look::Own(wanted) = door.look(head) else {
+        return Answered::HandOn;
+    };
+    if let Some((_, length)) = wanted.body() {
+        match gather(body, length).await {
+            Gathered::Whole => {}
+            Gathered::Short => return Answered::HandOn,
+            Gathered::Slow => return Answered::Reply(door.too_slow(&wanted)),
+        }
+    }
+    door.answer(&wanted, body.first.clone()).await
+}
+
+/// Reads a body of `length` bytes into its first part.
+async fn gather(body: &mut Replayed<'_, impl Body>, length: usize) -> Gathered {
+    let end = Instant::now() + WHOLE_BODY;
+    let mut read = BytesMut::with_capacity(length);
+    let gathered = loop {
+        if read.len() >= length {
+            // More than was said is the client's mistake, for `pass_on` to refuse.
+            break if read.len() == length {
+                Gathered::Whole
+            } else {
+                Gathered::Short
+            };
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        match timeout(left.min(BODY_PAUSE), body.rest.next()).await {
+            Ok(Ok(Some(piece))) => read.extend_from_slice(&piece),
+            Ok(_) => break Gathered::Short,
+            Err(_) => break Gathered::Slow,
+        }
+    };
+    body.first = read.freeze();
+    gathered
 }
 
 /// Reads and drops what is left of a body once its answer is sent. Some clients send all of it
@@ -105,7 +168,7 @@ async fn send(reply: Reply, answer: &mut impl Answer) -> io::Result<()> {
         }
     }
     let head = ReplyHead {
-        status: StatusCode::OK,
+        status: reply.status,
         headers,
         framing: Framing::Length(reply.body.len() as u64),
     };

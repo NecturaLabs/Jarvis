@@ -34,8 +34,10 @@ VIEWER_FLOW_PREFIX = "viewer:"
 MAX_OAUTH_CODE = 2048
 FLOW_AGE = 600
 LAST_SEEN_INTERVAL = 60
-DISCORD_API = "https://discord.com/api/v10"
 GOOGLE_AVATAR_ORIGIN = "https://lh3.googleusercontent.com"
+GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
+# What the providers have heard from Jarvis until now: the Rust server says the same.
+USER_AGENT = f"python-httpx/{httpx.__version__}"
 _READY_LOCK = threading.Lock()
 _READY: set[tuple[Path, int, int]] = set()
 
@@ -839,6 +841,7 @@ class OAuthProvider:
     store: AuthStore
     transport: httpx.BaseTransport | None = None
     authorization_url: ClassVar[str]
+    exchange_url: ClassVar[str]
     callback: ClassVar[str]
     flow_cookie: ClassVar[str]
     scope: ClassVar[str]
@@ -937,6 +940,8 @@ class DiscordAuth(OAuthProvider):
     """Server-side Discord authorization for a dedicated Discord application."""
 
     authorization_url = "https://discord.com/oauth2/authorize"
+    exchange_url = "https://discord.com/api/v10/oauth2/token"
+    user_url: ClassVar[str] = "https://discord.com/api/v10/users/@me"
     callback = "/auth/callback"
     flow_cookie = "jarvis-discord"
     scope = "identify email"
@@ -945,7 +950,7 @@ class DiscordAuth(OAuthProvider):
     @override
     def _identify(self, client: httpx.Client, code: str, verifier: str) -> Identity:
         token = client.post(
-            f"{DISCORD_API}/oauth2/token",
+            self.exchange_url,
             data={
                 "grant_type": "authorization_code",
                 "code": code,
@@ -958,9 +963,7 @@ class DiscordAuth(OAuthProvider):
         access = token.json()["access_token"]
         if not isinstance(access, str) or not re.fullmatch(r"[A-Za-z0-9_.~-]{1,1024}", access):
             raise AuthError
-        response = client.get(
-            f"{DISCORD_API}/users/@me", headers={"Authorization": f"Bearer {access}"}
-        )
+        response = client.get(self.user_url, headers={"Authorization": f"Bearer {access}"})
         response.raise_for_status()
         return _identity(response.json())
 
@@ -969,6 +972,7 @@ class GoogleAuth(OAuthProvider):
     """Verify a Google identity received from Google's TLS token endpoint."""
 
     authorization_url = "https://accounts.google.com/o/oauth2/v2/auth"
+    exchange_url = "https://oauth2.googleapis.com/token"
     callback = "/auth/google/callback"
     flow_cookie = "jarvis-google"
     scope = "openid email profile"
@@ -979,7 +983,7 @@ class GoogleAuth(OAuthProvider):
     @override
     def _identify(self, client: httpx.Client, code: str, verifier: str) -> Identity:
         response = client.post(
-            "https://oauth2.googleapis.com/token",
+            self.exchange_url,
             data={
                 "client_id": self.client_id,
                 "client_secret": self.client_secret,
@@ -1004,7 +1008,7 @@ class GoogleAuth(OAuthProvider):
         issuer = claims.get("iss")
         if (
             not isinstance(issuer, str)
-            or issuer not in {"https://accounts.google.com", "accounts.google.com"}
+            or issuer not in GOOGLE_ISSUERS
             or claims.get("aud") != self.client_id
             or claims.get("azp", self.client_id) != self.client_id
             or claims.get("nonce") != _digest("nonce:" + verifier)

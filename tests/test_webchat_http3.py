@@ -31,6 +31,7 @@ from front_program import needs_program, program
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
 from jarvis_host.webchat import front, server, transport
+from jarvis_host.webchat.auth import AuthStore, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.gateway import Exchange
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
@@ -183,6 +184,21 @@ def h3_server(
         yield srv, cert, srv.site.origin
 
 
+@pytest.fixture
+def accounts_server(
+    tmp_path: Path, serve: Callable[[Site, Path, Path], AbstractContextManager[Secure]]
+) -> Iterator[tuple[Secure, Path, str, str]]:
+    """A server with accounts, and the cookie of one that did not accept the terms yet."""
+    cert, key = ensure_self_signed_cert(tmp_path / "accounts-tls")
+    root = tmp_path / "accounts"
+    store = AuthStore(root / "access.sqlite3")
+    store.allow("someone@example.com", permitted=True)
+    token = store.grant(Identity("google:1", "Someone", email="someone@example.com"))
+    site = Site("", root, ChatService(_model()), google=GoogleAuth("c", "s", "/", store))
+    with serve(site, cert, key) as srv:
+        yield srv, cert, srv.site.origin, f"__Host-jarvis-chat={token}"
+
+
 def test_self_signed_cert_is_private_and_reused(tmp_path: Path) -> None:
     tls_dir = tmp_path / "tls"
     cert, key = ensure_self_signed_cert(tls_dir, ("chat.example.test", "127.0.0.1"))
@@ -323,16 +339,23 @@ def test_a_body_past_the_limit_is_refused_and_one_within_it_is_passed_on(
 
 
 @pytest.mark.parametrize("extra", [50, -1])
+@pytest.mark.parametrize("has_accounts", [False, True])
 def test_http3_does_not_act_on_a_body_of_another_length_than_it_says(
-    h3_server: tuple[Secure, Path, str], extra: int
+    h3_server: tuple[Secure, Path, str],
+    accounts_server: tuple[Secure, Path, str, str],
+    extra: int,
+    *,
+    has_accounts: bool,
 ) -> None:
-    srv, cert, origin = h3_server
+    srv, cert, origin, cookie = accounts_server if has_accounts else (*h3_server, "")
     body = json.dumps({"version": TERMS_VERSION}).encode()
     headers = [
         (b"origin", origin.encode()),
         (b"content-type", b"application/json"),
         (b"content-length", str(len(body)).encode()),
     ]
+    if cookie:
+        headers.append((b"cookie", cookie.encode()))
     sent = body + b" " * extra if extra > 0 else body[:extra]
 
     async def refusal() -> dict[str, str]:
@@ -357,6 +380,40 @@ def test_http3_does_not_act_on_a_body_of_another_length_than_it_says(
     if consent.exists():
         with contextlib.closing(sqlite3.connect(consent)) as db:
             assert db.execute("SELECT count(*) FROM consent").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("protocol", ["h2", "h3"])
+def test_an_account_changes_and_signs_out_over_a_stream(
+    accounts_server: tuple[Secure, Path, str, str], protocol: str
+) -> None:
+    srv, cert, origin, cookie = accounts_server
+    context = ssl.create_default_context(cafile=str(cert))
+
+    def ask(path: str, body: object = None) -> tuple[int, str, str]:
+        words = b"" if body is None else json.dumps(body).encode()
+        headers = {"cookie": cookie, "origin": origin}
+        if words:
+            headers |= {"content-type": "application/json", "content-length": str(len(words))}
+        method = "POST" if words else "GET"
+        if protocol == "h2":
+            with httpx.Client(http2=True, verify=context, trust_env=False) as client:
+                reply = client.request(method, f"{origin}{path}", headers=headers, content=words)
+            assert reply.http_version == "HTTP/2"
+            return reply.status_code, reply.headers.get("set-cookie", ""), reply.text
+        pairs = [(name.encode(), value.encode()) for name, value in headers.items()]
+        got, text = asyncio.run(_h3_call(srv.port, cert, method, path, headers=pairs, body=words))
+        return int(got[":status"]), got.get("set-cookie", ""), text.decode()
+
+    status, _, me = ask("/api/me")
+    assert (status, json.loads(me)["consented"]) == (200, False)
+    assert ask("/api/usage")[0] == 403
+    assert ask("/api/consent", {"version": "old"})[0] == 409
+    assert ask("/api/consent", {"version": TERMS_VERSION}) == (200, "", "{}")
+    assert '"tier": "T1"' in ask("/api/usage")[2]
+    status, cleared, text = ask("/auth/logout", {})
+    assert (status, text) == (204, "")
+    assert cleared.startswith("__Host-jarvis-chat=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+    assert json.loads(ask("/api/me")[2])["name"] is None
 
 
 def test_http2_an_upload_refused_early_hears_why(h3_server: tuple[Secure, Path, str]) -> None:
