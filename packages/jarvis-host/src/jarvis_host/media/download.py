@@ -32,10 +32,10 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 from urllib.parse import urlsplit
 
-from jarvis import paths
+from jarvis import contract, paths
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -68,13 +68,18 @@ PYTHON = "/usr/bin/python3"
 SANDBOX_HOME = "/tmp/home"  # ruff: ignore[hardcoded-temp-file] - a path inside bwrap's own tmpfs
 BRIDGE_PORT = 3128  # the proxy's port on the sandbox's own loopback
 BRIDGE_DIR = "/run/bridge"  # where the sandbox sees the folder of the Unix socket
-MAX_MEDIA_S = 3 * 3600  # the longest video or recording taken
-MAX_BYTES = 3_000_000_000  # every byte of one download, both ways, through its proxy
-MEMORY_MAX = "2G"
-TASKS_MAX = 64
-DEADLINE_S = 3600.0  # a download still running after this is stopped
-BOT_CHECK = "not a bot"  # YouTube's check, which it asks of some requests and not the next
-KEEP_OUTPUT = 16_384  # bytes of yt-dlp's messages kept, to say why it failed
+LIMITS: Final[dict[str, Any]] = contract.MEDIA["limits"]
+MAX_MEDIA_S: Final[int] = LIMITS["longest_s"]  # the longest video or recording taken
+# every byte of one download, both ways, through its proxy
+MAX_BYTES: Final[int] = LIMITS["download_bytes"]
+MEMORY_MAX: Final[str] = LIMITS["memory"]
+TASKS_MAX: Final[int] = LIMITS["download_tasks"]
+DEADLINE_S: Final[float] = LIMITS["download_s"]  # a download still running after this is stopped
+BOT_CHECK: Final[str] = contract.MEDIA[
+    "bot_check"
+]  # YouTube's check, which it asks of some requests and not the next
+# bytes of yt-dlp's messages kept, to say why it failed
+KEEP_OUTPUT: Final[int] = LIMITS["kept_output"]
 MAX_BRIDGED = 64  # connections carried at once
 PARTIAL_PREFIX = ".jarvis-download-"
 STALE_S = DEADLINE_S + 600  # a private folder older than this was left by a job that died
@@ -137,6 +142,12 @@ _, status = os.waitpid(child, 0)
 code = os.waitstatus_to_exitcode(status)
 sys.exit(code if code >= 0 else 128 - code)
 """
+
+
+def say(about: str, name: str, /, **fill: object) -> str:
+    """Return the words for `name`, with each `{key}` filled in."""
+    words: str = contract.MEDIA["said"][about][name]
+    return words.format(**fill)
 
 
 def command(
@@ -476,8 +487,7 @@ class Downloads:
         folder = self._folder()
         with self._lock:
             if self._busy:
-                msg = "a download is already running; one runs at a time. Say so when it ends."
-                raise OperationError(msg)
+                raise OperationError(say("download", "busy"))
             self._busy = True
         try:
             folder.mkdir(parents=True, exist_ok=True)
@@ -490,13 +500,12 @@ class Downloads:
         except (OSError, RuntimeError) as exc:
             with self._lock:
                 self._busy = False
-            msg = f"the download could not start: {exc}"
-            raise OperationError(msg) from exc
-        host = urlsplit(url).hostname or "the site"
+            raise OperationError(say("download", "not_started", why=exc)) from exc
+        host = urlsplit(url).hostname or say("download", "some_site")
         return Result(
-            f"Started downloading the {kind} from {host}. I'll say when it is in {_shown(folder)}.",
+            say("download", "started", kind=kind, site=host, folder=_shown(folder)),
             acted=True,
-            note="It runs on its own: do not call this again for the same address.",
+            note=say("download", "started_note"),
         )
 
     def _work(self, job: Job) -> None:
@@ -505,10 +514,14 @@ class Downloads:
             line = self._download(job)
         except Exception:
             log.exception("a download failed")
-            line = "The download failed."
+            line = say("download", "failed")
         finally:
             with self._lock:
                 self._busy = False
+        self._ended(line)
+
+    def _ended(self, line: str) -> None:
+        """Say how a download ended."""
         if self._tell is None:
             announce.publish(line, announce.PROCESS)
         else:
@@ -538,7 +551,7 @@ class Downloads:
         if ran.status != 0:
             why = reason(ran.status, ran.output)
             log.warning("yt-dlp ended %s: %s", ran.status, why)
-            return f"I couldn't download that {what}: {why}."
+            return say("download", "refused", what=what, why=why)
         try:
             listed = (partial / DONE_FILE).read_text(encoding="utf-8").splitlines()
         except OSError:
@@ -546,9 +559,11 @@ class Downloads:
         made = [Path(line) for line in listed if line.strip()]
         if len(made) != 1 or made[0].parent != partial or not regular_file(made[0]):
             log.warning("yt-dlp ended with %d files listed, not one", len(made))
-            return f"I couldn't download that {what}: it was not one {what}."
+            why = say("download", "not_one", what=what)
+            return say("download", "refused", what=what, why=why)
         target = move_in(made[0], job.folder)
-        return f"The {what} is downloaded: {target.stem}, in {_shown(job.folder)}."
+        folder = _shown(job.folder)
+        return say("download", "done", what=what, name=target.stem, folder=folder)
 
     def operations(self) -> Sequence[Operation]:
         """Return `media_download`."""
@@ -586,17 +601,17 @@ def _shown(folder: Path) -> str:
 def reason(status: int | None, output: str) -> str:
     """Return why yt-dlp failed, in a few plain words, from its exit and its messages."""
     if status is None:
-        return "it took over an hour"
+        return say("why", "too_slow")
     text = output.lower()
     if "does not pass filter" in text or "live" in text:
-        return "it is live, a playlist, or longer than three hours"
+        return say("why", "filter")
     if "unsupported url" in text:
-        return "that site is not one it can download from"
+        return say("why", "site")
     if BOT_CHECK in text:
-        return "the site asked to confirm it is not a bot; try again in a minute"
+        return say("why", "bot")
     if "private" in text or "sign in" in text or "members" in text:
-        return "it needs an account to watch"
-    return "the site refused or the connection failed"
+        return say("why", "account")
+    return say("why", "other")
 
 
 SHARED = Downloads()  # this process's own: one download at a time, whichever agent asks

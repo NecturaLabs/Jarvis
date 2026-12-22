@@ -35,7 +35,7 @@ from jarvis.operations import (
 )
 from jarvis.pictures import Picture, PictureError, prepare
 from jarvis.policy import Origin
-from jarvis_host.media import watch
+from jarvis_host.media import rustmedia, watch
 from jarvis_host.speechproc import backend
 from jarvis_host.webchat.workspaces import WorkspaceError
 
@@ -194,7 +194,7 @@ class VideoHost:
             return {"error": str(exc)}
         except Exception:
             log.exception("a video could not be watched for the web chat")
-            return {"error": "the video could not be watched."}
+            return {"error": watch.say("watch", "ended")}
 
 
 class TurnVideos:
@@ -251,7 +251,7 @@ class TurnVideos:
 
     def _run(self, call: object) -> None:
         began = time.monotonic()
-        answer: dict[str, Any] = {"error": "the video could not be watched."}
+        answer: dict[str, Any] = {"error": watch.say("watch", "ended")}
         try:
             answer = self._host.answer(
                 call, self._workspace, lambda: self._cancelled() or self._ended.is_set()
@@ -320,7 +320,8 @@ def _host_watcher() -> watch.Watcher:
     def link_refused(source: str) -> str:
         return str(refused(source))
 
-    return watch.Watcher(
+    return rustmedia.watcher(
+        cfg.tools,
         link_refused,
         refused,
         lambda pcm, timeout_s: engine().hear_video(pcm, timeout_s),

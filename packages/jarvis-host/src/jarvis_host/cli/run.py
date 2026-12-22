@@ -36,7 +36,7 @@ from jarvis_host.cli.units import (
     systemctl,
 )
 from jarvis_host.logsetup import setup_logging
-from jarvis_host.media import download
+from jarvis_host.media import rustmedia
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc.hearing import Listening, PcHearing
 from jarvis_host.persona import PersonaStore
@@ -868,7 +868,8 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     voxtype = VoxtypeWatch()  # started with the loop, so nothing before can leave it running
     jobs = JobStore(paths.schedule_file())
     notices = _Notices()
-    download.SHARED.speak_with(notices.put)  # a download's end is said like the service's notices
+    # A download's end is said like the service's notices.
+    rustmedia.downloads(cfg.tools).speak_with(notices.put)
     sweep()  # song files a chat left behind when it died mid-handover
     # songs a chat window hands over (`control`'s `play_song`)
     songs = SongQueue(audit=jarvis.audit)

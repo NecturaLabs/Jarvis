@@ -10,12 +10,14 @@ from jarvis.config_webchat import whole_path
 class ToolsConfig(BaseModel):
     """With `rust` the program `jarvis-tools` makes a group's requests, and Python without it.
 
-    `web` is web search, pages, Reddit, the weather and the time elsewhere, and `spotify` every
-    Spotify operation. Empty `program`: the one built in the checkout's `host-rs/`.
+    `web` is web search, pages, Reddit, the weather and the time elsewhere, `spotify` every Spotify
+    operation, and `media` downloading and watching videos. Empty `program`: the one built in the
+    checkout's `host-rs/`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     web: Literal["python", "rust"] = "rust"
     spotify: Literal["python", "rust"] = "python"
+    media: Literal["python", "rust"] = "python"
     program: Annotated[str, AfterValidator(whole_path)] = ""

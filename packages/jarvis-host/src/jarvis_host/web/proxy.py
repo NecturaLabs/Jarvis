@@ -31,9 +31,10 @@ import ssl
 import threading
 import time
 from collections import deque
-from typing import TYPE_CHECKING, Any, Protocol, override
+from typing import TYPE_CHECKING, Any, Final, Protocol, override
 from urllib.parse import urlsplit
 
+from jarvis import contract
 from jarvis.web.guard import BlockedDestinationError, public_addresses
 
 if TYPE_CHECKING:
@@ -42,23 +43,26 @@ if TYPE_CHECKING:
 
     from jarvis.web.guard import Resolver
 
+# What the Rust proxy of the downloads goes by as well.
+_LIMITS: Final[dict[str, Any]] = contract.WEB["proxy"]
 LOOPBACK = "127.0.0.1"
 USER = "jarvis"  # the credential's user name; its password is each proxy's own
-MAX_HEAD = 16 * 1024  # a request line and its headers
+MAX_HEAD: Final[int] = _LIMITS["head_bytes"]  # a request line and its headers
 MAX_BYTES = 200_000_000  # every byte of one browser session, both ways
 REFUSED_KEPT = (
     64  # hosts and ports last refused, so a page refused at its own address is told apart
 )
-MAX_CONNECTIONS = 48  # at once; Chrome opens about six per site
-MAX_PENDING = 8  # connections still waiting to authenticate
+MAX_CONNECTIONS: Final[int] = _LIMITS["connections"]  # at once; Chrome opens about six per site
+MAX_PENDING: Final[int] = _LIMITS["pending"]  # connections still waiting to authenticate
 # Name lookups at once, those the system never answered (each outlives its caller) included.
-MAX_LOOKUPS = 16
-HEAD_TIMEOUT_S = 2.0  # for a whole request head, however it trickles in
+MAX_LOOKUPS: Final[int] = _LIMITS["lookups"]
+HEAD_TIMEOUT_S: float = _LIMITS["head_s"]  # for a whole request head, however it trickles in
 CONNECT_TIMEOUT_S = 5.0
-IDLE_TIMEOUT_S = 60.0  # a tunnel with no byte either way for this long is closed
+# a tunnel with no byte either way for this long is closed
+IDLE_TIMEOUT_S: float = _LIMITS["idle_s"]
 # At the cap, a tunnel quiet this long is closed to let a new connection in: Chrome keeps a site's
 # connections open for reuse, and opens a new one when it needs it again.
-EVICT_QUIET_S = 2.0
+EVICT_QUIET_S: float = _LIMITS["evict_quiet_s"]
 _CHUNK = 64 * 1024
 _REQUEST_LINE_WORDS = 3  # method, target, version
 _HOP_HEADERS = frozenset(

@@ -33,3 +33,7 @@ ERRORS: Final[dict[str, dict[str, int]]] = _read("errors")
 WEB: Final[dict[str, Any]] = _read("web")
 # What the Spotify tools know and say, the same in Python and in Rust.
 SPOTIFY: Final[dict[str, Any]] = _read("spotify")
+# What the video tools know and say, the same in Python and in Rust.
+MEDIA: Final[dict[str, Any]] = _read("media")
+# What is said of a file that is not read, the same in Python and in Rust.
+FILES: Final[dict[str, Any]] = _read("files")

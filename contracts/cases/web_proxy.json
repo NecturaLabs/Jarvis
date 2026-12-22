@@ -1,0 +1,514 @@
+{
+  "names": {
+    "site.example": [
+      "93.184.215.14"
+    ],
+    "six.example": [
+      "2606:2800:21f:cb07::1"
+    ],
+    "two.example": [
+      "93.184.215.14",
+      "1.1.1.1"
+    ],
+    "inside.example": [
+      "192.168.1.20"
+    ],
+    "mixed.example": [
+      "93.184.215.14",
+      "10.0.0.5"
+    ],
+    "localhost": [
+      "127.0.0.1"
+    ]
+  },
+  "requests": [
+    {
+      "asked": "CONNECT site.example:443 HTTP/1.1\r\nHost: site.example:443\r\n\r\n",
+      "reached": [
+        "93.184.215.14:443"
+      ],
+      "tunnel": true
+    },
+    {
+      "asked": "CONNECT SITE.example:443 HTTP/1.1\r\nHost: SITE.example:443\r\n\r\n",
+      "reached": [
+        "93.184.215.14:443"
+      ],
+      "tunnel": true
+    },
+    {
+      "asked": "CONNECT site.example:80 HTTP/1.1\r\nHost: site.example:80\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "tunnel": true
+    },
+    {
+      "asked": "CONNECT site.example:0443 HTTP/1.1\r\nHost: site.example:0443\r\n\r\n",
+      "reached": [
+        "93.184.215.14:443"
+      ],
+      "tunnel": true
+    },
+    {
+      "asked": "CONNECT six.example:443 HTTP/1.1\r\nHost: six.example:443\r\n\r\n",
+      "reached": [
+        "[2606:2800:21f:cb07::1]:443"
+      ],
+      "tunnel": true
+    },
+    {
+      "asked": "CONNECT [2606:2800:21f:cb07::1]:443 HTTP/1.1\r\nHost: [2606:2800:21f:cb07::1]:443\r\n\r\n",
+      "reached": [
+        "[2606:2800:21f:cb07::1]:443"
+      ],
+      "tunnel": true
+    },
+    {
+      "asked": "CONNECT 93.184.215.14:443 HTTP/1.1\r\nHost: 93.184.215.14:443\r\n\r\n",
+      "reached": [
+        "93.184.215.14:443"
+      ],
+      "tunnel": true
+    },
+    {
+      "asked": "CONNECT two.example:443 HTTP/1.1\r\nHost: two.example:443\r\n\r\n",
+      "reached": [
+        "93.184.215.14:443"
+      ],
+      "tunnel": true
+    },
+    {
+      "asked": "CONNECT 127.0.0.1:443 HTTP/1.1\r\nHost: 127.0.0.1:443\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT localhost:443 HTTP/1.1\r\nHost: localhost:443\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT [::1]:443 HTTP/1.1\r\nHost: [::1]:443\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT [::ffff:127.0.0.1]:443 HTTP/1.1\r\nHost: [::ffff:127.0.0.1]:443\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT 192.168.1.1:443 HTTP/1.1\r\nHost: 192.168.1.1:443\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT 169.254.169.254:80 HTTP/1.1\r\nHost: 169.254.169.254:80\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT inside.example:443 HTTP/1.1\r\nHost: inside.example:443\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT mixed.example:443 HTTP/1.1\r\nHost: mixed.example:443\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT unknown.example:443 HTTP/1.1\r\nHost: unknown.example:443\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT site.example:22 HTTP/1.1\r\nHost: site.example:22\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT site.example:8080 HTTP/1.1\r\nHost: site.example:8080\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT user:pw@site.example:443 HTTP/1.1\r\nHost: user:pw@site.example:443\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT site.example HTTP/1.1\r\nHost: site.example\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT site.example: HTTP/1.1\r\nHost: site.example:\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT site.example:0 HTTP/1.1\r\nHost: site.example:0\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT site.example:65536 HTTP/1.1\r\nHost: site.example:65536\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT site.example:000443 HTTP/1.1\r\nHost: site.example:000443\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT site.example:443/path HTTP/1.1\r\nHost: site.example:443/path\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT site.example:443?q=1 HTTP/1.1\r\nHost: site.example:443?q=1\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT site.example:443#x HTTP/1.1\r\nHost: site.example:443#x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT site.example:x HTTP/1.1\r\nHost: site.example:x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT site.example:+443 HTTP/1.1\r\nHost: site.example:+443\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT [::1 HTTP/1.1\r\nHost: [::1\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT [::1] HTTP/1.1\r\nHost: [::1]\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT [site.example]:443 HTTP/1.1\r\nHost: [site.example]:443\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT ::1:443 HTTP/1.1\r\nHost: ::1:443\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT :443 HTTP/1.1\r\nHost: :443\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "CONNECT aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:443 HTTP/1.1\r\nHost: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:443\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://site.example/a/b?q=1 HTTP/1.1\r\nHost: x\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET /a/b?q=1 HTTP/1.1\r\nHost: site.example\r\nConnection: close\r\n\r\n"
+    },
+    {
+      "asked": "GET http://site.example HTTP/1.1\r\nHost: x\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET / HTTP/1.1\r\nHost: site.example\r\nConnection: close\r\n\r\n"
+    },
+    {
+      "asked": "GET http://site.example?q=1 HTTP/1.1\r\nHost: x\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET /?q=1 HTTP/1.1\r\nHost: site.example\r\nConnection: close\r\n\r\n"
+    },
+    {
+      "asked": "GET http://site.example/? HTTP/1.1\r\nHost: x\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET / HTTP/1.1\r\nHost: site.example\r\nConnection: close\r\n\r\n",
+      "rust": {
+        "reached": [
+          "93.184.215.14:80"
+        ],
+        "sent": "GET /? HTTP/1.1\r\nHost: site.example\r\nConnection: close\r\n\r\n"
+      }
+    },
+    {
+      "asked": "GET http://site.example/a#part HTTP/1.1\r\nHost: x\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET /a HTTP/1.1\r\nHost: site.example\r\nConnection: close\r\n\r\n"
+    },
+    {
+      "asked": "GET http://site.example/a?b#c?d HTTP/1.1\r\nHost: x\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET /a?b HTTP/1.1\r\nHost: site.example\r\nConnection: close\r\n\r\n"
+    },
+    {
+      "asked": "GET HTTP://Site.Example/A HTTP/1.1\r\nHost: x\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET /A HTTP/1.1\r\nHost: Site.Example\r\nConnection: close\r\n\r\n"
+    },
+    {
+      "asked": "GET http://site.example:80/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET / HTTP/1.1\r\nHost: site.example:80\r\nConnection: close\r\n\r\n"
+    },
+    {
+      "asked": "GET http://site.example:/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET / HTTP/1.1\r\nHost: site.example:\r\nConnection: close\r\n\r\n"
+    },
+    {
+      "asked": "GET http://site.example:443/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "reached": [
+        "93.184.215.14:443"
+      ],
+      "sent": "GET / HTTP/1.1\r\nHost: site.example:443\r\nConnection: close\r\n\r\n"
+    },
+    {
+      "asked": "GET http://[2606:2800:21f:cb07::1]/x HTTP/1.1\r\nHost: x\r\n\r\n",
+      "reached": [
+        "[2606:2800:21f:cb07::1]:80"
+      ],
+      "sent": "GET /x HTTP/1.1\r\nHost: [2606:2800:21f:cb07::1]\r\nConnection: close\r\n\r\n"
+    },
+    {
+      "asked": "GET http://site.example//a//b HTTP/1.1\r\nHost: x\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET //a//b HTTP/1.1\r\nHost: site.example\r\nConnection: close\r\n\r\n"
+    },
+    {
+      "asked": "GET http://site.example/a;b=1 HTTP/1.1\r\nHost: x\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET /a;b=1 HTTP/1.1\r\nHost: site.example\r\nConnection: close\r\n\r\n"
+    },
+    {
+      "asked": "GET http://site.example/%zz HTTP/1.1\r\nHost: x\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET /%zz HTTP/1.1\r\nHost: site.example\r\nConnection: close\r\n\r\n"
+    },
+    {
+      "asked": "GET http://site.example/a@b HTTP/1.1\r\nHost: x\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET /a@b HTTP/1.1\r\nHost: site.example\r\nConnection: close\r\n\r\n"
+    },
+    {
+      "asked": "GET http://site.example\\x/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://127.0.0.1:8080/v1/models HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://localhost/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://10.0.0.1/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://inside.example/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://site.example:0/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://site.example:99999/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://site.example:8080/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://user@site.example/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://user:pw@site.example/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://@site.example/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://[::1 HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://[::1/x HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http:///a HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http:site.example/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http:/site.example/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET / HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET ftp://site.example/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET https://site.example/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET site.example/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET * HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://sit\u00e9.example/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ HTTP/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "POST http://site.example/ HTTP/1.1\r\nContent-Length: 4\r\nHost: other.example\r\n\r\nbody",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "POST / HTTP/1.1\r\nHost: site.example\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbody"
+    },
+    {
+      "asked": "GET http://site.example/ HTTP/1.1\r\nHost: other.example\r\nhost: third.example\r\nProxy-Connection: keep-alive\r\nConnection: keep-alive, X-Mine\r\nKeep-Alive: 5\r\nTE: trailers\r\nUpgrade: websocket\r\nX-Mine: 1\r\nAccept: */*\r\nAccept: a\r\nEmpty:\r\nNo colon\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET / HTTP/1.1\r\nHost: site.example\r\nX-Mine: 1\r\nAccept: */*\r\nAccept: a\r\nEmpty:\r\nNo colon\r\nConnection: close\r\n\r\n"
+    },
+    {
+      "asked": "GET http://site.example/ HTTP/1.1\r\n Host : x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://site.example/ HTTP/1.1\r\nHost : other.example\r\nA: b\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET / HTTP/1.1\r\nHost: site.example\r\nA: b\r\nConnection: close\r\n\r\n"
+    },
+    {
+      "asked": "GET http://site.example/ HTTP/1.1\r\nX: y\nHost: other.example\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://site.example/ HTTP/1.1\r\nX: y\rHost: other.example\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://site.example/ HTTP/1.1\r\nHost:\r\n other.example\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://site.example/ HTTP/1.1\r\nHost:\r\n\tother.example\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://site.example/ HTTP/1.0\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET / HTTP/1.0\r\nHost: site.example\r\nConnection: close\r\n\r\n"
+    },
+    {
+      "asked": "GET http://site.example/ HTTP/2\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://site.example/ SPDY/3\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://site.example/ http/1.1\r\nHost: x\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET  http://site.example/ HTTP/1.1\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://site.example/ x HTTP/1.1\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GARBAGE\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://site.example/\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "connect site.example:443 HTTP/1.1\r\n\r\n",
+      "status": 403
+    },
+    {
+      "asked": "GET http://site.example/a\tb HTTP/1.1\r\nHost: x\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET /ab HTTP/1.1\r\nHost: site.example\r\nConnection: close\r\n\r\n",
+      "rust": {
+        "status": 403
+      }
+    },
+    {
+      "asked": "GET http://site.example/a\u0001b HTTP/1.1\r\nHost: x\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET /a\u0001b HTTP/1.1\r\nHost: site.example\r\nConnection: close\r\n\r\n",
+      "rust": {
+        "status": 403
+      }
+    },
+    {
+      "asked": "GET http://site.example/a\u007fb HTTP/1.1\r\nHost: x\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET /a\u007fb HTTP/1.1\r\nHost: site.example\r\nConnection: close\r\n\r\n",
+      "rust": {
+        "status": 403
+      }
+    },
+    {
+      "asked": "GET http://site.example/ HTTP/1.1\r\nX: \u00e9\r\n\r\n",
+      "reached": [
+        "93.184.215.14:80"
+      ],
+      "sent": "GET / HTTP/1.1\r\nHost: site.example\r\nX: \u00e9\r\nConnection: close\r\n\r\n"
+    }
+  ]
+}

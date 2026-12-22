@@ -34,13 +34,14 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/tools/src/lib.rs.
-PROTOCOL: Final = 2
+PROTOCOL: Final = 3
 NAME: Final = "jarvis-tools"
 BUILT = hostprogram.BUILT / NAME
 SEND_S = 5.0  # for the program to take a line
 # For the program to end once its socket is closed. It may be renewing a Spotify login first, and a
 # new token it could not save would be lost.
 LAST_S = 30.0
+CHECK_S = 0.25  # how often a call that can be stopped looks whether it was
 CRASHES = 5  # within `CRASH_WINDOW_S`, and it is not started again
 CRASH_WINDOW_S = 60.0
 # As `LONGEST_LINE` in host-rs/tools/src/lib.rs, which ends at a longer one.
@@ -80,6 +81,35 @@ class _Running:
             answers.put(said)
 
 
+@dataclass(slots=True)
+class _Waiting:
+    """What a call waits for: its lines, until when, and what says that nobody wants it any more."""
+
+    answers: queue.SimpleQueue[dict[str, Any] | None]
+    until: float
+    stopped: Callable[[], bool] | None
+
+    def next(self, stop: Callable[[], None]) -> dict[str, Any] | None:
+        """Return the next line, or None when the program has ended.
+
+        `stop` tells the program, once, that the call is not wanted; it then has `LAST_S`.
+
+        Raises:
+            TimeoutError: none came in time.
+        """
+        while (left := self.until - time.monotonic()) > 0:
+            if self.stopped is not None and self.stopped():
+                stop()
+                self.until, self.stopped = min(self.until, time.monotonic() + LAST_S), None
+                continue
+            with contextlib.suppress(queue.Empty):
+                return self.answers.get(timeout=min(left, CHECK_S) if self.stopped else left)
+        with contextlib.suppress(queue.Empty):
+            return self.answers.get_nowait()
+        LOG.warning("The tool program did not answer in time.")
+        raise TimeoutError
+
+
 class ToolProgram:
     """The program, started when it is needed and again after a crash."""
 
@@ -112,13 +142,15 @@ class ToolProgram:
         setting: dict[str, Any] | None = None,
         redirect: Callable[[str], bool] | None = None,
         back: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
+        stopped: Callable[[], bool] | None = None,
     ) -> dict[str, Any] | None:
         """Return the result of one call, None when the program does not take it, or an empty one.
 
         An empty one says that the program had the call and ended: it may have asked the network.
         `redirect` is asked before the program follows a redirect to an address; without it none is
         followed. `back` is given what else the program says while the call runs, and returns the
-        fields to answer with, or None for something that needs no answer.
+        fields to answer with, or None for something that needs no answer. Once `stopped` turns
+        true the program is asked to end what the call started, and to answer then.
 
         Raises:
             TimeoutError: the program said nothing `within` that many seconds. It hangs, so it is
@@ -145,8 +177,10 @@ class ToolProgram:
         if running is None:
             return None
         hung = False
+        waiting = _Waiting(answers, until, stopped)
+        stop = functools.partial(self._tell, running, type="stop", id=ident)
         try:
-            while (said := _next(answers, until)) is not None and said["type"] != "tool_result":
+            while (said := waiting.next(stop)) is not None and said["type"] != "tool_result":
                 if (answer := _reply(said, redirect, back)) is not None:
                     self._tell(running, type=said["type"], id=ident, **answer)
             return {} if said is None else said["result"]
@@ -228,7 +262,7 @@ class ToolProgram:
         link, theirs = socket.socketpair()
         with theirs:
             try:
-                process = hostprogram.start(self._path, theirs)
+                process = hostprogram.start(self._path, theirs, session=True)
             except OSError as exc:
                 link.close()
                 return self._give_up(f"{self._path}: {exc.strerror}")
@@ -312,19 +346,6 @@ def _as_it_is(path: Path) -> tuple[int, ...]:
     except OSError:
         return ()
     return (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns)
-
-
-def _next(answers: queue.SimpleQueue[dict[str, Any] | None], until: float) -> dict[str, Any] | None:
-    """Return the next line for a call, or None when the program has ended.
-
-    Raises:
-        TimeoutError: none came in time.
-    """
-    try:
-        return answers.get(timeout=max(until - time.monotonic(), 0.0))
-    except queue.Empty:
-        LOG.warning("The tool program did not answer in time.")
-        raise TimeoutError from None
 
 
 def _line(**said: object) -> bytes:

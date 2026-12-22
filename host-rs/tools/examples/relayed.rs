@@ -7,11 +7,17 @@
 use std::{
     io,
     net::{IpAddr, SocketAddr},
+    os::fd::AsRawFd as _,
+    process::ExitCode,
     sync::Arc,
+    time::Duration,
 };
 
+use jarvis_system::scope::{self, Job, Ran, Runner, Stop, Systemd, Trouble};
+use jarvis_tools::Place;
 use jarvis_tools_spotify::world::{Computer, World};
 use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
+use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader},
     net::TcpStream,
@@ -98,7 +104,49 @@ impl World for Relay {
     }
 }
 
-fn main() -> anyhow::Result<()> {
+impl Runner for Relay {
+    /// The test stands in for a program that runs, as far as it has one: it is given the command line,
+    /// and the file on standard input by its place in `/proc`.
+    fn run(&self, job: Job, stop: Stop) -> scope::Later<'_, Result<Ran, Trouble>> {
+        Box::pin(async move {
+            let input = job
+                .input
+                .as_ref()
+                .map(|file| format!("/proc/{}/fd/{}", std::process::id(), file.as_raw_fd()));
+            let asked = json!({
+                "command": job.command,
+                "unit": job.unit,
+                "limit": job.limit.as_secs_f64(),
+                "keep": job.keep,
+                "input": input,
+            });
+            let said = self.told(format!("run {asked}")).await;
+            let said: Value = serde_json::from_str(&said).unwrap_or_default();
+            if said["real"] == true {
+                return Systemd.run(job, stop).await;
+            }
+            if said["stopped"] == true {
+                return Err(Trouble::Stopped);
+            }
+            Ok(Ran {
+                status: said["status"]
+                    .as_i64()
+                    .and_then(|status| i32::try_from(status).ok()),
+                output: said["output"].as_str().unwrap_or_default().to_owned(),
+                ended: said["ended"] != false,
+            })
+        })
+    }
+
+    fn sleep(&self, time: Duration) -> scope::Later<'_, ()> {
+        Box::pin(async move { drop(self.told(format!("sleep {}", time.as_secs_f64())).await) })
+    }
+}
+
+fn main() -> anyhow::Result<ExitCode> {
+    if let Some(done) = jarvis_tools::bridged() {
+        return done;
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [port, networks, clock] = &args[..] else {
         anyhow::bail!("a port, a folder and whose clock");
@@ -109,5 +157,12 @@ fn main() -> anyhow::Result<()> {
     } else {
         Arc::new(Computer::default())
     };
-    jarvis_tools::serve(networks, world, |_| Ok(Arc::new(relay)))
+    let place = Place {
+        networks: networks.into(),
+        world,
+        runner: Arc::new(relay),
+        program: "/proc/self/exe".into(),
+    };
+    jarvis_tools::serve(place, |_| Ok(Arc::new(relay)))?;
+    Ok(ExitCode::SUCCESS)
 }

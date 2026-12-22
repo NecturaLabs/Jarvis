@@ -3,7 +3,8 @@
 use std::{path::Path, process::ExitCode, sync::Arc};
 
 use anyhow::Context as _;
-use jarvis_tools::{PROTOCOL, serve};
+use jarvis_system::scope::Systemd;
+use jarvis_tools::{PROTOCOL, Place, bridged, serve};
 use jarvis_tools_spotify::world::Computer;
 use jarvis_tools_web::wire::System;
 use rustls::{
@@ -12,11 +13,21 @@ use rustls::{
 };
 
 fn main() -> anyhow::Result<ExitCode> {
+    // Before `begin`, which takes no commands: this one comes from the program itself.
+    if let Some(done) = bridged() {
+        return done;
+    }
     let (version, sources) = (env!("CARGO_PKG_VERSION"), env!("JARVIS_SOURCES"));
     if let Some(done) = jarvis_program::begin("jarvis-tools", version, PROTOCOL, sources) {
         return Ok(done);
     }
-    serve("/proc/net", Arc::new(Computer::default()), |certificates| {
+    let place = Place {
+        networks: "/proc/net".into(),
+        world: Arc::new(Computer::default()),
+        runner: Arc::new(Systemd),
+        program: "/proc/self/exe".into(),
+    };
+    serve(place, |certificates| {
         Ok(Arc::new(System::new(authorities(certificates)?)?))
     })?;
     Ok(ExitCode::SUCCESS)

@@ -15,6 +15,7 @@ pub struct Facts {
     pub accept: String,
     pub services: Services,
     pub limits: Limits,
+    pub proxy: ProxyLimits,
     pub forecast: Forecast,
     pub countries: Countries,
     pub regions: Regions,
@@ -94,6 +95,20 @@ pub struct Regions {
     pub kinds: HashMap<String, String>,
 }
 
+/// What the proxy of a sandbox lets through at once, and how long it waits.
+#[derive(Deserialize)]
+pub struct ProxyLimits {
+    pub head_bytes: usize,
+    pub head_s: f64,
+    pub idle_s: f64,
+    /// A connection this quiet gives up its place to a new one, when all are taken.
+    pub evict_quiet_s: f64,
+    pub connections: usize,
+    /// Of those, the ones that have not shown the credential.
+    pub pending: usize,
+    pub lookups: usize,
+}
+
 /// A state, province or territory, answered at its main city.
 #[derive(Deserialize)]
 pub struct Region {
@@ -106,12 +121,23 @@ pub struct Region {
 }
 
 /// The words for `name`, with each `{key}` filled in.
-pub fn say(about: &str, name: &str, fill: &[(&str, &str)]) -> String {
-    let mut words = FACTS.said[about][name].clone();
-    for (key, value) in fill {
-        words = words.replacen(&format!("{{{key}}}"), value, 1);
+pub fn say(about: &str, name: &str, with: &[(&str, &str)]) -> String {
+    fill(&FACTS.said[about][name], with)
+}
+
+/// Fills in each `{key}` of `words`. What is filled in is not looked at again.
+pub fn fill(words: &str, with: &[(&str, &str)]) -> String {
+    let mut rest = words;
+    let mut filled = String::with_capacity(words.len());
+    while let Some((before, after)) = rest.split_once('{') {
+        filled.push_str(before);
+        let (key, after) = after.split_once('}').unwrap_or((after, ""));
+        if let Some((_, value)) = with.iter().find(|(name, _)| *name == key) {
+            filled.push_str(value);
+        }
+        rest = after;
     }
-    words
+    filled + rest
 }
 
 pub fn seconds(value: f64) -> Duration {

@@ -37,6 +37,15 @@
     "forecast_days": 7,
     "place_choices": 10
   },
+  "proxy": {
+    "head_bytes": 16384,
+    "head_s": 2.0,
+    "idle_s": 60.0,
+    "evict_quiet_s": 2.0,
+    "connections": 48,
+    "pending": 8,
+    "lookups": 16
+  },
   "forecast": {
     "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation",
     "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
