@@ -12,14 +12,14 @@ import pytest
 from webchat_engine import ListModel, said, with_model
 
 from jarvis.agent.longrun import heard_again, heard_row, take_in
-from jarvis.config import Config
+from jarvis.config import Config, ToolsConfig
 from jarvis.config_webchat import WebchatConfig
 from jarvis.grounding import workspace_source
 from jarvis.model import Delta, ModelCancelledError, ModelContextError
 from jarvis.operations import Heard, Request
-from jarvis_host import enginelink
+from jarvis_host import enginelink, toolprogram
 from jarvis_host.cli import doctor
-from jarvis_host.webchat import engine, engine_sandbox, engine_shut
+from jarvis_host.webchat import engine, engine_sandbox, engine_shut, toolhost
 from jarvis_host.webchat.engine_chat import chat_data, kept_summary, kept_turn
 from jarvis_host.webchat.engine_model import Call, ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import NAME, CommandNetwork
@@ -27,6 +27,7 @@ from jarvis_host.webchat.engine_receipts import Receipts
 from jarvis_host.webchat.engine_shut import SCRATCH
 from jarvis_host.webchat.engine_tools import Described, HostTools, fingerprint
 from jarvis_host.webchat.engine_turn import read_by_engine
+from jarvis_host.webchat.sandbox import TOOL_PROGRAM, worker_command
 from jarvis_host.webchat.shell import WORKSPACE
 from jarvis_host.webchat.turns import TurnRelay
 from jarvis_host.webchat.workspaces import WorkspaceError
@@ -506,6 +507,22 @@ def test_which_program_answers_a_profile() -> None:
     assert rust.takes("p1", None, None)
     assert not rust.takes("p2", None, None)
     assert not rust.takes("p1", None, {"version": 1})
+
+
+def test_a_tool_program_that_does_not_fit_is_not_given_to_a_sandbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "jarvis-tools"
+    rust = ToolsConfig(program=str(path))
+    both = engine.EngineSandbox(cast("Any", None), enginelink.BUILT, tools=rust)
+    assert both.tool_program() is None
+    assert "Python makes the web look-ups: there is no program at the set path." in caplog.text
+    monkeypatch.setattr(toolprogram, "problem", lambda _path: "")
+    assert both.tool_program() == path
+    assert replace(both, tools=ToolsConfig(web="python")).tool_program() is None
+    shown = worker_command(tmp_path, tmp_path, module=toolhost.__name__, tool_program=path)
+    assert shown[shown.index(TOOL_PROGRAM) - 2 :][:2] == ["--ro-bind", str(path)]
+    assert TOOL_PROGRAM not in worker_command(tmp_path, tmp_path)
 
 
 def test_doctor_says_whom_the_engine_answers_and_whether_it_can(tmp_path: Path) -> None:

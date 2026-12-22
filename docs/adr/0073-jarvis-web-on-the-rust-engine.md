@@ -35,7 +35,8 @@ process that reads hostile text the key and the network. Option 3 gives it the s
   outside text, also through a restart, that decides which hosts stay shut ([ADR 0067](0067-the-workspace-is-the-limit.md)).
 - Tools that need the network or the profile run in a second sandbox, the worker's own (`toolhost.py`), started when
   a request first needs one. They are the Python operations with their guards. The server passes on the engine's
-  calls and starts nothing the request was not offered. The engine never sees the profile.
+  calls and starts nothing the request was not offered. The engine never sees the profile. Neighbouring look-ups run
+  side by side, at most four, as in the Python worker.
 - What the user rules out in a request ("only answer", "run no commands", "only this folder") is asked of the model once,
   by the server (`engine_scope.py`), with the worker's own question. The engine asks the server before each edit and
   command, and the tools' sandbox gets the same answer.

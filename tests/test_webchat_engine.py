@@ -6,13 +6,23 @@ import logging
 import os
 import threading
 import time
-from typing import TYPE_CHECKING, Any
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import TYPE_CHECKING, Any, Literal, override
 
 import pytest
 from PIL import Image
-from webchat_engine import ListModel, called, engine_sandbox, said, with_model
+from webchat_engine import (
+    TOOLS,
+    ListModel,
+    called,
+    engine_sandbox,
+    require_tools,
+    said,
+    with_model,
+)
 
 from jarvis import logfiles
+from jarvis.config import ToolsConfig
 from jarvis.model import ModelCancelledError
 from jarvis.pictures import Picture
 from jarvis_host.webchat.turn_memory import stopped_turn
@@ -21,6 +31,7 @@ from jarvis_host.webchat.wire import ENGINE_CHECKPOINT, clean_checkpoint
 from jarvis_host.webchat.worker import UNREAD_PICTURES
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
     from jarvis.model import StrataModel
@@ -293,6 +304,65 @@ def test_the_profiles_own_tools_run_beside_the_engine(
     assert last["content"].startswith("Which boat do I sail?")
     assert "Earlier chats by tag" in system["content"]
     assert "I sail a small boat" in system["content"]
+
+
+@pytest.fixture(name="search")
+def _search() -> Generator[tuple[str, list[str]]]:
+    """A search engine that answers two searches together or none, and who asked it."""
+    askers: list[str] = []
+    both = threading.Barrier(2, timeout=15)
+
+    class Search(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            """Answer once another search is here too."""
+            askers.append(self.headers.get("User-Agent", ""))
+            both.wait()
+            found = {"title": "Tides", "url": "https://tides.example/", "content": "High at noon."}
+            body = json.dumps({"query": "tides", "results": [found]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        @override
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Search) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        yield f"http://127.0.0.1:{server.server_port}", askers
+        server.shutdown()
+        thread.join()
+
+
+@pytest.mark.parametrize("web", ["rust", "python"])
+def test_two_searches_of_one_message_are_made_together(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    search: tuple[str, list[str]],
+    web: Literal["rust", "python"],
+) -> None:
+    url, askers = search
+    tools = ToolsConfig(web=web, spotify="python", program=str(TOOLS))
+    if web == "rust":
+        require_tools()
+    sandbox = engine_sandbox(tmp_path, monkeypatch, search_url=url, tools=tools)
+    profile = tmp_path / "profiles" / "p1"
+    profile.mkdir(parents=True)
+    asks = called("web_search", "first", query="high tide")
+    asks["tool_calls"] += called("web_search", "second", query="low tide")["tool_calls"]
+    model = ListModel([asks, said("At noon.")])
+    reply, steps, _ = _ask(
+        sandbox, profile, with_model(monkeypatch, model), "When are the tides today?"
+    )
+    assert reply == "At noon."
+    results = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+    assert len(results) == 2
+    assert all("High at noon." in result for result in results), results
+    assert [step["outcome"] for step in steps if step["kind"] == "tool_done"] == ["done", "done"]
+    assert [asker.startswith("python-httpx") for asker in askers] == [web == "python"] * 2, askers
 
 
 def test_what_the_engine_and_its_tools_do_is_logged_under_the_request_without_its_words(

@@ -39,6 +39,7 @@ from jarvis_host.webchat.workspaces import Workspaces
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from jarvis.config import ToolsConfig
     from jarvis.config_webchat import WebchatConfig
 
 LOG = logging.getLogger(__name__)
@@ -336,7 +337,10 @@ def resume_cut_runs(site: Site, store: AuthStore, state_dir: Path) -> None:
 
 
 def with_engine(
-    sandbox: Sandbox, settings: WebchatConfig, store: AuthStore
+    sandbox: Sandbox,
+    settings: WebchatConfig,
+    store: AuthStore,
+    tools: ToolsConfig,
 ) -> Sandbox | EngineSandbox:
     """Let the Rust engine answer whom `[webchat]` names; without a usable one, Python answers."""
     others: set[str] = set()
@@ -356,7 +360,7 @@ def with_engine(
         why = hostprogram.nameless(why, path)
         LOG.error("The Rust engine does not answer: %s. The Python worker does.", why)
         return sandbox
-    return EngineSandbox(sandbox, path, settings.engine, frozenset(others))
+    return EngineSandbox(sandbox, path, settings.engine, frozenset(others), tools=tools)
 
 
 def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired together here
@@ -398,7 +402,7 @@ def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired togethe
         else None
     )
     if sandbox is not None:
-        sandbox = with_engine(sandbox, cfg.webchat, store)
+        sandbox = with_engine(sandbox, cfg.webchat, store, cfg.tools)
     key = services.read_key(cfg)
     if not key:
         parser.error("The installed Jarvis configuration has no Strata key.")

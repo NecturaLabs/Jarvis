@@ -25,6 +25,7 @@ from jarvis.operations import Request
 from jarvis.policy import Origin
 from jarvis.ratelimit import ActionRate
 from jarvis.transcript import PICTURES, Transcript, index_note
+from jarvis_host import hostprogram, toolprogram
 from jarvis_host.childlog import ChildLog
 from jarvis_host.enginelink import LONGEST_LINE, NAME, PROTOCOL, data_url, timezone
 from jarvis_host.hostprogram import log_level
@@ -118,6 +119,7 @@ class EngineSandbox:
     engine: str = "rust"  # what answers a profile, or "python"
     others: frozenset[str] = frozenset()  # the profiles the other one answers
     known: Described = field(default_factory=Described)
+    tools: config.ToolsConfig = field(default_factory=config.ToolsConfig.without_program)
 
     @property
     def workspaces(self) -> Workspaces:
@@ -186,6 +188,19 @@ class EngineSandbox:
             turns=turns,
             model_wait=model_wait,
         )
+
+    def tool_program(self) -> Path | None:
+        """Return the program for the web look-ups, or None when Python makes them.
+
+        It is checked here, for its sandbox has no sources to compare it with.
+        """
+        if self.tools.web != "rust":
+            return None
+        path = toolprogram.chosen(self.tools)
+        if why := toolprogram.problem(path):
+            log.warning("Python makes the web look-ups: %s.", hostprogram.nameless(why, path))
+            return None
+        return path
 
     def described(self, tools: HostTools, profile: Path) -> dict[str, Any]:
         """Return the instructions and tools of a request, from the profile's own Jarvis."""
@@ -524,7 +539,11 @@ class _Run:
         browser = find_agent_browser(python.agent_browser)
         tools = HostTools(
             lambda: worker_command(
-                self.profile, workspace, agent_browser=browser, module=toolhost.__name__
+                self.profile,
+                workspace,
+                agent_browser=browser,
+                module=toolhost.__name__,
+                tool_program=self.sandbox.tool_program(),
             ),
             {
                 "spotify": python.spotify_client_id,
