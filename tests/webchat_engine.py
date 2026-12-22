@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -30,6 +31,8 @@ def _missing(*, engine: bool) -> str:
         return f"build the engine first: {why}"
     if not Path(BWRAP).is_file():
         return "bwrap is not installed"
+    if not Path(sys.executable).resolve().is_relative_to("/usr"):
+        return "the sandbox holds the system's Python only, and these tests run on another one"
     tried = subprocess.run(
         [BWRAP, "--unshare-all", "--ro-bind", "/", "/", "/usr/bin/true"],
         capture_output=True,
