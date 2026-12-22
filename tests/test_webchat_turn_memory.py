@@ -339,6 +339,31 @@ def test_cross_turn_summary_persists_and_skips_folded_history(tmp_path: Path) ->
     }
 
 
+def test_a_saved_summary_follows_the_task_list_as_later_replies_change_it(tmp_path: Path) -> None:
+    chats = Chats(tmp_path / "chat.sqlite3")
+    opened = [{"status": "in_progress", "content": "Write the parser"}]
+    finished = [{"status": "completed", "content": "Write the parser"}]
+    folded = {"summary": "Started a parser.", "folded": 1}
+    chats.add("c1", "Parser", "turn 1", "reply 1", 1, todos=opened)
+    chats.add("c1", "Parser", "turn 2", "reply 2", 2, summary=folded | {"todos": opened})
+    assert "[>] Write the parser" in format_rehydration(chats.memory_summary("c1"))
+
+    chats.add("c1", "Parser", "turn 3", "reply 3", 3, todos=finished)
+    chats.add("c1", "Parser", "turn 4", "reply 4", 4)
+    assert not format_rehydration(chats.memory_summary("c1"))
+
+    # Clearing the list ends it too.
+    chats.add("c1", "Parser", "turn 5", "reply 5", 5, todos=opened)
+    assert "[>] Write the parser" in format_rehydration(chats.memory_summary("c1"))
+    chats.add("c1", "Parser", "turn 6", "reply 6", 6, todos=[])
+    assert not format_rehydration(chats.memory_summary("c1"))
+
+    # A list opened after the summary comes back with its own turn, which is still whole.
+    chats.add("c2", "Other", "turn 1", "reply 1", 1, summary=folded)
+    chats.add("c2", "Other", "turn 2", "reply 2", 2, todos=opened)
+    assert "todos" not in (chats.memory_summary("c2") or {})
+
+
 def test_sandbox_reply_passes_full_history_over_32k_chars(tmp_path: Path) -> None:
     big = "x" * 20_000
     seen_histories: list[list[Message]] = []

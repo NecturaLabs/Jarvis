@@ -1107,6 +1107,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   asks for the same step again, up to ten times with growing pauses, and keeps the finished work. The progress line
   shows the reason, the seconds left and the try. A busy server is asked again too.
 - The CLI notices within about a minute that the network went away while Jarvis was thinking. It could take ten.
+- After `/compact`, Web kept reminding Jarvis of the task list saved at that point, even once those tasks were done.
 - Sources in CLI answers show the site's name as a link, once for a list that shares it. Some answers showed the
   internal markup around a source.
 - Lists and errors in the CLI look as in Claude Code: a plain `-`, and an error in red with the same marker as a

@@ -43,7 +43,7 @@ class SiteRelay:
             steering.close()
             if steering.left():
                 return reply + "\n\nSites made no change. New instructions are waiting."
-        if any(t["status"] != "completed" for t in turn.todos):
+        if any(t["status"] != "completed" for t in turn.todos or ()):
             return reply + "\n\nSites made no change. Tasks remain open."
         if turn.run_id and not self.server().site_store().claim(profile, turn.run_id):
             return (

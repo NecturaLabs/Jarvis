@@ -582,6 +582,12 @@ class Chats(_ChatDatabase):
                 "SELECT COUNT(*) FROM turn WHERE chat = ? AND seq <= ?", (key, upto)
             ).fetchone()
             cleaned["folded"] = int(folded_row[0]) if folded_row is not None else 0
+            # Replies since then have moved the list on, or finished it.
+            if cleaned.get("todos") and (
+                newest := db.execute(_TODOS + " ORDER BY a.turn DESC LIMIT 1", (key,)).fetchone()
+            ):
+                cleaned["todos"] = read_todos(newest[1])
+                return clean_summary(cleaned)
             return cleaned
 
     def add(  # ruff: ignore[too-many-parameters] - one turn and where its transcript is
@@ -602,7 +608,7 @@ class Chats(_ChatDatabase):
         timings: dict[str, float] | None = None,
         mode: str = "",
         site: dict[str, object] | None = None,
-        todos: Sequence[dict[str, str]] = (),
+        todos: Sequence[dict[str, str]] | None = None,
         memory: dict[str, Any] | None = None,
         summary: dict[str, Any] | None = None,
         context: object = None,
@@ -831,13 +837,13 @@ def _keep_turn_extras(
     turn: int | None,
     *,
     activity: str,
-    todos: Sequence[dict[str, str]],
+    todos: Sequence[dict[str, str]] | None,
     sent: int,
 ) -> None:
     """Save what the page shows of a turn besides its words: its steps, todos, when it was sent."""
     if activity:
         db.execute("INSERT INTO turn_activity VALUES (?, ?)", (turn, activity))
-    if todos:
+    if todos is not None:  # an emptied list is kept too: it ends the one before
         db.execute(
             "INSERT INTO turn_todos VALUES (?, ?)",
             (turn, json.dumps(list(todos), ensure_ascii=False)),
