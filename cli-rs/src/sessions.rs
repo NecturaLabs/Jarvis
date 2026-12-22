@@ -453,10 +453,9 @@ fn editor_meta(path: &Path) -> Result<Value> {
             && meta["owner"].is_string()
             && meta["project"].is_string()
             && meta["trusted"].is_boolean()
-            && matches!(
-                meta["effort"].as_str(),
-                Some("low" | "medium" | "none" | "high")
-            )
+            && meta["effort"]
+                .as_str()
+                .is_some_and(jarvis_contracts::is_effort)
             && meta
                 .get("mode")
                 .is_none_or(|v| matches!(v.as_str(), Some("coding" | "planning"))),

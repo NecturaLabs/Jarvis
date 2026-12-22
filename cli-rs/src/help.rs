@@ -6,9 +6,8 @@ use serde_json::Value;
 use std::ffi::{OsStr, OsString};
 use std::sync::LazyLock;
 
-pub(crate) static CONTRACT: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../contracts/help.json")).expect("embedded CLI help")
-});
+pub(crate) static CONTRACT: LazyLock<Value> =
+    LazyLock::new(|| serde_json::from_str(jarvis_contracts::HELP).expect("embedded CLI help"));
 
 pub fn text(command: &str) -> &'static str {
     CONTRACT["help"][command]

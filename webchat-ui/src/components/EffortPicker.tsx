@@ -88,7 +88,7 @@ export function EffortGlyph({ level, className }: { level: EffortLevel; classNam
  * leaves the rest overly padded. The short forms are near one width; the full name stays in the
  * button's label and in the panel.
  */
-export const EFFORT_SHORT: Record<EffortLevel, string> = { none: "Off", low: "Low", medium: "Med", high: "High" };
+export const EFFORT_SHORT: Record<EffortLevel, string> = { ...EFFORT_LABELS, medium: "Med" };
 
 /** Anchor positioning, where the browser has it; elsewhere the panel is placed from script. */
 const anchoredInCss = typeof CSS !== "undefined" && CSS.supports?.("position-area", "block-start");

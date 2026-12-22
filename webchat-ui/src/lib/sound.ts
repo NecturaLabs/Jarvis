@@ -1,5 +1,6 @@
+import { audio } from "@contracts/limits.json";
 /** Sound at 16 kHz, as speech recognition takes it. */
-export const RATE = 16000;
+export const RATE = audio.rate_hz;
 
 const CROSSINGS = 16; // the filter's length: more is sharper
 const PASSBAND = 0.92; // of what fits under half the lower rate, leaving the filter room to fall

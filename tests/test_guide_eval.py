@@ -859,7 +859,7 @@ def test_research_mutations_need_independent_evidence_even_without_a_proposal() 
 
 
 def test_research_accounts_for_every_effect_in_the_native_catalogue() -> None:
-    path = guide_eval.CASES.parents[1] / "cli-rs/contracts/catalog.json"
+    path = guide_eval.CASES.parents[1] / "contracts/catalog.json"
     tools = json.loads(path.read_bytes())["tools"]
     for item in tools:
         if not item["effect"]:

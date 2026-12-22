@@ -1,6 +1,6 @@
 import * as React from "react";
 import { readSettings, SettingRequest, SettledSettings, type SettingControls } from "./SettingRequest";
-import { Clarification, questionsFor } from "./Clarification";
+import { Clarification, splitQuestions } from "./Clarification";
 import { HomeGreeting, HomePanels, type HomeProps } from "@/components/ChatHome";
 import {
   ArrowDown,
@@ -388,7 +388,7 @@ export const MessageRow = React.memo(function MessageRow({
   // What it made is kept, and nothing more is coming. Before the figures, which a narrow phone may cut.
   const stoppedMark = stopped ? <span lang={lang} dir={languageDir(lang)}>{replyLabels(lang).stopped}</span> : null;
   const settingItems = finished && !stopped ? readSettings(msg.content) : [];
-  const questions = finished && !stopped ? questionsFor(msg.content) : [];
+  const { before, questions } = finished && !stopped ? splitQuestions(msg.content) : { before: "", questions: [] };
   const actions = finished && msg.content.trim() ? {
     copied,
     onCopy: copy,
@@ -410,7 +410,7 @@ export const MessageRow = React.memo(function MessageRow({
       )}
       <ReplyContent
         speaker={assistantName}
-        content={settingItems.length || questions.length ? "" : site ? msg.content.replace(/\n\n\[Open site\]\([^\n]*\) · (private|public) · revision \d+$/, "") : msg.content}
+        content={settingItems.length ? "" : questions.length ? before : site ? msg.content.replace(/\n\n\[Open site\]\([^\n]*\) · (private|public) · revision \d+$/, "") : msg.content}
         streaming={msg.streaming}
         responseMode={responseMode}
         reduceMotion={reduceMotion}

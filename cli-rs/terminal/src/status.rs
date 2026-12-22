@@ -3,6 +3,7 @@ use crate::{
     history::clock,
     text::{Ink, Row, cells, clean, fit},
 };
+use jarvis_contracts::words;
 use serde_json::Value;
 
 pub(crate) const MODES: [(&str, &str, &str); 6] = [
@@ -515,30 +516,22 @@ fn status(data: &Value, w: usize) -> Vec<Row> {
     rows
 }
 
-fn amount(n: u64, bytes: bool) -> String {
-    let x = n as f64;
-    if bytes {
-        match n {
-            1_000_000_000.. => format!("{:.2} GB", x / 1e9),
-            1_000_000.. => format!("{:.1} MB", x / 1e6),
-            1_000.. => format!("{:.1} KB", x / 1e3),
-            _ => format!("{n} B"),
-        }
-    } else if n >= 1_000_000 {
-        format!("{:.2}M", x / 1e6)
-    } else if n >= 1_000 {
-        format!("{:.1}k", x / 1e3)
-    } else {
-        n.to_string()
-    }
-}
-
 fn meter(row: &mut Row, ratio: f64, size: usize, ink: Ink) {
     let ticks = ((ratio.min(1.) * size as f64 * 8.).round() as usize).max(usize::from(ratio > 0.));
     let partial = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"][ticks % 8];
     row.push(&"█".repeat(ticks / 8), ink);
     row.push(partial, ink);
     row.push(&"░".repeat(size - ticks.div_ceil(8)), Ink::Muted);
+}
+
+fn reset_at(local: &jiff::Zoned, now: &jiff::Zoned, mode: &str) -> String {
+    let date = local.date();
+    words::reset(
+        (date - now.date()).get_days().into(),
+        &date.strftime("%a").to_string(),
+        &date.to_string(),
+        &clock(local.hour(), local.minute(), mode),
+    )
 }
 
 fn reset_time(value: &Value, mode: &str) -> Option<Row> {
@@ -552,17 +545,7 @@ fn reset_time(value: &Value, mode: &str) -> Option<Row> {
         .ok()?
         .to_zoned(jiff::tz::TimeZone::system());
     let mut row = Row::new("Resets ", Ink::Muted);
-    let today = jiff::Zoned::now().date();
-    let date = local.date();
-    if date != today {
-        let prefix = if (1..7).contains(&(date - today).get_days()) {
-            date.strftime("%a").to_string()
-        } else {
-            date.to_string()
-        };
-        row.push(&format!("{prefix} "), Ink::Plain);
-    }
-    row.push(&clock(local.hour(), local.minute(), mode), Ink::Plain);
+    row.push(&reset_at(&local, &jiff::Zoned::now(), mode), Ink::Plain);
     Some(row)
 }
 
@@ -586,8 +569,15 @@ fn window(data: &Value, key: &str, label: &str, bytes: bool, w: usize, compact: 
     let limit = limit.filter(|&n| n > 0);
     let ratio = limit.map(|n| used as f64 / n as f64);
     let pct = 100. * ratio.unwrap_or_default();
-    let ink = if pct < 80. { Ink::Plain } else { tone(pct) };
-    let shown = |n| crate::figures(&amount(n, bytes), field(data, "number_format"));
+    // The server warns at a share of its own choosing.
+    let warn = 100. * data["usage"]["warn_at"].as_f64().unwrap_or(0.8);
+    let ink = match pct {
+        100.0.. => Ink::Error,
+        n if n >= warn => Ink::Warn,
+        _ => Ink::Plain,
+    };
+    let amount = if bytes { words::bytes } else { words::tokens };
+    let shown = |n| crate::figures(&amount(n), field(data, "number_format"));
     let mut figures = Row::new(&shown(used), ink);
     if let Some(max) = limit {
         figures.push(" / ", Ink::Muted);
@@ -605,12 +595,7 @@ fn window(data: &Value, key: &str, label: &str, bytes: bool, w: usize, compact: 
     }
     let mut summary = Row::default();
     if ratio.is_some() {
-        let percent = if pct > 0. && pct < 1. {
-            "<1%".into()
-        } else {
-            format!("{pct:.0}%")
-        };
-        summary.push(&percent, ink);
+        summary.push(&words::used(pct), ink);
         summary.push(" used", Ink::Muted);
     } else {
         summary.push("Unlimited", Ink::Muted);

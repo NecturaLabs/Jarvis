@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from itertools import starmap
 from typing import TYPE_CHECKING, Final, Literal
 
+from jarvis import contract
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
@@ -24,7 +26,7 @@ if TYPE_CHECKING:
 CODE_SECONDS: Final = 600
 POLL_SECONDS: Final = 5
 SLOW_DOWN_SECONDS: Final = 5
-ACCESS_SECONDS: Final = 3600
+ACCESS_SECONDS: Final[int] = contract.LIMITS["device_code"]["token_s"]
 REFRESH_SECONDS: Final = 30 * 86400
 IDLE_SECONDS: Final = 30 * 86400
 SEEN_INTERVAL: Final = 60
@@ -34,8 +36,8 @@ WRONG_CODES: Final = 5
 WRONG_WINDOW: Final = 600
 FIELD_CHARS: Final = 64
 # RFC 8628 section 6.1: consonants only, so no word can be spelled and no letter looks like a digit.
-USER_ALPHABET: Final = "BCDFGHJKLMNPQRSTVWXZ"
-USER_LETTERS: Final = 8
+USER_ALPHABET: Final[str] = contract.CHOICES["device_code_letter"]
+USER_LETTERS: Final[int] = contract.LIMITS["device_code"]["letters"]
 MAX_TYPED: Final = 32
 DEVICE_GRANT: Final = "urn:ietf:params:oauth:grant-type:device_code"
 REFRESH_GRANT: Final = "refresh_token"

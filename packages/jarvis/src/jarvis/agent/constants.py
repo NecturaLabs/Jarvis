@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from jarvis import wording
+from jarvis import contract, wording
 
 MAX_STEPS = 8
 MAX_SECONDS = 90.0
@@ -105,12 +105,12 @@ HEARD_JUST_BEFORE = (
 HAND_OFF = "chat_hand_off"  # `handoff.NAME`: a turn that handed the words to the chat
 
 
-THINKING: tuple[Literal["low", "medium", "high"], ...] = ("low", "medium", "high")
+THINKING: tuple[Literal["low", "medium", "high"], ...] = tuple(contract.CHOICES["effort"])[1:]
 
 MODEL_DOWN = "My model isn't answering right now."
 # What the web chat says instead when the model cannot answer: a reason on the service's side, not
 # the person's, and nothing about the machine it runs on.
-MAINTENANCE = "Jarvis is temporarily under maintenance. Please try again later."
+MAINTENANCE: str = contract.TEXTS["service"]["maintenance"]
 REMOTE_MODEL_DOWN = "The remote model server isn't answering. Check the backend and connection."
 MODEL_MISSING = "My model's file is missing, so I can't answer. Is its drive mounted?"
 CONTEXT_FULL = (

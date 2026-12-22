@@ -9,16 +9,16 @@ import stat
 from pathlib import Path
 from typing import TypedDict
 
-from jarvis import paths
+from jarvis import contract, paths
 from jarvis.pictures import Picture, PictureError, prepare
 
 MAX_REPLY_IMAGES = 4
 MAX_KEPT_IMAGES = 24
-MAX_REPLY_IMAGE_BYTES = 512 * 1024
+MAX_REPLY_IMAGE_BYTES: int = contract.LIMITS["reply_picture"]["bytes"]
 _MAX_CACHE_BYTES = 5 * 1024 * 1024
 MAX_ENCODED_IMAGE = (MAX_REPLY_IMAGE_BYTES + 2) // 3 * 4
 _CACHE_NAME = re.compile(r"[0-9a-f]{24}\.(png|jpg)")
-_MIMES = frozenset({"image/png", "image/jpeg"})
+MIMES = frozenset(contract.CHOICES["reply_picture_type"])
 _SHOWN_OPS = frozenset({"show_image", "browser_screenshot"})
 
 
@@ -121,4 +121,4 @@ def clean_reply_image(data: object, caption: object) -> Picture | None:
     ):
         return None
     picture = _prepare(decoded, _caption(caption))
-    return picture if picture is not None and picture.mime in _MIMES else None
+    return picture if picture is not None and picture.mime in MIMES else None

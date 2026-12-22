@@ -1,5 +1,6 @@
 import { call } from "@/lib/api";
-import type { VadConfig, WakeSetup } from "@/wakeWorker";
+import { vadConfig, type VadConfig } from "@/lib/wakeModel";
+import type { WakeSetup } from "@/wakeWorker";
 
 /** Server-side wake-listen metadata (`GET /api/wake`): never carries private model weights. */
 export interface WakeInfo {
@@ -9,12 +10,6 @@ export interface WakeInfo {
 }
 
 const KEPT = "jarvis-vad-model";
-const DEFAULT_VAD: VadConfig = {
-  thresh: 0.25,
-  neg_thresh: 0.125,
-  pre_roll_s: 0.8,
-  hangover_s: 1.0,
-};
 
 /** Whether server-side wake listening is available and which phrases it hears. */
 export async function wakeInfo(): Promise<WakeInfo> {
@@ -24,7 +19,7 @@ export async function wakeInfo(): Promise<WakeInfo> {
   return {
     available: Boolean(data.available),
     phrases: Array.isArray(data.phrases) ? data.phrases.map(String) : [],
-    vad: { ...DEFAULT_VAD, ...(data.vad ?? {}) },
+    vad: vadConfig(data.vad),
   };
 }
 

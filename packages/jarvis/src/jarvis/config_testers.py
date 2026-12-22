@@ -5,6 +5,8 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from jarvis import contract
+
 _LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
@@ -14,17 +16,30 @@ def normalize_server_url(raw: str) -> str:
     Raises:
         ValueError: the URL is malformed, uses non-HTTPS for a remote host, or carries userinfo.
     """
+    bad = contract.TEXTS["server_address"]["bad"]
     cleaned = raw.strip().rstrip("/")
-    parts = urlsplit(cleaned)
-    host = (parts.hostname or "").lower()
-    if not host or "@" in parts.netloc or parts.query or parts.fragment:
-        msg = "Use the server's https:// address."
-        raise ValueError(msg)
-    if not (parts.scheme == "https" or (parts.scheme == "http" and host in _LOOPBACK)):
-        msg = "Use an https:// server address (plain http:// is allowed only for localhost)."
-        raise ValueError(msg)
-    path = parts.path.rstrip("/")
-    return f"{parts.scheme}://{parts.netloc.lower()}{path}"
+    scheme, found, rest = cleaned.partition("://")
+    authority, slash, path = rest.partition("/")
+    steps = {step.lower().replace("%2e", ".") for step in path.split("/")}
+    if (
+        not found
+        or not authority
+        or any(char in authority for char in "@%")
+        or any(char in "?#\\" or char.isspace() or not char.isprintable() for char in cleaned)
+        or {".", ".."} & steps
+    ):
+        raise ValueError(bad)
+    scheme, authority = scheme.lower(), authority.lower()
+    try:
+        parts = urlsplit(f"{scheme}://{authority}")
+        host, _port = parts.hostname, parts.port
+    except ValueError as exc:  # a port or an IPv6 address that is none
+        raise ValueError(bad) from exc
+    if not host:
+        raise ValueError(bad)
+    if scheme != "https" and not (scheme == "http" and host in _LOOPBACK):
+        raise ValueError(contract.TEXTS["server_address"]["insecure"])
+    return f"{scheme}://{authority}{slash}{path}"
 
 
 def check_client_temp_dir(value: str) -> str:

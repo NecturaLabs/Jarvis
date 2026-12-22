@@ -14,6 +14,7 @@ mod audio;
 mod stream;
 mod vad;
 
+use jarvis_contracts::LIMITS;
 use jarvis_gateway::Gateway;
 use serde_json::{Value, json};
 use std::{
@@ -21,8 +22,8 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-const RATE: usize = 16_000;
-const SAMPLES: usize = 512;
+const RATE: usize = LIMITS.at("audio").at("rate_hz").whole();
+const SAMPLES: usize = LIMITS.at("speech_detector").at("chunk_samples").whole();
 type Frame = [u8; SAMPLES * 2];
 
 fn set(flag: &AtomicBool) -> bool {
@@ -66,12 +67,13 @@ fn speech(
     mut synthesize: impl FnMut(&Value) -> Result<Vec<u8>, String>,
     mut play: impl FnMut(Vec<u8>) -> Result<(), String>,
 ) -> Result<(), String> {
-    // The gateway accepts at most 4,000 Unicode characters per request.
+    // The gateway accepts this many Unicode characters per request.
+    const ROOM: usize = LIMITS.at("speech").at("request_characters").whole();
     let mut remaining = text.trim();
     while !remaining.is_empty() && !set(cancel) {
         let end = remaining
             .char_indices()
-            .nth(4_000)
+            .nth(ROOM)
             .map_or(remaining.len(), |(i, _)| {
                 remaining[..i].rfind(char::is_whitespace).unwrap_or(i)
             });

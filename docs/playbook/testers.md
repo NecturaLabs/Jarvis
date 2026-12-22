@@ -127,7 +127,7 @@ workflow artifacts with `--client-dir`. Never use the disposable distribution te
 ## Check a CLI repair
 
 1. Run `uv run python tools/prompt_size.py --client --json` in the checkout.
-   It estimates the prompt and each tool group's schemas from `cli-rs/contracts/catalog.json`.
+   It estimates the prompt and each tool group's schemas from `contracts/catalog.json`.
    Keep model, effort, permission mode and context fixed between runs you compare.
 2. Exercise a new project, a blind review and a guided repair in separate disposable
    folders, then run the same sequence in one conversation. Include a non-UI repair,

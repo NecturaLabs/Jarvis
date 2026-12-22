@@ -1,9 +1,17 @@
-export type ThemeMode = "system" | "dark" | "light";
-export type TextSizeMode = "default" | "lg" | "xl";
-export type ResponseMode = "streamed" | "blocks";
-export type BusySendMode = "steer" | "queue";
+import type choices from "@contracts/choices.json";
+import type messages from "@contracts/messages.json";
+
+/** The values one of the shared option lists holds, by its name in `contracts/choices.json`. */
+type Choice<List extends keyof typeof choices> = keyof (typeof choices)[List];
+type WebSetting<Name extends keyof (typeof choices)["web_setting"]> = keyof (typeof choices)["web_setting"][Name];
+type Switches = (typeof choices)["web_switch"];
+
+export type ThemeMode = WebSetting<"theme">;
+export type TextSizeMode = WebSetting<"textSize">;
+export type ResponseMode = WebSetting<"responseMode">;
+export type BusySendMode = WebSetting<"busySendMode">;
 export type ComposerSendMode = "interrupt" | "queue";
-export type EffortLevel = "none" | "low" | "medium" | "high";
+export type EffortLevel = Choice<"effort">;
 
 /** Words typed into a running reply: shown in its request until the request takes them. */
 export interface SteerNote {
@@ -28,7 +36,7 @@ export interface QueueView {
 /** One task of a run's todo list, as `todo_write` keeps it. */
 export interface TodoItem {
   content: string;
-  status: "pending" | "in_progress" | "completed";
+  status: Choice<"todo_status">;
   /** What the task reads as while it is being done ("Running the tests"). */
   activeForm?: string;
 }
@@ -58,24 +66,18 @@ export interface SiteItem {
   views_today: number;
   created_at: number;
 }
-export type SiteVisibility = "public" | "private";
+export type SiteVisibility = Choice<"site_visibility">;
 
 /** How chat times are written: "4:54 PM" or "16:54". */
-export type TimeFormat = "12h" | "24h";
+export type TimeFormat = WebSetting<"timeFormat">;
 
-export interface AccessibilityPrefs {
+/** The page's settings; `handsFree` listens for the wake word while the page is open. */
+export interface AccessibilityPrefs extends Switches {
   theme: ThemeMode;
   textSize: TextSizeMode;
   responseMode: ResponseMode;
   busySendMode: BusySendMode;
-  highContrast: boolean;
-  reduceMotion: boolean;
-  relaxedSpacing: boolean;
-  underlineLinks: boolean;
-  notifications: boolean;
   timeFormat: TimeFormat;
-  /** Listen for the wake word while the page is open. */
-  handsFree: boolean;
 }
 
 export interface ServiceStatus {
@@ -157,7 +159,7 @@ export interface ExpandedVisualPayload {
   svg: SVGSVGElement;
 }
 
-export type StepStatus = "running" | "done" | "failed" | "blocked" | "stopped" | "unconfirmed";
+export type StepStatus = "running" | Choice<"step_outcome">;
 
 export interface StepItem {
   step_id?: number;
@@ -334,12 +336,12 @@ export interface WorkspaceFileData {
   content: string;
 }
 
-export type ArtifactCategory = "research" | "plans" | "code" | "html" | "notes";
-export type ArtifactKind = "markdown" | "html" | "code";
-export type ArtifactShareMode = "private" | "public" | "whitelist";
+export type ArtifactCategory = Choice<"artifact_category">;
+export type ArtifactKind = Choice<"artifact_kind">;
+export type ArtifactShareMode = Choice<"artifact_share">;
 
 export interface ArtifactWhitelistEntry {
-  provider: "google" | "discord";
+  provider: Choice<"share_provider">;
   target: string;
 }
 
@@ -425,101 +427,25 @@ export interface AccessData {
   };
 }
 
-export interface StreamEvent {
-  accepted?: boolean;
-  phase?: string;
-  compacted?: boolean;
-  reason?: string;
-  recovered?: boolean;
-  type:
-    | "queued"
-    | "waiting"
-    | "started"
-    | "step"
-    | "progress"
-    | "draft"
-    | "text"
-    | "audio"
-    | "done"
-    | "steers"
-    | "steered"
-    | "stopped"
-    | "error"
-    | "ping"
-    | "context"
-    | "compacted"
-    | "todos"
-    | "model_wait"
-    | "resumed"
-    | "queue"
-    | "run";
-  place?: number;
-  count?: number;
-  steered?: number;
-  id?: string;
-  title?: string;
-  text?: string;
-  turn?: number;
-  sent?: number;
-  timings?: TurnTimings;
-  context?: ContextState;
-  site?: SiteReceipt;
-  reply_images?: ReplyImageRef[];
-  title_pending?: boolean;
-  error?: string;
-  reattach?: boolean;
-  kind?: "compact" | "tool" | "tool_done" | "tool_detail" | "thought" | "progress" | "status";
-  step_id?: number;
-  action?: string;
-  outcome?: StepStatus;
-  label?: string;
-  detail?: string;
-  name?: string;
-  call?: string;
-  input?: string;
-  summary?: string;
-  output?: string;
-  seconds?: number;
-  ok?: boolean;
-  tokens?: string;
-  rate?: string;
-  step?: number;
+type RunMessages = typeof messages.run;
+type RunMessage = RunMessages[keyof RunMessages];
+type AllOf<Union> = (Union extends unknown ? (one: Union) => void : never) extends (all: infer All) => void ? All : never;
+type RunFields = AllOf<RunMessage["required"]> & AllOf<RunMessage["optional"]>;
+
+/**
+ * An event of a run, as `contracts/messages.json` gives them: which fields come with which type is
+ * written there. Every field may be missing here, because an older or newer server may leave it out.
+ */
+export interface StreamEvent extends Partial<Omit<RunFields, "context" | "items" | "kind" | "outcome" | "reply_images" | "site" | "timings" | "todos">> {
+  type: keyof RunMessages;
+  /** The event's place in its run, or a piece of speech's place in the reply. */
   seq?: number;
-  /** `context`: tokens in the window now (the figure may also arrive as `context`). */
-  used?: number;
-  window?: number;
-  estimated?: boolean;
-  /** `compacted`: tokens before and after. */
-  conversation?: boolean;
-  trimmed?: boolean;
-  failed?: boolean;
-  elapsed_ms?: number;
-  summary_tokens?: number;
-  fixed_tokens?: number;
-  prompt_tokens?: number;
-  before?: number;
-  after?: number;
-  /** `todos`: the whole list. */
-  todos?: TodoItem[];
-  /** `model_wait`: whether the run waits for the model, and the requests ahead of it. */
-  waiting?: boolean;
-  ahead?: number;
-  /** `queue`: the chat's waiting messages, and whether they are held. */
+  context?: ContextState;
   items?: QueueItem[];
-  held?: boolean;
-  /** `stopped`: the stopped turn was saved with the chat. */
-  saved?: boolean;
-  /** `resumed`: seconds the run had gone when it was picked up again. */
-  after_s?: number;
-  /** `run`: the run being followed. */
-  chat?: string;
-  started_at?: number;
-  request?: string;
-  message?: string;
-  /** `error`: the chat whose run refused this send. */
-  busy_chat?: string;
-  /** A reply's kept recording, sent whole rather than piece by piece. */
-  whole?: boolean;
-  mime?: string;
-  data?: string;
+  kind?: "compact" | "tool" | "tool_done" | "tool_detail" | "thought" | "progress" | "status";
+  outcome?: StepStatus;
+  reply_images?: ReplyImageRef[];
+  site?: SiteReceipt;
+  timings?: TurnTimings;
+  todos?: TodoItem[];
 }

@@ -179,9 +179,9 @@ NOON = 12
 
 
 def clock_time(moment: datetime, *, twelve_hour: bool) -> str:
-    """Return a time of day as the chat shows it: "19:37", or "7:37 PM" on a twelve-hour clock."""
+    """Return a time of day as the chat shows it: "09:37", or "9:37 AM" on a twelve-hour clock."""
     if not twelve_hour:
-        return f"{moment.hour}:{moment.minute:02d}"
+        return f"{moment:%H:%M}"
     return f"{moment.hour % 12 or 12}:{moment.minute:02d} {'AM' if moment.hour < NOON else 'PM'}"
 
 
@@ -192,10 +192,10 @@ def when_said(
     *,
     twelve_hour: bool = True,
 ) -> str:
-    """Return when something was said, the way Discord dates a message, in local time.
+    """Return when something was said, as the web page dates a message, in local time.
 
-    "Today at 4:16 PM" and "Yesterday at 9:56 PM", then "Nov 28 at 9:56 PM" this year and
-    "Nov 28, 2025 at 9:56 PM" before it, the time as `clock_time` writes it. `zone` is the time
+    "4:16 PM" today and "Yesterday 9:56 PM", then "Nov 28, 9:56 PM" this year and
+    "Nov 28, 2025, 9:56 PM" before it, the time as `clock_time` writes it. `zone` is the time
     zone (this PC's by default).
     """
     local = moment.astimezone(zone)
@@ -204,11 +204,11 @@ def when_said(
     clock = clock_time(local, twelve_hour=twelve_hour)
     days = (today - local.date()).days
     if days == 0:
-        return f"Today at {clock}"
+        return clock
     if days == 1:
-        return f"Yesterday at {clock}"
+        return f"Yesterday {clock}"
     day = f"{local:%b} {local.day}"
-    return f"{day} at {clock}" if local.year == today.year else f"{day}, {local.year} at {clock}"
+    return f"{day}, {clock}" if local.year == today.year else f"{day}, {local.year}, {clock}"
 
 
 def _local_time(stamp: object, *, twelve_hour: bool) -> str:

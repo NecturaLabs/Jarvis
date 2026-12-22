@@ -31,7 +31,10 @@ const HEADINGS: [&str; 7] = [
 const LONG_PIECE: usize = 6000;
 /// The most a summary takes, with a large window.
 const MAX_SUMMARY_TOKENS: usize = 2000;
-const MAX_FOCUS_CHARS: usize = 500;
+const MAX_FOCUS_CHARS: usize = jarvis_contracts::LIMITS
+    .at("compaction")
+    .at("focus_characters")
+    .whole();
 const SUMMARY_ARG_CHARS: usize = 300;
 const SUMMARY_RESULT_CHARS: usize = 700;
 const SUMMARY_NOTE_CHARS: usize = 600;

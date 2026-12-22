@@ -7,14 +7,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from jarvis import paths
+from jarvis import contract, paths
 from jarvis.grounding import taken_from
 from jarvis.operations import Operation, Result, current_request
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-SCAN = 16 * 1024 * 1024  # the largest document read or written
+SCAN: int = contract.LIMITS["document"]["bytes"]  # the largest document read or written
 _PRIVATE: Final = frozenset(
     {
         "agents.md",
@@ -170,7 +170,7 @@ def _register(name: str, settings: dict[str, Any]) -> Operation:
 
 
 def _validate_format(ext: str) -> None:
-    if ext not in {"docx", "xlsx", "pdf"}:
+    if ext not in contract.CHOICES["document_type"]:
         raise ValueError("Unsupported format.")
 
 
@@ -207,8 +207,7 @@ def local_tool(  # ruff: ignore[too-many-parameters] - typed operation factory w
             return run(args)
         except OSError, ValueError, OverflowError, KeyError, RecursionError:
             return Result(
-                "No verified copy. Check format, field matches, limits and source. "
-                "Stop without shell fallback or sharing contents.",
+                contract.TEXTS["document"]["unverified"],
                 ok=False,
             )
 

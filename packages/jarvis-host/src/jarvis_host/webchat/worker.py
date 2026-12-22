@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, ClassVar
 from uuid import uuid4
 
-from jarvis import config, paths
+from jarvis import config, contract, paths
 from jarvis.agent import Hooks, Progress
 from jarvis.agent.constants import (
     MAINTENANCE,
@@ -279,9 +279,9 @@ def _stats(agent: Agent) -> dict[str, object]:
     return stats
 
 
-MAX_PICTURES = 4
-MAX_PICTURE_BYTES = 10 * 1024 * 1024
-PICTURE_MIMES = frozenset({"image/png", "image/jpeg"})
+MAX_PICTURES: int = contract.LIMITS["picture"]["per_message"]
+MAX_PICTURE_BYTES: int = contract.LIMITS["picture"]["bytes"]
+PICTURE_MIMES = frozenset(contract.CHOICES["reply_picture_type"])
 UNREAD_PICTURES = (
     "The pictures sent with this message could not be read, so there is nothing to look at. "
     "Attach them again."

@@ -9,12 +9,13 @@ import {
   Maximize2,
   Table2,
 } from "lucide-react";
+import type { chart } from "@contracts/choices.json";
 import { downloadSvgAsPng, downloadSvgElement } from "@/lib/exportVisual";
 import { copyLabel, useCopy } from "@/lib/useCopy";
 
 /* --- Strictly validated JSON chart schema & parser ----------------------------------- */
 
-export type ChartKind = "bar" | "hbar" | "line" | "area" | "donut" | "scatter";
+export type ChartKind = keyof typeof chart;
 
 export interface ChartSeries {
   name: string;

@@ -8,15 +8,18 @@ Tests of the real PC are marked `local` and are run with the owner.
 """
 
 import importlib.util
+import inspect
 import ipaddress
 import os
 import shlex
 import shutil
 import socket
 import subprocess
+import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
+import messages
 import pytest
 
 from jarvis import paths
@@ -415,3 +418,34 @@ def hermetic(
 def host_namespace() -> None:
     """Arrange host files under the same namespace selected by jarvisctl."""
     paths.select_app(paths.HOST_APP)
+
+
+@pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - every message is checked
+def agreed_messages(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Fail a test in which the web service sends a message `contracts/messages.json` lacks."""
+    problems: list[str | bool] = []
+    if runs := sys.modules.get("jarvis_host.webchat.runs"):
+        event_line = runs.event_line
+
+        def checked_line(payload: dict[str, Any]) -> bytes:
+            fields = {key: value for key, value in payload.items() if key != "type"}
+            if payload["type"] not in runs.LIVE_ONLY:
+                fields.pop("seq", None)
+            wrong = [messages.problem(way, payload["type"], fields) for way in ("run", "speech")]
+            problems.append(all(wrong) and wrong[0])
+            return event_line(payload)
+
+        monkeypatch.setattr(runs, "event_line", checked_line)
+    if listen := sys.modules.get("jarvis_host.webchat.listen"):
+        send = listen.Link.send
+
+        def checked_send(self: object, kind: str, /, **values: object) -> None:
+            here = inspect.currentframe()
+            sender = here and here.f_back and here.f_back.f_globals["__name__"]
+            if channel := messages.SENDERS.get(str(sender)):
+                problems.append(messages.problem(channel, kind, values))
+            send(self, kind, **values)
+
+        monkeypatch.setattr(listen.Link, "send", checked_send)
+    yield
+    assert not list(filter(None, problems))

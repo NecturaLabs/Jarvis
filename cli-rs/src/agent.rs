@@ -380,7 +380,7 @@ impl Runtime {
         self.execute("remember", args, &mut turn, &AtomicBool::new(false), ui)
     }
     fn system(&self) -> String {
-        let mut out = tools::CATALOG["system"].as_str().unwrap().to_owned();
+        let mut out = jarvis_local::SYSTEM.trim_end().to_owned();
         out.push_str(&format!(
             "\n\nChannel: {}. Permissions: {}.\nLocal project access: {}. OS: {}.",
             self.channel,
@@ -1773,7 +1773,8 @@ impl Runtime {
                 .extension()
                 .and_then(|s| s.to_str())
                 .map(str::to_ascii_lowercase);
-            if !matches!(kind.as_deref(), Some("pdf" | "docx" | "xlsx")) {
+            const KINDS: [&str; 3] = jarvis_contracts::CHOICES.at("document_type").list();
+            if !kind.is_some_and(|kind| KINDS.contains(&kind.as_str())) {
                 // A wrong tool, not a refused edit. Say which one does it.
                 let mut wrong = denial("invalid");
                 wrong["text"] = json!(
@@ -2673,7 +2674,12 @@ impl Turn {
                     .any(|u| !self.opened_urls.contains(u))
             {
                 return Some(
-                    "Note: this search returned the same results as before. Open an unread URL from the search results with web_read instead of repeating web_search.",
+                    const {
+                        jarvis_contracts::TEXTS
+                            .at("web_note")
+                            .at("same_results")
+                            .words()
+                    },
                 );
             }
         } else if name == "web_read"
@@ -2694,7 +2700,12 @@ impl Turn {
                     .any(|u| !self.opened_urls.contains(u))
             {
                 return Some(
-                    "Note: that URL was not in the search results. Open a returned URL from web_search with web_read instead of guessing links.",
+                    const {
+                        jarvis_contracts::TEXTS
+                            .at("web_note")
+                            .at("unknown_url")
+                            .words()
+                    },
                 );
             }
         }

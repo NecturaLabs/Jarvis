@@ -1,0 +1,58 @@
+{
+  "service": {
+    "maintenance": "Jarvis is temporarily under maintenance. Please try again later.",
+    "terms_first": "Accept the terms of use first."
+  },
+  "run": {
+    "none": "No run is going on in this chat."
+  },
+  "compaction": {
+    "too_little": "There is too little conversation to save space by compacting.",
+    "failed": "Summary failed. Kept the previous context."
+  },
+  "web_failure": {
+    "lookup": "Could not complete the web lookup. Check the query or public URL.",
+    "refused": "The site refused this page (HTTP 403). Use another source.",
+    "no_text": "This page has no readable text. Try another source.",
+    "search": "Search is unavailable right now. Use any results already retrieved.",
+    "reddit": "Reddit archive is unavailable. Use indexed results and note any missing comments.",
+    "reddit_thread": "Reddit thread is not archived yet. Check indexed results for this post."
+  },
+  "web_note": {
+    "unknown_url": "Note: that URL was not in the search results. Open a returned URL from web_search with web_read instead of guessing links.",
+    "same_results": "Note: this search returned the same results as before. Open an unread URL from the search results with web_read instead of repeating web_search."
+  },
+  "document": {
+    "unverified": "No verified copy. Check format, field matches, limits and source. Stop without shell fallback or sharing contents.",
+    "pdf": "pages. Flattened, no text layer, original metadata or links.",
+    "excel": "sheets including hidden ones. Checked stored matches.",
+    "word": "Word text parts. Checked stored matches."
+  },
+  "edit": {
+    "repeats_file": "Content repeats the surrounding file. Send only the replacement for find."
+  },
+  "memory_file": {
+    "folder": "the memory folder is not a folder of the owner's own",
+    "link": "the memory file is a link, which Jarvis does not follow",
+    "owner": "the memory file is not a file of the owner's own",
+    "private": "the memory file is not private (others can read it)",
+    "newer": "the memory file was written by a newer Jarvis"
+  },
+  "memory": {
+    "credential": "it holds a key, a token or a password in an address"
+  },
+  "settings": {
+    "newer": "schema_version {version} was written by a newer Jarvis (this one reads up to {newest}); update Jarvis or restore the backup kept beside the file"
+  },
+  "server_address": {
+    "bad": "Use the server's https:// address.",
+    "insecure": "Use an https:// server address (plain http:// is allowed only for localhost)."
+  },
+  "account": {
+    "google": "Enter a valid Google email address.",
+    "discord": "Enter a numeric Discord user ID."
+  },
+  "question": {
+    "own_answer": "Describe what you want instead…"
+  }
+}

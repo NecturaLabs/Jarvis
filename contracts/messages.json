@@ -1,0 +1,123 @@
+{
+  "run": {
+    "run": { "required": { "chat": "id", "title": "Rain", "started_at": 1.5, "request": "id", "message": "Will it rain?" }, "optional": {} },
+    "started": { "required": { "id": "id", "title": "Rain" }, "optional": { "kind": "compact" } },
+    "queued": { "required": { "place": 1 }, "optional": {} },
+    "waiting": { "required": { "reason": "model" }, "optional": {} },
+    "model_wait": { "required": { "waiting": true, "ahead": 0 }, "optional": {} },
+    "progress": { "required": { "phase": "compacting" }, "optional": {} },
+    "step": {
+      "required": { "kind": "tool" },
+      "optional": {
+        "step_id": 1, "op": "web_read", "action": "page", "label": "Reading a web page", "detail": "example.org",
+        "name": "Fetch", "call": "https://example.org", "input": "url: https://example.org", "category": "denied",
+        "outcome": "done", "ok": true, "seconds": 1.5, "summary": "Read", "output": "Words", "text": "Thinking",
+        "tokens": "12", "rate": "80 tok/s", "step": 1
+      }
+    },
+    "text": { "required": { "text": "Yes.", "accepted": true }, "optional": {} },
+    "audio": { "required": { "seq": 1, "data": "UklG" }, "optional": { "mime": "audio/wav", "whole": true } },
+    "context": { "required": { "used": 10, "window": 100, "estimated": false }, "optional": { "prompt_tokens": 9 } },
+    "compacted": {
+      "required": {},
+      "optional": {
+        "before": 20, "after": 10, "compacted": true, "folded": 2, "context": { "used": 10, "window": 100, "estimated": true }, "elapsed_ms": 26,
+        "summary_tokens": 5, "fixed_tokens": 3, "estimated": true, "conversation": true, "trimmed": true, "failed": true,
+        "reason": "Too short to summarize."
+      }
+    },
+    "todos": { "required": { "todos": [{ "content": "Look", "status": "pending", "activeForm": "Looking" }] }, "optional": {} },
+    "resumed": { "required": {}, "optional": { "after_s": 3 } },
+    "steered": { "required": { "count": 1 }, "optional": {} },
+    "steers": { "required": { "items": [{ "id": "id", "text": "Also Friday" }] }, "optional": {} },
+    "queue": { "required": { "items": [{ "id": "id", "text": "Then Saturday", "kind": "compact" }], "held": false }, "optional": {} },
+    "ping": { "required": {}, "optional": {} },
+    "done": {
+      "required": { "text": "Yes." },
+      "optional": {
+        "sent": 1797931936846, "timings": { "waited_s": 0.5, "model_wait_s": 0.5, "reply_s": 1.5, "tps": 80.5 }, "turn": 0,
+        "request": "id", "title_pending": true, "site": {}, "reply_images": [], "steered": 1,
+        "context": { "used": 10, "window": 100, "turns": 1, "estimated": true }, "kind": "compact", "compacted": true,
+        "folded": 2, "before": 20, "after": 10, "elapsed_ms": 26, "summary_tokens": 5, "reason": "Too short to summarize.",
+        "recovered": true, "saved": true
+      }
+    },
+    "stopped": {
+      "required": {},
+      "optional": {
+        "saved": true, "text": "Yes", "turn": 0, "request": "id", "recovered": true, "sent": 1797931936846,
+        "timings": { "reply_s": 1.5, "tps": 80.5 }
+      }
+    },
+    "error": { "required": { "error": "Try again." }, "optional": { "reattach": true, "limit": true, "busy_chat": "id" } }
+  },
+  "speech": {
+    "audio": { "required": { "seq": 1, "data": "UklG" }, "optional": { "mime": "audio/wav", "whole": true } },
+    "done": { "required": {}, "optional": {} },
+    "error": { "required": { "error": "Try again." }, "optional": {} }
+  },
+  "listen_up": { "stop": { "required": {}, "optional": {} } },
+  "listen_down": {
+    "ready": { "required": {}, "optional": {} },
+    "words": { "required": { "text": "play" }, "optional": {} },
+    "final": { "required": { "text": "Play jazz.", "clip": "id" }, "optional": {} },
+    "error": { "required": { "error": "Try again." }, "optional": {} }
+  },
+  "wake_listen_up": {
+    "burst_start": { "required": {}, "optional": {} },
+    "burst_end": { "required": {}, "optional": {} },
+    "cancel": { "required": {}, "optional": {} },
+    "stop": { "required": {}, "optional": {} },
+    "ping": { "required": {}, "optional": {} }
+  },
+  "wake_listen_down": {
+    "ready": {
+      "required": { "mode": "wake", "vad": { "thresh": 0.5, "neg_thresh": 0.25, "pre_roll_s": 0.5, "hangover_s": 0.5 } },
+      "optional": {}
+    },
+    "wake": { "required": { "phrase": "hey jarvis" }, "optional": {} },
+    "words": { "required": { "text": "play" }, "optional": {} },
+    "final": { "required": { "text": "Play jazz.", "clip": "id" }, "optional": {} },
+    "cancelled": { "required": {}, "optional": {} },
+    "error": { "required": { "error": "Try again." }, "optional": {} },
+    "pong": { "required": {}, "optional": {} },
+    "alive": { "required": {}, "optional": {} }
+  },
+  "chat_socket_up": {
+    "generate": { "required": { "id": 1, "body": {} }, "optional": {} },
+    "cancel": { "required": { "id": 1 }, "optional": {} },
+    "ping": { "required": {}, "optional": {} }
+  },
+  "chat_socket_down": {
+    "ready": { "required": { "version": 1 }, "optional": { "capabilities": ["cancel"] } },
+    "pong": { "required": {}, "optional": {} },
+    "result": { "required": { "id": 1, "status": 200, "body": {}, "headers": {} }, "optional": {} },
+    "start": { "required": { "id": 1, "status": 200, "headers": {} }, "optional": {} },
+    "delta": { "required": { "id": 1, "event": {} }, "optional": {} },
+    "done": { "required": { "id": 1 }, "optional": {} },
+    "interrupted": { "required": { "id": 1 }, "optional": {} }
+  },
+  "answer": {
+    "/gateway/v1/usage": {
+      "required": {
+        "tier": "T1", "paused": false, "warn_at": 0.8,
+        "five_hours": { "used": 10, "limit": null, "resets": null }, "week": { "used": 10, "limit": null, "resets": null }
+      },
+      "optional": {
+        "upload": { "used": 10, "limit": null, "resets": null }, "download": { "used": 10, "limit": null, "resets": null }
+      }
+    },
+    "/api/steer": {
+      "required": { "steered": true },
+      "optional": { "id": "id", "chat": "id", "queue": { "items": [{ "id": "id", "text": "Then Saturday", "kind": "compact" }], "held": false } }
+    },
+    "/api/queue/add": {
+      "required": { "chat": "id", "queue": { "items": [{ "id": "id", "text": "Then Saturday", "kind": "compact" }], "held": false } },
+      "optional": { "run": { "chat": "id", "request": "id" } }
+    },
+    "/api/queue/send": {
+      "required": { "queue": { "items": [{ "id": "id", "text": "Then Saturday", "kind": "compact" }], "held": false } },
+      "optional": { "interrupted": true, "steered": true, "run": { "chat": "id", "request": "id" }, "steers": [{ "id": "id", "text": "Also Friday" }] }
+    }
+  }
+}

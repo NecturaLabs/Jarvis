@@ -8,6 +8,7 @@ import threading
 from itertools import starmap
 from typing import TYPE_CHECKING, Final
 
+from jarvis import contract
 from jarvis.statefile import StateFile
 
 if TYPE_CHECKING:
@@ -18,16 +19,8 @@ if TYPE_CHECKING:
 ROUTE: Final = "/api/preferences"
 _SWITCH: Final = (True, False)
 CHOICES: Final[dict[str, tuple[str | bool, ...]]] = {
-    "theme": ("system", "light", "dark"),
-    "textSize": ("default", "lg", "xl"),
-    "highContrast": _SWITCH,
-    "reduceMotion": _SWITCH,
-    "relaxedSpacing": _SWITCH,
-    "underlineLinks": _SWITCH,
-    "responseMode": ("streamed", "blocks"),
-    "busySendMode": ("steer", "queue"),
-    "timeFormat": ("12h", "24h"),
-    "notifications": _SWITCH,
+    **{name: tuple(values) for name, values in contract.CHOICES["web_setting"].items()},
+    **{name: _SWITCH for name in contract.CHOICES["web_switch"] if name != "handsFree"},
 }
 _LOCK = threading.Lock()
 

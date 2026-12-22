@@ -10,6 +10,7 @@ from itertools import starmap
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from jarvis import contract
 from jarvis.agent.constants import SUMMARY_ASK, SUMMARY_PROMPT, SUMMARY_TOKENS
 from jarvis.agent.content import message_text
 from jarvis.agent.digest import is_summary, rendered, result_limit, summary_tokens
@@ -38,13 +39,12 @@ if TYPE_CHECKING:
 
 MIN_PREFIX = 2048
 MIN_SAVINGS = 256
-MAX_FOCUS_CHARS = 500
+MAX_FOCUS_CHARS: int = contract.LIMITS["compaction"]["focus_characters"]
 SUMMARY_TIMEOUT_S = 90.0
 DEFAULT_WINDOW = 24576
 KEEP_RECENT = (2, 1, 0)  # exchanges kept word for word: the most that leaves room and folds enough
 KEEP_SHARE = 0.3  # of the window: what they may take, or the summary would free too little
 _FILE_MUTATIONS = frozenset({"write_file", "edit_file", "delete_file", "rename_file"})
-_VALID_TODO_STATUSES = frozenset({"pending", "in_progress", "completed"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,9 +99,9 @@ def _clean_todos(rows: object) -> list[dict[str, str]]:
         return []
     return [
         {"status": str(row["status"]), "content": str(row["content"])[:200]}
-        for row in rows[:40]
+        for row in rows[: contract.LIMITS["todo"]["items"]]
         if isinstance(row, dict)
-        and row.get("status") in _VALID_TODO_STATUSES
+        and row.get("status") in contract.CHOICES["todo_status"]
         and isinstance(row.get("content"), str)
         and row["content"].strip()
     ]
@@ -263,7 +263,7 @@ def _plan_compaction(
     if not folded:
         return {
             "compacted": False,
-            "reason": "There is too little conversation to save space by compacting.",
+            "reason": contract.TEXTS["compaction"]["too_little"],
         }, HTTPStatus.OK
     room = 2 * max(1, window - 2 * summary_tokens(window, SUMMARY_TOKENS) - 600)
     limit = result_limit([m for t in turns[:folded] for m in t.work], room)
@@ -335,7 +335,7 @@ def compact_request(
     session: str = "",
 ) -> tuple[dict[str, object], HTTPStatus]:
     """Enforce account limits, then compact a chat for `POST /api/chats/compact`."""
-    if refused := site.usage_store().usage(profile).refusal(time.time(), clock_time=False):
+    if refused := site.usage_store().usage(profile).refusal(time.time()):
         return {"error": refused, "limit": True}, HTTPStatus.TOO_MANY_REQUESTS
     store = site.auth_store
     if store is not None:

@@ -1,14 +1,12 @@
+import { effort, web_setting } from "@contracts/choices.json";
 import * as React from "react";
 import { DEFAULT_PREFS, notifyPermission } from "@/lib/preferences";
-import { DEFAULT_EFFORT, EFFORT_LEVELS } from "@/lib/effort";
+import { MAX_PERSONALITY_LEN } from "@/lib/api";
+import { DEFAULT_EFFORT } from "@/lib/effort";
 import type { AccessibilityPrefs, EffortLevel, ProfileSettingsData } from "@/types";
 import { Button } from "@/components/ui/button";
 
-const values = {
-  theme: ["system", "dark", "light"], textSize: ["default", "lg", "xl"],
-  timeFormat: ["12h", "24h"], responseMode: ["streamed", "blocks"],
-  busySendMode: ["steer", "queue"], effort: EFFORT_LEVELS,
-};
+const values = { ...web_setting, effort };
 const profileKeys = ["personality", "voice", "fallback_voice"] as const;
 type ProfileKey = typeof profileKeys[number];
 type Setting = keyof AccessibilityPrefs | ProfileKey | "effort";
@@ -38,9 +36,9 @@ function parseEntry(line: string): SettingProposal | null {
   const profile = profileKeys.some(k => k === key);
   if (raw === "show" || raw === "reset") return { name, profile, raw };
   if (profile) {
-    if (raw.length > 4000) return null;
+    if (raw.length > MAX_PERSONALITY_LEN) return null;
   } else if (Object.hasOwn(values, key)) {
-    if (!(values[key as keyof typeof values] as readonly string[]).includes(raw)) return null;
+    if (!Object.hasOwn(values[key as keyof typeof values], raw)) return null;
   } else if (!["true", "false"].includes(raw)) return null;
   return { name, profile, raw };
 }

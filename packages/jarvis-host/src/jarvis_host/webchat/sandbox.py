@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import jarvis
-from jarvis import config
+from jarvis import config, contract
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis_host.modes import MODES
 from jarvis_host.webchat.reply_images import MAX_ENCODED_IMAGE, MAX_REPLY_IMAGES, clean_reply_image
@@ -384,7 +384,11 @@ def worker_command(
         "/jarvis/src",
         "--ro-bind",
         str(Path(jarvis.__file__).resolve().parents[1]),
-        "/jarvis/shared",
+        "/jarvis/packages/jarvis/src",
+        # The package's links into `contracts/` hold where both keep their places in the checkout.
+        "--ro-bind",
+        str(contract.FOLDER),
+        "/jarvis/contracts",
         "--ro-bind",
         sys.prefix,
         "/jarvis/venv",
@@ -443,7 +447,7 @@ def worker_command(
         "/run/profile",
         "--setenv",
         "PYTHONPATH",
-        "/jarvis/src:/jarvis/shared",
+        "/jarvis/src:/jarvis/packages/jarvis/src",
         "--setenv",
         "PATH",
         worker_path,

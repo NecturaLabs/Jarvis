@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 from urllib.parse import urlsplit
 
-from jarvis import config, paths
+from jarvis import config, contract, paths
 from jarvis.jsonutil import obj
 from jarvis.redact import MARK, redact
 
@@ -161,7 +161,7 @@ CATEGORIES = frozenset(
         "repeat",
     }
 )
-_OUTCOMES = frozenset({"done", "failed", "blocked", "stopped", "unconfirmed"})
+_OUTCOMES = frozenset(contract.CHOICES["step_outcome"])
 # The audit events that start a compaction, and the line the page shows while it runs (a
 # `status` step): it ends with the `compacted` event or the next step.
 COMPACTING = {
@@ -205,7 +205,9 @@ _INTERNAL = re.compile(
 )
 _HOME = re.compile(r"(?<![\w.:/\]-])/home/[^/\s'\"`]+")  # a path, not a web address's
 # Jarvis's own mounts in a profile's sandbox: its code, environment and the profile's state.
-_MOUNTS = re.compile(r"(?<![\w.\]/-])/(?:profile|jarvis/(?:src|shared|venv|bin))(?![\w.-])")
+_MOUNTS = re.compile(
+    r"(?<![\w.\]/-])/(?:profile|jarvis/(?:src|packages|contracts|venv|bin))(?![\w.-])"
+)
 _HIDDEN_PATH = "[jarvis]"
 _HIDDEN_ADDRESS = "[internal address]"
 _SHORTEST_SECRET = 6
@@ -714,7 +716,7 @@ class StepTrace:
             )
             label = f"{verb}{what} {before:,} to {after:,} tokens"
             if raw.get("failed"):
-                label = "Summary failed. Kept the previous context."
+                label = contract.TEXTS["compaction"]["failed"]
         else:
             self.offset = max((key for key in self.rows if key > 0), default=0)
             for row in self.rows.values():
@@ -766,16 +768,19 @@ class StepTrace:
         """Whether a step other than a thought was shown: the request did some work."""
         return any(row["action"] != "thought" and row["step_id"] > 0 for row in self.rows.values())
 
-    def saved(self) -> str:
+    def saved(self, *, stopped: bool = False) -> str:
         """Save confirmed outcomes, label unfinished attempts honestly, and stay within bounds.
+
+        A step still running was `stopped` with its request, or else its end is not known.
 
         When the steps are too long to keep whole, the longest outputs are cut first, then the
         oldest steps give up their arguments and results, then the oldest steps themselves.
         """
         if not self.rows:
             return ""
+        unfinished = "stopped" if stopped else "unconfirmed"
         rows: list[dict[str, object]] = [
-            {**row, "status": "unconfirmed"} if row["status"] == "running" else dict(row)
+            {**row, "status": unfinished} if row["status"] == "running" else dict(row)
             for row in self.rows.values()
         ]
         text = json.dumps(rows, ensure_ascii=False)

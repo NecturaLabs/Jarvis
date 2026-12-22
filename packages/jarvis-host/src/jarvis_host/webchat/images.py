@@ -21,6 +21,7 @@ from uuid import UUID, uuid4
 
 from PIL import Image
 
+from jarvis import contract
 from jarvis.files import write_atomic_bytes
 from jarvis.pictures import Picture, PictureError, prepare
 
@@ -28,8 +29,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
     from pathlib import Path
 
-MAX_IMAGE_BYTES = 10 * 1024 * 1024  # upload cap per picture
-MAX_IMAGES_PER_TURN = 4
+MAX_IMAGE_BYTES: int = contract.LIMITS["picture"]["bytes"]  # upload cap per picture
+MAX_IMAGES_PER_TURN: int = contract.LIMITS["picture"]["per_message"]
 MAX_PENDING_IMAGES = 16
 MAX_PENDING_BYTES = 64 * 1024 * 1024  # re-encoded pictures waiting, per profile
 PENDING_AGE_S = 86_400
@@ -37,7 +38,7 @@ UPLOADS_PER_WINDOW = 20  # per profile
 UPLOAD_WINDOW_S = 600.0
 DECODES = 2  # pictures decoded at once, across every profile
 MAX_WEB_PIXELS = 24_000_000  # refused before decoding; the desktop keeps `pictures.MAX_PIXELS`
-ALLOWED_MIMES = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"})
+ALLOWED_MIMES = frozenset(contract.CHOICES["picture_type"])
 _IMAGE_ID = re.compile(r"[0-9a-f]{32}")
 _EXT_BY_MIME = {"image/png": ".png", "image/jpeg": ".jpg"}
 _MIME_BY_EXT = {ext: mime for mime, ext in _EXT_BY_MIME.items()}

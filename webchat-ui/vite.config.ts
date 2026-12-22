@@ -81,6 +81,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),
+      "@contracts": path.resolve(__dirname, "../contracts"),
     },
   },
   base: "/",
@@ -110,6 +111,7 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    fs: { allow: [".", "../contracts"] },
     proxy: {
       "/api": API_PROXY,
       "/auth": API_PROXY,

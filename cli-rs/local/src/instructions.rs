@@ -50,7 +50,7 @@ pub fn guide(id: &str) -> Option<&'static str> {
     Some(match id {
         "project_repair" => include_str!("../guides/project_repair.md"),
         "security_guidance" => {
-            include_str!("../../../packages/jarvis/src/jarvis/prompts/skills/security-guidance.md")
+            jarvis_contracts::SECURITY_GUIDE
                 .split_once("\n---\n")
                 .expect("shipped skill has front matter")
                 .1

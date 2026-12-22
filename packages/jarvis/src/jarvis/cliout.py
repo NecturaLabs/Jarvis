@@ -16,6 +16,8 @@ import sys
 import tempfile
 from typing import TYPE_CHECKING, Any, TextIO
 
+from jarvis import contract
+
 if TYPE_CHECKING:
     import io
     from collections.abc import Generator, Sequence
@@ -26,7 +28,7 @@ _ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
 _NOTE = re.compile(r"^note:?\s+", re.IGNORECASE)
 WIDTH = 4  # the status column: "FAIL" and a space
 AGENT_ENV = "JARVIS_AGENT_FORMAT"  # set to 1 to have every command answer in the agent format
-_YES = frozenset({"1", "true", "yes", "on"})
+_YES = frozenset(contract.CHOICES["agent_format_on"])
 
 
 def agent_mode(*, asked: bool = False) -> bool:

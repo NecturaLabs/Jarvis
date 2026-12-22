@@ -13,8 +13,8 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parent.parent
 CLIENT = ROOT / "cli-rs"
-# Text written for both, and the only file the client takes from outside its own folder.
-SHARED = {ROOT / "packages/jarvis/src/jarvis/prompts/skills/security-guidance.md"}
+# What the client, the server and the page share: all the client takes from outside its own folder.
+CONTRACTS = ROOT / "contracts"
 TEXT = {".js", ".json", ".md", ".ps1", ".sh", ".sql", ".xml"}
 MODELS = {".bin", ".gguf", ".onnx", ".ort", ".pt", ".rten", ".safetensors", ".table", ".tflite"}
 # Commands that control the host's voice service, its web server or its settings.
@@ -78,7 +78,8 @@ def test_the_client_embeds_only_its_own_text() -> None:
     for source, argument in found:
         assert re.fullmatch(r'"[^"]+"', argument), f"{source}: name the file {argument} directly"
         file = (source.parent / argument.strip('"')).resolve()
-        assert file.is_relative_to(CLIENT) or file in SHARED, f"{source} embeds {file}"
+        own = file.is_relative_to(CLIENT) or file.is_relative_to(CONTRACTS)
+        assert own, f"{source} embeds {file}"
         assert file.suffix in TEXT or file.suffix == ".rs", f"{source} embeds {file}"
         file.read_text(encoding="utf-8")  # a model renamed to a text file is not text
 
@@ -103,7 +104,7 @@ def test_the_client_folder_holds_no_model() -> None:
 
 @pytest.mark.parametrize("name", ["catalog.json", "help.json"])
 def test_the_client_offers_no_host_command(name: str) -> None:
-    contract = json.loads((CLIENT / "contracts" / name).read_text(encoding="utf-8"))
+    contract = json.loads((CONTRACTS / name).read_text(encoding="utf-8"))
     if name == "help.json":
         assert HOST_COMMANDS.isdisjoint(contract["commands"])
         assert set(contract["help"]) == {"", *contract["commands"]}
@@ -111,9 +112,3 @@ def test_the_client_offers_no_host_command(name: str) -> None:
     offered = {tool["schema"]["function"]["name"] for tool in contract["tools"]}
     assert "read_file" in offered
     assert not {tool for tool in offered if tool.startswith("pc_")}
-
-
-def test_the_catalog_and_the_client_share_one_prompt() -> None:
-    catalog = json.loads((CLIENT / "contracts/catalog.json").read_text(encoding="utf-8"))
-    guide = (CLIENT / "local/guides/system.md").read_text(encoding="utf-8")
-    assert catalog["system"] == guide.rstrip()

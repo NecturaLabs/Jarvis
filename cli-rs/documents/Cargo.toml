@@ -6,6 +6,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
+jarvis-contracts = { path = "../contracts" }
 encoding_rs = "0.8.44"
 lopdf = { version = "0.48.0", default-features = false }
 regex = "1.13.2"

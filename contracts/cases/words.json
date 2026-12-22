@@ -1,0 +1,45 @@
+{
+  "tokens": [[0, "0"], [842, "842"], [1000, "1.0k"], [1234, "1.2k"], [12345, "12.3k"], [320000, "320.0k"], [1000000, "1.00M"], [12345678, "12.35M"]],
+  "bytes": [
+    [0, "0 B"], [512, "512 B"], [1000, "1.0 KB"], [1234, "1.2 KB"], [131072, "131.1 KB"], [1500000, "1.5 MB"],
+    [16777216, "16.8 MB"], [1000000000, "1.00 GB"], [5368709120, "5.37 GB"]
+  ],
+  "used": [[0, 100, "0%"], [1, 1000, "<1%"], [33, 100, "33%"], [2, 3, "67%"], [100, 100, "100%"], [120, 100, "120%"]],
+  "wait": [[0, "1 min"], [30, "1 min"], [61, "2 min"], [3600, "1 h"], [4320, "1 h 12 min"], [86400, "1 d"], [273600, "3 d 4 h"]],
+  "reset": [
+    { "now": "2026-12-01T17:00:00Z", "resets": "2026-12-01T18:40:00Z", "clock": "12h", "text": "6:40 PM" },
+    { "now": "2026-12-01T17:00:00Z", "resets": "2026-12-01T18:40:00Z", "clock": "24h", "text": "18:40" },
+    { "now": "2026-12-01T17:00:00Z", "resets": "2026-12-02T00:05:00Z", "clock": "12h", "text": "Wed 12:05 AM" },
+    { "now": "2026-12-01T17:00:00Z", "resets": "2026-12-07T09:05:00Z", "clock": "24h", "text": "Mon 09:05" },
+    { "now": "2026-12-01T17:00:00Z", "resets": "2026-12-08T12:00:00Z", "clock": "12h", "text": "2026-12-08 12:00 PM" }
+  ],
+  "said": [
+    { "now": "2026-12-01T18:00:00Z", "at": "2026-12-01T16:16:00Z", "clock": "12h", "text": "4:16 PM" },
+    { "now": "2026-12-01T18:00:00Z", "at": "2026-12-01T09:05:00Z", "clock": "24h", "text": "09:05" },
+    { "now": "2026-12-01T18:00:00Z", "at": "2026-11-30T21:56:00Z", "clock": "12h", "text": "Yesterday 9:56 PM" },
+    { "now": "2026-12-01T18:00:00Z", "at": "2026-11-28T09:05:00Z", "clock": "12h", "text": "Nov 28, 9:05 AM" },
+    { "now": "2026-12-01T18:00:00Z", "at": "2025-11-28T21:56:00Z", "clock": "24h", "text": "Nov 28, 2025, 21:56" }
+  ],
+  "reply": [
+    { "seconds": 0.35, "tokens_per_second": 42.4, "text": "Done in 1s · 42 TPS" },
+    { "seconds": 62.5, "tokens_per_second": 0.3, "text": "Done in 1m 3s · 1 TPS" },
+    { "seconds": 3723.4, "tokens_per_second": 80.6, "text": "Done in 1h 2m 3s · 81 TPS" }
+  ],
+  "note": [
+    { "event": { "type": "compacted", "before": 12345, "after": 3400 }, "text": "Compacted 12,345 to 3,400 tokens" },
+    { "event": { "type": "compacted", "before": 1200, "after": 950, "conversation": true, "trimmed": true }, "text": "Trimmed conversation 1,200 to 950 tokens" },
+    { "event": { "type": "compacted", "before": 98765, "after": 40000, "estimated": true }, "text": "Compacted work 98,765 to 40,000 tokens" },
+    { "event": { "type": "compacted", "before": 10, "after": 10, "failed": true }, "text": "Summary failed. Kept the previous context." },
+    { "event": { "type": "resumed" }, "text": "Resumed after a restart" }
+  ],
+  "title": [
+    ["  Will it\train\n tomorrow? ", "Will it rain tomorrow?"],
+    ["zero\u200bwidth \ufeffmark", "zerowidth mark"],
+    ["next\u0085line\u001funit", "next line unit"],
+    [" \u0000 ", "New chat"],
+    ["wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww cut", "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"],
+    ["éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé", "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"]
+  ],
+  "model": [["Qwen4-35B-A3B", "Qwen 4"], ["gemma_3.5", "Gemma 3.5"], ["llama v3 large", "Llama 3"], ["folder/qwen4", ""], ["qwen4b", ""]],
+  "stars": [["2*3*4 = 24", "2*3*4 = 24"], ["2**3 and 4**5", "2**3 and 4**5"], ["x = 2*3", "x = 2*3"]]
+}

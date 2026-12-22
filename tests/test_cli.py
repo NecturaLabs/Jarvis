@@ -4663,6 +4663,7 @@ def test_voice_lists_and_selects_a_configured_rvc_voice(
     assert result["voice"] == "rvc:example"
     assert result["voices"][-1] == {
         "id": "rvc:example",
+        "name": "example",
         "accent": "",
         "gender": "",
         "grade": "RVC",

@@ -1,3 +1,4 @@
+import { artifact_kind, artifact_share } from "@contracts/choices.json";
 import { useWorkspaceTime } from "@/lib/sentTime";
 import { failureText } from "@/lib/connection";
 import { useListReturn } from "@/lib/useListReturn";
@@ -17,6 +18,7 @@ import { ActionsSkeleton, Bar, DocumentSkeleton, FilesListSkeleton } from "@/com
 import { ArtifactArt, EmptyState } from "@/components/ui/empty-state";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { API, formatBytes } from "@/lib/api";
+import { optionsOf } from "@/lib/choices";
 import { keepShape } from "@/lib/shape";
 import { ARTIFACT_KINDS, artifactRows, artifactTitle, type ArtifactOrder } from "@/lib/artifactRows";
 import { cn, keepUnits } from "@/lib/utils";
@@ -32,9 +34,9 @@ import type {
 } from "@/types";
 
 const SHARE_MODES: { id: ArtifactShareMode; label: string; hint: string }[] = [
-  { id: "private", label: "Only you", hint: "Nobody else can open it." },
-  { id: "public", label: "Anyone with the link", hint: "Read only, with no sign-in." },
-  { id: "whitelist", label: "People you choose", hint: "Read only, after they sign in." },
+  { id: "private", label: artifact_share.private, hint: "Nobody else can open it." },
+  { id: "public", label: artifact_share.public, hint: "Read only, with no sign-in." },
+  { id: "whitelist", label: artifact_share.whitelist, hint: "Read only, after they sign in." },
 ];
 
 const SHARED = { private: "", public: "Public", whitelist: "Shared" } as const satisfies Record<ArtifactShareMode, string>;
@@ -394,7 +396,7 @@ export function ArtifactsView({
   const copiedLink = feedback?.key === shareFullUrl ? feedback : null;
   const rows = React.useMemo(() => artifactRows(items, query, category, order), [items, query, category, order]);
   // The kinds there are, and the chosen one even once its last artifact is gone.
-  const kinds = ARTIFACT_KINDS.filter(({ id }) => id === category || items.some((item) => item.category === id));
+  const kinds = ARTIFACT_KINDS.filter(({ value }) => value === category || items.some((item) => item.category === value));
   const none = loaded && !items.length && !listError && !creating && !detailPath;
   const opened = items.find((item) => item.path === detailPath);
 
@@ -470,7 +472,7 @@ export function ArtifactsView({
                 <div className="site-control">
                   <select id="new-artifact-type" value={newCategory} className="setting-select"
                     onChange={(e) => setNewCategory(e.target.value as ArtifactCategory)}>
-                    {ARTIFACT_KINDS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                    {ARTIFACT_KINDS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
                   </select>
                 </div>
               </div>
@@ -479,9 +481,7 @@ export function ArtifactsView({
                 <div className="site-control">
                   <select id="new-artifact-format" value={newKind} className="setting-select"
                     onChange={(e) => setNewKind(e.target.value as ArtifactKind)}>
-                    <option value="markdown">Markdown</option>
-                    <option value="html">HTML</option>
-                    <option value="code">Code</option>
+                    {optionsOf(artifact_kind).map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
                   </select>
                 </div>
               </div>
@@ -536,7 +536,7 @@ export function ArtifactsView({
                     <ListFilter aria-hidden="true" className="pointer-events-none absolute start-2.5" />
                     <select value={category} aria-label="Filter by type" title="Filter by type" onChange={(e) => setCategory(e.currentTarget.value as ArtifactCategory | "")}>
                       <option value="">All types</option>
-                      {kinds.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                      {kinds.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
                     </select>
                   </label>
                 ) : null}
@@ -563,7 +563,7 @@ export function ArtifactsView({
                 {rows.map((item) => {
                   const active = detailPath === item.path;
                   const Icon = kindIcon(item.kind);
-                  const type = ARTIFACT_KINDS.find(({ id }) => id === item.category)?.label;
+                  const type = ARTIFACT_KINDS.find(({ value }) => value === item.category)?.label;
                   return (
                     <li key={item.path} className="file-entry">
                       <button type="button" data-entry={item.path} aria-current={active || undefined} className="file-open"

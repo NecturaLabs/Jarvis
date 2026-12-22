@@ -1,3 +1,4 @@
+import { about } from "@contracts/commands.json";
 import { PreviewCache, type FileLayout } from "@/lib/fileBrowser";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { allowedView, type Draft, ChatDrafts, ImageSend, VIEW_NAMES, previewImage, readDestination, workspaceUrl } from "@/lib/workspaceState";
@@ -1896,37 +1897,37 @@ export function App() {
 
   const slashCommands = React.useMemo<SlashCommand[]>(() => {
     const list: SlashCommand[] = [
-      { name: "/help", about: "List available slash commands and shortcuts" },
-      { name: "/new", about: "Start a new conversation" },
-      { name: "/compact", about: "Summarize earlier turns (optional focus)", hint: "[focus]" },
-      { name: "/context", about: "Show current context window usage" },
-      { name: "/status", about: "Show service status and last reply speed" },
-      { name: "/memory", about: "Open saved memories" },
-      { name: "/copy", about: "Copy the last assistant reply" },
-      { name: "/export", about: "Download this chat as a Markdown file" },
-      { name: "/display", about: "Choose how replies appear", hint: "[streamed|blocks]", choices: ["streamed", "blocks"] },
-      { name: "/theme", about: "Switch theme", hint: "[system|dark|light]", choices: ["system", "dark", "light"] },
-      { name: "/accessibility", about: "Open the appearance settings" },
-      { name: "/diagnostics", about: "Open the diagnostics in settings" },
+      { name: "/help", about: about["/help"] },
+      { name: "/new", about: about["/new"] },
+      { name: "/compact", about: about["/compact"], hint: "[focus]" },
+      { name: "/context", about: about["/context"] },
+      { name: "/status", about: about["/status"] },
+      { name: "/memory", about: about["/memory"] },
+      { name: "/copy", about: about["/copy"] },
+      { name: "/export", about: about["/export"] },
+      { name: "/display", about: about["/display"], hint: "[streamed|blocks]", choices: ["streamed", "blocks"] },
+      { name: "/theme", about: about["/theme"], hint: "[system|dark|light]", choices: ["system", "dark", "light"] },
+      { name: "/accessibility", about: about["/accessibility"] },
+      { name: "/diagnostics", about: about["/diagnostics"] },
     ];
     if (profile?.sandbox) {
-      list.splice(4, 0, { name: "/files", about: "Open your files" });
-      list.splice(list.length - 2, 0, { name: "/settings", about: "Open settings" });
+      list.splice(4, 0, { name: "/files", about: about["/files"] });
+      list.splice(list.length - 2, 0, { name: "/settings", about: about["/settings"] });
       if (profile.spotify !== false || profile.login?.discord || profile.login?.google) {
-        list.splice(list.length - 2, 0, { name: "/connections", about: "Manage sign-in links and Spotify" });
+        list.splice(list.length - 2, 0, { name: "/connections", about: about["/connections"] });
       }
     }
     if (profile?.owner && !profile.local) {
-      list.splice(list.length - 2, 0, { name: "/whitelist", about: "Manage who can use Jarvis" });
+      list.splice(list.length - 2, 0, { name: "/whitelist", about: about["/whitelist"] });
     }
     if (profile?.speech) {
-      list.splice(4, 0, { name: "/speak", about: "Turn spoken replies on or off", hint: "[on|off]", choices: ["on", "off"] });
+      list.splice(4, 0, { name: "/speak", about: about["/speak"], hint: "[on|off]", choices: ["on", "off"] });
     }
     if (profile?.vision) {
-      list.splice(4, 0, { name: "/image", about: "Attach an image for Jarvis to read" });
+      list.splice(4, 0, { name: "/image", about: about["/image"] });
     }
     if (profile && !profile.local) {
-      list.push({ name: "/logout", about: "Sign out" });
+      list.push({ name: "/logout", about: about["/logout"] });
     }
     return list;
   }, [profile]);

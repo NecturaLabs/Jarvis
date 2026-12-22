@@ -1,3 +1,4 @@
+import { question } from "@contracts/texts.json";
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -7,27 +8,40 @@ interface Question {
   options: string[];
 }
 
-// Parse only complete assistant replies. Ordinary lists and partial streams stay text.
-export function questionsFor(reply: string): Question[] {
-  const normalized = reply.trim().replace(/\?\r?\n\s*\r?\n(?=1\. )/g, "?\n");
-  const groups = normalized.split(/\r?\n\s*\r?\n/);
-  if (groups.length > 5) return [];
+/**
+ * The questions that end a complete reply, and the reply before them, such as a report. The
+ * terminal client reads them the same way (`clarification` in cli-rs/terminal/src/menu.rs).
+ * Ordinary lists and partial streams stay text.
+ */
+export function splitQuestions(reply: string): { before: string; questions: Question[] } {
+  const none = { before: reply, questions: [] };
+  const lines = reply.trim().split(/\r?\n/);
+  const spaced = lines.map((line) => (line.trim() ? line : "")).join("\n").replaceAll("?\n\n1. ", "?\n1. ")
+    .replace(/^.*\?[^\S\n]*\n(?=1\. )/gm, "\n$&");
+  const blocks = spaced.split("\n\n").map((block) => block.trim()).filter(Boolean);
+  const start = blocks.findIndex((block) => block.includes(" (Recommended)"));
+  const groups = start < 0 ? [] : blocks.slice(start);
+  if (!groups.length || groups.length > 5) return none;
   const questions: Question[] = [];
   for (const group of groups) {
-    const [title, ...rows] = group.split(/\r?\n/).map(line => line.trim());
-    if (!title?.endsWith("?") || /^[!/]/.test(title) || rows.length < 3 || rows.length > 8) return [];
+    const [title, ...rows] = group.split("\n").map((line) => line.trim());
+    if (!title?.endsWith("?") || /^[!/]/.test(title) || rows.length < 3 || rows.length > 8) return none;
     const options: string[] = [];
     for (const [i, row] of rows.entries()) {
       const prefix = `${i + 1}. `;
-      if (!row.startsWith(prefix) || row.endsWith(" (Recommended)") !== (i === 0)) return [];
+      if (!row.startsWith(prefix) || row.endsWith(" (Recommended)") !== (i === 0)) return none;
       const label = row.slice(prefix.length).replace(/ \(Recommended\)$/, "").trim();
-      if (!label || options.includes(label)) return [];
+      if (!label || options.includes(label)) return none;
       options.push(label);
     }
     questions.push({ title, options });
   }
-  return questions;
+  const first = lines.findIndex((line) => line.includes(" (Recommended)"));
+  const title = lines.slice(0, first).findLastIndex((line) => line.trim() === questions[0].title);
+  return { before: lines.slice(0, title).join("\n").trimEnd(), questions };
 }
+
+export const questionsFor = (reply: string): Question[] => splitQuestions(reply).questions;
 
 const MARK = " My answer: ";
 
@@ -93,7 +107,7 @@ export function Clarification({ questions, send, reply, blocked }: {
             {own && <p className="mt-1 rounded-lg border border-border bg-accent-tint px-3 py-2 [overflow-wrap:anywhere]">{chosen}</p>}
             {!settled && <input name={`text${i}`} value={custom[i] ?? ""} maxLength={1000}
               onChange={event => setCustom({ ...custom, [i]: event.target.value })}
-              aria-label={`Describe your own answer to ${title}`} placeholder="Describe what you want instead…"
+              aria-label={`Describe your own answer to ${title}`} placeholder={question.own_answer}
               className="mt-1 min-h-11 min-w-0 rounded-lg border border-border bg-transparent px-3" />}
           </fieldset>
         );
