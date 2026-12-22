@@ -229,6 +229,9 @@ fn carry_out(mut rt: Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Value {
             json!({"outcome":"failed","code":"revoked","error":"The access to this request ended."})
         }
         Ok(reply) => json!({"outcome":"completed","reply":reply}),
+        Err(_) if link.over() => {
+            json!({"outcome":"failed","code":"ended","error":"The process was told to end."})
+        }
         Err(_) if stopped => json!({"outcome":"stopped"}),
         Err(error) => {
             let code = error

@@ -133,7 +133,7 @@ pub struct Resume {
     /// Results that arrived after the checkpoint, by the `call` of their `tool_call`.
     #[serde(default)]
     pub finished: HashMap<String, Map<String, Value>>,
-    /// The `call` of an `approve` that got no yes.
+    /// The `call` of an `approve` that is still unanswered.
     #[serde(default)]
     pub waiting: Option<String>,
 }

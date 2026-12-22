@@ -84,6 +84,11 @@ impl Link {
         link
     }
 
+    /// The process was told to end or lost the other side, which is no stop by the user.
+    pub fn over(&self) -> bool {
+        self.gone.load(Ordering::Acquire)
+    }
+
     pub fn active(&self) -> bool {
         !self.revoked.load(Ordering::Acquire) && !self.gone.load(Ordering::Acquire)
     }

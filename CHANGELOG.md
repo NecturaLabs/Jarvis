@@ -1177,8 +1177,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   steps. The thinking now goes first, and calls and results stay whole. Notes that run a little long are kept, too.
 - The CLI no longer tries to lint its change when you asked it not to run commands.
 - A CLI page preview that closed after a pause can be opened again. That was refused as a repeat.
-- If you sign out or withdraw the folder's trust while the CLI asks to open a page preview, a yes no longer opens it. It
-  also stops naming the chat and repeating a lost model call.
+- If you sign out or withdraw the folder's trust while the CLI asks to open a page preview, a yes no longer opens it.
+  The CLI then no longer names the chat or repeats a lost model call either.
+- Words you add while the CLI works are no longer lost when they arrive just after an empty or rejected reply.
 - The CLI can run the same test again after it fixes a file. Before, the second run was refused as a repeat.
 - A CLI answer that reaches the length limit keeps its text and says so, and a file too long for one answer is
   written in parts. Both used to end the request with an error.

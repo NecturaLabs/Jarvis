@@ -725,6 +725,47 @@ fn a_refusal_outlives_a_restart() {
 }
 
 #[test]
+fn a_no_that_arrives_after_the_checkpoint_counts_in_the_next_process() {
+    let cut = cut_at("tool_call", "there", "yolo");
+    let no = json!({"ok":false,"started":false,"reason":"denied","text":"The user said no."});
+    let mut other = cut.taken_up(json!({"finished":{cut.call.as_str().unwrap():no}}));
+    let call = other.past_checkpoints("model_call");
+    assert!(last(&call).contains("The user said no."));
+    assert!(!offered(&call).contains(&"run_command"));
+}
+
+#[test]
+fn words_added_after_an_empty_reply_stay() {
+    let mut other = Other::ready();
+    let start = json!({"tools":tools(&["run_command"], "there"),"mode":"yolo",
+        "abilities":serde_json::from_str::<Value>(KEEPS).unwrap()});
+    other.start("r1", "Build it", start.clone());
+    let call = other.past_checkpoints("model_call");
+    other.says(&call, "");
+    let call = other.past_checkpoints("model_call");
+    other.say(json!({"type":"steer","request":"r1","id":"m7","text":"In Brest, please"}));
+    std::thread::sleep(Duration::from_millis(50));
+    other.says(&call, "Fine.");
+    other.past_checkpoints("steered");
+    let call = other.past_checkpoints("model_call");
+    other.asks_for(&call, "run_command", &json!({"command":"touch made"}));
+    let kept = other.next("checkpoint");
+    let state = kept["state"].clone();
+    let mut again = Cut { start, state, call }.taken_up(json!({}));
+    other.stored(&kept);
+    let ask = other.past_checkpoints("tool_call");
+    other.answer(
+        &ask,
+        "tool_result",
+        json!({"result":{"ok":true,"text":"Built"}}),
+    );
+    for other in [&mut other, &mut again] {
+        let call = other.past_checkpoints("model_call");
+        assert!(call["body"].to_string().contains("In Brest, please"));
+    }
+}
+
+#[test]
 fn a_checkpoint_cannot_change_what_start_allows() {
     let mut cut = cut_at("tool_call", "there", "yolo");
     for (key, value) in [("mode", "ask"), ("effort", "high")] {
@@ -895,6 +936,8 @@ fn the_commands_end_when_the_process_is_told_to_or_nobody_listens() {
     let told = Command::new("kill").args(["-TERM", &engine]).status();
     assert!(told.unwrap().success());
     dies(&pid, Duration::from_secs(3));
+    // The user did not stop it, so it can go on in another process.
+    assert_eq!(other.rest().last().unwrap()["code"], "ended");
     assert_eq!(other.ends(), Some(0));
 
     let mut command = Command::new(env!("CARGO_BIN_EXE_jarvis-engine"));
@@ -911,10 +954,23 @@ fn the_commands_end_when_the_process_is_told_to_or_nobody_listens() {
 }
 
 #[test]
-fn a_tool_there_names_the_yes_it_was_given() {
+fn a_tool_there_names_only_the_yes_it_was_given() {
     let mut other = Other::ready();
-    let start = json!({"tools":tools(&["use_tools","site_change"], "there")});
-    other.start("r1", "Stop sharing my site show", start);
+    let mut list = tools(&["use_tools", "site_change"], "there");
+    let here = json!({"name":"run_command","runs":"here"});
+    list.as_array_mut().unwrap().push(here);
+    other.start(
+        "r1",
+        "Build it, then stop my site show",
+        json!({"tools":list}),
+    );
+    other.calls("run_command", json!({"command":"touch made"}));
+    let ask = other.next("approve");
+    other.answer(
+        &ask,
+        "approval",
+        json!({"hash":ask["hash"],"answer":"once"}),
+    );
     other.calls("use_tools", json!({"groups":["sites"]}));
     let args = json!({"action":"stop","site":"show"});
     other.calls("site_change", args.clone());

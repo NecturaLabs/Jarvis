@@ -34,6 +34,8 @@ impl<H: Host> Runtime<H> {
     /// Take in what the user added since the request began.
     fn steer(&mut self, progress: &mut Progress, words: Vec<String>) {
         for steer in words {
+            // What was said before it stays, or a later call would take these words away with it.
+            progress.rejected = None;
             progress.continuation.clear();
             progress.continuations = 0;
             self.host.user_words(&steer);
@@ -420,7 +422,13 @@ impl<H: Host> Runtime<H> {
             // It was running when the last checkpoint was made, and Jarvis started again since.
             let kept = (progress.running.as_deref() == Some(uid)).then(|| {
                 progress.running = None;
-                finished.get(uid).cloned().unwrap_or_else(interrupted)
+                let result = finished.get(uid).cloned().unwrap_or_else(interrupted);
+                // The process that heard the no is gone.
+                progress.state.denied |= matches!(
+                    result["reason"].as_str(),
+                    Some("denied" | "edit_denied" | "refused")
+                );
+                result
             });
             if kept.is_none() && self.abilities.checkpoints && acts(name) {
                 progress.running = Some(uid.to_owned());

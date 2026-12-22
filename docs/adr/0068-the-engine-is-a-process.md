@@ -44,8 +44,8 @@ request, which starts from nothing but its own `start`. Another user gets anothe
 engine cannot show one user's words to another.
 
 **What the other side checks for itself.** In the web, a command in the sandbox runs as the same user as the
-engine. On Linux such a program could open the engine's input and output through `/proc`, also one that an
-earlier command left behind. The process therefore works in a folder only when its user cannot read the program
+engine. On Linux a command, or a program that an earlier command left behind, could open the engine's
+input and output through `/proc`. The process therefore works in a folder only when its user cannot read the program
 file, which makes Linux close it from its first moment. The web server still treats every message as if
 the sandbox's user had written it. The other side:
 
@@ -66,8 +66,8 @@ the sandbox's user had written it. The other side:
 11. ends everything in the sandbox after a stop, a sign-out or the end of the process, since a killed process cannot
     stop its commands and a command can detach itself
 
-The engine distrusts the other side in one respect: it drops `tool_outcome`, `model_text` and `own_words` from
-results, which only its own tools may set.
+The engine checks what it receives as well. For example, it drops `tool_outcome`, `model_text` and `own_words`
+from results, as only its own tools may set them.
 
 **Restarts.** With `checkpoints` on, the engine sends its state at each step and around each action, and an action
 waits until the other side has stored it. After a restart another process goes on from there, in the same mode and

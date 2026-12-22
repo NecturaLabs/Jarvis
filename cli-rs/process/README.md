@@ -9,20 +9,21 @@ jarvis-engine [--folder PATH --state PATH]
 ```
 
 `--folder` is the project the file and shell tools work in, and `--state` a private folder outside it.
-Starting the process with a folder grants access to it. Then:
+Starting the process with a folder grants it access to that folder. Whoever does so must also:
 
-- On Linux, install the program so that the user who runs it cannot read or change its file: another owner and mode
+- on Linux, install the program so that the user who runs it cannot read or change its file: another owner and mode
   0711. The system then keeps that user's other programs, which commands may have left behind, from opening its
   input and output from the first moment. The process refuses a folder otherwise.
-- Start it directly, not through a shell, which would hold the same input and output in the open.
-- Start it without secrets in its environment, which commands inherit. Set `TMPDIR` to a folder of the user's own.
-- After a stop, a sign-out or the end of the process, end what is left in the sandbox. A killed process cannot
+- start it directly, not through a shell, which would hold the same input and output in the open.
+- start it without secrets in its environment, which commands inherit. Set `TMPDIR` to a folder of the user's own.
+- after a stop, a sign-out or the end of the process, end what is left in the sandbox. A killed process cannot
   stop its commands, and a command can detach itself.
 
 ## The line
 
 Both sides write one JSON object per line. Every message has a `type`, and all but `hello` and `error` carry
-the `request` they belong to. An answer repeats the `id` of its question.
+the `request` they belong to. An answer repeats the `id` of its question. `call` names the tool call that a
+question is about. It is null unless `checkpoints` is on and the tool changes something.
 
 To the engine:
 
@@ -47,12 +48,12 @@ From the engine:
 |---|---|---|
 | `hello` | `version`, `engine` | The version in use |
 | `model_call` | `id`, `body`, `timeout_ms` | Get a reply from the model |
-| `tool_call` | `id`, `call`, `name`, `args`, `approved`, `outside`, `reviewed`, `automatic` | Run a tool. `approved` lists the hashes of the approvals given for it. `outside` holds what was read since the last call from the web, Spotify, previews and other parts of the request, not from files or commands |
+| `tool_call` | `id`, `call`, `name`, `args`, `approved`, `outside`, `reviewed`, `automatic` | Run a tool. `approved` lists the hashes of the approvals given for it. `outside` holds what was read since the last call from the web, Spotify, previews, remote files and parts that are not the user's, but no ordinary result of a file tool or command |
 | `read_results` | `id`, `found`, `query`, `count` | Open the first pages of a search |
-| `approve` | `id`, `call`, `hash`, `action` | Ask the user about exactly this action. `hash` is the SHA-256 of its JSON in UTF-8 with sorted keys, no spaces and no escaped letters |
+| `approve` | `id`, `call`, `hash`, `action` | Ask the user about exactly this action. `hash` is the SHA-256, in lowercase hex, of its JSON in UTF-8 with sorted keys, no spaces between tokens and no escapes for letters outside ASCII |
 | `cancel` | `id` | The answer is no longer needed. Stop the work. A tool has two seconds to say how it ended |
-| `steered` | `ids` | These words were taken in, with `checkpoints` once a checkpoint holds them. What is not confirmed before `finish` was not read |
-| `event` | `event` | What to show: progress, calls, and `draft`, whose `text` replaces the answer from character `from` |
+| `steered` | `ids` | The engine took in these words. With `checkpoints` it says so once a checkpoint holds them. What is not confirmed before `finish` was not read |
+| `event` | `event` | What to show: progress, calls, and `draft`, whose `text` replaces the answer from position `from`, counted in Unicode characters |
 | `audit` | `event` | A decision or result, for the log |
 | `checkpoint` | `state`, `id` | Store this to go on after a restart. With an `id` an action waits for `saved` |
 | `alive` | | Every ten seconds during a request |
@@ -60,7 +61,7 @@ From the engine:
 | `error` | `text` | The line cannot be trusted. The process ends with status 2 |
 
 A late answer to a cancelled question, or anything late for the request that just ended, is ignored. A `start`
-may be 64 MiB, a result 16 MiB and any other message 256 KiB.
+may be 64 MiB, a `model_result`, `tool_result` or `pages` 16 MiB and any other message 256 KiB.
 
 At the end of its input, or on SIGTERM, the process stops its commands and exits.
 
@@ -72,22 +73,23 @@ At the end of its input, or on SIGTERM, the process stops its commands and exits
 
 - **Parts.** Each has `text` and `origin`. Only `user` counts as the user's own words. Any other origin reaches the
   model as data, and the tools refuse a target that only such text names.
-- **Tools.** Each has a `name` and `runs`, `here` or `there`. What is not listed is refused. That includes
-  `use_tools`, without which the model cannot open the groups of optional tools, `todo_write` and `no_action`.
-  The engine answers these three itself, so it does not matter where they run.
+- **Tools.** Each has a `name` and `runs`, `here` or `there`. What is not listed is refused. This
+  also applies to `use_tools`, `todo_write` and `no_action`. The engine answers these three itself, so either side
+  is fine. Without `use_tools` the model cannot open the groups of optional tools.
 - **Abilities** are off unless named ([`abilities.rs`](../engine/src/abilities.rs)).
-- **Modes** are `ask`, `auto_edit`, `plan`, `read_only` and `yolo`.
+- **Modes** are `ask`, `auto_edit`, `plan`, `read_only` and `yolo`. **Efforts** are `none`, `low`, `medium` and `high`.
 - **Instructions, notes and the chat** come from the other side only. The process reads none from the folder.
 
 `finish` has an `outcome`: `completed` with `reply`, `stopped`, or `failed` with `code` and `error`. The code is
-`invalid_start`, `revoked`, `no_answer`, `invalid_response`, one from `model_error`, or empty. It also has the `turn` to append to
+`invalid_start`, `revoked`, `ended` (the process was told to end, so another can go on), `no_answer`, `invalid_response`, one from `model_error`, or empty. Except after `invalid_start`, `finish` also has the `turn` to append to
 the chat (null when there is none), the `chat` fields that may have changed, `receipts` and `checks`.
 
 To go on after a restart, send the same `start` with `resume`. The mode and the effort must be those of the checkpoint.
 
 - `checkpoint`: the last `state`
 - `finished`: each result that arrived after it, under the `call` of its `tool_call`
-- `waiting`: the `call` of an `approve` that got no yes. The user is asked again
+- `waiting`: the `call` of an `approve` that is still unanswered. The user is asked again. For a no, put a result with
+  `ok` false and the `reason` `denied` in `finished`
 
 An action that was running, and of which neither says anything, is reported to the model as unknown and not repeated.
 

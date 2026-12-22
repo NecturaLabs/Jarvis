@@ -246,6 +246,8 @@ impl Tools for Program {
         } else {
             local.execute(name, args, outside, cancel, approve)
         };
+        // What was approved for it says nothing about a call there.
+        self.link.approved();
         // The tools here keep their own record. The other side gets the same one.
         self.audit(&result["tool_outcome"])?;
         Ok(result)
