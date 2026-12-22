@@ -250,7 +250,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume` and `hush`, and `speed`,
   `pc-audio` and `wake` without a value answer in milliseconds. A Rust program answers them, and Python does everything
   else as before, also when that program is missing or does not run. Ctrl+C now ends `pause`, `resume` and `hush` at once
-  when the voice service does not answer.
+  when the voice service does not answer, and they wait ten seconds for the whole answer, not for each part of it.
 - A long request goes on when its earlier work cannot be summarized: the oldest steps are left out, and the model is
   told so. It ended with an error before in the terminal client, in Coding chats on the web and on the Rust engine.
 - Reports saved as HTML artifacts work as they were made when you preview or share them: their styles show and the

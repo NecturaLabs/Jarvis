@@ -3,7 +3,7 @@
 
 use std::{
     env, fs,
-    io::{ErrorKind, Read as _, Write as _},
+    io::{self, ErrorKind, Read as _, Write as _},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -24,7 +24,7 @@ use crate::{
 /// How long the whole answer may take here. It takes milliseconds. Python then asks once more, and
 /// says what is wrong after its own wait, so this one is short.
 const ANSWER: Duration = Duration::from_millis(500);
-/// More than any status.
+/// More than any answer.
 const LONGEST: usize = 1 << 20;
 
 /// The answer and the exit code, or `None` for Python.
@@ -115,25 +115,27 @@ fn ask() -> Option<Option<Map<String, Value>>> {
     let end = Instant::now() + ANSWER;
     service.set_write_timeout(Some(ANSWER)).ok()?;
     service.write_all(b"{\"command\": \"status\"}\n").ok()?;
+    let line = first_line(&mut service, end).ok()?;
+    serde_json::from_slice(&line).ok().map(Some)
+}
+
+/// The line the service answers. However slowly its parts come, the last one comes before `end`.
+pub fn first_line(service: &mut UnixStream, end: Instant) -> io::Result<Vec<u8>> {
     let mut read = Vec::new();
     let mut part = [0; 4096];
-    while !read.contains(&b'\n') {
-        // However slowly the parts come, they come within the same half second.
-        let left = end.checked_duration_since(Instant::now())?;
-        service
-            .set_read_timeout(Some(left.max(Duration::from_millis(1))))
-            .ok()?;
-        match service.read(&mut part).ok()? {
-            0 => break,
-            more => read.extend_from_slice(&part[..more]),
-        }
-        if read.len() > LONGEST {
-            return None;
+    while !read.contains(&b'\n') && read.len() < LONGEST {
+        let left = end.checked_duration_since(Instant::now());
+        let left = left.ok_or(ErrorKind::TimedOut)?;
+        service.set_read_timeout(Some(left.max(Duration::from_millis(1))))?;
+        match service.read(&mut part) {
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Ok(0) => break,
+            more => read.extend_from_slice(&part[..more?]),
         }
     }
-    serde_json::from_slice(read.split(|&byte| byte == b'\n').next()?)
-        .ok()
-        .map(Some)
+    let end = read.iter().position(|&byte| byte == b'\n');
+    read.truncate(end.unwrap_or(read.len()));
+    Ok(read)
 }
 
 /// The running voice service, at its socket. `None` when none runs.

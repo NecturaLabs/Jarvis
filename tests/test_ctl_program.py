@@ -1050,6 +1050,22 @@ def test_how_long_the_spotify_login_lasts_is_told(
     assert shown.splitlines()[2] == said
 
 
+@pytest.mark.parametrize("token", ["access_token", "refresh_token"])
+@pytest.mark.parametrize("held", [None, "", 1])
+def test_a_spotify_login_without_one_of_its_tokens_is_left_to_python(
+    environment: Path, state: Path, units: Units, token: str, held: object
+) -> None:
+    units("inactive", "inactive")
+    login: dict[str, object] = {"access_token": "a", "refresh_token": "b", "expires_at": 1}
+    write_private_json(state / "spotify-token.json", login)
+    assert _ask(environment).returncode == 0
+
+    login[token] = held
+    write_private_json(state / "spotify-token.json", login)
+
+    assert _ask(environment).returncode == 7
+
+
 @pytest.mark.parametrize("name", ["pc-audio-authority.json", "spotify-token.json"])
 @pytest.mark.parametrize("holds", ["", "[]", '{"version": 2}', "open to others", "a link"])
 def test_a_private_file_that_is_not_as_written_is_left_to_python(
