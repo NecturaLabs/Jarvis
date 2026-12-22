@@ -29,7 +29,8 @@ on Linux with PipeWire.
 **What is heard.** Only the playing streams of the named apps, each recorded by a recorder tied to it. A recorder's
 sound counts only after PipeWire shows that nothing else feeds it. The microphone is never used, and what Jarvis
 itself plays is left out. In a private PipeWire 1.6.12 on 2026-12-22, a recorder tied this way ignored an order to move to
-another stream, and one without the tie moved. Speech goes to the signed-in server, as it does for hands-free listening. Speech without the
+another stream, and one without the tie moved. A recorder also ends when Jarvis is killed, through
+`setpriv` of util-linux. Speech goes to the signed-in server, as it does for hands-free listening. Speech without the
 wake word is dropped there. The client says so at each start, and that the people in the call should know.
 
 **Fixed at the start.** No other mode, resumed chat, one-shot request or command leads in or out. The chat is saved as its own

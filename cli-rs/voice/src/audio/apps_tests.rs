@@ -1,4 +1,4 @@
-use super::*;
+use super::{super::platform::tests::left_by_a_killed_program, *};
 use serde_json::json;
 use std::{fs::OpenOptions, io::Write, path::Path};
 
@@ -191,20 +191,25 @@ struct Pretend {
 }
 impl Pretend {
     fn new() -> Self {
+        Self::with("while cat tone; do sleep 0.03; done")
+    }
+    /// The recorder does this once it left its process ID.
+    fn with(play: &'static str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("graph"), "").unwrap();
         fs::write(dir.path().join("tone"), tone(7)).unwrap();
         let shell = |dir: &Path, script: &str| {
-            let mut command = Command::new("/bin/sh");
+            let mut command = tool("sh").unwrap();
             command.args(["-c", script]).current_dir(dir);
             quiet(command)
         };
         let (at, to) = (dir.path().to_owned(), dir.path().to_owned());
         let programs = Programs {
             pause: PAUSE,
-            watch: Box::new(move || Some(shell(&at, "exec tail -c +1 -f graph"))),
+            watch: Box::new(move || {
+                Some(shell(&at, "echo $$ > watcher; exec tail -c +1 -f graph"))
+            }),
             record: Box::new(move |serial| {
-                let play = "while cat tone; do sleep 0.03; done";
                 Some(shell(&to, &format!("echo $$ >> pid.{serial}; {play}")))
             }),
         };
@@ -243,6 +248,23 @@ impl Pretend {
         self.frames.try_recv().is_err()
     }
 }
+
+#[test]
+fn nothing_records_an_app_after_the_program_was_killed() {
+    let test = "audio::apps::tests::nothing_records_an_app_after_the_program_was_killed";
+    let left = left_by_a_killed_program(test, 2, |dir| {
+        // An app that says nothing: its recorder writes nothing and notices no closed pipe.
+        let pretend = Pretend::with("exec sleep 60");
+        pretend.say(json!([node(1, "discord", 50, json!({}))]));
+        let recorder = pretend.recorders("1001", 1)[0];
+        let watcher = fs::read_to_string(pretend.dir.path().join("watcher")).unwrap();
+        fs::write(dir.join("pid.recorder"), recorder.to_string()).unwrap();
+        fs::write(dir.join("pid.watcher"), watcher).unwrap();
+        pretend
+    });
+    assert!(left.is_empty(), "{left:?}");
+}
+
 /// The recorder `pid` as the graph shows it, fed by the node `from`.
 fn fed(pid: u32, from: u64) -> Value {
     json!([
