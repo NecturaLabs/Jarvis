@@ -1,3 +1,4 @@
+import { speech_detector } from "@contracts/limits.json";
 import { call } from "@/lib/api";
 import { vadConfig, type VadConfig } from "@/lib/wakeModel";
 import type { WakeSetup } from "@/wakeWorker";
@@ -24,7 +25,8 @@ export async function wakeInfo(): Promise<WakeInfo> {
 }
 
 /**
- * Fetch the ONNX Runtime WebAssembly engine and the public MIT Silero VAD model (cached by digest).
+ * Fetch the ONNX Runtime WebAssembly engine and the public MIT Silero VAD model. Only the model this
+ * page was built for is used, wherever it came from: a kept copy of another one is fetched again.
  * Private wake-word `.onnx` weights never leave the server.
  */
 export async function vadSetup(
@@ -46,18 +48,15 @@ export async function vadSetup(
   const modelJob = (async () => {
     const cacheKey = "/vad/silero_vad.onnx";
     const cached = await kept?.match(cacheKey);
-    if (cached) {
-      const data = await cached.arrayBuffer();
+    const known = await cached?.arrayBuffer();
+    if (known && (await hashOf(known)) === speech_detector.sha256) {
       mark();
-      return data;
+      return known;
     }
     const response = await call("/api/vad/model");
     if (!response.ok) throw new Error(`vad model: ${response.status}`);
-    const expected = response.headers.get("X-Content-SHA256") ?? "";
     const data = await response.arrayBuffer();
-    if (expected && (await hashOf(data)) !== expected) {
-      throw new Error("VAD model changed on the way");
-    }
+    if ((await hashOf(data)) !== speech_detector.sha256) throw new Error("not the known VAD model");
     await kept?.put(cacheKey, new Response(data)).catch(() => {});
     mark();
     return data;

@@ -1,8 +1,8 @@
 import { account } from "@contracts/limits.json";
 import { discord_id, email } from "@contracts/patterns.json";
-import type { AccessEntry } from "@/types";
+import type { AccessEntry, SignInProvider } from "@/types";
 
-export type AccessApproval = { provider: "google" | "discord"; id: string };
+export type AccessApproval = { provider: SignInProvider; id: string };
 
 /** Every approval behind one person's row; an older server sends only the row's own. */
 export function approvalsOf(entry: AccessEntry): AccessApproval[] {

@@ -45,6 +45,8 @@ the host shares: the agent, memory, settings and the web chat's document tools. 
 
 - `cli-rs/contracts/catalog.json` and `cli-rs/contracts/help.json` were written from the Python client. They
   are now edited by hand.
+  2026-12-22: both files moved to `contracts/` at the top of the repository
+  ([ADR 0068](0068-one-contract-folder.md)).
 - `tests/test_native_client.py` checks that the client embeds and builds from its own folder only, holds no
   wake model and offers no host command. This replaces the check of the wheel (ADR 0061).
 - The gateway's tests use a small client of their own, `tests/gateway_client.py`.

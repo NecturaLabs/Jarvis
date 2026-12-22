@@ -53,7 +53,13 @@ OWN_NUMBERS = {
 }
 
 _STRINGS = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'|`((?:[^`\\]|\\.)*)`')
-_RUST_TESTS = re.compile(r"\n#\[(?:cfg\(test\)|test)\]")
+# A test, a test module or anything else Rust builds for tests only: on one line, or up to the
+# bracket that closes it at the same depth, as rustfmt writes it.
+_RUST_TESTS = re.compile(
+    r"^([ ]*)#\[(?:cfg\(test\)|cfg\(all\(test,[^\n]*|test)\]?[^\n]*\n(?:\1(?:#\[|//)[^\n]*\n)*"
+    r"\1(?:[^\n]*[;,}]|[^\n]*\n(?:.*\n)*?\1}[^\n]*)$",
+    re.MULTILINE,
+)
 _NUMBER = re.compile(
     r"\b(?:const|static|let)\s+(\w+)(?:\s*:[^=;]+)?\s*=\s*([0-9][0-9_ *.+()]*)[a-z0-9_]*\s*[;,\n]"
 )
@@ -65,9 +71,9 @@ def _name(file: Path) -> str:
 
 
 def _source(file: Path) -> str:
-    """Return a file's own code: tests in a Rust file come last and are left out."""
+    """Return a file's own code, without what Rust builds for tests only."""
     text = file.read_text(encoding="utf-8")
-    return _RUST_TESTS.split(text)[0] if file.suffix == ".rs" else text
+    return _RUST_TESTS.sub("", text) if file.suffix == ".rs" else text
 
 
 def _tests(file: Path) -> bool:
@@ -217,7 +223,7 @@ def test_no_list_of_options_of_the_contracts_is_typed_again() -> None:
     lists = {
         frozenset(options): name
         for name, options in _contract("choices").items()
-        if isinstance(options, dict | list) and len(options) >= 3
+        if isinstance(options, dict | list) and len(options) >= 2
     }
     assert len(lists) > 10
     again = [
@@ -234,7 +240,7 @@ def test_no_list_of_options_of_the_contracts_is_typed_again() -> None:
 def _option_lists(file: Path) -> Iterator[frozenset[str]]:
     """Yield the lists of words a file writes out; a type's words are held to the list by a test."""
     if file.suffix != ".py":
-        for inner in re.findall(r"[\[{(]((?:\s*\"[^\"\n]*\"\s*[,|]?)+)[\])}]", _source(file)):
+        for inner in re.findall(r"\"[^\"\n]*\"(?:\s*[,|]\s*\"[^\"\n]*\")+", _source(file)):
             yield frozenset(re.findall(r'"([^"]*)"', inner))
         return
     types = {id(node.slice) for node in ast.walk(_tree(file)) if isinstance(node, ast.Subscript)}
@@ -265,3 +271,18 @@ def test_the_guards_read_every_language(tmp_path: Path, name: str, code: str) ->
     assert list(_numbers(file)) == [("SIZE", 16384)]
     assert frozenset({"a", "b"}) in set(_option_lists(file))
     assert "hello there" in set(_strings(file))
+
+
+def test_only_the_tests_of_a_rust_file_are_left_out(tmp_path: Path) -> None:
+    file = tmp_path / "lib.rs"
+    file.write_text(
+        "#[cfg(test)]\nmod early;\nconst A: usize = 1;\n"
+        "#[test]\nfn one() {\n    if true {\n        let x = 9;\n    }\n}\nconst B: usize = 2;\n"
+        "#[cfg(test)]\npub fn helper(\n    x: usize,\n) -> usize {\n    let y = 9;\n    y\n}\n"
+        "const C: usize = 3;\n"
+        '#[cfg(all(test, unix))]\n#[path = "x.rs"]\nmod more {\n    const X: usize = 9;\n}\n'
+        'fn last(s: &str) -> bool {\n    matches!(s, "a" | "b")\n}\n',
+        encoding="utf-8",
+    )
+    assert list(_numbers(file)) == [("A", 1), ("B", 2), ("C", 3)]
+    assert list(_option_lists(file)) == [frozenset({"a", "b"})]

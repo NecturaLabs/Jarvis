@@ -133,5 +133,41 @@
     "reply": "Which motion?\n1. Nod\n2. Wave\n3. Blink",
     "before": "Which motion?\n1. Nod\n2. Wave\n3. Blink",
     "questions": []
+  },
+  {
+    "reply": "Which size (Recommended) fits?\n1. The small one (Recommended)\n2. The large one\n3. Neither",
+    "before": "",
+    "questions": [
+      [
+        "Which size (Recommended) fits?",
+        [
+          "The small one",
+          "The large one",
+          "Neither"
+        ]
+      ]
+    ]
+  },
+  {
+    "reply": "Both work.\n\nWhich size (Recommended) fits?\n\n1. The small one (Recommended)\n2. The large one\n3. Neither\n\nWhich motion?\n1. Nod (Recommended)\n2. Wave\n3. Blink",
+    "before": "Both work.",
+    "questions": [
+      [
+        "Which size (Recommended) fits?",
+        [
+          "The small one",
+          "The large one",
+          "Neither"
+        ]
+      ],
+      [
+        "Which motion?",
+        [
+          "Nod",
+          "Wave",
+          "Blink"
+        ]
+      ]
+    ]
   }
 ]

@@ -39,6 +39,7 @@ import type {
   ContextState,
   LightboxState,
   ResponseMode,
+  SignInProvider,
 } from "@/types";
 
 /* --- WAI-ARIA RadioGroup keyboard helper (arrow keys + Home/End + roving focus) ------ */
@@ -196,10 +197,10 @@ export function WhitelistView({
   statusTone: "" | "ok" | "warn" | "error";
   onRefresh: () => void;
   onDismissStatus: () => void;
-  onAllow: (provider: "google" | "discord", account: string) => Promise<boolean>;
-  onRevoke: (provider: "google" | "discord", target: string, displayLabel?: string) => Promise<boolean>;
+  onAllow: (provider: SignInProvider, account: string) => Promise<boolean>;
+  onRevoke: (provider: SignInProvider, target: string, displayLabel?: string) => Promise<boolean>;
 }) {
-  const [provider, setProvider] = React.useState<"google" | "discord">("google");
+  const [provider, setProvider] = React.useState<SignInProvider>("google");
   const [account, setAccount] = React.useState("");
   const [formHint, setFormHint] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);

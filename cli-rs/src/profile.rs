@@ -303,11 +303,12 @@ fn read_own(dir: &ProfileDir) -> Option<DocumentMut> {
 
 /// Add this client's own setting in memory, beside the ones from `config.toml`.
 fn with_numbers(mut settings: DocumentMut, dir: &ProfileDir) -> DocumentMut {
+    const FORMATS: [&str; 3] = jarvis_contracts::CHOICES.at("number_format").names();
     let own = read_own(dir);
     if let Some(format) = own
         .as_ref()
         .and_then(|own| own.get("number_format")?.as_str())
-        .filter(|s| matches!(*s, "comma" | "dot" | "none"))
+        .filter(|s| FORMATS.contains(s))
     {
         if !settings.contains_key("chat") {
             settings["chat"] = Item::Table(Table::new());

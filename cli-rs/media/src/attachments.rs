@@ -14,6 +14,7 @@ use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+const PICTURES: [&str; 5] = jarvis_contracts::CHOICES.at("picture_type").names();
 const CLIP: usize = 64 * MIB;
 const FRAMES: usize = 4;
 const SOURCE: &str = "Choose an original local image or video file within the size limits.";
@@ -120,7 +121,7 @@ fn attachment(item: &Value, remaining: usize, slots: usize) -> Result<(Vec<u8>, 
             "video/mp4" | "video/webm" | "video/quicktime" | "video/x-matroska" | "video/x-m4v" => {
                 true
             }
-            "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp" => false,
+            mime if PICTURES.contains(&mime) => false,
             _ => return Err(SOURCE),
         };
         (video, None)

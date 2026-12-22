@@ -10,6 +10,7 @@ use crate::{
 };
 
 const ROUTE: &str = "/gateway/v1/sites";
+const VISIBILITY: [&str; 2] = jarvis_contracts::CHOICES.at("site_visibility").names();
 
 /// One site on one line, with its address on the next.
 fn line(site: &Value) -> Option<String> {
@@ -124,7 +125,7 @@ impl Gateway {
             }
             "rollback" => body["action"] = json!(action),
             "rename" => body["title"] = json!(required(args, "title")?),
-            "public" | "private" => body["visibility"] = json!(action),
+            shown if VISIBILITY.contains(&shown) => body["visibility"] = json!(shown),
             "stop" => {
                 let done = self
                     .session

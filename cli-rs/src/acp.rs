@@ -6,7 +6,7 @@ use crate::{
     sessions, storage,
 };
 use anyhow::{Context, Result, ensure};
-use jarvis_contracts::{EFFORTS, ERRORS, Json, LIMITS, is_effort};
+use jarvis_contracts::{CHOICES, EFFORTS, ERRORS, Json, LIMITS, is_effort};
 use jarvis_engine::{Interaction, conversation::id, inert};
 use serde_json::{Value, json};
 use std::{
@@ -37,6 +37,7 @@ const BUSY: i32 = ERROR.at("busy").code();
 const USAGE_LIMIT: i32 = ERROR.at("usage_limit").code();
 const NO_ANSWER: i32 = ERROR.at("no_answer").code();
 const GATEWAY_BUSY: i32 = ERROR.at("gateway_busy").code();
+const STATUS: [&str; 3] = CHOICES.at("todo_status").names();
 const EDITOR: Json = LIMITS.at("editor");
 const MAX_SESSIONS: usize = EDITOR.at("sessions").whole();
 const MAX_PROMPT: usize = EDITOR.at("prompt_characters").whole();
@@ -96,9 +97,7 @@ fn replay_activity(out: &Writer, sid: &str, activity: &Value) {
                     let content = row["content"]
                         .as_str()
                         .filter(|s| s.chars().count() <= 200)?;
-                    let status = row["status"]
-                        .as_str()
-                        .filter(|s| matches!(*s, "completed" | "pending" | "in_progress"))?;
+                    let status = row["status"].as_str().filter(|s| STATUS.contains(s))?;
                     Some(json!({"content":content,"status":status,"priority":"medium"}))
                 })
                 .collect();

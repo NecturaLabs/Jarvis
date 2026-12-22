@@ -19,7 +19,7 @@ plain HTTP fixtures skip TLS setup entirely.
 
 ## Contract checks
 
-The client embeds the files in the repository's [`contracts/`](../contracts/README.md), which the
+The client embeds files from the repository's [`contracts/`](../contracts/README.md), which the
 server and the web page read, too. The crate `contracts` reads limits and lists from them
 while it compiles. `catalog.json` holds the tool descriptions, and `help.json` the help
 text and settings names. The prompt begins with `guides/system.md`. Edit them by hand.

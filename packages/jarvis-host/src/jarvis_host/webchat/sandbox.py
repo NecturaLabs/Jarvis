@@ -347,7 +347,15 @@ class Sandbox:
 def worker_command(
     profile: Path, workspace: Path, *, agent_browser: Path | None = None
 ) -> list[str]:
-    """Return the command that starts one turn's worker in its own scope and sandbox."""
+    """Return the command that starts one turn's worker in its own scope and sandbox.
+
+    Raises:
+        WorkspaceError: the shared files lead to a folder that is not `contracts`.
+    """
+    # The worker sees this whole folder. A link that leads elsewhere must not show it another one.
+    if contract.FOLDER.name != "contracts":
+        msg = f"{contract.FOLDER} is not the contracts folder"
+        raise WorkspaceError(msg)
     resolver = Path("/etc/resolv.conf").resolve()
     browser_binds = (
         ("--ro-bind", str(agent_browser), "/jarvis/bin/agent-browser")

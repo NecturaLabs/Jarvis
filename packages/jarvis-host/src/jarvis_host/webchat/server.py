@@ -583,7 +583,7 @@ class Handler(HttpHandler):
             picture = history.reply_image(image_id(key))
         except ValueError, TypeError:
             picture = None
-        if picture is None or picture[0] not in {"image/png", "image/jpeg"}:
+        if picture is None or picture[0] not in contract.CHOICES["reply_picture_type"]:
             self._error(HTTPStatus.NOT_FOUND, "This image could not be found.")
         else:
             self._send(HTTPStatus.OK, *picture)

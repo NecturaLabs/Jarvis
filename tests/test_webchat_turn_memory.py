@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, cast
 import httpx
 import pytest
 
+from jarvis import contract
 from jarvis.agent.longrun import clear_tool_result, persist_web_output
 from jarvis.config import ChatConfig, CodingChatConfig, Config, ModelConfig
 from jarvis.memory import STEERED, Turn, saved_turn
@@ -37,6 +38,7 @@ from jarvis_host.webchat.turn_memory import (
     LOST_RESULTS,
     MAX_SENT_MEMORY,
     MAX_TURN_MEMORY,
+    clean_summary,
     clean_turn_memory,
     format_rehydration,
     holds_outside,
@@ -661,6 +663,19 @@ def test_web_manual_compact_focus_length_retry_and_rehydration(tmp_path: Path) -
     assert found is not None
     assert len(found[1]) == 6  # visible history stays non-destructive
     assert len(spent_log) == 1
+
+
+def test_a_summary_keeps_every_task_a_list_may_hold() -> None:
+    limit = contract.LIMITS["todo"]
+    longest = {"status": "pending", "content": "x" * limit["characters"]}
+    kept = clean_summary({"summary": "Work", "folded": 1, "todos": [longest] * limit["items"]})
+    assert kept is not None
+    assert kept["todos"] == [longest] * limit["items"]
+
+    over = {"status": "pending", "content": "x" * (limit["characters"] + 1)}
+    kept = clean_summary({"summary": "Work", "folded": 1, "todos": [over] * (limit["items"] + 1)})
+    assert kept is not None
+    assert kept["todos"] == [longest] * limit["items"]
 
 
 def test_a_todo_list_jarvis_cleared_stays_cleared(tmp_path: Path) -> None:

@@ -1,4 +1,4 @@
-import { artifact_kind, artifact_share } from "@contracts/choices.json";
+import { artifact_kind, artifact_share, share_provider } from "@contracts/choices.json";
 import { useWorkspaceTime } from "@/lib/sentTime";
 import { failureText } from "@/lib/connection";
 import { useListReturn } from "@/lib/useListReturn";
@@ -31,6 +31,7 @@ import type {
   ArtifactShareMode,
   ArtifactWhitelistEntry,
   ExpandedVisualPayload,
+  SignInProvider,
 } from "@/types";
 
 const SHARE_MODES: { id: ArtifactShareMode; label: string; hint: string }[] = [
@@ -119,7 +120,7 @@ export function ArtifactsView({
   const sharePanelId = React.useId();
   const shareUrlInput = React.useRef<HTMLInputElement>(null);
   const { feedback, reset: resetCopy, copy } = useCopyLink();
-  const [entryProvider, setEntryProvider] = React.useState<"google" | "discord">("google");
+  const [entryProvider, setEntryProvider] = React.useState<SignInProvider>("google");
   const [entryTarget, setEntryTarget] = React.useState("");
   const [deleting, setDeleting] = React.useState(false);
   const [deleteTarget, setDeleteTarget] = React.useState<ArtifactDetail | null>(null);
@@ -750,10 +751,9 @@ export function ArtifactsView({
                       </div>
                       <div className="site-control grow">
                         <form onSubmit={(e) => void handleAddWhitelist(e)} className="site-control grow">
-                          <select value={entryProvider} onChange={(e) => setEntryProvider(e.target.value as "google" | "discord")}
+                          <select value={entryProvider} onChange={(e) => setEntryProvider(e.target.value as SignInProvider)}
                             aria-label="Account provider" disabled={busy} className="setting-select">
-                            <option value="google">Google email</option>
-                            <option value="discord">Discord ID</option>
+                            {optionsOf(share_provider).map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
                           </select>
                           <input type="text" aria-label={entryProvider === "google" ? "Google email" : "Discord ID"} disabled={busy}
                             value={entryTarget} onChange={(e) => setEntryTarget(e.target.value)} autoComplete="off" spellCheck={false} dir="ltr"

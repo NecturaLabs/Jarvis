@@ -1,8 +1,8 @@
 """The facts Jarvis shares with its terminal client and its web page (ADR 0068).
 
-Each is written once, in the repository's `contracts/`. The client embeds those files when it is
-built, the page when it is bundled, and Python reads them here, once, at import.
-`jarvis/contracts/` holds a link to each file Python reads, so a built package carries them.
+Each is written once, in the repository's `contracts/`. The client embeds the files it needs when it
+is built, the page when it is bundled, and Python reads its JSON files here, once, at import.
+`jarvis/contracts/` holds a link to each file read here, so a built package carries them.
 """
 
 import json

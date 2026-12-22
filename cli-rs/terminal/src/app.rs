@@ -96,9 +96,10 @@ fn merge(data: &mut Value, event: &Value) {
     if event["monitor_resources"] == false {
         data["resources"] = Value::Null;
     }
+    const FOLLOWUPS: [&str; 2] = jarvis_contracts::CHOICES.at("while_working").names();
     if let Some(setting) = event["followups"]
         .as_str()
-        .filter(|s| matches!(*s, "steer" | "queue"))
+        .filter(|s| FOLLOWUPS.contains(s))
     {
         data["while_working"] = json!(setting);
     }

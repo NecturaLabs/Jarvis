@@ -242,8 +242,9 @@ fn run(
         .and_then(|x| x.to_str())
         .ok_or("extension")?
         .to_ascii_lowercase();
+    const KINDS: [&str; 3] = jarvis_contracts::CHOICES.at("document_type").list();
     require(
-        matches!(ext.as_str(), "pdf" | "docx" | "xlsx")
+        KINDS.contains(&ext.as_str())
             && source.is_none_or(|s| {
                 s.extension()
                     .is_some_and(|x| x.eq_ignore_ascii_case(ext.as_str()))

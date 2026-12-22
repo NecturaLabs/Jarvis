@@ -564,7 +564,7 @@ def _chat_action(
         target["title"] = plan.get("title")
     elif action == "rollback":
         target["action"] = "rollback"
-    elif isinstance(action, str) and action in {"private", "public"}:
+    elif isinstance(action, str) and action in contract.CHOICES["site_visibility"]:
         target["visibility"] = action
     else:
         return _error(HTTPStatus.BAD_REQUEST, "Invalid Sites action.")

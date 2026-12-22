@@ -24,22 +24,23 @@ Parts of the host move to Rust over time, so the shared facts need a home that o
 Chosen option: 1. All three can read JSON when they are built or start, so no copy exists that could be stale, and no
 generated file has to be committed. [`contracts/README.md`](../../contracts/README.md) lists the files.
 
-- The client embeds the files through the crate `cli-rs/contracts` and reads most values at compile time. The
+- The client embeds files from it through the crate `cli-rs/contracts` and reads most values at compile time. The
   release still carries no host code: the files hold no paths, commands or models of the host. The engine
   (`cli-rs/engine/`) takes its tool catalog and the opening text of its prompt, `contracts/guides/system.md`, from
   the same crate.
-- Python reads them once at import. `jarvis/contracts/` holds relative links, one for each file, because the build
-  backend copies what a link points to but does not follow a linked folder. The web worker's sandbox shows the
+- Python reads the JSON files it needs once at import. `jarvis/contracts/` holds relative links, one for each of them,
+  because the build backend copies what a link points to but does not follow a linked folder. The web worker's sandbox shows the
   package and `contracts/` in the same places as the checkout, so the links hold there.
 - The page imports the files when it is bundled, and takes its types from them.
 - Where more than one language runs a rule, such as when a burst of speech ends or how a reset time reads, each keeps
-  its code. A file in `contracts/cases/` gives inputs and answers, and the tests of every side run it.
+  its code. A file in `contracts/cases/` gives inputs and answers, and the tests of each side that has the rule run it.
 - When the copies differed, the terminal client's behaviour won unless the other side was clearly right. The
   changelog names each change a user can see.
-- `contracts/messages.json` gives each message between two parts by example. The page's types come from it, and every
-  message the web service sends in any test is checked against it (`tests/messages.py`).
+- `contracts/messages.json` gives each message between two parts by example. The page's types come from it, and
+  every test checks the events of a run and the messages of the listening and gateway sockets against it
+  (`tests/messages.py`).
 - `tests/test_contract_copies.py` refuses a shared number, option list or sentence that is typed into code again, and
-  any sentence that two of the languages hold.
+  any sentence of five words and 30 characters or more that two of the languages hold.
 
 Two rules keep more than one implementation without a shared answer: how Markdown becomes a page, which a shared
 artifact's page does more simply until the server moves to Rust, and rough running times on the page ("42 min").
@@ -52,6 +53,8 @@ type checker. The Omarchy panel's `Model.js` runs from its own folder and cannot
 - **Good:** a limit, label or message changes in one place, and a missing name fails the build or the import.
 - **Good:** the page and the client can be checked against the server without starting it.
 - **Bad:** a change in `contracts/` rebuilds the client in CI, and selects the tests of everything that reads the file.
+- **Bad:** the web service must restart in the same moment as its checkout moves to this change. A server started from
+  the old code shows its new workers no `contracts/` folder.
 - **Bad:** JSON has no comments, so a limit's reason stays beside the code that uses it.
 
 ## Related

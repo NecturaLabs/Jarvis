@@ -29,6 +29,7 @@ fn told(channel: &str, kind: &str, fields: Value) -> Value {
     let shared: Value =
         serde_json::from_str(include_str!("../../../contracts/messages.json")).unwrap();
     let shape = &shared[channel][kind];
+    assert!(shape.is_object(), "{channel} has no {kind}");
     let mut message = shape["required"].clone();
     for (name, value) in fields.as_object().unwrap() {
         let known = !shape["required"][name].is_null() || !shape["optional"][name].is_null();
@@ -728,6 +729,56 @@ fn revision_is_bound_to_path_step_and_exact_utf8_receipt() {
 }
 
 #[test]
+fn a_change_names_its_file_as_the_server_writes_it() {
+    let revision = "a".repeat(64);
+    let held = revision.clone();
+    let (server, worker) = serve(5, move |i, r, s| match i {
+        // The server joins the accent to its letter when it writes, and answers with that name.
+        0 => {
+            assert_eq!(r.body["path"], "caf\u{e9}.md");
+            reply(s, json!({"path":"caf\u{e9}.md","size":3}));
+        }
+        // A stored name with separate accents opens under exactly that name.
+        1 | 3 => {
+            assert!(r.route.ends_with("/file?path=cafe%CC%81.md"), "{}", r.route);
+            reply(
+                s,
+                json!({"path":"cafe\u{301}.md","revision":held,"truncated":false,"content":"old",
+                "conditional_delete":true}),
+            );
+        }
+        2 => {
+            assert_eq!(r.body["path"], "caf\u{e9}.md");
+            assert_eq!(r.body["revision"], held);
+            reply(s, json!({"path":"caf\u{e9}.md","size":3}));
+        }
+        _ => {
+            assert_eq!(r.body, json!({"path":"caf\u{e9}.md","revision":held}));
+            reply(s, json!({"deleted":"caf\u{e9}.md"}));
+        }
+    });
+    let (_state, mut g) = fixture(&server, FRESH);
+    let file = json!({"path":"cafe\u{301}.md"});
+    let saved = g.execute(
+        "workspace_write",
+        &json!({"path":"cafe\u{301}.md","content":"new"}),
+        &RUN,
+    );
+    assert_eq!(saved["acted"], true, "{saved}");
+    assert_eq!(saved["path"], "caf\u{e9}.md");
+    assert_eq!(
+        g.execute("workspace_read", &file, &RUN)["revision"],
+        *revision
+    );
+    // Either spelling names the file that was read.
+    let update = json!({"path":"caf\u{e9}.md","content":"new","overwrite":true});
+    assert_eq!(g.execute("workspace_write", &update, &RUN)["acted"], true);
+    assert_eq!(g.execute("workspace_read", &file, &RUN)["ok"], true);
+    assert_eq!(g.execute("workspace_delete", &file, &RUN)["acted"], true);
+    worker.join().unwrap();
+}
+
+#[test]
 fn artifact_crud_uses_shared_read_revision_and_conditional_delete() {
     let path = "artifacts/code/cafe-rust.rs";
     let (server, worker) = serve(6, move |i, r, s| match i {
@@ -997,10 +1048,10 @@ fn voice_uses_the_active_device_without_opening_audio_hardware() {
         assert_eq!(ws.read().unwrap(), Message::binary(vec![0, 0]));
         assert_eq!(
             ws.read().unwrap(),
-            Message::text(told("chat_socket_down", "stop", json!({})).to_string())
+            Message::text(told("listen_up", "stop", json!({})).to_string())
         );
         ws.send(Message::text(
-            told("chat_socket_down", "final", json!({"text":"fixture"})).to_string(),
+            told("listen_down", "final", json!({"text":"fixture"})).to_string(),
         ))
         .unwrap();
     });
@@ -1262,20 +1313,20 @@ fn wake_connection_recovers_after_rejection_and_interrupted_burst() {
             let mut ws = accept(connect()).unwrap();
             assert_eq!(
                 ws.read().unwrap(),
-                Message::text(told("chat_socket_down", "burst_start", json!({})).to_string())
+                Message::text(told("wake_listen_up", "burst_start", json!({})).to_string())
             );
             assert_eq!(ws.read().unwrap(), Message::binary(vec![sample; 1024]));
             if sample == 2 {
                 assert_eq!(
                     ws.read().unwrap(),
-                    Message::text(told("chat_socket_down", "burst_end", json!({})).to_string())
+                    Message::text(told("wake_listen_up", "burst_end", json!({})).to_string())
                 );
                 ws.send(Message::text(
-                    told("chat_socket_down", "wake", json!({"phrase":"hello"})).to_string(),
+                    told("wake_listen_down", "wake", json!({"phrase":"hello"})).to_string(),
                 ))
                 .unwrap();
                 ws.send(Message::text(
-                    told("chat_socket_down", "final", json!({"text":"fresh"})).to_string(),
+                    told("wake_listen_down", "final", json!({"text":"fresh"})).to_string(),
                 ))
                 .unwrap();
             }

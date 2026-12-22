@@ -1,6 +1,6 @@
-//! The files in the repository's `contracts/`, built into the client.
+//! Files from the repository's `contracts/`, built into the client.
 //!
-//! The server and the web page read the same files. Most values are read while the client is
+//! The server and the web page read the same folder. Most values are read while the client is
 //! compiled, so a name that is missing or of the wrong kind is a build error:
 //!
 //! ```

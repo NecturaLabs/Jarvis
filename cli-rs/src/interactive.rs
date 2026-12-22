@@ -12,7 +12,7 @@ use crate::{
     storage,
 };
 use anyhow::{Context, Result, ensure};
-use jarvis_contracts::{EFFORTS, TEXTS};
+use jarvis_contracts::{CHOICES, TEXTS};
 use jarvis_engine::{
     Interaction,
     agent::{self, ContextEstimate},
@@ -541,6 +541,20 @@ fn setting_label(key: &str, value: &str) -> String {
     format!("{name} · {value}")
 }
 
+/// The setting a command changes: its section, its name and the values it may have.
+fn choice_setting(cmd: &str) -> (&'static str, &'static str, &'static [&'static str]) {
+    const EFFORT: [&str; 4] = CHOICES.at("effort").names();
+    const TIME: [&str; 2] = CHOICES.at("time_format").names();
+    const NUMBER: [&str; 3] = CHOICES.at("number_format").names();
+    const WORKING: [&str; 2] = CHOICES.at("while_working").names();
+    match cmd {
+        "/effort" => ("client", "effort", &EFFORT),
+        "set:time_format" => ("chat", "time_format", &TIME),
+        "set:number_format" => ("chat", "number_format", &NUMBER),
+        _ => ("chat", "while_working", &WORKING),
+    }
+}
+
 fn handle_busy_slash(
     text: &str,
     live: &Arc<Mutex<LiveSnapshot>>,
@@ -570,12 +584,7 @@ fn handle_busy_slash(
             let Some(mut p) = snap.profile.clone() else {
                 return;
             };
-            let (section, key, choices) = match cmd {
-                "/effort" => ("client", "effort", &EFFORTS.map(|(effort, _)| effort)[..]),
-                "set:time_format" => ("chat", "time_format", &["12h", "24h"][..]),
-                "set:number_format" => ("chat", "number_format", &["comma", "dot", "none"][..]),
-                _ => ("chat", "while_working", &["steer", "queue"][..]),
-            };
+            let (section, key, choices) = choice_setting(cmd);
             if arg.is_empty() {
                 let current = if key == "effort" {
                     snap.effort.clone()
@@ -1054,12 +1063,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
             }
         }
         "/effort" | "set:time_format" | "set:number_format" | "set:while_working" => {
-            let choices = match cmd {
-                "/effort" => EFFORTS.map(|(effort, _)| effort).to_vec(),
-                "set:time_format" => vec!["12h", "24h"],
-                "set:number_format" => vec!["comma", "dot", "none"],
-                _ => vec!["steer", "queue"],
-            };
+            let (section, key, choices) = choice_setting(cmd);
             let choice = if arg.is_empty() {
                 let Some(s) = ui.choose(
                     false,
@@ -1073,12 +1077,6 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                 arg.to_ascii_lowercase()
             };
             ensure!(choices.contains(&choice.as_str()), "Unknown setting");
-            let (section, key) = match cmd {
-                "/effort" => ("client", "effort"),
-                "set:time_format" => ("chat", "time_format"),
-                "set:number_format" => ("chat", "number_format"),
-                _ => ("chat", "while_working"),
-            };
             rt.host
                 .p
                 .set_text(section, key, &choice)

@@ -32,6 +32,7 @@ from jarvis_host.webchat import (
     titles,
     usage,
 )
+from jarvis_host.webchat.workspaces import WorkspaceError
 
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACTS = ROOT / "contracts"
@@ -72,6 +73,15 @@ def test_the_links_hold_in_the_web_sandbox(tmp_path: Path, monkeypatch: pytest.M
         shown = Path(inside, link.relative_to(PACKAGE.parent)).parent / link.readlink()
         folder, name = os.path.normpath(shown).split("/contracts/", 1)
         assert binds[f"{folder}/contracts"] / name == link.resolve()
+
+
+def test_the_web_sandbox_shows_no_other_folder_as_the_contracts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sandbox, "view", list)
+    monkeypatch.setattr(contract, "FOLDER", tmp_path)
+    with pytest.raises(WorkspaceError, match="not the contracts folder"):
+        sandbox.worker_command(tmp_path / "profile", tmp_path / "workspace")
 
 
 def test_python_types_name_the_shared_choices() -> None:

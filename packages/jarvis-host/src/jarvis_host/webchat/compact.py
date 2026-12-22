@@ -26,7 +26,7 @@ from jarvis_host.webchat.chat import (
 from jarvis_host.webchat.preview import visible_answer
 from jarvis_host.webchat.runs import ProfileLease, runs_folder
 from jarvis_host.webchat.store import chat_id, save_compaction, turn_seqs
-from jarvis_host.webchat.turn_memory import remembered_turn
+from jarvis_host.webchat.turn_memory import clean_todos, remembered_turn
 from jarvis_host.webchat.usage import Spent
 
 if TYPE_CHECKING:
@@ -94,19 +94,6 @@ def _format_turn(turn: Turn, result_chars: int) -> str:
     return "\n".join(parts)
 
 
-def _clean_todos(rows: object) -> list[dict[str, str]]:
-    if not isinstance(rows, list):
-        return []
-    return [
-        {"status": str(row["status"]), "content": str(row["content"])[:200]}
-        for row in rows[: contract.LIMITS["todo"]["items"]]
-        if isinstance(row, dict)
-        and row.get("status") in contract.CHOICES["todo_status"]
-        and isinstance(row.get("content"), str)
-        and row["content"].strip()
-    ]
-
-
 def _touched_from_memory(memory: object, touched: list[str]) -> None:
     if not isinstance(memory, dict):
         return
@@ -133,7 +120,7 @@ def _extract_rehydration(
     messages: list[Message], prior: dict[str, Any] | None
 ) -> dict[str, object]:
     """Collect the latest active todos and recently touched file paths from saved chat turns."""
-    todos = _clean_todos(prior.get("todos")) if isinstance(prior, dict) else []
+    todos = clean_todos(prior.get("todos")) if isinstance(prior, dict) else []
     touched = (
         [str(p) for p in prior.get("touched", []) if isinstance(p, str) and p]
         if isinstance(prior, dict)
@@ -141,7 +128,7 @@ def _extract_rehydration(
     )
     for assistant in messages[1::2]:
         if (updated := assistant.get("todos")) is not None:
-            todos = _clean_todos(updated)
+            todos = clean_todos(updated)
         _touched_from_memory(assistant.get("memory"), touched)
     extra: dict[str, object] = {}
     if todos:

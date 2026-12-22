@@ -40,6 +40,11 @@ fn valid_path(path: &str) -> bool {
         && path.split('/').all(|s| !matches!(s, "" | "." | ".."))
 }
 
+/// A path as the server writes it: accents joined to their letters (NFC).
+fn composed(path: &str) -> String {
+    path.nfc().collect()
+}
+
 fn valid_artifact(path: &str) -> bool {
     let mut parts = path.split('/');
     let (Some("artifacts"), Some(category), Some(file), None) =
@@ -142,7 +147,7 @@ impl Gateway {
     }
 
     fn read(&mut self, path: &str, cancel: &AtomicBool) -> Result<Value> {
-        self.observed.remove(path);
+        self.observed.remove(&composed(path));
         let data = self.fetch_file("file", path, cancel)?;
         if data["binary"] == true {
             return Err(Failure::new(
@@ -170,7 +175,7 @@ impl Gateway {
             || data.get("complete").is_some_and(|v| v != true);
         if !partial && let Some(hash) = revision {
             self.observed.insert(
-                path.to_owned(),
+                composed(path),
                 Revision {
                     hash: hash.into(),
                     conditional_delete: data["conditional_delete"] == true,
@@ -307,7 +312,7 @@ impl Gateway {
                 let Some(path) = args["path"].as_str() else {
                     continue;
                 };
-                Some(path.to_owned())
+                Some(composed(path))
             } else {
                 None
             };
@@ -479,9 +484,10 @@ impl Gateway {
             return Err(invalid_args());
         }
         if name == "workspace_read" {
+            // As given: a file whose stored name is decomposed opens under that name only.
             self.read(path, cancel)
         } else {
-            self.mutate(name, path, args, cancel)
+            self.mutate(name, &composed(path), args, cancel)
         }
     }
 }

@@ -36,8 +36,9 @@ export function splitQuestions(reply: string): { before: string; questions: Ques
     }
     questions.push({ title, options });
   }
-  const first = lines.findIndex((line) => line.includes(" (Recommended)"));
-  const title = lines.slice(0, first).findLastIndex((line) => line.trim() === questions[0].title);
+  // The title may name what is recommended itself, so it is found by the first choice below it.
+  const title = lines.findIndex((line, at) => line.trim() === questions[0].title
+    && /^1\. .* \(Recommended\)$/.test(lines.slice(at + 1).find((next) => next.trim())?.trim() ?? ""));
   return { before: lines.slice(0, title).join("\n").trimEnd(), questions };
 }
 

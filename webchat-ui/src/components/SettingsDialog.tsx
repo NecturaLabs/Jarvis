@@ -1,5 +1,5 @@
-import { web_setting } from "@contracts/choices.json";
-import { optionsOf } from "@/lib/choices";
+import { share_provider, web_setting } from "@contracts/choices.json";
+import { optionsOf, valuesOf } from "@/lib/choices";
 import * as React from "react";
 import { flushSync } from "react-dom";
 import * as Tabs from "@radix-ui/react-tabs";
@@ -17,7 +17,7 @@ import { Switch } from "@/components/ui/switch";
 import { API, MAX_PERSONALITY_LEN, numberFormat } from "@/lib/api";
 import { failureText } from "@/lib/connection";
 import { DEFAULT_PREFS, notifyPermission } from "@/lib/preferences";
-import type { AccessibilityPrefs, Profile, ProfileSettingsData } from "@/types";
+import type { AccessibilityPrefs, Profile, ProfileSettingsData, SignInProvider } from "@/types";
 
 export type SettingsTab = "account" | "personality" | "appearance" | "chat" | "usage" | "diagnostics";
 
@@ -176,13 +176,13 @@ export interface ConnectionsProps {
   loading: boolean;
   loginProviders?: { discord?: boolean; google?: boolean };
   linkedSignins?: string[];
-  linkingProvider: "discord" | "google" | null;
+  linkingProvider: SignInProvider | null;
   spotifyEnabled: boolean;
   spotifyLinked: boolean;
   statusText: string;
   statusTone: "" | "ok" | "warn" | "error";
   disconnecting: boolean;
-  onLinkProvider: (provider: "discord" | "google") => void;
+  onLinkProvider: (provider: SignInProvider) => void;
   onDisconnectSpotify: () => void;
 }
 
@@ -214,7 +214,7 @@ function ConnectionRow({ name, about, connected, children }: {
 
 /** Who is signed in, how, and on which devices. */
 function AccountSettings({ profile, onSignOut, ...props }: AccountProps) {
-  const providers = (["discord", "google"] as const).filter((name) => props.loginProviders?.[name]);
+  const providers = valuesOf(share_provider).reverse().filter((name) => props.loginProviders?.[name]);
   const linked = props.linkedSignins ?? [];
   return (
     <div className="settings-groups">

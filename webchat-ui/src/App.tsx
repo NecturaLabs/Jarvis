@@ -148,6 +148,7 @@ import type {
   FolderTotals,
   WorkspaceDirData,
   WorkspaceFileData,
+  SignInProvider,
 } from "@/types";
 
 const MAX_CACHE_CHATS = 5;
@@ -521,7 +522,7 @@ export function App() {
     tone: "" | "ok" | "warn" | "error";
   }>({ text: "", tone: "" });
   const [disconnectingSpotify, setDisconnectingSpotify] = React.useState(false);
-  const [linkingProvider, setLinkingProvider] = React.useState<"discord" | "google" | null>(null);
+  const [linkingProvider, setLinkingProvider] = React.useState<SignInProvider | null>(null);
   const whitelistRequest = React.useRef(0);
   const whitelistWrite = React.useRef(false);
   const [whitelistLoading, setWhitelistLoading] = React.useState(false);
@@ -1116,7 +1117,7 @@ export function App() {
   });
 
   const allowWhitelistEntry = React.useCallback(
-    async (provider: "google" | "discord", account: string): Promise<boolean> => {
+    async (provider: SignInProvider, account: string): Promise<boolean> => {
       if (whitelistWrite.current) return false;
       whitelistWrite.current = true;
       const epoch = sessionEpochRef.current;
@@ -1154,7 +1155,7 @@ export function App() {
 
   const revokeWhitelistEntry = React.useCallback(
     async (
-      provider: "google" | "discord",
+      provider: SignInProvider,
       target: string,
       displayLabel?: string,
     ): Promise<boolean> => {

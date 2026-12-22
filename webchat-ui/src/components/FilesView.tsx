@@ -653,7 +653,7 @@ export function FilesView({
                         : savedPath === selectedFile.path
                           ? `Saved · ${formatBytes(selectedFile.size)}`
                           : selectedFile.truncated
-                            ? `${formatBytes(selectedFile.size)} · showing first ${formatBytes(128 * 1024)}`
+                            ? `${formatBytes(selectedFile.size)} · showing only the start`
                             : formatBytes(selectedFile.size)}
                     </small>}
                     {!selectedFile && loadingFile ? <small className="block text-xs"><Bar className="w-14" /></small> : null}

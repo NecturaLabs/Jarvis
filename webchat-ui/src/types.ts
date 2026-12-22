@@ -12,6 +12,8 @@ export type ResponseMode = WebSetting<"responseMode">;
 export type BusySendMode = WebSetting<"busySendMode">;
 export type ComposerSendMode = "interrupt" | "queue";
 export type EffortLevel = Choice<"effort">;
+/** The accounts people sign in with, and by which something is shared with them. */
+export type SignInProvider = Choice<"share_provider">;
 
 /** Words typed into a running reply: shown in its request until the request takes them. */
 export interface SteerNote {
@@ -341,7 +343,7 @@ export type ArtifactKind = Choice<"artifact_kind">;
 export type ArtifactShareMode = Choice<"artifact_share">;
 
 export interface ArtifactWhitelistEntry {
-  provider: Choice<"share_provider">;
+  provider: SignInProvider;
   target: string;
 }
 
@@ -402,7 +404,7 @@ export interface SlashCommand {
 }
 
 export interface AccessEntry {
-  provider: "google" | "discord";
+  provider: SignInProvider;
   id: string;
   label: string;
   avatar: string;
@@ -414,9 +416,9 @@ export interface AccessEntry {
   last_activity_at: number | null;
   last_activity: string;
   /** Every whitelist approval that lets this person in; revoking the person removes them all. */
-  approvals?: { provider: "google" | "discord"; id: string }[];
+  approvals?: { provider: SignInProvider; id: string }[];
   /** The sign-ins this person has used, one name for every linked account. */
-  linked_providers?: ("google" | "discord")[];
+  linked_providers?: SignInProvider[];
 }
 
 export interface AccessData {
