@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, BinaryIO, Self
 
 from jarvis import contract
+from jarvis.agent.constants import MAINTENANCE
 from jarvis.posixutil import O_DIRECTORY, O_NOFOLLOW, flock_exclusive
 from jarvis_host.webchat.wire import clean_todos
 
@@ -201,6 +202,9 @@ class Run:
         """
         if kind == "error":
             values.setdefault("reference", reference(self.request))
+        said = str(values.get("text", "")).split("\n\n") if kind == "done" else []
+        if any(part.endswith(MAINTENANCE) for part in said):  # notes may stand around it
+            self.failure = "ModelError"  # no model answered: the reply only says so
         with self._lock:
             if self.closed or self._cut:
                 return

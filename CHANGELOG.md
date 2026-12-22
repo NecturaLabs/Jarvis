@@ -1234,6 +1234,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Jarvis Web answers again when Spotify's operations run in Rust, which is the default. Every message ended in the
   words about maintenance.
+- When the model stops answering after Jarvis already did something, Jarvis Web says what was done and that it is
+  under maintenance. Before, it gave the desktop's words about the model.
 - Words you say over an answer that Jarvis gave on the last step of a request, or after its time ran out, are answered.
   Before, that request never ended.
 - Jarvis Web always says that a file is too large when it is. Before, it could report another error, depending on timing.
