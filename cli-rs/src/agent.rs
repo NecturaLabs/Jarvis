@@ -1,6 +1,5 @@
 //! One local tool loop for terminal, one-shot and ACP turns.
 pub(crate) mod context;
-pub(crate) mod conversation;
 mod intent;
 mod shown;
 mod title;
@@ -10,7 +9,12 @@ use crate::{
     storage, tools,
 };
 use anyhow::{Context, Result, ensure};
-use conversation::{Conversation, digest, id};
+use jarvis_engine::{
+    claims, clean,
+    conversation::{Conversation, digest, id},
+    test_summary,
+};
+pub use jarvis_engine::{conversation, inert};
 use jarvis_gateway::{Gateway, SearchLimits};
 use jarvis_local::Local;
 use serde_json::{Value, json};
@@ -106,18 +110,6 @@ pub struct Runtime {
     pub checks: Vec<Value>,
     pub context: usize,
     pub selected: Option<String>,
-}
-pub fn inert(text: &str) -> String {
-    text.replace('<', "&lt;").replace('>', "&gt;")
-}
-fn clean(value: &str) -> String {
-    value
-        .chars()
-        .filter(|&c| {
-            (!c.is_control() || matches!(c, '\n' | '\t'))
-                && !matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
-        })
-        .collect()
 }
 pub fn budget(p: &Profile, effort: &str) -> (usize, usize) {
     let coding = |k: &str, default| {
@@ -231,9 +223,7 @@ impl Runtime {
                 .setting("chat", "project_line")
                 .and_then(|v| v.as_bool())
                 != Some(false)
-            && let Some(summary) = result["test_tail"]
-                .as_str()
-                .and_then(crate::project::test_summary)
+            && let Some(summary) = result["test_tail"].as_str().and_then(test_summary)
         {
             ui.emit(json!({"type":"status","tests":summary,"local_tests":true}));
         }
@@ -305,8 +295,8 @@ impl Runtime {
         } else {
             "No summary"
         };
-        let shown = |count: usize| jarvis_terminal::grouped(count as u64);
-        let figure = |value: &Value| jarvis_terminal::grouped(value.as_u64().unwrap_or_default());
+        let shown = |count: usize| jarvis_engine::grouped(count as u64);
+        let figure = |value: &Value| jarvis_engine::grouped(value.as_u64().unwrap_or_default());
         let report = format!(
             "Context  {} / {} tokens  ·  {percent}%  ·  {turns} turn{suffix}\nPrompt and tools {}  ·  Memory {} / {}  ·  {summary}",
             shown(used),
@@ -340,12 +330,12 @@ impl Runtime {
             if let Some(next) = metrics["next_input"].as_u64() {
                 report.push_str(&format!(
                     " · Next input {} tokens",
-                    jarvis_terminal::grouped(next)
+                    jarvis_engine::grouped(next)
                 ));
             }
         }
         let report =
-            jarvis_terminal::figures(&report, self.host.p.text("chat", "number_format", "comma"));
+            jarvis_engine::figures(&report, self.host.p.text("chat", "number_format", "comma"));
         ContextEstimate {
             percent,
             report,
@@ -828,7 +818,7 @@ impl Runtime {
             .number("chat", "max_tool_calls", 40)
             .clamp(1, 200);
         let mut calls = 0;
-        let mut guard = crate::claims::Guard::after(self.host.session.conv.turns());
+        let mut guard = claims::Guard::after(self.host.session.conv.turns());
         if let Some((args, result)) = ran.take() {
             messages[begin - 1]["content"] = json!(format!("{input}\n\n{TYPED_COMMAND}"));
             messages.extend(typed_call(&args, &result));
@@ -1173,8 +1163,7 @@ impl Runtime {
             if self.channel == "interactive"
                 && !tools.iter().any(|c| c["function"]["name"] == "no_action")
             {
-                let words =
-                    crate::claims::cited(&crate::claims::spoken(&clean(&text)), &self.places);
+                let words = claims::cited(&claims::spoken(&clean(&text)), &self.places);
                 if !words.trim().is_empty() {
                     ui.emit(json!({"type":"message","text":words}));
                 }
@@ -1398,7 +1387,7 @@ impl Runtime {
                 {
                     self.sources
                         .push(storage::redacted(&content).chars().take(8192).collect());
-                    self.places.push(crate::claims::place(name, &args));
+                    self.places.push(claims::place(name, &args));
                     source = Some(self.sources.len());
                     content = format!("[S{}] {content}", self.sources.len());
                 }
@@ -1538,7 +1527,7 @@ impl Runtime {
     ) -> Result<String> {
         ensure!(self.active(), "Session changed before the reply finished");
         *recorded = true;
-        let reply = &crate::claims::cited(reply, &self.places);
+        let reply = &claims::cited(reply, &self.places);
         self.record(input, reply, work, state, None)?;
         ensure!(state.stop.is_none() && !state.inspection_only, "{reply}");
         self.outcome = "completed".into();
@@ -1866,7 +1855,7 @@ impl Runtime {
             }
             return Ok(result);
         }
-        if is_local(name) {
+        if tools::local(name) {
             let mut approve = |prompt| ui.approve(prompt);
             let result = if t.interactive_auto
                 && t.edit_requested != Some(intent::Vote::Edit)
@@ -1985,7 +1974,7 @@ impl Runtime {
             let page: String = page.chars().take(PAGE_CHARS).collect();
             self.sources.push(storage::redacted(&page));
             self.places
-                .push(crate::claims::place("web_read", &json!({"url":url})));
+                .push(claims::place("web_read", &json!({"url":url})));
             t.opened_urls.insert(page_address(url));
             text.push_str(&format!("\n\n[S{}] {url}\n{page}", self.sources.len()));
         }
@@ -2214,20 +2203,6 @@ fn second_try(draft: &str, correction: &str) -> [Value; 2] {
 
 fn denial(reason: &str) -> Value {
     json!({"ok":false,"reason":reason,"text":format!("Action refused: {reason}"),"started":false})
-}
-fn is_local(op: &str) -> bool {
-    tools::media(op)
-        || tools::document(op)
-        || matches!(
-            op,
-            "read_file"
-                | "list_files"
-                | "search_files"
-                | "write_file"
-                | "run_command"
-                | "calculate"
-                | "read_guide"
-        )
 }
 #[derive(Default)]
 struct Turn {
@@ -2857,7 +2832,7 @@ impl Turn {
         self.since_list = 0;
         Some(format!(
             "(Automatic reminder, not from the user. Do not mention it.) The user is watching your task list, which still says:\n{}\nCompare it with the work done so far. If any status is behind, include todo_write with every task in your next response, along with your next call. If the list no longer applies, send it empty.",
-            context::task_lines(entries).join("\n")
+            conversation::task_lines(entries).join("\n")
         ))
     }
     fn plan(&mut self, args: &Value, ui: &mut dyn Interaction) -> Result<Value> {
@@ -2902,7 +2877,7 @@ impl Turn {
         let mut sections = Vec::new();
         // A list an earlier request left is not this one's work.
         if let Some(entries) = self.plan_entries.as_deref().filter(|v| !v.is_empty()) {
-            let lines = context::task_lines(entries);
+            let lines = conversation::task_lines(entries);
             if !lines.is_empty() {
                 sections.push(format!("Active tasks:\n{}", lines.join("\n")));
             }
@@ -2943,7 +2918,7 @@ impl Turn {
         messages: &mut Vec<Value>,
     ) -> bool {
         // A question with choices waits for the user.
-        if last || self.report_only() || self.stop.is_some() || jarvis_terminal::asks(text) {
+        if last || self.report_only() || self.stop.is_some() || jarvis_engine::asks(text) {
             return false;
         }
         let tasks = self.tasks_due();

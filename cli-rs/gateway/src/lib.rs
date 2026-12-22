@@ -20,7 +20,7 @@ mod workspace;
 
 pub use auth::{login, logout, normalize_server_url};
 pub use chat::ChatError;
-pub use research::SearchLimits;
+pub use jarvis_engine::SearchLimits;
 pub use usage::format_usage_lines;
 #[cfg(feature = "voice")]
 pub use voice::VoiceSocket;

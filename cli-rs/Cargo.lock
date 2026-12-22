@@ -1256,11 +1256,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-engine"
+version = "0.1.0"
+dependencies = [
+ "jarvis-local",
+ "jiff 1.1.1",
+ "regex",
+ "serde_json",
+ "sha2 0.10.9",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "jarvis-gateway"
 version = "0.1.0"
 dependencies = [
  "flate2",
  "futures-util",
+ "jarvis-engine",
  "jiff 1.1.1",
  "regex",
  "reqwest",
@@ -1319,6 +1333,7 @@ dependencies = [
  "ctrlc",
  "jarvis-distribution",
  "jarvis-documents",
+ "jarvis-engine",
  "jarvis-gateway",
  "jarvis-local",
  "jarvis-media",
@@ -1334,7 +1349,6 @@ dependencies = [
  "toml_edit",
  "unicode-normalization",
  "url",
- "uuid",
  "zip",
 ]
 
@@ -1346,6 +1360,7 @@ dependencies = [
  "clipboard-win",
  "crossterm",
  "ignore",
+ "jarvis-engine",
  "jarvis-windows-counters",
  "jiff 0.2.46",
  "open",

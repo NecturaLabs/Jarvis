@@ -1,0 +1,25 @@
+//! How Jarvis carries out a request: the prompt, the turns with the model, the checks before a tool
+//! runs and on what an answer claims, and the summaries that keep a long request in the window.
+//!
+//! Nothing here draws, signs in or opens a connection. The program around it does.
+#![forbid(unsafe_code)]
+
+pub mod claims;
+pub mod conversation;
+mod numbers;
+mod questions;
+mod redact;
+mod searches;
+mod settings;
+mod test_summary;
+mod text;
+pub mod tools;
+
+pub use conversation::Conversation;
+pub use numbers::{figures, grouped};
+pub use questions::{asks, questions};
+pub use redact::redacted;
+pub use searches::SearchLimits;
+pub use settings::Settings;
+pub use test_summary::test_summary;
+pub use text::{clean, inert};

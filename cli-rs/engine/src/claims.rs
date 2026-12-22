@@ -95,10 +95,7 @@ impl Guard {
             (name.to_owned(), target.to_owned())
         };
         if name == "run_command" && result["exit_code"].is_i64() {
-            if let Some(counts) = result["test_tail"]
-                .as_str()
-                .and_then(crate::project::test_summary)
-            {
+            if let Some(counts) = result["test_tail"].as_str().and_then(crate::test_summary) {
                 self.tested = ok && all_passed(&counts);
             }
             if pattern!(r"(?i)\b(?:build|check|tsc|lint|clippy|typecheck)\b").is_match(target) {
@@ -363,7 +360,7 @@ pub fn place(name: &str, args: &Value) -> String {
     let Some(host) = page.host_str().map(str::to_owned) else {
         return String::new();
     };
-    let link = crate::storage::redacted(page.as_str())
+    let link = crate::redacted(page.as_str())
         .replace('(', "%28")
         .replace(')', "%29");
     format!("[{}]({link})", host.trim_start_matches("www."))

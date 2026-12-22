@@ -1,5 +1,5 @@
 //! What a chat holds and how the model reads it again. Where it is kept is the client's part.
-use super::{context::task_lines, inert};
+use crate::inert;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -59,6 +59,22 @@ pub fn now() -> f64 {
 pub fn id() -> String {
     Uuid::new_v4().simple().to_string()
 }
+/// A task list as the model reads it.
+pub fn task_lines(entries: &[Value]) -> Vec<String> {
+    entries
+        .iter()
+        .filter_map(|row| {
+            let content = row["content"].as_str().filter(|s| !s.is_empty())?;
+            let mark = match row["status"].as_str() {
+                Some("completed") => "x",
+                Some("in_progress") => ">",
+                _ => " ",
+            };
+            Some(format!("- [{mark}] {content}"))
+        })
+        .collect()
+}
+
 /// Written files named beside a summary. A short list let the model invent the rest.
 pub const MAX_FILES: usize = 40;
 

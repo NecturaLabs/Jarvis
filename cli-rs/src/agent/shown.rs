@@ -15,7 +15,7 @@ fn safe(text: &str) -> String {
 }
 
 fn count(n: usize, noun: &str, numbers: &str) -> String {
-    let shown = jarvis_terminal::figures(&jarvis_terminal::grouped(n as u64), numbers);
+    let shown = jarvis_engine::figures(&jarvis_engine::grouped(n as u64), numbers);
     format!("{shown} {noun}{}", if n == 1 { "" } else { "s" })
 }
 

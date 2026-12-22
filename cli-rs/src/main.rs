@@ -4,10 +4,11 @@ mod acp;
 mod agent;
 #[cfg(feature = "voice")]
 mod audio;
-mod claims;
+
 mod help;
 mod interactive;
 mod sessions;
+mod settings;
 use std::io::{self, IsTerminal, Read};
 mod memory;
 mod profile;

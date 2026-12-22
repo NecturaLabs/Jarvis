@@ -22,8 +22,8 @@ jarvis-voice = { path = "voice", optional = true }
 jarvis-local = { path = "local" }
 jarvis-terminal = { path = "terminal" }
 jarvis-gateway = { path = "gateway" }
+jarvis-engine = { path = "engine" }
 sha2 = "=0.10.9"
-uuid = { version = "=1.29.3", features = ["v4"] }
 ctrlc = "=3.5.4"
 anyhow = "=1.0.105"
 jiff = "=1.1.1"
