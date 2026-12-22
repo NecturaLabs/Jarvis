@@ -1240,6 +1240,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A message you interrupt in Jarvis Web with another one before Jarvis wrote anything stays in the chat, marked as
+  stopped. It vanished before. A reply that was whole just as you stopped it is kept too.
 - Jarvis Web answers again when Spotify's operations run in Rust, which is the default. Every message ended in the
   words about maintenance.
 - When the model stops answering after Jarvis already did something, Jarvis Web says what was done and that it is
