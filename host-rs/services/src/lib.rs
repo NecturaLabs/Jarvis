@@ -23,8 +23,8 @@ use std::fmt;
 
 pub use engine::stranded_files;
 pub use place::Place;
-pub use python::{general, holds, text_of};
 pub use profile::{due_expert_seed, strata_profile, write_strata_profile};
+pub use python::{general, holds, text_of};
 pub use runconfig::{RunConfig, model_name, model_title, read_run_config, reads_pictures};
 pub use strata::{Mode, Role, Strata};
 
