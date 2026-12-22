@@ -296,7 +296,8 @@ class ToolHost:
             self.introduced.add(op.name)
             notes.append(op.first_note)
         if result.delivered is not None:
-            result.delivered(inert(result.text))  # as the engine shows it
+            # As the engine shows it: it cuts what is longer.
+            result.delivered(inert(result.text[: self.limits.tool_text_chars]))
         # Nothing was done, and what was missing can be made up for: the same call may come again.
         again = not result.ok and result.category in {"incomplete", "stale"}
         return {**enginelink.told(result, op, notes), **({"retry": True} if again else {})}

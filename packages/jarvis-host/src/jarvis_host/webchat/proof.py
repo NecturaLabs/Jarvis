@@ -25,6 +25,7 @@ from jarvis.operations import (
     Result,
     UncertainOutcomeError,
     current_request,
+    reached,
 )
 from jarvis.policy import Origin, action_hash
 from jarvis.posixutil import O_NOFOLLOW, O_NONBLOCK
@@ -36,7 +37,6 @@ from jarvis_host.webchat.edits import (
     MAX_COPIES,
     Edits,
     ReviewRequiredError,
-    fully_delivered,
     scan,
 )
 from jarvis_host.webchat.site_build import collect, fingerprint
@@ -1331,7 +1331,7 @@ class Proof:
         def delivered(body: str) -> None:
             if result.delivered:
                 result.delivered(body)
-            if not check.revision or not fully_delivered(result, body):
+            if not check.revision or not reached(result, body):
                 return
             if result.truncated and (name != "run_command" or result.exit_code != 0):
                 return

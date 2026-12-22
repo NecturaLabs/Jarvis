@@ -28,6 +28,7 @@ from jarvis.operations import (
     UncertainOutcomeError,
     current_request,
     inert,
+    reached,
 )
 from jarvis.textfiles import text_encoding
 from jarvis_host.pc.files import MAX_READ_BYTES, PassageError, open_regular
@@ -59,12 +60,6 @@ REMOVALS = {
     "fields": r"(?:name=|[\w\"']+:)",
     "tests": r"\b(?:test\w*|assert|expect|it)\b",
 }
-
-
-def fully_delivered(result: Result, body: str) -> bool:
-    """Match the entire payload, never a copy of its prefix inside the wrapper or note."""
-    data = inert(result.text)
-    return body == data or body.startswith(f'<data origin="{result.origin.value}">{data}</data>')
 
 
 def _passage(original: str, find: str) -> str:
@@ -404,14 +399,14 @@ class Edits:
         def delivered(body: str) -> None:
             if result.delivered is not None:
                 result.delivered(body)
-            if not result.ok or result.look or not fully_delivered(result, body):
+            if not result.ok or result.look or not reached(result, body):
                 return
             self._remember_read(path, page, revision, result, follows=follows)
 
         return replace(result, delivered=delivered)
 
     def show(self, op: Operation, args: dict[str, Any]) -> Result:
-        """List the artifacts, or show one, which then counts as read.
+        """List the artifacts, or show one, which counts as read once the model has all of it.
 
         The engine reads files itself, so its `read_file` is not known here.
         """
@@ -422,7 +417,7 @@ class Edits:
         result = op.run(args)
 
         def delivered(body: str) -> None:
-            if result.ok and fully_delivered(result, body):
+            if result.delivered is not None and result.delivered(body) is True:
                 self.reads[path] = Read(revision)
 
         return replace(result, delivered=delivered)

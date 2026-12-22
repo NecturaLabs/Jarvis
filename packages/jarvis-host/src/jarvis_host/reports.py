@@ -68,6 +68,17 @@ class BuiltReports:
         fields: dict[str, Any] = self._ask("report_read", {"page": page})["report"]
         return fields
 
+    def show(self, page: str) -> str:
+        """Return the page as others get it.
+
+        Raises:
+            NotBuiltError: the program did not build it.
+        """
+        shown = self._ask("report_show", {"page": page})["page"]
+        if shown is None:
+            raise NotBuiltError
+        return str(shown)
+
     def update(self, page: str, changes: dict[str, Any]) -> str:
         """Return the page with these changes in it."""
         _check_length(changes)

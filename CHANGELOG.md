@@ -245,7 +245,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Reports and plans that Jarvis saves as artifacts all have the same design. Jarvis gives the facts, the text and the
   numbers of charts, and `jarvis-tools` builds the page, so a small change no longer rewrites it. Any other web page
-  is a Site. HTML artifacts you already have stay as they are, and **New artifact** offers Markdown and code.
+  is a Site. HTML artifacts you already have stay as they are until someone edits or renames them. Other HTML among
+  the artifacts, and a report edited by hand, is shown as its text. **New artifact** offers Markdown and code.
+- Whoever opens a shared report gets only what its page shows. A long report is shown to Jarvis by section, and it
+  changes only the sections it was shown whole.
 - **Terminal client: run `jarvis update` to save reports and plans.** Your server now builds their pages, so they look the
   same as those of Jarvis Web, and changing one line no longer sends the whole page. An older client can still save
   Markdown and code. When it tries to save a report as a page, Jarvis tells you to update.

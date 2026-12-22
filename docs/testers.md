@@ -272,7 +272,7 @@ Jarvis provides four typed chat tools (`artifact_create`, `artifact_update`, `ar
 that save reports, plans, code and notes sorted under `artifacts/<category>/` in the user's workspace. For a report
 or plan the model gives facts, sections and sources, and `jarvis-tools` builds the page
 ([ADR 0085](adr/0085-artifacts-are-filled-templates.md)). When that program does not run, nothing is saved and Jarvis
-says so. Any other web page is a Site.
+says so. Any other web page is a Site: HTML that reaches `artifacts/` another way is shown as its text.
 The terminal client sends the same parts, and your server builds the page. A client from before is told to run
 `jarvis update` when it tries to save a page of its own. Markdown, code and notes still work with it.
 Jarvis checks artifact titles and paths against outside text before writing. The model can use a path

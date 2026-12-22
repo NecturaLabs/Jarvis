@@ -88,11 +88,12 @@ impl Api {
         let visitor = self.visitor(asked)?;
         let share = self.shared(artifact(&asked.wanted.path).unwrap_or_default())?;
         let content = match share.filter(|share| kind(&share.path) == "html") {
-            Some(share) if self.is_open(&share, &visitor)? => self.seen(asked, &share)?,
+            Some(share) if self.is_open(&share, &visitor)? => self.seen(asked, &share, false)?,
             _ => Err(no(NOT_FOUND)),
         };
         let said = match content {
-            Ok(words) => page(StatusCode::OK, closed(&words).after_change()?),
+            Ok(("html", words)) => page(StatusCode::OK, closed(&words).after_change()?),
+            Ok(_) => plainly(no(NOT_FOUND)),
             Err(refused) => plainly(refused),
         };
         Ok(sealed(asked, said, ""))
@@ -130,6 +131,9 @@ impl Api {
             return Ok(Err(no((415, text("no_text")))));
         };
         let bytes = i64::try_from(content.len()).unwrap_or(i64::MAX);
+        let ("html", content) = self.as_shown(&root, path, content)? else {
+            return Ok(Err(no((404, text("none")))));
+        };
         let refused = self.meter(asked, &user.profile, Way::Down, bytes, true)?;
         Ok(refused.map_or(Ok(content), Err))
     }

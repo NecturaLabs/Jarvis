@@ -54,6 +54,10 @@ class MadeReports:
             raise NotBuiltError from None
         return fields
 
+    def show(self, page: str) -> str:
+        """Return the page built anew."""
+        return self.create(self.read(page))
+
     def update(self, page: str, changes: dict[str, Any]) -> str:
         """Return the page with its fields changed and its sections replaced or added by name."""
         fields = self.read(page)
@@ -72,6 +76,6 @@ def reports() -> Reports:
     return BuiltReports(lambda: program)
 
 
-def artifact_ops(workspace: Path) -> list[Operation]:
-    """Return the artifact operations of `workspace`."""
-    return ArtifactOps.operations_for(workspace, reports())
+def artifact_ops(workspace: Path, room: int = MOST) -> list[Operation]:
+    """Return the artifact operations of `workspace`, for results of at most `room` characters."""
+    return ArtifactOps.operations_for(workspace, reports(), room)

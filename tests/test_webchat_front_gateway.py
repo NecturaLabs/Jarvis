@@ -44,7 +44,6 @@ from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
 from jarvis_host.webchat import (
     front,
-    gateway_reports,
     gateway_workspace,
     maintenance,
     workspace_api,
@@ -345,10 +344,7 @@ REPORTS: list[tuple[str, Step]] = [
 
 
 @pytest.mark.skipif(not rust_reports.PROGRAM, reason="JARVIS_TOOLS_PROGRAM names no jarvis-tools")
-def test_a_computer_makes_the_same_reports(
-    sides: tuple[Side, Side], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(gateway_reports, "builder", rust_reports.reports)
+def test_a_computer_makes_the_same_reports(sides: tuple[Side, Side]) -> None:
     for side in sides:
         page = files_of(side) / OLD_PAGE
         page.parent.mkdir(parents=True, exist_ok=True)

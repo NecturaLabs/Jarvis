@@ -14,12 +14,20 @@ import json
 import re
 import unicodedata
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
 from jarvis import contract
 from jarvis.files import write_atomic_bytes
-from jarvis.operations import Operation, OperationError, OperationRefusedError, Result
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    OperationNudgeError,
+    Result,
+    cut_inert,
+    inert_chars,
+    reached,
+)
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
@@ -40,6 +48,8 @@ _PATH_PATTERN = (
     rf"artifacts/(?:{'|'.join(CATEGORIES)})"
     rf"/[a-zA-Z0-9][a-zA-Z0-9._-]{{0,{contract.LIMITS['artifact']['name_characters'] - 1}}}"
 )
+_AROUND = 200  # characters that a result may have around what is shown
+_LEAST = 200  # characters shown at a time, however little room there is
 _LANG_PATTERN = r"[a-z0-9_+-]{1,24}"
 
 
@@ -107,9 +117,30 @@ class Reports(Protocol):
         """Return the fields a page was made from, or raise `NotBuiltError`."""
         ...
 
+    def show(self, page: str) -> str:
+        """Return the page as others get it, built anew, or raise `NotBuiltError`."""
+        ...
+
     def update(self, page: str, changes: dict[str, Any]) -> str:
         """Return the page with these changes in it, or raise `NotBuiltError`."""
         ...
+
+
+def as_shown(path: str, text: str, reports: Reports, *, earlier: bool) -> tuple[str, str]:
+    """Return the kind of an artifact by what it holds, and its text as it is sent.
+
+    Whatever way HTML came to the artifacts, only a page that our code builds is shown as a page,
+    and it is built anew for that. So nothing in the file is trusted, and what the page was made
+    from stays with its owner. Any other HTML is code, shown as its text. A page from before
+    reports were built is `earlier`, and stays one. Without what builds pages, `reports` raises.
+    """
+    kind = artifact_kind(path)
+    if kind != "html":
+        return kind, text
+    try:
+        return kind, reports.show(text)
+    except NotBuiltError:
+        return (kind if earlier else "code"), text
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,6 +306,9 @@ class LocalArtifactBackend:
 _FIELDS = ("status", "facts", "sections", "sources")
 CHANGED = "The artifact changed meanwhile. Show it again with artifact_list before changing it."
 # It never quotes the report: its text is a file's, and only a result says so.
+UNSEEN_SECTION = (
+    "Not changed. Show the whole section with artifact_list and section first, then change it."
+)
 UNSEEN = "Not changed. Show what it holds with artifact_list and its path first, then change it."
 NOT_BUILT: str = contract.TEXTS["artifacts"]["not_built"]
 
@@ -334,22 +368,48 @@ def _report_fields(*, new: bool) -> dict[str, Any]:
     }
 
 
+def _heading(name: object) -> str:
+    """Return the name of a section as a page has it, on one line."""
+    return " ".join(str(name).split())
+
+
+@dataclass(slots=True)
+class _Known:
+    """What the model got whole of one version: each a section ("": the rest) and its part.
+
+    Part 0 is all of them.
+    """
+
+    version: str
+    parts: set[tuple[str, int]] = field(default_factory=set[tuple[str, int]])
+
+    def has(self, name: str, pieces: list[str]) -> bool:
+        numbers = range(1, len(pieces) + 1)
+        return (name, 0) in self.parts or all((name, part) in self.parts for part in numbers)
+
+
 class ArtifactOps:
     """Typed Jarvis operations for creating, updating, listing and deleting workspace artifacts."""
 
-    def __init__(self, backend: ArtifactBackend, reports: Reports) -> None:
-        """Bind operations to `backend`, with `reports` for the pages of reports and plans."""
+    def __init__(self, backend: ArtifactBackend, reports: Reports, room: int = MAX_SHOWN) -> None:
+        """Bind operations to `backend`, with `reports` for the pages of reports and plans.
+
+        `room` is how many characters of a result the model gets.
+        """
         super().__init__()
         self._backend = backend
         self._reports = reports
-        self._seen: dict[str, str] = {}  # the version of each report the model was shown
+        self._room = max(_LEAST, room - _AROUND)
+        self._seen: dict[str, _Known] = {}
 
     @classmethod
-    def operations_for(cls, workspace: Path | None, reports: Reports) -> list[Operation]:
+    def operations_for(
+        cls, workspace: Path | None, reports: Reports, room: int = MAX_SHOWN
+    ) -> list[Operation]:
         """Return artifact operations for `workspace`, or none when no workspace is set."""
         if workspace is None:
             return []
-        return cls(LocalArtifactBackend(workspace), reports).operations()
+        return cls(LocalArtifactBackend(workspace), reports, room).operations()
 
     def operations(self) -> list[Operation]:
         """Return the four artifact operations."""
@@ -414,14 +474,15 @@ class ArtifactOps:
             Operation(
                 name="artifact_list",
                 description=(
-                    "List saved artifacts, optionally by category. With a path, show what that "
-                    "artifact holds."
+                    "List saved artifacts, or show the one at path, or its section or part."
                 ),
                 parameters={
                     "type": "object",
                     "properties": {
                         "category": {"type": "string", "enum": list(CATEGORIES)},
                         "path": {"type": "string", "pattern": _PATH_PATTERN},
+                        "section": {"type": "string"},
+                        "part": {"type": "integer", "minimum": 1},
                     },
                     "additionalProperties": False,
                 },
@@ -480,7 +541,7 @@ class ArtifactOps:
             msg = f"Give a {args['kind']} its text in sections, not in content."
             raise OperationError(msg)
         page = self._reports.create({"kind": args["kind"], "title": args["title"], **given})
-        self._seen[_new_path(args)] = stamp(page)
+        self._wrote(_new_path(args), page, given["sections"], set())
         kept = {name: value for name, value in args.items() if name not in given}
         return {**kept, "content": page}
 
@@ -489,7 +550,7 @@ class ArtifactOps:
 
         Raises:
             OperationError: the file or the arguments do not fit each other.
-            OperationRefusedError: the model has not seen what it is about to change.
+            OperationNudgeError: the model has not seen what it is about to change.
         """
         changes = {name: args[name] for name in ("title", *_FIELDS) if name in args}
         rel = str(args["path"])
@@ -499,15 +560,27 @@ class ArtifactOps:
                 raise OperationError(msg)
             return args
         page = self._opened(rel)
-        self._reports.read(page)
+        pieces = self._pieces(self._reports.read(page), page)
         if "content" in args or not changes:
             msg = "Give what changes in title, status, facts, sections or sources, not in content."
             raise OperationError(msg)
-        if self._seen.get(rel) != stamp(page):
-            raise OperationRefusedError(UNSEEN)
+        known = self._known(rel, stamp(page))
+        touched = ["", *(_heading(one["name"]) for one in changes.get("sections", []))]
+        unseen = [one for one in touched if one in pieces and not known.has(one, pieces[one])]
+        if unseen:
+            # The same change may come again once the model has read it.
+            raise OperationNudgeError(
+                UNSEEN_SECTION if unseen[0] else UNSEEN, category="incomplete"
+            )
         changed = self._reports.update(page, changes)
-        self._seen[rel] = stamp(changed)
+        seen = {one for one in pieces if known.has(one, pieces[one])}
+        self._wrote(rel, changed, changes.get("sections", []), seen)
         return {"path": rel, "content": changed, "built": stamp(page)}
+
+    def _wrote(self, rel: str, page: str, sections: list[dict[str, Any]], seen: set[str]) -> None:
+        """Note that the model knows a page: what it wrote there, and what it had seen before."""
+        names = {"", *seen, *(_heading(one["name"]) for one in sections)}
+        self._seen[rel] = _Known(stamp(page), {(name, 0) for name in names})
 
     def _opened(self, rel: str) -> str:
         try:
@@ -515,22 +588,72 @@ class ArtifactOps:
         except (ValueError, OSError) as exc:
             raise OperationError(str(exc)) from exc
 
-    def _shown(self, rel: str) -> str:
+    def _shown(self, args: dict[str, Any]) -> Result:
         """Return what an artifact holds: the fields of a report or plan, or its text.
 
+        What is too long for one result is shown in parts. Only what the model got whole may be
+        changed.
+
         Raises:
-            OperationError: it cannot be read, or it is too long to show at once.
+            OperationError: it cannot be read, or there is no such section or part.
         """
+        rel, name, part = str(args["path"]), str(args.get("section", "")), int(args.get("part", 1))
         text = self._opened(rel)
+        fields: dict[str, Any] = {}
         if artifact_kind(rel) == "html":
             with suppress(NotBuiltError):
                 fields = self._reports.read(text)
-                self._seen[rel] = stamp(text)
-                return json.dumps(fields, ensure_ascii=False)
-        if len(text) > MAX_SHOWN:
-            msg = f"{rel} is too long to show at once. Read its passages with read_file."
-            raise OperationError(msg)
-        return text
+        pieces = self._pieces(fields, text)
+        whole = json.dumps(fields, ensure_ascii=False) if fields else text
+        if "section" not in args and "part" not in args and self._fits(whole):
+            result, got = Result(whole, Origin.FILE), {(one, 0) for one in pieces}
+        else:
+            if name not in pieces:
+                raise OperationError("It has no such section.")
+            if part > len(pieces[name]):
+                raise OperationError(f"That has {len(pieces[name])} parts.")
+            note = f"Part {part} of {len(pieces[name])}."
+            if fields and not name:
+                note += " Too long to show whole: show each section you need with section and part."
+            result, got = Result(pieces[name][part - 1], Origin.FILE, note=note), {(name, part)}
+
+        def delivered(body: str) -> bool:
+            if not reached(result, body):
+                return False
+            known = self._known(rel, stamp(text))
+            known.parts |= got
+            return all(known.has(one, pieces[one]) for one in pieces)
+
+        return replace(result, delivered=delivered)
+
+    def _fits(self, text: str) -> bool:
+        return inert_chars(text) <= self._room
+
+    def _pieces(self, fields: dict[str, Any], text: str) -> dict[str, list[str]]:
+        """Return an artifact in parts that fit a result: a report by section, "" its frame."""
+        if not fields:
+            return {"": self._cut(text)}
+        sections = [
+            {"name": one["name"], "icon": one["icon"], "characters": len(one["content"])}
+            for one in fields["sections"]
+        ]
+        frame = json.dumps({**fields, "sections": sections}, ensure_ascii=False)
+        named = {one["name"]: self._cut(one["content"]) for one in fields["sections"]}
+        return {"": self._cut(frame), **named}
+
+    def _cut(self, text: str) -> list[str]:
+        pieces: list[str] = []
+        while not pieces or text:
+            pieces.append(cut_inert(text, self._room))
+            text = text[len(pieces[-1]) :]
+        return pieces
+
+    def _known(self, rel: str, version: str) -> _Known:
+        """Return what the model got of this version, nothing when it saw only another."""
+        known = self._seen.get(rel)
+        if known is None or known.version != version:
+            known = self._seen[rel] = _Known(version)
+        return known
 
     def _create(self, args: dict[str, Any]) -> Result:
         overwrite = bool(args.get("overwrite"))
@@ -553,8 +676,8 @@ class ArtifactOps:
         return Result(f"Updated artifact {entry.path} ({entry.size:,} bytes).")
 
     def _list(self, args: dict[str, Any]) -> Result:
-        if rel := str(args.get("path", "")):
-            return Result(self._shown(rel), origin=Origin.FILE)
+        if "path" in args:
+            return self._shown(args)
         raw_cat = args.get("category")
         category = str(raw_cat) if isinstance(raw_cat, str) else None
         try:
@@ -569,8 +692,20 @@ class ArtifactOps:
         if not entries:
             scope = f" under artifacts/{category}/" if category else ""
             return Result(f"No saved artifacts{scope}.")
-        lines = [f"- {item.path} ({item.kind}, {item.size:,} bytes)" for item in entries]
+        lines = [f"- {item.path} ({self._kind(item)}, {item.size:,} bytes)" for item in entries]
         return Result("\n".join(lines), origin=Origin.FILE)
+
+    def _kind(self, item: ArtifactEntry) -> str:
+        """Return what an artifact is to the model: HTML only if it is a report it can change."""
+        if item.kind != "html":
+            return item.kind
+        with suppress(OperationError, ValueError, OSError):
+            page = self._backend.read(item.path)
+            try:
+                self._reports.read(page)
+            except NotBuiltError:
+                return "code"
+        return item.kind
 
     def _delete(self, args: dict[str, Any]) -> Result:
         rel = str(args["path"])

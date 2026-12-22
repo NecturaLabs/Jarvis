@@ -67,7 +67,7 @@
     "create": "Give a title, a category, the content, and the kind markdown or code.",
     "page": "A web page among the artifacts can only be a report or plan that artifact_create builds. Write any other page outside artifacts/ and host it as a Site.",
     "old_client": "This jarvis client is too old for reports and plans, so nothing was saved. Tell the user to run jarvis update and ask again. Do not save the page in another way or under another name.",
-    "not_built": "This page is not a report or plan that Jarvis built, so it cannot be changed here. Make a report or plan with artifact_create, or host the page as a Site.",
+    "not_built": "This page is not a report or plan as Jarvis built it, so it cannot be changed here. Make a report or plan with artifact_create, or host the page as a Site.",
     "save": "Choose an artifact to save.",
     "delete": "Choose an artifact to delete.",
     "path": "Choose a valid artifact path.",
@@ -84,6 +84,7 @@
     "provider": "Use google or discord as the share provider.",
     "not_found": "Artifact not found.",
     "no_text": "This artifact cannot be previewed.",
+    "unbuilt": "This page cannot be shown right now. Try again later.",
     "sign_in": "Sign in to view this artifact."
   },
   "run": {

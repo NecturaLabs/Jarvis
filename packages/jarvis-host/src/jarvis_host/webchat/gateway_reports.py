@@ -8,7 +8,6 @@ from functools import partial
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Final, cast
 
-from jarvis import config
 from jarvis.artifacts import (
     ARTIFACTS_DIR,
     LocalArtifactBackend,
@@ -18,25 +17,19 @@ from jarvis.artifacts import (
 )
 from jarvis.contract import TEXTS
 from jarvis.operations import OperationError
-from jarvis_host.reports import MISSING, BuiltReports
-from jarvis_host.webchat import workspace_api
+from jarvis_host.reports import MISSING
+from jarvis_host.webchat import artifact_api, workspace_api
 from jarvis_host.webchat.workspaces import WorkspaceError, file_revision
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from jarvis.artifacts import Reports
     from jarvis_host.webchat.chat import ChatService
     from jarvis_host.webchat.engine import EngineSandbox
     from jarvis_host.webchat.sandbox import Sandbox
 
 FIELD: Final = "report"
-
-
-def builder() -> Reports:
-    """Return what builds the pages."""
-    return BuiltReports.of(config.load().tools)
 
 
 class _NoPageError(Exception):
@@ -121,7 +114,7 @@ def _built(build: Callable[[dict[str, Any]], str], fields: object) -> str:
 
 
 def _created(body: dict[str, object]) -> str:
-    return _built(builder().create, body[FIELD])
+    return _built(artifact_api.builder().create, body[FIELD])
 
 
 def _changed(
@@ -146,7 +139,7 @@ def _changed(
         raise _NoPageError(HTTPStatus.NOT_FOUND, texts["update_failed"]) from exc
     if page is None:
         raise _NoPageError(HTTPStatus.CONFLICT, texts["update_stale"])
-    return _built(partial(builder().update, page), body[FIELD])
+    return _built(partial(artifact_api.builder().update, page), body[FIELD])
 
 
 def with_report(
@@ -166,7 +159,7 @@ def with_report(
     try:
         page = _read(chat.sandbox.workspaces.mount(profile), path, revision)
         if page is not None:
-            body[FIELD] = builder().read(page)
+            body[FIELD] = artifact_api.builder().read(page)
     except OperationError, OSError, WorkspaceError:
         pass  # it is shown as the file it is
     return answer

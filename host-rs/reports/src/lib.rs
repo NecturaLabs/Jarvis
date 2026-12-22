@@ -1,8 +1,8 @@
 //! Reports and plans: the model gives the facts and Markdown, and this library writes the page.
 //!
 //! Script, style and frame are always the ones here, so nothing of the model's can add to them. A page
-//! carries what it was made from in a comment, which `read` finds and `update` changes. A shared page
-//! is public, so that comment holds nothing the page does not show.
+//! carries what it was made from in a comment, which `read` finds and `update` changes. Others only get
+//! what `shown` writes: the page built anew, without that comment.
 
 mod chart;
 mod code;
@@ -25,13 +25,18 @@ const LARGEST_PAGE: usize = LIMITS.at("artifact").at("bytes").whole();
 const ICONS: [&str; 12] = CHOICES.at("section_icon").names();
 const COMMENT: &str = "\n<!-- jarvis-report ";
 const COMMENT_END: &str = " -->\n";
-const TOOLS: [&str; 3] = ["report_create", "report_read", "report_update"];
+const TOOLS: [&str; 4] = [
+    "report_create",
+    "report_read",
+    "report_show",
+    "report_update",
+];
 
 /// Why there is no page, in a sentence for the model.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Wrong(pub String);
 
-const NOT_BUILT: &str = "This page is not a report or plan that Jarvis built.";
+const NOT_BUILT: &str = "This page is not a report or plan as Jarvis built it.";
 
 impl Wrong {
     fn new(why: impl Into<String>) -> Self {
@@ -127,7 +132,8 @@ pub fn create(report: Report) -> Result<String> {
     Ok(page + &comment)
 }
 
-/// Returns what a page of `create` was made from, unless somebody edited the page since.
+/// Returns what a page of `create` was made from, unless somebody edited the page since. A forged page
+/// gives fields that `create` takes, too.
 pub fn read(page: &str) -> Result<Report> {
     #[derive(Deserialize)]
     struct Kept<'a> {
@@ -141,11 +147,16 @@ pub fn read(page: &str) -> Result<Report> {
     let kept: Kept<'_> = serde_json::from_str(kept).map_err(|_| not_ours())?;
     let source = kept.report.get();
     if kept.digest != digest(before, source) {
-        return Err(Wrong::new(
-            "This page was edited by hand since Jarvis built it.",
-        ));
+        return Err(not_ours());
     }
-    serde_json::from_str(source).map_err(|_| not_ours())
+    let report = serde_json::from_str(source).map_err(|_| not_ours())?;
+    checked(report).map_err(|_| not_ours())
+}
+
+/// The page as others get it, built anew from what `page` was made from and without that. So nothing in
+/// the file itself is trusted, and nothing leaves that the page does not show.
+pub fn shown(page: &str) -> Result<String> {
+    page::written(&read(page)?)
 }
 
 /// Writes a page of `create` again with `changes` in it.
@@ -222,6 +233,8 @@ pub fn call(name: &str, args: Value) -> Option<Value> {
         "report_read" => form::<Read>(args)
             .and_then(|args| read(&args.page))
             .map(|report| json!({"report": report})),
+        // A page of somebody else is an answer here, not a failure.
+        "report_show" => form::<Read>(args).map(|args| json!({"page": shown(&args.page).ok()})),
         "report_update" => form::<Update>(args)
             .and_then(|args| update(&args.page, form(args.changes)?))
             .map(|page| json!({"page": page})),

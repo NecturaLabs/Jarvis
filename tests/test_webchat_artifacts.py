@@ -8,11 +8,14 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
+import rust_reports
+from front_files import count_as_older
 
 from jarvis import config_testers
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
+from jarvis_host.webchat import artifact_api
 from jarvis_host.webchat.artifact_document import RIGHTS
 from jarvis_host.webchat.artifact_store import (
     VIEWER_COOKIE,
@@ -152,7 +155,8 @@ def _running(
     )
     site.terms().accept(owner_user.profile, TERMS_VERSION)
     site.terms().accept(other_user.profile, TERMS_VERSION)
-    with Server(0, site) as srv:
+    with pytest.MonkeyPatch.context() as patched, Server(0, site) as srv:
+        patched.setattr(artifact_api, "builder", rust_reports.reports)
         origin = f"http://127.0.0.1:{srv.server_address[1]}"
         srv.site = replace(
             site,
@@ -316,6 +320,7 @@ def test_public_html_sandbox_and_code_viewer(tmp_path: Path) -> None:
             json={"path": html_path, "mode": "public"},
         )
         assert share_res.status_code == 200
+        count_as_older(srv.artifacts)
         share_url = share_res.json()["share"]["share_url"]
         artifact_id = share_res.json()["share"]["id"]
 
