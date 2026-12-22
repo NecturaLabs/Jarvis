@@ -34,6 +34,7 @@ from jarvis.posixutil import (
     HAS_POSIX_PERMS,
     O_CLOEXEC,
     O_NOFOLLOW,
+    O_NONBLOCK,
     fchmod_if_supported,
     flock_exclusive,
 )
@@ -303,6 +304,7 @@ class AuditLog:
         `TimeoutError`.
         """
         flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | O_NOFOLLOW | O_CLOEXEC
+        flags |= O_NONBLOCK  # a pipe in the log's place fails at once
         while True:
             fd = os.open(path, flags, _PRIVATE)
             try:

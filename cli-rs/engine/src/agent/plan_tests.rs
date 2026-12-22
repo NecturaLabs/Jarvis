@@ -657,11 +657,13 @@ fn web_lookup_stagnation_tracks_failures_and_repeated_results() {
         json!({"ok":true,"text":"Results for 'query two':\n1. News\n   https://example.org/news"});
     assert!(!turn.stagnant("web_search", &json!({"query":"query one"}), &header_a));
     assert!(turn.stagnant("web_search", &json!({"query":"query two"}), &header_b));
-    assert!(turn.stagnant(
-        "run_command",
-        &json!({"command":"python main.py"}),
-        &json!({"ok":false,"started":false,"reason":"denied"})
-    ));
+    for reason in ["denied", "action_limit"] {
+        assert!(turn.stagnant(
+            "run_command",
+            &json!({"command":"python main.py"}),
+            &json!({"ok":false,"started":false,"reason":reason})
+        ));
+    }
 }
 
 #[test]

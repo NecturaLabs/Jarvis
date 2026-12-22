@@ -441,7 +441,7 @@ class _Run:
             )
             own = OwnCalls(calls)
             limits = RequestLimits(
-                self.profile, workspace, self.session, self.id, request, self.history, own
+                workspace, self.session, self.id, request, self.history, own, kept.checks
             )
             tools = self._tools(workspace, own, limits, start, bell)
             relay = TurnRelay(turns, lambda _go: calls.begin(), waiting=model_wait)
@@ -508,6 +508,7 @@ class _Run:
             held(profile, state_folder(profile)) as state,
             held(profile, transcript_folder(profile)) as transcripts,
             held(profile, transcript_folder(profile) / PICTURES),
+            held(profile, state_folder(profile) / "checks") as checks,
         ):
             audit = AuditLog(state / "audit.jsonl", tags={"via": "web"}, privacy=settings.privacy)
             actions = ActionRate(
@@ -515,7 +516,7 @@ class _Run:
                 limit=settings.boundaries.max_actions,
                 window_s=settings.boundaries.actions_window_s,
             )
-            kept = Kept(Transcript(transcripts, "web"), audit, self.session, actions)
+            kept = Kept(Transcript(transcripts, "web"), audit, self.session, actions, checks)
             try:
                 yield kept
             finally:
