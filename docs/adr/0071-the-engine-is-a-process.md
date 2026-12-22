@@ -35,7 +35,7 @@ inside the user's sandbox. For the voice and `jarvisctl` every tool runs there. 
 listed does not exist.
 
 **The protocol.** One JSON message per line, with a version agreed first. One request at a time. Every question
-has its own ID, and every line has a size limit. An unknown message, field, request or question ends the
+has its own ID, and every line has a size limit in both directions. An unknown message, field, request or question ends the
 process, because the two sides no longer agree on what is going on. The messages are in
 [the process's README](../../cli-rs/process/README.md).
 
@@ -45,19 +45,29 @@ engine cannot show one user's words to another.
 
 **What the other side checks for itself.** In the web, a command in the sandbox runs as the same user as the
 engine. On Linux a command, or a program that an earlier command left behind, could open the engine's
-input and output through `/proc`. The process therefore works in a folder only when its user cannot read the program
-file, which makes Linux close it from its first moment. The web server still treats every message as if
-the sandbox's user had written it. The other side:
+input and output through `/proc`. Two things can prevent that:
+
+- The user who runs the process cannot read the program file. Linux then closes the process to that user's other
+  programs from its first moment. The process checks this and works in a folder only if it holds.
+- Every command gets a process list of its own, in which the engine does not exist, as `webchat/shell.py` does today with
+  `bwrap --unshare-all`. This is planned and not built: the process does not wrap its commands yet. It suits a PC where one
+  user installs and runs everything. It will count only if the process itself starts every command that way, or
+  checks it, for background commands too. The word of the program that starts it is not enough.
+
+The web server still treats every message as if the sandbox's user had written it. The other side:
 
 1. runs a tool only if it offered it as `there` in this request, and checks the arguments again
 2. applies its own limits on paths, accounts, addresses and targets. `tool_call` grants no permission, and its `outside`,
    `reviewed` and `automatic` are hints: the web server keeps its own record of the text it brought in
-3. shows the action it was sent, answers with that action's hash, accepts one answer, checks the sign-in and
-   the target again after it, and runs an action that needs a yes only if `approved` names one for this tool and these
-   arguments
+3. decides on its own whether a tool there may act. A yes counts if the other side recorded it itself, in this request, for
+   exactly this tool and these arguments, and has not used it yet. `approved` in a `tool_call` is a hint: anyone can compute
+   a hash. The user sees the `op` and `args` that the yes is bound to, not the free `text`. The other side checks the
+   sign-in and the target again after the answer
 4. builds the request to the model itself, from the fields it allows, as the sandbox controls the whole `body`
 5. keeps its own limits on time, steps, sizes and usage
-6. names the origin of every text in a request that the user did not write, and sends only the user's own words as `steer`
+6. names the origin of every text in a request that the user did not write, and sends only the user's own words as `steer`.
+   It repeats two refusals of the engine: no note (`remember`) in words the user did not write, and no site published
+   once a request has read text from outside
 7. treats `event`, `finish` and the turn in it as text from the sandbox when it shows or saves them
 8. writes its own audit event for each tool it runs, and does not take the engine's events as proof
 9. keeps checkpoints and chats with the account they belong to, limits their size, and never lets a message name
@@ -66,13 +76,35 @@ the sandbox's user had written it. The other side:
 11. ends everything in the sandbox after a stop, a sign-out or the end of the process, since a killed process cannot
     stop its commands and a command can detach itself
 
+**Who asks before a change there.** The engine asks before a remote change, such as music, remote files or sites: its arguments
+say all there is to show. It does not ask for `write_file`, `run_command`, documents, previews and `serve_site` that run
+there. The other side applies the mode to these and asks for itself. Only it knows the real path, what the file
+holds now and whether a command just reads, and it may not rely on a yes from the engine's line anyway. With two
+askers the user would answer twice. The voice has its own policy for the PC tools (ADR 0002), and in the web these
+tools run here, where the local tools ask. A no to a command there ends commands for the request, as it does here.
+
 The engine checks what it receives as well. For example, it drops `tool_outcome`, `model_text` and `own_words`
 from results, as only its own tools may set them.
 
 **Restarts.** With `checkpoints` on, the engine sends its state at each step and around each action, and an action
 waits until the other side has stored it. After a restart another process goes on from there, in the same mode and
 with everything that was refused. An action that was running is reported to the model as unknown and is not
-repeated. One that still waited for its approval is asked about again.
+repeated. One that still waited for its approval is asked about again. A restart does not count as a cancel by the user.
+
+A process that is told to end, or loses its input, sends no more checkpoints, results or events: an action cut off with it has
+no result. A checkpoint stays under 32 MiB. Old work in it is shortened. If it had to leave out text from outside,
+only what the user named can be a target afterwards.
+
+A checkpoint passes through the sandbox, so it can be changed there. The user's words, their origin, the mode and the
+effort come from `start`, and the words added later from the other side. A checkpoint with other words is refused. What the
+checkpoint alone holds could be lowered, so the other side keeps its own record of these and enforces them:
+
+- that the request read text from outside, and which
+- what the user refused
+- how many steps, calls and how much time the request has used
+
+If a checkpoint cannot be read, the request fails and its words stay in the chat. The format has a number, a stored example
+of each format is read in the tests, and a new field gets a default.
 
 The released `jarvis` client links the engine directly and does not contain this program.
 

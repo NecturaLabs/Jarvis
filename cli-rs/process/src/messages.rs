@@ -136,6 +136,9 @@ pub struct Resume {
     /// The `call` of an `approve` that is still unanswered.
     #[serde(default)]
     pub waiting: Option<String>,
+    /// The text of every `steer` sent to this request, in order.
+    #[serde(default)]
+    pub steers: Vec<String>,
 }
 
 #[derive(Deserialize)]

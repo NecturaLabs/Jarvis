@@ -32,8 +32,9 @@ use std::{
 };
 
 use arguments::{invalid_reason, validate};
+pub use begin::Asked;
 use begin::Begin;
-pub use checkpoint::Since;
+pub use checkpoint::{Since, Unreadable, shorten};
 use checkpoint::{acts, interrupted, pending};
 use dispatch::page_address;
 pub use receipts::display_outcome;
@@ -68,11 +69,19 @@ impl std::error::Error for Cancelled {}
 struct Progress {
     state: Turn,
     messages: Vec<Value>, // the instructions, the request, then its work
+    #[serde(skip)]
     request: String,
     /// The request as the model reads it.
+    #[serde(skip)]
     prompt: String,
     /// Only what the user wrote.
+    #[serde(skip)]
     intent_words: String,
+    /// How many of the texts from outside came with the request.
+    #[serde(skip)]
+    given: usize,
+    /// What the user added while it ran.
+    steers: Vec<String>,
     asked: bool, // the model was called for it
     #[serde(skip)]
     recorded: bool, // `record` was reached, whether or not saving worked
@@ -115,6 +124,8 @@ pub struct Runtime<H> {
     started: Instant,
     /// Part of an answer is on the screen.
     drafted: bool,
+    /// Words that the last process was sent and its checkpoint does not hold.
+    late: Vec<String>,
     /// How long the request ran before a restart.
     before: Duration,
 }
@@ -138,6 +149,7 @@ impl<H: Host> Runtime<H> {
             started: Instant::now(),
             before: Duration::ZERO,
             drafted: false,
+            late: vec![],
         }
     }
     pub fn active(&self) -> bool {
@@ -155,6 +167,15 @@ impl<H: Host> Runtime<H> {
             &self.abilities,
             &|name| self.host.available(name),
             loaded,
+        )
+    }
+    /// A tool that is not switched off and could still never be used, with what it needs.
+    pub fn unusable(&self) -> Option<(&'static str, String)> {
+        tools::unusable(
+            &self.host.settings(),
+            self.host.access(),
+            &self.abilities,
+            &|name| self.host.available(name),
         )
     }
     pub fn report_tests(&self, result: &Value, ui: &mut dyn Interaction) {
@@ -319,13 +340,13 @@ impl<H: Host> Runtime<H> {
         ui: &mut dyn Interaction,
     ) -> Result<String> {
         self.begin_turn(typed);
-        let begin = Begin::New {
+        let asked = Asked {
             input,
             typed,
             references,
             submission,
         };
-        self.answer(Progress::default(), begin, cancel, ui)
+        self.answer(Progress::default(), Begin::New(asked), cancel, ui)
     }
 
     fn answer(
@@ -363,6 +384,7 @@ impl<H: Host> Runtime<H> {
         self.given_back = false;
         self.before = Duration::ZERO;
         self.drafted = false;
+        self.late.clear();
         self.host.begin_turn();
         self.host.user_words(typed);
     }
@@ -430,12 +452,12 @@ impl<H: Host> Runtime<H> {
             ran: Some((args, result)),
             ..Progress::default()
         };
-        let begin = Begin::New {
+        let begin = Begin::New(Asked {
             input: text,
             typed: text,
             references: &[],
             submission: Submission::default(),
-        };
+        });
         let reply = self.answer(progress, begin, cancel, ui)?;
         Ok((reply, false))
     }

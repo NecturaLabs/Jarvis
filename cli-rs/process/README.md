@@ -2,7 +2,7 @@
 
 The program `jarvis-engine` carries out requests with the [engine](../engine/README.md) for a program that is
 not written in Rust, such as the voice agent or the web server. Why it is a process and what the other
-side must check for itself is in [ADR 0069](../../docs/adr/0069-the-engine-is-a-process.md).
+side must check for itself is in [ADR 0071](../../docs/adr/0071-the-engine-is-a-process.md).
 
 ```text
 jarvis-engine [--folder PATH --state PATH]
@@ -11,9 +11,11 @@ jarvis-engine [--folder PATH --state PATH]
 `--folder` is the project the file and shell tools work in, and `--state` a private folder outside it.
 Starting the process with a folder grants it access to that folder. Whoever does so must also:
 
-- on Linux, install the program so that the user who runs it cannot read or change its file: another owner and mode
-  0711. The system then keeps that user's other programs, which commands may have left behind, from opening its
-  input and output from the first moment. The process refuses a folder otherwise.
+- on Linux, keep that user's other programs, which commands may have left behind, from opening its input and output.
+  Today that means a program file its user cannot read or change: another owner and mode 0711. The process checks
+  this and refuses a folder otherwise. A second way is planned for a PC where one user installs everything: the
+  process starts every command in a process list of its own, where it cannot be seen
+  ([ADR 0071](../../docs/adr/0071-the-engine-is-a-process.md)).
 - start it directly, not through a shell, which would hold the same input and output in the open.
 - start it without secrets in its environment, which commands inherit. Set `TMPDIR` to a folder of the user's own.
 - after a stop, a sign-out or the end of the process, end what is left in the sandbox. A killed process cannot
@@ -49,7 +51,7 @@ From the engine:
 |---|---|---|
 | `hello` | `version`, `engine` | The version in use |
 | `model_call` | `id`, `body`, `timeout_ms` | Get a reply from the model |
-| `tool_call` | `id`, `call`, `name`, `args`, `approved`, `outside`, `reviewed`, `automatic` | Run a tool. `approved` lists the hashes of the approvals given for it. `outside` holds what was read since the last call from the web, Spotify, previews, remote files and parts that are not the user's, but no ordinary result of a file tool or command |
+| `tool_call` | `id`, `call`, `name`, `args`, `approved`, `outside`, `reviewed`, `automatic` | Run a tool. `approved` lists the hashes of the approvals given for it, as a hint: only a yes you recorded yourself counts. `outside` holds what was read since the last call from the web, Spotify, previews, remote files and parts that are not the user's, but no ordinary result of a file tool or command. For `remember` it holds everything the request and the chat have read, files and commands included |
 | `read_results` | `id`, `found`, `query`, `count` | Open the first pages of a search |
 | `approve` | `id`, `call`, `hash`, `action` | Ask the user about exactly this action. `hash` is the SHA-256, in lowercase hex, of its JSON in UTF-8 with sorted keys, no spaces between tokens and no escapes for letters outside ASCII |
 | `cancel` | `id` | The answer is no longer needed. Stop the work. A tool has two seconds to say how it ended |
@@ -62,9 +64,12 @@ From the engine:
 | `error` | `text` | The line cannot be trusted. The process ends with status 2 |
 
 A late answer to a cancelled question, or anything late for the request that just ended, is ignored. A `start`
-may be 64 MiB, a `model_result`, `tool_result` or `pages` 16 MiB and any other message 256 KiB.
+may be 64 MiB, a `model_result`, `tool_result` or `pages` 16 MiB and any other message 256 KiB. The engine sends at
+most 24 MiB in a `model_call` (`model_call` in `contracts/limits.json`), 32 MiB in a `checkpoint` or `finish` and 16 MiB in any
+other message. Of a result's `text` it keeps the first 262,144 characters.
 
-At the end of its input, or on SIGTERM, the process stops its commands and exits.
+At the end of its input, or on SIGTERM, the process stops its commands and exits. It sends only a `finish` with the
+code `ended` then: no checkpoint, result or event, and no answer to an open question.
 
 ## A request
 
@@ -76,21 +81,29 @@ At the end of its input, or on SIGTERM, the process stops its commands and exits
   model as data, and the tools refuse a target that only such text names.
 - **Tools.** Each has a `name` and `runs`, `here` or `there`. What is not listed is refused. This
   also applies to `use_tools`, `todo_write` and `no_action`. The engine answers these three itself, so either side
-  is fine. Without `use_tools` the model cannot open the groups of optional tools.
+  is fine. A `start` with a tool
+  that could never be used is refused with what it lacks: tools in optional groups need `use_tools`, the document tools need
+  `read_file`, `write_file`, `run_command` and the ability `documents`, and `remember` needs `saves_notes`.
 - **Abilities** are off unless named ([`abilities.rs`](../engine/src/abilities.rs)).
 - **Modes** are `ask`, `auto_edit`, `plan`, `read_only` and `yolo`. **Efforts** are `none`, `low`, `medium` and `high`.
 - **Instructions, notes and the chat** come from the other side only. The process reads none from the folder.
 
 `finish` has an `outcome`: `completed` with `reply`, `stopped`, or `failed` with `code` and `error`. The code is
-`invalid_start`, `revoked`, `ended` (the process was told to end, so another can go on), `no_answer`, `invalid_response`, one from `model_error`, or empty. Except after `invalid_start`, `finish` also has the `turn` to append to
+`invalid_start`, `invalid_checkpoint`, `revoked`, `ended` (the process was told to end, so another can go on), `no_answer`,
+`invalid_response`, `too_large`, one from `model_error`, or empty. Except after `invalid_start` and `ended`, `finish` also has the `turn` to append to
 the chat (null when there is none), the `chat` fields that may have changed, `receipts` and `checks`.
 
 To go on after a restart, send the same `start` with `resume`. The mode and the effort must be those of the checkpoint.
+The user's words come from here, not from the checkpoint.
 
 - `checkpoint`: the last `state`
 - `finished`: each result that arrived after it, under the `call` of its `tool_call`
 - `waiting`: the `call` of an `approve` that is still unanswered. The user is asked again. For a no, put a result with
   `ok` false and the `reason` `denied` in `finished`
+- `steers`: the text of every `steer` sent so far, confirmed or not, in order. The engine takes in those the
+  checkpoint does not hold. Do not send them again
+
+If the checkpoint cannot be used, `finish` has the code `invalid_checkpoint` and a turn with the user's words.
 
 An action that was running, and of which neither says anything, is reported to the model as unknown and not repeated.
 

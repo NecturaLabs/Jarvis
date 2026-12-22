@@ -9,6 +9,8 @@ pub(super) struct Turn {
     pub(super) actions: Vec<String>,
     pub(super) loaded: Vec<String>,
     pub(super) outside: Vec<String>,
+    /// A checkpoint left out some of it. Only what the user named can be a target now.
+    pub(super) outside_cut: bool,
     pub(super) seen: HashSet<String>,
     /// Look-ups allowed again since a summary took their results away: once each.
     pub(super) released: HashSet<String>,
@@ -27,6 +29,8 @@ pub(super) struct Turn {
     pub(super) titled: bool,
     /// What tools returned, so none of it is saved as the user's own words.
     pub(super) results: Vec<String>,
+    /// A checkpoint left out some of it. No note can be compared with it any more.
+    pub(super) results_cut: bool,
     pub(super) touched: Vec<String>,
     pub(super) activity: Vec<Value>,
     pub(super) reminded: bool,

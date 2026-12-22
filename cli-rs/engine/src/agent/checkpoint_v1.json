@@ -1,0 +1,182 @@
+{
+  "chat": {
+    "compact_meta": null,
+    "summary": "",
+    "summary_outside": false,
+    "summary_private": false,
+    "summary_upto": 0
+  },
+  "checks": [],
+  "effort": "low",
+  "elapsed_ms": 39,
+  "meta": {
+    "auto_title": null,
+    "title": "Named",
+    "token_ratio": null
+  },
+  "mode": "ask",
+  "places": [
+    "`notes.md`"
+  ],
+  "progress": {
+    "asked": true,
+    "blanks": 0,
+    "calls": 1,
+    "continuation": "",
+    "continuations": 0,
+    "corrections": 0,
+    "cuts": 0,
+    "guard": {
+      "built": false,
+      "called": [
+        "read_file"
+      ],
+      "earlier": 0,
+      "missed": [],
+      "port": null,
+      "sources": 1,
+      "tested": false,
+      "uncertain": false,
+      "watched": false,
+      "wins": 0,
+      "worked": true
+    },
+    "messages": [
+      null,
+      null,
+      {
+        "content": "",
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{\"path\":\"notes.md\"}",
+              "name": "read_file"
+            },
+            "id": "c0",
+            "type": "function"
+          },
+          {
+            "function": {
+              "arguments": "{\"command\":\"make plan\"}",
+              "name": "run_command"
+            },
+            "id": "c1",
+            "type": "function"
+          }
+        ]
+      },
+      {
+        "content": "<data origin=\"file\">[S1] the blue door</data>",
+        "role": "tool",
+        "tool_call_id": "c0"
+      }
+    ],
+    "rejected": null,
+    "running": "c1",
+    "state": {
+      "actions": [],
+      "activity": [],
+      "challenges": [],
+      "code_files": [],
+      "command_keys": [],
+      "commanded": false,
+      "denied": false,
+      "edit_requested": null,
+      "evidence": [
+        "35f84b25a555bfbb1a3b589c7b6688723b8314a29fa11c1f801901bb5e5ee9b7"
+      ],
+      "file_reads": {
+        "notes.md": [
+          "42f7ac717d19ee2a95574c4eb6193d78478de23c900c2f8de208a40ecd07abbc"
+        ]
+      },
+      "guess_asked": false,
+      "guide_pages": {},
+      "inspection_keys": [
+        "42f7ac717d19ee2a95574c4eb6193d78478de23c900c2f8de208a40ecd07abbc"
+      ],
+      "inspection_only": false,
+      "interactive_auto": false,
+      "lint_asks": 0,
+      "lint_moved": false,
+      "loaded": [],
+      "must_look": false,
+      "opened_urls": [],
+      "outside": [],
+      "outside_cut": false,
+      "pending": 0,
+      "plan_entries": null,
+      "rejected_batches": 0,
+      "released": [],
+      "released_guides": [],
+      "reminded": false,
+      "reminders": 0,
+      "results": [
+        "the blue door"
+      ],
+      "results_cut": false,
+      "reviewed": false,
+      "search_urls": [],
+      "searches": {
+        "reddit": 0,
+        "web": 0
+      },
+      "seen": [
+        "42f7ac717d19ee2a95574c4eb6193d78478de23c900c2f8de208a40ecd07abbc"
+      ],
+      "setup_known": false,
+      "since_list": 0,
+      "stale_edits": {},
+      "stop": null,
+      "thought": "",
+      "titled": false,
+      "touched": [],
+      "unlinted": false,
+      "view_keys": [],
+      "window": {
+        "attempted": 0,
+        "failures": 0,
+        "history": null,
+        "history_tried": false,
+        "immediate_refills": 0,
+        "metrics": null,
+        "notes": [],
+        "pending": 25283,
+        "quiet": 0,
+        "ratio": null,
+        "sent": 8428,
+        "shortened": {},
+        "steers": [],
+        "summary": "",
+        "through": 0,
+        "trigger": 92680
+      },
+      "wordless": false
+    },
+    "steers": [],
+    "step": 1
+  },
+  "receipts": [
+    {
+      "attempt": "628686fdaa3f407d831e96d6c87185a8",
+      "certain": true,
+      "changes": null,
+      "elapsed_ms": 33,
+      "environment": "local",
+      "exit_code": null,
+      "incomplete": null,
+      "mode": "",
+      "op": "read_file",
+      "outcome": "ok",
+      "phase": "run",
+      "reason": "ok",
+      "source": "tool_status",
+      "started": true,
+      "truncated": false
+    }
+  ],
+  "recovering": false,
+  "refusals": null,
+  "version": 1
+}

@@ -56,7 +56,10 @@
         "resume": {
           "checkpoint": {},
           "finished": {},
-          "waiting": "call_1"
+          "waiting": "call_1",
+          "steers": [
+            "In blue"
+          ]
         }
       }
     },

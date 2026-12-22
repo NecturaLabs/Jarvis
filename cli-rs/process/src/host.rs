@@ -16,6 +16,7 @@ use std::{
     any::Any,
     cell::RefCell,
     collections::{BTreeSet, HashSet},
+    hash::{BuildHasher, RandomState},
     path::PathBuf,
     sync::{
         Arc,
@@ -28,6 +29,8 @@ use std::{
 const SLACK: Duration = Duration::from_secs(5);
 /// How long a tool on the other side has to say how it ended after a stop.
 const SETTLE: Duration = Duration::from_secs(2);
+/// Characters of a result from there that are kept. The model reads far fewer of them.
+const MAX_TEXT: usize = 256 * 1024;
 
 /// Why the other side could not get an answer from the model.
 #[derive(Debug)]
@@ -55,8 +58,11 @@ pub struct Program {
     instructions: Texts,
     notes: Notes,
     timezone: jiff::tz::TimeZone,
-    /// How much of the outside text the other side has been told.
-    told: usize,
+    /// Marks of the outside text the other side has been told.
+    told: HashSet<u64>,
+    marks: RandomState,
+    /// The user said no to a command there, so no other one runs in this request.
+    no_commands: bool,
     summarized: RefCell<HashSet<String>>,
 }
 
@@ -98,7 +104,9 @@ impl Program {
             instructions: start.instructions,
             notes: start.notes,
             timezone,
-            told: 0,
+            told: HashSet::new(),
+            marks: RandomState::new(),
+            no_commands: false,
             summarized: RefCell::default(),
         })
     }
@@ -111,6 +119,10 @@ impl Program {
         }
         let ask = json!({"call":self.link.call(),"approved":self.link.approved(),"name":call.name,"args":call.args,
             "outside":call.outside,"reviewed":call.reviewed,"automatic":call.automatic});
+        if !Link::fits("tool_call", &ask) {
+            return json!({"ok":false,"started":false,"reason":"too_large",
+                "text":"Not done: this call is too long."});
+        }
         let answer = self.link.ask("tool_call", ask, None, SETTLE, |message| {
             let Message::ToolResult { result, .. } = message else {
                 return None;
@@ -131,6 +143,16 @@ impl Program {
 pub fn received(mut result: Map<String, Value>) -> Value {
     for key in ["tool_outcome", "model_text", "own_words"] {
         result.remove(key);
+    }
+    if result.get("ok") == Some(&json!(false)) && !result.contains_key("text") {
+        let reason = result.get("reason").and_then(Value::as_str);
+        let text = format!("Action refused: {}", reason.unwrap_or("failed"));
+        result.insert("text".into(), json!(text));
+    }
+    if let Some(Value::String(text)) = result.get_mut("text")
+        && let Some((end, _)) = text.char_indices().nth(MAX_TEXT)
+    {
+        text.truncate(end);
     }
     if !result.get("ok").is_some_and(Value::is_boolean)
         || !result.get("text").is_some_and(Value::is_string)
@@ -159,6 +181,9 @@ impl Model for Program {
         timeout: Duration,
     ) -> Result<Value, ModelError> {
         let ask = json!({"body":body,"timeout_ms":timeout.as_millis() as u64});
+        if !Link::fits("model_call", &ask) {
+            return Err(lost("too_large", "The request is too long for the model."));
+        }
         let answer = self.link.ask(
             "model_call",
             ask,
@@ -225,10 +250,22 @@ impl Tools for Program {
             .as_mut()
             .filter(|_| self.here.contains(call.name));
         let Some(local) = local else {
-            // Text from outside only grows during a request, so each piece crosses once.
-            let outside = call.outside.get(self.told..).unwrap_or(call.outside);
-            self.told = call.outside.len();
-            return Ok(self.there(&Call { outside, ..call }));
+            let command = call.name == "run_command";
+            if command && self.no_commands {
+                return Ok(
+                    json!({"ok":false,"started":false,"reason":"command_stopped",
+                    "text":"Commands are blocked for this request."}),
+                );
+            }
+            // Each piece of text from outside crosses once.
+            let new = |text: &&String| self.told.insert(self.marks.hash_one(text));
+            let outside: Vec<_> = call.outside.iter().filter(new).cloned().collect();
+            let result = self.there(&Call {
+                outside: &outside,
+                ..call
+            });
+            self.no_commands |= command && result["reason"] == "denied";
+            return Ok(result);
         };
         let (name, args, outside) = (call.name, call.args, call.outside);
         let link = &self.link;
@@ -312,7 +349,8 @@ impl Workspace for Program {
     }
     fn begin_turn(&mut self) {
         self.owner.clear();
-        self.told = 0;
+        self.told.clear();
+        self.no_commands = false;
         if let Some(local) = &mut self.local {
             local.begin_turn();
         }
@@ -340,11 +378,17 @@ impl Workspace for Program {
         }
     }
     fn refusals(&self) -> Value {
-        self.local.as_ref().map_or(Value::Null, Local::refusals)
+        json!({"here":self.local.as_ref().map(Local::refusals),"no_commands":self.no_commands})
     }
     fn restore_refusals(&mut self, saved: &Value) {
+        self.no_commands |= saved["no_commands"] == true;
         if let Some(local) = &mut self.local {
-            local.restore_refusals(saved);
+            local.restore_refusals(&saved["here"]);
+        }
+    }
+    fn go_on(&mut self, recovering: bool) {
+        if let Some(local) = &mut self.local {
+            local.go_on(recovering);
         }
     }
     fn finish_turn(&mut self, interrupted: bool) -> Result<()> {
@@ -356,7 +400,7 @@ impl Workspace for Program {
         self.local.as_ref().is_some_and(Local::edit_denied)
     }
     fn commands_blocked(&self) -> bool {
-        self.local.as_ref().is_some_and(Local::commands_blocked)
+        self.no_commands || self.local.as_ref().is_some_and(Local::commands_blocked)
     }
     fn unrestricted(&self, _name: &str) -> bool {
         false
@@ -417,6 +461,12 @@ impl Workspace for Program {
             + &jarvis_local::note_block("this project", &self.notes.project)
     }
     fn remember(&mut self, args: &Value, seen: &[String]) -> Value {
+        let note = args["note"].as_str().unwrap_or_default();
+        if args["action"] != "forget"
+            && let Some(refused) = jarvis_local::outside_note(note, &self.owner, seen)
+        {
+            return refused;
+        }
         self.there(&Call {
             name: "remember",
             args,

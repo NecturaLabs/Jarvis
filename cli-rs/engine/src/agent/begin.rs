@@ -1,16 +1,22 @@
 //! How a request starts, from the user or from a checkpoint, and the loop over its steps.
 use super::*;
 
+/// What the user asked for.
+pub struct Asked<'a> {
+    /// The request as the model reads it.
+    pub input: &'a str,
+    /// Only what the user wrote.
+    pub typed: &'a str,
+    /// What came with it from elsewhere.
+    pub references: &'a [String],
+    pub submission: Submission,
+}
+
 /// How a request comes in: from the user, or from a checkpoint after a restart.
 pub(super) enum Begin<'a> {
-    New {
-        input: &'a str,
-        typed: &'a str,
-        references: &'a [String],
-        submission: Submission,
-    },
+    New(Asked<'a>),
     Again {
-        pictures: Vec<String>,
+        asked: Asked<'a>,
         /// Results that arrived after the checkpoint, by the identifier of their call.
         finished: HashMap<String, Value>,
         elapsed: Duration,
@@ -40,20 +46,15 @@ impl<H: Host> Runtime<H> {
             limits.deadline = Some(self.started + settings.max_time.saturating_sub(self.before));
         }
         match begin {
-            Begin::New {
-                input,
-                typed,
-                references,
-                submission,
-            } => self.prepare(progress, input, typed, references, submission, cancel, ui)?,
+            Begin::New(asked) => self.prepare(progress, asked, cancel, ui)?,
             Begin::Again {
-                pictures, finished, ..
+                asked, finished, ..
             } => {
                 self.host.verify_revision()?;
-                let words = std::mem::take(&mut progress.prompt);
                 progress.messages[0] = json!({"role":"system","content":self.system_prompt()});
-                progress.messages[1] = self.first_message(&words, &pictures)?;
-                progress.prompt = words;
+                progress.prompt = self.prompt(asked.input, &progress.state.media);
+                progress.messages[1] =
+                    self.first_message(&progress.prompt, &asked.submission.pictures)?;
                 if pending(&progress.messages).is_some() {
                     let schemas = self.offered(&progress.state);
                     if let Some(reply) =
@@ -87,17 +88,35 @@ impl<H: Host> Runtime<H> {
         Ok(picture_message(words, pictures))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// The request with where its attached files are.
+    fn prompt(&self, input: &str, media: &[Original]) -> String {
+        if media.is_empty() {
+            return input.to_owned();
+        }
+        let copies = media.iter().map(|source| {
+            self.host.stage_attachment(source).map_or_else(
+                || "unavailable".to_owned(),
+                |name| format!("$TMPDIR/{name}"),
+            )
+        });
+        let copies = copies.collect::<Vec<_>>().join(", ");
+        format!("{input}\nAttached files in order: {copies}")
+    }
+
     fn prepare(
         &mut self,
         progress: &mut Progress,
-        input: &str,
-        typed: &str,
-        references: &[String],
-        submission: Submission,
+        asked: Asked<'_>,
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<()> {
+        let Asked {
+            input,
+            typed,
+            references,
+            submission,
+        } = asked;
+        progress.given = references.len();
         progress.state = Turn {
             interactive_auto: self.abilities.asks && self.mode == "auto_edit",
             media: submission.originals,
@@ -122,21 +141,7 @@ impl<H: Host> Runtime<H> {
                 self.vision && self.abilities.pictures && self.active(),
                 "Select a vision model before sending pictures."
             );
-            let copies = progress
-                .state
-                .media
-                .iter()
-                .map(|source| {
-                    self.host.stage_attachment(source).map_or_else(
-                        || "unavailable".to_owned(),
-                        |name| format!("$TMPDIR/{name}"),
-                    )
-                })
-                .collect::<Vec<_>>();
-            if !copies.is_empty() {
-                progress.prompt =
-                    format!("{input}\nAttached files in order: {}", copies.join(", "));
-            }
+            progress.prompt = self.prompt(input, &progress.state.media);
         }
         let first = self.first_message(&progress.prompt, &submission.pictures)?;
         progress.messages.push(first);

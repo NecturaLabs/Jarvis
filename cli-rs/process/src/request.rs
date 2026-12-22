@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use jarvis_engine::{
     Conversation, Submission,
-    agent::{Runtime, Since},
+    agent::{Asked, Runtime, Since, Unreadable, shorten},
     tools,
 };
 use serde_json::{Map, Value, json};
@@ -73,13 +73,6 @@ fn prepare(
     let here = offered(&start.tools, place)?;
     let conv = conversation(&mut start)?;
     let (input, typed, outside) = words(&start.parts)?;
-    if let Some(resume) = &start.resume {
-        // It may have been written by a command in the sandbox, so it raises nothing.
-        ensure!(
-            resume.checkpoint["mode"] == start.mode && resume.checkpoint["effort"] == start.effort,
-            "The checkpoint was made with another mode or effort"
-        );
-    }
     let ask = Ask {
         input,
         typed,
@@ -92,6 +85,9 @@ fn prepare(
     let (window, vision, model) = (start.window, start.vision, start.model.clone());
     let host = Program::new(start, here, conv, place, &abilities, link.clone())?;
     let mut rt = Runtime::new(host, abilities, &mode, &effort);
+    if let Some((name, needs)) = rt.unusable() {
+        bail!("Tool {name:?} is offered but needs {needs}");
+    }
     rt.context = window;
     rt.vision = vision;
     rt.selected = model;
@@ -105,6 +101,7 @@ fn taken_up(resume: Resume) -> (Value, Since) {
             .map(|(id, result)| (id, received(result)))
             .collect(),
         waiting: resume.waiting,
+        steers: resume.steers,
     };
     (resume.checkpoint, since)
 }
@@ -207,35 +204,43 @@ fn carry_out(mut rt: Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Value {
         link: link.clone(),
         checkpoints: rt.abilities.checkpoints,
     };
-    let submission = Submission {
-        pictures: ask.pictures,
-        originals: vec![],
+    let asked = Asked {
+        input: &ask.input,
+        typed: &ask.typed,
+        references: &ask.outside,
+        submission: Submission {
+            pictures: ask.pictures,
+            originals: vec![],
+        },
     };
     let result = match ask.resume {
-        Some((state, since)) => rt.resume(state, since, submission, &link.cancel, &mut page),
+        Some((state, since)) => rt.resume(state, since, asked, &link.cancel, &mut page),
         None => rt.turn_parts(
-            &ask.input,
-            &ask.typed,
-            &ask.outside,
-            submission,
+            asked.input,
+            asked.typed,
+            asked.references,
+            asked.submission,
             &link.cancel,
             &mut page,
         ),
     };
+    if result.is_err() && link.over() {
+        // Whoever takes the request up has everything that counts.
+        return json!({"outcome":"failed","code":"ended","error":"The process was told to end."});
+    }
     let stopped = link.cancel.load(Ordering::Acquire);
     let mut out = match &result {
         Err(_) if link.revoked.load(Ordering::Acquire) => {
             json!({"outcome":"failed","code":"revoked","error":"The access to this request ended."})
         }
         Ok(reply) => json!({"outcome":"completed","reply":reply}),
-        Err(_) if link.over() => {
-            json!({"outcome":"failed","code":"ended","error":"The process was told to end."})
-        }
         Err(_) if stopped => json!({"outcome":"stopped"}),
         Err(error) => {
-            let code = error
-                .downcast_ref::<crate::host::Refused>()
-                .map_or("", |refused| refused.code.as_str());
+            let code = match error.downcast_ref::<crate::host::Refused>() {
+                Some(refused) => refused.code.as_str(),
+                None if error.is::<Unreadable>() => "invalid_checkpoint",
+                None => "",
+            };
             json!({"outcome":"failed","code":code,"error":error.to_string()})
         }
     };
@@ -262,6 +267,15 @@ fn carry_out(mut rt: Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Value {
         if !rt.host.conv.meta[key].is_null() {
             out["chat"]["meta"][key] = rt.host.conv.meta[key].clone();
         }
+    }
+    if !Link::fits("finish", &out)
+        && let Some(work) = out["turn"]["work"].as_array_mut()
+    {
+        shorten(work);
+    }
+    if !Link::fits("finish", &out) {
+        out["turn"] = Value::Null;
+        out["receipts"] = json!([]);
     }
     out
 }

@@ -425,6 +425,9 @@ impl Journal {
     pub fn checks(&self) -> Vec<&Value> {
         self.data.checks.values().collect()
     }
+    pub fn go_on(&mut self, recovering: bool) {
+        self.data.recovering = recovering;
+    }
     pub fn recovering(&self) -> bool {
         self.data.recovering
     }

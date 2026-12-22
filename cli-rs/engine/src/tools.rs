@@ -39,6 +39,40 @@ pub fn documents_allowed(settings: &Settings) -> bool {
         .iter()
         .any(|op| settings.denies(op))
 }
+/// A tool that the user did not switch off and that no mode would ever show, with what it lacks.
+pub fn unusable(
+    settings: &Settings,
+    access: bool,
+    abilities: &Abilities,
+    available: &dyn Fn(&str) -> bool,
+) -> Option<(&'static str, String)> {
+    let tools = || CATALOG["tools"].as_array().into_iter().flatten();
+    let groups: Vec<_> = tools()
+        .filter_map(|tool| tool["group"].as_str().map(str::to_owned))
+        .collect();
+    let shown = schemas(settings, "ask", access, abilities, available, &groups);
+    let name = |schema: &'static Value| schema["function"]["name"].as_str();
+    let hidden = |tool: &&Value| {
+        let name = tool["schema"]["function"]["name"].as_str();
+        name != Some("use_tools")
+            && !name.is_some_and(|name| settings.denies(name))
+            && !shown
+                .iter()
+                .any(|schema| schema["function"]["name"].as_str() == name)
+    };
+    let tool = tools().find(hidden)?;
+    let name = name(&tool["schema"])?;
+    let needs = match name {
+        _ if document(name) => {
+            "read_file, write_file, run_command and the ability documents".to_owned()
+        }
+        "serve_site" => "preview_open, run_command and the ability serves_sites".to_owned(),
+        _ if media(name) => "preview_open and use_tools".to_owned(),
+        "remember" => "the ability saves_notes".to_owned(),
+        _ => "use_tools or a tool for files".to_owned(),
+    };
+    Some((name, needs))
+}
 /// Validate the advertised subset of JSON Schema before a call can reach a handler.
 pub fn valid(spec: &Value, value: &Value) -> bool {
     if let Some(items) = spec["enum"].as_array()

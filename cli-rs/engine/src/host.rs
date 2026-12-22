@@ -105,6 +105,9 @@ pub trait Workspace {
         Value::Null
     }
     fn restore_refusals(&mut self, _saved: &Value) {}
+    /// The request goes on after a restart, which is not a cancel. `recovering` says whether the
+    /// request before it was cancelled.
+    fn go_on(&mut self, _recovering: bool) {}
 
     fn edit_denied(&self) -> bool;
     fn commands_blocked(&self) -> bool;

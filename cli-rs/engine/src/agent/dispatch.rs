@@ -8,6 +8,15 @@ pub(super) const PAGE_CHARS: usize = 4000;
 /// What came with a request besides the user's words.
 static DATA: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?s)<data origin="[a-z_]*">(.*?)</data>"#).unwrap());
+/// Every text in the arguments of a call.
+fn strings(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(text) => out.push(text.clone()),
+        Value::Array(items) => items.iter().for_each(|item| strings(item, out)),
+        Value::Object(fields) => fields.values().for_each(|field| strings(field, out)),
+        _ => {}
+    }
+}
 /// One spelling for an address, without its fragment.
 pub(super) fn page_address(raw: &str) -> String {
     url::Url::parse(raw.trim())
@@ -76,6 +85,11 @@ impl<H: Host> Runtime<H> {
             return t.plan(args, ui);
         }
         if name == "remember" {
+            if t.results_cut && args["action"] != "forget" {
+                return Ok(
+                    json!({"ok":false,"reason":"blocked","text":"Not saved: this request read more than can be compared. Ask the user to say what to remember in a message of their own."}),
+                );
+            }
             // A page could ask for a note that steers every later chat.
             if !t.outside.is_empty() && args["action"] != "forget" {
                 return Ok(
@@ -92,13 +106,24 @@ impl<H: Host> Runtime<H> {
             let seen = self.seen_text(t);
             return Ok(self.host.remember(args, &seen));
         }
+        // Without all the text from outside, everything the user did not name counts as from there.
+        let mut everything = vec![];
+        if t.outside_cut {
+            everything.clone_from(&t.outside);
+            strings(args, &mut everything);
+        }
+        let outside = if t.outside_cut {
+            &everything
+        } else {
+            &t.outside
+        };
         if tools::media(name) {
             if !self.active() || !self.host.allowed() || self.host.commands_blocked() || t.denied {
                 return Ok(denial("blocked"));
             }
             if args["path"]
                 .as_str()
-                .is_some_and(|v| self.host.named_outside(v, &t.outside))
+                .is_some_and(|v| self.host.named_outside(v, outside))
             {
                 return Ok(
                     json!({"ok":false,"reason":"blocked","text":"Not opened: this path appears in text from outside, such as a web page. Ask the user which folder to open."}),
@@ -107,7 +132,7 @@ impl<H: Host> Runtime<H> {
             let call = Call {
                 name,
                 args,
-                outside: &t.outside,
+                outside,
                 reviewed: false,
                 automatic: self.automatic(),
             };
@@ -140,13 +165,13 @@ impl<H: Host> Runtime<H> {
                 );
                 return Ok(wrong);
             }
-            if !self.host.document_allowed(args, &t.outside) || !self.active() {
+            if !self.host.document_allowed(args, outside) || !self.active() {
                 return Ok(denial("document_blocked"));
             }
             let call = Call {
                 name,
                 args,
-                outside: &t.outside,
+                outside,
                 reviewed: false,
                 automatic: self.automatic(),
             };
@@ -167,7 +192,7 @@ impl<H: Host> Runtime<H> {
             let call = Call {
                 name,
                 args,
-                outside: &t.outside,
+                outside,
                 reviewed,
                 automatic: self.automatic(),
             };
@@ -217,7 +242,7 @@ impl<H: Host> Runtime<H> {
                 .filter_map(Value::as_str)
             {
                 if let Some(path) = args[target].as_str()
-                    && self.host.named_outside(path, &t.outside)
+                    && self.host.named_outside(path, outside)
                 {
                     return Ok(denial("outside_target"));
                 }
@@ -254,7 +279,7 @@ impl<H: Host> Runtime<H> {
             Call {
                 name,
                 args,
-                outside: &t.outside,
+                outside,
                 reviewed: false,
                 automatic: self.automatic(),
             },

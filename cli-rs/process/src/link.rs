@@ -16,8 +16,17 @@ use std::{
 /// The longest line, for a start with its chat and pictures. Results may be a quarter of it.
 const MAX_LINE: usize = 64 * 1024 * 1024;
 const MAX_RESULT: usize = MAX_LINE / 4;
+/// Room for the names every message carries besides its fields.
+const NAMES: usize = 512;
 /// Every other line.
 const MAX_SHORT: usize = 256 * 1024;
+/// The longest request to the model, which is what the server takes.
+const MAX_CALL: usize = jarvis_contracts::LIMITS
+    .at("model_call")
+    .at("bytes")
+    .whole();
+/// The longest checkpoint and `finish`. A start has to have room for both and for its own words.
+const MAX_STATE: usize = MAX_LINE / 2;
 const HEARTBEAT: Duration = Duration::from_secs(10);
 /// How long a request may take to end after the other side is gone.
 const GRACE: Duration = Duration::from_secs(10);
@@ -114,8 +123,27 @@ impl Link {
         }
     }
 
-    /// Send with the number of the request in progress.
+    /// Whether a message to the other side is short enough.
+    pub fn fits(kind: &str, fields: &Value) -> bool {
+        let most = match kind {
+            "model_call" => MAX_CALL,
+            "checkpoint" | "finish" => MAX_STATE,
+            _ => MAX_RESULT,
+        };
+        fields.to_string().len() + NAMES <= most
+    }
+
+    /// Send with the number of the request in progress. Once the process is told to end nothing
+    /// more is told: what an action that is cut off returns is no result, and the request goes on
+    /// elsewhere from what the other side has.
     pub fn tell(&self, kind: &str, mut fields: Value) {
+        if self.over() {
+            return;
+        }
+        if !Self::fits(kind, &fields) {
+            *held(&self.broken) = Some("A message was too long to send.");
+            return self.end();
+        }
         fields["type"] = json!(kind);
         fields["request"] = json!(held(&self.open).request);
         self.send(&fields);
@@ -135,8 +163,10 @@ impl Link {
 
     /// The other side is gone or told to be. The request ends at its next look at `cancel`.
     pub fn end(&self) {
+        // In this order: who sees the cancel can tell that it is no stop by the user.
+        let before = self.gone.swap(true, Ordering::AcqRel);
         self.cancel.store(true, Ordering::Release);
-        if self.gone.swap(true, Ordering::AcqRel) {
+        if before {
             return;
         }
         let _ = self.wake.send(Incoming::Wake);
@@ -320,7 +350,7 @@ impl Link {
                     return Err("One request at a time.");
                 }
                 open.request = Some(start.request.clone());
-                self.cancel.store(false, Ordering::Release);
+                self.cancel.store(self.over(), Ordering::Release);
                 self.revoked.store(false, Ordering::Release);
                 let Message::Start(start) = message else {
                     unreachable!("matched above")

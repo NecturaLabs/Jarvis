@@ -1,10 +1,15 @@
 //! What a running request leaves behind at each step, so another process can take it up.
 use super::*;
 
+/// The format. The next one has to read what this one wrote, as a server that is updated hands over
+/// running requests: a field added later needs `#[serde(default)]`, and `checkpoint_v1.json` stays.
 const VERSION: u64 = 1;
-/// Characters of saved work beyond which the oldest results are shortened.
-const MAX_WORK: usize = 4_000_000;
-const KEPT_RESULT: usize = 400;
+/// Bytes of saved work beyond which the oldest of it is shortened, and what is left of each part.
+const MAX_WORK: usize = 4 * 1024 * 1024;
+const KEPT: usize = 400;
+/// Bytes of the texts that targets and notes are compared with.
+const MAX_OUTSIDE: usize = 8 * 1024 * 1024;
+const MAX_RESULTS: usize = 4 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 struct Snapshot<P> {
@@ -12,7 +17,6 @@ struct Snapshot<P> {
     progress: P,
     mode: String,
     effort: String,
-    sources: Vec<String>,
     places: Vec<String>,
     receipts: Vec<Value>,
     checks: Vec<Value>,
@@ -22,6 +26,8 @@ struct Snapshot<P> {
     /// The chat's name and what was measured for it.
     meta: Value,
     refusals: Value,
+    /// The user had cancelled the request before this one.
+    recovering: bool,
 }
 const CHAT_KEYS: [&str; 5] = [
     "summary",
@@ -32,13 +38,78 @@ const CHAT_KEYS: [&str; 5] = [
 ];
 const META_KEYS: [&str; 3] = ["title", "auto_title", "token_ratio"];
 
-/// What became of the action that a checkpoint names as running.
+/// What the program around the engine knows of the request since a checkpoint.
 #[derive(Default)]
 pub struct Since {
     /// Results that arrived after the checkpoint, by the identifier of their call.
     pub finished: HashMap<String, Value>,
     /// The call whose approval was still open. It did not run, so the user is asked again.
     pub waiting: Option<String>,
+    /// Everything the user added while the request ran, in order.
+    pub steers: Vec<String>,
+}
+
+/// The request cannot go on from this checkpoint. The chat keeps its words.
+#[derive(Debug)]
+pub struct Unreadable(&'static str);
+impl std::fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "This request cannot go on after the restart: {}", self.0)
+    }
+}
+impl std::error::Error for Unreadable {}
+
+/// Shorten the oldest work until all of it fits: first its thinking, then results and arguments.
+/// The newest step stays whole.
+pub fn shorten(work: &mut [Value]) {
+    let size = |message: &Value| message.to_string().len();
+    let mut total: usize = work.iter().map(size).sum();
+    let newest = work.iter().rposition(has_calls).unwrap_or(work.len());
+    for message in &mut work[..newest] {
+        if total <= MAX_WORK {
+            return;
+        }
+        let before = size(message);
+        if let Some(fields) = message.as_object_mut() {
+            fields.remove("reasoning_content");
+        }
+        if message["role"] == "tool" {
+            shorten_text(&mut message["content"]);
+        }
+        let calls = message.get_mut("tool_calls").and_then(Value::as_array_mut);
+        for call in calls.into_iter().flatten() {
+            let arguments = &mut call["function"]["arguments"];
+            let read = arguments.as_str().map(serde_json::from_str::<Value>);
+            if let Some(Ok(Value::Object(mut fields))) = read {
+                fields.values_mut().for_each(shorten_text);
+                *arguments = json!(Value::Object(fields).to_string());
+            }
+        }
+        total = total.saturating_sub(before.saturating_sub(size(message)));
+    }
+}
+fn shorten_text(value: &mut Value) {
+    if let Some(text) = value.as_str() {
+        let short = cut(text, KEPT);
+        // What is left out is named, which can take more room than it saves, also once its line
+        // breaks are escaped in the arguments of a call.
+        if short.len() + 16 < text.len() {
+            *value = json!(short);
+        }
+    }
+}
+
+/// The newest of these texts that fit, and whether that is all of them.
+fn newest(texts: Vec<&String>, limit: usize) -> (Vec<&String>, bool) {
+    let mut room = limit;
+    let fits = texts.iter().rev().take_while(|text| {
+        let size = json!(text).to_string().len();
+        let fits = size <= room;
+        room = room.saturating_sub(size);
+        fits
+    });
+    let left_out = texts.len() - fits.count();
+    (texts[left_out..].to_vec(), left_out == 0)
 }
 
 /// Where the model's last calls stand in the work, and how many of them have a result.
@@ -86,18 +157,17 @@ impl<H: Host> Runtime<H> {
         for message in work.iter_mut().filter(|m| m["content"].is_array()) {
             message["content"] = json!("(Earlier screenshot omitted.)");
         }
-        let mut size = conversation::message_chars(&work[WORK_BEGINS.min(work.len())..]);
-        let newest = work.iter().rposition(has_calls).unwrap_or(0);
-        for message in work.iter_mut().take(newest).filter(|m| m["role"] == "tool") {
-            if size <= MAX_WORK {
-                break;
-            }
-            if let Some(text) = message["content"].as_str() {
-                let short = cut(text, KEPT_RESULT);
-                size = size.saturating_sub(text.chars().count() - short.chars().count());
-                message["content"] = json!(short);
-            }
-        }
+        shorten(work);
+        let state = &progress.state;
+        let read: Vec<_> = state.outside.iter().skip(progress.given).collect();
+        let known: HashSet<_> = state.outside.iter().collect();
+        let own = state.results.iter().filter(|text| !known.contains(text));
+        let (results, all) = newest(own.collect(), MAX_RESULTS);
+        saved["state"]["results"] = json!(results);
+        saved["state"]["results_cut"] = json!(state.results_cut || !all);
+        let (outside, all) = newest(read, MAX_OUTSIDE);
+        saved["state"]["outside"] = json!(outside);
+        saved["state"]["outside_cut"] = json!(state.outside_cut || !all);
         let conversation = self.host.conversation();
         let kept = |from: &Value, keys: &[&str]| {
             keys.iter()
@@ -109,7 +179,6 @@ impl<H: Host> Runtime<H> {
             progress: saved,
             mode: self.mode.clone(),
             effort: self.effort.clone(),
-            sources: self.sources.clone(),
             places: self.places.clone(),
             receipts: self.receipts.clone(),
             checks: self.checks.clone(),
@@ -117,41 +186,60 @@ impl<H: Host> Runtime<H> {
             chat: Value::Object(kept(&conversation.data, &CHAT_KEYS)),
             meta: Value::Object(kept(&conversation.meta, &META_KEYS)),
             refusals: self.host.refusals(),
+            recovering: self.host.recovery()["recovering"] == true,
         })
     }
 
-    /// Take up a request from its last checkpoint. An action that was running, and of which `since`
-    /// says nothing, is reported as unknown and never repeated.
+    /// Take up a request from its last checkpoint. The user's words and what came with them are
+    /// those given here, whatever the checkpoint says. An action that was running, and of which
+    /// `since` says nothing, is reported as unknown and never repeated.
     pub fn resume(
         &mut self,
         snapshot: Value,
         since: Since,
-        submission: Submission,
+        asked: Asked<'_>,
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<String> {
-        ensure!(
-            snapshot["version"] == VERSION,
-            "This checkpoint is from another version"
-        );
-        let saved: Snapshot<Progress> =
-            serde_json::from_value(snapshot).context("Invalid checkpoint")?;
+        let mut added = String::new();
+        for steer in &since.steers {
+            added.push_str(&format!("\n{steer}"));
+        }
+        self.begin_turn(&format!("{}{added}", asked.typed));
+        let saved = match self.readable(snapshot, &since.steers) {
+            Ok(saved) => saved,
+            Err(why) => {
+                let words = format!("{}{added}", asked.input);
+                let state = Turn {
+                    outside: asked.references.to_vec(),
+                    ..Turn::default()
+                };
+                self.record(
+                    &words,
+                    "Failed before it finished.",
+                    &[],
+                    &state,
+                    Some("failed"),
+                )?;
+                return Err(Unreadable(why).into());
+            }
+        };
         let mut progress = saved.progress;
-        ensure!(progress.messages.len() >= WORK_BEGINS, "Invalid checkpoint");
-        ensure!(
-            progress
-                .state
-                .window
-                .valid(&progress.messages[WORK_BEGINS..])
-                && progress
-                    .rejected
-                    .is_none_or(|at| (WORK_BEGINS..=progress.messages.len()).contains(&at)),
-            "Invalid checkpoint"
-        );
         if since.waiting.is_some() && progress.running == since.waiting {
             progress.running = None;
         }
-        self.begin_turn(&progress.intent_words);
+        let held = progress.steers.len();
+        self.late = since.steers[held..].to_vec();
+        let words: String = progress.steers.iter().map(|s| format!("\n{s}")).collect();
+        progress.request = format!("{}{words}", asked.input);
+        progress.intent_words = format!("{}{words}", asked.typed);
+        progress.given = asked.references.len();
+        let read = std::mem::take(&mut progress.state.outside);
+        progress.state.outside = asked.references.iter().cloned().chain(read).collect();
+        if progress.state.outside_cut {
+            // Even when nothing of it is left, the request did read some.
+            progress.state.outside.push(String::new());
+        }
         let conversation = self.host.conversation_mut();
         for key in CHAT_KEYS.iter().filter(|key| !saved.chat[**key].is_null()) {
             conversation.data[*key] = saved.chat[*key].clone();
@@ -159,20 +247,50 @@ impl<H: Host> Runtime<H> {
         for key in META_KEYS.iter().filter(|key| !saved.meta[**key].is_null()) {
             conversation.meta[*key] = saved.meta[*key].clone();
         }
-        self.mode = saved.mode;
         self.host.set_mode(&self.mode.clone());
         self.host.restore_refusals(&saved.refusals);
-        self.effort = saved.effort;
-        self.sources = saved.sources;
+        self.host.go_on(saved.recovering);
+        // Only their number counts from here on: an answer names them by it.
+        self.sources = vec![String::new(); saved.places.len()];
         self.places = saved.places;
         self.receipts = saved.receipts;
         self.checks = saved.checks;
-        progress.state.media = submission.originals;
+        let mut asked = asked;
+        progress.state.media = std::mem::take(&mut asked.submission.originals);
         let begin = Begin::Again {
-            pictures: submission.pictures,
+            asked,
             finished: since.finished,
             elapsed: Duration::from_millis(saved.elapsed_ms),
         };
         self.answer(progress, begin, cancel, ui)
+    }
+
+    fn readable(
+        &self,
+        snapshot: Value,
+        steers: &[String],
+    ) -> std::result::Result<Snapshot<Progress>, &'static str> {
+        if snapshot["version"] != VERSION {
+            return Err("its state has another version");
+        }
+        let saved: Snapshot<Progress> =
+            serde_json::from_value(snapshot).map_err(|_| "its state cannot be read")?;
+        let progress = &saved.progress;
+        let work = progress.messages.get(WORK_BEGINS..);
+        if !work.is_some_and(|work| progress.state.window.valid(work))
+            || progress
+                .rejected
+                .is_some_and(|at| !(WORK_BEGINS..=progress.messages.len()).contains(&at))
+        {
+            return Err("its state does not fit together");
+        }
+        if saved.mode != self.mode || saved.effort != self.effort {
+            return Err("it ran with another mode or effort");
+        }
+        // Only the program around the engine knows what the user really wrote.
+        if !steers.starts_with(&progress.steers) {
+            return Err("its state holds words the user did not write");
+        }
+        Ok(saved)
     }
 }

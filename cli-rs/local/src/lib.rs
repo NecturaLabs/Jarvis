@@ -18,7 +18,7 @@ mod trust;
 
 pub use args::TOOLS;
 pub use jarvis_secrets::credential_input;
-pub use notes::note_block;
+pub use notes::{note_block, outside_note};
 pub use provenance::from_outside;
 pub use trust::{
     canonical as project_path, display_folder, is_trusted, trust, trusted_paths, untrust,
@@ -424,6 +424,11 @@ impl Local {
     pub fn refusals(&self) -> Value {
         json!({"files":self.turn.refused,"actions":self.turn.denied,"edits":self.turn.edit_denied,
             "commands":self.turn.command_stop})
+    }
+    /// The request goes on after a restart. Only the user's cancel makes the next one start with
+    /// care, and only then is an action that succeeded before refused as a repeat.
+    pub fn go_on(&mut self, recovering: bool) {
+        self.journal.go_on(recovering);
     }
     /// Only ever adds to what is refused.
     pub fn restore_refusals(&mut self, saved: &Value) {
