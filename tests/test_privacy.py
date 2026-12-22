@@ -465,6 +465,22 @@ def test_a_kept_place_that_is_no_file_goes_too() -> None:
 
 NAMED = re.compile(r"""state_dir\(\) / (?:f?"([^"/]+)"|([A-Z_]+))""")
 SPLIT = {"FOLDER": "songs", "SANDBOX": "sandbox", "STRATA_KEY": "strata.env"}
+BESIDE = re.compile(r"""with_(?:name|suffix)\((?:f"[^"]*?\{[\w.()]*\}|[\w.()]*name \+ )([^)]*)\)""")
+# The ends of the files that the code writes beside another one of the state folder.
+ENDS = {
+    '.lock"': "each lock of a file that goes is listed",
+    '".lock"': "as before",
+    '.{n}"': "the older audit logs, all listed",
+    ".{os.getpid()}.{secrets.token_hex(4": "a key, renamed at once",
+    '.{os.getpid()}.tmp"': "Jarvis Web, which has a folder of its own",
+    '.{rate}.opus"': "Jarvis Web",
+    ".{uuid4(": "Jarvis Web",
+    '{COLD_SUFFIX}"': "in the folder of the transcripts",
+    '.part"': "a build of a program",
+    '.new"': "a build of a program",
+    '.v{version}.bak"': "the settings",
+    '{suffix}{name}.toml"': "the settings",
+}
 
 
 def test_all_that_the_code_keeps_is_forgotten_or_said_to_stay() -> None:
@@ -480,8 +496,20 @@ def test_all_that_the_code_keeps_is_forgotten_or_said_to_stay() -> None:
 
     assert len(found) > 40
     assert not [name for name in found if not any(fnmatch(name, one) for one in listed)]
-    audit = [f"audit.jsonl.{n}" for n in range(1, GENERATIONS + 1)]
+    audit = [f"audit.jsonl.{n}" for n in range(1, GENERATIONS + 2)]
     assert ["audit.jsonl", *audit] == kept["goes"][0]["places"]
+
+
+def test_all_that_is_written_beside_a_kept_file_is_known() -> None:
+    """A new kind of copy or lock is put into `contracts/kept.json` first, then into `ENDS`."""
+    root = Path(__file__).resolve().parent.parent / "packages"
+    ends = {
+        end
+        for file in root.glob("*/src/**/*.py")
+        for end in BESIDE.findall(file.read_text(encoding="utf-8"))
+    }
+
+    assert ends == ENDS.keys()
 
 
 def test_a_kind_that_cannot_be_deleted_is_reported_and_the_others_still_go(

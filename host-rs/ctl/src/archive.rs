@@ -32,8 +32,9 @@ use crate::{
     logs, private,
 };
 
-/// How many older audit logs are kept beside the current one, as in `audit.py`.
-const OLDER_LOGS: u32 = 5;
+/// How many older audit logs there may be beside the current one, as in `contracts/kept.json`. The
+/// last is there only while they are moved.
+const OLDER_LOGS: u32 = 6;
 /// More than any file of text that Jarvis keeps.
 const LONGEST: u64 = 1 << 28;
 

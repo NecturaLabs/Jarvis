@@ -47,6 +47,9 @@ struct Kind {
     places: Vec<PathBuf>,
 }
 
+/// Every request holds this lock with others while it is answered.
+const ANSWERING: &str = "mode-answering.lock";
+
 static KEPT: LazyLock<Kept> = LazyLock::new(|| {
     #[expect(
         clippy::expect_used,
@@ -62,7 +65,7 @@ fn said(name: &str, about: &[(&str, &str)]) -> String {
 /// Asks and then deletes, or says why not now. `None` for Python. `state` is the folder of the
 /// profile that is live.
 pub fn answer(state: &Path, python: &Path) -> Option<Answer> {
-    let voice = lock(&state.join("voice-service.lock"))?;
+    let voice = lock(&state.join("voice-service.lock")).ok()?;
     let place = Place::new(&Folders::of_user()?, false, python)?;
     let systemd = Systemd { place: &place };
     // Python knows what to do when systemd does not answer.
@@ -74,7 +77,7 @@ pub fn answer(state: &Path, python: &Path) -> Option<Answer> {
         "voice_runs"
     } else if runs(journal::STRATA)? {
         "model_runs"
-    } else if lock(&state.join("mode-answering.lock"))?.is_none() {
+    } else if lock(&state.join(ANSWERING)).ok()?.is_none() {
         "answering"
     } else {
         let state = state.to_owned();
@@ -90,14 +93,14 @@ pub fn answer(state: &Path, python: &Path) -> Option<Answer> {
     })))
 }
 
-/// Takes a lock, unless another program holds it. `None` when that cannot be told.
-fn lock(path: &Path) -> Option<Option<File>> {
+/// Takes a lock. `None` when another program holds it.
+fn lock(path: &Path) -> Result<Option<File>, Errno> {
     let flags = OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let file = File::from(openat(CWD, path, flags, Mode::RUSR | Mode::WUSR).ok()?);
+    let file = File::from(openat(CWD, path, flags, Mode::RUSR | Mode::WUSR)?);
     match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Some(Some(file)),
-        Err(Errno::WOULDBLOCK) => Some(None),
-        Err(_) => None,
+        Ok(()) => Ok(Some(file)),
+        Err(Errno::WOULDBLOCK) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -123,6 +126,21 @@ fn asked(state: &Path) -> io::Result<ExitCode> {
         writeln!(out, "{}", said("not_deleted", &[]))?;
         return Ok(ExitCode::FAILURE);
     }
+    // A request that began at the question would write its words again, and one that begins now
+    // waits until all is deleted.
+    let answering = state.join(ANSWERING);
+    let why = match lock(&answering) {
+        Ok(Some(free)) => return Ok(forget(state, &free)),
+        Ok(None) => said("answering", &[]),
+        Err(error) => said("cannot_check", &[("why", &told(error, &answering))]),
+    };
+    eprintln!("{why}");
+    Ok(ExitCode::from(2))
+}
+
+/// Deletes all there is and says so, while no request can begin.
+fn forget(state: &Path, _free: &File) -> ExitCode {
+    let mut out = io::stdout();
     let mut failed = Vec::new();
     // Deleting goes on when no one listens any more.
     let mut tell = |line: String| _ = writeln!(out, "{line}");
@@ -140,10 +158,10 @@ fn asked(state: &Path) -> io::Result<ExitCode> {
         let (failed, hand) = (said("failed", &[("what", what)]), said("by_hand", &[]));
         tell(format!("{} {failed}  -> {hand}", mark("FAIL", "1;31")));
     }
-    Ok(match failed.is_empty() {
+    match failed.is_empty() {
         true => ExitCode::SUCCESS,
         false => ExitCode::FAILURE,
-    })
+    }
 }
 
 /// How a line of a check begins, as `cliout.py` writes it.

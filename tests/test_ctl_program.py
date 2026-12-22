@@ -28,7 +28,7 @@ import pytest
 
 from jarvis import __version__, config, contract, logread, paths
 from jarvis.secretfile import write_private, write_private_json
-from jarvis_host import privacy, services
+from jarvis_host import modes, privacy, services
 from jarvis_host.cli import data, parser, start, status
 from jarvis_host.pc.hearing import save_authority
 
@@ -1283,7 +1283,7 @@ def _lines(rows: list[dict[str, object]]) -> str:
 @pytest.fixture
 def kept(state: Path) -> Path:
     """Conversations and recordings of every kind, and files that are none. Returns the folder."""
-    _keep(state / "audit.jsonl.6", _lines([{"event": "request", "text": "too old"}]))
+    _keep(state / "audit.jsonl.7", _lines([{"event": "request", "text": "too old"}]))
     _keep(state / "audit.jsonl.2", _lines([{"via": "voice"} | row for row in SPOKEN]))
     _keep(state / "audit.jsonl", '[1]\n\n{"event": "reply", "te\n' + _lines(TYPED) + '{"event"')
     for name in ("jarvis-kept", "other"):
@@ -1570,6 +1570,32 @@ def test_nothing_is_forgotten_while_jarvis_runs(
     assert (got.stdout, got.stderr, got.returncode) == ("", capsys.readouterr().err, 2)
     assert why in got.stderr
     (state / "other.lock").unlink(missing_ok=True)
+    assert _left(state) == before
+
+
+def test_nothing_is_forgotten_when_a_request_began_at_the_question(
+    environment: Path, state: Path, units: Units
+) -> None:
+    units("inactive", "inactive")
+    _remember(state)
+    before = _left(state)
+    with subprocess.Popen(
+        [NAMED, "command", environment, "forget", "--everything"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    ) as asking:
+        assert asking.stdout is not None
+        shown = b""
+        while not shown.endswith(b"to go on: "):
+            more = asking.stdout.read(1)
+            assert more, shown
+            shown += more
+        with modes.Answering():
+            rest, wrong = asking.communicate(b"forget everything\n", timeout=20)
+
+    assert (rest, asking.returncode) == (b"", 2)
+    assert wrong.decode() == f"{contract.kept()['said']['answering']}\n"
     assert _left(state) == before
 
 

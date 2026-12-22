@@ -92,7 +92,18 @@ def _forget_everything() -> int:
     if typed.strip().lower() != privacy.FORGET_PHRASE:
         print(privacy.SAID["not_deleted"])
         return 1
-    deleted, failed = privacy.forget_everything()
+    try:
+        # A request that began at the question would write its words again, and one that begins now
+        # waits until all is deleted.
+        with modes.nobody_answering() as free:
+            done = privacy.forget_everything() if free else None
+    except OSError as exc:
+        print(privacy.SAID["cannot_check"].format(why=exc), file=sys.stderr)
+        return 2
+    if done is None:
+        print(privacy.SAID["answering"], file=sys.stderr)
+        return 2
+    deleted, failed = done
     for what in deleted:
         print(cliout.check(privacy.SAID["deleted"].format(what=what), ok=True))
     for what in failed:

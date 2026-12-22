@@ -4,7 +4,8 @@
     {
       "what": "the audit log",
       "places": [
-        "audit.jsonl", "audit.jsonl.1", "audit.jsonl.2", "audit.jsonl.3", "audit.jsonl.4", "audit.jsonl.5"
+        "audit.jsonl", "audit.jsonl.1", "audit.jsonl.2", "audit.jsonl.3", "audit.jsonl.4", "audit.jsonl.5",
+        "audit.jsonl.6"
       ]
     },
     {
@@ -32,7 +33,9 @@
     },
     {
       "what": "long-term memory",
-      "places": ["memory.sqlite", "memory.sqlite-journal", "memory.sqlite-wal", "memory.sqlite-shm"]
+      "places": [
+        "memory.sqlite", "memory.sqlite-journal", "memory.sqlite-wal", "memory.sqlite-shm", "memory.sqlite.backup"
+      ]
     },
     {
       "what": "lists of what Jarvis did",
