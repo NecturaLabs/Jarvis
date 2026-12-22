@@ -1,9 +1,9 @@
 {
   "programs": [
+    "jarvis-ctl",
     "jarvis-engine",
     "jarvis-tools",
-    "jarvis-web",
-    "jarvisctl"
+    "jarvis-web"
   ],
   "sources": [
     "host-rs/Cargo.lock",

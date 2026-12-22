@@ -40,7 +40,9 @@ on:
       - "contracts/cases/shown.json"
       - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
+      - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "tests/front_*.py"
+      - "tests/test_ctl_program.py"
       - "tests/rust_*.py"
       - "tests/scripted_program.py"
       - "tests/test_hostprogram.py"
@@ -75,7 +77,9 @@ on:
       - "contracts/cases/shown.json"
       - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
+      - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "tests/front_*.py"
+      - "tests/test_ctl_program.py"
       - "tests/rust_*.py"
       - "tests/scripted_program.py"
       - "tests/test_hostprogram.py"
@@ -118,7 +122,7 @@ jobs:
           cargo test --locked
           cargo build --release --locked --bins --examples
           mkdir dist
-          cp target/release/jarvis-{engine,tools,web} target/release/jarvisctl dist/
+          cp target/release/jarvis-{ctl,engine,tools,web} dist/
           (cd dist && sha256sum jarvis* | tee sha256.txt)
           dist/jarvis-engine --version
 
@@ -141,6 +145,11 @@ jobs:
             | grep -vE 'test_webchat_(front|front_accounts|http3)\.py')
           printf '%s\n' "${servers[@]}"
           uv run --no-sync pytest -q -p front_plugin -m "not local" "${servers[@]}"
+
+      - name: jarvisctl's program beside Python's commands
+        env:
+          JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
+        run: uv run --no-sync pytest -q tests/test_ctl_program.py
 
       - name: The web tools' tests, with the program at the network
         env:
