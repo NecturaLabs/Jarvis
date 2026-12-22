@@ -8,7 +8,6 @@ nothing of the old memory stays, so with new words and, where it had topics, oth
 none (`--topics`).
 """
 
-import argparse
 import sys
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -26,52 +25,15 @@ from jarvis.longterm.store import (
 )
 
 if TYPE_CHECKING:
+    import argparse
     from collections.abc import Sequence
 
-ACTIONS = ("list", "search", "forget", "correct")
 SHOWN = 20  # memories a plain listing shows; `--all` shows every one
 YES = frozenset({"y", "yes"})
-DETAILS = (
-    "With no action it lists the newest memories; `search WORDS` finds them by shared words, "
-    "`forget ID...` deletes after asking, `correct ID TEXT` puts new words in place of a "
-    "memory's (and `--topics` new words to find it by), and `--unused DAYS` lists what was "
-    "neither saved, corrected nor used in that many days."
-)
 MARK_STAYS = (
     "still marked as saved beside outside text: some of its old words or topics were kept. "
     "New words with other topics (`--topics WORDS`, or `--topics ''`) take the mark off."
 )
-
-
-def add_arguments(parser: argparse.ArgumentParser) -> None:
-    """Add `jarvis memory`'s action, its values and options to `parser`."""
-    parser.add_argument("action", nargs="?", choices=ACTIONS, default="list", help="what to do")
-    parser.add_argument(
-        "values", nargs="*", metavar="VALUE", help="words to search, or a number and new text"
-    )
-    parser.add_argument(
-        "--unused", type=_days, metavar="DAYS", help="list what was not used in this many days"
-    )
-    parser.add_argument("--all", action="store_true", help="list every memory, not the newest")
-    parser.add_argument("--yes", action="store_true", help="forget without asking")
-    parser.add_argument(
-        "--topics",
-        metavar="WORDS",
-        help="with correct: the words to find the memory by, separated by commas ('' for "
-        "none); without it the memory keeps the ones it has",
-    )
-
-
-def _days(value: str) -> int:
-    """Return `--unused`'s whole number of days, one or more.
-
-    Raises:
-        argparse.ArgumentTypeError: it is not a whole number of days, or less than one.
-    """
-    if not (value.isascii() and value.isdigit() and int(value) >= 1):
-        msg = f"{value!r} is not a number of days, one or more"
-        raise argparse.ArgumentTypeError(msg)
-    return int(value)
 
 
 def _audit(event: str, **fields: object) -> None:

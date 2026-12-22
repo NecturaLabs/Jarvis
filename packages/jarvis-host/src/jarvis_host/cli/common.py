@@ -8,13 +8,13 @@ from jarvis import config
 from jarvis.model import ModelStatus
 from jarvis_host import services
 from jarvis_host.app import strata_model
+from jarvis_host.choices import WAKE_SUFFIX
 
 if TYPE_CHECKING:
     from jarvis.model import StrataModel
 
 
 WAKE_DIR = "wake"
-WAKE_SUFFIX = ".onnx"
 VAD_MODEL = "vad/silero_vad.onnx"
 AZURE_PYTHON = "azure-wake/venv/bin/python"
 

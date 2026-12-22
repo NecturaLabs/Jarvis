@@ -169,6 +169,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- `jarvisctl --version` and `--help` answer several times faster: a command's code loads only
+  once the command line is read.
 - Jarvis Web starts on each message sooner: the process that answers it no longer loads the
   speech or number libraries.
 - In Jarvis Web, commands keep network access after Jarvis reads files, command output or web

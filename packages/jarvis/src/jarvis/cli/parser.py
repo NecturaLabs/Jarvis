@@ -7,7 +7,7 @@ from typing import Final
 
 from jarvis import __version__, config
 from jarvis.client import build_info
-from jarvis.longterm import cli as memory_cli
+from jarvis.longterm import arguments as memory_arguments
 
 REMOVED_CHAT_TIP: Final = (
     "Tip: just run `jarvis` to open the interactive terminal, "
@@ -162,7 +162,7 @@ def build_parser() -> argparse.ArgumentParser:
     _editor_options(acp)
 
     memory_p = sub.add_parser("memory", help="List, search, correct or remove local memories.")
-    memory_cli.add_arguments(memory_p)
+    memory_arguments.add_arguments(memory_p)
 
     archive = sub.add_parser("archive", help="Export local Jarvis sessions and audit log to a ZIP.")
     archive.add_argument("output", help="Destination ZIP file path.")
