@@ -24,6 +24,7 @@ from jarvis.operations import (
 )
 from jarvis.pictures import SHOWN_SIDE, PictureError, prepare
 from jarvis.policy import Origin
+from jarvis.web.page import site_of
 from jarvis_host.web import inspection
 from jarvis_host.web.browser import (
     MAX_PARTS,
@@ -47,9 +48,6 @@ MAX_URL = 2000
 MAX_TEXT = 200  # what may be typed: about a search, like `web_search`'s query
 ELEMENT_SHARE = 3  # at most a third of a result lists elements; the rest is the page's text
 _SAID_NAME = 60  # characters of an element's name in a question
-# Asked before a link is followed out to the web; raises when it may not be. Set only by Jarvis
-# Web's tools, whose server saw the link's number and not where it goes.
-FOLLOWS: Callable[[str], None] | None = None
 _SAID_ADDRESS = 80  # characters of where a link goes, in a question
 _REF = {
     "type": "string",
@@ -177,6 +175,7 @@ class BrowserOps:
         preview: Callable[[str], tuple[Browser, str]] | None = None,
         act_preview_only: bool = False,
         check_page: Callable[[View, str], None] | None = None,
+        why_not: Callable[[str], str] = lambda _address: "",
     ) -> None:
         """Drive `browser`; `admit` returns the address to open, or raises OperationError.
 
@@ -186,11 +185,13 @@ class BrowserOps:
         and first address, raising OperationError for a path that may not be served. With
         `act_preview_only`, `browser_act` is offered only alongside `browser_preview` and refuses
         public web pages (read-only on the public web, interactive on local workspace builds).
+        `why_not` says why an address no call named may not be reached (`Found.why_not`).
         """
         super().__init__()
         self._web = self._browser = browser
         self._admit = admit
         self._check_page = check_page
+        self._why_not = why_not
         self._room = page_chars
         self._shown = shown
         self._start_preview = preview
@@ -281,6 +282,25 @@ class BrowserOps:
         address = self._browser.link(self._native(link))
         return self._admit(address) if public else address
 
+    def _ask(self, address: str) -> None:
+        """Ask before the page at an address is reached or shown that no call named.
+
+        Raises:
+            OperationRefusedError: it may not be. The browser is closed, so nothing of it is read.
+        """
+        if why := self._why_not(address):
+            self.reset()
+            raise OperationRefusedError(why, category="blocked")
+
+    def _reached(self, address: str, *, link: bool) -> View:
+        """Open an address, asked about before it is reached or shown where no call named it."""
+        if link and _origin(address) != self._preview_origin:
+            self._ask(address)
+        view = self._browser.open(address)
+        if self._preview is None and site_of(view.url) != site_of(address):
+            self._ask(view.url)
+        return view
+
     def open(self, args: dict[str, Any]) -> Result:
         """Open an address or follow a link the page shows; with only `part`, read on.
 
@@ -312,10 +332,7 @@ class BrowserOps:
             self._end_preview()  # a web address is the web session's, never the preview's
         try:
             address = self._link_address(link) if link else url
-            if link and FOLLOWS is not None and _origin(address) != self._preview_origin:
-                FOLLOWS(address)
-            view = self._browser.open(address)
-            return self._page(view, part, address)
+            return self._page(self._reached(address, link=bool(link)), part, address)
         except BrowserError as exc:
             raise OperationError(f"the page could not be opened: {exc}") from exc
 

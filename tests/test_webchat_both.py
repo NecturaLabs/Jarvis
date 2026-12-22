@@ -14,6 +14,7 @@ import threading
 import time
 from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
@@ -202,6 +203,16 @@ def test_nobody_but_the_owner_reaches_the_web_unjudged(web: Program) -> None:
     why = NO_WEB if web.name == "python" else REFUSED
     assert all(why in result for result in results), results
     assert "it came" not in results[-1]
+
+
+def test_no_video_is_offered_where_nobody_judges(web: Program) -> None:
+    offers = SimpleNamespace(offered=lambda: True)
+    python = replace(web.sandbox.python, videos=cast("VideoHost", offers))
+    web.sandbox = replace(web.sandbox, python=python)
+    for owner in (True, False):
+        web.ask(model := ListModel([said("At noon.")]), "When is high tide?", owner=owner)
+        offered = {tool["function"]["name"] for tool in model.given[0]["tools"]}
+        assert ("watch_video" in offered) is (owner or web.name == "rust")
 
 
 def test_files_are_listed_found_read_written_and_changed(web: Program) -> None:

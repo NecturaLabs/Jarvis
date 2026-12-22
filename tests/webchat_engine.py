@@ -105,6 +105,10 @@ class ListModel:
     # What it says of requests to the web, by what they send, and the questions about them.
     refuses: Callable[[list[str]], str | Exception] = field(default=lambda _sent: "allow")
     judged: list[dict[str, Any]] = field(default_factory=list)
+    # The same when it looks a second time at what it refused; None: it says the same again.
+    second: Callable[[list[str]], str | Exception] | None = None
+    looked_again: list[dict[str, Any]] = field(default_factory=list)
+    limits: list[dict[str, Any]] = field(default_factory=list)  # what each of those was asked with
 
     def chat(
         self, messages: list[dict[str, Any]], tools: list[Any], **more: object
@@ -121,8 +125,11 @@ class ListModel:
             return called("site_completion", "vote", complete=True) | {"content": None}
         if more.get("require_tool") == "judge":
             asked = json.loads(messages[0]["content"])
-            self.judged.append(asked)
-            verdict = self.refuses([request["sends"] for request in asked["requests"]])
+            again = asked.pop("again", False)
+            (self.looked_again if again else self.judged).append(asked)
+            self.limits.append(more)
+            says = self.second if again and self.second is not None else self.refuses
+            verdict = says([request["sends"] for request in asked["requests"]])
             if isinstance(verdict, Exception):
                 raise verdict
             return said(verdict)
@@ -149,7 +156,7 @@ class FilterProgram:
         if self.gives is not None:
             return self.gives
         if name == "filter_question":
-            asked = {key: args[key] for key in ("requests", "user")}
+            asked = {key: args[key] for key in ("requests", "user", "again") if key in args}
             tool = {"type": "function", "function": {"name": "judge", "parameters": {}}}
             words = [{"role": "user", "content": json.dumps(asked)}]
             return {"messages": words, "tool": tool, "max_tokens": 64}
@@ -207,6 +214,11 @@ def engine_sandbox(
 
 def with_model(monkeypatch: pytest.MonkeyPatch, model: ListModel) -> StrataModel:
     """A `StrataModel` whose calls `model` answers: the engine's side copies the real class."""
-    chat = cast("Callable[..., Any]", lambda _self, *args, **more: model.chat(*args, **more))
+
+    def chat(asks: StrataModel, *args: Any, **more: Any) -> dict[str, Any]:  # ruff: ignore[any-type] - whatever is asked
+        if more.get("require_tool") == "judge":
+            more["temperature"] = asks.config.temperature
+        return model.chat(*args, **more)
+
     monkeypatch.setattr(StrataModel, "chat", chat)
     return StrataModel(ModelConfig(), "key")

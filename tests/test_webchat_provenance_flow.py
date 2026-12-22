@@ -88,6 +88,7 @@ def _run_worker(
     web_turn: WebTurn,
     *actions: tuple[str, dict[str, object]],
     request: str = "Read the earlier source.",
+    **more: object,
 ) -> None:
     model = _strata(*actions)
     stdin = {
@@ -103,6 +104,8 @@ def _run_worker(
         ],
         "shell": False,
         "web_state": web_turn.previous,
+        "web": True,
+        **more,
     }
     monkeypatch.setattr(worker, "StrataModel", lambda *_a, **_k: model)
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(stdin)))
@@ -110,6 +113,19 @@ def _run_worker(
     worker.main()
     events = sandbox.WorkerEvents(lambda _text: None, None, web_turn)
     assert [events.accept(line.encode()) for line in capsys.readouterr().out.splitlines()][-1]
+
+
+@pytest.mark.parametrize("web", [None, False, "yes", 1])
+def test_a_worker_that_is_not_told_so_has_no_web(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], web: object
+) -> None:
+    left: list[object] = []
+    monkeypatch.setattr(Searxng, "find", lambda *asked, **_k: left.append(asked))
+    monkeypatch.setattr(PageReader, "read", lambda *asked, **_k: left.append(asked))
+    turn = WebTurn()
+    _run_worker(monkeypatch, capsys, turn, ("web_search", {"query": "herons"}), web=web)
+    _run_worker(monkeypatch, capsys, turn, ("web_read", {"url": _PAGE}), web=web)
+    assert not left
 
 
 def test_a_fresh_worker_can_read_the_previous_turns_search_result_by_number(

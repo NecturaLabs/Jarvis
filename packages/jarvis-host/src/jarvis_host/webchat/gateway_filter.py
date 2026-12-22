@@ -169,16 +169,18 @@ class LookupFilter:
         """Judge with the program that the owner's settings name."""
         return cls(toolprogram.shared(toolprogram.chosen(tools)))
 
-    def refusal(self, asker: Asker, name: str, args: Mapping[str, Any], *, callers: bool) -> str:
-        """Return why a look-up may not leave, or "". `callers`: people in a call want it."""
+    def judge(self, asker: Asker, *, callers: bool) -> Judge | None:
+        """Return what judges one look-up, none for the owner. `callers`: people in a call ask."""
         if asker.owner and not callers:
-            return ""
-        words, listed = self.recent.of(asker.computer)
-        about = leaving(name, args, listed)
-        if about is None:
-            return ""
-        judge = Judge(self.program, asker.chat.model, asker.turn, lambda: words, self.off)
-        refused = judge.one(about)
+            return None
+        words, _ = self.recent.of(asker.computer)
+        chat = asker.chat
+        return Judge(self.program, chat.model, asker.turn, lambda: words, self.off, asker.gone)
+
+    def refusal(self, asker: Asker, judge: Judge, name: str, args: Mapping[str, Any]) -> str:
+        """Return why a look-up may not leave, or ""."""
+        about = leaving(name, args, self.recent.of(asker.computer)[1])
+        refused = judge.several([about])[0] if about is not None else None
         return refused.text if refused is not None else ""
 
     def lists(self, asker: Asker, found: Found) -> None:

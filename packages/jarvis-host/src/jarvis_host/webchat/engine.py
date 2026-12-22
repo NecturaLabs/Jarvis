@@ -212,6 +212,7 @@ class EngineSandbox:
             own.turn,
             lambda: "\n".join((request.typed, *request.steered)),
             filterswitch.off,
+            request.cancelled,
         )
         return Checks(judge, wake)
 
@@ -443,20 +444,13 @@ class _Run:
         """Send one line of this request."""
         self.write({"request": self.id, **message})
 
-    def _checks(
-        self,
-        own: OwnCalls,
-        request: Request,
-        bell: _Wake,
-        network: CommandNetwork,
-        tools: HostTools,
-    ) -> Checks | None:
-        """Have every road to the web judged, but the owner's own."""
-        if self._owner():
-            return None
-        checks = self.sandbox.checks(own, request, bell.ring)
-        network.judge, tools.follow = checks.judge, checks.judge.link
-        return checks
+    def _asking(
+        self, model: StrataModel, request: Request, bell: _Wake, relay: Callable[[], TurnRelay]
+    ) -> tuple[OwnCalls, Checks | None]:
+        """Return who asks the model, and what judges requests to the web but the owner's own."""
+        exact = replace(model, pin_prefix=False, on_answer=None)
+        own = OwnCalls(ModelCalls(exact, relay, self.answer, wake=bell.ring))
+        return own, None if self._owner() else self.sandbox.checks(own, request, bell.ring)
 
     def reply(
         self,
@@ -478,11 +472,13 @@ class _Run:
         shut = Shut.of(settings_of(self.profile).files.deny, workspace)
         start["shut"] = shut.told()
         wake = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
+        bell = _Wake(wake)
+        own, checks = self._asking(model, request, bell, lambda: relay)
         with (
-            contextlib.closing(_Wake(wake)) as bell,
+            contextlib.closing(bell),
             self._records() as kept,
             prepared(self.sandbox.program, self.profile, workspace, shut) as ready,
-            CommandNetwork(ready.shared, request) as network,
+            CommandNetwork(ready.shared, request, checks.judge if checks else None) as network,
             ChildLog(NAME, trusted=False, labels=logfiles.current()) as said,
             open_sandbox(ready.command, said, ready.keep) as process,
         ):
@@ -490,23 +486,16 @@ class _Run:
                 raise WorkspaceError
             self.process = process
             os.set_blocking(process.stdin.fileno(), False)
-            calls = ModelCalls(
-                replace(model, pin_prefix=False, on_answer=None),
-                lambda: relay,
-                self.answer,
-                wake=bell.ring,
-            )
-            own = OwnCalls(calls)
             limits = RequestLimits(
                 workspace, self.session, self.id, request, self.history, own, kept.checks
             )
-            tools = self._tools(workspace, own, limits, start, bell)
-            relay = TurnRelay(turns, lambda _go: calls.begin(), waiting=model_wait)
+            tools = self._tools(workspace, own, limits, start, checks)
+            relay = TurnRelay(turns, lambda _go: own.calls.begin(), waiting=model_wait)
             self.events.relay = relay
             lines = EngineLines(
                 self.id,
                 self.events,
-                calls,
+                own.calls,
                 own,
                 limits,
                 tools,
@@ -521,19 +510,19 @@ class _Run:
                 lookups=self.lookups,
                 commands=ready.commands,
                 runs=network.runs,
-                checks=self._checks(own, request, bell, network, tools),
+                reworded=network.reworded,
+                checks=checks,
             )
             for mark in marks(self.chat):
                 request.saw(mark)
             if self.pictures:
                 request.saw(Origin.PICTURE.value)
             if self.resume is None:
-                origin = Origin.OWNER_SPEECH.value
-                kept.audit.record("request", text=self.words, origin=origin)
+                kept.audit.record("request", text=self.words, origin=Origin.OWNER_SPEECH.value)
                 kept.transcript.user(
                     self.session,
                     self.words,
-                    origin=origin,
+                    origin=Origin.OWNER_SPEECH.value,
                     words=self.words,
                     pictures=self.pictures,
                 )
@@ -550,7 +539,7 @@ class _Run:
                 finished = lines.outcome == "completed" and _made_good(lines.seen)
                 reply = lines.close(*self._told(lines, relay, reply, complete=finished))
             finally:
-                calls.close()
+                own.calls.close()
                 relay.close()
                 if self.events.videos is not None:
                     self.events.videos.end()
@@ -590,7 +579,7 @@ class _Run:
         own: OwnCalls,
         limits: RequestLimits,
         start: Mapping[str, object],
-        bell: _Wake,
+        checks: Checks | None,
     ) -> HostTools:
         """Return what runs the tools that need the network or the profile, not yet started."""
         python, turn = self.sandbox.python, self.events.web_turn
@@ -619,8 +608,10 @@ class _Run:
             },
             limits.scope,
             lambda reply: site_complete(own.model, own.turn, self.words, reply),
-            wake=bell.ring,
+            wake=own.calls.wake,
         )
+        if checks is not None:
+            tools.follow = checks.judge.links
         if python.videos is not None:
             self.events.videos = TurnVideos(
                 python.videos, workspace, tools.write_line, self.cancelled

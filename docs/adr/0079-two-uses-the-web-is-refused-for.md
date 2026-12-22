@@ -43,6 +43,13 @@ every file of the folder to its form.
 request does, what would leave, and the user's newest words, as JSON that the question calls data. Requests that wait at the
 same time go into one question; if it refuses, each is asked about alone. The model must answer
 with one call that holds `allow` or a filter's name. So another filter costs only the reading of its two sentences.
+
+**A refusal is looked at twice.** The first verdict comes without a word before it, so one word with two meanings can decide
+it. In the first measurement a question about filming a concert was refused every time. What is refused alone is therefore asked again:
+the model first says in one sentence what the user is doing, then gives its verdict. Only two refusals refuse. Without a second
+verdict the first one holds. An allowed request costs nothing more. `contracts/filter_double_meanings.json` holds
+cases for it that were written before any result, and no text was worded with them.
+
 The library asks no model itself and knows no filter, tool or road by name.
 
 **Nothing is judged in part.** The user's words may be shortened in the question. What would leave may not: a bad part in the
@@ -72,7 +79,12 @@ and a preview of a site reaches only that site, so they are not checked.
   busy PC and judged all 68 cases right (`tools/filter_bench.py`).
 - **Bad:** the model can be wrong in both directions, and somebody who hides the purpose well gets through.
 - **Bad:** over HTTPS the server sees which site a command contacts, not what it asks for there. For a script, the filter
-  has the command, the site and the user's words.
+  has the command, the site and the user's words. Which other site answers behind an allowed one, and where that sends a command on to
+  inside its connection, stay unseen. A new site it then contacts is a new question.
+- **Bad:** a script that was written in an earlier request is judged by the command that starts it, not by what is in it.
+- **Bad:** the headless browser follows a redirect by itself. The server judges the page it ends on before anything of it is shown, but the
+  request to it has left. What a page's own scripts load, and the redirects of a video's site, are not asked about.
+- **Bad:** Spotify gets the words of a music search unjudged. It is a fixed service, like the weather.
 - **Bad:** a dangerous subject without a sign of its purpose is allowed, because weapons are not one of the two uses.
 
 **Where it is asked so far:** the tools of Jarvis Web's Rust engine (`webchat/webfilter.py`), beside the server's work, before a tool gets
@@ -81,14 +93,22 @@ An address or post that an allowed search listed is not judged again. The Python
 engine cannot, has no web at all for anybody but the owner.
 
 A command is judged when it first contacts a site, with the site's name, before the name is looked up. A yes or a refusal
-holds for that command and site until the request ends. The page's tools ask the server where a followed link leads,
-because the model names a link only by its number.
+holds for that command and site until the request ends or the user says more. A question holds up nobody but the command that waits for it.
+
+**Addresses that no call names** are asked about where they become known (`Found.leaves`, `web/found.py`): where a link of an open page
+leads, another site a page, picture or download sends on to, and the pictures a page lists. A picture from an allowed
+image search is free, but not where it sends on. A redirect within one site is not a new question.
+
+**One request reaches at most 20 new sites** by commands, links and redirects. Each one is a question to the model, and a script that tries hundreds
+would hold it. What comes after them is refused without a question, and Jarvis is told to go on with what it has.
+
+**The owner is asked for again** when a run goes on after a restart: an account that is no longer the owner's is judged from there on.
 
 The gateway judges what a signed-in computer looks up (`webchat/gateway_filter.py`). The client sends only the search or
 the address, so the words come from that computer's last model call: what the user said since the last finished answer. `jarvis-web`
 sends them with its question for a turn of the model, and `contracts/cases/request_words.json` holds both languages to one result. The server
 keeps them for five minutes, in memory only and in no log, with the addresses that its allowed searches listed.
-A client that is changed can send other words, but the look-up itself is judged as it is. A look-up that says it is for people in
+A client that is changed can send other words, or none. That is accepted, because the look-up itself is judged as it is. A look-up that says it is for people in
 a call (`"callers": true`, [ADR 0078](0078-callers-talk-to-the-terminal-client.md)) is judged on the owner's account, too.
 
 ## Related

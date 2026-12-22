@@ -22,6 +22,7 @@ from jarvis.jsonutil import obj, objs
 from jarvis.logfiles import carrying
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.operations import Result
+from jarvis.web.page import site_of
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -34,6 +35,7 @@ log = logging.getLogger(__name__)
 
 PROGRAM_S: Final = 10.0  # for the program, which asks nobody
 CHECK_S: Final = 20.0  # for the model, once it is this request's turn
+MOST_SITES: Final = 20  # new sites judged for one request: nobody's command holds the model
 TEXTS: Final = contract.TEXTS["filter"]
 NO_WEB: Final[str] = TEXTS["no_web"]
 
@@ -62,10 +64,12 @@ class Refusal:
 
     text: str
     reason: str
+    judged: bool = False  # by the model; else nobody could judge it
 
 
 UNCHECKED: Final = Refusal(TEXTS["unchecked"], "incomplete")
 TOO_LONG: Final = Refusal(TEXTS["too_long"], "blocked")
+TOO_MANY: Final = Refusal(TEXTS["too_many"], "blocked")
 STOPPED: Final = Refusal("Stopped.", "cancelled")
 
 
@@ -81,8 +85,8 @@ def _road(about_to: str, *stays: str) -> Road:
     return Road(about_to, frozenset(stays))
 
 
-# `result`, `image_id` and `image_ids` name what an allowed search listed. The tools ask where a
-# `link` goes once they know it (`Judge.link`).
+# `result` names what an allowed search listed. The tools ask themselves where a `link` goes, a
+# redirect leads and a picture lies that only a page listed, once they know it (`Found.leaves`).
 ROADS: Final[Mapping[str, Road]] = {
     "web_search": _road("search the web", "count", "read", "depth"),
     "image_search": _road("search the web for pictures", "count"),
@@ -95,6 +99,7 @@ ROADS: Final[Mapping[str, Road]] = {
     "workspace_download": _road("download a file", "result", "path"),
     "watch_video": _road("watch a video", "start", "end", "frames"),
 }
+LISTED: Final = frozenset({"url", "post_id"})  # the arguments that may name what was listed
 # Tools that reach no site somebody could name: they work in the profile, or ask a fixed service
 # for the time, the weather or music. A preview reaches only the site it shows.
 STAY: Final = frozenset({
@@ -144,7 +149,7 @@ def leaving(name: str, args: Mapping[str, object], listed: frozenset[str]) -> Le
     if road is None:
         return Leaving(f"use the tool {name}", json.dumps(dict(args), ensure_ascii=False))
     sent = {k: v for k, v in args.items() if k not in road.stays and v}
-    if all(isinstance(value, str) and value in listed for value in sent.values()):
+    if all(k in LISTED and isinstance(v, str) and v in listed for k, v in sent.items()):
         return None
     return Leaving(road.about_to, " ".join(str(value) for value in sent.values()))
 
@@ -158,38 +163,68 @@ class Judge:
     turn: Callable[[], AbstractContextManager[object]]
     user: Callable[[], str]  # the user's own newest words
     off: Callable[[], Sequence[str]] = lambda: ()  # the filters switched off
+    cancelled: Callable[[], bool] = lambda: False
+    _sites: set[str] = field(default_factory=set[str])  # judged so far, by links and commands
+    _lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def link(self, address: str) -> str:
-        """Return why a link may not be followed to `address`, or ""."""
-        refused = self.one(Leaving("open a web page", address))
-        return refused.text if refused is not None else ""
+    def links(self, addresses: Sequence[str]) -> list[str]:
+        """Return for each address that no call named why it may not be reached, or ""."""
+        within = [self._counted(site_of(address)) for address in addresses]
+        if not all(within):
+            return [TOO_MANY.text] * len(addresses)
+        about = [Leaving("open a web page", address) for address in addresses]
+        return [why.text if why is not None else "" for why in self.several(about)]
 
     def contact(self, host: str, command: str) -> Refusal | None:
         """Return why `command` may not reach `host`. What it sends there is not known."""
-        return self.one(Leaving(f"run a command that contacts {host}", command))
+        if not self._counted(host):
+            return TOO_MANY
+        return self.several([Leaving(f"run a command that contacts {host}", command)])[0]
 
-    def one(self, asked: Leaving) -> Refusal | None:
-        """Return why one thing may not leave. Whatever goes wrong is no yes."""
+    def _counted(self, site: str) -> bool:
+        with self._lock:
+            if site not in self._sites and len(self._sites) >= MOST_SITES:
+                return False
+            self._sites.add(site)
+            return True
+
+    def several(self, asked: Sequence[Leaving]) -> list[Refusal | None]:
+        """Return what `refusal` does. Whatever goes wrong is no yes, and is not raised."""
         try:
-            return self.refusal([asked])[0]
+            return self.refusal(asked) if asked else []
         except Exception:  # nothing leaves
             log.exception("What a web request would send could not be checked.")
-            return UNCHECKED
+            return [UNCHECKED] * len(asked)
 
     def refusal(self, asked: Sequence[Leaving]) -> list[Refusal | None]:
         """Return for each why it may not leave, or None when it may.
 
-        All go into one question. If that refuses, each is asked about alone.
+        All go into one question. If that refuses, each is asked about alone. What is refused alone
+        is looked at a second time, with a sentence on what the user is doing before the verdict:
+        one word with two meanings must not decide.
         """
         together = self._judged(asked)
-        if together is None or len(asked) == 1 or together is STOPPED:
+        if together is None or together is STOPPED:
             return [together] * len(asked)
-        return [self._judged([one]) for one in asked]
+        if len(asked) == 1:
+            return [self._again(asked[0], together)]
+        return [self._again(one, self._judged([one])) for one in asked]
 
-    def _judged(self, asked: Sequence[Leaving]) -> Refusal | None:
+    def _again(self, one: Leaving, first: Refusal | None) -> Refusal | None:
+        """Return what holds after a second look at what the first refused."""
+        if first is None or not first.judged:
+            return first
+        second = self._judged([one], again=True)
+        # Without a second verdict the first one holds.
+        return second if second is None or second is STOPPED else first
+
+    def _judged(self, asked: Sequence[Leaving], *, again: bool = False) -> Refusal | None:
         off = list(self.off())
         requests = [{"about_to": one.about_to, "sends": one.sends} for one in asked]
-        question = self._told("filter_question", requests=requests, user=self.user(), off=off)
+        beside = {"again": True} if again else {}
+        question = self._told(
+            "filter_question", requests=requests, user=self.user(), off=off, **beside
+        )
         if question.get("too_long") is True:
             return TOO_LONG
         messages, tool = objs(question.get("messages")), obj(question.get("tool"))
@@ -200,7 +235,12 @@ class Judge:
         try:
             with self.turn():
                 message = self.model.with_mode_settings(exact).chat(
-                    messages, [tool], require_tool=name, max_tokens=most, timeout_s=CHECK_S
+                    messages,
+                    [tool],
+                    require_tool=name,
+                    max_tokens=most,
+                    timeout_s=CHECK_S,
+                    cancelled=self.cancelled,
                 )
         except ModelCancelledError:
             return STOPPED
@@ -211,7 +251,7 @@ class Judge:
             return None
         says = verdict.get("says")
         refused = verdict.get("allowed") is False and isinstance(says, str)
-        return Refusal(str(says), "blocked") if refused else UNCHECKED
+        return Refusal(str(says), "blocked", judged=True) if refused else UNCHECKED
 
     def _told(self, name: str, **args: object) -> dict[str, Any]:
         try:
@@ -247,11 +287,7 @@ class Checks:
                 if not asked:
                     self._busy = False
                     return
-            answers: list[Refusal | None] = [UNCHECKED] * len(asked)
-            try:
-                answers = self.judge.refusal([about for _, about in asked])
-            except Exception:  # nothing leaves, and the request goes on
-                log.exception("What a web request would send could not be checked.")
+            answers = self.judge.several([about for _, about in asked])
             for (key, _), answer in zip(asked, answers, strict=True):
                 self.done.put((key, answer))
             self.wake()

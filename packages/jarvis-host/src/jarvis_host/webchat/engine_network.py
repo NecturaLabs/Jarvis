@@ -21,6 +21,7 @@ from jarvis.logfiles import carrying
 from jarvis_host.web.proxy import EgressProxy
 from jarvis_host.webchat.outside_host import named_outside, read_outside
 from jarvis_host.webchat.shell import MAX_EGRESS_BYTES, MAX_EGRESS_CONNECTIONS, shut_note
+from jarvis_host.webchat.webfilter import UNCHECKED
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -38,6 +39,14 @@ SEND_S: Final = 10.0
 
 
 @dataclass(slots=True)
+class _Judged:
+    """What the judge said of one command and host, once `done`."""
+
+    done: threading.Event = field(default_factory=threading.Event)
+    refused: Refusal | None = None
+
+
+@dataclass(slots=True)
 class CommandNetwork:
     """Listens in `folder`, which only the engine's sandbox sees, for the time of one request."""
 
@@ -45,10 +54,7 @@ class CommandNetwork:
     request: Request
     judge: Judge | None = None  # asked before a command reaches a host; none for the owner
     command: str = ""  # the one the server allowed last: they run one after another
-    _judged: dict[tuple[str, str], Refusal | None] = field(
-        default_factory=dict[tuple[str, str], "Refusal | None"]
-    )
-    _judging: threading.Lock = field(default_factory=threading.Lock)
+    _judged: dict[tuple[str, str], _Judged] = field(default_factory=dict[tuple[str, str], _Judged])
     _numbers: Iterator[int] = field(default_factory=lambda: count(1))
     _slots: threading.Semaphore = field(
         default_factory=lambda: threading.BoundedSemaphore(OPEN_AT_ONCE)
@@ -62,6 +68,11 @@ class CommandNetwork:
     def runs(self, command: str) -> None:
         """Hear which command may run now."""
         self.command = command
+
+    def reworded(self) -> None:
+        """Forget what was judged: the user said more, and a yes was for the words before."""
+        with self._lock:
+            self._judged.clear()
 
     def __enter__(self) -> Self:
         """Start to listen.
@@ -133,20 +144,29 @@ class CommandNetwork:
             self._slots.release()
 
     def _refused(self, host: str, command: str) -> str:
-        """Return why the filters shut `host` for `command`, asked once for both."""
+        """Return why the filters shut `host` for `command`, asked once for both.
+
+        The question holds up nobody but who contacts that host for that command.
+        """
         if self.judge is None:
             return ""
-        with self._judging:
-            if (host, command) not in self._judged:
-                self._judged[host, command] = self.judge.contact(host, command)
-            refused = self._judged[host, command]
-            return refused.text if refused is not None else ""
+        with self._lock:
+            known = self._judged.get((host, command))
+            asked = known or self._judged.setdefault((host, command), _Judged(refused=UNCHECKED))
+        if known is None:
+            try:
+                asked.refused = self.judge.contact(host, command)
+            finally:
+                asked.done.set()
+        asked.done.wait()
+        return asked.refused.text if asked.refused is not None else ""
 
     def _ask_again(self, command: str) -> None:
         """Forget what could not be judged, so the same command can be tried again."""
-        with self._judging:
-            for key, refused in list(self._judged.items()):
-                if key[1] == command and refused is not None and refused.reason != "blocked":
+        with self._lock:
+            for key, asked in list(self._judged.items()):
+                failed = asked.done.is_set() and asked.refused is not None
+                if key[1] == command and failed and asked.refused.reason != "blocked":
                     del self._judged[key]
 
     def _one_command(self, line: socket.socket) -> None:

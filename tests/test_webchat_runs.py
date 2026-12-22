@@ -5,6 +5,7 @@ import json
 import threading
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast, override
 
 import httpx
@@ -36,6 +37,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis.pictures import Picture
+    from jarvis_host.webchat.web_state import WebTurn
 
 
 def _model() -> StrataModel:
@@ -227,6 +229,7 @@ class _Sandbox:
         self.gate = threading.Event()
         self.resumes: list[object] = []
         self.words: list[str] = []
+        self.owners: list[bool] = []  # whether each request was the owner's
         self.snapshot: dict[str, object] | None = None
 
     def reply(
@@ -241,10 +244,12 @@ class _Sandbox:
         todos: Callable[[list[dict[str, str]]], None],
         checkpoint: Callable[[dict[str, object]], None],
         model_wait: Callable[[int | None], None],
+        web_turn: WebTurn,
         resume: dict[str, object] | None = None,
         **_rest: object,
     ) -> str:
         self.words.append(words)
+        self.owners.append(web_turn.web_owner)
         self.resumes.append(resume)
         model_wait(2)  # it waited for the model's turn behind two requests
         model_wait(None)
@@ -595,6 +600,25 @@ def test_a_drained_restart_resumes_the_run_and_a_follow_replays_across_the_gap(
     found = _chats(tmp_path, "mine").get(chat)
     assert found is not None
     assert [m["content"] for m in found[1]] == ["Do the long thing.", "Finished."]
+
+
+@pytest.mark.parametrize("still", [True, False])
+def test_a_run_goes_on_as_the_owners_only_while_the_account_is(tmp_path: Path, still: bool) -> None:
+    first, sandbox = _open()
+    sandbox.snapshot = _snapshot()
+    first.start_run(
+        _chats(tmp_path, "mine"), None, "Do the long thing.", request="a" * 32, web_owner=True
+    )
+    assert sandbox.started.wait(5)
+    assert first.drain(wait_s=10) == 1
+    (tmp_path / "profiles" / "mine").mkdir(parents=True, exist_ok=True)
+    second, sandbox2 = _open()
+    accounts = SimpleNamespace(store=SimpleNamespace(is_owner={"mine": still}.__getitem__))
+    Server(0, Site("", tmp_path, second, cast("Any", accounts)), bind=False).server_close()
+    sandbox2.gate.set()
+    assert second.resume_runs(tmp_path, lambda profile: _chats(tmp_path, profile)) == 1
+    _until(lambda: second.run_of("mine") is None, "the resumed run ending")
+    assert (sandbox.owners, sandbox2.owners) == ([True], [still])
 
 
 def test_the_resumed_runs_events_continue_the_numbering_with_a_resumed_event(

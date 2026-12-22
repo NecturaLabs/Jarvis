@@ -22,7 +22,7 @@ from waiting import wait_until
 from webchat_engine import REFUSED, FilterProgram
 
 from jarvis.config import ToolsConfig
-from jarvis.web.page import Page, PageReader
+from jarvis.web.page import Page, PageError, PageReader
 from jarvis_host import toolprogram
 from jarvis_host.web.searxng import Hit, Searched, Searxng
 from jarvis_host.webchat import filterswitch, front, gateway_filter
@@ -79,6 +79,7 @@ class Web:
 
     left: list[str] = field(default_factory=list)
     judged: list[dict[str, Any]] = field(default_factory=list)
+    again: int = 0  # how often it looked a second time
     says: Callable[[str], str | int] = lambda sent: "refuse" if "bad" in sent else "allow"
 
     def judge(self, request: httpx.Request, body: dict[str, Any]) -> httpx.Response:
@@ -86,7 +87,10 @@ class Web:
         assert body["temperature"] == 0
         assert request.url.path.endswith("/chat/completions")
         asked = json.loads(body["messages"][0]["content"])
-        self.judged.append(asked)
+        if asked.pop("again", False):
+            self.again += 1
+        else:
+            self.judged.append(asked)
         said = self.says(asked["requests"][0]["sends"])
         if isinstance(said, int):
             return httpx.Response(said, json={"error": {"message": "no"}})
@@ -164,6 +168,30 @@ def test_a_look_up_is_judged_with_the_users_words_before_it_leaves(
     assert _asks(served, SEARCH, query="more herons")["ok"]  # the next one works as always
 
 
+def test_where_a_page_sends_on_is_judged_before_it_is_reached(
+    served: Served, web: Web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def read(
+        _self: PageReader, url: str, *, refuse: Callable[[str], bool], **_more: object
+    ) -> Page:
+        web.left.append(url)
+        for onward in (f"{url}/more", "https://gulls.example/", "https://bad.example/"):
+            if refuse(onward):
+                raise PageError
+            web.left.append(onward)
+        raise AssertionError
+
+    monkeypatch.setattr(PageReader, "read", read)
+    start = "https://tides.example/a"
+    assert _asks(served, READ, url=start) == {"ok": False, "text": REFUSED}
+    assert web.left == [start, f"{start}/more", "https://gulls.example/"]
+    assert [asked["requests"][0]["sends"] for asked in web.judged] == [
+        start,
+        "https://gulls.example/",
+        "https://bad.example/",
+    ]
+
+
 @pytest.mark.parametrize("says", ["maybe", 500])
 def test_nothing_leaves_when_the_model_gives_no_answer(
     served: Served, web: Web, says: str | int
@@ -224,7 +252,7 @@ def test_the_owners_look_ups_are_judged_only_for_people_in_a_call(
     more = {} if callers is None else {"callers": callers}
     answer = _asks(served, SEARCH, query="bad herons", **more)
     assert answer["ok"] is not bool(checks)
-    assert len(web.judged) == checks
+    assert (len(web.judged), web.again) == (checks, checks)
     assert web.left == ([] if checks else ["bad herons"])
 
 

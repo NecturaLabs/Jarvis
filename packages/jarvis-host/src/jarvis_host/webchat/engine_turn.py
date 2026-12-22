@@ -212,6 +212,7 @@ class EngineLines:
     lookups: Lookups = field(default_factory=Lookups)
     commands: bool = True  # whether one can be kept from what the user shut
     runs: Callable[[str], None] = lambda _command: None  # hears each command that may run
+    reworded: Callable[[], None] = lambda: None  # hears that the user said more
     checks: Checks | None = None  # judge what goes to the web; none for the owner's own requests
     steps: OperationSteps = field(default_factory=OperationSteps)
     receipts: Receipts = field(default_factory=Receipts)
@@ -223,7 +224,9 @@ class EngineLines:
         default_factory=lambda: threading.BoundedSemaphore(CHECKS_AT_ONCE)
     )
     _open: dict[str, str] = field(default_factory=dict[str, str])  # tools under way, by question
+    # By a number of this server's own: the engine could give two calls one name.
     _judged: dict[str, dict[str, Any]] = field(default_factory=dict[str, dict[str, Any]])
+    _questions: int = 0
     _held: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])  # not begun yet
     _calls: dict[str, tuple[str, dict[str, Any]]] = field(
         default_factory=dict[str, tuple[str, dict[str, Any]]]
@@ -351,8 +354,8 @@ class EngineLines:
         waiting = [held for held in self._held if held["id"] == key]
         for asked in waiting:
             self._held.remove(asked)
-        if (judged := self._judged.pop(key, None)) is not None:
-            waiting.append(judged)
+        judged = [number for number, held in self._judged.items() if held["id"] == key]
+        waiting.extend(self._judged.pop(number) for number in judged)
         for asked in waiting:
             withdrawn = failed(STOPPED, started=False, reason="cancelled")
             self._tool_ended(key, str(asked.get("call") or ""), withdrawn)
@@ -431,22 +434,22 @@ class EngineLines:
             if sends is None or self.checks is None:
                 self.tools.start(key, message, self._heard, self.request, self._barred)
                 continue
-            self._judged[key] = message
+            self._questions += 1
+            self._judged[str(self._questions)] = message
             self.tools.warm()  # what sends nothing need not wait for the answer
-            self.checks.ask(key, sends)
+            self.checks.ask(str(self._questions), sends)
 
     def _leaves(self, name: str, args: dict[str, Any]) -> Leaving | None:
         """Return what a tool is about to send to the web and somebody must judge first."""
         if self.checks is None or name not in self.tools.names or self.lookups.spent():
             return None  # `HostTools.start` refuses the last two
-        turn = self.events.web_turn
-        state = (turn.current or turn.previous) if turn is not None else ""
-        return leaving(name, args, known(state))
+        return leaving(name, args, known(self.events.web_state))
 
-    def _may_leave(self, key: str, refused: Refusal | None) -> None:
+    def _may_leave(self, number: str, refused: Refusal | None) -> None:
         """Start a tool once it was judged, unless it was refused or withdrawn meanwhile."""
-        if (message := self._judged.pop(key, None)) is None or self.stopping:
+        if (message := self._judged.pop(number, None)) is None or self.stopping:
             return
+        key = _key(message)
         if refused is None and not self.cancelled():
             self.tools.start(key, message, self._heard, self.request, self._barred)
             return
@@ -639,6 +642,7 @@ class EngineLines:
         self._taken += len(fresh)
         if fresh:  # new words may be looked up anew, as the Python agent has it
             self.lookups.done = 0
+            self.reworded()
         for words in fresh:
             self.steers.append(words)
             self.request.added(words)

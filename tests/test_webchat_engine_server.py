@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,7 +28,8 @@ from jarvis.pictures import Picture
 from jarvis.ratelimit import ActionRate
 from jarvis.transcript import Transcript
 from jarvis_host.enginelink import MAX_TOKENS, PROTOCOL
-from jarvis_host.webchat import engine, engine_turn, filterswitch
+from jarvis_host.web.found import Found
+from jarvis_host.webchat import engine, engine_turn, filterswitch, webfilter
 from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.engine_sandbox import Prepared
 from jarvis_host.webchat.engine_shut import UNMASKED
@@ -36,13 +38,13 @@ from jarvis_host.webchat.sandbox import Limits, Sandbox
 from jarvis_host.webchat.site_tools import INCOMPLETE
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
-from jarvis_host.webchat.web_state import WebTurn
+from jarvis_host.webchat.web_state import WebTurn, snapshot_web_state
 from jarvis_host.webchat.wire import clean_checkpoint
 from jarvis_host.webchat.worker import UNREAD_PICTURES
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Sequence
 
     from jarvis_host.webchat.workspaces import Workspaces
 
@@ -104,13 +106,15 @@ for line in sys.stdin:
         if link := call["args"].get("link"):
             call["args"]["left"] = left = []
             for _ in range(2):
-                say({"leaves": link})
+                say({"leaves": link if isinstance(link, list) else [link]})
                 left.append(json.loads(sys.stdin.readline())["left"])
         if call["args"].get("wait"):
             continue
         told = [call["name"], call["args"], call["heard"], call["marks"]]
         text = json.dumps(told[: 4 if call["marks"]["outside"] else 3])
         result = {"id": call["id"], "ok": "fail" not in call["args"], "text": text}
+        if state := call["args"].get("state"):
+            result["web_state"] = state
         result["more"] = {"seconds": 9000}  # which is not for it to grant
         say({"result": {**result, "origin": call["args"].get("from", "web")}})
 """
@@ -569,6 +573,18 @@ def test_nothing_goes_to_the_web_without_a_yes(line: Line) -> None:
     assert "bad" not in logged
 
 
+@pytest.mark.parametrize("fails", [RuntimeError, ValueError, TimeoutError])
+def test_a_judge_that_breaks_gives_no_yes(line: Line, fails: type[Exception]) -> None:
+    def breaks(*_: object, **_more: object) -> None:
+        raise fails
+
+    line.monkeypatch.setattr(line.filters, "call", breaks)
+    line.ask(_asks("q1"), {"wait": "tool_result"}, DONE)
+    result = _ran(line)["q1"]
+    assert (result["reason"], result["started"]) == ("incomplete", False)
+    assert "can be tried again" in result["text"]
+
+
 @pytest.mark.parametrize("gives", [{}, {"too_long": True}, {"messages": "no"}])
 def test_nothing_goes_to_the_web_when_it_cannot_be_asked_about(
     line: Line, gives: dict[str, Any]
@@ -582,7 +598,7 @@ def test_nothing_goes_to_the_web_when_it_cannot_be_asked_about(
     assert not model.judged
 
 
-def test_a_link_is_judged_by_where_it_leads_and_once_a_call(line: Line) -> None:
+def test_a_link_is_judged_by_where_it_leads(line: Line) -> None:
     model = ListModel([], refuses=lambda sent: "refuse" if "bad" in sent[0] else "allow")
     links = ("https://good.example/", "https://bad.example/")
     calls = [
@@ -592,11 +608,43 @@ def test_a_link_is_judged_by_where_it_leads_and_once_a_call(line: Line) -> None:
     ]
     line.ask(*calls, DONE, model=model)
     good, bad = (json.loads(result["text"])[1]["left"] for result in _ran(line).values())
-    assert (good[0], bad[0]) == ("", REFUSED)
-    assert "can be tried again" in good[1]
+    assert (good, bad) == ([[""], [""]], [[REFUSED], [REFUSED]])
     assert [asked["requests"] for asked in model.judged] == [
-        [{"about_to": "open a web page", "sends": link}] for link in links
+        [{"about_to": "open a web page", "sends": link}] for link in links for _ in range(2)
     ]
+
+
+def test_what_an_allowed_search_listed_is_free_in_the_same_request_too(line: Line) -> None:
+    road = webfilter.Road("open a web page", frozenset({"state"}))
+    line.monkeypatch.setattr(webfilter, "ROADS", {"tide_table": road})
+    found, model, wait = Found(), ListModel([]), {"wait": "tool_result"}
+    found.listed.last, found.listed.items[1] = 1, "https://listed.example/"
+    line.ask(
+        _asks("q1", url="https://a.example/", state=snapshot_web_state(found)),
+        wait,
+        _asks("q2", url="https://listed.example/"),
+        wait,
+        DONE,
+        model=model,
+    )
+    assert all(result["ok"] for result in _ran(line).values())
+    assert [asked["requests"][0]["sends"] for asked in model.judged] == ["https://a.example/"]
+
+
+def test_one_request_reaches_only_so_many_sites_nobody_named(line: Line) -> None:
+    model = ListModel([])
+    links = [[f"https://s{n}.example/" for n in range(webfilter.MOST_SITES)], "https://s0.example/"]
+    more = [["https://more.example/"], "https://s1.example/x"]
+    wait = {"wait": "tool_result"}
+    calls = [
+        part
+        for number, link in enumerate((*links, *more))
+        for part in (_asks(f"q{number}", "browser_open", link=link), wait)
+    ]
+    line.ask(*calls, DONE, model=model)
+    left = [json.loads(result["text"])[1]["left"][0] for result in _ran(line).values()]
+    assert left == [[""] * webfilter.MOST_SITES, [""], [webfilter.TOO_MANY.text], [""]]
+    assert "more.example" not in str(model.judged)
 
 
 def test_the_owners_switch_holds_from_the_next_look_up(line: Line) -> None:
@@ -612,7 +660,7 @@ def test_the_owners_own_requests_are_not_judged(line: Line) -> None:
     wait = {"wait": "tool_result"}
     line.ask(_asks("q1"), wait, _asks("q2", "browser_open", link="https://a.example"), wait, DONE)
     assert _ran(line)["q1"]["ok"]
-    assert not json.loads(_ran(line)["q2"]["text"])[1]["left"][0]
+    assert json.loads(_ran(line)["q2"]["text"])[1]["left"][0] == [""]
     assert not line.filters.told
 
 
@@ -654,7 +702,82 @@ def test_a_call_withdrawn_while_it_is_judged_never_runs(line: Line) -> None:
     assert ran["q2"]["ok"]
 
 
-def test_words_the_user_adds_are_judged_too(line: Line) -> None:
+def test_a_yes_for_a_withdrawn_call_is_none_for_the_next_of_its_name(line: Line) -> None:
+    began = threading.Event()
+
+    def refuses(sent: list[str]) -> str:
+        if not began.is_set():
+            began.set()
+            time.sleep(0.5)  # the call is withdrawn, and its name is given to another one
+        return "refuse" if any("bad" in text for text in sent) else "allow"
+
+    wait = {"wait": "tool_result"}
+    line.ask(
+        _asks("q1", where="herons"),
+        {"type": "cancel", "id": "q1"},
+        wait,
+        _asks("q1", where="bad"),
+        wait,
+        DONE,
+        model=ListModel([], refuses=refuses),
+    )
+    results = [message["result"] for message in line.told("tool_result")]
+    assert [(result["reason"], result["started"]) for result in results] == [
+        ("cancelled", False),
+        ("blocked", False),
+    ]
+
+
+def test_a_yes_after_the_user_stopped_starts_nothing(
+    line: Line, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked, started = threading.Event(), list[str]()
+
+    def refuses(_sent: list[str]) -> str:
+        asked.set()
+        time.sleep(0.3)
+        return "allow"
+
+    real = engine.HostTools.start
+
+    def start(self: engine.HostTools, key: str, *args: Any) -> None:  # ruff: ignore[any-type] - passed on
+        started.append(key)
+        real(self, key, *args)
+
+    monkeypatch.setattr(engine.HostTools, "start", start)
+    with contextlib.suppress(ModelCancelledError):
+        line.ask(
+            _asks("q1"),
+            {"wait": "tool_result"},
+            DONE,
+            model=ListModel([], refuses=refuses),
+            cancelled=asked.is_set,
+        )
+    assert asked.is_set()
+    assert not started
+
+
+def test_a_yes_that_comes_with_the_stop_starts_nothing(
+    line: Line, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stopped, started = threading.Event(), list[str]()
+
+    def stops(self: webfilter.Judge, asked: Sequence[webfilter.Leaving]) -> list[None]:
+        del self
+        stopped.set()
+        return [None] * len(asked)
+
+    monkeypatch.setattr(webfilter.Judge, "several", stops)
+    monkeypatch.setattr(engine.HostTools, "start", lambda _self, key, *_: started.append(key))
+    with contextlib.suppress(ModelCancelledError):
+        line.ask(_asks("q1"), {"wait": "tool_result"}, DONE, cancelled=stopped.is_set)
+    assert stopped.is_set()
+    assert not started
+
+
+def test_words_the_user_adds_are_judged_too(line: Line, monkeypatch: pytest.MonkeyPatch) -> None:
+    forgot: list[str] = []
+    monkeypatch.setattr(engine.CommandNetwork, "reworded", lambda _self: forgot.append("yes"))
     steering = _added("At the pier.")
     model = ListModel([])
     took = {"type": "steered", "ids": ["1"]}
@@ -671,6 +794,24 @@ def test_words_the_user_adds_are_judged_too(line: Line) -> None:
     )
     words = [asked["user"] for asked in model.judged]
     assert words == ["When is high water?", "When is high water?\nAt the pier."]
+    assert forgot == ["yes"]  # what a command was allowed before it
+
+
+@pytest.mark.parametrize("over", ["", "That is enough for now."])
+def test_only_a_command_that_may_run_is_the_one_whose_hosts_are_judged(
+    line: Line, monkeypatch: pytest.MonkeyPatch, over: str
+) -> None:
+    runs: list[str] = []
+    monkeypatch.setattr(engine.RequestLimits, "allows", lambda *_: {"ok": True})
+    monkeypatch.setattr(engine.Kept, "refused", lambda *_: over)
+    monkeypatch.setattr(engine.CommandNetwork, "runs", lambda _self, command: runs.append(command))
+    line.ask(
+        {"type": "check", "id": "k1", "name": "run_command", "args": {"command": "ls"}},
+        {"wait": "checked"},
+        DONE,
+    )
+    (answer,) = line.told("checked")
+    assert (answer["ok"], runs) == ((False, []) if over else (True, ["ls"]))
 
 
 def test_a_check_that_fails_is_a_no(line: Line, monkeypatch: pytest.MonkeyPatch) -> None:

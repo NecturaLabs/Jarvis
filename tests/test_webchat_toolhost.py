@@ -27,6 +27,7 @@ from jarvis_host.web import browserops
 from jarvis_host.web.browser import BrowserError
 from jarvis_host.webchat import download, toolhost, webfilter, worker
 from jarvis_host.webchat.proof import Proof
+from jarvis_host.webchat.webfilter import NO_WEB
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -82,7 +83,6 @@ def _serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Callabl
         workspace=str(root), read_roots=roots, write_roots=roots, hidden_allow=[]
     )
     monkeypatch.setattr(worker, "web_files", lambda _: files)
-    monkeypatch.setattr(browserops, "FOLLOWS", None)  # `serve` sets it for its whole program
     began: list[tuple[int, threading.Thread]] = []
     ends: list[TextIO] = []
 
@@ -150,9 +150,21 @@ def test_every_tool_is_known_to_reach_the_web_or_not(
     }
 
 
-@pytest.mark.parametrize("why", ["", "Not looked up."])
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        ([""], ""),
+        (["Not looked up."], "Not looked up."),
+        # Anything but an answer for each address is a no.
+        (None, NO_WEB),
+        ([], NO_WEB),
+        ([None], NO_WEB),
+        (["", ""], NO_WEB),
+        ("", NO_WEB),
+    ],
+)
 def test_where_a_link_leads_is_asked_before_it_is_followed(
-    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch, why: str
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch, answer: object, why: str
 ) -> None:
     opened: list[str] = []
 
@@ -176,9 +188,9 @@ def test_where_a_link_leads_is_asked_before_it_is_followed(
     host = serve()
     host.next("ready")
     host.send(call={"id": "q1", "name": "browser_open", "args": {"link": "e1"}, "seconds": 20})
-    assert host.next("leaves") == "https://harbour.example/?q=boats"
+    assert host.next("leaves") == ["https://harbour.example/?q=boats"]
     assert not opened
-    host.send(left=why)
+    host.send(left=answer)
     result = host.next("result")
     assert not result["ok"]
     assert opened == ([] if why else ["https://harbour.example/?q=boats"])

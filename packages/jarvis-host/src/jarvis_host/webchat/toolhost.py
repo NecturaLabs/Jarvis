@@ -38,7 +38,6 @@ from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis.operations import (
     ArgumentError,
-    OperationRefusedError,
     Request,
     Result,
     request_scope,
@@ -48,7 +47,6 @@ from jarvis.policy import Origin, Verdict, action_hash, decide
 from jarvis_host import enginelink
 from jarvis_host.app import build, files_boundary
 from jarvis_host.media import watch
-from jarvis_host.web import browserops
 from jarvis_host.webchat import download, shell, worker
 from jarvis_host.webchat.engine_scope import STOPPED
 from jarvis_host.webchat.engine_tools import failed
@@ -58,9 +56,10 @@ from jarvis_host.webchat.sandbox import TOOL_PROGRAM
 from jarvis_host.webchat.site_tools import SiteTools
 from jarvis_host.webchat.videos import VideoRelay
 from jarvis_host.webchat.web_state import restore_web_state, snapshot_web_state
+from jarvis_host.webchat.webfilter import NO_WEB
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
 
     from jarvis.model import Thinking
     from jarvis.operations import Operation, Registry
@@ -339,15 +338,12 @@ class Inbox:
             self.calls.put(None)
 
 
-def may_follow(inbox: Inbox, address: str) -> None:
-    """Ask the server whether a link of an open page may be followed there.
-
-    Raises:
-        OperationRefusedError: it may not.
-    """
-    why = inbox.ask({"leaves": address}).get("left")
-    if why or not isinstance(why, str):
-        raise OperationRefusedError(str(why), category="blocked")
+def leaves(inbox: Inbox, addresses: Sequence[str]) -> list[str]:
+    """Ask the server which of these addresses may not be reached, and why ("" for one that may)."""
+    whys = inbox.ask({"leaves": list(addresses)}).get("left")
+    if isinstance(whys, list) and len(whys) == len(addresses):
+        return [why if isinstance(why, str) else NO_WEB for why in whys]
+    return [NO_WEB] * len(addresses)
 
 
 def _scope(proof: Proof, inbox: Inbox) -> Callable[[Request], str]:
@@ -402,6 +398,7 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
     proof.began = began if type(began) is int else None
     sites = SiteTools(proof, objs(first.get("sites")))
     found = restore_web_state(first.get("web_state", ""))
+    found.leaves = lambda addresses: leaves(inbox, addresses)
     # It is never asked: the engine speaks with the model, through the server.
     model = StrataModel(config.ModelConfig(), "", pin_prefix=False)
     kept: list[Registry] = []
@@ -524,7 +521,6 @@ def serve(emit: Callable[[dict[str, object]], None] = worker.emit) -> None:
     clock = Clock()
     videos = VideoRelay()
     watch.RELAY = videos.watch
-    browserops.FOLLOWS = lambda address: may_follow(inbox, address)
     inbox = Inbox(clock, videos).listen()
     with (
         request_scope(

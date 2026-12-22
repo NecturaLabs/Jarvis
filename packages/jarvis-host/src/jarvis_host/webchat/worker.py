@@ -1455,7 +1455,7 @@ def _serve_request() -> None:
     found = restore_web_state(request.get("web_state", ""))
     resume = request.get("resume")
     remembered: dict[str, object] = {}
-    web = request.get("web") is not False
+    web = request.get("web") is True
     shut_web("" if web else NO_WEB)
     reply = answer(
         model,

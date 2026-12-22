@@ -15,7 +15,7 @@ from jarvis.web.page import NoTextError, PageError
 from jarvis.web.reddit import reddit_thread
 from jarvis_host.app import switched_off, web_ops
 from jarvis_host.web.arctic import RedditBusyError, RedditUnavailableError
-from jarvis_host.web.found import Found
+from jarvis_host.web.found import Found, NotSentError
 from jarvis_host.web.ops import ChallengeError
 from jarvis_host.web.searxng import SearchUnavailableError
 from jarvis_host.webchat.gateway_filter import LookupFilter
@@ -84,7 +84,10 @@ class ResearchGateway:
                 HTTPStatus.FORBIDDEN, {"error": {"message": "Reddit read disabled by host."}}
             )
             return
-        if why := self.filter.refusal(asker, name, args, callers=callers):
+        judge = self.filter.judge(asker, callers=callers)
+        if judge is not None:
+            found.leaves = judge.links
+        if judge is not None and (why := self.filter.refusal(asker, judge, name, args)):
             exchange.answer(HTTPStatus.OK, {"ok": False, "text": why})
             return
         try:
@@ -111,6 +114,8 @@ _FAILURE: Final = contract.TEXTS["web_failure"]  # the client decides by these w
 def _reason(exc: Exception) -> str:
     """Only fixed explanations cross accounts. Never send upstream or network diagnostics."""
     cause = exc.__cause__
+    if isinstance(cause, NotSentError):
+        return str(cause)  # the filters' own words
     if isinstance(cause, RedditBusyError):
         return f"Reddit archive is busy. Try again in {cause.seconds} seconds."
     if isinstance(cause, RedditUnavailableError):

@@ -186,6 +186,8 @@ class Server(BoundedServer):
         """Bind the site's local port with a bounded number of connections."""
         self.site = site
         site.chat.queue_refusal = lambda p, k, o: run_control.queue_refusal(self.site, p, k, o)
+        if (accounts := site.auth_store) is not None:
+            site.chat.still_owner = accounts.is_owner
         site.chat.hosting = site_relay.SiteRelay(lambda: self.site)
         self.alt_svc: str | None = None
         super().__init__(("127.0.0.1", port), Handler, MAX_CONNECTIONS, bind=bind)
