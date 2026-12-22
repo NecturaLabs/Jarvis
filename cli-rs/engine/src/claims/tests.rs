@@ -480,3 +480,20 @@ fn after_look_ups_alone_the_correction_says_so() {
     let told = guard.review("I deleted it.").unwrap_err();
     assert!(told.starts_with("The tools you called in this request only look things up"));
 }
+
+#[test]
+fn every_correction_can_name_the_person_as_the_instructions_do() {
+    let named = |guard: &Guard, words: &str| {
+        let told = guard.review(words).unwrap_err();
+        let told = crate::agent::named(&told, "the owner");
+        assert!(!told.to_lowercase().contains("the user"), "{told}");
+        assert!(told.contains("the owner"), "{told}");
+    };
+    let mut guard = Guard::default();
+    named(&guard, "I deleted it.");
+    guard.observe("read_file", &json!({"path":"a"}), &json!({"ok":true}));
+    named(&guard, "I deleted it.");
+    let unknown = json!({"ok":false,"started":true,"uncertain":true});
+    guard.observe("run_command", &json!({"command":"make"}), &unknown);
+    named(&guard, "I deleted it.");
+}

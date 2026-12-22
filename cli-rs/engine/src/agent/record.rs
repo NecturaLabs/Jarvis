@@ -58,9 +58,12 @@ impl<H: Host> Runtime<H> {
             ..
         } = progress;
         // It comes back from a checkpoint too, and only words that could be said belong here.
-        let said = Some(speech.so_far())
-            .filter(|said| self.abilities.speaks && guard.speakable(said))
-            .unwrap_or_default();
+        let said = speech.so_far();
+        let said = if self.abilities.speaks && guard.speakable(&said) {
+            &*said
+        } else {
+            ""
+        };
         let mut work = messages.get(WORK_BEGINS..).unwrap_or_default();
         if recorded || !self.active() {
             return Ok(());
@@ -130,6 +133,9 @@ impl<H: Host> Runtime<H> {
     ) -> Result<()> {
         let keep = self.host.settings().keep_work;
         let now = self.host.now();
+        let person = &self.abilities.person;
+        // Words heard in the computer's sound are not the user's, also where they may name a target.
+        let own = state.outside.is_empty() && state.heard.is_empty() && !state.overheard;
         self.host.conversation_mut().append(
             input,
             reply,
@@ -141,17 +147,19 @@ impl<H: Host> Runtime<H> {
                         if let Some(obj) = stripped.as_object_mut() {
                             obj.remove("reasoning_content");
                         }
+                        // The next request reads it as this one did.
+                        if m["role"] == "user"
+                            && let Some(text) = m["content"].as_str()
+                        {
+                            stripped["content"] = json!(notes::named_note(text, person));
+                        }
                         stripped
                     })
                     .collect()
             } else {
                 vec![]
             },
-            if state.outside.is_empty() {
-                ""
-            } else {
-                &self.abilities.outside
-            },
+            if own { "" } else { &self.abilities.outside },
             &state.actions.join(", "),
             now,
         );
@@ -159,7 +167,7 @@ impl<H: Host> Runtime<H> {
         // and then it makes up what it should look up. Thinking about outside text is left out.
         if keep
             && unfinished.is_none()
-            && state.outside.is_empty()
+            && own
             && !state.thought.trim().is_empty()
             && let Some(last) = self.host.conversation_mut().data["turns"]
                 .as_array_mut()

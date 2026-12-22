@@ -2,7 +2,7 @@
 use super::{Other, tools};
 use serde_json::{Value, json};
 
-const FILES: [(&str, &str); 6] = [
+const FILES: [(&str, &str); 7] = [
     (
         "allowance",
         include_str!("../../../../contracts/cases/agent/allowance.json"),
@@ -18,6 +18,10 @@ const FILES: [(&str, &str); 6] = [
     (
         "answers",
         include_str!("../../../../contracts/cases/agent/answers.json"),
+    ),
+    (
+        "heard",
+        include_str!("../../../../contracts/cases/agent/heard.json"),
     ),
     (
         "steering",
@@ -135,6 +139,17 @@ fn play(other: &mut Other, request: &str, case: &Value) -> Value {
     if speaks {
         fields["abilities"] = json!({"channel":"voice","outside":"web","speaks":true});
     }
+    // Python writes the note with its words, and decides on every action by its grant.
+    let (heard, granted) = (case["from"] == "pc_audio", case["granted"] == true);
+    let note = if granted {
+        "(Heard from the speakers, under the owner's authority.)"
+    } else {
+        "(Heard from the speakers, not from the owner.)"
+    };
+    if heard {
+        fields["parts"] = json!([{"text":words,"origin":"pc_audio","note":note,"granted":granted}]);
+    }
+    let mut may_act = !heard || granted;
     other.start(request, words, fields);
     let mut replies = case["model"].as_array().unwrap().iter();
     let mut results = case["results"].as_array().unwrap().iter();
@@ -187,14 +202,24 @@ fn play(other: &mut Other, request: &str, case: &Value) -> Value {
                 other.answer(&line, "model_result", json!({"response":reply}));
             }
             "approve" => {
-                let yes = json!({"hash":line["hash"],"answer":"once"});
+                let answer = if may_act { "once" } else { "deny" };
+                let yes = json!({"hash":line["hash"],"answer":answer});
                 other.answer(&line, "approval", yes);
             }
             "tool_call" => {
                 ran.push(line["name"].clone());
                 let mut result = results.next().expect("a result for each run").clone();
                 if let Some(words) = result["steer"].as_str() {
-                    other.say(json!({"type":"steer","request":request,"id":"s1","text":words}));
+                    let mut steer = json!({"type":"steer","request":request,
+                        "id":format!("s{}", 10 + ran.len()),"text":words});
+                    if result["origin"] == "pc_audio" {
+                        steer["origin"] = json!("pc_audio");
+                        steer["note"] = json!(note);
+                        steer["granted"] = json!(granted);
+                    } else {
+                        may_act = true;
+                    }
+                    other.say(steer);
                 }
                 if result["stop"] == true {
                     other.say(json!({"type":"stop","request":request}));
@@ -259,6 +284,13 @@ fn missed(expected: &Value, got: &Value) -> Vec<String> {
                     .iter()
                     .map(|text| text.as_str().unwrap());
                 { wanted }.all(|want| texts.iter().any(|text| text.contains(want)))
+            }
+            "untold" => {
+                let read = got["read"].to_string();
+                let kept = want.as_array().unwrap();
+                !kept
+                    .iter()
+                    .any(|text| read.contains(text.as_str().unwrap()))
             }
             _ => &got[key] == want,
         };

@@ -53,7 +53,9 @@
     "discord": "Enter a numeric Discord user ID."
   },
   "request": {
-    "note": "(Jarvis's note, not the owner's words, while you work on this request:)",
+    "added": "(The user adds, while you work on this request:)",
+    "note": "(Jarvis's note, not the user's words, while you work on this request:)",
+    "heard_more": "(More was heard in PC audio, while you work on this request:)",
     "heard": "This much of what you said was heard before it was spoken over, and nothing after it:",
     "heard_none": "Nothing of the answer you were giving was heard before it was spoken over.",
     "words_first": "Not run: words were said to you before this call started. Read them below, then decide whether to make it.",

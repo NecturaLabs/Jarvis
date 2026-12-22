@@ -9,6 +9,9 @@ pub struct Asked<'a> {
     pub typed: &'a str,
     /// What came with it from elsewhere.
     pub references: &'a [String],
+    /// Only words heard in what the computer plays asked for it. These are those that may name what
+    /// it acts on. The others are among the `references`.
+    pub overheard: Option<&'a [String]>,
     /// Words of the program around the engine. Only the model reads them, and they are not saved.
     pub beside: &'a str,
     pub submission: Submission,
@@ -116,22 +119,19 @@ impl<H: Host> Runtime<H> {
         ui: &mut dyn Interaction,
     ) -> Result<Option<String>> {
         if self.abilities.speaks && !cancel.load(Ordering::Acquire) {
-            if !ui.steering() {
+            if !self.words_wait(ui) {
                 progress.speech.finish(&answer.words, ui);
-                ui.heard_out();
+                if let Some(heard) = ui.heard_out() {
+                    progress.speech.stopped_at(&heard);
+                    progress.messages.truncate(WORK_BEGINS);
+                    return Err(Cancelled("Stopped while it was said").into());
+                }
             }
-            let steers = ui.steer();
-            if !steers.is_empty() && !cancel.load(Ordering::Acquire) {
+            if self.words_wait(ui) && !cancel.load(Ordering::Acquire) {
                 progress.messages.truncate(answer.end);
                 progress.rejected = None;
                 progress.interrupted = true;
-                // The words get steps and time of their own, so the model may act on them.
-                self.started = self.host.instant();
-                self.waited = self.host.waited();
-                self.before = Duration::ZERO;
-                progress.step = 0;
-                progress.state.over = false;
-                self.steer(progress, steers);
+                self.renew(progress);
                 return Ok(None);
             }
         }
@@ -200,6 +200,7 @@ impl<H: Host> Runtime<H> {
             typed,
             references,
             beside,
+            overheard,
             submission,
         } = asked;
         progress.given = references.len();
@@ -209,6 +210,8 @@ impl<H: Host> Runtime<H> {
             given: self.given.clone(),
             pictures: !submission.pictures.is_empty(),
             outside: references.to_vec(),
+            overheard: overheard.is_some(),
+            heard: overheard.unwrap_or_default().to_vec(),
             ..Turn::default()
         };
         progress

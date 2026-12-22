@@ -66,14 +66,11 @@ pub(super) fn measured_completion(
     Ok((response, rate))
 }
 
-/// How the message about a rejected answer begins.
-pub(super) const REJECTED: &str =
-    "The user has not seen that answer or this message, so refer to neither and do not apologize.";
 /// The rejected answer goes back with what was wrong, so the next one can keep the rest of it.
 pub(super) fn second_try(draft: &str, correction: &str) -> [Value; 2] {
     [
         json!({"role":"assistant","content":draft}),
-        json!({"role":"user","content":format!("{REJECTED} {correction} Then give the whole answer.")}),
+        json!({"role":"user","content":format!("{} {correction} Then give the whole answer.", notes::REJECTED)}),
     ]
 }
 

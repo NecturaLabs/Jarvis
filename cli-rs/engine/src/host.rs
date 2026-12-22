@@ -218,8 +218,11 @@ pub trait Interaction {
     fn steering(&self) -> bool {
         false
     }
-    /// Wait until the answer was heard to its end, or until the user spoke over it.
-    fn heard_out(&mut self) {}
+    /// Wait until the answer was heard to its end, or until the user spoke over it. Returns what
+    /// was heard of it if the user stopped it there.
+    fn heard_out(&mut self) -> Option<String> {
+        None
+    }
     /// Whether a stopped request can go back into the message box. Never while more messages
     /// wait: they go out next.
     fn takes_back(&mut self) -> bool {
@@ -227,12 +230,61 @@ pub trait Interaction {
     }
 }
 
+/// Whose words join a request.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    #[default]
+    User,
+    /// Heard in what the computer plays. They join only a request that such words began, until
+    /// the user takes it over with words of their own.
+    PcAudio,
+    /// The program's own, such as what the user picked from a list.
+    Own,
+}
+
 /// Words that join the request while it runs.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Steer {
     pub text: String,
-    /// What was heard of the answer they were said over.
+    /// What was heard of the answer they were said over. No checkpoint holds it.
+    #[serde(skip_serializing)]
     pub heard: String,
+    pub origin: Origin,
+    /// Whose words were heard, as the model reads it before them.
+    pub note: String,
+    /// The user lets words heard there name what the request acts on. The other side still
+    /// decides on every action.
+    pub granted: bool,
+    /// What the user said themselves in words of the program's own.
+    pub typed: String,
+    /// The program's own words came with text from outside.
+    pub outside: bool,
+}
+/// A list of them, in which a plain string is the user's.
+pub fn steers<'de, D: serde::Deserializer<'de>>(
+    list: D,
+) -> std::result::Result<Vec<Steer>, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Written {
+        Text(String),
+        Whole(Steer),
+    }
+    let list = <Vec<Written> as serde::Deserialize>::deserialize(list)?;
+    Ok(list
+        .into_iter()
+        .map(|words| match words {
+            Written::Text(text) => text.into(),
+            Written::Whole(steer) => steer,
+        })
+        .collect())
+}
+impl From<&str> for Steer {
+    fn from(text: &str) -> Self {
+        text.to_owned().into()
+    }
 }
 impl From<String> for Steer {
     fn from(text: String) -> Self {
@@ -240,6 +292,18 @@ impl From<String> for Steer {
             text,
             ..Self::default()
         }
+    }
+}
+impl Steer {
+    /// Whether they join a request, and whether it is still one that only words heard on the
+    /// computer made. Words heard there never join a request of the user's.
+    pub fn joins(&self, overheard: &mut bool) -> bool {
+        match self.origin {
+            Origin::User => *overheard = false,
+            Origin::PcAudio => return *overheard,
+            Origin::Own => {}
+        }
+        true
     }
 }
 

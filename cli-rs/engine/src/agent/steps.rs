@@ -3,13 +3,13 @@ use super::*;
 
 /// Characters of what the other side adds to a result in its own words.
 const MAX_NOTE: usize = 8000;
+/// Bytes of file lists kept apart. What is longer counts as any other text.
+const MAX_LISTED: usize = 200_000;
 const NO_ANSWER: &str = "Jarvis gave no answer. Send the message again.";
 
-/// Follows a message sent during the work, so a question is answered without ending the work.
-pub(super) const STEERED: &str = "(Sent while you were working. If it asks something, answer in a sentence or two first and make the next call in the same message. If it changes the work, follow it. Still answer what was asked before, unless this replaces it.)";
-/// The user's added words as the model reads them.
-pub(super) fn steered(words: &str) -> Value {
-    json!({"role":"user","content":format!("{words}\n\n{STEERED}")})
+/// Added words as the model reads them.
+pub(super) fn steered(words: &Steer, said: bool) -> Value {
+    json!({"role":"user","content":notes::joined(words, said)})
 }
 /// Follows an answer the length limit cut in the middle of a call.
 pub(super) const CUT_CALL: &str = "(Automatic reminder, not from the user. Do not mention it.) Your last tool call was too long for one answer and was cut off, so nothing in it ran. Write a long file in parts: write_file with the first part, then write_file in append mode for each further part. Split a long command the same way, or put it in a file.";
@@ -37,6 +37,28 @@ impl Answered {
             end,
             checked: false,
         }
+    }
+}
+
+/// Whether this is a refusal of the engine, which says nothing in anyone else's words.
+fn own_refusal(result: &Value) -> bool {
+    let reason = result["reason"].as_str();
+    reason.is_some_and(|reason| crate::given::word(reason) && *result == denial(reason))
+}
+
+/// The paths of a result that is a list of files. Its other words are anyone's.
+fn listing(name: &str, defined: bool, result: &Value) -> Option<Vec<String>> {
+    let texts = |rows: &Value, path: fn(&Value) -> &Value| {
+        let rows = rows.as_array()?.iter();
+        let paths = rows.filter_map(|row| path(row).as_str().map(str::to_owned));
+        Some(paths.collect())
+    };
+    if defined {
+        texts(&result["paths"], |row| row)
+    } else if matches!(name, "list_files" | "search_files") {
+        texts(&result["entries"], |row| &row["path"])
+    } else {
+        None
     }
 }
 
@@ -89,38 +111,107 @@ impl<H: Host> Runtime<H> {
         limits.time.map(|time| self.started + left(time))
     }
 
-    /// Take in what the user added since the request began.
+    /// Take in what was added since the request began.
     pub(super) fn steer(&mut self, progress: &mut Progress, words: Vec<Steer>) {
-        for steer in &words {
-            progress.request.push_str(&format!("\n{}", steer.text));
+        let mut overheard = progress.state.overheard;
+        for steer in words.iter().filter(|steer| steer.joins(&mut overheard)) {
+            let words = notes::kept(steer, &self.abilities.person);
+            progress.request.push_str(&format!("\n{words}"));
         }
         self.pass_on(progress, words);
     }
     /// Let the model read words that already belong to the request.
     fn pass_on(&mut self, progress: &mut Progress, words: Vec<Steer>) {
-        for Steer { text: steer, heard } in words {
+        for mut steer in words {
+            let mut overheard = progress.state.overheard;
+            if !steer.joins(&mut overheard) {
+                let refused = json!({"event":"steer_refused","origin":steer.origin});
+                let _ = self.host.audit(&refused);
+                continue;
+            }
             // A rejected answer goes before these words come, or a later call would take them away
             // with it.
             if let Some(at) = progress.rejected.take() {
                 progress.messages.truncate(at);
             }
-            progress.continuation.clear();
-            progress.continuations = 0;
-            progress.speech.steered();
-            self.host.user_words(&steer);
-            progress.intent_words.push_str(&format!("\n{steer}"));
-            progress.steers.push(steer.clone());
-            progress.state.steered();
-            self.host.revisit_inspections();
-            if std::mem::take(&mut progress.interrupted) || !heard.trim().is_empty() {
-                let note = notes::heard(&heard);
-                progress
-                    .messages
-                    .push(json!({"role":"user","content":note}));
+            let heard = std::mem::take(&mut steer.heard);
+            if steer.origin == Origin::Own {
+                // No new words of anyone's, but what was asked for may be answered now.
+                progress.state.rejected_batches = 0;
+            } else {
+                progress.continuation.clear();
+                progress.continuations = 0;
+                progress.speech.steered();
+                progress.state.steered();
+                self.host.revisit_inspections();
+                if std::mem::take(&mut progress.interrupted) || !heard.trim().is_empty() {
+                    let note = notes::heard(&heard);
+                    progress
+                        .messages
+                        .push(json!({"role":"user","content":note}));
+                }
             }
+            self.count(progress, &steer);
             let at = progress.messages.len() - WORK_BEGINS;
             progress.state.window.steers.push(at);
-            progress.messages.push(steered(&steer));
+            progress
+                .messages
+                .push(steered(&steer, self.abilities.speaks));
+            progress.steers.push(steer);
+        }
+    }
+    /// Remember whose words these are, for what the request may act on.
+    pub(super) fn count(&mut self, progress: &mut Progress, steer: &Steer) {
+        let state = &mut progress.state;
+        let theirs = match steer.origin {
+            Origin::User => &steer.text,
+            Origin::Own if !state.overheard => &steer.typed,
+            _ => "",
+        };
+        if !theirs.is_empty() {
+            self.host.user_words(theirs);
+            progress.intent_words.push_str(&format!("\n{theirs}"));
+        }
+        match steer.origin {
+            Origin::User if std::mem::take(&mut state.overheard) => {
+                // From here on the request is the user's, and only their words name a target.
+                state.outside.append(&mut state.heard);
+            }
+            Origin::PcAudio => {
+                state.private = true;
+                if steer.granted {
+                    state.heard.push(steer.text.clone());
+                } else {
+                    state.outside.push(steer.text.clone());
+                }
+            }
+            Origin::Own if steer.outside => state.outside.push(String::new()),
+            _ => {}
+        }
+    }
+
+    /// Whether the user said something that goes before everything that has not begun.
+    pub(super) fn words_wait(&self, ui: &dyn Interaction) -> bool {
+        // Words of the program's own can wait until the next step.
+        let theirs = |steer: &Steer| steer.origin != Origin::Own;
+        self.abilities.speaks && (self.late.iter().any(theirs) || ui.steering())
+    }
+
+    /// Words over an answer get steps and time of their own, so the model may act on them.
+    pub(super) fn renew(&mut self, progress: &mut Progress) {
+        self.started = self.host.instant();
+        self.waited = self.host.waited();
+        self.before = Duration::ZERO;
+        progress.step = 0;
+        progress.state.over = false;
+        progress.state.stop = None;
+        // Nothing before these words was the last step any more.
+        let messages = &mut progress.messages;
+        let kept = WORK_BEGINS + progress.state.window.through;
+        if let Some(at) = messages.iter().rposition(|m| m["content"] == notes::LAST)
+            && at >= kept
+        {
+            messages.remove(at);
         }
     }
 
@@ -132,6 +223,10 @@ impl<H: Host> Runtime<H> {
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<Option<Answered>> {
+        let late = |end| self.host.instant() >= end;
+        if self.words_wait(ui) && (progress.state.over || self.deadline(limits).is_some_and(late)) {
+            self.renew(progress);
+        }
         // What the last step found still gets an answer.
         ensure!(
             limits.unlimited || progress.step <= limits.steps || !progress.state.over,
@@ -322,6 +417,11 @@ impl<H: Host> Runtime<H> {
             Cancelled("Cancelled or session changed")
         );
         ensure!(self.active(), "Cancelled or session changed");
+        if self.words_wait(ui) {
+            *interrupted |= !speech.so_far().is_empty();
+            progress.step -= 1;
+            return Ok(None);
+        }
         // A steer received during generation supersedes every unstarted call.
         let mut steers = ui.steer();
         if steers.is_empty()
@@ -340,7 +440,6 @@ impl<H: Host> Runtime<H> {
             steers = ui.steer();
         }
         if !steers.is_empty() {
-            *interrupted |= !speech.so_far().is_empty();
             self.steer(progress, steers);
             if last_step {
                 progress.step -= 1;
@@ -590,17 +689,20 @@ impl<H: Host> Runtime<H> {
                 );
                 result
             });
-            if kept.is_none() && self.abilities.speaks && ui.steering() {
+            let mut waits = kept.is_none() && self.words_wait(ui);
+            if !waits && kept.is_none() && self.abilities.checkpoints && self.given.acts(name) {
+                progress.running = Some(uid.to_owned());
+                self.checkpoint(progress);
+                waits = self.words_wait(ui);
+            }
+            if waits {
                 // The model reads them first. A call that never began was not tried.
+                progress.running = None;
                 progress
                     .messages
                     .push(json!({"role":"tool","tool_call_id":uid,"content":notes::STEERED_FIRST}));
                 rejected_batch = false;
                 continue;
-            }
-            if kept.is_none() && self.abilities.checkpoints && self.given.acts(name) {
-                progress.running = Some(uid.to_owned());
-                self.checkpoint(progress);
             }
             let Progress {
                 state,
@@ -617,9 +719,8 @@ impl<H: Host> Runtime<H> {
             } = &mut *progress;
             // A terminal stop cancels the rest of this batch. Each call still gets a receipt.
             let stopped = state.stop.is_some() || inspecting != state.inspection_only;
-            if !stopped && Turn::counts_call(name, self.host.unrestricted(name)) {
-                *calls += 1;
-            }
+            let counted = !stopped && Turn::counts_call(name, self.host.unrestricted(name));
+            *calls += usize::from(counted);
             let refused = !limits.unlimited
                 && *calls > limits.calls
                 && Turn::counts_call(name, self.host.unrestricted(name));
@@ -752,7 +853,23 @@ impl<H: Host> Runtime<H> {
                 ui.settling(true);
                 let execution = self.execute(name, &args, state, cancel, ui);
                 ui.settling(false);
-                execution?
+                let result = execution?;
+                if result == steered_first() {
+                    // The words came while it was decided, so it was not tried either.
+                    *running = None;
+                    *calls -= usize::from(counted);
+                    state.forget_call(name, &args);
+                    if self.abilities.steps {
+                        ui.emit(json!({"type":"result","id":uid,"name":name,"ok":false,
+                            "outcome":"blocked","reason":result["reason"],"exit_code":null,
+                            "text":result["text"],"seconds":0}));
+                    }
+                    messages
+                        .push(json!({"role":"tool","tool_call_id":uid,"content":result["text"]}));
+                    rejected_batch = false;
+                    continue;
+                }
+                result
             };
             if name == "no_action" && self.abilities.speaks {
                 speech.stop(ui); // It did not end the request.
@@ -816,6 +933,9 @@ impl<H: Host> Runtime<H> {
                 None
             };
             let mut content = raw_text.chars().take(20000).collect::<String>();
+            if own_refusal(&result) {
+                content = notes::named(&content, &self.abilities.person);
+            }
             let mut source = None;
             if matches!(kind, "read_file" | "web_read" | "reddit_read")
                 && ok
@@ -845,13 +965,20 @@ impl<H: Host> Runtime<H> {
                 state.results.push(raw_text.to_owned());
                 let origin = from.unwrap_or_else(|| tools::origin(name));
                 // A refusal in the engine's own words says nothing of anyone else's.
-                let refused = !went
-                    || result["reason"].as_str().is_some_and(|reason| {
-                        crate::given::word(reason) && result == denial(reason)
-                    });
+                let refused = !went || own_refusal(&result);
                 state.private |= !refused && reads(name, from);
                 if !refused
+                    && self.abilities.strict_targets
+                    && origin == "file"
+                    && let Some(paths) = listing(name, defined.is_some(), &result)
+                    && state.listings.iter().map(String::len).sum::<usize>() < MAX_LISTED
+                {
+                    state.outside.push(String::new());
+                    state.listings.push(raw_text.to_owned());
+                    state.paths.extend(paths);
+                } else if !refused
                     && (!matches!(origin, "file" | "shell")
+                        || self.abilities.strict_targets
                         || defined.is_none()
                             && (name.starts_with("preview_") && result["own_words"] != true
                                 || name.starts_with("workspace_")

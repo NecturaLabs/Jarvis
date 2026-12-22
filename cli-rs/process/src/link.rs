@@ -1,6 +1,6 @@
 //! The line to the other program: who may say what, and when.
 use crate::messages::{Message, Start, VERSION};
-use jarvis_engine::Steer;
+use jarvis_engine::{Origin, Steer};
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
@@ -50,6 +50,8 @@ struct Open {
     /// Questions the engine no longer waits for.
     withdrawn: HashSet<String>,
     steers: Vec<(String, Steer)>,
+    /// Only words heard in what the computer plays asked for this request so far.
+    overheard: bool,
     /// Words the engine took in and has not confirmed yet.
     taken: Vec<String>,
     /// The call that the last checkpoint names as running.
@@ -208,7 +210,11 @@ impl Link {
 
     /// What the user added since. It is confirmed only once nothing can lose it any more.
     pub fn steering(&self) -> bool {
-        !held(&self.open).steers.is_empty()
+        // Words of the program's own can wait until the next step.
+        let open = held(&self.open);
+        open.steers
+            .iter()
+            .any(|(_, steer)| steer.origin != Origin::Own)
     }
     pub fn steers(&self) -> Vec<Steer> {
         let mut open = held(&self.open);
@@ -397,6 +403,7 @@ impl Link {
                     return Err("One request at a time.");
                 }
                 open.request = Some(start.request.clone());
+                open.overheard = start.still_overheard();
                 self.cancel.store(self.over(), Ordering::Release);
                 for flag in [&self.revoked, &self.stopped, &self.too_long] {
                     flag.store(false, Ordering::Release);
@@ -411,7 +418,7 @@ impl Link {
             | Message::ModelError { request, id, .. }
             | Message::ToolResult { request, id, .. }
             | Message::ModelWaits { request, id }
-            | Message::Heard { request, id }
+            | Message::Heard { request, id, .. }
             | Message::Saved { request, id }
             | Message::Pages { request, id, .. }
             | Message::Checked { request, id, .. }
@@ -439,8 +446,34 @@ impl Link {
         }
         match message {
             Message::Steer {
-                id, text, heard, ..
-            } => open.steers.push((id, Steer { text, heard })),
+                id,
+                text,
+                heard,
+                origin,
+                note,
+                granted,
+                typed,
+                outside,
+                ..
+            } => {
+                let steer = Steer {
+                    text,
+                    heard,
+                    origin,
+                    note,
+                    granted,
+                    typed,
+                    outside,
+                };
+                if !steer.joins(&mut open.overheard) {
+                    drop(open);
+                    // Never confirmed, so the other side knows that nobody read them.
+                    let event = json!({"event":"steer_refused","origin":origin});
+                    self.tell("audit", json!({"event":event}));
+                    return Ok(None);
+                }
+                open.steers.push((id, steer));
+            }
             Message::Revoked { .. } => {
                 self.revoked.store(true, Ordering::Release);
                 self.cancel.store(true, Ordering::Release);

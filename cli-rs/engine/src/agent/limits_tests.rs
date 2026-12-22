@@ -113,6 +113,7 @@ fn again(rt: &mut Runtime<Fake>, state: Value) -> Result<String> {
         typed: "Read it",
         references: &[],
         beside: "",
+        overheard: None,
         submission: Submission::default(),
     };
     let go = AtomicBool::new(false);

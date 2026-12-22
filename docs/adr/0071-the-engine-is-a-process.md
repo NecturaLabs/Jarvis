@@ -67,7 +67,8 @@ The web server still treats every message as if the sandbox's user had written i
    sign-in and the target again after the answer
 4. builds the request to the model itself, from the fields it allows, as the sandbox controls the whole `body`
 5. keeps its own limits on time, steps, sizes and usage
-6. names the origin of every text in a request that the user did not write, and sends only the user's own words as `steer`.
+6. names the origin of every text in a request or a `steer` that the user did not write. Only it can say that words heard in PC
+   audio may name a target, and it checks that again before each action.
    It repeats two refusals of the engine: no note (`remember`) in words the user did not write, and no site published
    once a request has read text from outside
 7. treats `event`, `finish` and the turn in it as text from the sandbox when it shows or saves them. The turn's marks

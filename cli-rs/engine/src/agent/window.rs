@@ -379,7 +379,12 @@ impl Window {
         let mut prompt = vec![header[0].clone()];
         prompt.extend(history);
         prompt.push(header[1].clone());
-        for msg in fitted {
+        for mut msg in fitted {
+            if msg["role"] == "user"
+                && let Some(text) = msg["content"].as_str()
+            {
+                msg["content"] = json!(notes::named_note(text, &rt.abilities.person));
+            }
             if msg["role"] == "user"
                 && let Some(prev) = prompt.last_mut().filter(|v| v["role"] == "user")
                 && let Some(text) = msg["content"].as_str()

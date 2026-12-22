@@ -178,6 +178,11 @@ pub(super) fn denial(reason: &str) -> Value {
     json!({"ok":false,"reason":reason,"text":text,"started":false})
 }
 
+/// What becomes of a call when the user says something while it is decided.
+pub(super) fn steered_first() -> Value {
+    json!({"ok":false,"reason":"steered","text":notes::STEERED_FIRST,"started":false})
+}
+
 /// The same value with every password and key in its texts masked.
 pub(super) fn masked(value: &Value) -> Value {
     match value {

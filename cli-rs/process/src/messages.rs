@@ -1,5 +1,5 @@
 //! What the other program may send. An unknown type or field is an error.
-use jarvis_engine::{Abilities, Settings, given::Definition};
+use jarvis_engine::{Abilities, Origin, Settings, Steer, given::Definition};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::{collections::HashMap, time::Duration};
@@ -78,6 +78,8 @@ pub enum Message {
     Heard {
         request: String,
         id: String,
+        /// The words up to where the user stopped it, if they did.
+        stopped_at: Option<String>,
     },
     Approval {
         request: String,
@@ -94,6 +96,19 @@ pub enum Message {
         /// What was heard of the answer they were said over.
         #[serde(default)]
         heard: String,
+        /// `user`, `pc_audio` or `own`.
+        #[serde(default)]
+        origin: Origin,
+        #[serde(default)]
+        note: String,
+        #[serde(default)]
+        granted: bool,
+        /// With `own`: what the user said themselves in it.
+        #[serde(default)]
+        typed: String,
+        /// With `own`: it came with text from outside.
+        #[serde(default)]
+        outside: bool,
     },
     Stop {
         request: String,
@@ -139,6 +154,26 @@ pub struct Part {
     pub text: String,
     /// `user`, `own` for the other side's own words, or where the text comes from: one lowercase word.
     pub origin: String,
+    /// With `pc_audio`: whose words these are, as the model reads it before them.
+    #[serde(default)]
+    pub note: String,
+    /// With `pc_audio`: the user lets words heard there name what the request acts on. You still
+    /// decide on every action.
+    #[serde(default)]
+    pub granted: bool,
+}
+
+impl Start {
+    /// Whether the request began with words heard in the computer's own sound and none of the user's.
+    pub fn overheard(&self) -> bool {
+        let from = |origin: &str| self.parts.iter().any(|part| part.origin == origin);
+        from("pc_audio") && !from("user")
+    }
+    /// Whether the user has not taken such a request over since.
+    pub fn still_overheard(&self) -> bool {
+        let mut steers = self.resume.iter().flat_map(|resume| &resume.steers);
+        self.overheard() && !steers.any(|steer| steer.origin == Origin::User)
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -174,9 +209,9 @@ pub struct Resume {
     /// The `call` of an `approve` that is still unanswered.
     #[serde(default)]
     pub waiting: Option<String>,
-    /// The text of every `steer` sent to this request, in order.
-    #[serde(default)]
-    pub steers: Vec<String>,
+    /// Every `steer` sent to this request, in order. A plain text is the user's.
+    #[serde(default, deserialize_with = "jarvis_engine::steers")]
+    pub steers: Vec<Steer>,
     /// The text of every `say` since the checkpoint and the last `hush`, in order.
     #[serde(default)]
     pub said: Vec<String>,

@@ -8,6 +8,7 @@ use crate::{
     openers::{is_offer, may_lead, without_lead},
     sentences,
 };
+use std::borrow::Cow;
 
 /// Characters said of an answer that is not whole yet.
 const MOST: usize = 4000;
@@ -68,11 +69,11 @@ impl Speech {
     /// Another message of the model begins. Where it goes on with a cut answer, so does speech.
     /// With `again`, the connection was lost and the same message comes once more.
     pub(super) fn begin(&mut self, goes_on: bool, again: bool) {
-        if !again {
-            self.lost.clear();
-        } else if !self.spoken.is_empty() {
-            self.lost.clone_from(&self.spoken);
-        }
+        self.lost = if again {
+            self.so_far().into_owned()
+        } else {
+            String::new()
+        };
         if !goes_on {
             self.set_aside();
         }
@@ -98,12 +99,19 @@ impl Speech {
         }
     }
     /// What was said of the answer that was never finished.
-    pub(super) fn so_far(&self) -> &str {
-        if self.spoken.len() < self.lost.len() {
-            &self.lost
+    pub(super) fn so_far(&self) -> Cow<'_, str> {
+        if self.spoken.starts_with(&self.lost) {
+            Cow::from(&self.spoken)
+        } else if self.lost.starts_with(&self.spoken) {
+            Cow::from(&self.lost)
         } else {
-            &self.spoken
+            Cow::from(format!("{} {}", self.lost.trim_end(), self.spoken))
         }
+    }
+    /// The user stopped the finished answer where only this much of it was heard.
+    pub(super) fn stopped_at(&mut self, heard: &str) {
+        self.lost.clear();
+        self.spoken = heard.trim().to_owned();
     }
 
     /// Take in a part of the message and say what is ready.
@@ -199,13 +207,14 @@ impl Speech {
             self.answer.begun = true;
             ui.emit(json!({"type":"answering"}));
         }
+        let limit = MOST + checks.earlier.chars().count();
+        // Each look reads all of it, so there are no more of them past the limit.
+        self.answer.waits =
+            words.chars().count() > limit || self.answer.text.chars().count() > 4 * MOST;
         if self.spoken.is_empty() && may_lead(&words) {
             return;
         }
         let words = without_lead(&words);
-        let limit = MOST + checks.earlier.chars().count();
-        // Each look reads all of it, so there are no more of them past the limit.
-        self.answer.waits = words.chars().count() > limit;
         if !self.place(&words) {
             return;
         }

@@ -8,6 +8,8 @@ pub struct Abilities {
     pub channel: String,
     /// The user's system, as the instructions name it.
     pub os: String,
+    /// Whom the instructions work for, as the engine's own reminders say it: "the user" unless named.
+    pub person: String,
     /// What `Settings` says about steps, calls and time does not end a request.
     pub unlimited: bool,
     /// Keep trying while the model answers others, and longer after a lost connection.
@@ -41,6 +43,8 @@ pub struct Abilities {
     pub drafts: bool,
     /// Say the answer sentence by sentence while it is written, and nothing twice.
     pub speaks: bool,
+    /// What a file or a command says names no target either: only the user does, or a list of files.
+    pub strict_targets: bool,
     /// Hand out the request's state at each step (`Store::checkpoint`).
     pub checkpoints: bool,
     /// What a saved turn calls the text from outside that it read: one lowercase word.

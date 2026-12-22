@@ -8,7 +8,7 @@ use crate::{
 use anyhow::Result;
 use jarvis_engine::{
     Abilities, Call, Clock, Conversation, Host, Interaction, Model, ModelError, Original,
-    SearchLimits, Settings, Steer, Store, Tools, Workspace, tools,
+    SearchLimits, Settings, Steer, Store, Tools, Workspace, agent::named, tools,
 };
 use jarvis_local::Local;
 use serde_json::{Map, Value, json};
@@ -68,6 +68,8 @@ pub struct Program {
     summarized: RefCell<HashSet<String>>,
     /// The user's words cut an answer that is being said.
     speaks: bool,
+    /// Whom the instructions work for.
+    person: String,
 }
 
 impl Program {
@@ -114,6 +116,7 @@ impl Program {
             no_commands: false,
             summarized: RefCell::default(),
             speaks: abilities.speaks,
+            person: abilities.person.clone(),
         })
     }
 
@@ -594,8 +597,10 @@ impl Workspace for Program {
     fn remember(&mut self, args: &Value, seen: &[String]) -> Value {
         let note = args["note"].as_str().unwrap_or_default();
         if args["action"] != "forget"
-            && let Some(refused) = jarvis_local::outside_note(note, &self.owner, seen)
+            && let Some(mut refused) = jarvis_local::outside_note(note, &self.owner, seen)
         {
+            let text = refused["text"].as_str().unwrap_or_default();
+            refused["text"] = json!(named(text, &self.person));
             return refused;
         }
         self.there(&Call {
@@ -732,12 +737,18 @@ impl Interaction for Page {
     fn steering(&self) -> bool {
         self.link.steering()
     }
-    fn heard_out(&mut self) {
+    fn heard_out(&mut self) -> Option<String> {
         let began = Instant::now();
-        let heard = |message| matches!(message, Message::Heard { .. }).then_some(());
-        self.link
-            .ask("heard_out", json!({}), None, Duration::ZERO, true, heard);
+        let heard = |message| match message {
+            Message::Heard { stopped_at, .. } => Some(stopped_at),
+            _ => None,
+        };
+        let settle = Duration::from_millis(500);
+        let heard = self
+            .link
+            .ask("heard_out", json!({}), None, settle, true, heard);
         self.link.wait(began.elapsed());
+        heard.flatten()
     }
     fn steer(&mut self) -> Vec<Steer> {
         let words = self.link.steers();

@@ -63,10 +63,10 @@ To the engine:
 | `tool_result` | `id`, `result` | `result` has at least `ok` and `text` |
 | `pages` | `id`, `pages` | Answers `read_results` with a list of `url` and `text` |
 | `approval` | `id`, `hash`, `answer` | One of the action's `choices`. Anything else is a no |
-| `heard` | `id` | Answers `heard_out`: the answer was heard to its end, or the user spoke over it. In that case their `steer` comes before this |
+| `heard` | `id`, `stopped_at` | Answers `heard_out`: the answer was heard to its end, or the user spoke over it. In that case their `steer` comes before this. `stopped_at` holds what was heard if the user stopped it before its end. The chat keeps that and no more |
 | `checked` | `id`, `ok`, `text`, `reason`, `read_only`, `folder` | Answers `check`. Without `ok` nothing runs and the model reads `text`. `read_only` lets a command change nothing, `folder` only that one, by its path from the project. `text` then follows the command's output |
 | `saved` | `id` | The checkpoint is stored. Answers a `checkpoint` that has an `id` |
-| `steer` | `id`, `text`, `heard` | Words the user adds while it works. Never text of any other origin. `heard` is what was heard of the answer they were said over |
+| `steer` | `id`, `text`, `heard`, `origin`, `note`, `granted`, `typed`, `outside` | Words added while it works: the user's, unless `origin` says otherwise. `heard` is what was heard of the answer they were said over |
 | `stop` | | Stop now |
 | `revoked` | | The sign-in or the access ended. Nothing more runs |
 
@@ -141,21 +141,34 @@ came first, `finish` says so instead, and nothing may take the request up again.
 - **`pictures`** in the result of a defined tool, as PNG, JPEG, WebP or GIF `data:` URLs, are shown to the model if the
   request has the ability `pictures` and `vision`, up to six in one step. They count as text from outside.
 - **Abilities** are off unless named ([`abilities.rs`](../engine/src/abilities.rs)).
+  `person` is whom the instructions work for, as they say it: with "the owner", so do the engine's own reminders.
   With `steps`, every step is told whole, with passwords and keys masked: `call` (`id`, `name`, `args`), `result` (`id`, `name`, `ok`,
   `outcome`, `reason`, `exit_code`, `text` up to 20,000 characters, `seconds`), `thinking` (`text`), `context` (`used` and
   `window` in tokens) and `compacted` (`of` `chat` or `work`, `before` and `after` in tokens, `failed`). After a restart,
   the `result` of a call that was cut off comes without a second `call`.
-- **`speaks`** has the engine say the answer while the model writes it, so the first words come early. The event `answering` comes
+- **With `speaks`**, a tool that changes something must run `there`: nothing here waits for words said while it is approved.
+  `speaks` has the engine say the answer while the model writes it, so the first words come early. The event `answering` comes
   once the words of an answer begin. Then each `say` holds the next `text` to speak: a sentence, or the first clause of a long first
   sentence, each once it has passed the checks of the answer. What is left comes as a last `say` before `finish`. `hush` means that the words said
   since the last model call were no answer after all: let the current one end and drop the others. An answer that begins with words the request already said goes
   on after them, until the user adds words. An answer said aloud has no stock opener ("Sure!") and no stock offer of more help at its end
   ([`replies.json`](../../contracts/replies.json)), and none of the labels of its sources are said. A request that is stopped or fails keeps
   what was said of its answer as its `reply`, and `spoken` in the `turn` says so.
+- **Words heard in PC audio** come as a part or a `steer` with the origin `pc_audio`. `note` says whose they are, and the model reads it before
+  them. They are text from outside and never the user's words. With `granted`, which only you can set, they may name what the request
+  acts on, but not once a page or another text names it too. You still decide on every action, so a grant that was taken back holds
+  from the next one on. They join only a request that such words began. The first `steer` of the user's takes it over: from then on
+  only the user's words name a target, and words heard there are left out, with a `steer_refused` in the audit and no `steered`.
+- **Your own notes** join as a `steer` with the origin `own`. They cut no answer. `typed` is what the user said themselves in one,
+  and `outside` says that it came with text from outside.
+- **`strict_targets`** keeps the words of a file or a command from naming a target as well. A path that a list of files holds is
+  no such word: `paths` in the result of a defined tool with the origin `file` says which those are.
+- **Someone heard in PC audio** changes no note and publishes no site, with or without `granted`. A turn that such words began is saved as
+  one that read text from outside.
 - **Words over an answer.** With `speaks`, a `steer` comes before everything that has not begun: the `model_call` under way gets a
   `cancel`, and calls of the model that did not start are not made. The model then reads what was `heard` of its answer, never what
   was not, and the words. After the last `say` the engine asks `heard_out` and waits. Words said until then belong to the same
-  request and get steps and time of their own. Without them it saves the chat and sends `finish`. The wait does not count as time.
+  request and get steps and time of their own, as do words over an answer that is still being written once the request has none left. Without them it saves the chat and sends `finish`. The wait does not count as time.
 - **Modes** are `ask`, `auto_edit`, `plan`, `read_only` and `yolo`. **Efforts** are `none`, `low`, `medium` and `high`.
 - **Instructions, notes and the chat** come from the other side only. The process reads none from the folder.
   `instructions.system` replaces the text the engine opens with, and is handed on unchanged. The engine adds only

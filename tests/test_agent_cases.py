@@ -32,6 +32,7 @@ FOLDER = Path("contracts/cases/agent")
 FILES = (
     "allowance.json",
     "answers.json",
+    "heard.json",
     "refusals.json",
     "repeats.json",
     "speech.json",
@@ -87,7 +88,16 @@ class Played:
             offered.append(todo_operation(TodoList()))
         limits = Limits(**case.get("limits", {}))
         registry = Registry([*offered, no_action_operation()])
-        self.agent = Agent(self, registry, "system", AuditLog(None), {}, limits=limits)
+        self.agent = Agent(
+            self,
+            registry,
+            "system",
+            AuditLog(None),
+            {},
+            limits=limits,
+            pc_audio_source="the speakers",
+            audio_authorized=lambda _at: bool(case.get("granted")),
+        )
         self.said: list[str] = []
         self.hushed = False
         hooks = Hooks(
@@ -98,7 +108,8 @@ class Played:
             steering=lambda: bool(self.steers) and bool(case.get("speaks")),
             until_heard=self._until_heard,
         )
-        self.answer = self.agent.handle(case["request"], hooks)
+        origin = Origin(case.get("from", Origin.OWNER_SPEECH))
+        self.answer = self.agent.handle(case["request"], hooks, origin)
 
     def _until_heard(self) -> bool:
         after, self.after = self.after, None
@@ -119,7 +130,9 @@ class Played:
         def run(_args: Json) -> Result:
             self.ran.append(name)
             result = next(self.results)
-            self.steers += [Steer(result["steer"])] if "steer" in result else []
+            if "steer" in result:
+                whose = Origin(result.get("origin", Origin.OWNER_SPEECH))
+                self.steers.append(Steer(result["steer"], whose))
             self.stopped |= result.get("stop", False)
             if result.get("uncertain"):
                 raise UncertainOutcomeError(result["text"])
@@ -215,7 +228,7 @@ class Played:
             "outcome": "stopped" if stopped else "completed",
         }
         # The reasons of a refusal are the engine's own words. What did not run is in `ran`.
-        unknown = expected.keys() - got.keys() - {"refused", "unsaid", "tells"}
+        unknown = expected.keys() - got.keys() - {"refused", "unsaid", "tells", "untold"}
         assert not unknown, unknown
         wrong = [
             f"{key}: wanted {want!r}, got {got[key]!r}"
@@ -228,6 +241,11 @@ class Played:
             f"the model never read {want!r}"
             for want in expected.get("tells", [])
             if not any(want in text for text in texts)
+        ]
+        wrong += [
+            f"the model read {kept!r}"
+            for kept in expected.get("untold", [])
+            if any(kept in text for text in texts)
         ]
         return wrong
 

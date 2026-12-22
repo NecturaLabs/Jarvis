@@ -54,13 +54,13 @@ FILE_VERSION = 1
 MAX_SAVED_BUDGET = 1_000_000  # a channel's budget read from the file; above any context window
 _ROLES = frozenset({"assistant", "tool", "user"})
 # What starts the owner's words typed while a request ran, as the request's work holds them.
-STEERED = "(The owner adds, while you work on this request:)"
+STEERED = TEXTS["request"]["added"].replace("The user", "The owner")
 # ... and what starts a note of Jarvis's own that joined it: the owner's pick among options the
 # model wrote, or that a question went unanswered. Never the owner's typed words.
-NOTED: str = TEXTS["request"]["note"]
+NOTED = TEXTS["request"]["note"].replace("the user", "the owner")
 # ... and what starts words heard in PC audio that joined a request PC audio began: never the
 # owner's words, and outside data like the request they joined.
-HEARD_STEERED = "(More was heard in PC audio, while you work on this request:)"
+HEARD_STEERED: str = TEXTS["request"]["heard_more"]
 _WRAPPED_ORIGIN = re.compile(r'<data origin="([a-z_]{1,32})">')
 # Results that may hold the owner's own data: the turn is marked private. A shell command's output
 # can be any file the owner's user can read, and PC audio heard for the owner (`pc_audio_listen`)

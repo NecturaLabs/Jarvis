@@ -19,8 +19,8 @@ mod title;
 mod window;
 
 use crate::{
-    Abilities, Call, Conversation, Given, Host, Interaction, ModelError, Original, SearchLimits,
-    Steer, Submission, asks, claims, clean,
+    Abilities, Call, Conversation, Given, Host, Interaction, ModelError, Origin, Original,
+    SearchLimits, Steer, Submission, asks, claims, clean,
     conversation::{self, digest, id},
     inert, redacted, test_summary, tools,
 };
@@ -40,8 +40,12 @@ pub use checkpoint::{Since, Unreadable, shorten};
 use checkpoint::{interrupted, pending};
 use dispatch::page_address;
 use jarvis_contracts::TEXTS;
+pub use notes::named;
+pub use notes::overheard;
 pub use receipts::display_outcome;
-use receipts::{denial, local_receipt, masked, public_receipt, tool_event, tool_receipt};
+use receipts::{
+    denial, local_receipt, masked, public_receipt, steered_first, tool_event, tool_receipt,
+};
 use replies::{
     ANSWER_RECORDED, Draft, MAX_PARTS, TYPED_COMMAND, Writing, explicit_answer, guessed, joined,
     looped_at, measured_completion, part_of_reply, picture_message, second_try, typed_call,
@@ -85,7 +89,8 @@ struct Progress {
     #[serde(skip)]
     given: usize,
     /// What the user added while it ran.
-    steers: Vec<String>,
+    #[serde(deserialize_with = "crate::host::steers")]
+    steers: Vec<Steer>,
     asked: bool, // the model was called for it
     #[serde(skip)]
     recorded: bool, // `record` was reached, whether or not saving worked
@@ -382,6 +387,7 @@ impl<H: Host> Runtime<H> {
             typed,
             references,
             beside: "",
+            overheard: None,
             submission,
         };
         self.turn_with(asked, cancel, ui)
@@ -405,8 +411,10 @@ impl<H: Host> Runtime<H> {
     ) -> Result<String> {
         let result = self.generate(&mut progress, begin, cancel, ui);
         self.proof = progress.proof();
+        let stopped = cancel.load(Ordering::Acquire)
+            || result.as_ref().is_err_and(|error| error.is::<Cancelled>());
         if result.is_err()
-            && let Err(error) = self.keep_unfinished(progress, cancel.load(Ordering::Acquire), ui)
+            && let Err(error) = self.keep_unfinished(progress, stopped, ui)
         {
             ui.emit(json!({"type":"notice","text":format!("Could not save the unfinished request. {error}")}));
         }
@@ -506,6 +514,7 @@ impl<H: Host> Runtime<H> {
             typed: text,
             references: &[],
             beside: "",
+            overheard: None,
             submission: Submission::default(),
         });
         let reply = self.answer(progress, begin, cancel, ui)?;

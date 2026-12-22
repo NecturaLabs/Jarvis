@@ -14,6 +14,17 @@ pub(super) struct Turn {
     pub(super) actions: Vec<String>,
     pub(super) loaded: Vec<String>,
     pub(super) outside: Vec<String>,
+    /// Only words heard in what the computer plays asked for this, none of the user's.
+    #[serde(skip)]
+    pub(super) overheard: bool,
+    /// Those of them that may name what it acts on, until the user takes the request over.
+    #[serde(skip)]
+    pub(super) heard: Vec<String>,
+    /// Lists of files it read, and the paths in them. Such a path is none that a text named.
+    #[serde(default)]
+    pub(super) listings: Vec<String>,
+    #[serde(default)]
+    pub(super) paths: HashSet<String>,
     /// A checkpoint left out some of it. Only what the user named can be a target now.
     pub(super) outside_cut: bool,
     pub(super) seen: HashSet<String>,
@@ -111,6 +122,11 @@ impl Turn {
                 self.seen.insert(key)
             }
         }
+    }
+
+    /// The call was not made after all, so it is not made again when it comes once more.
+    pub(super) fn forget_call(&mut self, name: &str, args: &Value) {
+        self.seen.remove(&digest(&format!("{name}:{args}")));
     }
 
     pub(super) fn guide_key(args: &Value) -> String {
