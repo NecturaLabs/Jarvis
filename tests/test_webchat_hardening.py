@@ -2,10 +2,14 @@
 
 import argparse
 import base64
+import contextlib
+import hashlib
 import importlib.util
 import io
 import json
+import sqlite3
 import threading
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 
@@ -62,25 +66,38 @@ def _sample_wav(seconds: float = 0.5) -> bytes:
     return wav_bytes(samples, RATE)
 
 
+def _keep_flows(store: AuthStore, name: str, verifier: str, count: int) -> None:
+    """Put `count` sign-ins in the store with one write; `begin` flushes the disk for each."""
+    expires = int(time.time()) + 600
+    rows = [
+        (hashlib.sha256(f"{name}-{n}".encode()).hexdigest(), f"{verifier}-{n}", expires)
+        for n in range(count)
+    ]
+    with contextlib.closing(sqlite3.connect(store.file)) as db, db:
+        db.executemany("INSERT INTO flow VALUES (?, ?, ?)", rows)
+
+
 def test_auth_store_keeps_bound_and_unbound_oauth_flow_pools_separate(tmp_path: Path) -> None:
     store = AuthStore(tmp_path / "access.sqlite3")
     store.begin("spotify-state", "profile-1:verifier")
-    for idx in range(270):
-        store.begin(f"login-state-{idx}", f"plain-verifier-{idx}")
+    _keep_flows(store, "login-state", "plain-verifier", 256)
+    store.begin("login-last", "plain-last")
 
     # Flood of unbound login states must not evict the bound Spotify/link state.
     assert store.take("spotify-state") == "profile-1:verifier"
-    # Unbound pool was trimmed to 256 entries.
+    # Unbound pool was trimmed to 256 entries: only the oldest is gone.
     assert store.take("login-state-0") is None
-    assert store.take("login-state-269") == "plain-verifier-269"
+    assert store.take("login-state-1") == "plain-verifier-1"
+    assert store.take("login-last") == "plain-last"
 
     # Conversely, flood of bound states must not evict an unbound login state.
     store.begin("login-keep", "plain-keep")
-    for idx in range(270):
-        store.begin(f"bound-state-{idx}", f"p:v-{idx}")
+    _keep_flows(store, "bound-state", "p:v", 256)
+    store.begin("bound-last", "p:last")
     assert store.take("login-keep") == "plain-keep"
     assert store.take("bound-state-0") is None
-    assert store.take("bound-state-269") == "p:v-269"
+    assert store.take("bound-state-1") == "p:v-1"
+    assert store.take("bound-last") == "p:last"
 
 
 def test_shell_isolation_drops_all_capabilities() -> None:
