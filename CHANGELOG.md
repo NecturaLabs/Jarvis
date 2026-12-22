@@ -198,6 +198,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- In Web, **Artifacts** is laid out like the rest of **Files**: one list with columns, search, sorting and
+  a filter by type, and a **Public** or **Shared** label on artifacts other people can open. The forms for
+  creating and sharing look like those on **Sites**.
+- In Web, a page you open again shows its last contents at once, then updates them. A page's first slow
+  load shows one line of text instead of grey bars. Memories stay on screen while a search runs.
 - Web shows Jarvis's name in its own typeface instead of a logo, and a spinner while Jarvis works. The
   browser tab has a new icon, a round shape with a small dot beside it. The dot is amber while Jarvis
   works and green when a reply is ready.
@@ -1140,6 +1145,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The CLI can run the same test again after it fixes a file. Before, the second run was refused as a repeat.
 - A CLI answer that reaches the length limit keeps its text and says so, and a file too long for one answer is
   written in parts. Both used to end the request with an error.
+- On a phone, the new site form no longer leaves a tall gap under each label, and the example text in its
+  fields is easier to read.
 - Web's home page on a wide screen shows **Continue a chat** and **Quick access** under the message box again.
 - Jarvis told people on Web and in the CLI which model answers them, and the CLI showed it in its status line. It now
   shares only what Diagnostics shows. The terms of use now mention that Jarvis keeps the name and system of each browser

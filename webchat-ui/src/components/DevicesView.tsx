@@ -8,7 +8,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ConfirmAction } from "@/components/ui/confirm-action";
-import { SettingsRowsSkeleton } from "@/components/ui/skeleton";
+import { PageLoading } from "@/components/ui/page-loading";
 import { LoadError } from "@/components/ui/load-error";
 import { call } from "@/lib/api";
 import { useRefreshable, useVisibleClock } from "@/lib/refreshable";
@@ -43,7 +43,7 @@ async function loadDevices(signal: AbortSignal): Promise<Device[]> {
 
 /** The browsers and computers signed in to the account, each but this one with a button that signs it out. */
 export function DevicesSection() {
-  const { data: devices, replace, loading, error, reload } = useRefreshable(loadDevices, "Couldn’t load your devices.");
+  const { data: devices, replace, loading, error, reload } = useRefreshable(loadDevices, "Couldn’t load your devices.", "devices");
   const [actionError, setActionError] = React.useState<{ id: string; text: string } | null>(null);
   const [busy, setBusy] = React.useState("");
   const titleRef = React.useRef<HTMLHeadingElement>(null);
@@ -67,11 +67,11 @@ export function DevicesSection() {
     <section aria-labelledby="devices-title">
       <h4 ref={titleRef} tabIndex={-1} id="devices-title" className="setting-group">Devices</h4>
       {error ? <LoadError text={error} retrying={loading} onRetry={() => void reload()} /> : null}
-      {devices === null ? (error ? null : <SettingsRowsSkeleton label="Loading your devices" />) : devices.length === 0 ? (
+      {devices === null ? (error ? null : <PageLoading label="Loading your devices…" />) : devices.length === 0 ? (
         <p className="setting-about py-3">No computers yet. Run <code>jarvis login</code> on one to add it.</p>
       ) : (
         <ul>
-          {devices.map((device) => <DeviceRow key={device.id} device={device} now={now} disabled={Boolean(busy) || loading}
+          {devices.map((device) => <DeviceRow key={device.id} device={device} now={now} disabled={Boolean(busy)}
             error={actionError?.id === device.id ? actionError.text : ""} onSignOut={() => void signOut(device.id)} />)}
         </ul>
       )}

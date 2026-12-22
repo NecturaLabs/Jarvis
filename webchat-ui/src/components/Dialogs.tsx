@@ -20,7 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { WhitelistSkeleton } from "@/components/ui/skeleton";
+import { PageLoading } from "@/components/ui/page-loading";
 import { useVisibleClock } from "@/lib/refreshable";
 import { AccessRow, DirectoryOptions, type PeopleFilter } from "@/components/AccessRow";
 import { approvalsOf } from "@/lib/access";
@@ -362,7 +362,7 @@ export function WhitelistView({
 
           <div className="grid min-w-0 grid-cols-1 gap-6">
             {loading ? (
-              <WhitelistSkeleton />
+              <PageLoading page label="Loading the whitelist…" />
             ) : data ? (
               <>
                 {adding && canAdd && <form

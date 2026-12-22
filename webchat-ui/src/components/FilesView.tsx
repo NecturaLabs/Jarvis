@@ -32,7 +32,7 @@ import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { ReplyContent } from "@/components/ReplyContent";
 import { LoadError } from "@/components/ui/load-error";
 import { Button } from "@/components/ui/button";
-import { FileCodeSkeleton, FilesListSkeleton } from "@/components/ui/skeleton";
+import { PageLoading } from "@/components/ui/page-loading";
 import { documentUpload } from "@/lib/documentUpload";
 import { failureText } from "@/lib/connection";
 import { call, formatBytes, formatDiskQuota, NBSP } from "@/lib/api";
@@ -209,7 +209,7 @@ export function FilesView({
   const isWorkspaceImage = Boolean(
     selectedFile?.binary && isPreviewableImage(selectedFile.path, selectedFile.size),
   );
-  const { list, remember } = useListReturn(Boolean(dirData) && !loadingDir, currentPath, mobileDetailOpen);
+  const { list, remember } = useListReturn(Boolean(dirData), currentPath, mobileDetailOpen);
   const isDirty = editingFile !== null && draft !== editingFile.content;
   React.useEffect(() => {
     onDirtyChange?.(isDirty || saving);
@@ -513,7 +513,7 @@ export function FilesView({
                 variant="default"
                 type="button"
                 size="sm"
-                disabled={uploading || loadingDir}
+                disabled={uploading || !dirData}
                 title="Upload a PDF, Word or Excel document up to 16 MB"
                 aria-label="Upload document"
                 onClick={() => picker.current?.click()}
@@ -575,7 +575,7 @@ export function FilesView({
       ) : null}
 
       {errorText ? (
-        <LoadError text={errorText} retrying={loadingDir} onRetry={() => onLoadDir(currentPath)} className="mx-3.5 mt-3.5 md:mx-4 md:mt-4" />
+        <LoadError text={errorText} retrying={loadingDir} onRetry={() => onLoadDir(currentPath)} className="file-error" />
       ) : null}
 
       <p role="status" className={cn("border-b border-border px-4 py-2 text-sm text-muted-foreground tabular-nums", !downloadNote && !uploadMessage && "sr-only")}>
@@ -587,7 +587,7 @@ export function FilesView({
           "folder-pane min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain",
           mobileDetailOpen && "hidden border-e border-border md:block",
         )}>
-          {!dirData && !errorText ? <FilesListSkeleton /> : dirData ? (
+          {!dirData && !errorText ? <PageLoading page label="Loading files…" /> : dirData ? (
             <FileBrowser key={currentPath}
               folder={currentPath}
               layout={layout}
@@ -836,7 +836,7 @@ export function FilesView({
                       </figcaption>
                     </figure>
                   ) : (
-                    <span className="text-xs text-muted-foreground">Loading image preview…</span>
+                    <PageLoading label="Loading image…" />
                   )}
                 </div>
               ) : selectedFile.binary || isDocument ? (
@@ -980,7 +980,7 @@ export function FilesView({
               )}
             </>
           ) : loadingFile ? (
-            <FileCodeSkeleton path={openingFilePath} />
+            <PageLoading label="Opening file…" className="m-auto" />
           ) : fileError ? (
             <div className="m-auto grid max-h-full justify-items-center gap-3 overflow-y-auto p-4">
               <p role="alert" className="max-w-[34ch] wrap-anywhere text-center text-sm text-error-text">{fileError}</p>

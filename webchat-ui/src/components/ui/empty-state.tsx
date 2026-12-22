@@ -32,6 +32,19 @@ export function SiteArt() {
   );
 }
 
+/** A written page, with the one before it behind. */
+export function ArtifactArt() {
+  return (
+    <svg viewBox="0 0 160 100" aria-hidden="true" className="empty-art">
+      <rect x="62" y="6" width="58" height="76" rx="7" data-part="sheet" opacity="0.55" />
+      <rect x="42" y="14" width="62" height="80" rx="8" data-part="sheet" />
+      <rect x="52" y="26" width="30" height="7" rx="3.5" data-part="accent" />
+      <rect x="52" y="41" width="42" height="4" rx="2" data-part="mark" /><rect x="52" y="50" width="38" height="4" rx="2" data-part="mark" /><rect x="52" y="59" width="42" height="4" rx="2" data-part="mark" />
+      <rect x="52" y="70" width="42" height="14" rx="4" data-part="mark" />
+    </svg>
+  );
+}
+
 /** Notes, the newest on top. */
 export function MemoryArt() {
   return (

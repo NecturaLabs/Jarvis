@@ -6,7 +6,7 @@ import { PageActions } from "@/components/ui/page-actions";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState, MemoryArt } from "@/components/ui/empty-state";
-import { MemoryListSkeleton } from "@/components/ui/skeleton";
+import { PageLoading } from "@/components/ui/page-loading";
 import { numberFormat } from "@/lib/api";
 import { detectTextDir } from "@/lib/utils";
 import { BidiText } from "@/components/BidiText";
@@ -41,7 +41,10 @@ interface MemoryViewProps {
   more: boolean;
   query: string;
   loading: boolean;
-  refreshing: boolean;
+  /** Something was loaded before, so what is on screen can stay while it loads again. */
+  loaded: boolean;
+  /** The list on screen still answers the search before this one. */
+  searching: boolean;
   errorText: string;
   stale?: boolean;
   selectedIds: Set<string>;
@@ -62,7 +65,8 @@ export function MemoryView({
   more,
   query,
   loading,
-  refreshing,
+  loaded,
+  searching,
   errorText,
   stale = false,
   selectedIds,
@@ -85,7 +89,7 @@ export function MemoryView({
     setDraftQuery(query);
   }, [query]);
 
-  const replacing = refreshing || draftQuery.trim() !== query.trim();
+  const replacing = searching || draftQuery.trim() !== query.trim();
   const pending = loading || replacing;
   const actionsDisabled = pending || stale;
   // The server searches what Jarvis remembers; the instructions, all loaded, are searched here.
@@ -110,7 +114,7 @@ export function MemoryView({
     inputRef.current?.focus();
   };
 
-  const settled = !pending && !errorText;
+  const settled = loaded && !replacing && !errorText;
   const nothingKept = settled && !query && !draftQuery && !items.length && !notes.length;
 
   return (
@@ -120,7 +124,7 @@ export function MemoryView({
     >
       <PageActions host={actionHost}>
         {items.length ? (
-          <Button variant="secondary" size="sm" disabled={pending && !selecting} onClick={() => selecting ? stopSelecting() : setPicking(true)}>
+          <Button variant="secondary" size="sm" disabled={replacing && !selecting} onClick={() => selecting ? stopSelecting() : setPicking(true)}>
             {selecting ? "Done" : "Select"}
           </Button>
         ) : null}
@@ -194,12 +198,12 @@ export function MemoryView({
             </section>
           ) : null}
 
-          {replacing || (loading && items.length === 0) ? (
-            <MemoryListSkeleton />
+          {!items.length && (loaded ? replacing : loading) ? (
+            <PageLoading page label={loaded ? "Searching…" : "Loading memories…"} />
           ) : items.length > 0 ? (
-            <section aria-labelledby="memories-heading">
+            <section aria-labelledby="memories-heading" className="list-refresh" data-old={replacing || undefined}>
               <h2 id="memories-heading" className="setting-group">
-                {query ? "Results" : "What Jarvis remembers"}<span className="ms-2 font-normal tabular-nums">{numberFormat.format(count)}</span>
+                {query ? "Results" : "What Jarvis remembers"}{replacing ? null : <span className="ms-2 font-normal tabular-nums">{numberFormat.format(count)}</span>}
               </h2>
               {selecting ? (
                 <div className="memory-selecting">

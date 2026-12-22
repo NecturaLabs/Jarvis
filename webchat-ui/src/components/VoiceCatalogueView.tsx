@@ -3,7 +3,7 @@ import { Check, Loader2, Play, RotateCcw, Square } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { ProfileLoadNotice } from "@/components/ui/profile-load";
-import { VoicesSkeleton } from "@/components/ui/skeleton";
+import { PageLoading } from "@/components/ui/page-loading";
 import { failureText } from "@/lib/connection";
 import { cn } from "@/lib/utils";
 import type { ProfileSettingsData, VoiceInfo } from "@/types";
@@ -345,7 +345,7 @@ export function VoiceCatalogueView({
           {profileError ? (
             <ProfileLoadNotice error={profileError} stale={false} onRetry={onRetry} />
           ) : loading ? (
-            <VoicesSkeleton />
+            <PageLoading page label="Loading voices…" />
           ) : null}
         </div>
       </section>

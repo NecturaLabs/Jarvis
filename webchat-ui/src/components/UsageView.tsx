@@ -5,7 +5,7 @@ import { ArrowDown, ArrowUp, Ellipsis, Pause, Play, RotateCcw } from "lucide-rea
 import { RowMenu } from "@/components/RowMenu";
 import { PersonAvatar } from "@/components/ui/person-avatar";
 import { keepUnits } from "@/lib/utils";
-import { SettingsRowsSkeleton, UsageSkeleton } from "@/components/ui/skeleton";
+import { PageLoading } from "@/components/ui/page-loading";
 import { TimeFormatContext } from "@/lib/sentTime";
 import { LoadError } from "@/components/ui/load-error";
 import { PageActions } from "@/components/ui/page-actions";
@@ -115,7 +115,7 @@ export function PersonalUsage() {
     <div className="grid gap-4">
       {limits.error && !limits.loading ? <LoadError text={limits.error} retrying={limits.loading} onRetry={() => void limits.reload()} /> : null}
       {limits.data ? <UsageBars usage={limits.data} now={now} />
-        : limits.error ? null : <SettingsRowsSkeleton label="Loading your usage" />}
+        : limits.error ? null : <PageLoading label="Loading your usage…" />}
       <p className="setting-about">The web chat and your computers share these limits.</p>
     </div>
   );
@@ -283,7 +283,7 @@ function loadAccounts(signal: AbortSignal): Promise<Accounts> {
 /** The owner's Accounts page: every account's tier and what it used. Never its files or chats. */
 function AccountsSection({ actionHost }: Slot) {
   const personal = React.useContext(AccountUsage);
-  const { data, loading, error, reload, replace } = useRefreshable(loadAccounts, "Couldn’t load accounts.");
+  const { data, loading, error, reload, replace } = useRefreshable(loadAccounts, "Couldn’t load accounts.", "usage");
   const [busy, setBusy] = React.useState(false);
   const act: AccountAction = async (path, body) => {
     setBusy(true);
@@ -303,7 +303,7 @@ function AccountsSection({ actionHost }: Slot) {
     <section aria-label="Accounts" className="grid grid-cols-1 gap-4">
       <PageActions host={actionHost}>
         {data?.accounts.length ? (
-          <Button size="sm" variant="secondary" disabled={busy || loading} aria-haspopup="dialog" className="min-h-9 px-3" onClick={() => setResetting(true)}>
+          <Button size="sm" variant="secondary" disabled={busy} aria-haspopup="dialog" className="min-h-9 px-3" onClick={() => setResetting(true)}>
             Reset everyone
           </Button>
         ) : null}
@@ -317,12 +317,12 @@ function AccountsSection({ actionHost }: Slot) {
           </div>
           <ul>
             {data.accounts.map((row) => (
-              <AccountItem key={row.profile} row={row} busy={busy || loading} act={act} now={now} />
+              <AccountItem key={row.profile} row={row} busy={busy} act={act} now={now} />
             ))}
           </ul>
         </div>
         <p className="setting-about">T0 has no token limit. T1, T2 and T3 each allow more than the one before, unless you set them otherwise.</p>
-      </> : data ? (error ? null : <p className="text-sm text-muted-foreground">No accounts yet.</p>) : error ? null : <UsageSkeleton />}
+      </> : data ? (error ? null : <p className="text-sm text-muted-foreground">No accounts yet.</p>) : error ? null : <PageLoading page label="Loading usage…" />}
     </section>
   );
 }

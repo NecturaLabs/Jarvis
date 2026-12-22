@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Check, CircleHelp, CircleX, TriangleAlert } from "lucide-react";
-import { DiagnosticsSkeleton } from "@/components/ui/skeleton";
+import { PageLoading } from "@/components/ui/page-loading";
 import { NBSP, formatGiB } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { DiagnosticsData } from "@/types";
@@ -115,7 +115,7 @@ function Hardware({ cpu, ram, gpu }: NonNullable<DiagnosticsData["hardware"]>) {
 }
 
 export function DiagnosticsSettings({ data, errorText }: DiagnosticsProps) {
-  if (!data) return errorText ? <p role="alert" className="text-sm text-error-text">{errorText}</p> : <DiagnosticsSkeleton />;
+  if (!data) return errorText ? <p role="alert" className="text-sm text-error-text">{errorText}</p> : <PageLoading label="Loading diagnostics…" />;
   const { services, hardware, recorded } = data;
   return (
     <div className="settings-groups">
