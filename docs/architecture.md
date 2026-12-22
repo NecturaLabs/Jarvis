@@ -38,10 +38,10 @@ Paths are relative to either Python package.
 - [`cli-rs/`](../cli-rs/README.md) is the terminal client, in Rust ([0065](adr/0065-native-client.md)). Its agent is
   [`engine/`](../cli-rs/engine/README.md). [`process/`](../cli-rs/process/README.md) runs that for other
   programs ([0071](adr/0071-the-engine-is-a-process.md)). None does yet.
-- [`host-rs/`](../host-rs/README.md) has `jarvis-web` for Jarvis Web's address
-  ([0070](adr/0070-the-web-server-moves-to-rust.md)) and `jarvis-tools` for the web tools
+- [`host-rs/`](../host-rs/README.md) has `jarvis-web` for Web's address
+  ([0070](adr/0070-the-web-server-moves-to-rust.md)) and `jarvis-tools` for web and Spotify tools
   ([0072](adr/0072-the-web-tools-move-to-rust.md)).
-- `client/` holds the web chat's document tools: `document_tools.py`, `documents.py`, `document_create.py`,
+- `client/` has the web chat's document tools: `document_tools.py`, `documents.py`, `document_create.py`,
   `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists the web lookups a gateway accepts.
 - `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and
   `gateway_voice.py` serve devices. `wake_listen.py` detects wake words ([ADR 0062](adr/0062-cli-split-inline-tui-and-server-side-wake.md)).
@@ -114,10 +114,10 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `spotify/ops.py` | `SpotifyOps`: the `spotify_*` operations. | Call Spotify but through `spotify/api.py`. |
-| `spotify/api.py` | The Web API client: retries and rate limits. | Replay a request of unknown outcome. |
+| `spotify/ops.py`, `rustspotify.py` | `SpotifyOps`: the `spotify_*` operations. | Call Spotify but through `api.py`. |
+| `spotify/api.py` | The Web API client: retries, limits. | Replay a request of unknown outcome. |
 | `spotify/auth.py` | The PKCE login on loopback and `TokenStore`. | Use a client secret; listen beyond `127.0.0.1`. |
-| `spotify/errors.py` | `SpotifyError` and friends, with their words' origin. | Mark Spotify's text trusted. |
+| `spotify/errors.py` | `SpotifyError` and friends, their words' origin. | Mark Spotify's text trusted. |
 
 ### The time, weather, web and Reddit
 

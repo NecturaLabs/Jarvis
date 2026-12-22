@@ -1,0 +1,29 @@
+[package]
+name = "jarvis-tools-spotify"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "What Jarvis does on Spotify: sign-in, tokens and every operation"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes = "=1.12.2"
+caseless = "=0.2.2"
+getrandom = "=0.4.4"
+http = "=1.6.0"
+jarvis-tools-web = { path = "../tools-web" }
+jiff = { version = "=1.1.1", default-features = false, features = ["std"] }
+regex = { version = "=1.13.2", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
+rustix = { version = "=1.1.6", features = ["fs", "process"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip", "preserve_order"] }
+tokio = { version = "=1.54.2", features = ["macros", "rt", "sync", "time"] }
+unicode-properties = { version = "=0.1.5", default-features = false, features = ["general-category"] }
+
+[dev-dependencies]
+tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread", "test-util"] }
+url = "=2.5.9"

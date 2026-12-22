@@ -13,8 +13,8 @@ use std::{
 };
 
 use bytes::Bytes;
-use http::{HeaderMap, HeaderValue, Request, StatusCode, header};
-use http_body_util::{BodyExt as _, Empty};
+use http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
+use http_body_util::{BodyExt as _, Full};
 use hyper::{
     body::Incoming,
     client::conn::{http1, http2},
@@ -48,6 +48,8 @@ pub enum Reach {
     Public,
     /// The search service: any port of this PC and nothing else.
     ThisPc,
+    /// A service whose address is written in the code, wherever its name leads.
+    Service,
 }
 
 /// What is asked, and how long each part may take.
@@ -73,7 +75,32 @@ const KEPT_FOR: Duration = Duration::from_secs(30);
 const HEADERS: usize = 1000;
 const HEADER_BYTES: u32 = 65_536;
 
-type Body = Empty<Bytes>;
+type Body = Full<Bytes>;
+
+/// One request to a target.
+pub struct Ask<'a> {
+    pub method: Method,
+    pub target: &'a Target,
+    /// They go out in their order, after the ones every request has.
+    pub headers: &'a HeaderMap,
+    pub body: Bytes,
+}
+
+/// Why there is no answer, and whether the request may have reached the site.
+#[derive(Debug)]
+pub struct Unanswered {
+    pub trouble: Trouble,
+    pub sent: bool,
+}
+
+impl Unanswered {
+    fn unsent(trouble: Trouble) -> Self {
+        Self {
+            trouble,
+            sent: false,
+        }
+    }
+}
 
 #[derive(Clone, PartialEq, Eq)]
 struct Place {
@@ -158,15 +185,23 @@ impl Client {
         headers: &HeaderMap,
         manner: Manner,
     ) -> Result<Answer, Trouble> {
+        let ask = Ask {
+            method: Method::GET,
+            target,
+            headers,
+            body: Bytes::new(),
+        };
         let plain = !target.secure || lock(&self.kept.plain).contains(&target.host);
-        let answer = self.ask(target, headers, manner, !plain).await?;
+        let answer = self.ask(&ask, manner, !plain).await;
+        let answer = answer.map_err(|failed| failed.trouble)?;
         if plain || answer.status != StatusCode::FORBIDDEN {
             return Ok(answer);
         }
         // Some sites answer a client that offers HTTP/2 with a check for bots, and the same request
         // over HTTP/1.1 with the page (measured 2026-12-09).
         drop(answer);
-        let answer = self.ask(target, headers, manner, false).await?;
+        let answer = self.ask(&ask, manner, false).await;
+        let answer = answer.map_err(|failed| failed.trouble)?;
         if answer.status != StatusCode::FORBIDDEN {
             let mut plain = lock(&self.kept.plain);
             plain.retain(|host| *host != target.host);
@@ -178,31 +213,45 @@ impl Client {
         Ok(answer)
     }
 
-    async fn ask(
+    /// Makes one request, once: it is sent again only when a kept connection had closed before any
+    /// of it left.
+    pub async fn ask(
         &self,
-        target: &Target,
-        headers: &HeaderMap,
+        ask: &Ask<'_>,
         manner: Manner,
         http2: bool,
-    ) -> Result<Answer, Trouble> {
+    ) -> Result<Answer, Unanswered> {
+        let target = ask.target;
         let place = Place {
             host: target.host.clone(),
             port: target.port,
             secure: target.secure,
-            http2,
+            http2: http2 && target.secure,
             reach: manner.reach,
         };
         while let Some(kept) = self.kept(&place) {
-            match self.send(kept, target, headers).await {
+            match self.send(kept, ask).await {
                 Err(None) => {} // it had closed before the request left: take another
-                Err(Some(trouble)) => return Err(trouble),
+                Err(Some(trouble)) => {
+                    return Err(Unanswered {
+                        trouble,
+                        sent: true,
+                    });
+                }
                 Ok(answer) => return Ok(answer),
             }
         }
-        let new = self.connect(place, manner).await?;
-        self.send(new, target, headers)
+        let new = self
+            .connect(place, manner)
             .await
-            .map_err(|trouble| trouble.unwrap_or(Trouble::Unreadable))
+            .map_err(Unanswered::unsent)?;
+        self.send(new, ask).await.map_err(|trouble| match trouble {
+            Some(trouble) => Unanswered {
+                trouble,
+                sent: true,
+            },
+            None => Unanswered::unsent(Trouble::Unreadable),
+        })
     }
 
     fn kept(&self, place: &Place) -> Option<Connection> {
@@ -231,6 +280,7 @@ impl Client {
             }
             Reach::ThisPc if addresses.iter().all(IpAddr::is_loopback) => {}
             Reach::ThisPc => return Err(Trouble::Refused(Refusal::NotThisPc)),
+            Reach::Service => {}
         }
         let secure = place.secure.then_some(Secure {
             name: &place.host,
@@ -260,14 +310,14 @@ impl Client {
     async fn send(
         &self,
         mut connection: Connection,
-        target: &Target,
-        headers: &HeaderMap,
+        ask: &Ask<'_>,
     ) -> Result<Answer, Option<Trouble>> {
+        let target = ask.target;
         let owes = Owes::new(&connection.owed);
         let sent = match &mut connection.sender {
             Sender::One(sender) => {
                 sender.ready().await.map_err(|_| None)?;
-                let request = request(target.path.clone(), Some(target.authority()), headers)
+                let request = request(ask, target.path.clone(), Some(target.authority()))
                     .ok_or(Some(Trouble::Unreadable))?;
                 sender
                     .try_send_request(request)
@@ -277,7 +327,7 @@ impl Client {
             Sender::Two(sender) => {
                 sender.ready().await.map_err(|_| None)?;
                 let request =
-                    request(target.whole(), None, headers).ok_or(Some(Trouble::Unreadable))?;
+                    request(ask, target.whole(), None).ok_or(Some(Trouble::Unreadable))?;
                 sender
                     .try_send_request(request)
                     .await
@@ -433,8 +483,13 @@ async fn handshake(opened: Opened, place: Place, silence: Duration) -> Result<Co
     })
 }
 
-fn request(to: String, host: Option<String>, headers: &HeaderMap) -> Option<Request<Body>> {
-    let mut request = Request::get(to).body(Body::new()).ok()?;
+fn request(ask: &Ask<'_>, to: String, host: Option<String>) -> Option<Request<Body>> {
+    let headers = ask.headers;
+    let mut request = Request::builder()
+        .method(ask.method.clone())
+        .uri(to)
+        .body(Body::new(ask.body.clone()))
+        .ok()?;
     let head = request.headers_mut();
     if let Some(host) = host {
         head.insert(header::HOST, host.parse().ok()?);

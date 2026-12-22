@@ -3,13 +3,15 @@
 import hashlib
 import hmac
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from jarvis import config
+from jarvis.config_tools import ToolsConfig
 from jarvis_host import voices
 from jarvis_host.personaprompt import web_personality
-from jarvis_host.spotify.auth import TokenStore, authorize_callback, make_pkce, save_callback
+from jarvis_host.spotify.auth import TokenStore, authorize_callback, make_pkce
+from jarvis_host.spotify.rustspotify import save_callback
 from jarvis_host.webchat.auth import MAX_OAUTH_CODE, TOKEN, AuthError
 
 MAX_NAME = config.MAX_PERSONA_NAME
@@ -118,6 +120,7 @@ class SpotifyLink:
 
     client_id: str
     store: AuthStore
+    tools: ToolsConfig = field(default_factory=ToolsConfig)  # who reaches Spotify with these logins
 
     def begin(self, root: Path, callback: str, session: str) -> tuple[str, str]:
         """Build the Spotify consent URL for this profile."""
@@ -150,7 +153,14 @@ class SpotifyLink:
             key, hashlib.sha256(f"{session}:{root}".encode()).hexdigest()
         ):
             raise AuthError
-        save_callback(self.client_id, spotify_path(root), callback, code, verifier)
+        save_callback(
+            self.tools,
+            self.client_id,
+            spotify_path(root),
+            callback=callback,
+            code=code,
+            verifier=verifier,
+        )
 
     def linked(self, root: Path) -> bool:
         """Say whether the profile has a grant without reading anyone else's token."""

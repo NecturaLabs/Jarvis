@@ -34,10 +34,13 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/tools/src/lib.rs.
-PROTOCOL: Final = 1
+PROTOCOL: Final = 2
 NAME: Final = "jarvis-tools"
 BUILT = hostprogram.BUILT / NAME
 SEND_S = 5.0  # for the program to take a line
+# For the program to end once its socket is closed. It may be renewing a Spotify login first, and a
+# new token it could not save would be lost.
+LAST_S = 30.0
 CRASHES = 5  # within `CRASH_WINDOW_S`, and it is not started again
 CRASH_WINDOW_S = 60.0
 # As `LONGEST_LINE` in host-rs/tools/src/lib.rs, which ends at a longer one.
@@ -96,7 +99,7 @@ class ToolProgram:
     def pid(self) -> int:
         """The program's process ID, or 0 while it does not run."""
         running = self._running
-        return running.process.pid if running is not None else 0
+        return running.process.pid if running is not None and not running.ended else 0
 
     def call(  # ruff: ignore[too-many-parameters] - one message's fields
         self,
@@ -107,12 +110,14 @@ class ToolProgram:
         within: float,
         setting: dict[str, Any] | None = None,
         redirect: Callable[[str], bool] | None = None,
+        back: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
     ) -> dict[str, Any] | None:
         """Return the result of one call, None when the program does not take it, or an empty one.
 
         An empty one says that the program had the call and ended: it may have asked the network.
         `redirect` is asked before the program follows a redirect to an address; without it none is
-        followed.
+        followed. `back` is given what else the program says while the call runs, and returns the
+        fields to answer with, or None for something that needs no answer.
 
         Raises:
             TimeoutError: the program said nothing `within` that many seconds. It hangs, so it is
@@ -141,8 +146,8 @@ class ToolProgram:
         hung = False
         try:
             while (said := _next(answers, until)) is not None and said["type"] != "tool_result":
-                go = redirect is not None and redirect(said["url"])
-                self._tell(running, type="redirect", id=ident, go=go)
+                if (answer := _reply(said, redirect, back)) is not None:
+                    self._tell(running, type=said["type"], id=ident, **answer)
             return {} if said is None else said["result"]
         except TimeoutError:
             hung = True
@@ -174,7 +179,7 @@ class ToolProgram:
         if running is not None:
             running.ended = True
             hang_up(running.link)
-            end(running.process)
+            end(running.process, LAST_S)
 
     def _send(
         self, line: bytes, ident: str, answers: queue.SimpleQueue[dict[str, Any] | None]
@@ -258,6 +263,8 @@ class ToolProgram:
             with reader:
                 for line in reader:
                     running.hand_over(json.loads(line))
+        except ConnectionError:
+            pass  # it was killed with a line unread: below says that it ended
         except OSError, ValueError, LookupError, TypeError:
             LOG.exception("The tool program said something that cannot be read.")
         with self._lock:
@@ -270,7 +277,18 @@ class ToolProgram:
             if (answers := running.waiting.pop(ident, None)) is not None:
                 answers.put(None)
         if crashed:
-            LOG.error("The tool program ended by itself (exit %s).", end(running.process))
+            LOG.error("The tool program ended by itself (exit %s).", end(running.process, LAST_S))
+
+
+def _reply(
+    said: dict[str, Any],
+    redirect: Callable[[str], bool] | None,
+    back: Callable[[dict[str, Any]], dict[str, Any] | None] | None,
+) -> dict[str, Any] | None:
+    """Return what to answer the program that asked something back, None for nothing."""
+    if said["type"] == "redirect":
+        return {"go": redirect is not None and redirect(said["url"])}
+    return back(said) if back is not None else None
 
 
 def _as_it_is(path: Path) -> tuple[int, ...]:

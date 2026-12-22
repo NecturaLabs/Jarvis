@@ -34,13 +34,14 @@ and serves alone.
 ## `tools`: `jarvis-tools`
 
 Runs tools for the Python side ([ADR 0072](../docs/adr/0072-the-web-tools-move-to-rust.md)): the time and the
-weather whole, and every request of web search, page reading and Reddit. Python starts it with its first call
-when `[tools] web` is `rust` ([configuration](../docs/configuration.md#tools-tools-run-by-the-rust-program)).
+weather whole, every request of web search, page reading and Reddit, and everything on Spotify
+([ADR 0073](../docs/adr/0073-spotify-moves-to-rust.md)). Python starts it with its first call when `[tools] web` or
+`[tools] spotify` is `rust` ([configuration](../docs/configuration.md#tools-tools-run-by-the-rust-program)).
 
 | File | Holds |
 |---|---|
 | `host-rs/tools/src/lib.rs` | The private socket to Python and its messages |
-| `host-rs/tools/examples/relayed.rs` | A build for tests whose network ends at a local server. Never installed. |
+| `host-rs/tools/examples/relayed.rs` | A build for tests whose network ends at a local server, which may also be its clock. Never installed. |
 | `tools-web/src/lib.rs` | `Web::call`, one tool call and its answer |
 | `tools-web/src/guard.rs` | Which addresses may be reached |
 | `tools-web/src/address.rs` | Reading, checking and joining web addresses |
@@ -50,9 +51,17 @@ when `[tools] web` is `rust` ([configuration](../docs/configuration.md#tools-too
 | `tools-web/src/search.rs`, `archive.rs` | SearXNG, and Reddit's archive with its pauses |
 | `tools-web/src/weather.rs`, `forecast.rs`, `places.rs`, `tools.rs` | Weather, clocks and regions, and their sentences |
 
+| `tools-spotify/src/lib.rs` | `Spotify::call`, one step of one operation, and what an account's calls share |
+| `tools-spotify/src/ops.rs`, `play.rs`, `queue.rs`, `player.rs`, `library.rs` | The operations |
+| `tools-spotify/src/find.rs`, `names.rs`, `heard.rs` | What a request names, and how alike two names are by spelling and by sound |
+| `tools-spotify/src/api.rs`, `net.rs` | Requests to Spotify: what is sent again and what never is, limits, the library |
+| `tools-spotify/src/tokens.rs` | The saved login, renewed under the lock Python takes too |
+| `tools-spotify/src/world.rs`, `facts.rs`, `failed.rs`, `log.rs` | Time and chance, the shared facts, failures, the log |
+
 `lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:
-raise `PROTOCOL` in both when a message changes. Words, limits and tables come from `contracts/web.json`.
-`tools-web` knows nothing of the socket, so the engine can use it as a library.
+raise `PROTOCOL` in both when a message changes. Words, limits and tables come from `contracts/web.json`
+and `contracts/spotify.json`. `tools-web` and `tools-spotify` know nothing of the socket, so the engine can use them
+as libraries.
 
 ## Checks
 
@@ -66,10 +75,14 @@ cd .. && uv run pytest tests/test_webchat_front.py tests/test_webchat_http3.py
 uv run pytest -p front_plugin tests/test_webchat_service.py
 export JARVIS_TOOLS_RELAYED=$PWD/host-rs/target/release/examples/relayed
 uv run pytest -p rust_web_plugin tests/test_web.py tests/test_web_ops.py tests/test_web_fallbacks.py
+uv run pytest -p rust_spotify_plugin tests/test_spotify_ops.py tests/test_spotify_more.py tests/test_spotify_shortcuts.py
+uv run pytest tests/test_spotify_program.py
 ~~~
 
-The two `-p` commands run the web server's own tests with `jarvis-web` in front, and the web tools' with
-`jarvis-tools` at the network. `contracts/cases/web_*.json` holds what both languages must do with addresses,
+The `-p` commands run the web server's own tests with `jarvis-web` in front, and the web tools' and Spotify's with
+`jarvis-tools` at work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
+moments. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
+(`tests/test_spotify_cases.py`), and `contracts/cases/web_*.json` holds what both languages must do with addresses,
 redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py` run it.
 `contracts/cases/sources.json` holds the digest to one rule in both. The `Host programs` workflow
 (`.github/workflows/host-programs.yml`) runs both, the first on every test file that starts a server. The `Rust

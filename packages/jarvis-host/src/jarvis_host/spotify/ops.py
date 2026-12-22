@@ -9,7 +9,7 @@ import threading
 import time
 from dataclasses import dataclass
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import wording
 from jarvis.jsonutil import obj, objs
@@ -25,12 +25,15 @@ from jarvis.shortcuts import Shortcut
 from jarvis_host import espeak
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
 from jarvis_host.spotify.api import SAVED_PAGE, SEARCH_LIMIT, SpotifyApi, isrc_of, pick_device
+from jarvis_host.spotify.auth import PLAYLIST_CHANGE_SCOPES
 from jarvis_host.spotify.errors import (
+    LIMITS,
     LOGIN_AGAIN,
     NoDeviceError,
     SpotifyAuthError,
     SpotifyError,
     SpotifyLoginExpired,
+    say,
 )
 
 if TYPE_CHECKING:
@@ -41,32 +44,28 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-CLOSED = (
-    "Spotify is not open on this PC. Ask the owner whether to open it, and on which workspace or "
-    "in the background; never open it unasked."
-)
-PLAYLIST_TTL_S = 300.0
-MAX_LISTED_PLAYLISTS = 100  # names a listing gives the model; the rest are counted
+CLOSED: Final = say("device", "closed")
+PLAYLIST_TTL_S: Final[float] = LIMITS["playlists_kept_s"]
+# Names a listing gives the model; the rest are counted.
+MAX_LISTED_PLAYLISTS: Final[int] = LIMITS["playlists_listed"]
 REFRESH_RETRY_S = 60.0
-QUEUE_BUDGET_S = 30.0
-LIKED_PAGES = 4  # pages of saved songs read to pick a play of liked songs from
-RECENT_QUEUE_S = 30 * 60.0
+QUEUE_BUDGET_S: Final[float] = LIMITS["queue_s"]
+# Pages of saved songs read to pick a play of liked songs from.
+LIKED_PAGES: Final[int] = LIMITS["liked_pages"]
+RECENT_QUEUE_S: Final[float] = LIMITS["queued_kept_s"]
 # Keep queued songs for their duration plus a grace period for Spotify's queue to catch up.
-SONG_S = 5 * 60.0
-QUEUE_LAG_S = 60.0
-ALREADY_QUEUED = "That song is already in the queue, so nothing was added."
-QUEUED_LATELY = "That song was sent to the queue a few minutes ago, so nothing was added."
-IN_QUEUE = "That is in the queue now. Don't queue it again in this request."
-SAY_WHAT_TO_PLAY = "nothing was named to play. Ask the owner what to play."
-PLAYLIST_CHANGES_OFF = (
-    "changing playlists is switched off in Jarvis's settings (spotify.playlist_changes), so "
-    "nothing changed"
-)
-NOTHING_PLAYING = "Nothing is playing."
-_NOT_PLAYING = "nothing is playing"
-NO_VOLUME_CONTROL = "this device does not allow volume control from here"
+SONG_S: Final[float] = LIMITS["song_s"]
+QUEUE_LAG_S: Final[float] = LIMITS["queue_lag_s"]
+ALREADY_QUEUED: Final = say("queue", "already")
+QUEUED_LATELY: Final = say("queue", "lately")
+IN_QUEUE: Final = say("queue", "in_queue")
+SAY_WHAT_TO_PLAY: Final = say("play", "say_what")
+PLAYLIST_CHANGES_OFF: Final = say("library", "changes_off")
+NOTHING_PLAYING: Final = say("player", "nothing")
+_NOT_PLAYING = say("player", "not_playing")
+NO_VOLUME_CONTROL: Final = say("volume", "not_here")
 _VOLUME_DISALLOWED = "VOLUME_CONTROL_DISALLOW"
-_NAMED_IN_REPLY = 5
+_NAMED_IN_REPLY = LIMITS["named"]
 _NO_ARGS: dict[str, Any] = {"type": "object", "properties": {}, "additionalProperties": False}
 MAX_SKIP = 10  # tracks one skip request may move by
 _SKIP_ARGS: dict[str, Any] = {
@@ -144,10 +143,10 @@ def _names(item: dict[str, Any]) -> str:
     return f"{name} by {artists}" if artists else name
 
 
-MAX_SPOKEN_NAME = 100
+MAX_SPOKEN_NAME: Final[int] = LIMITS["spoken_name"]
 
 
-def _spoken(name: object) -> str:
+def spoken_name(name: object) -> str:
     """Return a name from Spotify or the model as one short line for a spoken question.
 
     Names are other people's text: a long or multi-line title must not turn the question into
@@ -175,17 +174,18 @@ def _play_question(args: dict[str, Any]) -> str:
     if args["kind"] == "liked":
         return "play your liked songs"
     if args.get("found"):
-        return f"play {_play_what(args['found'], _spoken(args['name']))}"
-    return f"play {_play_what(args['kind'], _spoken(args['query']))}"
+        return f"play {_play_what(args['found'], spoken_name(args['name']))}"
+    return f"play {_play_what(args['kind'], spoken_name(args['query']))}"
 
 
-def _letters(text: str) -> str:
+def letters(text: str) -> str:
+    """Return the letters and digits of `text` alone, in lower case."""
     return "".join(ch for ch in text.casefold() if ch.isalnum())
 
 
 def similarity(heard: str, name: str) -> float:
     """Return how alike two names are by spelling (0..1), ignoring case, spaces and punctuation."""
-    a, b = _letters(heard), _letters(name)
+    a, b = letters(heard), letters(name)
     return difflib.SequenceMatcher(None, a, b).ratio() if a and b else 0.0
 
 
@@ -212,24 +212,28 @@ def best_match(
     return item if score >= threshold else None
 
 
-_NAME_LIKENESS = 0.7  # how alike a said device or playlist name must be to a real one
+# How alike a said device or playlist name must be to a real one.
+_NAME_LIKENESS = LIMITS["name_likeness"]
 # Searches more when the first page holds nothing close: nothing is played that is unlike the
 # request, so a wider look comes first (owner, 2026-12-02).
-WIDER_SEARCHES = 3
-WIDEN_BUDGET_S = 8.0  # the most the wider searches may add to a request
-MIN_CONTAINED = 4  # letters a request needs before its being inside a name counts as alike
-_NAME_TIE = 0.05  # names this near the best one are as good a match as it
-_EXACT = 0.999  # a name said in full is never a tie
+WIDER_SEARCHES: Final[int] = LIMITS["wider_searches"]
+WIDEN_BUDGET_S: Final[float] = LIMITS["widen_s"]  # the most the wider searches may add to a request
+# Letters a request needs before its being inside a name counts as alike.
+MIN_CONTAINED: Final[int] = LIMITS["contained"]
+_NAME_TIE = LIMITS["name_tie"]  # names this near the best one are as good a match as it
+_EXACT = LIMITS["name_exact"]  # a name said in full is never a tie
 _LEADING_ARTICLE = re.compile(r"^(?:the|my|our)\s+", re.IGNORECASE)
 MAX_SEEK_S = 6 * 3600  # the longest track or episode a position may point into
 _MS = 1000
 _PLAYLIST_ID = re.compile(r"[A-Za-z0-9]{1,64}")  # Spotify's base-62 ids
-_UP_NEXT = 5  # queued songs named by now_playing(more=true)
-SKIP_POLLS = 4  # how often the player is read for the new track after a skip
-SKIP_SETTLE_S = 0.3  # the wait before each of those reads: Spotify updates a moment late
+_UP_NEXT = LIMITS["up_next"]  # queued songs named by now_playing(more=true)
+# How often the player is read for the new track after a skip.
+SKIP_POLLS: Final[int] = LIMITS["skip_polls"]
+# The wait before each of those reads: Spotify updates a moment late.
+SKIP_SETTLE_S: Final[float] = LIMITS["settle_s"]
 # After a play, the player is read for this long before the play is sent again: a device just
 # woken can take a few seconds to start, and a play sent twice starts the song twice.
-PLAY_POLLS = 10
+PLAY_POLLS: Final[int] = LIMITS["play_polls"]
 
 
 def _named[T](heard: str, items: list[T], name: Callable[[T], str]) -> T | list[T] | None:
@@ -257,12 +261,12 @@ def _named[T](heard: str, items: list[T], name: Callable[[T], str]) -> T | list[
 
 def _which(close: list[str]) -> str:
     """Return the refusal that lists names alike enough to be what was said (Spotify's words)."""
-    shown = [_spoken(n) for n in close[:_NAMED_IN_REPLY]]
+    shown = [spoken_name(n) for n in close[:_NAMED_IN_REPLY]]
     names = f"{', '.join(shown[:-1])} or {shown[-1]}"
     return f"that could be {names}"
 
 
-def _clock(seconds: int) -> str:
+def clock_words(seconds: int) -> str:
     """Return a length of time as it is said: "1 minute 35 seconds"."""
     minutes, rest = divmod(seconds, 60)
     parts = [
@@ -278,9 +282,9 @@ def _seek_question(args: dict[str, Any]) -> str:
         return "jump to the end of this track"
     if "by_s" in args:
         by = int(args["by_s"])
-        return f"skip ahead {_clock(by)}" if by >= 0 else f"go back {_clock(-by)}"
+        return f"skip ahead {clock_words(by)}" if by >= 0 else f"go back {clock_words(-by)}"
     to = int(args.get("to_s", 0))
-    return "restart this track" if to == 0 else f"jump {_clock(to)} into this track"
+    return "restart this track" if to == 0 else f"jump {clock_words(to)} into this track"
 
 
 _REPEAT_QUESTIONS = {
@@ -299,24 +303,24 @@ def _queue_question(args: dict[str, Any]) -> str:
     """Return what a queue request is about: one song by its title, or several by an artist."""
     count = int(args.get("count", 1))
     if count == 1 and not args.get("random_order"):
-        artist = _spoken(args["artist"]) if args.get("artist") else ""
-        title = _spoken(args["query"])
+        artist = spoken_name(args["artist"]) if args.get("artist") else ""
+        title = spoken_name(args["query"])
         return f"queue {title} by {artist}" if artist else f"queue {title}"
-    by = _spoken(args.get("artist") or args["query"])
+    by = spoken_name(args.get("artist") or args["query"])
     order = ", in random order" if args.get("random_order") else ""
     songs = "song" if count == 1 else "different songs"
     return f"queue {count} {songs} by {by}{order}"
 
 
 def _library_question(args: dict[str, Any]) -> str:
-    song = _spoken(args.get("name", "this track"))
+    song = spoken_name(args.get("name", "this track"))
     if args.get("change") == "unlike":
         return f"remove {song} from your Liked Songs"
-    playlist = _spoken(args.get("playlist_name") or args.get("playlist", "a playlist"))
+    playlist = spoken_name(args.get("playlist_name") or args.get("playlist", "a playlist"))
     return f"add {song} to your playlist {playlist}"
 
 
-def _base_title(name: str) -> str:
+def base_title(name: str) -> str:
     """Return a song's title without its version: no "(Live ...)", "- Remastered", "feat. ..."."""
     bare = _FEATURING.sub("", _VERSION_PAREN.sub("", name))
     return bare.split(" - ", 1)[0].strip()
@@ -330,8 +334,8 @@ def _song_key(item: dict[str, Any]) -> str:
     """
     artists = objs(item.get("artists"))
     primary: dict[str, Any] = artists[0] if artists else {}
-    artist = str(primary.get("uri") or "") or _letters(str(primary.get("name", "")))
-    return f"{_letters(_base_title(str(item.get('name', ''))))}|{artist}"
+    artist = str(primary.get("uri") or "") or letters(str(primary.get("name", "")))
+    return f"{letters(base_title(str(item.get('name', ''))))}|{artist}"
 
 
 def _identities(item: dict[str, Any]) -> tuple[str, str]:
@@ -355,7 +359,7 @@ class _Taken:
         return any(identity in self.live for identity in _identities(item))
 
 
-def _unquoted(text: str) -> str:
+def unquoted(text: str) -> str:
     """Return `text` fit for a search filter value: double quotes removed."""
     return " ".join(text.replace('"', " ").split())
 
@@ -454,8 +458,7 @@ class SpotifyOps:
         self._login_expired = False
         self._not_connected = False
         try:
-            self._api.ensure_login()
-            library = self._api.reload_library()
+            names = self._load_artists()
         except SpotifyLoginExpired:
             self._login_expired = True
             log.warning("Spotify login has expired; run `jarvisctl spotify-login`")
@@ -467,18 +470,29 @@ class SpotifyOps:
         except Exception:  # a warm-up must never take Jarvis down
             log.exception("Spotify library refresh failed unexpectedly")
             return
-        if library is None:
+        if names is None:
             log.warning("Spotify library refresh failed: no part of it could be loaded")
             return
-        artists = library.get("artist", [])
-        self._names = list(dict.fromkeys(str(a["name"]) for a in artists if a.get("name")))
+        self._names = names
         self._warm = True
+
+    def _load_artists(self) -> list[str] | None:
+        """Load the library and return the artists' names in it; None when no part of it came.
+
+        A lost login is raised.
+        """
+        self._api.ensure_login()
+        library = self._api.reload_library()
+        if library is None:
+            return None
         try:
             for items in library.values():
                 for item in items:
                     espeak.sounds(str(item.get("name", "")))
-        except Exception:  # a request works them out itself; the names above are kept
+        except Exception:  # a request works them out itself, and the names are good without
             log.exception("could not work out how the library's names sound")
+        artists = library.get("artist", [])
+        return list(dict.fromkeys(str(a["name"]) for a in artists if a.get("name")))
 
     def start_refresh(self, stop: threading.Event) -> threading.Thread:
         """Refresh now and then every `library_refresh_s` on a daemon thread, until `stop` is set.
@@ -543,7 +557,7 @@ class SpotifyOps:
         device = self._listed_device()
         if device is None:
             if self._preferred and self._api.devices():
-                msg = f"Spotify has no player called {self._preferred!r} right now. {CLOSED}"
+                msg = say("device", "not_listed", name=repr(self._preferred), closed=CLOSED)
                 raise NoDeviceError(msg)
             raise NoDeviceError(CLOSED)
         if device.is_active:
@@ -619,11 +633,11 @@ class SpotifyOps:
         """
         name = str(item.get("name", ""))
         if kind in {"track", "album"}:
-            score = max(likeness(query, name), likeness(query, _base_title(name)))
-            exact = _letters(query) in {_letters(name), _letters(_base_title(name))}
+            score = max(likeness(query, name), likeness(query, base_title(name)))
+            exact = letters(query) in {letters(name), letters(base_title(name))}
         else:
             score = likeness(query, name)
-            exact = _letters(query) == _letters(name)
+            exact = letters(query) == letters(name)
         if kind == "artist":  # the artist named is the hit itself
             return not artist or likeness(artist, name) >= self._settings.loose_match, exact, score
         by_artist = (
@@ -651,7 +665,7 @@ class SpotifyOps:
     def _search_hits(self, query: str, kind: str, artist: str) -> list[dict[str, Any]]:
         """Search one page; with an artist, filter by title and artist first, then plain text."""
         if artist and kind in {"track", "album"}:
-            filtered = f'{kind}:"{_unquoted(query)}" artist:"{_unquoted(artist)}"'
+            filtered = f'{kind}:"{unquoted(query)}" artist:"{unquoted(artist)}"'
             return self._api.search(filtered, kind) or self._api.search(f"{query} {artist}", kind)
         return self._api.search(query, kind)
 
@@ -675,9 +689,9 @@ class SpotifyOps:
         if exact or score >= loose:
             return True
         name = str(hit.item.get("name", ""))
-        title = _base_title(name) if hit.kind in {"track", "album"} else name
-        said = _letters(query)
-        if hit.kind == "playlist" and len(said) >= MIN_CONTAINED and said in _letters(title):
+        title = base_title(name) if hit.kind in {"track", "album"} else name
+        said = letters(query)
+        if hit.kind == "playlist" and len(said) >= MIN_CONTAINED and said in letters(title):
             return True  # "workout" for "Workout Hits"; a song or artist must be like its name
         who = " ".join(str(a.get("name", "")) for a in objs(hit.item.get("artists")))
         return bool(who) and (
@@ -795,15 +809,14 @@ class SpotifyOps:
             tracks += self._api.saved_tracks(offset)[0]
         uris = list(dict.fromkeys(str(t["uri"]) for t in tracks))
         if not uris:
-            return Result(
-                wording.line(wording.FAILED, "the owner has no saved songs to play"), ok=False
-            )
+            return Result(wording.line(wording.FAILED, say("play", "no_saved")), ok=False)
         chosen = self._rng.sample(uris, min(SAVED_PAGE, len(uris)))
         self._start({"uris": chosen})
-        some = f"{len(chosen)} of " if len(chosen) < max(total, len(uris)) else ""
+        part = len(chosen) < max(total, len(uris))
+        some = say("play", "some", chosen=len(chosen)) if part else ""
         # No name from Spotify is in this text, so it is Jarvis's own and the request holds no
         # outside text because of it.
-        return Result(f"Playing {some}the owner's liked songs in random order.")
+        return Result(say("play", "liked", some=some))
 
     @staticmethod
     def _play_query(args: dict[str, Any]) -> str:
@@ -841,7 +854,7 @@ class SpotifyOps:
                 if near.kind in {"track", "album"}
                 else str(near.item.get("name", ""))
             )
-            return {**args, "found": "", "uri": "", "name": "", "near": _spoken(closest)}
+            return {**args, "found": "", "uri": "", "name": "", "near": spoken_name(closest)}
         item = found.item
         label = _names(item) if found.kind in {"track", "album"} else str(item.get("name", query))
         bound = {"found": found.kind, "uri": str(item["uri"]), "name": label, "isrc": isrc_of(item)}
@@ -859,11 +872,11 @@ class SpotifyOps:
             return self._play_liked()
         if not bound["found"]:
             if kind == "playlist" and bound.get("mine"):
-                reason = f'the owner has no playlist called "{query}"'
+                reason = say("play", "no_playlist", query=query)
                 return Result(wording.line(wording.FAILED, reason), ok=False)
             by = f" by {bound['artist']}" if bound.get("artist") else ""
             a = "an" if kind[:1] in "aeiou" else "a"
-            reason = f'nothing on Spotify matched "{query}"{by} as {a} {kind}, after a wider search'
+            reason = say("play", "no_match", query=query, by=by, a=a, kind=kind)
             near = str(bound.get("near") or "")
             if not near:
                 return Result(wording.line(wording.FAILED, reason, wording.TELL_OWNER), ok=False)
@@ -873,9 +886,7 @@ class SpotifyOps:
                 Origin.SPOTIFY,
                 ok=False,
                 note=wording.line(
-                    wording.FAILED,
-                    f"{reason}. The name above is the closest hit, which was not played",
-                    wording.TELL_OWNER,
+                    wording.FAILED, say("play", "nearest", reason=reason), wording.TELL_OWNER
                 ),
             )
         kind, uri = bound["found"], bound["uri"]
@@ -887,16 +898,13 @@ class SpotifyOps:
                 now = self._read_current()
                 playing = _names(now.item) if now is not None and now.item else "nothing"
                 return Result(
-                    _spoken(playing),
+                    spoken_name(playing),
                     Origin.SPOTIFY,
                     ok=False,
-                    note=(
-                        f"Spotify took the play twice but did not start the {kind}; the name above "
-                        "is what plays instead. Tell the owner, and do not say it plays."
-                    ),
+                    note=say("play", "not_started", kind=kind),
                 )
         # Only the name is Spotify's text; the note beside it is Jarvis's own.
-        return Result(f"{bound['name']}", Origin.SPOTIFY, note=f"The {kind} above is playing now.")
+        return Result(f"{bound['name']}", Origin.SPOTIFY, note=say("play", "started", kind=kind))
 
     def _artist_search(self, name: str) -> tuple[str, str]:
         """Return the track search for an artist's own songs, and the artist's URI.
@@ -912,7 +920,7 @@ class SpotifyOps:
             named = mine.item if mine is not None and mine.kind == "artist" else None
         if named is None:
             return name, ""
-        return f'artist:"{_unquoted(str(named["name"]))}"', str(named["uri"])
+        return f'artist:"{unquoted(str(named["name"]))}"', str(named["uri"])
 
     def _collect(
         self, search: str, wanted: int, taken: _Taken, deadline: float, by_artist: str
@@ -958,7 +966,7 @@ class SpotifyOps:
         if wanted.startswith("spotify:artist:"):
             return any(a.get("uri") == wanted for a in by)
         loose = self._settings.loose_match
-        title = _base_title(str(item.get("name", "")))
+        title = base_title(str(item.get("name", "")))
         names = [str(a.get("name", "")) for a in by]
         return any(likeness(wanted, name) >= loose for name in [title, *names])
 
@@ -1044,14 +1052,14 @@ class SpotifyOps:
                 live = any(taken.is_live(item) for item in skipped)
                 return Result(ALREADY_QUEUED if live else QUEUED_LATELY, note=IN_QUEUE)
             if self._clock() >= deadline:
-                reason = "the search ran out of time, so nothing was queued"
+                reason = say("queue", "no_time")
                 return Result(wording.line(wording.FAILED, reason, wording.TELL_OWNER), ok=False)
-            reason = f'no track matched "{args["query"]}"'
+            reason = say("queue", "no_match", query=args["query"])
             return Result(wording.line(wording.FAILED, reason, wording.TELL_OWNER), ok=False)
         queued: list[str] = []
         for item in tracks:
             if queued and self._clock() >= deadline:
-                return self._partial(queued, count, "it ran out of time")
+                return self._partial(queued, count, say("queue", "out_of_time"))
             try:
                 self._player_call("POST", "/me/player/queue", params={"uri": item["uri"]})
             except (SpotifyError, UncertainOutcomeError) as exc:
@@ -1060,26 +1068,29 @@ class SpotifyOps:
                     self._remember(item)
                 if not queued:
                     raise
-                return self._partial(
-                    queued,
-                    count,
-                    "the next one may not have gone through"
-                    if uncertain
-                    else "Spotify could not queue the next one",
-                    retry=not uncertain,
-                )
+                why = say("queue", "maybe" if uncertain else "failed")
+                return self._partial(queued, count, why, retry=not uncertain)
             queued.append(_names(item))
             self._remember(item)
-        named = ", ".join(queued[:_NAMED_IN_REPLY])
-        more = len(queued) - _NAMED_IN_REPLY
-        tail = f" and {more} more" if more > 0 else ""
-        new = " new" if skipped else ""
-        fewer = f" (only {len(queued)}{new} found, {count} asked)" if len(queued) < count else ""
-        plural = "" if len(queued) == 1 else "s"
         return Result(
-            f"Queued {len(queued)} song{plural}{fewer}: {named}{tail}.",
+            self._queued_text(queued, count, new=" new" if skipped else ""),
             Origin.SPOTIFY,
             note=IN_QUEUE,
+        )
+
+    @staticmethod
+    def _queued_text(queued: list[str], asked: int, *, new: str) -> str:
+        """Say what was queued: the first few by name, and whether fewer were found than asked."""
+        count = len(queued)
+        more = count - _NAMED_IN_REPLY
+        return say(
+            "queue",
+            "queued",
+            count=count,
+            plural="" if count == 1 else "s",
+            fewer=say("queue", "fewer", count=count, new=new, asked=asked) if count < asked else "",
+            named=", ".join(queued[:_NAMED_IN_REPLY]),
+            more=say("queue", "more", count=more) if more > 0 else "",
         )
 
     def _remember(self, item: dict[str, Any]) -> None:
@@ -1092,7 +1103,7 @@ class SpotifyOps:
     def _partial(queued: list[str], asked: int, why: str, *, retry: bool = False) -> Result:
         """Report a queue request that stopped part-way: what went in, and why it stopped."""
         return Result(
-            f"Queued {len(queued)} of {asked} ({', '.join(queued)}), then {why}.",
+            say("queue", "part", count=len(queued), asked=asked, names=", ".join(queued), why=why),
             Origin.SPOTIFY,
             note=wording.GO_ON if retry else wording.NO_RETRY,
         )
@@ -1101,15 +1112,18 @@ class SpotifyOps:
         """List the owner's playlists by name, with how many songs each holds."""
         listed = self._playlists(fresh=True)
         if not listed:
-            return Result("The owner has no playlists.", Origin.TOOL_STATUS)
+            return Result(say("library", "none"), Origin.TOOL_STATUS)
         names = [_listed_playlist(p) for p in listed[:MAX_LISTED_PLAYLISTS]]
         more = len(listed) - len(names)
-        rest = f"; and {more} more" if more else ""
-        plural = "" if len(listed) == 1 else "s"
-        return Result(
-            f"The owner has {len(listed)} playlist{plural}: {'; '.join(names)}{rest}.",
-            Origin.SPOTIFY,
+        text = say(
+            "library",
+            "playlists",
+            count=len(listed),
+            plural="" if len(listed) == 1 else "s",
+            names="; ".join(names),
+            more=say("library", "more", count=more) if more else "",
         )
+        return Result(text, Origin.SPOTIFY)
 
     def now_playing(self, args: dict[str, Any]) -> Result:
         """Describe what is playing; with `more`, also what is queued next and the devices."""
@@ -1118,11 +1132,15 @@ class SpotifyOps:
             return result
         queued = [_names(item) for item in self._api.queued()[:_UP_NEXT]]
         devices = [
-            f"{device.name} (playing now)" if device.is_active else device.name
+            say("player", "active", name=device.name) if device.is_active else device.name
             for device in self._api.devices()
         ]
-        extra = f" Up next: {'; '.join(queued) or 'nothing queued'}."
-        extra += f" Devices: {', '.join(devices) or 'none'}."
+        extra = say(
+            "player",
+            "more",
+            queued="; ".join(queued) or say("player", "nothing_queued"),
+            devices=", ".join(devices) or say("player", "no_devices"),
+        )
         return Result(result.text + extra, Origin.SPOTIFY, ok=result.ok, spoken=result.spoken)
 
     def _playing_now(self, *, more: bool = False) -> Result:
@@ -1132,39 +1150,37 @@ class SpotifyOps:
         if state is None or current.kind == "nothing":
             return _say(NOTHING_PLAYING)
         if current.kind == "ad":
-            return _say("An ad is playing.")
+            return _say(say("player", "ad"))
         status = "playing" if current.playing else "paused"
         if current.kind == "unknown":
             return Result(
-                f"Spotify says it is {status}, but not what.",
-                spoken="Spotify does not say what this is.",
+                say("player", "unknown", status=status), spoken=say("player", "unknown_spoken")
             )
         if current.kind == "episode":
             title, show = (
                 current.item.get("name", ""),
                 obj(current.item.get("show")).get("name", ""),
             )
-            what = f"the podcast episode {title}, from {show}"
-            said = f"the episode {title}, from {show}"
+            what = say("player", "episode", title=title, show=show)
+            said = say("player", "episode_spoken", title=title, show=show)
         else:
             album = obj(current.item.get("album")).get("name", "")
-            what = (
-                f"{_names(current.item)}, from the album {album}" if album else _names(current.item)
-            )
             said = _names(current.item)
-        text = f"{'Playing' if current.playing else 'Paused on'} {what}."
+            what = say("player", "album", name=said, album=album) if album else said
+        text = say("player", "playing" if current.playing else "paused_on", what=what)
         if more:
             device = obj(state.get("device"))
             volume = device.get("volume_percent")
-            shuffle = "on" if state.get("shuffle_state") else "off"
-            text += f" Device {device.get('name', '')}"
-            text += f", volume {volume} percent" if isinstance(volume, int) else ""
-            text += f", shuffle {shuffle}."
-        return Result(
-            text,
-            Origin.SPOTIFY,
-            spoken=f"This is {said}." if current.playing else f"It's paused on {said}.",
-        )
+            known = isinstance(volume, int)
+            text += say(
+                "player",
+                "device",
+                name=device.get("name", ""),
+                volume=say("player", "device_volume", percent=volume) if known else "",
+                on="on" if state.get("shuffle_state") else "off",
+            )
+        aloud = "playing_spoken" if current.playing else "paused_spoken"
+        return Result(text, Origin.SPOTIFY, spoken=say("player", aloud, what=said))
 
     def _playing_song(self) -> dict[str, Any]:
         """Return the song that is playing now as {"uri", "name"}.
@@ -1175,14 +1191,13 @@ class SpotifyOps:
         current = _current(self._api.player())
         refusals = {
             "nothing": _NOT_PLAYING,
-            "ad": "an ad is playing",
-            "episode": "a podcast episode is playing, and only songs can be saved",
+            "ad": say("library", "ad"),
+            "episode": say("library", "episode"),
         }
         if current.kind in refusals:
             raise OperationError(refusals[current.kind])
         if not current.item.get("uri"):
-            msg = "Spotify does not say what is playing, so it can't be saved"
-            raise OperationError(msg)
+            raise OperationError(say("library", "unsaid"))
         return {"uri": str(current.item["uri"]), "name": _names(current.item)}
 
     def _prepare_seek(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -1192,11 +1207,7 @@ class SpotifyOps:
             OperationError: neither or both of `to_s` and `by_s`, or nothing is playing.
         """
         if ("to_s" in args) == ("by_s" in args):
-            msg = (
-                "it needs exactly one of to_s (a second to jump to) or by_s (seconds forward or "
-                "back). Call it again with one of them."
-            )
-            raise OperationError(msg)
+            raise OperationError(say("player", "seek_one"))
         state = self._api.player()
         if not state or not obj(state.get("item")):
             raise OperationError(_NOT_PLAYING)
@@ -1214,7 +1225,8 @@ class SpotifyOps:
         """Jump to the position `prepare` bound in what is playing."""
         plan = args if "position_ms" in args else self._prepare_seek(args)
         position = int(plan["position_ms"])
-        done = Result(f"Moved to {_clock(position // _MS)} into the track.", spoken="Done.")
+        where = clock_words(position // _MS)
+        done = Result(say("player", "moved", where=where), spoken=say("player", "moved_spoken"))
         return self._command("PUT", "/me/player/seek", done, position_ms=position)
 
     def _prepare_resume(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -1233,12 +1245,8 @@ class SpotifyOps:
             msg = _which([device.name for device in found])
             raise OperationError(msg, origin=Origin.SPOTIFY, note=wording.ASK_WHICH)
         if found is None:
-            names = ", ".join(_spoken(device.name) for device in devices)
-            msg = (
-                f"no Spotify device is called that; the devices are {names}"
-                if names
-                else "no Spotify device is called that, and Spotify lists none"
-            )
+            names = ", ".join(spoken_name(device.name) for device in devices)
+            msg = say("device", "unknown" if names else "unknown_none", names=names)
             raise OperationError(msg, origin=Origin.SPOTIFY, note=wording.ASK_WHICH)
         return {**args, "device_id": found.id, "device_name": found.name}
 
@@ -1246,8 +1254,8 @@ class SpotifyOps:
         """Move playback to the device `_prepare_resume` bound and play there."""
         plan = args if "device_id" in args else self._prepare_resume(args)
         self._api.transfer(str(plan["device_id"]), play=True)
-        name = _spoken(plan["device_name"])
-        return Result(f"Playing on {name}.", Origin.SPOTIFY, spoken=f"Playing on {name}.")
+        text = say("device", "playing_on", name=spoken_name(plan["device_name"]))
+        return Result(text, Origin.SPOTIFY, spoken=text)
 
     def _prepare_library(self, args: dict[str, Any]) -> dict[str, Any]:
         """Bind a library change to the song playing now and, to add it, the owner's playlist.
@@ -1266,11 +1274,9 @@ class SpotifyOps:
             return {**args, **song}
         said = str(args.get("playlist") or "").strip()
         if not said:
-            msg = "no playlist was named. Ask the owner which playlist to add it to."
-            raise OperationError(msg)
-        if self._api.granted("playlist-modify-private", "playlist-modify-public") is False:
-            msg = f"the Spotify login does not allow changing playlists yet. {LOGIN_AGAIN}"
-            raise OperationError(msg)
+            raise OperationError(say("library", "no_playlist"))
+        if self._api.granted(*PLAYLIST_CHANGE_SCOPES) is False:
+            raise OperationError(say("library", "old_login", step=LOGIN_AGAIN))
         me = self._api.my_id()
         mine = [
             p
@@ -1284,12 +1290,8 @@ class SpotifyOps:
             msg = _which([str(p.get("name", "")) for p in found])
             raise OperationError(msg, origin=Origin.SPOTIFY, note=wording.ASK_WHICH)
         if found is None:
-            names = ", ".join(_spoken(p.get("name", "")) for p in mine[:_NAMED_IN_REPLY])
-            msg = (
-                f"none of the owner's playlists is called that; some they can add to: {names}"
-                if names
-                else "none of the owner's playlists is called that, and none can be added to"
-            )
+            names = ", ".join(spoken_name(p.get("name", "")) for p in mine[:_NAMED_IN_REPLY])
+            msg = say("library", "unknown" if names else "unknown_none", names=names)
             raise OperationError(msg, origin=Origin.SPOTIFY, note=wording.ASK_WHICH)
         return {**args, **song, "playlist_id": found["id"], "playlist_name": found.get("name", "")}
 
@@ -1314,17 +1316,18 @@ class SpotifyOps:
     def _change_library(self, args: dict[str, Any]) -> Result:
         """Make the library change `_prepare_library` bound."""
         plan = args if args.get("uri") else self._prepare_library(args)
-        song = _spoken(plan["name"])
+        song = spoken_name(plan["name"])
         if plan["change"] == "unlike":
             self._api.request("DELETE", "/me/library", params={"uris": plan["uri"]})
-            text = f"Removed {song} from the owner's Liked Songs."
-            spoken = f"Removed {song} from your Liked Songs."
+            text = say("library", "removed", name=song)
+            spoken = say("library", "removed_spoken", name=song)
         else:
             self._refuse_playlist_change()
             self._api.request(
                 "POST", f"/playlists/{plan['playlist_id']}/items", json={"uris": [plan["uri"]]}
             )
-            text = spoken = f"Added {song} to {_spoken(plan['playlist_name'])}."
+            playlist = spoken_name(plan["playlist_name"])
+            text = spoken = say("library", "added", name=song, playlist=playlist)
         return Result(text, Origin.SPOTIFY, spoken=spoken)
 
     def like(self, args: dict[str, Any]) -> Result:
@@ -1332,9 +1335,9 @@ class SpotifyOps:
         song = args if args.get("uri") else self._playing_song()
         self._api.request("PUT", "/me/library", params={"uris": song["uri"]})
         return Result(
-            f"Saved {song['name']} to the owner's library.",
+            say("library", "saved", name=song["name"]),
             Origin.SPOTIFY,
-            spoken=f"Saved {song['name']} to your library.",
+            spoken=say("library", "saved_spoken", name=song["name"]),
         )
 
     def _command(
@@ -1363,16 +1366,15 @@ class SpotifyOps:
         state = self._api.player()
         playing = bool(state and state.get("is_playing"))
         if command == "pause" and not playing:
-            return _say("It's already paused.") if state else _nothing_playing()
+            return _say(say("player", "already_paused")) if state else _nothing_playing()
         if command == "resume" and playing:
-            return _say("It's already playing.")
+            return _say(say("player", "already_playing"))
         raise refusal
 
     def pause(self, _args: dict[str, Any]) -> Result:
         """Pause playback; it never starts Spotify."""
-        return self._command(
-            "PUT", "/me/player/pause", Result("Paused.", spoken="Paused."), refusal_check="pause"
-        )
+        done = _say(say("player", "paused"))
+        return self._command("PUT", "/me/player/pause", done, refusal_check="pause")
 
     def resume(self, args: dict[str, Any]) -> Result:
         """Resume playback, moving it to a listed player when none is active; never opens Spotify.
@@ -1394,7 +1396,7 @@ class SpotifyOps:
             if exc.status != HTTPStatus.FORBIDDEN:
                 raise
             return self._already("resume", exc)
-        return Result("Resumed.", spoken="Playing again.")
+        return Result(say("player", "resumed"), spoken=say("player", "resumed_spoken"))
 
     def next_track(self, args: dict[str, Any]) -> Result:
         """Skip to the next track, or `count` tracks ahead; it never starts Spotify."""
@@ -1462,10 +1464,10 @@ class SpotifyOps:
         """
         if back:
             verb = "Went back"
-            said = "Went back a track." if count == 1 else f"Went back {count} tracks."
+            said = say("skip", "back_one" if count == 1 else "back", count=count)
         else:
             verb = "Skipped"
-            said = "Skipped to the next track." if count == 1 else f"Skipped {count} tracks."
+            said = say("skip", "one" if count == 1 else "many", count=count)
         before = self._read_current()
         for skipped in range(count):
             try:
@@ -1473,16 +1475,14 @@ class SpotifyOps:
             except NoDeviceError:
                 if not skipped:
                     return _nothing_playing()
-                return self._skipped_part(verb, skipped, count, "the player went away")
+                return self._skipped_part(verb, skipped, count, say("skip", "away"))
             except (SpotifyError, UncertainOutcomeError) as exc:
                 if not skipped:
                     raise
-                if isinstance(exc, UncertainOutcomeError):
-                    why = "the next one may not have gone through"
-                else:
-                    why = "Spotify could not do the next one"
+                uncertain = isinstance(exc, UncertainOutcomeError)
+                why = say("skip", "maybe" if uncertain else "failed")
                 return self._skipped_part(verb, skipped, count, why)
-        fallback = "Back to the previous track." if back and count == 1 else said
+        fallback = say("skip", "back_spoken") if back and count == 1 else said
         return self._after_skip(before, said, fallback, back=back)
 
     def _after_skip(
@@ -1497,11 +1497,13 @@ class SpotifyOps:
         was = str(before.item.get("uri", "")) if before is not None else ""
         now = self._settled(was)
         if now is None or now.kind in {"nothing", "unknown"}:
-            return Result(f"{said} Which track plays now could not be read.", spoken=fallback)
+            return Result(say("skip", "unread", said=said), spoken=fallback)
         if now.kind == "ad":
-            return Result(f"{said} An ad is playing now.", spoken=f"{fallback} An ad is on.")
+            return Result(
+                say("skip", "ad", said=said), spoken=say("skip", "ad_spoken", said=fallback)
+            )
         if not now.item.get("uri"):
-            return Result(f"{said} Which track plays now could not be read.", spoken=fallback)
+            return Result(say("skip", "unread", said=said), spoken=fallback)
         if str(now.item["uri"]) == was:
             restarted = (
                 back
@@ -1511,23 +1513,16 @@ class SpotifyOps:
                 and now.progress_ms < before.progress_ms
             )
             if restarted:
-                reason = (
-                    "previous restarted the current track instead of going back a track "
-                    "(Spotify does that once a track is a few seconds in)"
-                )
-                text = wording.line(
-                    wording.FAILED, reason, "Call spotify_previous once more to go back a track."
-                )
+                again = say("skip", "restarted_step")
+                text = wording.line(wording.FAILED, say("skip", "restarted"), again)
             else:
-                reason = "the skip was sent, but Spotify still shows the same track playing"
-                text = wording.line(wording.UNCERTAIN, reason, wording.TELL_OWNER)
+                text = wording.line(wording.UNCERTAIN, say("skip", "same"), wording.TELL_OWNER)
             return Result(text, ok=False, acted=True)
         names = _names(now.item)
-        arrived = f"Back to {_spoken(names)}." if back else f"Skipped to {_spoken(names)}."
+        arrived = say("skip", "arrived_back" if back else "arrived", name=spoken_name(names))
         # Only the title is Spotify's text; the note beside it is Jarvis's own.
-        return Result(
-            names, Origin.SPOTIFY, spoken=arrived, note=f"{said} The track above is playing now."
-        )
+        note = say("skip", "note", said=said)
+        return Result(names, Origin.SPOTIFY, spoken=arrived, note=note)
 
     @staticmethod
     def _skipped_part(verb: str, skipped: int, count: int, why: str) -> Result:
@@ -1535,7 +1530,7 @@ class SpotifyOps:
         return Result(
             wording.line(
                 wording.STOPPED,
-                f"{verb.lower()} {skipped} of {count} tracks, then {why}",
+                say("skip", "part", verb=verb.lower(), skipped=skipped, count=count, why=why),
                 wording.NO_RETRY,
             ),
             ok=False,
@@ -1551,7 +1546,7 @@ class SpotifyOps:
                 return Result(wording.line(wording.FAILED, NO_VOLUME_CONTROL), ok=False)
             raise
         return Result(
-            f"Volume set to {percent} percent.", spoken=f"The volume is at {percent} percent."
+            say("volume", "set", percent=percent), spoken=say("volume", "spoken", percent=percent)
         )
 
     def set_volume(self, args: dict[str, Any]) -> Result:
@@ -1573,8 +1568,7 @@ class SpotifyOps:
             raise OperationError(NO_VOLUME_CONTROL)
         current = device.get("volume_percent")
         if not isinstance(current, int):
-            msg = "Spotify does not say the current volume"
-            raise OperationError(msg)
+            raise OperationError(say("volume", "unsaid"))
         return {"current": current, "target": max(0, min(100, current + delta))}
 
     def prepare_volume(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -1588,23 +1582,23 @@ class SpotifyOps:
         if not result.ok:
             return result
         return Result(
-            f"Volume changed from {plan['current']} to {plan['target']} percent.",
-            spoken=f"The volume is at {plan['target']} percent.",
+            say("volume", "changed", current=plan["current"], target=plan["target"]),
+            spoken=say("volume", "spoken", percent=plan["target"]),
         )
 
     def shuffle(self, args: dict[str, Any]) -> Result:
         """Turn shuffle on or off."""
-        on = bool(args["on"])
-        self._player_call("PUT", "/me/player/shuffle", params={"state": "true" if on else "false"})
+        state, on = ("true", "on") if args["on"] else ("false", "off")
+        self._player_call("PUT", "/me/player/shuffle", params={"state": state})
         return Result(
-            f"Shuffle {'on' if on else 'off'}.", spoken=f"Shuffle's {'on' if on else 'off'}."
+            say("player", "shuffle", on=on), spoken=say("player", "shuffle_spoken", on=on)
         )
 
     def repeat(self, args: dict[str, Any]) -> Result:
         """Set repeat to off, track or context."""
         self._player_call("PUT", "/me/player/repeat", params={"state": args["mode"]})
-        said = {"off": "Repeat's off.", "context": "Repeat's on.", "track": "Repeating this song."}
-        return Result(f"Repeat set to {args['mode']}.", spoken=said[args["mode"]])
+        mode = args["mode"]
+        return Result(say("player", "repeat", mode=mode), spoken=say("player", f"repeat_{mode}"))
 
     def _library_tool(self) -> tuple[str, dict[str, Any]]:
         """Return `spotify_library`'s description and schema: adding to a playlist only if on."""
@@ -1691,7 +1685,7 @@ class SpotifyOps:
                 },
                 self.resume,
                 spoken_summary=lambda a: (
-                    f"move the music to {_spoken(a['device_name'])}"
+                    f"move the music to {spoken_name(a['device_name'])}"
                     if a.get("device_name")
                     else "resume the music"
                 ),
@@ -1832,7 +1826,7 @@ class SpotifyOps:
                 _NO_ARGS,
                 self.like,
                 spoken_summary=lambda a: (
-                    f"save {_spoken(a.get('name', 'this track'))} to your library"
+                    f"save {spoken_name(a.get('name', 'this track'))} to your library"
                 ),
                 prepare=lambda _a: self._playing_song(),
                 shortcuts=(_LIKE,),
@@ -1873,8 +1867,8 @@ class SpotifyOps:
 
 def _listed_playlist(playlist: dict[str, Any]) -> str:
     """Name a playlist with its song count, when Spotify gives one."""
-    name = " ".join(str(playlist.get("name") or "(no name)").split())
+    name = " ".join(str(playlist.get("name") or say("library", "unnamed")).split())
     total = obj(playlist.get("items") or playlist.get("tracks")).get("total")
     if not isinstance(total, int) or isinstance(total, bool):
         return name
-    return f"{name} ({total} song{'' if total == 1 else 's'})"
+    return say("library", "songs", name=name, count=total, plural="" if total == 1 else "s")

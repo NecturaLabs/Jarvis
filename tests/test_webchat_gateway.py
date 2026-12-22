@@ -23,11 +23,12 @@ from wsproto.events import CloseConnection, Request, TextMessage
 
 from jarvis import config
 from jarvis.client.research import ROUTES
-from jarvis.config import Config, ModelConfig, ToolsConfig
+from jarvis.config import Config, ModelConfig, SpotifyConfig, ToolsConfig
 from jarvis.config_testers import TierLimits
 from jarvis.efforts import Routing
 from jarvis.model import StrataModel
 from jarvis.web.page import Page, PageReader
+from jarvis_host.spotify.rustspotify import spotify_ops
 from jarvis_host.web.arctic import ArcticShift, Comment, Post, RedditBusyError
 from jarvis_host.web.searxng import Hit, Searched, Searxng
 from jarvis_host.webchat import gateway_research, gateway_socket, listen
@@ -46,6 +47,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
+    from jarvis_host.spotify.ops import SpotifyOps
     from jarvis_host.webchat.workspace_api import Answer
 
 ACCOUNT = "1300"
@@ -404,7 +406,7 @@ def test_device_spotify_consent_is_single_use_and_bound_to_its_profile(
     assert music.start_cli_oauth(link, ticket, callback) is None
     saved: list[Path] = []
 
-    def save(_client: str, path: Path, _callback: str, _code: str, _verifier: str) -> None:
+    def save(_tools: ToolsConfig, _client: str, path: Path, **_: str) -> None:
         saved.append(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("fixture", encoding="utf-8")
@@ -432,6 +434,33 @@ def test_device_spotify_consent_is_single_use_and_bound_to_its_profile(
     assert post(music.DISCONNECT_ROUTE).status == 200
     assert not saved[0].exists()
     assert status() == {"configured": True, "linked": False}
+
+
+@pytest.mark.parametrize("side", ["python", "rust"])
+def test_testers_spotify_goes_the_way_the_owners_settings_say(
+    served: Served, monkeypatch: pytest.MonkeyPatch, side: Literal["python", "rust"]
+) -> None:
+    tools = ToolsConfig(spotify=side, program=str(served.site.root / "missing"))
+    link = SpotifyLink("client", served.store, tools)
+    gateway = music.SpotifyGateway(served.site.computers(), served.site.root, link, served.origin)
+    file = spotify_path(served.site.root / "profiles" / served.profile)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("fixture", encoding="utf-8")
+    asked: list[tuple[Path, ToolsConfig]] = []
+
+    def ops(client: str, path: Path, settings: SpotifyConfig, tools: ToolsConfig) -> SpotifyOps:
+        asked.append((path, tools))
+        return spotify_ops(client, path, settings, tools)
+
+    monkeypatch.setattr(music, "spotify_ops", ops)
+    headers = Message()
+    headers["Authorization"] = f"Bearer {served.access}"
+    body = b'{"op":"unknown"}'
+
+    said = gateway.serve_post(headers, music.ACTION_ROUTE, lambda _: body, lambda _: "ok")
+
+    assert said.status == 400
+    assert asked == [(file, tools)]
 
 
 def test_cli_backend_research(served: Served, monkeypatch: pytest.MonkeyPatch) -> None:

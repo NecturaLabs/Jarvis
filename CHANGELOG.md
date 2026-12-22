@@ -14,6 +14,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A Rust program, `jarvis-tools`, can answer the time and weather and make the requests for web search, pages and
   Reddit, also for the research the terminal client asks your server for. Python takes over when it is missing or
   crashes. It is off by default: build it and set `web = "rust"` under `[tools]`.
+- `jarvis-tools` can also do everything Jarvis does on Spotify, for you and for the accounts connected to your
+  server. It shares the saved login with Python, and neither loses it when both renew it at once. It is off by
+  default: set `spotify = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, can hold Jarvis Web's address. It serves the page's files and the public
   status and hands the rest to the Python server. It is off by default: build it and set
   `server = "rust"` under `[webchat]`.

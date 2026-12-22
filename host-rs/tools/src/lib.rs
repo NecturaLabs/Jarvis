@@ -2,9 +2,12 @@
 //!
 //! Python says `hello` with the versions it speaks, then sends each `tool_call`. A call is answered by
 //! a `tool_result` with the same `id`, whose `result` is null when this program does not take the call
-//! and empty when it failed inside. Python must then find its own. Before a redirect is followed, `redirect` asks Python, which knows the
-//! sites that refused. The fields follow the engine's messages (`cli-rs/process`). At the end of its input
-//! the program ends.
+//! and empty when it failed inside. Python must then find its own. A call under way may ask Python back:
+//! `redirect`, before a redirect is followed, as Python knows the sites that refused, and `sounds`, how
+//! names sound, as Python has the phonemizer. `keep` tells it what later calls are held to, in case
+//! this program ends before the call does. The fields follow the engine's messages
+//! (`cli-rs/process`). At the end of its input the program ends, once every login being refreshed is
+//! saved. No signal but a kill ends it earlier.
 
 use std::{
     collections::HashMap,
@@ -16,8 +19,9 @@ use std::{
 };
 
 use anyhow::Context as _;
+use jarvis_tools_spotify::{Caller, Memory, Spotify, Step, world::World};
 use jarvis_tools_web::{
-    Session, Web,
+    Web,
     page::Gate,
     wire::{Later, Wire},
 };
@@ -26,14 +30,19 @@ use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader},
     net::{UnixStream, unix::OwnedReadHalf},
+    signal::unix::{Signal, SignalKind, signal},
     sync::{Semaphore, mpsc, oneshot},
     task::AbortHandle,
 };
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `jarvis_host/toolprogram.py`.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 /// The longest line Python may send: a query and an address are far shorter.
 const LONGEST_LINE: u64 = 256 * 1024;
+/// Characters of a name, and names, that Python is asked to say at once. It reads no more of a name,
+/// and its answer must fit a line.
+const LONGEST_NAME: usize = 200;
+const NAMES_AT_ONCE: usize = 50;
 /// Calls that run side by side. More wait for their turn.
 const AT_ONCE: usize = 32;
 
@@ -58,6 +67,11 @@ enum Said {
         id: String,
         go: bool,
     },
+    /// Python's answer to a `sounds`.
+    Sounds {
+        id: String,
+        sounds: Vec<String>,
+    },
     Cancel {
         id: String,
     },
@@ -67,10 +81,24 @@ enum Said {
     },
 }
 
+/// What Python said when it was asked back.
+enum Back {
+    Go(bool),
+    Sounds(Vec<String>),
+}
+
+/// What the tools remember for one conversation.
+#[derive(Default)]
+struct Session {
+    web: jarvis_tools_web::Session,
+    spotify: jarvis_tools_spotify::Session,
+}
+
 /// Runs until Python closes the socket. `connect` makes the network, given Python's certificate
 /// authorities, and `networks` is where Linux lists this PC's own.
 pub fn serve(
     networks: &str,
+    world: Arc<dyn World>,
     connect: impl FnOnce(&Path) -> anyhow::Result<Arc<dyn Wire>>,
 ) -> anyhow::Result<()> {
     let socket = StdUnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
@@ -82,14 +110,26 @@ pub fn serve(
         .worker_threads(2)
         .enable_all()
         .build()?
-        .block_on(run(socket, networks, connect))
+        .block_on(run(socket, networks, world, connect))
+}
+
+/// Takes the signals that ask a process to end. A service manager sends them to Python too, whose
+/// end is what ends this program.
+fn stay() -> io::Result<[Signal; 3]> {
+    Ok([
+        signal(SignalKind::terminate())?,
+        signal(SignalKind::interrupt())?,
+        signal(SignalKind::hangup())?,
+    ])
 }
 
 async fn run(
     socket: StdUnixStream,
     networks: &str,
+    world: Arc<dyn World>,
     connect: impl FnOnce(&Path) -> anyhow::Result<Arc<dyn Wire>>,
 ) -> anyhow::Result<()> {
+    let _taken = stay()?;
     let (read, mut write) = UnixStream::from_std(socket)?.into_split();
     let mut read = BufReader::new(read);
     let Some(Said::Hello {
@@ -103,7 +143,7 @@ async fn run(
         versions.contains(&PROTOCOL),
         "this program speaks protocol {PROTOCOL}: build it again"
     );
-    let web = Web::new(connect(&certificates)?, networks);
+    let wire = connect(&certificates)?;
     let (say, mut lines) = mpsc::unbounded_channel::<Value>();
     tokio::spawn(async move {
         while let Some(line) = lines.recv().await {
@@ -121,17 +161,26 @@ async fn run(
     });
     say.send(hello)?;
     let program = Arc::new(Program {
-        web,
+        web: Web::new(wire.clone(), networks),
+        spotify: Spotify::new(wire, world),
         say,
         turns: Semaphore::new(AT_ONCE),
         sessions: Mutex::default(),
         running: Mutex::default(),
-        redirects: Mutex::default(),
+        asked: Mutex::default(),
     });
-    while let Some(said) = next(&mut read).await? {
-        program.take(said);
+    let ended = loop {
+        match next(&mut read).await {
+            Ok(Some(said)) => program.take(said),
+            Ok(None) => break Ok(()),
+            Err(error) => break Err(error),
+        }
+    };
+    for (_, call) in lock(&program.running).drain() {
+        call.abort();
     }
-    Ok(())
+    program.spotify.finish().await;
+    ended
 }
 
 async fn next(read: &mut BufReader<OwnedReadHalf>) -> anyhow::Result<Option<Said>> {
@@ -149,11 +198,13 @@ async fn next(read: &mut BufReader<OwnedReadHalf>) -> anyhow::Result<Option<Said
 
 struct Program {
     web: Web,
+    spotify: Spotify,
     say: mpsc::UnboundedSender<Value>,
     turns: Semaphore,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     running: Mutex<HashMap<String, AbortHandle>>,
-    redirects: Mutex<HashMap<String, oneshot::Sender<bool>>>,
+    /// The calls that asked Python back.
+    asked: Mutex<HashMap<String, oneshot::Sender<Back>>>,
 }
 
 struct Call {
@@ -191,13 +242,10 @@ impl Program {
                     session,
                 });
             }
-            Said::Redirect { id, go } => {
-                if let Some(waiting) = lock(&self.redirects).remove(&id) {
-                    let _ = waiting.send(go);
-                }
-            }
+            Said::Redirect { id, go } => self.back(&id, Back::Go(go)),
+            Said::Sounds { id, sounds } => self.back(&id, Back::Sounds(sounds)),
             Said::Cancel { id } => {
-                lock(&self.redirects).remove(&id);
+                lock(&self.asked).remove(&id);
                 if let Some(running) = lock(&self.running).remove(&id) {
                     running.abort();
                 }
@@ -205,6 +253,12 @@ impl Program {
             Said::Forget { session } => {
                 lock(&self.sessions).remove(&session);
             }
+        }
+    }
+
+    fn back(&self, id: &str, said: Back) {
+        if let Some(waiting) = lock(&self.asked).remove(id) {
+            let _ = waiting.send(said);
         }
     }
 
@@ -241,33 +295,91 @@ impl Program {
             request: &call.request,
             id: &call.id,
         };
-        let answered = self
-            .web
-            .call(&call.session, &call.name, call.args, &call.setting, &asks);
+        if Spotify::knows(&call.name) {
+            let Ok(Operation { step, args }) = Operation::deserialize(call.args) else {
+                return Value::Null;
+            };
+            let (session, setting) = (&call.session.spotify, &call.setting);
+            let answered = self
+                .spotify
+                .call(session, &call.name, step, &args, setting, &asks);
+            return answered.await.unwrap_or(Value::Null);
+        }
+        let answered = self.web.call(
+            &call.session.web,
+            &call.name,
+            call.args,
+            &call.setting,
+            &asks,
+        );
         answered.await.unwrap_or(Value::Null)
     }
 }
 
-/// Asks Python whether a redirect may be followed.
+/// The arguments of a call that has two steps.
+#[derive(Deserialize)]
+struct Operation {
+    step: Step,
+    args: serde_json::Map<String, Value>,
+}
+
+/// Asks Python back for one call.
 struct Asks<'a> {
     program: &'a Program,
     request: &'a str,
     id: &'a str,
 }
 
+impl Asks<'_> {
+    async fn ask(&self, mut asked: Value) -> Option<Back> {
+        let (answer, waiting) = oneshot::channel();
+        lock(&self.program.asked).insert(self.id.to_owned(), answer);
+        asked["request"] = self.request.into();
+        asked["id"] = self.id.into();
+        self.program.say.send(asked).ok()?;
+        waiting.await.ok()
+    }
+}
+
 impl Gate for Asks<'_> {
     fn may_open<'a>(&'a self, address: &'a str) -> Later<'a, bool> {
         Box::pin(async move {
-            let (answer, waiting) = oneshot::channel();
-            lock(&self.program.redirects).insert(self.id.to_owned(), answer);
-            let asked = json!({
-                "type": "redirect",
-                "request": self.request,
-                "id": self.id,
-                "url": address,
-            });
-            self.program.say.send(asked).is_ok() && waiting.await.unwrap_or(false)
+            let asked = json!({"type": "redirect", "url": address});
+            matches!(self.ask(asked).await, Some(Back::Go(true)))
         })
+    }
+}
+
+impl Caller for Asks<'_> {
+    fn sounds(&self, names: Vec<String>) -> Later<'_, Vec<String>> {
+        Box::pin(async move {
+            let mut all = Vec::with_capacity(names.len());
+            for some in names.chunks(NAMES_AT_ONCE) {
+                let some: Vec<String> = some
+                    .iter()
+                    .map(|name| name.chars().take(LONGEST_NAME).collect())
+                    .collect();
+                let asked = json!({"type": "sounds", "names": some});
+                let mut said = match self.ask(asked).await {
+                    Some(Back::Sounds(said)) => said,
+                    _ => Vec::new(),
+                };
+                // Without a sound a name counts by its spelling.
+                said.resize(some.len(), String::new());
+                all.append(&mut said);
+            }
+            all
+        })
+    }
+
+    fn keep(&self, memory: &Memory) {
+        let said = json!({
+            "type": "keep",
+            "request": self.request,
+            "id": self.id,
+            "kept": memory,
+        });
+        let _ = self.program.say.send(said);
     }
 }
 
@@ -277,6 +389,7 @@ mod tests {
 
     use std::net::{IpAddr, SocketAddr};
 
+    use jarvis_tools_spotify::world::Computer;
     use jarvis_tools_web::wire::{Opened, Secure};
 
     use super::*;
@@ -301,11 +414,12 @@ mod tests {
         let (say, mut lines) = mpsc::unbounded_channel();
         let program = Arc::new(Program {
             web: Web::new(Arc::new(Fails), "/nonexistent"),
+            spotify: Spotify::new(Arc::new(Fails), Arc::new(Computer::default())),
             say,
             turns: Semaphore::new(AT_ONCE),
             sessions: Mutex::default(),
             running: Mutex::default(),
-            redirects: Mutex::default(),
+            asked: Mutex::default(),
         });
         program.take(Said::ToolCall {
             request: "r".into(),
