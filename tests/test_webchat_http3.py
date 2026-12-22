@@ -23,10 +23,11 @@ from aioquic.h3.connection import H3_ALPN, ErrorCode, H3Connection
 from aioquic.h3.events import DataReceived, HeadersReceived
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamReset
+from front_program import needs_program, program
 
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
-from jarvis_host.webchat import server, transport
+from jarvis_host.webchat import front, server, transport
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
 from jarvis_host.webchat.server import Server, Site
@@ -45,8 +46,8 @@ from jarvis_host.webchat.transport import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
-    from contextlib import AbstractAsyncContextManager
+    from collections.abc import Callable, Generator, Iterator, Sequence
+    from contextlib import AbstractAsyncContextManager, AbstractContextManager
     from pathlib import Path
 
     from aioquic.asyncio.protocol import QuicStreamHandler
@@ -149,11 +150,33 @@ async def _h3_call(
         return await client.request(method, f"127.0.0.1:{port}", path, headers=headers, body=body)
 
 
+type Secure = TlsHttp3Server | front.FrontServer
+
+
+@contextlib.contextmanager
+def _through_rust(site: Site, cert: Path, key: Path) -> Generator[front.FrontServer]:
+    with front.serve_https(program(), 0, site, cert, key) as srv:
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        yield srv
+
+
+@pytest.fixture(params=["python", pytest.param("rust", marks=needs_program)])
+def serve(
+    request: pytest.FixtureRequest,
+) -> Callable[[Site, Path, Path], AbstractContextManager[Secure]]:
+    """Start either HTTPS server: both must pass every test that takes one."""
+    if request.param == "rust":
+        return _through_rust
+    return lambda site, cert, key: TlsHttp3Server(0, site, cert, key)
+
+
 @pytest.fixture
-def h3_server(tmp_path: Path) -> Iterator[tuple[TlsHttp3Server, Path, str]]:
+def h3_server(
+    tmp_path: Path, serve: Callable[[Site, Path, Path], AbstractContextManager[Secure]]
+) -> Iterator[tuple[Secure, Path, str]]:
     cert, key = ensure_self_signed_cert(tmp_path / "tls", ("chat.example.test",))
     site = Site("", tmp_path, ChatService(_model()))
-    with TlsHttp3Server(0, site, cert, key) as srv:
+    with serve(site, cert, key) as srv:
         yield srv, cert, srv.site.origin
 
 
@@ -188,7 +211,7 @@ def test_encode_http1_request_rejects_smuggling(bad_headers: list[tuple[bytes, b
 
 
 def test_http3_serves_status_and_streams_ndjson_reply(
-    h3_server: tuple[TlsHttp3Server, Path, str],
+    h3_server: tuple[Secure, Path, str],
 ) -> None:
     srv, cert, origin = h3_server
     headers, body = asyncio.run(_h3_call(srv.port, cert, "GET", "/api/status"))
@@ -237,7 +260,7 @@ def test_http3_serves_status_and_streams_ndjson_reply(
 
 
 def test_http2_and_http1_tls_serve_and_advertise_alt_svc(
-    h3_server: tuple[TlsHttp3Server, Path, str],
+    h3_server: tuple[Secure, Path, str],
 ) -> None:
     srv, cert, origin = h3_server
     ssl_ctx = ssl.create_default_context(cafile=str(cert))
@@ -272,6 +295,57 @@ def test_http2_and_http1_tls_serve_and_advertise_alt_svc(
         assert resp1.headers["alt-svc"] == f'h3=":{srv.port}"; ma=86400'
         assert resp1.json()["online"] is True
         assert srv.server_address == ("127.0.0.1", srv.port)
+
+
+def test_a_body_past_the_limit_is_refused_and_one_within_it_is_passed_on(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    serve: Callable[[Site, Path, Path], AbstractContextManager[Secure]],
+) -> None:
+    for module in (transport, front):
+        monkeypatch.setattr(module, "MAX_IMAGE_BYTES", 1000)
+    cert, key = ensure_self_signed_cert(tmp_path / "tls")
+    context = ssl.create_default_context(cafile=str(cert))
+    with (
+        serve(Site("", tmp_path, ChatService(_model())), cert, key) as srv,
+        httpx.Client(http2=True, verify=context, trust_env=False) as client,
+    ):
+        for size, status in ((1000, 403), (1001, 413)):  # 403: it names no origin of the site
+            reply = client.post(f"{srv.site.origin}/api/image", content=b"x" * size)
+            assert reply.status_code == status
+            headers, _ = asyncio.run(
+                _h3_call(srv.port, cert, "POST", "/api/image", body=b"x" * size)
+            )
+            assert headers[":status"] == str(status)
+
+
+def test_a_request_the_server_drops_is_a_bad_gateway(
+    h3_server: tuple[Secure, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    srv, cert, origin = h3_server
+
+    def drop(_self: Server, request: socket.socket, _address: tuple[str, int]) -> None:
+        request.close()
+
+    monkeypatch.setattr(Server, "process_request", drop)
+    context = ssl.create_default_context(cafile=str(cert))
+    with httpx.Client(http2=True, verify=context, trust_env=False) as client:
+        assert client.get(f"{origin}/api/me").status_code == 502
+    headers, _ = asyncio.run(_h3_call(srv.port, cert, "GET", "/api/me"))
+    assert headers[":status"] == "502"
+
+
+def test_a_client_that_names_only_unknown_protocols_gets_http1(
+    h3_server: tuple[Secure, Path, str],
+) -> None:
+    srv, cert, _origin = h3_server
+    context = ssl.create_default_context(cafile=str(cert))
+    context.set_alpn_protocols(["spdy/1"])
+    raw = socket.create_connection(("127.0.0.1", srv.port), timeout=5)
+    with context.wrap_socket(raw, server_hostname="127.0.0.1") as client:
+        assert client.selected_alpn_protocol() is None
+        client.sendall(f"GET /mark.svg HTTP/1.1\r\nHost: 127.0.0.1:{srv.port}\r\n\r\n".encode())
+        assert client.recv(4096).startswith(b"HTTP/1.1 200 OK\r\n")
 
 
 def test_san_entries_and_header_validation_cover_edge_cases() -> None:
@@ -490,13 +564,16 @@ class _FakeWriter:
 
 
 def test_h3_and_h2_error_paths_and_server_close(
-    h3_server: tuple[TlsHttp3Server, Path, str],
+    h3_server: tuple[Secure, Path, str],
     tmp_path: Path,
 ) -> None:
     srv, cert, _origin = h3_server
 
-    bad_headers, _ = asyncio.run(_h3_call(srv.port, cert, "GET", "relative-no-slash"))
-    assert bad_headers[":status"] == "400"
+    bad_headers = asyncio.run(_h3_refusal(srv.port, cert, "relative-no-slash"))
+    # RFC 9114, 4.1.2: a malformed request is a stream error; Python's library left it to us.
+    malformed = {":reset": str(int(ErrorCode.H3_MESSAGE_ERROR))}
+    assert bad_headers == malformed or bad_headers[":status"] == "400"
+    assert (bad_headers == malformed) == isinstance(srv, front.FrontServer)
 
     def exercise_h2(backend: Server) -> None:
         writer = _FakeWriter()
@@ -553,8 +630,10 @@ class _Replies:
 
 @pytest.fixture
 def replies_server(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[tuple[TlsHttp3Server, Path, _Replies]]:
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    serve: Callable[[Site, Path, Path], AbstractContextManager[Secure]],
+) -> Iterator[tuple[Secure, Path, _Replies]]:
     replies = _Replies()
 
     class _Bodies(BaseHTTPRequestHandler):
@@ -592,7 +671,7 @@ def replies_server(
     monkeypatch.setattr(server, "Handler", _Bodies)
     cert, key = ensure_self_signed_cert(tmp_path / "tls")
     site = Site("", tmp_path, ChatService(_model()))
-    with TlsHttp3Server(0, site, cert, key) as srv:
+    with serve(site, cert, key) as srv:
         yield srv, cert, replies
 
 
@@ -668,7 +747,11 @@ class _H2Client:
         self.sock.settimeout(4)
 
 
-def _bridge_tasks(srv: TlsHttp3Server) -> int:
+def _bridge_tasks(srv: Secure) -> int:
+    """Count what the Python server still has under way: the Rust one keeps no task here."""
+    if isinstance(srv, front.FrontServer):
+        return 0
+
     async def count() -> int:
         await asyncio.sleep(0)
         return sum(
@@ -689,7 +772,7 @@ def _eventually(done: Callable[[], bool]) -> bool:
 
 
 def test_http2_slow_reader_gets_a_large_body_whole_with_bounded_buffers(
-    replies_server: tuple[TlsHttp3Server, Path, _Replies],
+    replies_server: tuple[Secure, Path, _Replies],
 ) -> None:
     srv, cert, replies = replies_server
     client = _H2Client(srv.port, cert, f"/big/{BIG}")
@@ -703,7 +786,7 @@ def test_http2_slow_reader_gets_a_large_body_whole_with_bounded_buffers(
 
 
 def test_http2_slow_stream_leaves_another_stream_on_the_connection_alone(
-    replies_server: tuple[TlsHttp3Server, Path, _Replies],
+    replies_server: tuple[Secure, Path, _Replies],
 ) -> None:
     srv, cert, replies = replies_server
     client = _H2Client(srv.port, cert, f"/big/{BIG}")
@@ -734,7 +817,7 @@ def test_http2_slow_stream_leaves_another_stream_on_the_connection_alone(
 
 @pytest.mark.parametrize("path", ["/chunked", "/short"])
 def test_http2_resets_a_reply_cut_short(
-    replies_server: tuple[TlsHttp3Server, Path, _Replies], path: str
+    replies_server: tuple[Secure, Path, _Replies], path: str
 ) -> None:
     srv, cert, _replies = replies_server
     client = _H2Client(srv.port, cert, path)
@@ -746,7 +829,7 @@ def test_http2_resets_a_reply_cut_short(
 
 @pytest.mark.parametrize("how", ["reset", "disconnect"])
 def test_http2_abort_mid_body_leaves_nothing_waiting(
-    replies_server: tuple[TlsHttp3Server, Path, _Replies], how: str
+    replies_server: tuple[Secure, Path, _Replies], how: str
 ) -> None:
     srv, cert, replies = replies_server
     client = _H2Client(srv.port, cert, f"/big/{BIG}")
@@ -764,7 +847,7 @@ def test_http2_abort_mid_body_leaves_nothing_waiting(
 
 
 def test_http2_connection_stays_while_a_reply_is_still_being_sent(
-    replies_server: tuple[TlsHttp3Server, Path, _Replies], monkeypatch: pytest.MonkeyPatch
+    replies_server: tuple[Secure, Path, _Replies], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(transport, "TCP_IDLE_S", 0.5)
     srv, cert, _replies = replies_server
@@ -804,6 +887,13 @@ class _HeldH3Client(_H3Client):
         self.transmit()
 
 
+async def _h3_refusal(port: int, cert: Path, path: str) -> dict[str, str]:
+    async with _h3_connect(port, cert) as client:
+        assert isinstance(client, _HeldH3Client)
+        headers, _ = await client.request("GET", f"127.0.0.1:{port}", path)
+        return headers
+
+
 async def _h3_stall(replies: _Replies) -> None:
     """Wait until the handler can write no more."""
     deadline = time.monotonic() + 3
@@ -821,7 +911,7 @@ def _h3_connect(port: int, certfile: Path) -> AbstractAsyncContextManager[QuicCo
 
 
 def test_http3_slow_reader_gets_a_large_body_whole_with_bounded_buffers(
-    replies_server: tuple[TlsHttp3Server, Path, _Replies],
+    replies_server: tuple[Secure, Path, _Replies],
 ) -> None:
     srv, cert, replies = replies_server
 
@@ -844,7 +934,7 @@ def test_http3_slow_reader_gets_a_large_body_whole_with_bounded_buffers(
 
 @pytest.mark.parametrize("path", ["/chunked", "/short"])
 def test_http3_resets_a_reply_cut_short(
-    replies_server: tuple[TlsHttp3Server, Path, _Replies], path: str
+    replies_server: tuple[Secure, Path, _Replies], path: str
 ) -> None:
     srv, cert, _replies = replies_server
 
@@ -858,7 +948,7 @@ def test_http3_resets_a_reply_cut_short(
 
 
 def test_http3_cancelled_download_leaves_nothing_waiting(
-    replies_server: tuple[TlsHttp3Server, Path, _Replies],
+    replies_server: tuple[Secure, Path, _Replies],
 ) -> None:
     srv, cert, replies = replies_server
 
@@ -872,6 +962,10 @@ def test_http3_cancelled_download_leaves_nothing_waiting(
             await _h3_stall(replies)
             assert not replies.released.is_set()
             client.cancel_download()
+            if isinstance(srv, front.FrontServer):
+                # Its library sees the stop once the connection has window again, which a client
+                # grants for what it drops: this one must first read what it was sent.
+                client.release()
             assert await asyncio.to_thread(replies.released.wait, 3)
             assert await asyncio.to_thread(_eventually, lambda: _bridge_tasks(srv) == 0)
             download.cancel()

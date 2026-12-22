@@ -77,3 +77,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0066](0066-web-workspace.md) | One Web workspace and verified site releases (amends 0042 and 0051) | proposed · amended by 0067 |
 | [0067](0067-the-workspace-is-the-limit.md) | The workspace is the limit in Jarvis Web (amends 0042 and 0066) | accepted |
 | [0068](0068-one-contract-folder.md) | Write what Rust, Python and the web page share once, in `contracts/` | accepted |
+| [0070](0070-the-web-server-moves-to-rust.md) | Move the web server to Rust one group of addresses at a time, behind a program that holds the address (amends 0048) | accepted |

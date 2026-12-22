@@ -36,6 +36,7 @@ from jarvis.addresses import (
 from jarvis.bounds import MAX_SPEECH_SPEED, MIN_SPEECH_SPEED
 from jarvis.config_merge import changed_since, merge_toml
 from jarvis.config_testers import TestersConfig, check_client_temp_dir, normalize_server_url
+from jarvis.config_webchat import WebchatConfig
 from jarvis.filedefaults import (
     DEFAULT_WORKSPACE,
     DESKTOP_SETTINGS,
@@ -1316,6 +1317,7 @@ class Config(_Section):
     boundaries: BoundariesConfig = Field(default_factory=BoundariesConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
     logging: logfiles.LoggingConfig = Field(default_factory=logfiles.LoggingConfig)
+    webchat: WebchatConfig = Field(default_factory=WebchatConfig)
     update: UpdateConfig = Field(default_factory=UpdateConfig)
     plugins: PluginsConfig = Field(default_factory=PluginsConfig)
     testers: TestersConfig = Field(default_factory=TestersConfig)

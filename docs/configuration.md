@@ -1354,6 +1354,15 @@ the hidden files under home stay shut unless you open them.
 
 `jarvisctl forget --everything` deletes everything Jarvis kept about you at once ([privacy](privacy.md#removing-it)).
 
+## `[webchat]`: the server at Jarvis Web's address
+
+`jarvisctl webchat serve` reads this section when it starts ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)).
+
+| Key | Default | Allowed | What it does |
+|---|---|---|---|
+| `server` | `"python"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-web` holds the address and hands on to the Python server what it does not answer itself. Without a usable program the Python server serves alone and the log says why. |
+| `program` | `""` | a path | The `jarvis-web` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. |
+
 ## `[testers]`: tester accounts and their limits
 
 Only the web chat's backend reads this section ([ADR 0061](adr/0061-testers-run-jarvis-on-their-own-computer.md)).
