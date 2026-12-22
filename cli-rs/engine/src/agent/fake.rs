@@ -26,6 +26,8 @@ type Runs = Box<dyn FnMut(&World, &str, &Value) -> Value>;
 pub struct Fake {
     pub world: Rc<World>,
     pub conv: Conversation,
+    /// Answers every request for a summary, apart from the script.
+    pub notes: Option<Value>,
     pub script: RefCell<Script>,
     pub runs: Runs,
     pub settings: Settings,
@@ -77,6 +79,7 @@ pub fn chat(answers: Vec<Value>) -> (Runtime<Fake>, Rc<World>) {
     let fake = Fake {
         world: world.clone(),
         conv: Conversation::new(std::path::Path::new("."), "low", 0.0),
+        notes: None,
         script: RefCell::new(answers.into_iter().map(Ok).collect()),
         runs: Box::new(|_, _, _| json!({"ok":true,"text":"Done.","started":true})),
         settings: Settings::default(),
@@ -123,6 +126,13 @@ impl Model for Fake {
         delta: &mut dyn FnMut(Value),
         _timeout: Duration,
     ) -> Result<Value, ModelError> {
+        if let Some(notes) = &self.notes
+            && body["messages"][0]["content"]
+                .as_str()
+                .is_some_and(|text| text.starts_with("Write the notes"))
+        {
+            return Ok(notes.clone());
+        }
         self.world.asked.borrow_mut().push(body);
         let answer = self
             .script

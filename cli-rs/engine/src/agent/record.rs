@@ -146,12 +146,14 @@ impl<H: Host> Runtime<H> {
             let thought: String = state.thought.trim().chars().take(MAX_THOUGHT).collect();
             last["thought"] = json!(redacted(&thought));
         }
-        if state.pictures
-            && let Some(last) = self.host.conversation_mut().data["turns"]
-                .as_array_mut()
-                .and_then(|v| v.last_mut())
+        if let Some(last) = self.host.conversation_mut().data["turns"]
+            .as_array_mut()
+            .and_then(|v| v.last_mut())
         {
-            last["pictures"] = json!(true);
+            last["private"] = json!(state.private);
+            if state.pictures {
+                last["pictures"] = json!(true);
+            }
         }
         if let Some(kind) = unfinished
             && let Some(last) = self.host.conversation_mut().data["turns"]

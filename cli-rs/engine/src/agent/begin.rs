@@ -9,6 +9,8 @@ pub struct Asked<'a> {
     pub typed: &'a str,
     /// What came with it from elsewhere.
     pub references: &'a [String],
+    /// Words of the program around the engine. Only the model reads them, and they are not saved.
+    pub beside: &'a str,
     pub submission: Submission,
 }
 
@@ -21,6 +23,27 @@ pub(super) enum Begin<'a> {
         finished: HashMap<String, Value>,
         elapsed: Duration,
     },
+}
+
+/// The request, then what the program around the engine adds to it.
+fn with(prompt: String, beside: &str) -> String {
+    if beside.is_empty() {
+        return prompt;
+    }
+    format!("{prompt}\n\n{beside}")
+}
+
+impl Progress {
+    /// What the request changed and what was seen of it.
+    pub(super) fn proof(&self) -> Value {
+        let mut proof = self.guard.seen();
+        let mut changed = self.state.touched.clone();
+        changed.sort();
+        changed.dedup();
+        proof["changed"] = json!(changed);
+        proof["open_tasks"] = json!(self.state.pending);
+        proof
+    }
 }
 
 impl<H: Host> Runtime<H> {
@@ -52,7 +75,10 @@ impl<H: Host> Runtime<H> {
             } => {
                 self.host.verify_revision()?;
                 progress.messages[0] = json!({"role":"system","content":self.system_prompt()});
-                progress.prompt = self.prompt(asked.input, &progress.state.media);
+                progress.prompt = with(
+                    self.prompt(asked.input, &progress.state.media),
+                    asked.beside,
+                );
                 progress.messages[1] =
                     self.first_message(&progress.prompt, &asked.submission.pictures)?;
                 if pending(&progress.messages).is_some() {
@@ -119,6 +145,7 @@ impl<H: Host> Runtime<H> {
             input,
             typed,
             references,
+            beside,
             submission,
         } = asked;
         progress.given = references.len();
@@ -150,6 +177,7 @@ impl<H: Host> Runtime<H> {
             );
             progress.prompt = self.prompt(input, &progress.state.media);
         }
+        progress.prompt = with(std::mem::take(&mut progress.prompt), beside);
         let first = self.first_message(&progress.prompt, &submission.pictures)?;
         progress.messages.push(first);
         progress.guard = claims::Guard::after(self.host.conversation().turns());
@@ -161,6 +189,7 @@ impl<H: Host> Runtime<H> {
             progress.guard.observe("run_command", &args, &result);
             let output = result["text"].as_str().unwrap_or_default().to_owned();
             progress.state.results.push(output.clone());
+            progress.state.private = true;
             // The user asked for the command, not for anything its output says.
             progress.state.outside.push(output);
         }

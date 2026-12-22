@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import logging
 import queue
-import re
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final, Protocol
@@ -49,8 +48,6 @@ PROGRESS_S: Final = 0.2
 LONGEST_KEY: Final = 64
 # The engine's name of a tool, where the page and the chat's steps know it by another.
 STEP_NAMES: Final = {"list_files": "list_dir", "read_guide": "read_skill"}
-# How the model reads a result; the page shows what is inside.
-_WRAPPED: Final = re.compile(r'\A<data origin="[a-z_]+">(?:\[S\d+\] )?(.*)</data>\Z', re.DOTALL)
 _LAST_WORDS: Final = frozenset({"event", "audit", "steered", "alive"})
 OWN_TOOLS: Final = frozenset({"no_action", "todo_write", "use_tools"})
 _ENDED: Final = {
@@ -252,10 +249,6 @@ class EngineLines:
         if type(made) is int and isinstance(ms, int | float) and ms > 0:
             self._written[0] += made
             self._written[1] += ms
-        if spent.prompt:
-            used = min(spent.prompt + spent.completion, self.window)
-            meter = {"used": used, "window": self.window, "estimated": False}
-            self._tell({"context": {**meter, "prompt_tokens": min(spent.prompt, used)}})
         thought = answer.get("reasoning_content")
         if isinstance(thought, str):
             self.steps.progress(Progress("thinking", 0, call.took))
@@ -311,13 +304,12 @@ class EngineLines:
     def _event(self, message: dict[str, Any]) -> None:
         event = obj(message.get("event"))
         kind = event.get("type")
-        if kind == "tool_start":
-            name = event.get("name")
-            key = next((k for k in self._unstarted if self._calls[k][0] == name), "")
-            if key:
-                self._started(key)
-        elif kind == "tool":
+        if kind == "call":
+            self._started(str(event.get("id", "")))
+        elif kind == "result":
             self._ended(event)
+        elif kind == "context":
+            self._meter(event)
         elif kind == "plan":
             rows = [
                 {"content": row.get("content"), "status": row.get("status")}
@@ -327,9 +319,16 @@ class EngineLines:
         elif kind == "progress" and event.get("phase") == "compacting":
             self._show({"kind": "status", "label": COMPACTING["memory_summarizing"]})
         elif kind == "compacted":
-            self._tell({"compacted": {k: v for k, v in event.items() if k != "type"}})
+            after = {key: event.get(key) for key in ("before", "after", "failed")}
+            self._tell({"compacted": {**after, "conversation": event.get("of") == "chat"}})
+
+    def _meter(self, event: dict[str, Any]) -> None:
+        used, window = event.get("used"), event.get("window")
+        self._tell({"context": {"used": used, "window": window, "estimated": self._answers == 0}})
 
     def _started(self, key: str) -> None:
+        if key not in self._unstarted:  # no call of the model's last answer
+            return
         self._unstarted.remove(key)
         name, args = self._calls[key]
         if name in OWN_TOOLS:
@@ -339,7 +338,7 @@ class EngineLines:
         self._show(self.steps.event({"event": "tool_call", "op": op, "action": key, "args": args}))
 
     def _ended(self, event: dict[str, Any]) -> None:
-        key, outcome = str(event.get("id", "")), _outcome(event)
+        key, outcome = str(event.get("id", "")), str(event.get("outcome", ""))
         if key not in self._calls:
             return
         name, args = self._calls[key]
@@ -348,7 +347,7 @@ class EngineLines:
         if key in self._unstarted:
             self._started(key)
         op, ok = STEP_NAMES.get(name, name), outcome == "ok"
-        text = _WRAPPED.sub(r"\1", str(event.get("detail", "")))
+        text = str(event.get("text", ""))
         self._private = True
         code = _category(event, outcome)
         self._outcomes[code] = self._outcomes.get(code, 0) + 1
@@ -473,17 +472,6 @@ def _arguments(function: Mapping[str, object]) -> dict[str, Any]:
         return obj(json.loads(str(function.get("arguments") or "{}")))
     except ValueError, RecursionError:
         return {}
-
-
-def _outcome(event: Mapping[str, object]) -> str:
-    """Return how a call ended, by the keys of `_ENDED`."""
-    if event.get("ok") is True:
-        return "ok"
-    reason = str(event.get("reason") or "")
-    if reason in {"cancelled", "uncertain"}:
-        return reason
-    refused = {"denied", "blocked", "duplicate", "invalid_arguments", "edit_scope", "refused"}
-    return "blocked" if reason in refused else "failed"
 
 
 def _category(event: Mapping[str, object], outcome: str) -> str:

@@ -1,6 +1,6 @@
 //! Check answer text against the tools that actually ran in this turn.
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{collections::HashSet, sync::LazyLock};
 
 macro_rules! pattern {
@@ -91,7 +91,10 @@ impl Guard {
         if name == "web_search" && ok {
             self.sources += result["read"].as_u64().unwrap_or(0) as usize;
         }
-        if spec["effect"] != true && name != "preview_inspect" {
+        // A tool of the other side in the group `preview` looks at a page as well.
+        let defined = self.given.defined(name).is_some();
+        let page = name.starts_with("preview_") || defined && spec["group"] == "preview";
+        if spec["effect"] != true && name != "preview_inspect" && !page {
             return;
         }
         // A successful retry can resolve that failure, never a failure on another target.
@@ -100,7 +103,7 @@ impl Guard {
             .find_map(|key| args[*key].as_str())
             .unwrap_or_default();
         // Each look at a preview gets a new handle, so any later one that works settles it.
-        let attempt = if name.starts_with("preview_") {
+        let attempt = if page {
             ("preview".to_owned(), String::new())
         } else {
             (name.to_owned(), target.to_owned())
@@ -113,14 +116,15 @@ impl Guard {
                 self.built = ok;
             }
         }
-        if name.starts_with("preview_") && name != "preview_close" {
+        if page && name != "preview_close" {
             self.watched = ok;
         }
         if !ok && refused_early(result) {
             return; // It never ran. A corrected call is a new attempt.
         }
         if ok {
-            if name == "write_file" {
+            let files = matches!(spec["origin"].as_str(), Some("file" | "shell"));
+            if name == "write_file" || defined && !page && spec["effect"] == true && files {
                 self.tested = false;
                 self.built = false;
                 self.watched = false;
@@ -144,6 +148,18 @@ impl Guard {
             self.missed.insert(attempt);
             self.uncertain |= result["uncertain"] == true;
         }
+    }
+
+    /// What was seen of the work, for whoever decides on it without the model's own words.
+    pub fn seen(&self) -> Value {
+        let mut failed: Vec<_> = self
+            .missed
+            .iter()
+            .map(|(name, target)| json!({"name":name,"target":crate::redacted(target)}))
+            .collect();
+        failed.sort_by_key(Value::to_string);
+        json!({"tested":self.tested,"built":self.built,"previewed":self.watched,
+            "uncertain":self.uncertain,"failed":failed})
     }
 
     pub fn review(&self, reply: &str) -> Result<String, String> {

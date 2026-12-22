@@ -245,6 +245,9 @@ impl<H: Host> Runtime<H> {
             .or_else(|| response["usage"]["prompt_tokens"].as_u64())
         {
             ui.emit(json!({"type":"status","background":true,"context_pct":(used.saturating_mul(100)/self.context.max(1) as u64).min(100)}));
+            if self.abilities.steps {
+                ui.emit(json!({"type":"context","used":used,"window":self.context}));
+            }
         }
         let choice = &response["choices"][0];
         let cut = choice["finish_reason"] == "length";
@@ -290,6 +293,11 @@ impl<H: Host> Runtime<H> {
         }
         let thought = msg["reasoning_content"].as_str().filter(|s| !s.is_empty());
         state.thought = thought.unwrap_or_default().to_owned();
+        if self.abilities.steps
+            && let Some(thought) = thought
+        {
+            ui.emit(json!({"type":"thinking","text":redacted(thought)}));
+        }
         let tools = msg["tool_calls"].as_array().map_or(&[][..], Vec::as_slice);
         if tools.is_empty() {
             // Told that it made a figure up, the model insists it looked. So the draft goes,
@@ -487,6 +495,10 @@ impl<H: Host> Runtime<H> {
             let tool_started = self.host.instant();
             if self.abilities.progress && allowed && fresh && name != "no_action" {
                 ui.emit(json!({"type":"progress","phase":"tool","name":name}));
+            }
+            if self.abilities.steps && kept.is_none() && name != "no_action" {
+                let args = masked(&self.host.shown_args(&args));
+                ui.emit(json!({"type":"call","id":uid,"name":name,"args":args}));
             }
             if self.abilities.activity && name != "no_action" {
                 ui.emit(json!({"type":"tool_start","name":name,"path":args["path"],"mode":args["mode"],"trusted":self.host.access() && self.host.allowed()}));
@@ -695,6 +707,8 @@ impl<H: Host> Runtime<H> {
                 } else {
                     "file"
                 };
+                state.private |= name != "read_guide"
+                    && matches!(origin, "file" | "shell" | "pc_audio" | "transcript");
                 if defined.is_some() && !matches!(origin, "file" | "shell")
                     || origin == "web"
                     || origin == "spotify"
@@ -737,6 +751,18 @@ impl<H: Host> Runtime<H> {
             self.receipts.push(public_receipt(&receipt));
             if let Some(checks) = result["checks"].as_array() {
                 self.checks = checks.clone();
+            }
+            if self.abilities.steps && name != "no_action" {
+                let seconds = self
+                    .host
+                    .instant()
+                    .duration_since(tool_started)
+                    .as_secs_f64();
+                let text: String = raw_text.chars().take(20000).collect();
+                ui.emit(json!({"type":"result","id":uid,"name":name,"ok":ok,
+                    "outcome":display_outcome(&receipt),"reason":receipt["reason"],
+                    "exit_code":result["exit_code"],"text":redacted(&text),
+                    "seconds":(seconds * 10.).round() / 10.}));
             }
             let interrupted = self.abilities.progress && cancel.load(Ordering::Acquire);
             if !self.abilities.progress {

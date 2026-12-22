@@ -26,6 +26,7 @@ fn resume(rt: &mut Runtime<Fake>, state: Value, finished: &[(&str, Value)]) -> R
         input: "Write the plan",
         typed: "Write the plan",
         references: &[],
+        beside: "",
         submission: Submission::default(),
     };
     rt.resume(state, since, asked, &go, &mut ui)
@@ -377,6 +378,7 @@ fn the_words_of_the_user_come_from_the_program_and_are_never_lost() {
             input: "Paint it",
             typed: "Paint it",
             references: &page,
+            beside: "",
             submission: Submission::default(),
         };
         let done = rt.resume(state, since, asked, &go, &mut person(|_| "once"));
@@ -414,6 +416,7 @@ fn with_words(rt: &mut Runtime<Fake>, state: Value, cancel: bool) -> Result<Stri
         input: "Write the plan",
         typed: "Write the plan",
         references: &[],
+        beside: "",
         submission: Submission::default(),
     };
     let cancel = AtomicBool::new(cancel);
@@ -621,6 +624,7 @@ fn no_note_is_saved_unseen_once_the_model_saw_a_picture() {
         input: "Write the plan",
         typed: "Write the plan",
         references: &[],
+        beside: "",
         submission: Submission {
             pictures: vec![picture.into()],
             originals: vec![],
@@ -630,4 +634,41 @@ fn no_note_is_saved_unseen_once_the_model_saw_a_picture() {
     rt.resume(todays(), Since::default(), asked, &go, &mut ui)
         .unwrap();
     refused(&world);
+}
+
+#[test]
+fn a_summary_tells_how_much_room_it_made() {
+    let told = |answers: Vec<Value>, history: usize| {
+        let (mut rt, _) = chat(answers);
+        rt.abilities.steps = true;
+        rt.context = 32768;
+        rt.host.notes = Some(say("## Requests\nRead the tides.\n## Files\n- Read some."));
+        for n in 0..history {
+            let reply = format!("Reply {n}. {}", "tide ".repeat(3000));
+            rt.host.conv.append("Tell me", &reply, vec![], "", "", 0.);
+        }
+        rt.host.runs = Box::new(
+            |_, _, args| json!({"ok":true,"text":format!("{args} high water ").repeat(600)}),
+        );
+        let mut ui = person(|_| "once");
+        let go = AtomicBool::new(false);
+        rt.turn("Go on", &go, &mut ui).unwrap();
+        let mut told =
+            ui.1.into_iter()
+                .filter(|event| event["type"] == "compacted");
+        told.next().expect("a summary")
+    };
+    let read = |n: usize| calls(&[("read_file", json!({"path":format!("{n}.md")}))]);
+    let earlier = told(vec![say("Done.")], 6);
+    let work = told((0..20).map(read).chain([say("Done.")]).collect(), 0);
+    for (event, of) in [(earlier, "chat"), (work, "work")] {
+        assert_eq!(
+            (&event["of"], &event["failed"]),
+            (&json!(of), &json!(false))
+        );
+        assert!(
+            event["before"].as_u64() > event["after"].as_u64(),
+            "{event}"
+        );
+    }
 }

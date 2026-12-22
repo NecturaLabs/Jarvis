@@ -38,7 +38,7 @@ pub use checkpoint::{Since, Unreadable, shorten};
 use checkpoint::{interrupted, pending};
 use dispatch::page_address;
 pub use receipts::display_outcome;
-use receipts::{denial, local_receipt, public_receipt, tool_event, tool_receipt};
+use receipts::{denial, local_receipt, masked, public_receipt, tool_event, tool_receipt};
 use replies::{
     ANSWER_RECORDED, Draft, TYPED_COMMAND, explicit_answer, guessed, measured_completion,
     picture_message, second_try, typed_call,
@@ -120,6 +120,8 @@ pub struct Runtime<H> {
     pub checks: Vec<Value>,
     /// Tools the program defines itself.
     pub given: Given,
+    /// What the last request changed and what was seen of it.
+    pub proof: Value,
     pub context: usize,
     pub selected: Option<String>,
     /// When this process took the request up.
@@ -147,6 +149,7 @@ impl<H: Host> Runtime<H> {
             outcome: String::new(),
             given_back: false,
             given: Given::default(),
+            proof: Value::Null,
             context: 49152,
             selected: None,
             started: Instant::now(),
@@ -344,13 +347,22 @@ impl<H: Host> Runtime<H> {
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<String> {
-        self.begin_turn(typed);
         let asked = Asked {
             input,
             typed,
             references,
+            beside: "",
             submission,
         };
+        self.turn_with(asked, cancel, ui)
+    }
+    pub fn turn_with(
+        &mut self,
+        asked: Asked<'_>,
+        cancel: &AtomicBool,
+        ui: &mut dyn Interaction,
+    ) -> Result<String> {
+        self.begin_turn(asked.typed);
         self.answer(Progress::default(), Begin::New(asked), cancel, ui)
     }
 
@@ -362,6 +374,7 @@ impl<H: Host> Runtime<H> {
         ui: &mut dyn Interaction,
     ) -> Result<String> {
         let result = self.generate(&mut progress, begin, cancel, ui);
+        self.proof = progress.proof();
         if result.is_err()
             && let Err(error) = self.keep_unfinished(progress, cancel.load(Ordering::Acquire), ui)
         {
@@ -461,6 +474,7 @@ impl<H: Host> Runtime<H> {
             input: text,
             typed: text,
             references: &[],
+            beside: "",
             submission: Submission::default(),
         });
         let reply = self.answer(progress, begin, cancel, ui)?;
@@ -469,6 +483,7 @@ impl<H: Host> Runtime<H> {
     /// Summarize older turns before or during a request. Either way the request goes on.
     fn compact_earlier(&mut self, cancel: &AtomicBool, ui: &mut dyn Interaction) -> Result<()> {
         ui.emit(json!({"type":"progress","phase":"compacting"}));
+        let before = self.context_estimate().used;
         let text = match self.compact("", cancel) {
             Ok(true) => "Conversation compacted",
             Ok(false) => return Ok(()),
@@ -482,6 +497,10 @@ impl<H: Host> Runtime<H> {
             }
         };
         let quiet = text == "Conversation compacted";
+        if self.abilities.steps {
+            let after = self.context_estimate().used;
+            ui.emit(json!({"type":"compacted","of":"chat","before":before,"after":after,"failed":!quiet}));
+        }
         let mut notice = json!({"type":"notice","text":text,"quiet":quiet});
         if quiet {
             notice["summary"] = self.host.conversation().data["summary"].clone();

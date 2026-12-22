@@ -223,7 +223,7 @@ class EngineSandbox:
                 "unattended": True,
                 "waits": True,
                 "streams": True,
-                "activity": True,
+                "steps": True,
                 "checkpoints": True,
             },
             "limits": {
