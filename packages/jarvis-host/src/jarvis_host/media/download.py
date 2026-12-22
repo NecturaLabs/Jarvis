@@ -79,6 +79,9 @@ MAX_BRIDGED = 64  # connections carried at once
 PARTIAL_PREFIX = ".jarvis-download-"
 STALE_S = DEADLINE_S + 600  # a private folder older than this was left by a job that died
 JOB_FILE, SOCKET_FILE, DONE_FILE, URL_FILE = "job.json", "proxy.sock", "done.txt", "url.txt"
+MAX_LIST_BYTES = 65_536
+# How a file that sandboxed code made is opened: no link is followed and no pipe waited for.
+_READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 Kind = Literal["video", "audio", "watch"]
 NOT_GIVEN = (
     "I only download from an address you said or typed yourself in this request. Say or paste "
@@ -278,10 +281,37 @@ def move_in(made: Path, folder: Path) -> Path:
         return target
 
 
+def is_one_word(url: str) -> bool:
+    """Return whether an address holds no space, line break or other control character."""
+    return url.isprintable() and not any(char.isspace() for char in url)
+
+
+def read_regular(path: Path, limit: int) -> bytes | None:
+    """Return a file that sandboxed code wrote, or None when it is a link, a pipe or too large."""
+    try:
+        fd = os.open(path, _READ)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return None
+        return handle.read(limit)
+
+
+def only_file(folder: Path) -> Path | None:
+    """Return the one file yt-dlp says it made in `folder`, or None when there is not just one."""
+    listed = (read_regular(folder / DONE_FILE, MAX_LIST_BYTES) or b"").decode(errors="replace")
+    made = [Path(line) for line in listed.splitlines() if line.strip()]
+    if len(made) != 1 or made[0].parent != folder or not regular_file(made[0]):
+        return None
+    return made[0]
+
+
 def regular_file(path: Path) -> bool:
     """Return whether `path` is a regular file, not a link; one is made readable to other apps."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(path, _READ)
     except OSError:
         return False
     try:
@@ -397,6 +427,13 @@ def _pump(source: socket.socket, sink: socket.socket) -> None:
                 end.shutdown(socket.SHUT_RDWR)
 
 
+def _write_new(path: Path, text: str) -> None:
+    """Write a file where nothing is yet: never through a link that sandboxed code left there."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+    with os.fdopen(os.open(path, flags, 0o600), "w", encoding="utf-8") as file:
+        file.write(text)
+
+
 def run_job(  # ruff: ignore[too-many-parameters] - the job, and where and how it runs
     url: str,
     argv: list[str],
@@ -421,15 +458,13 @@ def run_job(  # ruff: ignore[too-many-parameters] - the job, and where and how i
         bridge = Bridge(bridged / SOCKET_FILE, port)
         bridge.start()
         undo.callback(bridge.stop)
-        (partial / URL_FILE).write_text(url + "\n", encoding="utf-8")
+        _write_new(partial / URL_FILE, url + "\n")
         plan = {"argv": argv, "env": job_environment(proxy.url(BRIDGE_PORT))}
         # The bridge removes the job as it reads it; one it never read (an earlier try that did
         # not start) holds a credential that is no longer valid, and goes either way.
         (partial / JOB_FILE).unlink(missing_ok=True)
         undo.callback((partial / JOB_FILE).unlink, missing_ok=True)
-        fd = os.open(partial / JOB_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as file:
-            json.dump(plan, file)
+        _write_new(partial / JOB_FILE, json.dumps(plan))
         unit = f"jarvis-download-{os.getpid()}-{int(time.monotonic() * 1000)}"
         return run(sandboxed(partial, bridged, unit, deadline_s), unit, deadline_s, KEEP_OUTPUT)
 
@@ -539,15 +574,11 @@ class Downloads:
             why = reason(ran.status, ran.output)
             log.warning("yt-dlp ended %s: %s", ran.status, why)
             return f"I couldn't download that {what}: {why}."
-        try:
-            listed = (partial / DONE_FILE).read_text(encoding="utf-8").splitlines()
-        except OSError:
-            listed = []
-        made = [Path(line) for line in listed if line.strip()]
-        if len(made) != 1 or made[0].parent != partial or not regular_file(made[0]):
-            log.warning("yt-dlp ended with %d files listed, not one", len(made))
+        made = only_file(partial)
+        if made is None:
+            log.warning("yt-dlp did not end with one file")
             return f"I couldn't download that {what}: it was not one {what}."
-        target = move_in(made[0], job.folder)
+        target = move_in(made, job.folder)
         return f"The {what} is downloaded: {target.stem}, in {_shown(job.folder)}."
 
     def operations(self) -> Sequence[Operation]:

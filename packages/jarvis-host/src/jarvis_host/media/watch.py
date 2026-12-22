@@ -32,7 +32,6 @@ import math
 import os
 import re
 import shutil
-import stat
 import tempfile
 import threading
 import time
@@ -421,22 +420,9 @@ def frames_command(source: str, moments: Sequence[float], folder: Path) -> list[
     return argv
 
 
-def _regular(path: Path, limit: int) -> bytes | None:
-    """Return a file the sandbox wrote, read without following a link, or None."""
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-    except OSError:
-        return None
-    with os.fdopen(fd, "rb") as handle:
-        info = os.fstat(handle.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
-            return None
-        return handle.read(limit)
-
-
 def _sound(path: Path) -> array[int]:
     """Return the samples FFmpeg wrote, or none when it wrote nothing."""
-    return samples_of(_regular(path, (MAX_WATCH_S + 60) * SAMPLE_RATE * 2) or b"")
+    return samples_of(download.read_regular(path, (MAX_WATCH_S + 60) * SAMPLE_RATE * 2) or b"")
 
 
 def _reason(status: int | None, output: str) -> str:
@@ -447,7 +433,7 @@ def _reason(status: int | None, output: str) -> str:
 
 def _cuts(path: Path) -> int:
     """Return how many frames started a new shot, from FFmpeg's `metadata=print` file."""
-    data = _regular(path, 16 * 1024 * 1024) or b""
+    data = download.read_regular(path, 16 * 1024 * 1024) or b""
     return data.count(b"pts_time:")
 
 
@@ -551,7 +537,7 @@ class Watcher:
         """
         source = str(args["source"]).strip()
         link = urlsplit(source).scheme in {"http", "https"}
-        if not link and "://" in source:
+        if ("://" in source and not link) or (link and not download.is_one_word(source)):
             msg = "only a web address (http or https) or a video file on this PC can be watched."
             raise OperationRefusedError(msg)
         # A download and minutes of the PC's time: only for the owner, never PC audio alone.
@@ -613,14 +599,12 @@ class Watcher:
     def _watched(self, url: str, opened: tuple[int, Path] | None, args: dict[str, Any]) -> Result:
         work = self._work()
         _sweep(work)
-        folder = Path(tempfile.mkdtemp(prefix="watch-", dir=work))
+        if opened is None:
+            job, facts = self._download(url, work)
+        else:
+            job, facts = Job(_private(work), *opened), Facts()
+        folder = job.folder
         try:
-            facts = Facts()
-            if opened is None:
-                path, facts = self._download(url, folder)
-                job = Job(folder, None, path)
-            else:
-                job = Job(folder, *opened)
             probe = self._probe(job)
             part = window(probe.duration, args.get("start"), args.get("end"))
             count = min(MAX_FRAMES, max(1, int(args.get("frames") or FRAMES)))
@@ -645,49 +629,50 @@ class Watcher:
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
-    def _download(self, url: str, folder: Path) -> tuple[Path, Facts]:
-        """Download the video at `url` into `folder` and return it with its facts.
+    def _download(self, url: str, work: Path) -> tuple[Job, Facts]:
+        """Download the video at `url` into a private folder in `work`; return it with its facts.
 
-        Raises:
-            OperationError: yt-dlp failed, or did not end with one video.
+        Each try gets a folder of its own: what one left is never written to, read or run again.
+        It raises `OperationError` when yt-dlp failed, or did not end with one video.
         """
+        tried = 1
+        while True:
+            folder = _private(work)
+            try:
+                ran = self._fetch(url, folder, again=tried > 1)
+                checked = ran.status != 0 and download.BOT_CHECK in ran.output.lower()
+                if not checked or tried == DOWNLOAD_TRIES:
+                    path, facts = _fetched(ran, folder)
+                    return Job(folder, None, path), facts
+            except BaseException:
+                shutil.rmtree(folder, ignore_errors=True)
+                raise
+            shutil.rmtree(folder, ignore_errors=True)
+            tried += 1
+            self._sleep(BOT_CHECK_WAIT_S)  # it asks some requests and not the next
+
+    def _fetch(self, url: str, folder: Path, *, again: bool) -> Ran:
         fields = "%(.{title,channel,uploader,upload_date,view_count,like_count,comment_count})j"
-        for attempt in range(DOWNLOAD_TRIES):
-            argv = download.command(
-                "watch",
-                folder,
-                longest_s=MAX_WATCH_S,
-                extra=(
-                    "--print-to-file",
-                    f"after_move:{fields}",
-                    str(folder / FACTS_FILE),
-                    *(OTHER_PLAYERS if attempt else ()),  # the bot check refused the first
-                ),
-            )
-            ran = download.run_job(
-                url,
-                argv,
-                folder,
-                run=self._run,
-                proxy=self._proxy(),
-                deadline_s=DOWNLOAD_DEADLINE_S,
-                sockets=self._sockets(),
-            )
-            if ran.status == 0 or download.BOT_CHECK not in ran.output.lower():
-                break
-            if attempt + 1 < DOWNLOAD_TRIES:
-                self._sleep(BOT_CHECK_WAIT_S)  # it asks some requests and not the next
-        if ran.status != 0:
-            log.warning("yt-dlp ended %s while fetching a video to watch", ran.status)
-            msg = f"I couldn't get that video: {_reason(ran.status, ran.output)}."
-            raise OperationError(msg)
-        listed = (_regular(folder / download.DONE_FILE, 65_536) or b"").decode(errors="replace")
-        made = [Path(line) for line in listed.splitlines() if line.strip()]
-        if len(made) != 1 or made[0].parent != folder or not download.regular_file(made[0]):
-            msg = "I couldn't get that video: it was not one video."
-            raise OperationError(msg)
-        said = (_regular(folder / FACTS_FILE, 65_536) or b"").decode(errors="replace")
-        return made[0], parse_facts(said)
+        argv = download.command(
+            "watch",
+            folder,
+            longest_s=MAX_WATCH_S,
+            extra=(
+                "--print-to-file",
+                f"after_move:{fields}",
+                str(folder / FACTS_FILE),
+                *(OTHER_PLAYERS if again else ()),  # the bot check refused the first
+            ),
+        )
+        return download.run_job(
+            url,
+            argv,
+            folder,
+            run=self._run,
+            proxy=self._proxy(),
+            deadline_s=DOWNLOAD_DEADLINE_S,
+            sockets=self._sockets(),
+        )
 
     def _sandboxed(self, what: str, argv: list[str], job: Job, deadline_s: float, keep: int) -> Ran:
         unit = f"jarvis-video-{what}-{os.getpid()}-{int(time.monotonic() * 1000)}"
@@ -737,7 +722,7 @@ class Watcher:
             log.warning("FFmpeg's frame pass ended %s: %s", ran.status, ran.output[-300:])
         shown = []
         for index, moment in enumerate(moments):
-            data = _regular(job.folder / f"frame-{index}.png", MAX_FRAME_BYTES)
+            data = download.read_regular(job.folder / f"frame-{index}.png", MAX_FRAME_BYTES)
             if not data:
                 continue
             try:
@@ -829,6 +814,28 @@ def _opened(path: Path, *, single: bool) -> tuple[int, Path]:
         msg = f"{path.name} is too large to watch (over {MAX_FILE_BYTES // 1024**3} GB)."
         raise OperationError(msg)
     return fd, path
+
+
+def _private(work: Path) -> Path:
+    return Path(tempfile.mkdtemp(prefix="watch-", dir=work))
+
+
+def _fetched(ran: Ran, folder: Path) -> tuple[Path, Facts]:
+    """Return the video yt-dlp left in `folder`, and its facts.
+
+    Raises:
+        OperationError: yt-dlp failed, or did not end with one video.
+    """
+    if ran.status != 0:
+        log.warning("yt-dlp ended %s while fetching a video to watch", ran.status)
+        msg = f"I couldn't get that video: {_reason(ran.status, ran.output)}."
+        raise OperationError(msg)
+    made = download.only_file(folder)
+    if made is None:
+        msg = "I couldn't get that video: it was not one video."
+        raise OperationError(msg)
+    said = (download.read_regular(folder / FACTS_FILE, 65_536) or b"").decode(errors="replace")
+    return made, parse_facts(said)
 
 
 def _sweep(work: Path) -> None:

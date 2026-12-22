@@ -36,6 +36,7 @@ from jarvis.operations import (
 from jarvis.pictures import Picture, PictureError, prepare
 from jarvis.policy import Origin
 from jarvis_host.media import watch
+from jarvis_host.media.download import is_one_word
 from jarvis_host.speechproc import backend
 from jarvis_host.webchat.workspaces import WorkspaceError
 
@@ -293,7 +294,7 @@ def _source(source: str, workspace: Path) -> tuple[str, Path | None]:
         OperationRefusedError: neither a web address nor a path inside the workspace.
     """
     parts = urlsplit(source)
-    if parts.scheme in {"http", "https"} and parts.hostname:
+    if parts.scheme in {"http", "https"} and parts.hostname and is_one_word(source):
         return source, None
     path = PurePosixPath(source)
     if not path.is_absolute() or ".." in path.parts or not path.is_relative_to(WORKSPACE):

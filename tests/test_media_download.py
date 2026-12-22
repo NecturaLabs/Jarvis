@@ -1,6 +1,7 @@
 """Downloading a video or its sound from an address the owner gave
 (`jarvis_host.media.download`)."""
 
+import contextlib
 import json
 import os
 import socket
@@ -254,6 +255,49 @@ def test_a_link_left_in_place_of_the_file_is_not_moved_in(tmp_path: Path) -> Non
     assert said == ["I couldn't download that video: it was not one video."]
     assert list((tmp_path / "Downloads").iterdir()) == []
     assert (tmp_path / "secret.txt").stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("name", ["url.txt", "job.json"])
+def test_a_job_is_never_written_through_a_link(tmp_path: Path, name: str) -> None:
+    owned, folder = tmp_path / "settings", tmp_path / "job"
+    owned.write_text("the owner's\n", encoding="utf-8")
+    folder.mkdir()
+    (folder / name).symlink_to(owned)
+    sandbox, proxy = _Sandbox(), _Proxy()
+
+    with contextlib.suppress(FileExistsError):
+        download.run_job(
+            URL,
+            [],
+            folder,
+            run=sandbox,
+            proxy=proxy,  # ty: ignore[invalid-argument-type] - a stand-in
+            deadline_s=5,
+            sockets=Path(tempfile.mkdtemp(prefix="s", dir=tmp_path.parent)),
+        )
+
+    assert owned.read_text(encoding="utf-8") == "the owner's\n"
+
+
+@pytest.mark.parametrize("left", ["the list", "the video"])
+def test_a_pipe_left_in_place_of_a_file_is_not_waited_for(tmp_path: Path, left: str) -> None:
+    said: list[str] = []
+
+    class _Swapping(_Sandbox):
+        @override
+        def __call__(self, argv: list[str], unit: str, timeout_s: float, keep: int) -> Ran:
+            ran = super().__call__(argv, unit, timeout_s, keep)
+            file = Path(argv[-3]) / ("done.txt" if left == "the list" else self.name)
+            file.unlink()
+            os.mkfifo(file)
+            return ran
+
+    made, _proxy = _downloads(tmp_path, _Swapping(), said)
+
+    _run(made, {"url": URL, "kind": "video"})
+    _wait(said)
+
+    assert said == ["I couldn't download that video: it was not one video."]
 
 
 def test_the_sandbox_environment_downloads_into_its_own_folder(

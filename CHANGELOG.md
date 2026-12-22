@@ -1869,6 +1869,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Security
 
+- `watch_video` never writes through a link that a taken-over video downloader left in its folder. Before, such a
+  downloader could make Jarvis overwrite any of your files on its second try. Every try now gets a folder of its own, and
+  an address with a space, line break or other control character is refused.
+- A download no longer waits forever when the downloader left a pipe in place of its file.
 - The CLI no longer deletes a remote file, changes a site or plays music under a name that only a web page or another
   outside text gave, not even after a yes. Say the name yourself and it does. Jarvis on the PC already worked this way.
 - The CLI saves no note from a request with a picture unless you wrote the note's words yourself, because the words in a
