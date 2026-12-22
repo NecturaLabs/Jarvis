@@ -1260,6 +1260,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A request in Jarvis Web no longer hangs when the model writes half of an emoji. A � stands in its place.
 - `jarvisctl update --apply` removes an old Strata engine again when another kind of engine has a folder of the same
   name. An engine made for one kind of model is kept while the model's run config names a file in it.
 - Jarvis sees a fullscreen game on a workspace you gave a name of its own. Since Hyprland 0.57 it was missed there, so a

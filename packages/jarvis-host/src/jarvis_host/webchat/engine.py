@@ -9,7 +9,6 @@ request never changes from one to the other while it runs.
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import os
 import threading
@@ -19,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import config, logfiles
 from jarvis.audit import AuditLog
-from jarvis.jsonutil import obj, objs
+from jarvis.jsonutil import json_line, obj, objs
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.operations import Request
 from jarvis.policy import Origin
@@ -394,7 +393,7 @@ class _Run:
         process = self.process
         if process is None or process.stdin is None:
             return
-        line = json.dumps(message, ensure_ascii=False).encode() + b"\n"
+        line = json_line(message)
         with self._writing, contextlib.suppress(OSError, ValueError):
             if not write_within(process.stdin.fileno(), line, WRITE_S):
                 process.kill()
