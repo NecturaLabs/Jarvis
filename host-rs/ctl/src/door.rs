@@ -29,19 +29,22 @@ use crate::{
     logs, status,
 };
 
+/// Python in its environment.
+const PYTHON: &str = "bin/python";
+
 /// Runs the command, or becomes the Python that does.
 pub fn open(environment: &Path, words: &[OsString]) -> ExitCode {
     match tried(|| answer(environment, words)) {
-        Some(Answer::Said(said)) => {
+        Some(Answer::Said(said, code)) => {
             return match io::stdout().write_all(said.as_bytes()) {
-                Ok(()) => ExitCode::SUCCESS,
+                Ok(()) => ExitCode::from(code),
                 Err(_) => ExitCode::FAILURE,
             };
         }
         Some(Answer::Goes(on)) => return on(),
         None => {}
     }
-    let python = environment.join("bin/python");
+    let python = environment.join(PYTHON);
     // `-P`: the folder a command is run in holds none of Jarvis's code.
     let failed = Command::new(&python)
         .args(["-P", "-m", "jarvis_host.cli"])
@@ -63,7 +66,8 @@ fn tried(work: impl FnOnce() -> Option<Answer>) -> Option<Answer> {
 
 /// How this program answers a command.
 enum Answer {
-    Said(String),
+    /// What it prints, and how it ends.
+    Said(String, u8),
     /// It says something for as long as someone listens. Once that began, Python cannot take over.
     Goes(Box<dyn FnOnce() -> ExitCode>),
 }
@@ -79,10 +83,10 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
         None => {
             let asked = Asked::read(&words)?;
             let knows = matches!(asked.command, "logs" | "status") && current(environment);
-            return knows.then(|| command(&asked, wanted))?;
+            return knows.then(|| command(&asked, wanted, &environment.join(PYTHON)))?;
         }
     };
-    current(environment).then_some(Answer::Said(said))
+    current(environment).then_some(Answer::Said(said, 0))
 }
 
 /// A help page or the version.
@@ -109,7 +113,7 @@ fn page(environment: &Path, words: &[&str]) -> Option<String> {
 }
 
 /// What a command that only reads answers.
-fn command(asked: &Asked, wanted: bool) -> Option<Answer> {
+fn command(asked: &Asked, wanted: bool, python: &Path) -> Option<Answer> {
     let agent = asked.agent || (wanted && says_yes(&env::var("JARVIS_AGENT_FORMAT").ok()?)?);
     let state = Folders::of_user()?.state.join("jarvis-host");
     // The sandbox has folders of its own, which are checked before a command uses them.
@@ -124,7 +128,7 @@ fn command(asked: &Asked, wanted: bool) -> Option<Answer> {
         }
         "logs" if !asked.is_bare() && !asked.has("--follow") => {
             let records = logs::read(&state.join("logs"), asked)?;
-            Some(Answer::Said(if agent {
+            let said = if agent {
                 let count = records.len();
                 let records: Vec<_> = records.into_iter().map(Value::Object).collect();
                 let whole = json!({"command": "logs", "count": count, "records": records,
@@ -137,9 +141,13 @@ fn command(asked: &Asked, wanted: bool) -> Option<Answer> {
                     .iter()
                     .map(|record| logs::shown(record) + "\n")
                     .collect()
-            }))
+            };
+            Some(Answer::Said(said, 0))
         }
-        "status" => status::answer(asked, agent).map(Answer::Said),
+        "status" => {
+            let (said, code) = status::answer(asked, agent, python)?;
+            Some(Answer::Said(said, code))
+        }
         _ => None,
     }
 }
@@ -189,6 +197,6 @@ mod tests {
     #[test]
     fn python_does_what_a_panic_left_undone() {
         assert!(tried(|| panic!("a fault in this program")).is_none());
-        assert!(tried(|| Some(Answer::Said("done".into()))).is_some());
+        assert!(tried(|| Some(Answer::Said("done".into(), 0))).is_some());
     }
 }

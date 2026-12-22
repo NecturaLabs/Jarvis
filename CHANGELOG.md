@@ -45,9 +45,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The Rust engine answers the requests in Jarvis Web, with the same tools and the limits you set under `[chat]`.
   `jarvis-tools` makes the web look-ups for it. A Python worker answers without a usable engine, and always with
   `engine = "python"` under `[webchat]`. `engine_accounts` names accounts that get the other of the two.
-- The Rust engine can also work out your own requests, spoken and typed. Python still decides whether a tool may run,
-  runs it and keeps the conversation, and still answers what it hears in PC audio. It is off by default (`engine` and
-  `engine_program` under `[agent]`).
+- The Rust engine also works out your own requests, spoken and typed. Python still decides whether a tool may run,
+  runs it and keeps the conversation. It answers what it hears in PC audio, everything without a usable engine, and
+  always with `engine = "python"` under `[agent]`.
 - Jarvis finds more in the terminal client without a command: files by name (`*.py`), regular expressions, exact case,
   the lines around a match, and how often each file matches. A search also reads files of up to 2 MB, not 256 KB, and
   says how many larger ones it passed over. A listing can be limited by name, shows links, and tells on request when each
@@ -245,6 +245,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- A long request goes on when its earlier work cannot be summarized: the oldest steps are left out, and the model is
+  told so. It ended with an error before in the terminal client, in Coding chats on the web and on the Rust engine.
 - Jarvis reads the certificates for its model client once and not for each call, which took 3 to 4 ms a time: about
   10 ms less for a request with one tool.
 - Every setting of the host, with its limits, is now defined once, in `contracts/settings.json`. The configuration page
@@ -1284,6 +1286,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   engine had them, but its instructions no longer named them.
 - A new chat in Jarvis Web whose first message you interrupt is no longer reported as missing for a moment, which
   could send the page back to the start.
+- A signed-in computer can no longer get an answer almost for free, with the model's real name in it, by asking for a
+  stream in a way the server did not count as one. Each field of a model call must now be of its own type. A call that
+  the model server never answers counts against the account's limits, too.
+- Accounts that keep large uploads waiting can no longer keep the owner's out. An upload that stops short of its end is
+  given up after 15 seconds.
 - Jarvis Web shows nothing that a removed account shared: its public documents and sites answer like links that do not
   exist. They are back when the account is approved again.
 - A shared document can no longer fill the memory of the web server (a small table with many columns and empty rows) or

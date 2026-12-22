@@ -1,6 +1,6 @@
 //! What `jarvisctl` takes on its command line, from the file Python builds its parser from.
 
-use std::sync::LazyLock;
+use std::{collections::HashMap, sync::LazyLock};
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -13,6 +13,8 @@ pub struct Line {
     pub arguments: Vec<Argument>,
     /// The option every command has, for an answer in JSON.
     pub agent: Argument,
+    /// How `status` says why there is no state of the model.
+    pub no_model: HashMap<String, String>,
     pub groups: Vec<Group>,
     /// The last lines of the list of commands.
     pub closing: Vec<String>,
