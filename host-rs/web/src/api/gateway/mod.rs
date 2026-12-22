@@ -1,0 +1,262 @@
+//! What the terminal client asks with its computer's access token: `webchat/gateway*.py` in Rust.
+//!
+//! A cookie counts for nothing here, and a page of a browser never gets a token. Each request is
+//! let in by the computer's sign-in and by how its account stands now.
+
+mod calls;
+mod messages;
+pub mod model;
+
+use std::{sync::atomic::AtomicBool, time::Duration};
+
+use bytes::Bytes;
+use http::{Method, StatusCode};
+use jarvis_contracts::Json;
+use jarvis_program::log::{Event, Level, Outcome};
+use serde_json::{Map, Value, json};
+use tokio::runtime::Handle;
+
+use super::{Answer, Api, Asked, Halt, MAINTENANCE, Route, Said, files, room::Patience};
+use crate::{store::devices::Holder, told};
+
+const PREFIX: &str = "/gateway/v1/";
+pub const USAGE: &str = "/gateway/v1/usage";
+const MODELS: &str = "/gateway/v1/models";
+const COMPLETIONS: &str = "/gateway/v1/chat/completions";
+pub const DELETE_IF_CURRENT: &str = "/gateway/v1/workspace/delete-if-current";
+/// A file of 50 MB as Base64, and what is around it.
+pub const LARGEST_BODY: usize = 68 * 1024 * 1024;
+/// A conversation with its pictures.
+pub const LARGEST_CALL: usize = jarvis_contracts::LIMITS
+    .at("model_call")
+    .at("bytes")
+    .whole();
+/// Bytes a second that a slow line still sends.
+const SLOWEST: usize = 128 * 1024;
+const NO_CALL: &str = "invalid_request";
+const TEXTS: Json = jarvis_contracts::TEXTS.at("gateway");
+
+/// Whether an account may use Jarvis from a computer now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Standing {
+    Ok,
+    /// It is no longer approved.
+    Revoked,
+    /// The terms changed since it accepted them.
+    Terms,
+    Maintenance,
+    Paused,
+}
+
+/// Whether `path` is of the gateway.
+pub fn is_of_it(path: &str) -> bool {
+    path.starts_with(PREFIX)
+}
+
+/// Whether an answer has only the headers a computer needs.
+pub fn is_bare(path: &str) -> bool {
+    matches!(path, USAGE | MODELS | COMPLETIONS)
+}
+
+/// Whether it is a model call, which ends when its computer leaves.
+pub fn is_call(path: &str) -> bool {
+    path == COMPLETIONS
+}
+
+/// The most bytes a request for `path` may send.
+pub fn largest_body(path: &str) -> usize {
+    if is_call(path) {
+        LARGEST_CALL
+    } else {
+        LARGEST_BODY
+    }
+}
+
+/// How long to wait for a body of `length` bytes. A model call may pause for longer.
+pub fn patience(path: &str, length: usize) -> Patience {
+    let (least, pause) = if is_call(path) { (60, 60) } else { (15, 5) };
+    Patience {
+        whole: Duration::from_secs(least + (length / SLOWEST) as u64),
+        pause: Duration::from_secs(pause),
+    }
+}
+
+/// What is said to a body that is no model call, or does not come.
+pub fn no_call() -> Said {
+    let words = TEXTS.at("no_call").words();
+    let error = json!({"error": {"message": words, "type": NO_CALL}});
+    Said::json(StatusCode::BAD_REQUEST, &error)
+}
+
+/// What is said when there is no room for the body of a request. A model call hears that it did not
+/// begin, so its computer tries again.
+pub fn no_room(path: &str) -> Said {
+    let words = TEXTS.at("busy").words();
+    if is_call(path) {
+        let error = json!({"error": {"message": words, "type": "busy"}});
+        return calls::not_started(Said::json(StatusCode::SERVICE_UNAVAILABLE, &error));
+    }
+    let mut said = Said::error(StatusCode::TOO_MANY_REQUESTS, words);
+    said.extra
+        .push(("Retry-After", calls::BUSY_RETRY.to_owned()));
+    said
+}
+
+pub(super) fn route(is_post: bool, path: &str) -> Option<Route> {
+    let name = path.strip_prefix(PREFIX)?;
+    Some(Route::Computer(match (is_post, name) {
+        (false, "usage") => Api::own_usage,
+        (false, "models") => Api::models,
+        // `Api::answer` has it answered elsewhere.
+        (true, "chat/completions") => |_, _, _| Err(Halt::HandOn),
+        (false, "workspace/files") => |api, asked, profile| api.files(asked, profile, true),
+        (false, "workspace/file") => |api, asked, profile| api.files(asked, profile, false),
+        (false, "workspace/download") => Api::download,
+        (true, "workspace/create") => Api::create_file,
+        (true, "workspace/update") => Api::update_file,
+        (true, "workspace/rename") => Api::rename_file,
+        (true, "workspace/delete" | "workspace/delete-if-current") => Api::delete_file,
+        _ => return None,
+    }))
+}
+
+impl Api {
+    /// How an account stands, in the order the reasons are told.
+    pub(super) fn standing(&self, profile: &str) -> anyhow::Result<Standing> {
+        Ok(if !self.access.approved(profile)? {
+            Standing::Revoked
+        } else if !self.consent.accepted(profile)? {
+            Standing::Terms
+        } else if self.turns_away(profile)? {
+            Standing::Maintenance
+        } else if self.usage.paused(profile)? {
+            Standing::Paused
+        } else {
+            Standing::Ok
+        })
+    }
+
+    /// The account whose computer has this access token, if it may ask for something now.
+    pub(super) fn may_use(&self, access: &str) -> anyhow::Result<Option<String>> {
+        Ok(match self.devices.check(access)? {
+            Some(computer) if self.standing(&computer.profile)? == Standing::Ok => {
+                Some(computer.profile)
+            }
+            _ => None,
+        })
+    }
+
+    /// The computer that asks, or why it gets nothing.
+    pub(super) fn computer(&self, asked: &Asked<'_>) -> anyhow::Result<Result<Holder, Said>> {
+        Ok(match self.known(&asked.call.bearer, asked.request)? {
+            Ok(computer) => {
+                asked.account.get_or_init(|| computer.profile.clone());
+                Ok(computer)
+            }
+            Err((said, account)) => {
+                if !account.is_empty() {
+                    asked.account.get_or_init(|| account);
+                }
+                Err(for_a_page(asked, said))
+            }
+        })
+    }
+
+    /// The computer with an access token, or why it gets nothing and which account it is of.
+    fn known(&self, bearer: &str, request: &str) -> anyhow::Result<Result<Holder, (Said, String)>> {
+        let refused = |account: Option<&String>, status, kind, words| {
+            told::refused(request, account, "gateway-call", kind);
+            Said::json(status, &json!({"error": {"message": words, "type": kind}}))
+        };
+        let Some(computer) = self.devices.check(bearer)? else {
+            let words = TEXTS.at("sign_in").words();
+            let mut said = refused(None, StatusCode::UNAUTHORIZED, "invalid_token", words);
+            let why = "Bearer error=\"invalid_token\"".to_owned();
+            said.extra.push(("WWW-Authenticate", why));
+            return Ok(Err((said, String::new())));
+        };
+        let (status, kind, words) = match self.standing(&computer.profile)? {
+            Standing::Ok => return Ok(Ok(computer)),
+            Standing::Revoked => {
+                self.devices.end(&computer.id)?;
+                let words = TEXTS.at("revoked").words();
+                (StatusCode::UNAUTHORIZED, "invalid_token", words)
+            }
+            Standing::Terms => (StatusCode::FORBIDDEN, "terms", TEXTS.at("terms").words()),
+            Standing::Paused => (StatusCode::FORBIDDEN, "paused", TEXTS.at("paused").words()),
+            Standing::Maintenance => (StatusCode::SERVICE_UNAVAILABLE, "maintenance", MAINTENANCE),
+        };
+        let said = refused(Some(&computer.profile), status, kind, words);
+        Ok(Err((said, computer.profile)))
+    }
+
+    /// The model that answers, without its name or anything only the server needs.
+    fn models(&self, asked: &Asked<'_>, profile: &str) -> Answer {
+        let model = self.model.as_ref().ok_or(Halt::HandOn)?;
+        let listed = Handle::current().block_on(async {
+            let begins = AtomicBool::default(); // it costs nothing
+            let asked = model.ask(Method::GET, "/models", Bytes::new(), &begins);
+            let mut reply = asked.await.ok()?;
+            let content = reply.rest().await.ok().filter(|_| !reply.is_refusal())?;
+            model.keep(reply);
+            let listed: Map<String, Value> = serde_json::from_slice(&content).ok()?;
+            let data = listed.get("data").cloned().unwrap_or_else(|| json!([]));
+            Some(data).filter(|data| !data.is_null())
+        });
+        let Some(listed) = listed else {
+            failure(asked.request, profile, None);
+            let words = TEXTS.at("model_silent").words();
+            let body = json!({"error": {"message": words, "type": "upstream"}});
+            return Ok(Said::json(StatusCode::BAD_GATEWAY, &body));
+        };
+        let mut data = Vec::new();
+        if let Some(first) = listed.get(0).and_then(Value::as_object) {
+            let mut entry = json!({"id": "jarvis", "object": "model", "display_name": "Jarvis"});
+            for name in ["status", "context_length"] {
+                if let Some(value) = first.get(name) {
+                    entry[name] = value.clone();
+                }
+            }
+            let reads = first
+                .get("architecture")
+                .and_then(|of| of.get("input_modalities"))
+                .and_then(Value::as_array);
+            // The client sends pictures only to a model that sees.
+            let sees = reads.is_some_and(|reads| reads.contains(&json!("image")));
+            entry["vision"] = sees.into();
+            data.push(entry);
+        }
+        let body = json!({"object": "list", "data": data});
+        Ok(Said::json(StatusCode::OK, &body))
+    }
+
+    /// The account's tier and what it used, for `jarvis usage`.
+    fn own_usage(&self, _: &Asked<'_>, profile: &str) -> Answer {
+        let mut used = self.usage.of(profile, || self.access.is_owner(profile))?;
+        used["warn_at"] = self.usage.limits.warn_at.into();
+        Ok(Said::json(StatusCode::OK, &used))
+    }
+}
+
+/// A refusal as `_workspace` sends one: a browser that was sent here keeps its page.
+fn for_a_page(asked: &Asked<'_>, said: Said) -> Said {
+    if is_bare(&asked.wanted.path) {
+        said
+    } else {
+        files::shown(asked, said)
+    }
+}
+
+/// Logs that the model server gave no good answer, with the status it had.
+fn failure(request: &str, account: &str, status: Option<u16>) {
+    let line = Event::new(Level::Warning, "web.refused", "The model server failed")
+        .request(request)
+        .code("account", account)
+        .code("what", "gateway-call")
+        .code("reason", "upstream")
+        .outcome(Outcome::Failed);
+    match status {
+        Some(status) => line.count("status", status.into()).write(),
+        None => line.write(),
+    }
+}

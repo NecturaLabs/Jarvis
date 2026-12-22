@@ -73,7 +73,7 @@ pub(crate) fn timing(event: &Value, elapsed: Duration, estimate: Option<f64>) ->
     if let Some(n) = rate.or(estimate).filter(|r| r.is_finite() && *r > 0.) {
         text.push_str(&format!(" · {}", words::speed(n)));
     }
-    let now = jiff::Zoned::now();
+    let now = jiff::ZonedDateTime::now();
     let label = event["clock"]
         .as_str()
         .map(clean)

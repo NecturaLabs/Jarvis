@@ -71,7 +71,7 @@ impl Rows {
         }
     }
     fn finish(self, args: &Value, left_out: &str) -> Result<Value> {
-        let rev = format!("{:x}", self.hash.finalize());
+        let rev = jarvis_contracts::words::hex(&self.hash.finalize());
         if args.get("revision").is_some_and(|v| v != &rev) {
             return Err(mismatch(self.op));
         }

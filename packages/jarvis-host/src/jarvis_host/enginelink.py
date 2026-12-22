@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
+from jarvis.failures import MAX_AUDIT_TEXT
 from jarvis.jsonutil import obj, objs
 from jarvis.model import (
     ModelCancelledError,
@@ -130,6 +132,10 @@ def completion(answer: Mapping[str, Any]) -> dict[str, object]:
     """Return an answer of `StrataModel.chat` in the shape the server sent it in."""
     beside = {"finish_reason", "usage", "timings"}
     message = {key: value for key, value in answer.items() if key not in beside}
+    for call in objs(message.get("tool_calls")):
+        function = obj(call.get("function"))
+        if isinstance(function.get("arguments"), dict):  # some servers send them read already
+            function["arguments"] = json.dumps(function["arguments"])
     finish = answer.get("finish_reason") or ("tool_calls" if answer.get("tool_calls") else "stop")
     return {
         "choices": [{"message": message, "finish_reason": finish}],
@@ -160,6 +166,44 @@ def failure(exc: ModelError) -> dict[str, object]:
         return {"text": text, "code": "context"}
     lasting = isinstance(exc, ModelMemoryError | ModelMissingError)
     return {"text": "The model did not answer.", "code": "model", "passing": not lasting}
+
+
+# What the engine decides by itself, for the audit log
+
+_CALLS: Final = """version attempt op environment phase source outcome reason mode changes
+incomplete started exit_code certain elapsed_ms truncated"""
+# Each decision the engine may have kept, with what of it. Everything else in the audit log is
+# written by the program around the engine, about what it did itself: no engine may write that.
+DECISIONS: Final[Mapping[str, tuple[str, ...]]] = {
+    "answer_replaced": (),
+    "answer_sent_back": ("why",),
+    "answer_went_on": ("part",),
+    "lookups_capped": ("lookups",),
+    "narration_dropped": ("op", "reason"),
+    "no_progress": ("calls", "made"),
+    "quiet_overruled": (),
+    "reply_trimmed": (),
+    "steer_refused": ("origin",),
+    "tool_outcome": tuple(_CALLS.split()),
+}
+
+
+def decision(event: Mapping[str, object]) -> tuple[str, dict[str, object]] | None:
+    """Return the name and the fields to keep of an `audit` event, or None if it is not one's own.
+
+    What a field holds is cut to `MAX_AUDIT_TEXT`; a list or an object in one is left out.
+    """
+    name = event.get("event")
+    if not isinstance(name, str) or name not in DECISIONS:
+        return None
+    kept: dict[str, object] = {}
+    for key in DECISIONS[name]:
+        value = event.get(key)
+        if isinstance(value, str):
+            kept[key] = value[:MAX_AUDIT_TEXT]
+        elif isinstance(value, int | float):
+            kept[key] = value
+    return name, kept
 
 
 # Jarvis's own operations as tools of the engine

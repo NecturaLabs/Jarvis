@@ -5,10 +5,15 @@
 
 mod chats;
 mod files;
+pub mod gateway;
+mod known;
 mod oauth;
 mod own;
 mod owner;
+pub mod room;
 mod sign_in;
+#[cfg(test)]
+mod tests;
 
 use std::{
     cell::OnceCell,
@@ -19,6 +24,7 @@ use std::{
 
 use bytes::Bytes;
 use http::StatusCode;
+use jarvis_program::pyjson;
 use serde_json::{Map, Value, json};
 use tokio::{
     runtime::Handle,
@@ -29,7 +35,6 @@ use tokio::{
 use crate::{
     door::{Call, Wanted},
     link::{Accounts, Link, Provider, Question},
-    pyjson,
     shown::Shown,
     store::{
         Db,
@@ -44,9 +49,12 @@ use crate::{
     told::SignIn,
     workspace::{LARGEST_PREVIEW, download::Walks},
 };
+use known::Known;
 use oauth::{Exchange, Google};
+use room::{Patience, Place, Rooms};
 
-const LARGEST_BODY: usize = jarvis_contracts::LIMITS.at("json_body").at("bytes").whole();
+/// What every request may send.
+pub const LARGEST_BODY: usize = jarvis_contracts::LIMITS.at("json_body").at("bytes").whole();
 /// What a computer that signs in may send.
 const LARGEST_DEVICE_BODY: usize = jarvis_contracts::LIMITS
     .at("json_body")
@@ -185,6 +193,20 @@ fn cookie<'a>(cookies: &'a str, name: &str, secure: bool) -> &'a str {
 }
 
 impl Asked<'_> {
+    /// Whether a computer asks with its access token, and not the page.
+    fn is_from_computer(&self) -> bool {
+        gateway::is_of_it(&self.wanted.path)
+    }
+
+    /// Where the use of an account is counted.
+    fn channel(&self) -> &'static str {
+        if self.is_from_computer() {
+            "cli"
+        } else {
+            "web"
+        }
+    }
+
     fn words(&self, name: &str) -> Option<&str> {
         self.body.get(name).and_then(Value::as_str)
     }
@@ -228,6 +250,8 @@ enum Route {
     Anyone(fn(&Api, &Asked<'_>) -> Answer),
     /// Someone signed in who accepted the terms.
     Member(fn(&Api, &Asked<'_>, &Identity) -> Answer),
+    /// A signed-in computer whose account may use Jarvis now.
+    Computer(fn(&Api, &Asked<'_>, &str) -> Answer),
 }
 
 fn route(is_post: bool, path: &str) -> Option<Route> {
@@ -250,13 +274,19 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (false, "/api/usage") => Member(Api::usage),
         (false, "/api/chats") => Member(|api, _, user| api.chats(user)),
         (false, "/api/chat") => Member(Api::chat),
-        (false, "/api/files") => Member(|api, asked, user| api.files(asked, user, true)),
-        (false, "/api/file") => Member(|api, asked, user| api.files(asked, user, false)),
-        (false, "/api/download") => Member(Api::download),
-        (true, "/api/files/create") => Member(Api::create_file),
-        (true, "/api/files/save") => Member(Api::save_file),
-        (true, "/api/files/rename") => Member(Api::rename_file),
-        (true, "/api/files/delete") => Member(Api::delete_file),
+        (false, "/api/files") => Member(|api, asked, user| api.files(asked, &user.profile, true)),
+        (false, "/api/file") => Member(|api, asked, user| api.files(asked, &user.profile, false)),
+        (false, "/api/download") => Member(|api, asked, user| api.download(asked, &user.profile)),
+        (true, "/api/files/create") => {
+            Member(|api, asked, user| api.create_file(asked, &user.profile))
+        }
+        (true, "/api/files/save") => Member(|api, asked, user| api.save_file(asked, &user.profile)),
+        (true, "/api/files/rename") => {
+            Member(|api, asked, user| api.rename_file(asked, &user.profile))
+        }
+        (true, "/api/files/delete") => {
+            Member(|api, asked, user| api.delete_file(asked, &user.profile))
+        }
         (false, "/api/reply-image") => Member(Api::reply_image),
         (true, "/api/chats/rename") => Member(Api::rename_chat),
         (true, "/api/chats/effort") => Member(Api::chat_effort),
@@ -282,13 +312,25 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
             | "/api/accounts/pause"
             | "/api/accounts/unlink",
         ) => Member(Api::change_account),
-        _ => return None,
+        _ => return gateway::route(is_post, path),
     })
 }
 
 /// Whether `path` is asked by the terminal client, which has no cookie and no page.
 pub fn is_for_computers(path: &str) -> bool {
-    path.starts_with("/device/")
+    path.starts_with("/device/") || gateway::is_of_it(path)
+}
+
+/// How long to wait for a body of `length` bytes.
+pub fn patience(path: &str, length: usize) -> Patience {
+    if gateway::is_of_it(path) {
+        gateway::patience(path, length)
+    } else {
+        Patience {
+            whole: Duration::from_secs(10),
+            pause: Duration::from_secs(5),
+        }
+    }
 }
 
 /// The most bytes a request for `path` may send, or `None` when this program does not answer it.
@@ -296,6 +338,7 @@ pub fn largest_body(is_post: bool, path: &str) -> Option<usize> {
     route(is_post, path).map(|_| match path {
         "/api/files/save" => LARGEST_EDIT,
         "/api/files/create" => LARGEST_FILE,
+        _ if gateway::is_of_it(path) => gateway::largest_body(path),
         _ if is_for_computers(path) => LARGEST_DEVICE_BODY,
         _ => LARGEST_BODY,
     })
@@ -303,9 +346,12 @@ pub fn largest_body(is_post: bool, path: &str) -> Option<usize> {
 
 /// What is said to a body that does not come, or not in time.
 pub fn unreadable(path: &str) -> Said {
+    if gateway::is_call(path) {
+        return gateway::no_call();
+    }
     let words = match path {
         "/api/files/create" => "Invalid workspace upload.",
-        _ if is_for_computers(path) => "invalid_request",
+        _ if path.starts_with("/device/") => "invalid_request",
         _ => "Invalid request.",
     };
     Said::error(StatusCode::BAD_REQUEST, words)
@@ -327,7 +373,10 @@ pub struct Api {
     /// The origin of the page when it is hosted apart, else "".
     page: String,
     link: Arc<Link>,
+    /// Where model calls go. Without it the Python server answers them.
+    model: Option<gateway::model::Model>,
     under_way: Semaphore,
+    room: Rooms,
     /// Threads that send downloads.
     downloads: Arc<Semaphore>,
     walks: Walks,
@@ -374,28 +423,58 @@ impl Api {
             google: accounts.google,
             page,
             link,
+            model: accounts.model.map(TryInto::try_into).transpose()?,
             under_way: Semaphore::new(most),
+            room: Rooms::default(),
             downloads: Arc::new(Semaphore::new(most)),
             walks: Walks::default(),
             has_workspaces: AtomicBool::new(false),
         })
     }
 
-    /// Whether to read a body this large: only for someone who may use the site now. The Python
-    /// server says what is wrong otherwise, and does not read it either.
-    pub async fn takes(self: &Arc<Self>, wanted: &Wanted, length: usize) -> bool {
-        if length <= LARGEST_BODY {
-            return true;
+    /// Room for a body this large, or any of a computer: only for someone who may use the site now.
+    /// Otherwise the Python server says what is wrong. Without room this is the account, and the
+    /// body is read by neither.
+    pub async fn takes(
+        self: &Arc<Self>,
+        wanted: &Wanted,
+        length: usize,
+    ) -> Result<Place, Option<String>> {
+        let is_from_computer = gateway::is_of_it(&wanted.path);
+        let is_small = length <= LARGEST_BODY;
+        if length == 0 || is_small && !is_from_computer {
+            return Ok(Place::default());
         }
         let (api, wanted) = (Arc::clone(self), wanted.clone());
         let admitted = spawn_blocking(move || {
-            let cookies = wanted.call.as_ref()?.cookies.as_deref()?;
-            let session = cookie(cookies, SESSION_COOKIE, wanted.secure);
-            let user = api.access.session(&hashed(session)).ok()?;
-            let user = api.with_provider(user)?;
-            api.refusal(&user).ok()?.is_none().then_some(())
+            let call = wanted.call.as_ref()?;
+            let account = if is_from_computer {
+                api.may_use(&call.bearer).ok()??
+            } else {
+                let session = cookie(call.cookies.as_deref()?, SESSION_COOKIE, wanted.secure);
+                let user = api.with_provider(api.access.session(&hashed(session)).ok()?)?;
+                if api.refusal(&user).ok()?.is_some() {
+                    return None;
+                }
+                user.profile
+            };
+            let room = if gateway::is_call(&wanted.path) {
+                &api.room.calls
+            } else {
+                &api.room.files
+            };
+            let place = if is_small {
+                Some(Place::default())
+            } else {
+                room.enter(account.clone())
+            };
+            Some((place, account))
         });
-        matches!(admitted.await, Ok(Some(())))
+        match admitted.await.ok().flatten() {
+            None => Err(None),
+            Some((Some(place), _)) => Ok(place),
+            Some((None, account)) => Err(Some(account)),
+        }
     }
 
     /// Answers a request, `request` in the log, on a thread that may wait for a file. It goes on when
@@ -408,6 +487,9 @@ impl Api {
         body: Bytes,
         request: &str,
     ) -> (Answer, String) {
+        if gateway::is_call(&wanted.path) {
+            return self.call(wanted, body, request).await;
+        }
         let (api, wanted, request) = (Arc::clone(self), wanted.clone(), request.to_owned());
         let done = spawn_blocking(move || {
             let Ok(_permit) = api.under_way.try_acquire() else {
@@ -436,7 +518,14 @@ impl Api {
         let route = route(call.length.is_some(), &wanted.path).ok_or(Halt::HandOn)?;
         let body = match call.length {
             // What is not a plain object is for the Python server to refuse.
-            Some(_) => serde_json::from_slice(body).map_err(|_| Halt::HandOn)?,
+            Some(_) if body.len() <= LARGEST_BODY => {
+                serde_json::from_slice(body).map_err(|_| Halt::HandOn)?
+            }
+            // As values many small ones would take many times their bytes, in Python as well.
+            Some(_) => match Known::read(body, &files::FIELDS).and_then(Known::plain) {
+                Ok(body) => body,
+                Err(_) => return Ok(unreadable(&wanted.path)),
+            },
             None => Map::new(),
         };
         let asked = Asked {
@@ -448,6 +537,10 @@ impl Api {
         };
         match route {
             Route::Anyone(answer) => answer(self, &asked),
+            Route::Computer(answer) => match self.computer(&asked)? {
+                Ok(computer) => answer(self, &asked, &computer.profile),
+                Err(refused) => Ok(refused),
+            },
             Route::Member(answer) => {
                 let Some(user) = self.identity(&asked)? else {
                     return Ok(Said::error(StatusCode::UNAUTHORIZED, SIGN_IN_FIRST));

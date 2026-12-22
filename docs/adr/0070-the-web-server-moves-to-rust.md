@@ -60,12 +60,34 @@ to compare the two halves in use. Option 4 adds a program to install and configu
     gives the workspace back.
   - Each file and folder is opened with `openat2` below the workspace's own folder and worked on
     through that descriptor. A request's worker may put a link anywhere in it at any moment, and none is followed.
-  - A large download takes one of the places the Python server counts, asked for in the same way, because an
-    account's computers still download through that server.
+  - A large download takes one of the places the Python server counts, asked for in the same way, because that
+    server sends the ones this program has no thread for.
   - A download is read while it is sent. One that cannot end, because the file changed meanwhile, is cut
     short so that the browser does not take it for whole.
   - A body larger than any other (64,000 bytes) is read only for someone who is signed in.
+  - Such a body is held whole until its answer begins, and takes room as it comes, not by the size it says. One
+    account has room for 72 MiB of files, from the page and its computers together, and all accounts for 216 MiB.
+    Without room the answer is 429. Model calls have a room of their own, with one large call of an account at a
+    time. A second one gets the busy answer it knows, after which its computer tries again.
+  - Of such a body only the known fields are read: as values, many small ones would take many times its bytes.
   - Pictures for a message stay with the Python server until messages move.
+- The program answers an account's computers, too: what the account used, and the files of its workspace. A computer
+  shows its access token, and a cookie counts for nothing there. The program checks the token and then how the
+  account stands: approved, with the current terms accepted, let in during maintenance, not paused. A body is read
+  only once both are fine. A computer of a revoked account is signed out. The hour's transfer limits are the same
+  ones the page counts against. The rest of `/gateway/v1/` still goes to the Python server.
+- Model calls of computers go from the program to the model server, when that is on this PC. One on another machine is
+  still asked by the Python server, which checks its address and certificate for each call.
+  - The Python server keeps the one line for model turns. A call asks for its turn with a socket, as for a
+    workspace. The turn is free again when that closes, however the program ends, and before the computer has the
+    last of its answer. So its next call never finds its own turn taken.
+  - The program gets the owner's key in the first message, as the client secrets, and never logs it.
+  - What a call cost is counted before the line that reports it goes on. A call whose computer leaves ends at once,
+    also while the model still reads, and is charged by a guess. One that never reached the model server costs nothing.
+    When the cost cannot be kept, the rest of the answer is withheld, as in the Python server.
+  - A call is made anew from the fields that `contracts/limits.json` lists. The model server may open a path or an
+    address in a message by itself, so a picture is there as its own bytes and nothing unknown goes on. Both
+    servers must answer `contracts/cases/model_calls.json` alike.
 - During maintenance the program turns the same people away in the same words. It looks for the site's
   `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client

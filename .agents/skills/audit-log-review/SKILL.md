@@ -38,6 +38,9 @@ holds transcripts too: the same rule applies.
   `voice_timing` holds `primed` and `first_read_tokens`.
 - **Tool health:** count `tool_call` by `op` and `verdict`, and `tool_failed`, `tool_rejected` and
   `tool_repeated` by `op`; a tool that fails often needs a clearer schema or result, not a retry.
+- With the Rust engine (`engine = "rust"` under `[agent]`): `engine_lost` counts the requests it ended in the middle of. A copy of a
+  call is `tool_repeated` there, not `tool_duplicates_dropped`, a request that outgrows the window is `request_compacted`, not
+  `result_cleared`, and there is no `reply_repeated`.
 - **Start time:** `service_ready` holds the seconds of each start phase and their `total` (a start over 2 s is slow).
 - **Refusals and safety:** `tool_denied` and `tool_rejected` with their `reason` (a switched-off tool, PC audio
   without the grant, a serious call heard in PC audio, just after it or from a scheduled job), and the `serious`

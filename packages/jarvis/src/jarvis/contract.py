@@ -55,7 +55,13 @@ CALLERS: Final[dict[str, Any]] = _read("callers")
 SPOTIFY: Final[dict[str, Any]] = _read("spotify")
 # What a line of the logs holds, the same from every program (`jarvis.logline`).
 LOGS: Final[dict[str, Any]] = _read("logs")
+# Which shell commands are serious, the same in Python and in Rust.
+SERIOUS: Final[dict[str, Any]] = _read("serious")
 # What the video tools know and say, the same in Python and in Rust.
 MEDIA: Final[dict[str, Any]] = _read("media")
+# What the desktop tools know and say, the same in Python and in Rust.
+DESKTOP: Final[dict[str, Any]] = _read("desktop")
 # What is said of a file that is not read, the same in Python and in Rust.
 FILES: Final[dict[str, Any]] = _read("files")
+# What the host writes for systemd and Strata, and says of it, the same in Python and in Rust.
+SERVICES: Final[dict[str, Any]] = _read("services")

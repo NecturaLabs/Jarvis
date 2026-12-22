@@ -10,7 +10,7 @@ import {
   Plus,
   Square,
   X,
-} from "lucide-react";
+} from "@/lib/icons";
 import { EffortPicker, DraftEffort } from "@/components/EffortPicker";
 import { FollowUpQueue } from "@/components/FollowUpQueue";
 import { NoticeLine } from "@/components/NoticeLine";

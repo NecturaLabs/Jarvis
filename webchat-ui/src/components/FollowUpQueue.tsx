@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, ListPlus, CornerDownRight, Pause, PencilLine, X } from "lucide-react";
+import { Check, ListPlus, CornerDownRight, Pause, PencilLine, X } from "@/lib/icons";
 import {
   editOutcome, focusAfter, leftAlone, leftLine, queueAnnouncement, startedLine, type EditTrigger, type QueueIntent,
 } from "@/lib/queueEdit";

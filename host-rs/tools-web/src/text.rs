@@ -2,9 +2,39 @@
 
 use std::fmt::Write as _;
 
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
+
 /// `str.isspace`, which also counts the four separator controls.
 pub fn is_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
+/// `str.isprintable`, for one character.
+pub fn is_printable(c: char) -> bool {
+    c == ' '
+        || !matches!(
+            c.general_category_group(),
+            GeneralCategoryGroup::Other | GeneralCategoryGroup::Separator
+        )
+}
+
+/// How long a text is once its angle brackets are spelled out, as they are in what others wrote.
+pub fn inert_chars(text: &str) -> usize {
+    text.chars().map(inert).sum()
+}
+
+/// The longest start of a text that takes at most `room` characters then.
+pub fn cut_inert(text: &str, room: usize) -> &str {
+    let mut used = 0;
+    let past = text.char_indices().find(|(_, c)| {
+        used += inert(*c);
+        used > room
+    });
+    past.map_or(text, |(end, _)| &text[..end])
+}
+
+fn inert(c: char) -> usize {
+    if matches!(c, '<' | '>') { 4 } else { 1 }
 }
 
 /// `" ".join(text.split())`.

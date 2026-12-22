@@ -4,7 +4,7 @@ use std::{path::Path, process::ExitCode, sync::Arc};
 
 use anyhow::Context as _;
 use jarvis_system::scope::Systemd;
-use jarvis_tools::{PROTOCOL, Place, bridged, serve};
+use jarvis_tools::{PROTOCOL, Place, helped, serve};
 use jarvis_tools_spotify::world::Computer;
 use jarvis_tools_web::wire::System;
 use rustls::{
@@ -13,8 +13,8 @@ use rustls::{
 };
 
 fn main() -> ExitCode {
-    // Before `begin`, which takes no commands: this one comes from the program itself.
-    if let Some(done) = bridged() {
+    // Before `begin`, which takes no commands: these come from the program itself.
+    if let Some(done) = helped() {
         return done;
     }
     let (version, sources) = (env!("CARGO_PKG_VERSION"), env!("JARVIS_SOURCES"));

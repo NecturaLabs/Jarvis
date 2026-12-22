@@ -10,11 +10,11 @@ use tokio::{
 };
 
 use crate::{
-    api::{self, Api, Content, Halt, Said},
+    api::{self, Api, Content, Halt, Said, room::Place},
     files::Files,
     head::LARGEST_HEAD,
     link::{Hello, Link},
-    told::Told,
+    told::{self, Told},
     words::strip,
 };
 
@@ -30,7 +30,7 @@ const MOST_HEADERS: usize = 64;
 pub struct Wanted {
     pub path: String,
     pub secure: bool,
-    from_page: bool,
+    pub from_page: bool,
     /// For what `api` answers.
     pub call: Option<Box<Call>>,
 }
@@ -122,8 +122,11 @@ impl Door {
         })
     }
 
-    pub fn largest_body(&self) -> usize {
-        self.hello.largest_body
+    /// The most bytes a stream may send for `path`, whichever program answers it: what all may, or
+    /// more for a file.
+    pub fn largest_body(&self, is_post: bool, path: &str) -> usize {
+        let own = api::largest_body(is_post, path).filter(|own| *own > api::LARGEST_BODY);
+        self.hello.largest_body.max(own.unwrap_or_default())
     }
 
     /// Counts a request as under way until the permit is dropped.
@@ -198,12 +201,31 @@ impl Door {
         Answered::Reply(self.reply(wanted, said))
     }
 
-    /// Whether this program reads the body of a request, or leaves that to the Python server.
-    pub async fn takes(&self, wanted: &Wanted, length: usize) -> bool {
-        match &self.api {
-            Some(api) => api.takes(wanted, length).await,
-            None => true,
+    /// Room for the body of a request, or what happens to the request without reading it.
+    pub async fn takes(
+        &self,
+        wanted: &Wanted,
+        length: usize,
+        told: &mut Told,
+    ) -> Result<Place, Answered> {
+        let Some(api) = &self.api else {
+            return Ok(Place::default());
+        };
+        match api.takes(wanted, length).await {
+            Ok(place) => Ok(place),
+            Err(None) => Err(Answered::HandOn),
+            Err(Some(account)) => Err(Answered::Reply(self.no_room(wanted, account, told))),
         }
+    }
+
+    /// The answer when there is no room for the body of a request, or for the rest of it.
+    pub fn no_room(&self, wanted: &Wanted, account: String, told: &mut Told) -> Reply {
+        let request = told.named(wanted).0;
+        told::refused(request, Some(&account), "large-body", "no-room");
+        told.account = account;
+        let said = api::gateway::no_room(&wanted.path);
+        told.answered(wanted, said.status);
+        self.reply(wanted, said)
     }
 
     /// The answer to a client that is too slow with its body.
@@ -214,6 +236,9 @@ impl Door {
     }
 
     fn reply(&self, wanted: &Wanted, said: Said) -> Reply {
+        if api::gateway::is_bare(&wanted.path) {
+            return bare(said);
+        }
         let hello = &self.hello;
         let length = match &said.body {
             Content::Whole(body) => Some(body.len() as u64),
@@ -264,6 +289,26 @@ impl Door {
     }
 }
 
+/// An answer to a computer, which needs none of the headers for a browser.
+fn bare(said: Said) -> Reply {
+    let mut headers = vec![
+        ("Content-Type", said.kind),
+        ("Cache-Control", "no-store".to_owned()),
+        ("X-Content-Type-Options", "nosniff".to_owned()),
+        ("Connection", "close".to_owned()),
+    ];
+    headers.push(match &said.body {
+        Content::Whole(body) => ("Content-Length", body.len().to_string()),
+        Content::Pieces { .. } => ("Transfer-Encoding", "chunked".to_owned()),
+    });
+    headers.extend(said.extra);
+    Reply {
+        status: said.status,
+        headers,
+        body: said.body,
+    }
+}
+
 fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
     const STARTS: [&[u8]; 2] = [b"GET /", b"POST /"];
     if !STARTS
@@ -294,7 +339,9 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
     let largest = api::largest_body(is_post, path).filter(|_| has_api);
     let is_file = !is_post && (path == STATUS || files.has(path));
     // Whoever changes something is told what a query means by the Python server.
-    if (largest.is_none() && !is_file) || (is_post && path != target) {
+    if (largest.is_none() && !is_file)
+        || ((is_post || api::gateway::is_bare(path)) && path != target)
+    {
         return Look::HandOn;
     }
     let head = read.windows(4).position(|bytes| bytes == b"\r\n\r\n");

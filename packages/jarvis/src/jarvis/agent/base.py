@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis.audit import AuditLog
-    from jarvis.config import AgentConfig
+    from jarvis.config import RequestConfig
     from jarvis.longterm.ops import Recalled
     from jarvis.model import ChatModel
     from jarvis.operations import Registry, Request
@@ -391,7 +391,7 @@ class AgentBase:
         thinking = self._limits.thinking
         return "none" if thinking is None else thinking.effort
 
-    def set_thinking(self, section: AgentConfig) -> None:
+    def set_thinking(self, section: RequestConfig) -> None:
         """Think as `section` says (its effort, caps and ceiling) from the next request on."""
         fresh = Limits.of(section, self._limits.context_tokens)
         self._limits = replace(self._limits, thinking=fresh.thinking, raised=fresh.raised)

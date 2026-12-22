@@ -44,6 +44,7 @@ from jarvis_host.webchat.workspaces import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from jarvis_host.webchat.auth import Identity
@@ -301,7 +302,9 @@ def update_share(
     raw_list = body.get("whitelist")
     revision = body.get("revision")
     if revision is not None and not isinstance(revision, str):
-        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Provide a file revision.")
+        return workspace_api.Answer.error(
+            HTTPStatus.BAD_REQUEST, workspace_api.TEXTS["revision_missing"]
+        )
     if (
         not isinstance(rel, str)
         or not isinstance(mode, str)
@@ -337,6 +340,12 @@ class SharedContext:
     usage: UsageStore
     google: bool
     discord: bool
+    shows: Callable[[str], bool]  # whether what an account shared is shown now
+
+    def share(self, artifact_id: str) -> ArtifactShare | None:
+        """Find what is shared under an ID, unless its owner may not use the service any more."""
+        share = self.store.get_by_id(artifact_id)
+        return share if share is not None and self.shows(share.profile) else None
 
 
 def _read_shared_content(
@@ -372,7 +381,7 @@ def view_shared_page(
     viewer: ViewerIdentity | None,
 ) -> ViewReply:
     """Serve the standalone read-only HTML viewer page at `/a/<id>`."""
-    share = ctx.store.get_by_id(artifact_id)
+    share = ctx.share(artifact_id)
     if share is None:
         return ViewReply(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Artifact not found.")
     allowed = can_view(
@@ -411,7 +420,7 @@ def view_shared_json(
 ) -> workspace_api.Answer:
     """Serve shared artifact content as JSON at `/api/shared/artifact?id=<id>`."""
     artifact_id = _query_one(query, "id")
-    share = ctx.store.get_by_id(artifact_id)
+    share = ctx.share(artifact_id)
     if share is None:
         return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "Artifact not found.")
     allowed = can_view(
@@ -450,12 +459,12 @@ def view_shared_json(
     )
 
 
-def valid_viewer_artifact(store: ArtifactStore, query: str) -> str:
+def valid_viewer_artifact(site: Site, query: str) -> str:
     """Return the artifact ID from `query` only if it exists and uses whitelist sharing."""
     artifact_id = _query_one(query, "artifact")
     if not ARTIFACT_ID.fullmatch(artifact_id):
         return ""
-    share = store.get_by_id(artifact_id)
+    share = shared_context(site).share(artifact_id)
     return share.id if share is not None and share.mode == "whitelist" else ""
 
 
@@ -495,6 +504,7 @@ def shared_context(site: Site) -> SharedContext:
         usage=site.usage_store(),
         google=site.google is not None,
         discord=site.auth is not None,
+        shows=site.shows,
     )
 
 

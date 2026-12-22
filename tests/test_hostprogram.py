@@ -21,13 +21,17 @@ def checkout(tmp_path: Path) -> Path:
         "Cargo.toml",
         "ctl/a",
         "program/a",
+        "services/a",
         "settings/a",
         "tools/src/lib.rs",
         "system/a",
+        "tools-desktop/a",
         "tools-media/a",
+        "tools-pc/a",
         "tools-spotify/a",
         "tools-web/a",
         "engine/a",
+        "filter/a",
         "web/a",
     ):
         _write(folder / "host-rs" / name, name)

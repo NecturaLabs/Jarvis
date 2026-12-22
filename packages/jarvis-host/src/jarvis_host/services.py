@@ -3,6 +3,9 @@
 `jarvis-strata.service` runs `strata serve` in the foreground with lazy loading: it starts without
 the model, and `jarvis.service`, the voice loop, loads it when it starts. Strata's own notes and
 per-request timings (no request text) go to the journal.
+
+`contracts/services.json` holds the lines of each unit and the words of each refusal, for this and
+for `host-rs/services`, which says why the units are as they are.
 """
 
 import contextlib
@@ -16,13 +19,12 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
-from jarvis import efforts, paths
+from jarvis import contract, efforts, paths
 from jarvis.config import ConfigError
 from jarvis.files import write_atomic, write_atomic_bytes
 from jarvis.jsonutil import obj
-from jarvis.pictures import PICTURE_TOKENS
 from jarvis.secretfile import (
     ensure_private_file,
     private_folder,
@@ -47,15 +49,32 @@ _NEEDS_QUOTES = re.compile(r"""[\s"'\\;]""")
 # A quantisation tag ending a model's name, as GGUF files and Strata write it (`-iq2_xs`, `-q8_0`,
 # `-ud-q4_k_xl`, `-sq-15`, `-nvfp4-qad`), with any `-v31` revision after it.
 _QUANT_TAG = re.compile(r"-(?:ud-)?(?:i?q\d\w*|sq-\d+|nvfp4(?:-[a-z]+)*)(?:-v\d+)?$", re.IGNORECASE)
-_TITLE_CHARS = 26  # longer, a model list cuts the name or what follows it (80 columns)
+_PROFILE: Final[dict[str, Any]] = contract.SERVICES["profile"]
+_TITLE_CHARS: Final = _PROFILE["title_characters"]
 # The memory check runs as an `ExecCondition=`, where any exit of 1 to 254 skips the start. This
 # wrapper lets only the check's own refusal (`RAM_SHORT_EXIT`) through: a check that is missing,
 # will not run or crashes (a moved venv exits 203) must not keep the model server from starting.
-_SHELL = "/bin/sh"
-_RM = "/bin/rm"
-RAM_SHORT_EXIT = 75  # the unit's memory check exits with this (1 to 254 skips the start)
-_FAIL_OPEN = f'"$@"; [ $? -eq {RAM_SHORT_EXIT} ] && exit {RAM_SHORT_EXIT}; exit 0'
-_SETUP_ERROR = 2  # `jarvisctl run` exits with this when setup is missing; restarting cannot fix it
+RAM_SHORT_EXIT: Final[int] = contract.SERVICES["memory_check"]["exit"]
+_FAIL_OPEN: Final[str] = contract.SERVICES["memory_check"]["only_if_short"]
+
+
+def said(name: str, **about: object) -> str:
+    """Return the sentence `name` of the contract about these things."""
+    words: str = contract.SERVICES["said"][name]
+    return words.format(**about)
+
+
+def _unit(name: str, blocks: dict[str, list[str]], **values: str) -> str:
+    """Return the unit `name` of the contract, filled in.
+
+    A line that is only `{name}` stands for a block of lines: one of `blocks`, else the contract's.
+    """
+    known: dict[str, list[str]] = contract.SERVICES["blocks"] | blocks
+    lines: list[str] = []
+    for line in contract.SERVICES["units"][name]:
+        block = known.get(line[1:-1]) if line[:1] == "{" else None
+        lines.extend([line.format(**values)] if block is None else block)
+    return "\n".join(lines) + "\n"
 
 
 def _checked(value: str, what: str) -> str:
@@ -66,11 +85,9 @@ def _checked(value: str, what: str) -> str:
             backslash (which would continue the line).
     """
     if _CONTROL.search(value):
-        msg = f"{what} holds a control character and cannot be written into a systemd unit"
-        raise ConfigError(msg)
+        raise ConfigError(said("control", what=what))
     if value.endswith("\\"):
-        msg = f"{what} ends in a backslash and cannot be written into a systemd unit"
-        raise ConfigError(msg)
+        raise ConfigError(said("backslash", what=what))
     return value
 
 
@@ -98,14 +115,14 @@ def exec_program(value: str, what: str = "program") -> str:
         ConfigError: `value` is not an absolute path, or cannot be written into a unit.
     """
     if not value.startswith("/"):
-        msg = f"{what} must be an absolute path, not {value!r}"
-        raise ConfigError(msg)
+        raise ConfigError(said("not_absolute", what=what, value=repr(value)))
     return exec_word(value, what)
 
 
 _SIZE = re.compile(r"(\d+)([KMGT]?)")
 _SIZE_UNITS = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
-MEMORY_MAX_PERCENT = 110  # `MemoryMax` is this share of `MemoryHigh`
+# `MemoryMax` is this share of `MemoryHigh`.
+MEMORY_MAX_PERCENT: Final[int] = contract.SERVICES["memory_max_percent"]
 
 
 def memory_limit(memory_high: str) -> str:
@@ -118,8 +135,7 @@ def memory_limit(memory_high: str) -> str:
     """
     found = _SIZE.fullmatch(memory_high)
     if found is None:
-        msg = f"memory_max must be a number with an optional K, M, G or T, not {memory_high!r}"
-        raise ConfigError(msg)
+        raise ConfigError(said("not_a_size", value=repr(memory_high)))
     amount = int(found[1]) * _SIZE_UNITS[found[2]]
     limit = -(-amount * MEMORY_MAX_PERCENT // 100)
     for unit in ("T", "G", "M", "K"):
@@ -128,60 +144,25 @@ def memory_limit(memory_high: str) -> str:
     return str(limit)
 
 
-# Sandboxing both units take. Left out on purpose, with why: `RestrictNamespaces` (the Azure helper
-# runs under `unshare --map-current-user --net`), `MemoryDenyWriteExecute` (onnxruntime and
-# Strata's HIP path may JIT), `ProtectHome` and `ProtectSystem` (config, state and models live under
-# home and on other disks), `PrivateNetwork` and `IPAddressDeny` (Spotify, Open-Meteo, web reads),
-# `RestrictRealtime` (not shown safe for `pw-record` and `pw-play`), and on the voice service
-# `ProtectKernelModules` and `ProtectKernelLogs` (in a user unit they put the service in a private
-# user namespace, which every program it starts inherits, Spotify included) and `UMask=0077` (a file
-# the file tools write for the owner keeps the mode it asks for).
-_HARDENING = """\
-NoNewPrivileges=yes
-LockPersonality=yes
-RestrictSUIDSGID=yes
-"""
-# Strata and the speech process write nothing for the owner: whatever they create is private.
-_HARDENING_PRIVATE = """\
-UMask=0077
-"""
-# What only the voice service takes: it runs no model engine, whose GPU runtime is not shown to
-# keep to this CPU's own system calls.
-_HARDENING_VOICE = """\
-SystemCallArchitectures=native
-"""
-# A game beside the units wins the processor: the weight is half the default (100).
-_CPU_WEIGHT = 50
-# `strata.keep_in_ram`: the unit's memory is never swapped, and the engine may lock its model in RAM
-# (it asks for that limit itself). A user unit gets a limit only up to its user manager's hard
-# one, 8 MiB unless that was raised (docs/configuration.md), and starts with that; the swap
-# setting holds either way.
-_KEEP_IN_RAM = """\
-LimitMEMLOCK=infinity
-MemorySwapMax=0
-"""
-# A unit that fails five times in 15 minutes stays `failed` (`jarvisctl start` resets it) instead of
-# restarting for ever; for Strata every round would read the model again.
-_START_LIMIT = """\
-StartLimitIntervalSec=15min
-StartLimitBurst=5
-"""
-
-
 def environment_line(name: str, value: str) -> str:
     """Return an `Environment=` line (specifiers doubled; `$` is literal there)."""
     assignment = f"{name}={_checked(value, name).replace('%', '%%')}"
     return f"Environment={_quoted(assignment) if _NEEDS_QUOTES.search(assignment) else assignment}"
 
 
-def xdg_environment() -> str:
+def _folders() -> list[str]:
     """Keep settings, state and model paths consistent between the terminal and user units."""
     values = {
         "XDG_CONFIG_HOME": paths.xdg_config_home(),
         "XDG_DATA_HOME": paths.xdg_data_home(),
         "XDG_STATE_HOME": paths.xdg_state_home(),
     }
-    return "".join(f"{environment_line(name, str(value))}\n" for name, value in values.items())
+    return [environment_line(name, str(value)) for name, value in values.items()]
+
+
+def xdg_environment() -> str:
+    """Return the lines that name the user's folders, for a unit written elsewhere."""
+    return "".join(f"{line}\n" for line in _folders())
 
 
 def _path(value: object, what: str) -> str:
@@ -238,9 +219,9 @@ def strata_ready_file() -> Path:
 
 log = logging.getLogger(__name__)
 
-READER = "strata-vision"  # Strata's picture reader on the processor, in each engine folder
-GPU_READER = "strata-vision-hip"  # the same reader on an AMD card, beside it
-READER_THREADS_CAP = 16
+# Strata's picture reader on the processor, in each engine folder, and on an AMD card, beside it.
+READER: Final[str] = _PROFILE["reader"]
+GPU_READER: Final[str] = _PROFILE["gpu_reader"]
 
 
 class StrataSetupError(ConfigError):
@@ -408,8 +389,7 @@ def _reader(config: Config, declared: object = None) -> Path:
         else []
     )
     if not found:
-        msg = f"no picture reader ({READER}) in {engines}; install the Strata engine first"
-        raise StrataSetupError(msg)
+        raise StrataSetupError(said("no_reader", reader=READER, engines=engines))
     return found[-1]
 
 
@@ -494,39 +474,27 @@ def read_run_config(config: Config) -> RunConfig:
             or port.
     """
     if config.strata.mode == "remote":
-        msg = "the Strata run config is on the backend"
-        raise StrataSetupError(msg)
+        raise StrataSetupError(said("on_the_backend"))
     path = config.strata.run_config
     if path == Path():
-        msg = (
-            "strata.run_config is not set: run `strata launch` for the model, then "
-            "`jarvisctl setup --run-config <its strata-<model>.json>`"
-        )
-        raise StrataSetupError(msg)
+        raise StrataSetupError(said("no_run_config"))
     try:
         loaded: object = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError) as exc:  # the last: nested too deeply
-        msg = f"cannot read the Strata run config {path}: {exc}"
-        raise StrataSetupError(msg) from exc
+        raise StrataSetupError(said("unread", path=path, why=exc)) from exc
     written = cast("dict[str, object]", loaded) if isinstance(loaded, dict) else {}
     data = cast("dict[str, object]", _current_paths(config, written))
     exe, raw = data.get("exe"), data.get("args")
     if not (isinstance(exe, str) and exe.startswith("component:strata-") and isinstance(raw, list)):
-        msg = f"{path} is not a Strata run config (no Strata engine and arguments in it)"
-        raise StrataSetupError(msg)
+        raise StrataSetupError(said("not_a_run_config", path=path))
     run = RunConfig(path, data, tuple(str(a) for a in cast("list[object]", raw)))
     if run.model != Path() and not run.model.is_absolute():
         # A relative path would mean one place to the unit, the RAM guard and the doctor, and
         # another to the engine; no single folder is the right one to resolve it against.
-        msg = (
-            f"{path} names its model by a relative path ({run.model}); run `strata launch` "
-            "for the model again, so the run config names it by its full path"
-        )
-        raise StrataSetupError(msg)
+        raise StrataSetupError(said("relative_model", path=path, model=run.model))
     for flag in ("--host", "--port"):
         if any(a == flag or a.startswith(f"{flag}=") for a in run.args):
-            msg = f"{path} sets its own {flag}; Jarvis serves on 127.0.0.1 at strata.port"
-            raise StrataSetupError(msg)
+            raise StrataSetupError(said("own_address", path=path, flag=flag))
     return run
 
 
@@ -571,12 +539,7 @@ def _require_files(run: RunConfig) -> None:
     """
     missing = missing_files(run)
     if missing:
-        msg = (
-            f"the Strata run config {run.path} names files that are missing: {', '.join(missing)}; "
-            "mount the model's drive, or run `strata launch` for the model again, then "
-            "`jarvisctl setup`"
-        )
-        raise StrataSetupError(msg)
+        raise StrataSetupError(said("missing_files", path=run.path, files=", ".join(missing)))
 
 
 def reads_pictures(config: Config) -> bool:
@@ -646,13 +609,7 @@ def _without(args: list[str], flag: str) -> list[str]:
 
 # The control-vector options Strata keeps together (its `USER_KEPT_FLAGS`): the experimental speed
 # projection, which Strata ships for some models, is loaded through them.
-PROJECTION_FLAGS = (
-    "--control-vector",
-    "--control-vector-scaled",
-    "--control-vector-layer-range",
-    "--cvec-mode",
-    "--cvec-dir",
-)
+PROJECTION_FLAGS: Final[tuple[str, ...]] = tuple(_PROFILE["projection_flags"])
 
 
 def _without_projection(args: list[str] | tuple[str, ...]) -> list[str]:
@@ -674,11 +631,7 @@ def _resident(s: StrataConfig, run: RunConfig, args: list[str]) -> list[str]:
         StrataSetupError: the engine has no expert cache to keep the other experts beside.
     """
     if not fills_the_card(run):
-        msg = (
-            "strata.resident_experts needs an engine whose expert cache fills the card "
-            f"(--expert-cache auto), which {run.path} does not use: turn it off for this model"
-        )
-        raise StrataSetupError(msg)
+        raise StrataSetupError(said("resident_needs_a_cache", path=run.path))
     if "--resident-experts" not in args:
         args = [*args, "--resident-experts"]
     if s.min_free_ram_mib:
@@ -688,15 +641,8 @@ def _resident(s: StrataConfig, run: RunConfig, args: list[str]) -> list[str]:
 
 def _sizes(s: StrataConfig, args: list[str]) -> list[str]:
     """Return the arguments with each size Jarvis's config sets; a size of 0 passes nothing."""
-    sizes = (
-        ("--vram-reserve-mib", s.vram_reserve_mib),
-        ("--kv-resident", s.kv_resident),
-        ("--conversation-cache-mib", s.conversation_cache_mib),
-        ("--conversation-cache-slots", s.conversation_cache_slots),
-        ("--conversation-cache-min-tokens", s.conversation_cache_min_tokens),
-    )
-    for flag, size in sizes:
-        if size:
+    for flag, name in _PROFILE["sizes"].items():
+        if size := getattr(s, name):
             args = _with(args, flag, str(size))
     return args
 
@@ -717,12 +663,7 @@ def _tuned_args(config: Config, run: RunConfig) -> list[str]:
     """
     s = config.strata
     if s.mode == "local" and fills_the_card(run) and not s.vram_reserve_mib:
-        msg = (
-            "this model's engine fills the card with its expert cache (--expert-cache), which "
-            "leaves no VRAM for a game: set strata.vram_reserve_mib (12000 holds "
-            "Qwen3.8-Flash-Next at about 8 GiB on a 20 GB card, see docs/models.md)"
-        )
-        raise StrataSetupError(msg)
+        raise StrataSetupError(said("needs_a_reserve"))
     args = _with(list(run.args), "--max-context", str(s.context))
     for flag in ("--expert-vram", "--vram-experts-gb"):
         if flag in args:
@@ -747,13 +688,13 @@ def _vision(config: Config, run: RunConfig) -> dict[str, object] | None:
     By default it runs on the processor, in RAM, not in the VRAM that games and the model's
     experts use; `picture_reader = "gpu"` runs it on the card when the engine folder has the GPU
     reader, with the processor's as Strata's fallback. Either way it runs only from the first
-    picture until `vision_idle_s` without one ("elastic"), and makes at most `PICTURE_TOKENS` of a
+    picture until `vision_idle_s` without one ("elastic"), and makes at most `picture_tokens` of a
     picture, the number Jarvis counts each one as. None: no reader beside the engine.
     """
     vision = run.data.get("vision")
     if not config.strata.pictures or not isinstance(vision, dict):
         return None
-    threads = max(1, min((os.cpu_count() or 8) // 2, READER_THREADS_CAP))
+    threads = max(1, min((os.cpu_count() or 8) // 2, _PROFILE["most_reader_threads"]))
     cpu = _reader(config, vision.get("exe") or vision.get("cpu_exe"))
     gpu = cpu.with_name(GPU_READER)
     on_card = config.strata.picture_reader == "gpu" and gpu.is_file()
@@ -762,7 +703,7 @@ def _vision(config: Config, run: RunConfig) -> dict[str, object] | None:
         "exe": str(gpu if on_card else cpu),
         "gpu": on_card,
         "threads": threads,
-        "max_tokens": PICTURE_TOKENS,
+        "max_tokens": _PROFILE["picture_tokens"],
         "elastic": True,
         "elastic_idle_s": config.strata.vision_idle_s,
     }
@@ -774,7 +715,7 @@ def _vision(config: Config, run: RunConfig) -> dict[str, object] | None:
 
 
 # Keys of Strata's run config that describe one launch, not the model; Jarvis sets its own.
-_LAUNCH_KEYS = ("args_written", "args_derived", "engine_ready_s", "vision")
+_LAUNCH_KEYS: Final = frozenset(_PROFILE["launch_keys"])
 
 
 def strata_profile(config: Config) -> dict[str, object]:
@@ -867,8 +808,7 @@ def due_expert_seed(config: Config) -> tuple[Path, Path] | None:
     if learned.is_file():
         return None
     if not (seed.is_absolute() and seed.is_file()):
-        msg = f"the run config's --expert-profile {seed} is not a file Jarvis can start from"
-        raise StrataSetupError(msg)
+        raise StrataSetupError(said("no_expert_profile", seed=seed))
     return seed, learned
 
 
@@ -887,8 +827,8 @@ def seed_expert_profile(config: Config) -> None:
     try:
         write_atomic_bytes(learned, seed.read_bytes())
     except OSError as exc:
-        msg = f"cannot start the learned expert profile {learned} from {seed}: {exc}"
-        raise StrataSetupError(msg) from exc
+        why = said("expert_profile_not_started", learned=learned, seed=seed, why=exc)
+        raise StrataSetupError(why) from exc
 
 
 def write_strata_profile(config: Config) -> Path:
@@ -934,78 +874,39 @@ def strata_unit(config: Config, key_file: Path) -> str:
     """
     s = config.strata
     if s.mode == "remote":
-        msg = "the remote client has no Strata unit"
-        raise StrataSetupError(msg)
+        raise StrataSetupError(said("no_unit"))
     model = read_run_config(config).model if s.run_config != Path() else Path()
-    condition = f"ConditionPathExists={_path(model, 'model file')}\n" if model != Path() else ""
-    start = " ".join(
-        [
-            exec_program(strata_bin(config), "strata executable"),
-            "serve --profile",
-            exec_word(str(strata_profile_file()), "profile file"),
-            "\\\n  --ready-file",
-            exec_word(str(strata_ready_file()), "ready file"),
-        ]
-    )
-    check = " ".join(
-        [
-            exec_program(_SHELL, "shell"),
-            "-c",
-            exec_word(_FAIL_OPEN, "memory check wrapper"),
-            "sh",
-            exec_program(sys.executable, "python executable"),
-            "-I -m jarvis_host.ramguard --config",
-            exec_word(str(paths.config_file()), "config file"),
-            "--profile",
-            exec_word(str(strata_profile_file()), "profile file"),
-        ]
-    )
-    # A server killed outright (systemd-oomd sends SIGKILL) leaves its ready file, and `strata
-    # serve` refuses to start beside one. Only this unit's own server writes it, and systemd runs
-    # one at a time, so before a start it is always stale. `-`: a missing file is no failure.
-    clear = f"-{exec_program(_RM, 'rm')} -f -- {exec_word(str(strata_ready_file()), 'ready file')}"
+    condition = [f"ConditionPathExists={_path(model, 'model file')}"] if model != Path() else []
+    desktop = s.mode != "backend"
+    strata = exec_program(strata_bin(config), "strata executable")
+    profile = exec_word(str(strata_profile_file()), "profile file")
     memory = _path(s.memory_max, "memory_max")
-    limit = memory_limit(memory)
-    in_ram = _KEEP_IN_RAM if s.keep_in_ram else ""
-    session = (
-        ""
-        if s.mode == "backend"
-        else ("PartOf=graphical-session.target\nAfter=graphical-session.target\n")
+    return _unit(
+        STRATA_UNIT,
+        {
+            "condition": condition,
+            "folders": [
+                environment_line("STRATA_DATA_DIR", str(s.home)),
+                environment_line("XDG_DATA_HOME", str(s.components_parent)),
+            ],
+            **({} if desktop else {"session": []}),
+            **({} if s.keep_in_ram else {"keep_in_ram": []}),
+        },
+        strata=strata,
+        profile=profile,
+        ready=exec_word(str(strata_ready_file()), "ready file"),
+        only_if_short=exec_word(_FAIL_OPEN, "memory check wrapper"),
+        python=exec_program(sys.executable, "python executable"),
+        config=exec_word(str(paths.config_file()), "config file"),
+        memory_high=memory,
+        memory_max=memory_limit(memory),
+        key_file=_path(key_file, "key file"),
+        target="graphical-session.target" if desktop else "default.target",
     )
-    target = "default.target" if s.mode == "backend" else "graphical-session.target"
-    # `background.slice`, not `app.slice`: loading the model page-locks tens of GiB, and the
-    # reclaim that takes counted as the apps' memory pressure there, so systemd-oomd (which
-    # watches `app.slice` on Omarchy) killed the app reclaiming hardest beside it. The slice's
-    # CPUWeight of 30 also leaves a game the bigger share of a CPU contest.
-    return f"""[Unit]
-Description=Strata model server for Jarvis
-{session}{_START_LIMIT}{condition}
-[Service]
-Type=exec
-{environment_line("STRATA_DATA_DIR", str(s.home))}
-{environment_line("XDG_DATA_HOME", str(s.components_parent))}
-Environment=PIPEWIRE_REMOTE=/nonexistent
-Environment=PULSE_SERVER=unix:/nonexistent
-EnvironmentFile={_path(key_file, "key file")}
-ExecCondition={check}
-ExecStartPre={clear}
-ExecStart={start}
-Restart=on-failure
-RestartSec=5
-RestartSteps=5
-RestartMaxDelaySec=120
-MemoryHigh={memory}
-MemoryMax={limit}
-{in_ram}CPUWeight={_CPU_WEIGHT}
-Slice=background.slice
-TimeoutStopSec=45
-{_HARDENING}{_HARDENING_PRIVATE}
-[Install]
-WantedBy={target}
-"""
 
 
-VOICE_MEMORY_GIB = 4  # the voice service's own memory cap, without a pinned speech model
+def _jarvisctl() -> str:
+    return exec_program(str(Path(sys.executable).parent / "jarvisctl"), "jarvisctl executable")
 
 
 def jarvis_unit(*, remote: bool = False, pinned: int = 0) -> str:
@@ -1014,67 +915,23 @@ def jarvis_unit(*, remote: bool = False, pinned: int = 0) -> str:
     With `pinned` bytes of speech model held in memory (`audio.transcribe_pin`), the unit may
     lock memory, and its cap grows by the model's size: locked pages count against it.
     """
-    gib = VOICE_MEMORY_GIB + (-(-pinned // (1 << 30)) if pinned > 0 else 0)
-    lock = "LimitMEMLOCK=infinity\n" if pinned > 0 else ""
-    exe = exec_program(str(Path(sys.executable).parent / "jarvisctl"), "jarvisctl executable")
-    dependency = "\n" if remote else f" {STRATA_UNIT}\nWants={STRATA_UNIT}\n"
-    return f"""[Unit]
-Description=Jarvis voice agent
-PartOf=graphical-session.target
-After=graphical-session.target pipewire.service wireplumber.service{dependency}{_START_LIMIT}
-[Service]
-Type=exec
-{xdg_environment()}ExecStart={exe} run
-Restart=on-failure
-RestartPreventExitStatus={_SETUP_ERROR}
-RestartSec=5
-RestartSteps=5
-RestartMaxDelaySec=120
-MemoryMax={gib}G
-{lock}CPUWeight={_CPU_WEIGHT}
-TimeoutStopSec=15
-{_HARDENING}{_HARDENING_VOICE}
-[Install]
-WantedBy=graphical-session.target
-"""
-
-
-SPEECH_MEMORY_GIB = 8  # the speech process's cap: the voices, and Voxtype for the web's requests
+    gib: int = contract.SERVICES["voice_memory_gib"]
+    return _unit(
+        JARVIS_UNIT,
+        {
+            "folders": _folders(),
+            "wants_server": [] if remote else [f"Wants={STRATA_UNIT}"],
+            **({} if pinned > 0 else {"pinned": []}),
+        },
+        jarvisctl=_jarvisctl(),
+        after_server="" if remote else f" {STRATA_UNIT}",
+        memory_gib=str(gib + (-(-pinned // (1 << 30)) if pinned > 0 else 0)),
+    )
 
 
 def speech_unit() -> str:
-    """Return the `jarvis-speech.service` unit text (the speech process).
-
-    The voice service and the web chat's each bring it up and it ends with the last of them. A web
-    server run in any other way wants it too (`webchat.sandbox.speech_wanted`). They go on without
-    it: a crash restarts it for as long as it takes, soon at first. It plays nothing, so it has no
-    way to PipeWire.
-    """
-    exe = exec_program(str(Path(sys.executable).parent / "jarvisctl"), "jarvisctl executable")
-    users = f"{JARVIS_UNIT} {WEBCHAT_UNIT}"
-    return f"""[Unit]
-Description=Jarvis speech models
-Before={users}
-StopWhenUnneeded=yes
-StartLimitIntervalSec=0
-
-[Service]
-Type=exec
-{xdg_environment()}{environment_line("PIPEWIRE_REMOTE", "/nonexistent")}
-{environment_line("PULSE_SERVER", "unix:/nonexistent")}
-ExecStart={exe} speech
-Restart=on-failure
-RestartPreventExitStatus={_SETUP_ERROR}
-RestartSec=1
-RestartSteps=5
-RestartMaxDelaySec=30
-MemoryMax={SPEECH_MEMORY_GIB}G
-CPUWeight={_CPU_WEIGHT}
-TimeoutStopSec=15
-{_HARDENING}{_HARDENING_PRIVATE}{_HARDENING_VOICE}
-[Install]
-WantedBy={users}
-"""
+    """Return the `jarvis-speech.service` unit text (the speech process)."""
+    return _unit(SPEECH_UNIT, {"folders": _folders()}, jarvisctl=_jarvisctl())
 
 
 def write_speech_unit() -> Path:
