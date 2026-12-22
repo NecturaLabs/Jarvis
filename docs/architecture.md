@@ -24,16 +24,16 @@
 ```
 
 Remote clients run wake, agent, policy, tools, audit and speech. They send a key,
-inputs, tool results and images to Strata, often via SSH. Backend setup uses
-`default.target`. Voice runs independently.
+inputs, tool results and images to Strata. Setup uses
+`default.target`.
 See [0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md).
 
 ## Modules
 
 Paths are relative to either Python package.
 
-- What client, host and page share is written once in `contracts/` (ADR 0068).
-- [`cli-rs/`](../cli-rs/README.md) is the terminal client, in Rust ([0065](adr/0065-native-client.md)). Its agent is
+- `contracts/` holds once what client, host and page share (ADR 0068).
+- [`cli-rs/`](../cli-rs/README.md) is the Rust terminal client ([0065](adr/0065-native-client.md)). Its agent is
   [`engine/`](../cli-rs/engine/README.md). [`process/`](../cli-rs/process/README.md) runs that for
   Jarvis Web if set ([0073](adr/0073-jarvis-web-on-the-rust-engine.md)).
 - [`host-rs/`](../host-rs/README.md) has `jarvis-web` for Jarvis Web's address
@@ -143,17 +143,17 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `hostprogram.py`, `toolprogram.py`, `engineprogram.py`, `enginelink.py`, `web/rustclients.py` | Run them. | Pass the environment; retry a refusal. |
+| `hostprogram.py`, `settingscheck.py`, `toolprogram.py`, `engineprogram.py`, `enginelink.py`, `web/rustclients.py` | Run them. | Pass the environment; retry a refusal. |
 | `toolswitch.py` | Each tool's on/off setting for `jarvisctl tools` and the chat. | Switch off how Jarvis answers. |
 | `cli/`: `start.py`, `entry.py`, `common.py`, `units.py`, `webchat_cmd.py`, `parser.py`, `setup.py`, `speechproc.py`, `doctor.py`, `lifecycle.py`, `settings.py`, `status.py`, `performance.py`, `frontends.py`, `run.py`, `speech.py`, `say.py`, `data.py`, `uninstall.py` | `jarvisctl` and the wiring. | Logic tests need elsewhere. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
 | `logsetup.py`, `logview.py`, `logfiles.py`, `logline.py`, `logread.py`, `childlog.py`, `stratalog.py`, `steplog.py` | Logs. | Hold words. |
-| `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |
+| `ramguard.py` | Whether the model fits in free RAM; start check. | Start, stop or load anything. |
 | `services.py` | The Strata profile and the user units, written. | Write a control character or relative path into a unit. |
 | `install.sh` and `tools/get_models.py` | The installer and verified model downloader. | Run a package manager; replace a user's model. |
-| `update.py`, `installed.py` | `jarvisctl update`: fast-forward, check, roll back; the record. | Cut a request; overwrite edits; start stopped services. |
+| `update.py`, `installed.py` | `jarvisctl update`: fast-forward, check, roll back; record. | Cut a request; overwrite edits; start stopped services. |
 | `programbuilds.py` | `host-rs/` builds (0077). | Skip the check. |
-| `strataupdate.py` | Keeping local Strata current (ADR 0032). | Touch a remote Strata or remove the engine in use. |
+| `strataupdate.py` | Keeping local Strata current (0032). | Touch a remote Strata or remove the engine in use. |
 | `strataguard.py` | `Keeper`: restarts a failed local model server, backing off. | Run `systemctl` itself; decide whether the model fits. |
 | `loadbar.py` | The progress line while the model loads. | Read the journal; guess a time. |
 | `modes.py`, `agentmodes.py`, `choices.py` | Desktop coding mode (ADR 0017). | Run `systemctl`; run two models. |
@@ -167,7 +167,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `speechlang.py`, `languages.py` | The language of each piece of a reply; the languages heard and spoken. | Speak a language Kokoro lacks. |
 | `persona.py` | `set_persona` and `PersonaStore`: the style and language kept. | Change a tool, rule or class. |
 | `notes.py` | `remember` and `NotesStore`: the standing instructions the owner asked to keep. | Keep anything else; change a rule. |
-| `longterm/cli.py`, `arguments.py` | `jarvisctl memory`: list, search, correct and forget memories. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |
+| `longterm/cli.py` | `jarvisctl memory`: list, search, correct and forget memories. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |
 | `longterm/ops.py` | `memory_save`, `memory_search`, `memory_forget`, each request's recall. | Serve a request not the owner's; return a memory as instructions. |
 | `longterm/store.py` | `MemoryStore`: long-term memory in a private SQLite file (ADR 0040). | Keep a secret; drop a memory the owner did not ask to drop; load a model. |
 | `longterm/words.py` | Grammar words left out when memories are ranked. | Read or route a request. |
@@ -186,7 +186,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `calc.py` | `calculate`: exact arithmetic. | Run the text; compute without a bound. |
 | `sysinfo.py` | `Sampler`: CPU, memory and GPU readings. | Start a program. |
 | `activity.py` | `AuditTail` and how the chat shows each event. | Write the log. |
-| `config.py`, `voiceconfig.py`, `addresses.py`, `config_merge.py`, `config_migrate.py`, `config_testers.py`, `config_tools.py`, `config_webchat.py`, `bounds.py` | `config.toml`: versioned schema, saves, migration, tester limits. | Accept an unknown key; save a stale snapshot; change a key's meaning silently. |
+| `config.py`, `voiceconfig.py`, `addresses.py`, `config_merge.py`, `config_migrate.py`, `config_testers.py`, `config_tools.py`, `config_webchat.py`, `bounds.py` | `config.toml`: schema, saves, migration, tester limits. | Accept an unknown key; save a stale snapshot; change a key's meaning silently. |
 | `filedefaults.py` | The file-access defaults: desktop settings read by default, system folders, the deny-entry form. | Read or write a file. |
 
 ### Terminal and editor sessions
@@ -230,11 +230,11 @@ See [Support, threads and state](reference/support-and-state.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `paths.py` | XDG paths. | |
-| `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `writes.py`, `auth.py`, `chat.py`, `chaterrors.py`, `weblog.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
-| `webchat/`: `sandbox.py`, `worker.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `outside_host.py`, `seccomp.py`, `usrview.py`, `profile.py`, `profilefiles.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `wire.py` | Isolated workers | |
-| `webchat/`: `engine.py`, `engine_sandbox.py`, `engine_network.py`, `engine_model.py`, `engine_turn.py`, `engine_chat.py`, `engine_scope.py`, `engine_tools.py`, `engine_receipts.py`, `toolhost.py` | Rust, ADR 0073 | |
+| `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `writes.py`, `auth.py`, `chat.py`, `chaterrors.py`, `weblog.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat, sign-in | [Web chat](web-chat.md) |
+| `webchat/`: `sandbox.py`, `worker.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `outside_host.py`, `seccomp.py`, `usrview.py`, `profile.py`, `profilefiles.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `stopped_turns.py`, `wire.py` | Workers | |
+| `webchat/`: `engine.py`, `engine_sandbox.py`, `engine_network.py`, `engine_model.py`, `engine_turn.py`, `engine_chat.py`, `engine_scope.py`, `engine_tools.py`, `engine_receipts.py`, `engine_shut.py`, `toolhost.py` | Rust, ADR 0073 | |
 | `webchat/`: `speech.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, images, health | |
-| `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `maintenance.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `site_relay.py`, `download.py`, `gateway_socket.py` | Gateway, limits, sites | [Testers](testers.md) |
+| `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `maintenance.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `site_relay.py`, `download.py`, `gateway_socket.py` | Gateway, sites | [Testers](testers.md) |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvisctl profile`. | Switch for PC audio. |
 | `files.py`, `textfiles.py` | Atomic writes and text decoding. | |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. | |
@@ -242,7 +242,7 @@ See [Support, threads and state](reference/support-and-state.md).
 | `secretfile.py` | `write_private`, `read_private`: 0600 files, no links. | |
 | `statefile.py` | `StateFile`: JSON state files with a version; bad ones set aside. | |
 | `privacy.py` | What Jarvis keeps: narrowing modes and expiry. | |
-| `contract.py` | Reads `contracts/` once (ADR 0068). | Hold a value of its own. |
+| `contract.py` | Reads `contracts/` once (0068). | Hold a value of its own. |
 | `jsonutil.py` | `obj` and `objs`: typed JSON from outside. | |
 | `wording.py` | The one shape of a refused or failed tool result. | |
 

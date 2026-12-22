@@ -18,6 +18,10 @@ pub struct Settings {
     pub max_time: Duration,
     pub max_steps: usize,
     pub max_tool_calls: usize,
+    /// The request has to end once this many answers in a row brought no new call that worked.
+    pub idle_answers: Option<usize>,
+    /// Characters of one result that the model gets.
+    pub result_chars: usize,
     /// Look-ups on the web after which only an answer is left. 0 for any number.
     pub max_lookups: usize,
     /// How full the window may be before older work is summarized.
@@ -44,6 +48,8 @@ impl Default for Settings {
             max_time: Duration::from_secs(600),
             max_steps: 30,
             max_tool_calls: 40,
+            idle_answers: None,
+            result_chars: 20000,
             max_lookups: 0,
             compact_percent: 80,
             memory_tokens: None,

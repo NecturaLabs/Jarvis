@@ -81,6 +81,8 @@ MOST_LINKS: Final = 40  # on one path, as in Linux itself
 SESSION: Final = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "TZ")
 START_S = 10.0  # for a program to say that it is ready, or which version it is
 END_S = 5.0  # for a program to end once its socket is closed
+# Where the user's folders are: all of the environment that a program with a question gets.
+FOLDERS: Final = ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")
 
 
 def problem(path: Path, name: str, protocol: int) -> str:
@@ -190,6 +192,31 @@ def _version(path: Path) -> list[str]:
         ).stdout.split()
     except OSError, subprocess.SubprocessError, ValueError:
         return []
+
+
+def answer(path: Path, args: tuple[str, ...], asked: str, within: float) -> str:
+    """Return what the program at `path` prints when it is given `asked`.
+
+    It is told where the user's folders are and nothing else.
+
+    Raises:
+        OSError: it cannot be started, fails or takes longer than `within` seconds.
+    """
+    try:
+        return subprocess.run(
+            [str(path), *args],
+            input=asked,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=within,
+            check=True,
+            env={name: os.environ[name] for name in FOLDERS if name in os.environ},
+            cwd="/",
+        ).stdout
+    except subprocess.SubprocessError as exc:
+        msg = f"{path.name} failed"
+        raise OSError(msg) from exc
 
 
 def _is_current(said: list[str], checkout: Path) -> bool:

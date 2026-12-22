@@ -10,7 +10,7 @@ use tokio::{
 };
 
 use crate::{
-    api::{self, Api, Halt, Said},
+    api::{self, Api, Content, Halt, Said},
     files::Files,
     head::LARGEST_HEAD,
     link::{Hello, Link},
@@ -32,7 +32,7 @@ pub struct Wanted {
     pub secure: bool,
     from_page: bool,
     /// For what `api` answers.
-    pub call: Option<Call>,
+    pub call: Option<Box<Call>>,
 }
 
 /// What else `api` needs of a request.
@@ -48,6 +48,10 @@ pub struct Call {
     pub bearer: String,
     /// The ID the client says the request has in the logs, or "".
     pub request: String,
+    /// Whether the page of another site asks.
+    pub is_from_elsewhere: bool,
+    /// Whether the browser would show the answer in place of the page.
+    pub navigates: bool,
     /// How long the head of the request is.
     pub head: usize,
     /// How long its body is, when it sends one.
@@ -88,7 +92,7 @@ pub enum Answered {
 pub struct Reply {
     pub status: StatusCode,
     pub headers: Vec<(&'static str, String)>,
-    pub body: Bytes,
+    pub body: Content,
 }
 
 pub struct Door {
@@ -161,7 +165,10 @@ impl Door {
                     if let Some(sign_in) = &said.sign_in {
                         told.sign_in(wanted, sign_in);
                     }
-                    told.answered(wanted, said.status);
+                    match said.body {
+                        Content::Whole(_) => told.answered(wanted, said.status),
+                        Content::Pieces { .. } => told.sending(wanted, said.status),
+                    }
                     Answered::Reply(self.reply(wanted, said))
                 }
                 Err(Halt::HandOn) => Answered::HandOn,
@@ -184,11 +191,19 @@ impl Door {
         let said = Said {
             status: StatusCode::OK,
             kind,
-            body,
+            body: body.into(),
             extra: Vec::new(),
             sign_in: None,
         };
         Answered::Reply(self.reply(wanted, said))
+    }
+
+    /// Whether this program reads the body of a request, or leaves that to the Python server.
+    pub async fn takes(&self, wanted: &Wanted, length: usize) -> bool {
+        match &self.api {
+            Some(api) => api.takes(wanted, length).await,
+            None => true,
+        }
     }
 
     /// The answer to a client that is too slow with its body.
@@ -200,9 +215,23 @@ impl Door {
 
     fn reply(&self, wanted: &Wanted, said: Said) -> Reply {
         let hello = &self.hello;
+        let length = match &said.body {
+            Content::Whole(body) => Some(body.len() as u64),
+            Content::Pieces { size, .. } => *size,
+        };
+        let caching = match length {
+            Some(_) => "no-store",
+            None => "no-store, no-transform",
+        };
         let mut headers = vec![
             ("Content-Type", said.kind),
-            ("Cache-Control", "no-store".to_owned()),
+            ("Cache-Control", caching.to_owned()),
+        ];
+        if length.is_none() {
+            headers.push(("Transfer-Encoding", "chunked".to_owned()));
+            headers.push(("X-Accel-Buffering", "no".to_owned()));
+        }
+        headers.extend([
             ("X-Content-Type-Options", "nosniff".to_owned()),
             (
                 "Content-Security-Policy",
@@ -211,7 +240,7 @@ impl Door {
             ("Referrer-Policy", "no-referrer".to_owned()),
             ("Permissions-Policy", hello.permissions_policy.clone()),
             ("Connection", "close".to_owned()),
-        ];
+        ]);
         if wanted.secure {
             headers.push(("Strict-Transport-Security", "max-age=86400".to_owned()));
         }
@@ -221,7 +250,9 @@ impl Door {
             headers.push(("Vary", "Origin".to_owned()));
         }
         headers.extend(said.extra);
-        headers.push(("Content-Length", said.body.len().to_string()));
+        if let Some(length) = length {
+            headers.push(("Content-Length", length.to_string()));
+        }
         if let Some(tls) = &hello.tls {
             headers.push(("Alt-Svc", tls.alt_svc.clone()));
         }
@@ -321,18 +352,22 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
         }
     }
     let first = |name| all(name).first().map(|value| latin1(value));
-    let call = largest.map(|_| Call {
-        query: query.to_owned(),
-        origin: origin.clone(),
-        cookies: first("cookie").filter(|_| all("cookie").len() == 1),
-        agent: first("user-agent").unwrap_or_default(),
-        bearer: first("authorization")
-            .filter(|_| all("authorization").len() == 1)
-            .and_then(|said| Some(strip(said.strip_prefix("Bearer ")?).to_owned()))
-            .unwrap_or_default(),
-        request: first(jarvis_contracts::LOGS.at("header").words()).unwrap_or_default(),
-        head,
-        length,
+    let call = largest.map(|_| {
+        Box::new(Call {
+            query: query.to_owned(),
+            origin: origin.clone(),
+            cookies: first("cookie").filter(|_| all("cookie").len() == 1),
+            agent: first("user-agent").unwrap_or_default(),
+            bearer: first("authorization")
+                .filter(|_| all("authorization").len() == 1)
+                .and_then(|said| Some(strip(said.strip_prefix("Bearer ")?).to_owned()))
+                .unwrap_or_default(),
+            request: first(jarvis_contracts::LOGS.at("header").words()).unwrap_or_default(),
+            is_from_elsewhere: first("sec-fetch-site").as_deref() == Some("cross-site"),
+            navigates: first("sec-fetch-mode").as_deref() == Some("navigate"),
+            head,
+            length,
+        })
     });
     Look::Own(Wanted {
         path: path.to_owned(),
@@ -405,7 +440,7 @@ mod tests {
         );
         for request in [
             "HEAD / HTTP/1.1\r\nHost: chat.test\r\n\r\n",
-            "GET /api/files HTTP/1.1\r\n",
+            "GET /api/memories HTTP/1.1\r\n",
             "GET / HTTP/1.0\r\nHost: chat.test\r\n\r\n",
             "GET /\r\n",
             "GET //chat.css HTTP/1.1\r\n",

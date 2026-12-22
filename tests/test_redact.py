@@ -1,8 +1,10 @@
 """Token-shaped secrets are masked in what Jarvis keeps; ordinary text is left alone."""
 
+import time
+
 import pytest
 
-from jarvis.redact import MARK, redact, redact_value
+from jarvis.redact import MARK, credential_input, redact, redact_value
 
 GITHUB = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
 JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
@@ -115,3 +117,18 @@ def test_sudo_stdin_input_remains_masked(command: str) -> None:
 )
 def test_program_options_are_not_treated_as_sudo_password_input(command: str) -> None:
     assert redact(command) == command
+
+
+@pytest.mark.parametrize("text", ["\n" * 800, "\n " * 400], ids=["blank lines", "lines of a space"])
+def test_text_with_many_blank_lines_is_masked_at_once(text: str) -> None:
+    before = time.process_time()
+    assert redact(text) == text
+    assert time.process_time() - before < 0.5  # it grew with the cube of their number
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["\n\n  sudo -S id", "ls\n\n\tsudo -S id", "a | \t! \tsudo -S id", "sudo\nsudo -S id"],
+)
+def test_sudo_is_found_behind_blank_lines_and_an_exclamation_mark(command: str) -> None:
+    assert credential_input(command)

@@ -7,10 +7,10 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use jarvis_engine::{
-    Conversation, Submission,
+    Abilities, Conversation, Submission,
     agent::{Asked, Ran, Runtime, Since, Unreadable, overheard, shorten},
     conversation::{Forgotten, chat_field},
-    given::{Given, OWN},
+    given::{Given, KEPT, OWN},
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -110,7 +110,7 @@ fn prepare(
                 .all(|b| b.is_ascii_lowercase() || b == b' '),
         "Name the person in a few plain words"
     );
-    let given = defined(&mut start.tools)?;
+    let given = defined(&mut start.tools, &start.abilities)?;
     let here = offered(&start.tools, &given, place)?;
     let mut conv = conversation(&mut start)?;
     let forgotten = conv.forget(
@@ -202,7 +202,7 @@ fn taken_up(resume: Resume) -> (Value, Since) {
 }
 
 /// The tools that the other side defines. They run nowhere else.
-fn defined(offers: &mut [Offer]) -> Result<Given> {
+fn defined(offers: &mut [Offer], abilities: &Abilities) -> Result<Given> {
     let (mut all, mut words) = (vec![], vec![]);
     for offer in offers {
         if let Some(text) = offer.description.take() {
@@ -218,6 +218,10 @@ fn defined(offers: &mut [Offer]) -> Result<Given> {
                 offer.runs == Side::There,
                 "Tool {:?} is defined by the side that does not run it",
                 offer.name
+            );
+            ensure!(
+                offer.name != KEPT || !abilities.saves_notes,
+                "The engine checks the notes itself, so nobody else can define {KEPT:?}"
             );
             all.push((offer.name.clone(), definition));
         }
@@ -426,7 +430,9 @@ fn ended(
             let code = match error.downcast_ref::<crate::host::Refused>() {
                 Some(refused) => refused.code.as_str(),
                 None if error.is::<Unreadable>() => "invalid_checkpoint",
-                None => "",
+                None => error
+                    .downcast_ref::<jarvis_engine::agent::Ended>()
+                    .map_or("", |limit| limit.code),
             };
             json!({"outcome":"failed","code":code,"error":error.to_string()})
         }
@@ -509,6 +515,9 @@ pub fn local(start: &Start, place: &Place, unattended: bool) -> Result<jarvis_lo
     }
     local.set_one_shot(unattended);
     local.commands_checked = start.checks;
+    local.hosted = start.checks;
+    local.shut = jarvis_local::Shut::new(&start.shut.names, &start.shut.paths)
+        .map_err(anyhow::Error::msg)?;
     let _ = local.bind_scratch(&std::env::temp_dir(), &start.session);
     Ok(local)
 }

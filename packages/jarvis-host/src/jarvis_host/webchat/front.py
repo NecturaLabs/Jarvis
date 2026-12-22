@@ -1,9 +1,10 @@
 """Let the Rust program `jarvis-web` hold Jarvis Web's address (ADR 0070).
 
 The program serves the page's files, the public status and what an account sees and changes of
-itself: signing in and out, its devices, settings, use and saved chats, and the owner's pages. Every
-other request comes back here on a socket of its own and is answered as if its client had connected
-to it. The two talk over a private pair of sockets: when either ends, the other reads its end.
+itself: signing in and out, its devices, settings, use, saved chats and files, and the owner's
+pages. Every other request comes back here on a socket of its own and is answered as if its client
+had connected to it. The two talk over a private pair of sockets: when either ends, the other reads
+its end.
 
 The listening sockets stay open here. While the program is started again, new connections wait in
 them, and when it cannot be started the Python server serves the same address.
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import functools
 import json
 import logging
 import os
@@ -31,7 +33,15 @@ from jarvis import contract, logfiles
 from jarvis.logline import event
 from jarvis_host import hostprogram
 from jarvis_host.hostprogram import END_S, START_S, end
-from jarvis_host.webchat import devices, maintenance, run_control, steps, verification, webprefs
+from jarvis_host.webchat import (
+    devices,
+    maintenance,
+    run_control,
+    steps,
+    verification,
+    webprefs,
+    workspace_api,
+)
 from jarvis_host.webchat.auth import (
     DISCORD_PICTURES,
     GOOGLE_AVATAR_ORIGIN,
@@ -40,6 +50,7 @@ from jarvis_host.webchat.auth import (
     DiscordAuth,
     GoogleAuth,
 )
+from jarvis_host.webchat.chat import ChatBusyError
 from jarvis_host.webchat.http_base import PERMISSIONS, Handed
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
 from jarvis_host.webchat.pagefiles import ASSET_DIR, ASSETS, CSP
@@ -47,6 +58,7 @@ from jarvis_host.webchat.server import MAX_CONNECTIONS, Server, assistant_name
 from jarvis_host.webchat.services import public_status
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.transport import LOOPBACK, TlsHttp3Server, alt_svc
+from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -58,7 +70,7 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/web/src/link.rs.
-PROTOCOL: Final = 5
+PROTOCOL: Final = 6
 NAME: Final = "jarvis-web"
 BUILT = hostprogram.BUILT / NAME
 REQUEST: Final = b"request"  # what comes with the socket of one
@@ -202,6 +214,49 @@ def _drop_queues(site: Site, question: dict[str, object]) -> list[str]:
     return [chat for chat in chats if site.chat.queues.drop(root, chat)]
 
 
+def _workspace(site: Site, question: dict[str, object]) -> dict[str, object]:
+    """Mount an account's workspace, and say where it is or why there is none."""
+    profile = str(question["profile"])
+    if site.chat.sandbox is None:
+        return {"why": "none"}
+    workspaces = site.chat.sandbox.workspaces
+    try:
+        folder = workspaces.mount(profile)
+    except WorkspaceError:
+        return {"why": "not-mounted"}
+    used = workspaces.used(profile) if question.get("counts") else None
+    return {"folder": str(folder.absolute()), "used": used}
+
+
+def _lend(site: Site, question: dict[str, object], held: socket.socket) -> None:
+    """Keep an account's workspace for one change of the program's, until it closes `held`."""
+
+    def say(answer: dict[str, object]) -> None:
+        held.sendall(json.dumps(answer).encode() + b"\n")
+
+    with held, contextlib.suppress(OSError):  # the program ended, and its change with it
+        try:
+            with site.chat.workspace_change(str(question["profile"])):
+                say(_workspace(site, question))
+                held.recv(1)
+        except ChatBusyError:
+            say({"why": "busy"})
+
+
+def _large_download(_site: Site, question: dict[str, object], held: socket.socket) -> None:
+    """Keep a place for a large download that the program sends, until it closes `held`."""
+    profile = str(question["profile"])
+    with held, contextlib.suppress(OSError):  # the program ended, and the download with it
+        if not workspace_api.LARGE.take(profile):
+            held.sendall(b'{"why": "busy"}\n')
+            return
+        try:
+            held.sendall(b"{}\n")
+            held.recv(1)
+        finally:  # before the socket says so
+            workspace_api.LARGE.free(profile)
+
+
 def _root(site: Site, question: dict[str, object]) -> Path:
     return site.root / "profiles" / str(question["profile"])
 
@@ -214,8 +269,15 @@ ANSWERS: Final[dict[str, Callable[[Site, dict[str, object]], object]]] = {
     "stop_profiles": _stop_profiles,
     "chats": _chats,
     "chat": _chat,
+    "workspace": _workspace,
     "holds": lambda site, question: site.chat.holds(str(question["profile"])),
     "drop_queues": _drop_queues,
+}
+
+# What it may ask with a socket: something kept for it until that closes.
+HOLDS: Final[dict[str, Callable[[Site, dict[str, object], socket.socket], None]]] = {
+    "workspace_change": _lend,
+    "large_download": _large_download,
 }
 
 
@@ -416,11 +478,19 @@ class FrontServer:
                 break
             if sockets:
                 os.set_inheritable(sockets[0], False)  # ruff: ignore[boolean-positional-value-in-call] - as sockets made here are
+            if sockets and not said.startswith(REQUEST):
+                held = socket.socket(fileno=sockets[0])
+                question = json.loads(said)
+                hold = HOLDS[question["what"]]
+                self._answer(held.close, hold, self.site, question, held)
+            elif sockets:
                 request = Handed(fileno=sockets[0])
                 request.request_id = said.partition(b" ")[2].decode("ascii", "replace")
                 self._take(request)
             elif not said.startswith(REQUEST):
-                self._ask(link, json.loads(said))
+                question = json.loads(said)
+                refuse = functools.partial(_say, link, question, None)
+                self._answer(refuse, self._tell, link, question)
             else:  # no descriptor was left for its socket: the client's connection ends
                 LOG.error("A web request came without its socket: too many files are open.")
         link.close()
@@ -446,15 +516,16 @@ class FrontServer:
             LOG.exception("A web request could not be taken.")
             self._backend.shutdown_request(request)
 
-    def _ask(self, link: socket.socket, question: dict[str, object]) -> None:
+    @staticmethod
+    def _answer[*Given](
+        refuse: Callable[[], None], answer: Callable[[*Given], None], *given: *Given
+    ) -> None:
         """Answer a question of the program on a thread of its own."""
-        teller = threading.Thread(
-            target=self._tell, args=(link, question), name="jarvis-web-answer", daemon=True
-        )
+        teller = threading.Thread(target=answer, args=given, name="jarvis-web-answer", daemon=True)
         try:
             teller.start()
         except RuntimeError:  # no thread to be had
-            _say(link, question, None)
+            refuse()
 
     def _tell(self, link: socket.socket, question: dict[str, object]) -> None:
         answer: object = None  # without one the program hands the request on

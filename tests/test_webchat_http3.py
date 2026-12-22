@@ -2,16 +2,19 @@
 
 import asyncio
 import contextlib
+import io
 import json
+import os
 import socket
 import sqlite3
 import ssl
 import stat
 import threading
 import time
+import zipfile
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from typing import TYPE_CHECKING, cast, override
+from typing import TYPE_CHECKING, Final, cast, override
 
 import h2.config
 import h2.connection
@@ -30,7 +33,7 @@ from front_program import needs_program, program
 
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
-from jarvis_host.webchat import front, server, transport
+from jarvis_host.webchat import front, server, transport, workspace_api
 from jarvis_host.webchat.auth import AuthStore, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.gateway import Exchange
@@ -57,6 +60,8 @@ if TYPE_CHECKING:
     from aioquic.asyncio.protocol import QuicStreamHandler
     from aioquic.quic.connection import QuicConnection
     from aioquic.quic.events import QuicEvent
+
+    from jarvis_host.webchat.sandbox import Sandbox
 
 
 def _model() -> StrataModel:
@@ -1280,6 +1285,130 @@ def test_http3_cancelled_download_leaves_nothing_waiting(
             client.cancel_download()
             assert await asyncio.to_thread(replies.released.wait, 3)
             assert await asyncio.to_thread(_eventually, lambda: _bridge_tasks(srv) == 0)
+            download.cancel()
+
+    asyncio.run(exercise())
+
+
+CUT: Final = 40_000_000
+LARGE_FILE, ALL_FILES = "/api/download?path=large", "/api/download?path=Sub&format=zip"
+
+
+@pytest.fixture
+def files_server(
+    accounts_server: tuple[Secure, Path, str, str], tmp_path: Path
+) -> tuple[Secure, Path, dict[str, str]]:
+    """A server with an account that has a workspace, and what its browser sends."""
+    srv, cert, origin, cookie = accounts_server
+    folder = tmp_path / "workspace"
+    (folder / "Sub").mkdir(parents=True)
+    (folder / "Sub" / "notes.txt").write_text("hello\n", encoding="utf-8")
+    for name, size in (("large", CUT), ("huge", workspace_api.MAX_DOWNLOAD_BYTES + 1)):
+        with (folder / name).open("wb") as file:
+            file.truncate(size)
+
+    class Workspaces:
+        @staticmethod
+        def mount(_profile: str) -> Path:
+            return folder
+
+    class Box:
+        workspaces = Workspaces()
+
+    srv.site.chat.sandbox = cast("Sandbox", Box())
+    user = Identity("google:1", "Someone", email="someone@example.com")
+    srv.site.terms().accept(user.profile, TERMS_VERSION)
+    return srv, cert, {"cookie": cookie, "origin": origin}
+
+
+def _pairs(headers: dict[str, str]) -> list[tuple[bytes, bytes]]:
+    return [(name.encode(), value.encode()) for name, value in headers.items()]
+
+
+def _free(srv: Secure, headers: dict[str, str]) -> bool:
+    """Whether the account may start a large download."""
+    asked = "/api/download?path=huge&check=1"
+    context = ssl.create_default_context()
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    with httpx.Client(verify=context, trust_env=False) as client:
+        return client.get(f"https://127.0.0.1:{srv.port}{asked}", headers=headers).is_success
+
+
+@pytest.mark.parametrize("protocol", ["h2", "h3"])
+def test_a_folder_comes_whole_over_a_stream_whose_length_nobody_knows(
+    files_server: tuple[Secure, Path, dict[str, str]], protocol: str
+) -> None:
+    srv, cert, headers = files_server
+    if protocol == "h2":
+        context = ssl.create_default_context(cafile=str(cert))
+        with httpx.Client(http2=True, verify=context, trust_env=False) as client:
+            reply = client.get(f"{headers['origin']}{ALL_FILES}", headers=headers)
+        got, body = {**reply.headers, ":status": str(reply.status_code)}, reply.content
+    else:
+        call = _h3_call(srv.port, cert, "GET", ALL_FILES, headers=_pairs(headers))
+        got, body = asyncio.run(call)
+    assert (got[":status"], got["content-type"]) == ("200", "application/zip")
+    assert "transfer-encoding" not in got
+    assert "content-length" not in got
+    with zipfile.ZipFile(io.BytesIO(body)) as archive:
+        assert archive.read("notes.txt") == b"hello\n"
+
+
+def test_http2_resets_a_download_that_cannot_end(
+    files_server: tuple[Secure, Path, dict[str, str]], tmp_path: Path
+) -> None:
+    srv, cert, headers = files_server
+    context = ssl.create_default_context(cafile=str(cert))
+    url = f"https://127.0.0.1:{srv.port}{LARGE_FILE}"
+    with (
+        httpx.Client(http2=True, verify=context, trust_env=False) as client,
+        client.stream("GET", url, headers=headers) as reply,
+    ):
+        assert reply.headers["content-length"] == str(CUT)
+        pieces = reply.iter_raw()
+        next(pieces)
+        os.truncate(tmp_path / "workspace" / "large", 1000)
+        with pytest.raises(httpx.RemoteProtocolError, match=r"INTERNAL_ERROR|error_code:2"):
+            for _piece in pieces:
+                pass
+
+
+def test_http3_resets_a_download_that_cannot_end(
+    files_server: tuple[Secure, Path, dict[str, str]], tmp_path: Path
+) -> None:
+    srv, cert, headers = files_server
+
+    async def exercise() -> dict[str, str]:
+        async with _h3_connect(srv.port, cert) as client:
+            assert isinstance(client, _HeldH3Client)
+            client.held = []
+            download = asyncio.create_task(
+                client.request("GET", f"127.0.0.1:{srv.port}", LARGE_FILE, headers=_pairs(headers))
+            )
+            await asyncio.sleep(0.5)  # it fills what the connection holds
+            os.truncate(tmp_path / "workspace" / "large", 1000)
+            client.release()
+            return (await download)[0]
+
+    assert asyncio.run(exercise()) == {":reset": str(int(ErrorCode.H3_INTERNAL_ERROR))}
+
+
+def test_a_cancelled_download_leaves_its_place_to_the_next(
+    files_server: tuple[Secure, Path, dict[str, str]],
+) -> None:
+    srv, cert, headers = files_server
+
+    async def exercise() -> None:
+        async with _h3_connect(srv.port, cert) as client:
+            assert isinstance(client, _HeldH3Client)
+            client.held = []
+            path = "/api/download?path=huge"
+            asked = client.request("GET", f"127.0.0.1:{srv.port}", path, headers=_pairs(headers))
+            download = asyncio.create_task(asked)
+            await asyncio.sleep(0.5)
+            assert not await asyncio.to_thread(_free, srv, headers)
+            client.cancel_download()
+            assert await asyncio.to_thread(_eventually, lambda: _free(srv, headers))
             download.cancel()
 
     asyncio.run(exercise())

@@ -63,6 +63,27 @@ fn rolling((start, used): (Option<f64>, i64), length: f64, limit: Option<i64>, n
     }
 }
 
+/// Which way a transfer goes, as the account sees it.
+#[derive(Clone, Copy, Debug)]
+pub enum Way {
+    Up,
+    Down,
+}
+
+/// A wait as `3 d 4 h`, `1 h 12 min` or `5 min`, a minute at least.
+#[expect(clippy::cast_possible_truncation)]
+fn in_words(seconds: f64) -> String {
+    let minutes = ((seconds / 60.0).ceil() as i64).max(1);
+    let (days, hours, minutes) = (minutes / 1440, minutes % 1440 / 60, minutes % 60);
+    match (days, hours, minutes) {
+        (0, 0, minutes) => format!("{minutes} min"),
+        (0, hours, 0) => format!("{hours} h"),
+        (0, hours, minutes) => format!("{hours} h {minutes} min"),
+        (days, 0, _) => format!("{days} d"),
+        (days, hours, _) => format!("{days} d {hours} h"),
+    }
+}
+
 impl Usage {
     /// The account's tier and windows now. `is_owner` is asked when it has no tier of its own.
     pub fn of(
@@ -105,6 +126,75 @@ impl Usage {
             "upload": rolling(row.upload, HOUR, bytes(self.limits.upload_bytes_per_hour), now),
             "download":
                 rolling(row.download, HOUR, bytes(self.limits.download_bytes_per_hour), now),
+        })
+    }
+
+    /// Counts `amount` bytes of a transfer, or only asks. `Some` says why they are too many now, and
+    /// when the hour ends: then nothing is counted.
+    pub fn transfer(
+        &self,
+        profile: &str,
+        way: Way,
+        amount: i64,
+        counts: bool,
+        is_owner: impl FnOnce() -> anyhow::Result<bool>,
+    ) -> anyhow::Result<Option<(String, Option<f64>)>> {
+        if amount <= 0 {
+            return Ok(None);
+        }
+        let tier = self.db.read(|db| row(db, profile))?.tier;
+        let is_free = match TIERS
+            .into_iter()
+            .find(|known| tier.as_deref() == Some(*known))
+        {
+            Some(tier) => tier == "T0",
+            None => is_owner()?,
+        };
+        let (name, limit, sql) = match way {
+            Way::Up => (
+                "upload",
+                self.limits.upload_bytes_per_hour,
+                "INSERT INTO account (profile, upload_start, upload_used) VALUES (?, ?, ?) \
+                 ON CONFLICT(profile) DO UPDATE SET \
+                 upload_start = excluded.upload_start, upload_used = excluded.upload_used",
+            ),
+            Way::Down => (
+                "download",
+                self.limits.download_bytes_per_hour,
+                "INSERT INTO account (profile, download_start, download_used) VALUES (?, ?, ?) \
+                 ON CONFLICT(profile) DO UPDATE SET \
+                 download_start = excluded.download_start, download_used = excluded.download_used",
+            ),
+        };
+        self.db.change(|db| {
+            let now = clock();
+            let row = row(db, profile)?;
+            let (start, used) = match way {
+                Way::Up => row.upload,
+                Way::Down => row.download,
+            };
+            let start = start.filter(|start| now < start + HOUR);
+            let used = if start.is_some() { used } else { 0 };
+            if !is_free && used + amount > limit {
+                let resets = start.map(|start| start + HOUR);
+                let words = match resets {
+                    None => format!("That {name} is larger than your hourly {name} limit."),
+                    Some(resets) => format!(
+                        "You've reached your hourly {name} limit. It resets in {}.",
+                        in_words(resets - now)
+                    ),
+                };
+                return Ok(Some((words, resets)));
+            }
+            if counts {
+                db.execute(sql, params![profile, start.unwrap_or(now), used + amount])?;
+                db.execute(
+                    "INSERT INTO transfer (at, profile, direction, bytes, source) \
+                     VALUES (?, ?, ?, ?, ?)",
+                    params![now, profile, name, amount, "web"],
+                )?;
+            }
+            Ok(None)
         })
     }
 

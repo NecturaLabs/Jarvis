@@ -360,8 +360,11 @@ def test_every_event_is_in_the_contract_and_every_one_there_is_logged() -> None:
     text = "\n".join(file.read_text(encoding="utf-8").split("#[cfg(test)]")[0] for file in code)
     # `event(log, "a.b", ...)`, `{"event": "a.b"}` and Rust's `Event::new(level, "a.b", ...)`; the
     # names an event is chosen from stand in a table (`_NAMES`) or beside `or`.
-    kinds = "engine|files|program|logs|agent|tools?|model|web|front|sandbox|gateway|voice|spotify"
-    names = rf'"((?:{kinds}|media)\.[a-z_]+(?:\.[a-z_]+)?)"'
+    kinds = (
+        "engine|program|logs|agent|tools?|model|web|front|sandbox|gateway|voice|spotify|media"
+        "|settings|files"
+    )
+    names = rf'"((?:{kinds})\.[a-z_]+(?:\.[a-z_]+)?)"'
     said = set(
         re.findall(
             rf"(?:\blog,|\bLOG,|\"event\":|(?:::new|::event|\bline)\([^\"]*|: |or )\s*{names}", text

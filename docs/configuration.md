@@ -1,7 +1,7 @@
 # Configuration
 
-The client and host each read their own TOML file. Jarvis validates settings on load. This page is written from
-`packages/jarvis/src/jarvis/config.py`; the code wins if they differ.
+The client and host each read their own TOML file. Jarvis validates settings on load. Every host setting, with its
+type, default and limits, is in `contracts/settings.json`; tests check this page and `config.example.toml` against it.
 
 ## Client settings
 
@@ -47,6 +47,8 @@ Use `"queue"` to send the message on the next turn. Change this in `/config` und
 
 Under `[chat]`, `time_format = "12h"` shows local times like `2:15 AM`.
 Use `"24h"` for `02:15`. Change it in `/config` under **Time format**.
+`ask_timeout_s` (300) is how many seconds an approval in a code editor waits for your answer before it counts as
+a no; 0 waits for ever.
 **Number format** in `/config` shows numbers as `1,234.5` (`comma`, the default), `1.234,5` (`dot`)
 or `1234.5` (`none`).
 The CLI keeps this one in `cli.toml`, next to `config.toml`, because an older Jarvis on the
@@ -358,7 +360,6 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 | `reply_tokens` | `1024` | 64 to 8192 | Most tokens the model writes in one answer. The prompt asks for replies that fit; a reply the cap ends anyway is carried on: the model is asked for the rest in another answer, joined to what it wrote and streamed on from there, at no cost to `max_steps`, up to 12 parts; only a reply that repeats itself up to the cut, one cut on the request's last step, or one past 12 parts says it was cut short. An explicit request to repeat words aloud uses a phrase and a count. The expanded text must fit the spoken reply's character limit. One `write_file` call limits both `content` and `find` to about half the reply budget at three characters per token, up to 20,000 characters per field. The coding prompt gives the limit. New files above it are written in parts ending at line breaks. For an edit, use a unique passage within the limit. A tool call the cap cuts off anyway is not run: the model is told how much one answer holds and writes the text in parts (a song one verse to a `sing` call, sung in order); a second cut call ends the request and says so. |
 | `tool_text_chars` | `3000` | 500 to 50000 | Most characters of one tool result the model reads. |
 | `memory_tokens` | `12000` | 0 to 200000, or unset | Room the remembered conversation may take of the context window; left out of the file in `[chat]`, as much as the window leaves. When a reply makes it outgrow that, the oldest requests' tool calls and results (kept with `memory_detail = "full"`) are left out first, down to three quarters of the room, the latest request's only when it alone does not fit; when it still does not fit, the model summarizes the oldest turns after the reply, on its own time (the latest two stay word for word); if that fails, the oldest are dropped. A request that finds it over its room (a plain command's turns, a saved conversation) is given the newest turns that fit, and the summary follows its reply. Jarvis uses less when the window cannot hold it beside the prompt, a reply and two tool results. The newest turn is always kept, even at 0 (cut short when long), so a follow-up ("and the other one?") still knows what it follows. |
-| `auto_compact_percent` (chat only) | `80` | 1 to 100 | Percentage of the model window that triggers a summary in Web and the Rust CLI. Reply headroom can trigger it sooner. |
 | `memory_detail` | `full` | `condensed`, `full` | What later requests keep of one. `condensed`: the request, the reply, what was done and what was looked up. `full`: also its tool calls and their results, as the model read them, so a follow-up has the pages, files and outputs a request read without fetching them again, and the model server reuses what it already read of them. Outside text in them stays data while it is remembered. A request in full detail takes more of `memory_tokens`; when it runs short, the oldest work goes first, and the chat says in one line what it condensed. |
 | `memory_idle_s` | `900.0` | 0 or more | Forget the conversation after this long without a request (time the PC spends asleep counts); `0` never forgets. Speech is short-term memory: a follow-up ("louder", "the next one", "answer the next ten like that") comes over a few requests, and after a quarter of an hour idle an old exchange is likelier to steer the next command wrong than to help. Asking Jarvis to clear or forget the conversation, in any words, forgets it at once (`forget_conversation`), and a style the owner asked for (`set_persona`) and the notes they asked Jarvis to keep for good (`remember`: a name, a standing instruction) are kept apart and outlive the reset. `jarvisctl -p` remembers nothing between runs; a scheduled request shares speech's conversation and these limits. With `[channels] shared` on (the default) the voice keeps one session in a file, which has no idle reset ([ADR 0035](adr/0035-one-session-for-voice-and-chat.md)): this applies only with sharing off. |
 | `thinking` | `none` | `none`, `low`, `medium`, `high` | How hard the model thinks before each answer at the start of a request (Strata's reasoning effort). Each word is sent as one of the model's own efforts, least to most, as its chat template names them: on Qwen4 `low`, `medium` and `high` go out as `low`, `high` and `xhigh` ([models.md](models.md#thinking)). `none` answers at once; on everyday requests thinking made answers slower and no more accurate ([models.md](models.md#thinking)). Thinking is never spoken or shown, and costs time: at about 65 tokens a second, the full cap below is about 3 s more before the first words of each model call. |
@@ -399,10 +400,39 @@ so a shorter question in it recalls nothing. No setting changes this: Jarvis has
 
 The host retains `[channels]` and `[chat]` settings for shared state and typed host requests.
 The standalone terminal uses its own sessions and the client settings above.
-Two settings under `[chat]` control its [status display](reference/chat.md#prompt-status).
-Both default to `true`. Set `toolbar = false` to stop sampling system resources or
-`project_line = false` to disable GitHub Actions lookups and test indicators.
 The old chat window, its settings screen and voice hand-off have been retired.
+
+`[chat]` has every key of [`[agent]`](#agent-what-one-spoken-request-may-do-and-what-jarvis-remembers), which
+says more about each, with room for longer, written work:
+
+| `[chat]` key | Default | Allowed | What it does |
+|---|---|---|---|
+| `max_steps` | `30` | 1 to 100 | Most model calls in one request. |
+| `max_lookups` | `0` | 0 to 100 | Web look-ups in one request before the model must answer from what it found; 0: no cap. |
+| `thorough_lookups` | `0` | 0 to 100 | Web look-ups in a request the model made thorough; 0: no cap. |
+| `thorough_seconds` | `14400.0` | 10 to 86400 | Longest a thorough request may take. |
+| `max_tool_calls` | `40` | 1 to 200 | Most tool calls in one request. |
+| `max_seconds` | `600.0` | 10 to 3600 | Longest a request may take. |
+| `no_progress_calls` | `12` | 3 to 200 | Model calls in a row with nothing new that end a request. |
+| `reply_tokens` | `2048` | 64 to 8192 | Most tokens the model writes in one go. |
+| `tool_text_chars` | `8000` | 500 to 50000 | Most characters of one tool result the model is given. |
+| `memory_tokens` | unset | 0 to 200000, or unset | Room the remembered conversation may take of the model's context; unset: what is left. |
+| `memory_idle_s` | `0.0` | 0 or more | Forget the conversation after this long without a request; 0 never. |
+| `memory_detail` | `full` | `condensed`, `full` | What later requests keep of one: "condensed", or "full" with its tool calls and results. |
+| `thinking` | `none` | `none`, `low`, `medium`, `high` | How hard the model thinks at the start of a request. |
+| `thinking_tokens` | `1024` | 32 to 32768 | Most tokens it may think then. |
+| `thinking_max` | `high` | `none`, `low`, `medium`, `high` | Most the model may raise its own effort to during a request. |
+| `thinking_raised_tokens` | `4096` | 32 to 32768 | Most tokens a call may think after a raise. |
+| `browser` | `true` | true or false | Offer the headless browser tools, when agent-browser is installed. |
+| `tools` | `all` | `all`, `routed` | Offer every tool on every call, or the core ones first and the rest when asked for. |
+| `auto_compact_percent` | `80` | 1 to 100 | Percentage of the model window that triggers a summary in Web and the Rust CLI. Reply headroom can trigger it sooner. |
+| `response_format` | `concise` | `concise`, `normal`, `verbose` | How long replies are written. |
+| `archive_keep` | `50` | 0 to 1000 | Conversations kept for /resume; 0 none. |
+
+| `[channels]` key | Default | Allowed | What it does |
+|---|---|---|---|
+| `shared` | `true` | true or false | Keep the spoken conversation in a file, never forgotten when idle; false: only in memory. |
+| `outside_idle_s` | `900.0` | 0 to 86400 | Drop turns that hold outside text after that conversation went unused this long; 0 never. |
 
 ## `[strata]`: where and how Strata runs
 
@@ -809,7 +839,7 @@ let `back_after_s` do it).
 holds only what coding changes. A key you take out of the file takes coding mode's own value in the table
 below, not the channel's; only a key the table lists as unset (`thinking_max`, and `memory_tokens` and `tool_text_chars` in
 `[coding.voice]`) keeps the channel's own. To have the channel's value, write it. Everything else
-(`chat.verbosity`, the voice's `memory_idle_s` and so on) is never touched.
+(`chat.response_format`, the voice's `memory_idle_s` and so on) is never touched.
 
 | Key | `[coding.chat]` | `[coding.voice]` |
 |---|---|---|
@@ -894,6 +924,7 @@ account's app settings, then run `jarvisctl spotify-login` again.
 | `thinking_sound` | `false` | true or false | A soft, short sound that repeats every few seconds (the first after 1 s) while Jarvis works on a request you said and has said nothing yet. It stops the moment Jarvis speaks, says a working line or you ask for quiet, and never plays for a request heard in PC audio, one that runs on its own, or while every PC output is listened to (`pc_audio_apps = []`). It runs only while a request does, so an idle Jarvis uses nothing for it. Its level follows `cue_level`. Off by default; a new key, so an older config file needs no migration. |
 | `cue_level` | `5` | 1 to 10 | How loud the chimes and the thinking sound play: 5 as made, 10 twice as loud, 1 a fifth. |
 | `voice` | `kokoro:af_heart` | text | `kokoro:<name>` for Kokoro, `rvc:<name>` for a configured RVC voice, or a Piper voice name. `jarvisctl voice` lists your RVC voices and the 28 English Kokoro voices, and `jarvisctl voice af_heart` switches the running speaker (`female` and `male` pick `af_heart` and `am_michael`). Each Kokoro voice is brought to the same speech level by a fixed gain, so switching does not change the loudness; the other voices in Kokoro's file are for other languages and sound wrong. A blend of two to four listed voices is a voice of its own, `kokoro:bf_emma*0.6+af_nicole*0.4` (a weight left out is 1; weights are shares): it speaks with the weighted mean of their styles, at their weighted level, with the accent of the heaviest, and sings with it too. `jarvisctl voice 'bf_emma*3+af_nicole'` selects one. See [models.md](models.md). |
+| `fallback_voice` | empty | a voice as `voice` names it | Voice for languages the chosen one cannot speak; empty: one of the same gender. |
 | `speech_speed` | `1.0` | 0.5 to 3.0 | Speaking speed, for Kokoro and Piper voices: 2.0 says the same words in half the time. `jarvisctl speed` shows it, and `jarvisctl speed 1.5` applies it to the running speaker. Past about 2.0 words start to blur. |
 | `kokoro_phoneme_map` | `false` | true or false | Kokoro voices only. Rewrite espeak's phonemes into the symbols Kokoro was trained on (`eɪ` to `A`, `aɪ` to `I`, `tʃ` to `ʧ`, `r` to `ɹ`, and the rest of the table in `packages/jarvis-host/src/jarvis_host/phonemes.py`) before they are spoken. Off, Kokoro gets espeak's raw output, as the kokoro-onnx package does. It is off until you have heard it help: set it, run `jarvisctl restart` and compare a few sentences. |
 | `speech_server` | `""` | `http://address:port` | A whisper.cpp server on another machine of yours ([speech-server.md](speech-server.md)), which alone turns speech into text for everything Jarvis transcribes. Empty: Voxtype on this PC. It must be an address, not a name: one of Tailscale's (`100.64.0.0/10`), reached through Tailscale only, or this PC's own. When it does not answer, nothing is transcribed: Jarvis says so ([what it tries first](speech-server.md#when-it-does-not-answer)). The `transcribe_*` keys below are Voxtype's: with a server set none of them runs it here, though `transcribe_languages` and `transcribe_early` still apply, as does the vocabulary hint. `jarvisctl language add` then takes any language code Jarvis knows, since only the server's model decides what it hears. Takes a restart. |
@@ -913,7 +944,6 @@ account's app settings, then run `jarvisctl spotify-login` again.
 | `listen_to_pc` | `false` | true or false | Also take requests heard in PC audio. `jarvisctl pc-audio on` or `off` applies the switch during a run. The voice prompt tells the model either way whether it hears PC audio, whose (`pc_audio_apps`) and how such a request is treated; the chat never hears it and its prompt leaves it out. On, the voice service also has `pc_audio_listen` (`safe`): asked what is said or played there, it listens (see `pc_audio_recall_s`) and gets the words as PC-audio data, as private as a file's text; a stopped program or a shell command after them is refused. Only your own request can use it, never a scheduled one, and only the voice service hears: in `jarvisctl -p` every listen is refused. A stop or speaking over Jarvis ends a listen at once. While PC audio is muted (the plugin's switch), nothing in it is heard and every listen is refused. |
 | `pc_audio_apps` | `["discord"]` | list of app or process names | Whose playback to listen to. Jarvis mixes the verified streams of those apps and waits if none is available. An empty list selects all PC output. Use `jarvisctl pc-audio on --apps discord` for Discord only. |
 | `pc_audio_name` | `""` | up to 40 characters | What the spoken acknowledgements and greetings call someone heard in PC audio, in some of their lines ("Yeah, Friend?"). Empty: "Friend". Your own name (`[owner] name`) is said in some lines after your own wake word. |
-| `pc_audio_cooldown_s` | `5.0` | 0 to 600 | Legacy setting accepted for older config files. Requests now use a queue without a cooldown. |
 | `pc_audio_recall_s` | `10.0` | 0, or 3 to 60 | With `listen_to_pc` on, how many of the last seconds of PC audio Jarvis keeps in memory, so that `pc_audio_listen` can tell you what was just said. 0 keeps none: it then listens only from when you ask, for 3 to 60 seconds. Nothing is kept while Jarvis is paused, PC audio is muted or Jarvis speaks, and a pause, a mute or the end of the stream drops it; it reaches the disk only while Voxtype transcribes it ([privacy](privacy.md)). |
 
 ### Which engine hears which language
@@ -1000,7 +1030,7 @@ tables so spoken voice selection sees the new entries.
 | `index` | empty | absolute `.index` path | Matching added retrieval index. Empty turns retrieval off. |
 | `index_rate` | `0.75` | 0 to 1 | How much to blend from the index. 0 turns retrieval off. |
 | `speaker_id` | automatic | integer, at least 0 | Speaker in a multi-speaker checkpoint. Omit to use RVC's default. |
-| `pitch` | `0` | integer, −24 to 24 | Raise or lower the pitch by this many semitones. |
+| `pitch` | `0` | integer, -24 to 24 | Raise or lower the pitch by this many semitones. |
 | `base` | `"kokoro:am_michael"` | voice setting | Kokoro or Piper voice that supplies the source speech. |
 | `about` | empty | up to 200 characters | How the voice sounds, shown in the catalogue and to the voice selector. |
 | `gender` | empty | `"female"` or `"male"` | Which pronouns Jarvis uses for itself in this voice. Empty gives none. |
@@ -1020,7 +1050,7 @@ Add local BlueTTS style JSON files under `[audio.bluetts.voices.<name>]` (see
 | `gender` | empty | `"female"` or `"male"` | Which pronouns Jarvis uses for itself in this voice. Empty gives none. |
 | `accent` | empty | up to 40 characters | Accent label shown in the catalogue (for example, `"British"`). |
 | `espeak_voice` | empty | up to 40 characters | Optional espeak-ng voice for English phonemization (for example, `"en-gb-x-rp"`). Empty uses the voice file's own `espeak_voice` or `"en-us"`. |
-| `gain_db` | automatic | −24 to 18 | Loudness trim in dB. Omit to use the voice file's own `gain_db` (or `0` when absent). |
+| `gain_db` | automatic | -24 to 18 | Loudness trim in dB. Omit to use the voice file's own `gain_db` (or `0` when absent). |
 
 ### Custom Pocket TTS voices
 
@@ -1036,7 +1066,7 @@ editing these tables.
 | `about` | empty | up to 200 characters | How the voice sounds, shown in the catalogue and to the voice selector. |
 | `gender` | empty | `"female"` or `"male"` | Which pronouns Jarvis uses for itself in this voice. Empty gives none. |
 | `accent` | empty | up to 40 characters | Accent label shown in the catalogue (for example, `"British"`). |
-| `gain_db` | automatic | −24 to 18 | Loudness trim in dB. Omit to use the voice file's own `gain_db` (or `0` when absent). |
+| `gain_db` | automatic | -24 to 18 | Loudness trim in dB. Omit to use the voice file's own `gain_db` (or `0` when absent). |
 | `temperature` | automatic | 0 to 2 | Flow sampling temperature. Omit to use the voice file's setting (default `0.50`). |
 | `lsd_steps` | automatic | integer, 1 to 16 | Flow-matching steps per latent frame. Omit to use the voice file's setting (default `6`). |
 | `precision` | automatic | `"mixed"`, `"int8"`, `"fp32"` | ONNX precision mode (`"mixed"` uses `flow_lm_main_int8.onnx` with FP32 flow head and Mimi decoder). Omit to use the voice file's setting (default `"mixed"`). Each component falls back to its available precision. The standard download has only the mixed combination. |
@@ -1139,7 +1169,7 @@ be spoken over.
 | Key | Default | What it does |
 |---|---|---|
 | `name` | `Jarvis` | What the assistant calls itself, up to 40 characters. `jarvisctl setup --name` sets it. It is also dropped from the start or end of a request ("Jarvis, pause") and leads the speech-to-text hint. The wake phrase is fixed by the wake word model and does not follow the name. |
-| `personality` | an AI assistant who runs this computer for the owner and helps with whatever they need | What it is, in one line of up to 2,000 characters: the prompt opens "You are {name}, {personality}." `--personality`. |
+| `personality` | an AI assistant who runs this computer for the owner and helps with whatever they need | What it is, in one line of up to 4,000 characters: the prompt opens "You are {name}, {personality}." `--personality`. |
 | `traits` | composed and unflappable; polite and a little formal; a dry, understated wit, used sparingly; precise; candid; loyal to the owner's interests and boundaries | How it comes across: up to 8 traits of up to 100 characters each. They shape only how it says things: the prompt's rules on what it does and how long it answers come first. `--traits` takes them in one line, separated by semicolons (the defaults hold commas). |
 | `address` | empty | How it addresses you now and then, such as `sir`, up to 30 characters; never in every sentence. Empty uses no form of address. `--address`. |
 | `tone` | empty | The setting before `traits`: still read as one more trait, and `jarvisctl doctor` says to move it into `traits`. |
@@ -1375,7 +1405,7 @@ After its sources change, it is not used until there is a new build.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `web` | `"rust"` | `"rust"`, `"python"` | With `"rust"` the program `jarvis-tools` answers the time and weather, and makes the requests for web search, pages, pictures and Reddit. Python still turns a page into text. Without a usable program Python answers and the log says why. The research the terminal client asks your server for goes the same way. The tools in Jarvis Web's sandbox stay on Python. |
+| `web` | `"rust"` | `"rust"`, `"python"` | With `"rust"` the program `jarvis-tools` answers the time and weather, and makes the requests for web search, pages, pictures and Reddit. Python still turns a page into text. Without a usable program Python answers and the log says why. The research the terminal client asks your server for goes the same way. In Jarvis Web it makes them for requests the Rust engine answers. The Python worker's sandbox does not have the program. |
 | `spotify` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` does every Spotify operation and renews the login, also for the accounts connected to your server. Without a usable program Python does. A command the program had when it crashed is not sent again, and Jarvis says that it may have run. `jarvisctl spotify-login` stays on Python. |
 | `media` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` downloads and watches videos, also the ones Jarvis Web watches for its accounts. Without a usable program Python does. A download that had started when the program crashed has failed, and Jarvis says so. |
 | `pc` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists, reads, searches and writes your files, within the same [`[files]`](#files-the-folders-jarvis-may-read-and-write) rules. Pictures stay on Python. Without a usable program Python does all of it. A write the program had when it crashed is not made again, and Jarvis says that it may have been done. |
@@ -1389,8 +1419,8 @@ After its sources change, it is not used until there is a new build.
 |---|---|---|---|
 | `server` | `"rust"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-web` holds the address and hands on to the Python server what it does not answer itself. Without a usable program the Python server serves alone and the log says why. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-web` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. |
-| `engine` | `"python"` | `"python"`, `"rust"` | What answers a request: the Python worker or the Rust engine. Web search, documents, sites and the other tools it cannot run itself run in the worker's sandbox beside it. Without a usable program the Python worker answers and the log says why. |
-| `engine_accounts` | `[]` | Google emails, Discord IDs | The accounts answered by whichever of the two `engine` does not name: to try the Rust engine, or to keep a few accounts on Python. |
+| `engine` | `"rust"` | `"python"`, `"rust"` | What answers a request: the Rust engine or the Python worker. Web search, documents, sites and the other tools the engine cannot run itself run in the worker's sandbox beside it. Without a usable program the Python worker answers and the log says why. |
+| `engine_accounts` | `[]` | Google emails, Discord IDs | The accounts answered by whichever of the two `engine` does not name, for example to keep a few on Python. |
 | `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. |
 
 ## `[testers]`: tester accounts and their limits
@@ -1538,11 +1568,12 @@ command = ["uwsm-app", "--", "spotify"]  # run as written, no shell; the Omarchy
 window = "\\bspotify\\b"                 # matched, case-blind, with a window's class
 ```
 
-| Key | Default | Allowed | What it does |
+| `[apps]` key | Default | Allowed | What it does |
 |---|---|---|---|
 | `programs` | `spotify`, `terminal` (`xdg-terminal-exec`), `browser` (`omarchy-launch-browser`), `files` (Nautilus) | names of lowercase letters, digits and `-` (up to 32) | The programs `open_app` may start. Setting the table replaces the defaults; an empty table removes `open_app`. |
 | `programs.<name>.command` | | 1 to 32 strings | The program and its arguments. |
 | `programs.<name>.window` | | a regular expression | How the program's window is known: by its class, never its title, so a browser tab named after it is not taken for it. Only windows that were not open before it was started are moved. |
+| `installed` | `true` | true or false | Open any installed program by its name in the app launcher, and any Steam game. |
 
 ## Power: suspend, restart, shut down, log out
 

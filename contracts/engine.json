@@ -58,8 +58,8 @@
               "concurrent": true,
               "narrated": true,
               "partial": false,
-              "alone": null,
-              "by_effect": false,
+              "alone": null, "cut": null,
+              "by_effect": false, "checked": false, "clamped": [],
               "later": {
                 "argument": "query",
                 "when": {
@@ -102,6 +102,7 @@
             "Uses tabs"
           ]
         },
+        "shut": {"names": ["*.key"], "paths": ["/work/private"]},
         "timezone": "Europe/Paris",
         "resume": {
           "checkpoint": {},

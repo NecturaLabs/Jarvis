@@ -32,8 +32,10 @@ Holds Jarvis Web's address in front of the Python server
 | `api/sign_in.rs`, `oauth.rs` | Signing in and out, and what Google or Discord says of a person |
 | `api/own.rs`, `owner.rs` | What an account sees and changes of itself, and the owner's pages |
 | `api/chats.rs` | The list of chats, one chat as the page opens it, and changes to them |
+| `api/files.rs` | The workspace's files as the page lists, reads, changes and downloads them, and how much an hour allows |
+| `workspace/` | What is done to those files: lists and previews, changes, and downloads as they are or as a zip |
 | `store/` | The files of accounts: access list and sessions, computers, consent, usage, settings and chats |
-| `store/inside.rs` | A profile's folders opened without following a link |
+| `store/inside.rs` | The folders of a profile or workspace opened without following a link |
 | `shown.rs` | What is shown of a saved reply: its steps and todos, masked again |
 | `told.rs` | What the log says of each request and sign-in, as the Python server says it |
 | `words.rs`, `query.rs`, `pyjson.rs` | Text and queries read and JSON written exactly as Python does |
@@ -92,6 +94,25 @@ socket, so the engine can use them.
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:
 `cargo test -p jarvis-system -- --ignored`, and `tests/test_media_program.py` with `-m local` and `JARVIS_TOOLS_RELAYED` set as below.
 
+## `ctl`: `jarvisctl`
+
+Will be the command `jarvisctl`. So far it only reads settings: `jarvisctl settings check` takes the text of a
+`config.toml` on its standard input and prints every setting as JSON, or why the file is refused and which keys are wrong. The long-running
+Python programs compare that with their own reading when they start
+([ADR 0081](../docs/adr/0081-one-definition-of-the-settings.md), `settingscheck.py`).
+
+| File | Holds |
+|---|---|
+| `settings/src/definition.rs` | `contracts/settings.json` as types |
+| `settings/src/check.rs` | A file held against it: types, limits, defaults |
+| `settings/src/rules.rs`, `address.rs` | The rules that are code, by their name in the contract |
+| `settings/src/migrate.rs` | Files of older releases |
+| `settings/src/write.rs` | A change to a file that leaves the rest of it alone |
+| `settings/src/folders.rs`, `words.rs` | Folders, paths and text as Python reads them |
+
+Raise `PROTOCOL` in `ctl/src/main.rs` and `settingscheck.py` when the answer changes its form. A new setting goes
+into the contract, the Python model, `docs/configuration.md` and `config.example.toml`; `tests/test_settings_definition.py` says what is missing.
+
 ## `engine`: `jarvis-engine`
 
 Answers requests in Jarvis Web's sandboxes ([ADR 0073](../docs/adr/0073-jarvis-web-on-the-rust-engine.md)). The
@@ -106,7 +127,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --release --locked --bins --examples
 export JARVIS_WEB_PROGRAM=$PWD/target/release/jarvis-web PYTHONPATH=tests
-cd .. && uv run pytest tests/test_webchat_front.py tests/test_webchat_front_accounts.py tests/test_webchat_http3.py
+cd .. && uv run pytest tests/test_webchat_front*.py tests/test_webchat_http3.py
 uv run pytest -p front_plugin tests/test_webchat_service.py
 export JARVIS_TOOLS_RELAYED=$PWD/host-rs/target/release/examples/relayed
 uv run pytest -p rust_web_plugin tests/test_web.py tests/test_web_ops.py tests/test_web_fallbacks.py
