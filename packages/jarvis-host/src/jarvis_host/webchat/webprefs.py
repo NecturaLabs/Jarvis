@@ -4,7 +4,9 @@ Only what was chosen is kept: a browser fills in the rest from its own defaults.
 listening is not here, so turning it on in one browser never opens the microphone in another.
 """
 
-import threading
+import fcntl
+import os
+from contextlib import contextmanager
 from itertools import starmap
 from typing import TYPE_CHECKING, Final
 
@@ -12,17 +14,30 @@ from jarvis import contract
 from jarvis.statefile import StateFile
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
     from jarvis_host.webchat.device_api import Reply
 
 ROUTE: Final = "/api/preferences"
+TEXTS: Final[dict[str, str]] = contract.TEXTS["accounts"]
 _SWITCH: Final = (True, False)
 CHOICES: Final[dict[str, tuple[str | bool, ...]]] = {
     **{name: tuple(values) for name, values in contract.CHOICES["web_setting"].items()},
     **{name: _SWITCH for name in contract.CHOICES["web_switch"] if name != "handsFree"},
 }
-_LOCK = threading.Lock()
+
+
+@contextmanager
+def _alone(root: Path) -> Generator[None]:
+    """Hold the account's folder, so that a change by the Rust server or another thread waits."""
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(folder)
 
 
 def _file(root: Path) -> StateFile:
@@ -50,9 +65,8 @@ def change(root: Path, chosen: object) -> dict[str, object]:
     """
     if not isinstance(chosen, dict) or not all(starmap(_known, chosen.items())):
         raise ValueError
-    with _LOCK:
+    with _alone(root):
         kept = {**read(root), **chosen}
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
         _file(root).write(kept)
     return kept
 
@@ -63,10 +77,10 @@ def reply(root: Path, body: dict[str, object], subject: str | None) -> Reply:
     A page left open while another account signed in still shows the first one's settings.
     """
     if body.get("subject") != subject:
-        return {"error": "Another account is signed in now. Reload the page."}, 409
+        return {"error": TEXTS["account_changed"]}, 409
     try:
         return {"preferences": change(root, body.get("preferences"))}, 200
     except ValueError:
-        return {"error": "Choose one of the listed settings."}, 400
+        return {"error": TEXTS["unknown_setting"]}, 400
     except OSError:
         return {"error": "Could not save your settings. Try again."}, 500

@@ -20,7 +20,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   server. It shares the saved login with Python, and neither loses it when both renew it at once. Python does it all
   without the program, and always with `spotify = "python"` under `[tools]`.
 - A Rust program, `jarvis-web`, can hold Jarvis Web's address. It serves the page's files and the public
-  status and hands the rest to the Python server. It is off by default: build it and set
+  status, signs people and computers in and out, and answers for settings, devices, usage and the owner's
+  pages. The Python server answers the rest. It is off by default: build it and set
   `server = "rust"` under `[webchat]`.
 - `jarvisctl update --apply` builds these Rust programs when Cargo is installed. A program built from other sources
   than the checkout has now is not used: Python does its work and the log says why. When your settings choose a
@@ -1228,6 +1229,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Words you say over an answer that Jarvis gave on the last step of a request, or after its time ran out, are answered.
   Before, that request never ended.
 - Jarvis Web always says that a file is too large when it is. Before, it could report another error, depending on timing.
+- A page that opens more connections than Jarvis's web proxy takes at once is always told so. On a busy computer the
+  answer could be lost.
 - Jarvis Web no longer tells you to check your connection when the service is down. It says that Jarvis is under
   maintenance, and that you are offline only when your device is.
 - When the web server restarts during a request, Jarvis no longer says that nothing was done after a command or
@@ -1236,6 +1239,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   for something else.
 - When Spotify limits an account connected to your server, that account's later requests are refused until the limit
   ends, without asking Spotify. Before, each one asked again. An error in Spotify's own words is now marked as such.
+- Jarvis Web over direct HTTPS knows who is signed in when a browser sends its cookies one by one, as browsers
+  may over HTTP/3.
+- An account can no longer pass its limit of 20 computers by allowing many codes before the computers use them.
+- Over direct HTTPS, a gateway call sent with HTTP/2 or HTTP/3 that waited for the model was given up after a
+  second. It now waits its turn, and ends when the client cancels it.
+- An allowed sign-in code signs in one computer. Requests sent at the same moment with one code each
+  signed in a computer.
 - A week's forecast for which the weather service has no days now says so, instead of failing without a reason.
 - A new conversation starts without the cookies that sites set in the one before.
 - A page that sends Jarvis on to a broken address (`//[`) is reported as unreadable, instead of failing without a

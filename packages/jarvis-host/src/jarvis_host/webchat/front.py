@@ -1,8 +1,9 @@
 """Let the Rust program `jarvis-web` hold Jarvis Web's address (ADR 0070).
 
-The program serves the page's files and the public status. Every other request comes back here on a
-socket of its own and is answered as if its client had connected to it. The two talk over a private
-pair of sockets: when either ends, the other reads its end.
+The program serves the page's files, the public status and what an account sees and changes of
+itself: signing in and out, its devices, settings and use, and the owner's pages. Every other
+request comes back here on a socket of its own and is answered as if its client had connected to
+it. The two talk over a private pair of sockets: when either ends, the other reads its end.
 
 The listening sockets stay open here. While the program is started again, new connections wait in
 them, and when it cannot be started the Python server serves the same address.
@@ -15,36 +16,53 @@ import json
 import logging
 import os
 import socket
+import sqlite3
 import threading
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Self
+from typing import TYPE_CHECKING, Final, Self, cast
 from urllib.parse import urlsplit
 
+import certifi
+
+from jarvis import contract
 from jarvis_host import hostprogram
 from jarvis_host.hostprogram import END_S, START_S, end
-from jarvis_host.webchat import maintenance
+from jarvis_host.webchat import devices, maintenance, webprefs
+from jarvis_host.webchat.auth import (
+    DISCORD_PICTURES,
+    GOOGLE_AVATAR_ORIGIN,
+    GOOGLE_ISSUERS,
+    USER_AGENT,
+    DiscordAuth,
+    GoogleAuth,
+)
 from jarvis_host.webchat.http_base import PERMISSIONS
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
 from jarvis_host.webchat.pagefiles import ASSET_DIR, ASSETS, CSP
 from jarvis_host.webchat.server import MAX_CONNECTIONS, Server
 from jarvis_host.webchat.services import public_status
+from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.transport import LOOPBACK, TlsHttp3Server, alt_svc
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from types import TracebackType
 
     from jarvis.config_webchat import WebchatConfig
+    from jarvis_host.webchat.auth import OAuthProvider
     from jarvis_host.webchat.server import Site
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/web/src/link.rs.
-PROTOCOL: Final = 1
+PROTOCOL: Final = 4
 NAME: Final = "jarvis-web"
 BUILT = hostprogram.BUILT / NAME
+REQUEST: Final = b"request"  # what comes with the socket of one
+LARGEST_QUESTION: Final = 64 * 1024
 BACKLOG: Final = 128  # connections that may wait while the program is started again
-CRASHES = 5  # within `CRASH_WINDOW_S`, and the Python server takes over
+CRASHES: int = 5  # within `CRASH_WINDOW_S`, and the Python server takes over
 CRASH_WINDOW_S = 60.0
 HEAD_S = 10.0  # as `Server` gives a connection it accepted
 
@@ -118,6 +136,118 @@ def _tcp_and_udp(port: int) -> list[socket.socket]:
             return [tcp, udp]
 
 
+def _say(link: socket.socket, question: dict[str, object], answer: object) -> None:
+    with contextlib.suppress(OSError):
+        link.sendall(f"{question['ask']} {json.dumps(answer)}".encode())
+
+
+def _abilities(site: Site, question: dict[str, object]) -> dict[str, object]:
+    """Say what the service can do and, for an account that accepted the terms, what it runs."""
+    chat = site.chat
+    can: dict[str, object] = {
+        "sandbox": chat.sandbox is not None,
+        "speech": chat.speech is not None,
+        "hands_free": bool(chat.speech and chat.speech.wake_available()),
+        "vision": chat.vision_enabled(),
+    }
+    if (profile := question["profile"]) is not None:
+        can |= {"context_window": chat.model_status().context, "spotify": site.spotify is not None}
+        if run := chat.run_of(str(profile)):
+            can["run"] = run.info()
+    return can
+
+
+def _end_session(site: Site, question: dict[str, object]) -> bool:
+    """Drop what a browser session queued and stop what it runs, once it is signed out."""
+    profile, session = str(question["profile"]), str(question["session"])
+    site.chat.queues.drop_session(site.root / "profiles" / profile, session)
+    site.chat.stop_session(profile, session)
+    return True
+
+
+def _stop_profiles(site: Site, question: dict[str, object]) -> bool:
+    """Drop all that revoked accounts queued and stop what they run."""
+    for profile in cast("list[str]", question["profiles"]):
+        site.chat.queues.clear(site.root / "profiles" / profile)
+        site.chat.stop_profile(profile)
+    return True
+
+
+# What the program may ask, which only this process's memory can tell or change.
+ANSWERS: Final[dict[str, Callable[[Site, dict[str, object]], object]]] = {
+    "status": lambda site, _question: public_status(site.chat, closed=maintenance.on(site.root)),
+    "abilities": _abilities,
+    "end_session": _end_session,
+    "stop_profiles": _stop_profiles,
+}
+
+
+def provider(auth: OAuthProvider | None, user_url: str = "") -> dict[str, object] | None:
+    """Return how people sign in with a provider, its secret included."""
+    if auth is None:
+        return None
+    return {
+        "client_id": auth.client_id,
+        "client_secret": auth.client_secret,
+        "authorization_url": auth.authorization_url,
+        "scope": auth.scope,
+        "callback": auth.callback,
+        "cookie": auth.flow_cookie,
+        "exchange_url": auth.exchange_url,
+        "user_url": user_url,
+        # A test's stand-in for a provider only works in this process.
+        "exchange": type(auth) in {DiscordAuth, GoogleAuth} and auth.transport is None,
+    }
+
+
+def prepare(site: Site) -> bool:
+    """Make the tables of the accounts, and return whether the program may answer for them.
+
+    Not without accounts, as in the local preview, nor with a clock of a test's own.
+    """
+    store, computers, usage = site.auth_store, site.computers(), site.usage_store()
+    if (
+        store is None
+        or computers.clock is not devices.now
+        or usage.clock is not time.time
+        or usage.owner != store.is_owner
+    ):
+        return False
+    for made in (store, computers, usage, site.terms()):
+        made.prepare()
+    return True
+
+
+def _accounts(site: Site) -> dict[str, object] | None:
+    """Return where the accounts are kept and how they sign in, None for the Python server's."""
+    store, usage = site.auth_store, site.usage_store()
+    try:
+        if store is None or not prepare(site):
+            return None
+    except sqlite3.Error, OSError:  # it serves the rest, and the Python server says what is wrong
+        LOG.exception("Jarvis Web's front program leaves accounts to the Python server.")
+        return None
+    return {
+        "profiles": str((site.root / "profiles").absolute()),
+        "access": str(store.file.absolute()),
+        "consent": str(site.terms().file.absolute()),
+        "devices": str(site.computers().file.absolute()),
+        "usage": str(usage.file.absolute()),
+        "maintenance": str((site.root / maintenance.FILE).absolute()),
+        "terms": TERMS_VERSION,
+        "limits": usage.limits.model_dump(),
+        "settings": webprefs.CHOICES,
+        "patterns": contract.PATTERNS,
+        "discord": provider(site.auth, DiscordAuth.user_url),
+        "google": provider(site.google),
+        "certificates": certifi.where(),
+        "discord_pictures": DISCORD_PICTURES,
+        "google_issuers": GOOGLE_ISSUERS,
+        "google_pictures": GOOGLE_AVATAR_ORIGIN,
+        "user_agent": USER_AGENT,
+    }
+
+
 class FrontServer:
     """The running program with the Python server behind it, used as either server is alone."""
 
@@ -171,7 +301,7 @@ class FrontServer:
         cert, key = self._tls or ("", "")
         return {
             "protocol": PROTOCOL,
-            "hosts": [(urlsplit(o).netloc, o.startswith("https://")) for o in origins],
+            "hosts": [(urlsplit(origin).netloc, origin) for origin in origins],
             "page": site.page,
             "content_security_policy": CSP,
             "permissions_policy": PERMISSIONS,
@@ -183,6 +313,7 @@ class FrontServer:
             "tls": {"chain": str(cert), "key": str(key), "alt_svc": self._backend.alt_svc}
             if self._tls
             else None,
+            "accounts": _accounts(site),
         }
 
     def _start(self) -> tuple[socket.socket, hostprogram.Process]:
@@ -235,16 +366,18 @@ class FrontServer:
         link = self._link
         while True:
             try:
-                said, sockets, _, _ = socket.recv_fds(link, 64, 1)
+                said, sockets, _, _ = socket.recv_fds(link, LARGEST_QUESTION, 1)
             except OSError:
                 break
             if not said:
                 break
-            if said == b"status":
-                self._ask_status(link)
-            elif sockets:
+            if sockets:
                 os.set_inheritable(sockets[0], False)  # ruff: ignore[boolean-positional-value-in-call] - as sockets made here are
                 self._take(socket.socket(fileno=sockets[0]))
+            elif said != REQUEST:
+                self._ask(link, json.loads(said))
+            else:  # no descriptor was left for its socket: the client's connection ends
+                LOG.error("A web request came without its socket: too many files are open.")
         link.close()
         code = end(self._process)
         with self._lock:
@@ -261,23 +394,22 @@ class FrontServer:
             LOG.exception("A web request could not be taken.")
             self._backend.shutdown_request(request)
 
-    def _ask_status(self, link: socket.socket) -> None:
+    def _ask(self, link: socket.socket, question: dict[str, object]) -> None:
+        """Answer a question of the program on a thread of its own."""
         teller = threading.Thread(
-            target=self._tell_status, args=(link,), name="jarvis-web-status", daemon=True
+            target=self._tell, args=(link, question), name="jarvis-web-answer", daemon=True
         )
         try:
             teller.start()
         except RuntimeError:  # no thread to be had
-            with contextlib.suppress(OSError):
-                link.sendall(b"null")
+            _say(link, question, None)
 
-    def _tell_status(self, link: socket.socket) -> None:
-        status: object = None  # as an answer too: the program then hands the requests on
+    def _tell(self, link: socket.socket, question: dict[str, object]) -> None:
+        answer: object = None  # without one the program hands the request on
         try:
-            status = public_status(self.site.chat, closed=maintenance.on(self.site.root))
+            answer = ANSWERS[str(question["what"])](self.site, question)
         finally:
-            with contextlib.suppress(OSError):
-                link.sendall(json.dumps(status).encode())
+            _say(link, question, answer)
 
     def _start_again(self) -> bool:
         """Start the program again; return whether it runs, or no longer has to."""
