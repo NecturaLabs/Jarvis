@@ -482,6 +482,12 @@ def peak(side: Side) -> int:
     return int(re.findall(r"VmHWM:\s+(\d+) kB", status)[0]) // 1024
 
 
+def forget_peak(side: Side) -> None:
+    """Begin to measure the most memory anew, from what the program holds now."""
+    assert side.front is not None
+    Path(f"/proc/{side.front.pid}/clear_refs").write_text("5", encoding="ascii")
+
+
 @pytest.mark.parametrize("ends", ["]}", "}"])  # and one that is no JSON at its very end
 def test_many_small_values_take_no_more_memory_than_the_body(
     pairs: tuple[Pair, Pair], ends: str
