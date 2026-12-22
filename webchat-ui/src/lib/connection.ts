@@ -8,6 +8,13 @@ export const MAINTENANCE = service.maintenance;
 
 export const OFFLINE = "You’re offline. Check your network and try again.";
 
+/** Whether this device is known to have no network: only then is a failure put down to it. */
+export const isOffline = (): boolean => globalThis.navigator?.onLine === false;
+
+/** Why the server could not be reached, and what became of what the person was doing. */
+export const unreachableWords = (kept: string): string =>
+  `${isOffline() ? "You’re offline." : "Jarvis is under maintenance."} ${kept}`;
+
 export class ServiceUnavailableError extends Error {}
 
 /** Whether a response means the backend or its tunnel is down, not that the request was wrong. */
@@ -25,7 +32,7 @@ function couldNotReach(error: unknown): boolean {
  * down: maintenance. A request the browser could not send says `whenUnreachable` (what the action
  * left undone and what to do). Without such words it is this device being offline, or maintenance.
  */
-export function failureText(error: unknown, fallback: string, whenUnreachable: string = globalThis.navigator?.onLine === false ? OFFLINE : MAINTENANCE): string {
+export function failureText(error: unknown, fallback: string, whenUnreachable: string = isOffline() ? OFFLINE : MAINTENANCE): string {
   // Fetch, and reading a streamed body, reject with a TypeError ("Load failed", "Failed to
   // fetch") when the browser cannot reach the API or the connection drops.
   if (couldNotReach(error)) return whenUnreachable;

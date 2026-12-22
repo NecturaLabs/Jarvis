@@ -9,6 +9,7 @@ from http import HTTPStatus
 from operator import itemgetter
 from typing import TYPE_CHECKING, Final, Literal
 
+from jarvis_host.webchat import maintenance
 from jarvis_host.webchat.devices import (
     CODE_SECONDS,
     DEVICE_GRANT,
@@ -27,8 +28,9 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.server import Site
 
 type Reply = tuple[dict[str, object], int]
-# Whether an account may use the gateway: gone for good, or waiting on new terms or the owner.
-type Standing = Literal["ok", "revoked", "terms", "paused"]
+# Whether an account may use the gateway: gone for good, or waiting on new terms, the owner or
+# the end of maintenance.
+type Standing = Literal["ok", "revoked", "terms", "paused", "maintenance"]
 
 PAGE_ROUTES: Final = frozenset(
     {"/api/devices/code", "/api/devices/allow", "/api/devices/deny", "/api/devices/revoke"}
@@ -37,6 +39,7 @@ STANDING_WORDS: Final[dict[str, str]] = {
     "revoked": "This account no longer has access. Ask the owner.",
     "terms": "The terms of use changed. Open the web chat and accept them, then try again.",
     "paused": "The owner paused this account. Ask the owner.",
+    "maintenance": maintenance.WORDS,
 }
 WRONG_CODES_WORDS: Final = (
     "Too many wrong codes. Sign out of the web chat and in again to try more."

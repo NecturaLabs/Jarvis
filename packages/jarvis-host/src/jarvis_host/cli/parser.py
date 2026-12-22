@@ -396,6 +396,12 @@ def _webchat_options(webchat: argparse.ArgumentParser) -> None:
     usage = sub.add_parser("usage", help="show usage and cache hit rate", color=False)
     usage.add_argument("--state-dir", type=Path, required=True)
 
+    closed = sub.add_parser(
+        "maintenance", help="turn everyone but the owner away for now, or say if so", color=False
+    )
+    closed.add_argument("--state-dir", type=Path, required=True)
+    closed.add_argument("switch", nargs="?", choices=("on", "off"))
+
     reset = sub.add_parser("reset-usage", help="clear usage for one account or --all", color=False)
     reset.add_argument("--state-dir", type=Path, required=True)
     reset.add_argument("account", nargs="?", help="Google email or Discord ID")

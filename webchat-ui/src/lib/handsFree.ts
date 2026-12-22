@@ -98,7 +98,7 @@ export class HandsFree {
       this.session = session;
       this.listen();
     } catch {
-      this.fail("Jarvis couldn’t load the wake word. Check your connection and try again.");
+      this.fail("Jarvis couldn’t load the wake word. Turn it on again.");
     }
   }
 

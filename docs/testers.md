@@ -20,7 +20,9 @@ work, cleans up its own partial changes as needed and follows your latest direct
    They must sign in to the web chat once and accept the terms.
 3. Optionally give them a tier (T1 is the default): `jarvisctl webchat tier --state-dir … T2 <id>`, or
    open **Usage** in the sidebar as an owner.
-4. [Build the site](playbook/testers.md#publish-a-cli-build) with the public page and gateway origins.
+4. While you work on Jarvis, `jarvisctl webchat maintenance --state-dir … on` turns testers away in words, in the
+   page and in the terminal client. `off` lets them in again ([more](web-chat.md)).
+5. [Build the site](playbook/testers.md#publish-a-cli-build) with the public page and gateway origins.
 
 ## What the tester does
 

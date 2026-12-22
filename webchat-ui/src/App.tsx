@@ -3,7 +3,7 @@ import { PreviewCache, type FileLayout } from "@/lib/fileBrowser";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { allowedView, type Draft, ChatDrafts, ImageSend, VIEW_NAMES, previewImage, readDestination, workspaceUrl } from "@/lib/workspaceState";
 import * as React from "react";
-import { serviceLabel } from "@/components/StatusDetails";
+import { deriveStatus } from "@/components/StatusDetails";
 import { AccountUsage, UsageView } from "@/components/UsageView";
 import { AppearanceDialog, SettingsDialog, settingsTabsFor, type SettingsTab } from "@/components/SettingsDialog";
 import { InstallClient, hasInstaller, onDesktop } from "@/components/InstallClient";
@@ -49,8 +49,6 @@ import { canRenameChat, chatRows, mergeChatList, provisionalTitle, settleChatRow
 import {
   CONNECTION_LOST,
   NOTICE_MS,
-  NO_CONNECTION_QUEUE,
-  NO_CONNECTION_WORDS,
   STEER_BACK,
   STEER_QUEUED,
   STOP_FAILED,
@@ -60,7 +58,7 @@ import {
   stoppedNotice,
 } from "@/lib/noticeWords";
 import { applyOperationEvent, settleOperations } from "@/lib/operationActivity";
-import { BusyChatError, failureText, loadInitialProfile, ServiceUnavailableError } from "@/lib/connection";
+import { BusyChatError, failureText, loadInitialProfile, ServiceUnavailableError, unreachableWords } from "@/lib/connection";
 import { useCloseRequest } from "@/lib/closeRequest";
 import { normalizeTodos } from "@/lib/todos";
 import { createThrottle, openedContext } from "@/lib/contextMeter";
@@ -232,33 +230,6 @@ function toChatMessages(
     deferred_steps: m.deferred_steps,
     stopped: m.role === "assistant" && m.stopped === true ? true : undefined,
   }));
-}
-
-function deriveStatus(s: ServiceStatus | null): {
-  state: "up" | "partial" | "down" | "unknown";
-  label: string;
-  detail: string;
-} {
-  if (!s) {
-    return {
-      state: "down",
-      label: "Offline",
-      detail: "Jarvis isn’t reachable right now.",
-    };
-  }
-  if (s.model && s.line) {
-    const label = serviceLabel(s);
-    if (label === "Starting") return { state: "partial", label, detail: "Jarvis is loading its model." };
-    if (label === "Unavailable") {
-      return { state: "partial", label, detail: "Jarvis can’t answer right now." };
-    }
-    const { running, slots, waiting } = s.line;
-    return {
-      state: "up", label,
-      detail: `Answering ${running} of ${slots} requests at once. ${waiting} waiting.`,
-    };
-  }
-  return { state: "unknown", label: "Checking…", detail: "Checking Jarvis…" };
 }
 
 /** Drop the old Coding switch's saved choices: all Web chats share one workspace experience. */
@@ -1020,7 +991,7 @@ export function App() {
       if (data.name?.trim()) setAssistantName(data.name.trim());
     } catch (err) {
       if (current() && !(err instanceof SessionEndedError)) {
-        setProfileError(failureText(err, "Could not load profile settings.", "Couldn’t connect to load your profile. Try again."));
+        setProfileError(failureText(err, "Could not load profile settings."));
       }
     } finally {
       if (current()) setProfileLoading(false);
@@ -1473,8 +1444,8 @@ export function App() {
         err instanceof ServiceUnavailableError
           ? {
               mode: "maintenance",
-              title: !navigator.onLine ? "You’re offline" : err.cause instanceof TypeError ? "Couldn’t connect to Jarvis" : "Jarvis is unavailable",
-              copy: !navigator.onLine ? "Check your network and try again." : "Try connecting again in a moment.",
+              title: "Jarvis is under maintenance",
+              copy: "Please try again later.",
             }
           : {
               mode: "error",
@@ -1676,7 +1647,7 @@ export function App() {
           return;
         }
         setSelectedFile(null);
-        setFileError(failureText(err, "Could not read file.", "Couldn’t load the file. Check your connection and try again."));
+        setFileError(failureText(err, "Could not read file."));
       } finally {
         if (epoch === sessionEpochRef.current && req === fileReadReqRef.current) {
           setLoadingFile(false);
@@ -1758,7 +1729,7 @@ export function App() {
         setMemoryMore(data.more);
       } catch (err) {
         if (err instanceof SessionEndedError || !current()) return;
-        setMemoryError(failureText(err, "Could not load memories.", "Couldn’t connect to load memories. Try again."));
+        setMemoryError(failureText(err, "Could not load memories."));
       } finally {
         if (current()) {
           setMemoryLoading(false);
@@ -2468,7 +2439,7 @@ export function App() {
       if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
       if (compact) {
         if (!draft.text) restoreWords(draft, text);
-        if (draft === activeDraft.current) setErrorText(failureText(err, "Could not queue compaction.", NO_CONNECTION_WORDS));
+        if (draft === activeDraft.current) setErrorText(failureText(err, "Could not queue compaction.", unreachableWords("Your message is still in the box.")));
         return;
       }
       if (previews?.length) setPendingImages([...previews, ...draft.images], draft);
@@ -2478,7 +2449,7 @@ export function App() {
         void submitOverrideRef.current?.(text);
         return;
       }
-      setErrorText(failureText(err, "Could not queue that message.", NO_CONNECTION_WORDS));
+      setErrorText(failureText(err, "Could not queue that message.", unreachableWords("Your message is still in the box.")));
       restoreWords(draft, text);
     }
   }, [api, effort, profile?.speech, speakReplies, takeAdded, restoreWords, setPendingImages]);
@@ -2515,7 +2486,7 @@ export function App() {
       if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
       liveSteersRef.current = liveSteersRef.current.filter((s) => s !== note);
       showSteers(liveSteersRef.current);
-      if (draft === activeDraft.current) setErrorText(failureText(err, "Could not add that message.", NO_CONNECTION_WORDS));
+      if (draft === activeDraft.current) setErrorText(failureText(err, "Could not add that message.", unreachableWords("Your message is still in the box.")));
       restoreWords(draft, text);
       return;
     }
@@ -2692,8 +2663,9 @@ export function App() {
       }
       if (cmd.name === "/status") {
         const fresh = await pollStatus();
-        const derived = deriveStatus(fresh);
+        const derived = deriveStatus(fresh && { ...fresh, maintenance: false });
         const lines = [`Service: ${derived.label} (${derived.detail})`];
+        if (fresh?.maintenance) lines.push("Maintenance: on, only owners can use Jarvis");
         if (fresh?.version) lines.push(`Jarvis version: ${fresh.version}`);
         if (lastTimings) lines.push(`Last reply: ${describeTimings(lastTimings)}`);
         addSystemNote("Status", lines.join("\n"));
@@ -2891,6 +2863,7 @@ export function App() {
 
     let startedChat = priorChat;
     let followedRequest = attach ? attach.request || undefined : reqId;
+    let reached = Boolean(attach); // the server has the message: what fails now is its reply
     let recovered = false;
     let firstTurnPersisted = false;
     let sawOperations = false;
@@ -3039,6 +3012,7 @@ export function App() {
             ...(wantStreamSpeak ? { speak: true, ...(opus ? { audio: "opus" } : {}) } : {}),
             ...(imageIds.length ? { images: imageIds } : {}),
           }, driver.abort.signal);
+      reached = true;
 
       const handleEvent = (event: StreamEvent) => {
         if (!sameSession()) return;
@@ -3261,7 +3235,7 @@ export function App() {
         // the chat as saved says what is left, so there is nothing to report.
         end = "";
       } else if (sameSession() && !(err instanceof SessionEndedError)) {
-        const errMsg = failureText(err, "Could not send the message.", CONNECTION_LOST);
+        const errMsg = failureText(err, "Could not send the message.", reached ? CONNECTION_LOST : undefined);
         setErrorText(errMsg);
         notifyBackground(`${assistantName} couldn’t finish`, errMsg, "failed");
       }
@@ -3663,7 +3637,7 @@ export function App() {
       if (epoch !== sessionEpochRef.current || chat !== activeChatIdRef.current) return;
       if (err instanceof SessionEndedError) return;
       // Another page sent or removed it first: the queue as it is now says what is left.
-      if (!(err instanceof NotFoundError)) setErrorText(failureText(err, "Could not change the queue.", NO_CONNECTION_QUEUE));
+      if (!(err instanceof NotFoundError)) setErrorText(failureText(err, "Could not change the queue.", unreachableWords("Your waiting messages are unchanged.")));
       void syncQueue(chat);
     }
   }, [api, applyQueue, applySteers, dropEmptyChat, openQueue, queueWords, showNotice, syncQueue]);
@@ -3685,7 +3659,7 @@ export function App() {
       if (err instanceof SessionEndedError) return false;
       // Sent or removed meanwhile: the queue as it is now says what is left.
       if (err instanceof NotFoundError) void syncQueue(chat);
-      else setErrorText(failureText(err, "Could not change the queue.", NO_CONNECTION_QUEUE));
+      else setErrorText(failureText(err, "Could not change the queue.", unreachableWords("Your waiting messages are unchanged.")));
       return false;
     }
   }, [api, applyQueue, applySteers, syncQueue]);
@@ -3719,7 +3693,7 @@ export function App() {
       if (epoch !== sessionEpochRef.current || chat !== activeChatIdRef.current) return;
       if (err instanceof SessionEndedError) return;
       if (err instanceof BusyChatError) void refreshRunRef.current();
-      else if (!(err instanceof NotFoundError)) setErrorText(failureText(err, "Could not send that message.", NO_CONNECTION_QUEUE));
+      else if (!(err instanceof NotFoundError)) setErrorText(failureText(err, "Could not send that message.", unreachableWords("Your waiting messages are unchanged.")));
       void syncQueue(chat);
     }
   }, [api, applyQueue, applySteers, followQueuedRun, openQueue, showNotice, showSteers, syncQueue]);

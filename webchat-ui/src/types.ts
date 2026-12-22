@@ -83,6 +83,8 @@ export interface AccessibilityPrefs extends Switches {
 }
 
 export interface ServiceStatus {
+  /** Only owners are served for now. */
+  maintenance?: boolean;
   model?: {
     reachable: boolean;
     state: string;

@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 
 from jarvis_host import hostprogram
 from jarvis_host.hostprogram import END_S, START_S, end
+from jarvis_host.webchat import maintenance
 from jarvis_host.webchat.http_base import PERMISSIONS
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
 from jarvis_host.webchat.pagefiles import ASSET_DIR, ASSETS, CSP
@@ -273,7 +274,7 @@ class FrontServer:
     def _tell_status(self, link: socket.socket) -> None:
         status: object = None  # as an answer too: the program then hands the requests on
         try:
-            status = public_status(self.site.chat)
+            status = public_status(self.site.chat, closed=maintenance.on(self.site.root))
         finally:
             with contextlib.suppress(OSError):
                 link.sendall(json.dumps(status).encode())

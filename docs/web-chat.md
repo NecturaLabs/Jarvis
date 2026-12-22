@@ -80,6 +80,17 @@ Add `--owner` to grant the owner role to the approved provider's profile. Revoke
 `jarvisctl webchat revoke --state-dir DIR ACCOUNT` (Discord ID or Google email). Revocation ends affected sessions.
 An independent approval can still admit the user again.
 
+To work on Jarvis without anyone using it, close Jarvis Web to everyone but its owners:
+
+~~~sh
+uv run jarvisctl webchat maintenance --state-dir /path/to/private-state on
+~~~
+
+The page and the terminal client then say that Jarvis is under maintenance. Nobody is signed out, a message Jarvis already
+took is still answered, and the messages waiting in a chat's queue are not started. The sign-in page stays up and says so too.
+Shared artifacts and sites stay online. `off` opens it again, and without either word the command says which it is.
+It works at once, needs no restart and stays on through one.
+
 New browser sessions expire 14 days after sign-in. Using Jarvis does not extend the
 session. Signing out ends it earlier; sessions issued before this change retain their
 original expiry.
@@ -879,10 +890,11 @@ in the `Jarvis is working in` line is cut with an ellipsis, whole on hover.
 
 When the browser cannot reach the server, a failed action says what is left: a stop says `Could not
 stop the reply. It is still running: press Stop again.`; a message that could not be queued or
-steered says `No connection. Your message is still in the box.` and stays there; a change to the
-waiting messages says `No connection. Your waiting messages are unchanged.`; a reply the connection
+steered says `Jarvis is under maintenance. Your message is still in the box.` and stays there; a change to the
+waiting messages says `Jarvis is under maintenance. Your waiting messages are unchanged.` Only when the browser itself
+knows of no network does it say `You’re offline.` instead. A reply the connection
 cut off says `The connection to Jarvis was lost. Try again.` `Jarvis is temporarily under
-maintenance` still shows when the server answered that it was down. Focus stays in the message box when
+maintenance` shows when the server answered that it was down. Focus stays in the message box when
 the first message of a new chat, or the last waiting message of a queue-only chat, turns the page
 from the empty chat into the conversation.
 

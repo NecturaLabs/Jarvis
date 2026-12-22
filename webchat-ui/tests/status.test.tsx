@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { serviceLabel, ContextDisclosure } from "../src/components/StatusDetails";
+import { deriveStatus, serviceLabel, ContextDisclosure } from "../src/components/StatusDetails";
+import { MAINTENANCE } from "../src/lib/connection";
 
 test("availability separates queue, capacity, model start and lost service", () => {
   const model = {reachable:true, state:"ready"};
@@ -38,4 +39,13 @@ test("the context window pairs manual compaction with New chat", () => {
     expect(html.match(/<button[^>]*bg-hover text-foreground[^>]*>/g)).toHaveLength(2);
     expect(html).not.toContain("<details");
   }
+});
+
+test("a closed or silent service is under maintenance, not the visitor's fault", () => {
+  const open = { model: { reachable: true, state: "ready" }, line: { running: 0, waiting: 0, slots: 2 } };
+  expect(deriveStatus(open).state).toBe("up");
+  expect(deriveStatus({ ...open, maintenance: true })).toEqual({
+    state: "partial", label: "Under maintenance", detail: MAINTENANCE,
+  });
+  expect(deriveStatus(null)).toEqual({ state: "down", label: "Under maintenance", detail: MAINTENANCE });
 });
