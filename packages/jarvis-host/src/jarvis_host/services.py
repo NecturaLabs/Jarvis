@@ -521,14 +521,19 @@ def _scaled_files(value: str) -> list[str]:
     return [_split_scale(part)[0] for part in value.split(",")]
 
 
-def missing_files(run: RunConfig) -> list[str]:
-    """Return the files the run config names that are not there (a drive not mounted, a move)."""
+def named_files(run: RunConfig) -> list[str]:
+    """Return the files and folders the run config names: the model and all it is served with."""
     named = [str(f) for f in (run.picture_reader,) if f is not None]
     after_scaled = False
     for arg in run.args:
         named.extend(_scaled_files(arg) if after_scaled else [arg])
         after_scaled = arg == "--control-vector-scaled"
-    return sorted({a for a in named if a.startswith("/") and not Path(a).exists()})
+    return sorted({a for a in named if a.startswith("/")})
+
+
+def missing_files(run: RunConfig) -> list[str]:
+    """Return the files the run config names that are not there (a drive not mounted, a move)."""
+    return [name for name in named_files(run) if not Path(name).exists()]
 
 
 def _require_files(run: RunConfig) -> None:

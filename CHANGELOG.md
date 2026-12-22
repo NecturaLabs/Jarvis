@@ -1263,6 +1263,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvisctl uninstall --remove-models` keeps every file that Strata serves your models with. A picture model, an expert
+  pack or coding mode's own model was deleted when it lay in Jarvis's model folder.
 - `jarvisctl setup` saves a relative path you give it, such as `--data-dir models`, as the full path. It was saved as
   written and meant another folder wherever Jarvis ran.
 - A request in Jarvis Web no longer hangs when the model writes half of an emoji. A � stands in its place.

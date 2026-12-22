@@ -19,11 +19,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jarvis import cliout, config, paths
-from jarvis_host import installed, services, update
+from jarvis_host import installed, modes, services, update
 from jarvis_host.cli.units import RUNNING, reset_failed, systemctl, unit_state
 from jarvis_host.pc.workspace import workspace_path
 from jarvis_host.plugins import PLUGINS_DIR
-from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT
+from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT, said
 
 if TYPE_CHECKING:
     import argparse
@@ -78,7 +78,7 @@ def _config(notes: list[str]) -> config.Config | None:
     try:
         return config.load()
     except config.ConfigError as exc:
-        notes.append(f"the config cannot be read ({exc}): the default model folder is assumed")
+        notes.append(said("gone_no_settings", why=exc))
         return None
 
 
@@ -89,7 +89,7 @@ def _units(record: installed.Installed | None, notes: list[str]) -> list[str]:
     else:
         candidates = [unit for unit in UNITS if unit in record.units]
         notes.extend(
-            f"the install record names {other!r}, not a unit Jarvis writes: left alone"
+            said("gone_other_unit", unit=repr(other))
             for other in record.units
             if other not in UNITS
         )
@@ -111,7 +111,7 @@ def _venv(record: installed.Installed | None, notes: list[str]) -> Path | None:
         or candidate.name != ".venv"
         or not (candidate / "pyvenv.cfg").is_file()
     ):
-        notes.append(f"{candidate} is not a Python environment the installer made: left alone")
+        notes.append(said("gone_no_venv", path=candidate))
         return None
     return candidate
 
@@ -126,21 +126,22 @@ def _link(record: installed.Installed | None, notes: list[str]) -> Path | None:
     if record is None or record.link is None or record.venv is None:
         found = installed.link_file()
         if found.is_symlink() and _points_into(found, default_checkout() / ".venv"):
-            notes.append(
-                f"{found} links to Jarvis, but the installer did not make it: delete it yourself"
-            )
+            notes.append(said("gone_link_of_user", path=found))
         return None
     link = record.link
     if not _exists(link):
         return None
     if not link.is_symlink() or not _points_into(link, record.venv):
-        notes.append(f"{link} no longer links to Jarvis's environment: left alone")
+        notes.append(said("gone_link_elsewhere", path=link))
         return None
     return link
 
 
 def _owner_files(cfg: config.Config | None) -> list[Path]:
-    """Return what the config names that Jarvis never made: Strata, its model and owner models."""
+    """Return what the config names that Jarvis never made: Strata, its models and owner models.
+
+    A model is more than one file (its pack, its picture model), and coding mode may have its own.
+    """
     if cfg is None:
         return []
     named = [
@@ -152,8 +153,10 @@ def _owner_files(cfg: config.Config | None) -> list[Path]:
         Path(cfg.audio.azure_keyword_model),
         *(path for voice in cfg.audio.rvc.voices.values() for path in (voice.model, voice.index)),
     ]
-    with contextlib.suppress(config.ConfigError):
-        named.append(services.read_run_config(cfg).model)
+    for mode in modes.MODES:
+        with contextlib.suppress(config.ConfigError):
+            run = services.read_run_config(modes.effective(cfg, mode))
+            named += [run.model, *map(Path, services.named_files(run))]
     return [path for path in named if path.is_absolute()]
 
 
@@ -184,19 +187,19 @@ def _folders(args: argparse.Namespace, cfg: config.Config | None) -> tuple[_Fold
             args.remove_config,
             paths.config_dir(),
             "config",
-            "your config; --remove-config removes it",
+            said("keeps_config"),
         ),
         _Folder(
             args.remove_data,
             paths.state_dir(),
             "state",
-            "memory, transcripts, the audit log and keys; --remove-data removes them",
+            said("keeps_state"),
         ),
         _Folder(
             args.remove_models,
             data_dir,
             "models",
-            "model and voice files; --remove-models removes them",
+            said("keeps_models"),
         ),
     )
 
@@ -206,7 +209,7 @@ def _parts(folder: _Folder, record: installed.Installed | None, notes: list[str]
     own = folder.path in default_models() or (record is not None and folder.path in record.folders)
     if folder.what != "models" or own:
         return [folder.path]
-    notes.append(f"{folder.path} is a folder of your own: only Jarvis's model folders in it go")
+    notes.append(said("gone_shared_models", path=folder.path))
     return [folder.path / entry for entry in MODEL_ENTRIES]
 
 
@@ -233,7 +236,7 @@ def _read_record(notes: list[str]) -> installed.Installed | None:
     try:
         return installed.read()
     except installed.RecordError as exc:
-        notes.append(f"{exc}; the known names are used instead")
+        notes.append(said("gone_no_record", why=exc))
         return None
 
 
@@ -248,17 +251,15 @@ def build_plan(args: argparse.Namespace) -> Plan:
     plan.remove = [(path, what) for path, what in unit_files if _exists(path)]
     venv = _venv(record, notes)
     if Path(sys.prefix).name == ".venv" and venv != Path(sys.prefix):
-        notes.append(f"this command runs from {sys.prefix}, which the installer did not make: kept")
+        notes.append(said("gone_runs_from", path=sys.prefix))
     if (link := _link(record, notes)) is not None:
         plan.remove.append((link, "the jarvisctl command link"))
     _owner_data(plan, _folders(args, cfg), record, _protected(cfg, record))
     if cfg is not None and (workspace := workspace_path(cfg.files, Path.home())).is_dir():
-        plan.keep.append((workspace, "the workspace, your files; Jarvis never removes it"))
+        plan.keep.append((workspace, said("keeps_workspace")))
     for checkout in dict.fromkeys(p.parent for p in (venv, default_checkout() / ".venv") if p):
         if (checkout / ".git").exists():
-            plan.keep.append(
-                (checkout, "the source checkout; delete it yourself when done with it")
-            )
+            plan.keep.append((checkout, said("keeps_checkout")))
     if venv is not None:
         plan.remove.append((venv, "Jarvis's Python environment"))
     if _exists(installed.record_file()):
@@ -281,13 +282,9 @@ def _answer(plan: Plan) -> dict[str, object]:
 
 
 def _print_plan(plan: Plan) -> None:
-    print(
-        "Going by Jarvis's install record."
-        if plan.recorded
-        else "No install record (an older install): going by the names Jarvis installs under."
-    )
+    print(said("gone_by_record" if plan.recorded else "gone_by_name"))
     if plan.units:
-        print("Stops and disables these user units:")
+        print(said("gone_units"))
         for unit in plan.units:
             print(f"  {unit}")
     if plan.remove:
@@ -307,13 +304,10 @@ def _refused(args: argparse.Namespace) -> int | None:
     if args.yes:
         return None
     if cliout.agent_mode(asked=getattr(args, "agent", False)) or not sys.stdin.isatty():
-        print(
-            "jarvis: uninstall asks for a typed yes at a terminal; add --yes to go on without it",
-            file=sys.stderr,
-        )
+        print(f"jarvis: {said('gone_ask')}", file=sys.stderr)
         return 2
     try:
-        typed = input(f'Type "{CONFIRM}" to uninstall: ')
+        typed = input(said("gone_question", word=CONFIRM))
     except EOFError:
         typed = ""
     if typed.strip().lower() != CONFIRM:
@@ -339,7 +333,7 @@ def _run(plan: Plan, answer: dict[str, object]) -> list[dict[str, str]]:
     for unit in plan.units:
         verb = ("disable", "--now") if _exists(folder / unit) else ("stop",)
         if systemctl(*verb, unit):
-            failed.append({"what": unit, "why": "systemd could not stop it; nothing was removed"})
+            failed.append({"what": unit, "why": said("gone_unstopped")})
         else:
             stopped.append(unit)
             print(cliout.check(f"stopped {unit}", ok=True))
@@ -371,7 +365,7 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
     args.uninstall_answer = answer
     _print_plan(plan)
     if not plan.units and not plan.remove:
-        print("Nothing of Jarvis is installed here; nothing was removed.")
+        print(said("gone_nothing"))
         answer["done"] = True
         return 0
     if (code := _refused(args)) is not None:

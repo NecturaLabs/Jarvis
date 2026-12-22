@@ -73,7 +73,7 @@ def lay_out(home: Path, case: Case, runs: dict[str, Case]) -> None:
         write(home, file, holds)
     for link, target in case.get("links", {}).items():
         (home / link).parent.mkdir(parents=True, exist_ok=True)
-        (home / link).symlink_to(target)
+        (home / link).symlink_to(target.replace(HOME, str(home)))
 
 
 def _of_units(config: Config, given: dict[str, Any]) -> dict[str, Callable[[], object]]:

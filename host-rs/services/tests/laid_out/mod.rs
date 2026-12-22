@@ -50,7 +50,8 @@ pub fn lay_out(home: &str, case: &Value, runs: &Value) {
     for (link, target) in case["links"].as_object().into_iter().flatten() {
         let link = Path::new(home).join(link);
         fs::create_dir_all(link.parent().unwrap()).unwrap();
-        symlink(target.as_str().unwrap(), link).unwrap();
+        let target = target.as_str().unwrap().replace("{home}", home);
+        symlink(target, link).unwrap();
     }
 }
 
