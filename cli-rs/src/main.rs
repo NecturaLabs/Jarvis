@@ -1,13 +1,15 @@
 //! Native, side-by-side Jarvis client.
 mod account;
 mod acp;
-mod agent;
+
 #[cfg(feature = "voice")]
 mod audio;
-mod claims;
+
 mod help;
+mod host;
 mod interactive;
 mod sessions;
+mod settings;
 use std::io::{self, IsTerminal, Read};
 mod memory;
 mod profile;
@@ -287,7 +289,7 @@ impl Args {
 struct Console {
     agent: bool,
 }
-impl agent::Interaction for Console {
+impl jarvis_engine::Interaction for Console {
     fn emit(&mut self, event: Value) {
         if !self.agent && event["type"] == "notice" {
             eprintln!("{}", event["text"].as_str().unwrap_or_default());
@@ -362,8 +364,8 @@ fn one_shot(
         jarvis_local::trust(&folder, &p.state).map_err(anyhow::Error::msg)?;
     }
     let effort = args.effort.clone().unwrap_or_else(|| p.effort().into());
-    let conv = sessions::Conversation::new(&folder, &effort);
-    let mut runtime = match agent::Runtime::open(p, folder, "one-shot", mode, &effort, conv) {
+    let conv = sessions::Session::new(&folder, &effort);
+    let mut runtime = match host::open(p, folder, "one-shot", mode, &effort, conv) {
         Ok(rt) => rt,
         Err(e) => {
             let prefix = warning
@@ -373,6 +375,7 @@ fn one_shot(
         }
     };
     if let Some(window) = runtime
+        .host
         .gateway
         .editor_model(cancel)
         .and_then(|model| model["context_length"].as_u64())
@@ -394,7 +397,7 @@ fn one_shot(
     };
     let code = u8::from(result.is_err());
     let reply = result.unwrap_or_else(|e| e.to_string());
-    let mut payload = json!({"reply":reply,"server":runtime.gateway.server(),"outcome":runtime.outcome,"tool_outcomes":runtime.receipts,"checks":runtime.checks});
+    let mut payload = json!({"reply":reply,"server":runtime.host.gateway.server(),"outcome":runtime.outcome,"tool_outcomes":runtime.receipts,"checks":runtime.checks});
     if code != 0 {
         payload["error"] = json!(reply);
     } else if let Some(message) = warning {

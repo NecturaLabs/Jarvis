@@ -1,71 +1,16 @@
 //! Terminal metadata and private conversation snapshots have independent lifetimes.
 use crate::{Profile, storage};
 use anyhow::{Context, Result, bail, ensure};
+use jarvis_engine::conversation::{Conversation, digest, id, now};
 use jarvis_local::ProfileDir;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     collections::VecDeque,
     fs, io,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
 };
-use uuid::Uuid;
 
-pub fn message_chars(items: &[Value]) -> usize {
-    items
-        .iter()
-        .map(|v| {
-            let text = if let Some(parts) = v["content"].as_array() {
-                parts
-                    .iter()
-                    .map(|part| match part["type"].as_str() {
-                        Some("image_url") => 3 * 1024, // vision tokens, independent of transport encoding
-                        _ => part["text"].as_str().map_or(0, |s| s.chars().count()),
-                    })
-                    .sum()
-            } else {
-                v["content"].as_str().map_or(0, |s| s.chars().count())
-            };
-            let calls = v
-                .get("tool_calls")
-                .map_or(0, |c| c.to_string().chars().count());
-            let thought = v["reasoning_content"]
-                .as_str()
-                .map_or(0, |s| s.chars().count());
-            (text + thought + calls).div_ceil(3) * 3 + 24
-        })
-        .sum()
-}
-
-fn escaped_prefix(mut text: &str, room: usize) -> String {
-    take_escaped(&mut text, room)
-}
-
-pub fn take_escaped(text: &mut &str, mut room: usize) -> String {
-    let mut end = 0;
-    for ch in text.chars() {
-        let size = if matches!(ch, '<' | '>') { 4 } else { 1 };
-        if room < size {
-            break;
-        }
-        room -= size;
-        end += ch.len_utf8();
-    }
-    let (prefix, rest) = text.split_at(end);
-    *text = rest;
-    crate::agent::inert(prefix)
-}
-
-pub fn digest(input: &str) -> String {
-    format!("{:x}", Sha256::digest(input.as_bytes()))
-}
-pub fn now() -> f64 {
-    jiff::Timestamp::now().as_millisecond() as f64 / 1000.
-}
-pub fn id() -> String {
-    Uuid::new_v4().simple().to_string()
-}
 pub fn scoped_id(id: &str) -> bool {
     (8..=32).contains(&id.len())
         && id
@@ -170,8 +115,6 @@ fn recover_pending(root: &Path, editor: bool) -> Result<()> {
     Ok(())
 }
 
-/// Written files named beside a summary. A short list let the model invent the rest.
-pub(crate) const MAX_FILES: usize = 40;
 const SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
 
 fn read_json(path: &Path) -> Result<Value> {
@@ -532,10 +475,9 @@ fn prune_editor(dir: &Path, days: usize, keep: usize) -> Result<()> {
     Ok(())
 }
 
-pub struct Conversation {
-    pub sid: String,
-    pub meta: Value,
-    pub data: Value,
+/// A conversation and where it is kept.
+pub struct Session {
+    pub conv: Conversation,
     root: Option<PathBuf>,
     editor: bool,
     folder: PathBuf,
@@ -543,15 +485,10 @@ pub struct Conversation {
     old: Option<String>,
     lease: Option<fs::File>,
 }
-impl Conversation {
+impl Session {
     pub fn new(folder: &Path, effort: &str) -> Self {
-        let sid = id()[..12].to_owned();
-        let data = json!({"version":1,"summary":"","summary_outside":false,"summary_private":false,"summary_upto":0,"plan":[],"touched":[],"saved_at":0.0,"revision":"","turns":[],"views":{},"budgets":{},"session":"","era":""});
-        let meta = json!({"session_id":sid,"cwd":folder,"updated_at":now(),"effort":effort,"preview":"","title":"","timings":{},"turns":0,"context_tokens":0});
         Self {
-            sid,
-            meta,
-            data,
+            conv: Conversation::new(folder, effort),
             root: None,
             editor: false,
             folder: folder.to_owned(),
@@ -563,7 +500,7 @@ impl Conversation {
     fn path(&self, directory: &Path) -> PathBuf {
         directory.join(format!(
             "{}.conv.json",
-            self.sid.trim_start_matches("jarvis-")
+            self.conv.sid.trim_start_matches("jarvis-")
         ))
     }
     pub fn terminal(
@@ -579,18 +516,18 @@ impl Conversation {
         let _guard = session_lock(p)?;
         c.generation = Some(generation(&root)?);
         if let Some(prefix) = resume {
-            c.sid = resolve(p, folder, prefix)?;
-            c.meta = terminal_meta(
-                &root.join(format!("{}.json", c.sid)),
-                &c.sid,
+            c.conv.sid = resolve(p, folder, prefix)?;
+            c.conv.meta = terminal_meta(
+                &root.join(format!("{}.json", c.conv.sid)),
+                &c.conv.sid,
                 folder,
                 &owner,
                 &project,
             )?;
             c.load(&root)?;
         }
-        c.meta["owner"] = json!(owner);
-        c.meta["project"] = json!(project);
+        c.conv.meta["owner"] = json!(owner);
+        c.conv.meta["project"] = json!(project);
         c.root = Some(root);
         ensure!(c.current_owner(p) && c.retained(), "Session unavailable");
         Ok(c)
@@ -604,7 +541,7 @@ impl Conversation {
         );
         self.old = Some(digest(&value.to_string()));
         value["version"] = json!(1);
-        self.data = value;
+        self.conv.data = value;
         Ok(())
     }
     pub fn editor(
@@ -623,9 +560,9 @@ impl Conversation {
             .map(str::to_owned)
             .unwrap_or_else(|| format!("jarvis-{}", id()));
         ensure!(editor_id(&name).is_some(), "Invalid editor session");
-        c.sid = name;
+        c.conv.sid = name;
         let project = folder_id(folder)?;
-        c.meta = json!({
+        c.conv.meta = json!({
             "version": 1,
             "owner": scope,
             "project": project,
@@ -650,7 +587,7 @@ impl Conversation {
             ensure!(sid.is_none(), "Session history disabled");
             return Ok(c);
         }
-        let path = dir.join(format!("{}.json", c.sid));
+        let path = dir.join(format!("{}.json", c.conv.sid));
         if sid.is_some() {
             ensure!(path.is_file(), "Session unavailable");
         }
@@ -658,9 +595,9 @@ impl Conversation {
         if sid.is_some() {
             let meta = editor_meta(&path)?;
             for k in ["owner", "trusted", "project"] {
-                ensure!(meta[k] == c.meta[k], "Editor session scope changed");
+                ensure!(meta[k] == c.conv.meta[k], "Editor session scope changed");
             }
-            c.meta = meta;
+            c.conv.meta = meta;
             c.load(&dir)?;
         } else {
             c.persist(p)?;
@@ -671,14 +608,15 @@ impl Conversation {
     }
 
     pub fn current_owner(&self, p: &Profile) -> bool {
-        if self.meta.get("owner").is_none() {
+        if self.conv.meta.get("owner").is_none() {
             return self.root.is_none() && !self.editor;
         }
-        account(p).is_ok_and(|v| self.meta["owner"] == v)
-            && folder_id(&self.folder).is_ok_and(|v| self.meta["project"] == v)
+        account(p).is_ok_and(|v| self.conv.meta["owner"] == v)
+            && folder_id(&self.folder).is_ok_and(|v| self.conv.meta["project"] == v)
             && (!self.editor
                 || storage::trusted(p).is_ok_and(|paths| {
-                    self.meta["trusted"] == paths.contains(self.folder.to_string_lossy().as_ref())
+                    self.conv.meta["trusted"]
+                        == paths.contains(self.folder.to_string_lossy().as_ref())
                 }))
     }
 
@@ -686,20 +624,22 @@ impl Conversation {
     pub fn job_guard(&self, p: Profile) -> std::sync::Arc<dyn Fn() -> bool + Send + Sync> {
         // No history, access token or file lease travels with a check.
         let binding = Self {
-            sid: self.sid.clone(),
+            conv: Conversation {
+                sid: self.conv.sid.clone(),
+                meta: json!({"owner":self.conv.meta["owner"],"project":self.conv.meta["project"]}),
+                data: Value::Null,
+            },
             root: self.root.clone(),
             folder: self.folder.clone(),
             generation: self.generation.clone(),
             old: self.old.as_ref().map(|_| String::new()),
-            meta: json!({"owner":self.meta["owner"],"project":self.meta["project"]}),
-            data: Value::Null,
             editor: false,
             lease: None,
         };
         std::sync::Arc::new(move || {
             binding.retained()
                 && binding.current_owner(&p)
-                && binding.meta["owner"]
+                && binding.conv.meta["owner"]
                     .as_str()
                     .is_some_and(|id| jarvis_gateway::grant_current(&p.state, id))
         })
@@ -721,13 +661,13 @@ impl Conversation {
         }
         self.old.is_none()
             || root
-                .join(format!("{}.json", self.sid))
+                .join(format!("{}.json", self.conv.sid))
                 .symlink_metadata()
                 .is_ok_and(|m| m.is_file())
     }
     pub fn media_dir(&self) -> Option<PathBuf> {
-        let path = self.root.as_ref()?.join(&self.sid).join("media");
-        if self.editor || !scoped_id(&self.sid) {
+        let path = self.root.as_ref()?.join(&self.conv.sid).join("media");
+        if self.editor || !scoped_id(&self.conv.sid) {
             return None;
         }
         ProfileDir::open(&path, false).ok().map(|_| path)
@@ -738,7 +678,7 @@ impl Conversation {
             return Ok(None);
         };
         let guard =
-            editor_lease(&root.join(format!("{}.compact.lock", self.sid))).map_err(|e| {
+            editor_lease(&root.join(format!("{}.compact.lock", self.conv.sid))).map_err(|e| {
                 if e.downcast_ref::<io::Error>().is_some_and(|v| {
                     matches!(
                         v.kind(),
@@ -766,7 +706,7 @@ impl Conversation {
             "Session unavailable"
         );
         self.verify_revision()?;
-        let name = format!("{}.compact-attempt", self.sid);
+        let name = format!("{}.compact-attempt", self.conv.sid);
         let key = digest(input);
         Ok(!(root.join(&name).try_exists()? && read_file(&root.join(&name), false, 64)? == key))
     }
@@ -781,7 +721,7 @@ impl Conversation {
         if !self.retained() || !self.current_owner(p) || self.verify_revision().is_err() {
             return Ok(());
         }
-        let name = format!("{}.compact-attempt", self.sid);
+        let name = format!("{}.compact-attempt", self.conv.sid);
         let key = digest(input);
         ProfileDir::open(root, false)?.private(&name, key.as_bytes())?;
         Ok(())
@@ -807,14 +747,14 @@ impl Conversation {
             self.verify_revision()?;
             let directory = ProfileDir::open(root, false)?;
             directory.private(
-                &format!("{}.before-compact", self.sid),
-                &serde_json::to_vec(&self.data)?,
+                &format!("{}.before-compact", self.conv.sid),
+                &serde_json::to_vec(&self.conv.data)?,
             )?;
         }
         Ok(())
     }
 
-    pub fn save_turn(&mut self, p: &Profile, media: &[jarvis_media::Original]) -> Result<()> {
+    pub fn save_turn(&mut self, p: &Profile, media: &[jarvis_engine::Original]) -> Result<()> {
         let old = self.old.clone();
         let result = if media.is_empty() {
             self.save(p)
@@ -823,22 +763,22 @@ impl Conversation {
                 .context("Could not save the attached media with this conversation")
         };
         if result.is_err() && self.old == old {
-            self.data["turns"].as_array_mut().unwrap().pop();
+            self.conv.data["turns"].as_array_mut().unwrap().pop();
         }
         result
     }
 
-    fn save_attachments(&mut self, p: &Profile, media: &[jarvis_media::Original]) -> Result<()> {
+    fn save_attachments(&mut self, p: &Profile, media: &[jarvis_engine::Original]) -> Result<()> {
         let _guard = session_lock(p)?;
         ensure!(
-            !self.editor && scoped_id(&self.sid) && self.current_owner(p) && self.retained(),
+            !self.editor && scoped_id(&self.conv.sid) && self.current_owner(p) && self.retained(),
             "Session unavailable"
         );
         let root = self.root.as_ref().context("Missing session directory")?;
-        let path = root.join(&self.sid).join("media");
+        let path = root.join(&self.conv.sid).join("media");
         let directory = ProfileDir::open(&path, true)?;
         directory.restrict()?;
-        let turn = self.data["turns"]
+        let turn = self.conv.data["turns"]
             .as_array_mut()
             .and_then(|t| t.last_mut())
             .context("Missing turn")?;
@@ -850,13 +790,12 @@ impl Conversation {
         let mut lines = Vec::new();
         for (index, original) in media.iter().enumerate() {
             let number = index + 1;
-            let name = format!("{uid}-{number}.{}", original.extension());
+            let name = format!("{uid}-{number}.{}", original.extension);
             lines.push(format!(
                 "{} {number}: sessions/{}/media/{name}",
-                original.kind(),
-                self.sid
+                original.kind, self.conv.sid
             ));
-            staged.push((name, directory.stage(original.bytes(), 0o600, || Ok(()))?));
+            staged.push((name, directory.stage(&original.bytes, 0o600, || Ok(()))?));
         }
         let note = lines.join("\n");
         turn["request"] =
@@ -894,11 +833,15 @@ impl Conversation {
         self.persist(p)
     }
     fn persist(&mut self, p: &Profile) -> Result<()> {
-        let previous = (self.data.clone(), self.meta.clone(), self.old.clone());
+        let previous = (
+            self.conv.data.clone(),
+            self.conv.meta.clone(),
+            self.old.clone(),
+        );
         let result = self.publish(p);
         if result.is_err() && previous.2 == self.old {
-            self.data = previous.0;
-            self.meta = previous.1;
+            self.conv.data = previous.0;
+            self.conv.meta = previous.1;
         }
         result
     }
@@ -914,7 +857,7 @@ impl Conversation {
         if self.editor && self.lease.is_none() {
             return Ok(());
         }
-        let metadata = root.join(format!("{}.json", self.sid));
+        let metadata = root.join(format!("{}.json", self.conv.sid));
         let file = self.path(root);
         if let Some(old) = &self.old {
             let saved = read_json(&metadata)?;
@@ -922,15 +865,15 @@ impl Conversation {
                 ensure!(
                     ["owner", "trusted", "project"]
                         .iter()
-                        .all(|&k| saved[k] == self.meta[k]),
+                        .all(|&k| saved[k] == self.conv.meta[k]),
                     "Editor session scope changed"
                 );
             } else {
                 ensure!(
-                    saved["cwd"] == self.meta["cwd"]
+                    saved["cwd"] == self.conv.meta["cwd"]
                         && ["owner", "project", "session_id"]
                             .iter()
-                            .all(|&k| saved.get(k).is_none_or(|v| v == &self.meta[k])),
+                            .all(|&k| saved.get(k).is_none_or(|v| v == &self.conv.meta[k])),
                     "Session scope changed"
                 );
             }
@@ -946,15 +889,16 @@ impl Conversation {
         {
             bail!("Session identifier is already in use");
         }
-        self.data["saved_at"] = json!(now());
-        self.data["revision"] = json!(id());
+        self.conv.data["saved_at"] = json!(now());
+        self.conv.data["revision"] = json!(id());
         if !self.editor {
-            self.meta["updated_at"] = json!(now());
-            self.meta["turns"] = json!(self.turns().len());
-            self.meta["context_tokens"] = json!(self.token_estimate());
-            if self.meta["preview"].as_str().unwrap_or("").is_empty() {
-                self.meta["preview"] = json!(
-                    self.turns()
+            self.conv.meta["updated_at"] = json!(now());
+            self.conv.meta["turns"] = json!(self.conv.turns().len());
+            self.conv.meta["context_tokens"] = json!(self.conv.token_estimate());
+            if self.conv.meta["preview"].as_str().unwrap_or("").is_empty() {
+                self.conv.meta["preview"] = json!(
+                    self.conv
+                        .turns()
                         .first()
                         .and_then(|t| t["request"].as_str())
                         .unwrap_or("")
@@ -964,9 +908,9 @@ impl Conversation {
                 );
             }
         }
-        let mut bytes = serde_json::to_vec(&self.data)?;
+        let mut bytes = serde_json::to_vec(&self.conv.data)?;
         if bytes.len() > SNAPSHOT_BYTES {
-            let mut reduced = self.data.clone();
+            let mut reduced = self.conv.data.clone();
             let mut remaining = bytes.len();
             for turn in reduced["turns"].as_array_mut().unwrap() {
                 if remaining <= SNAPSHOT_BYTES {
@@ -1000,12 +944,12 @@ impl Conversation {
                 remaining <= SNAPSHOT_BYTES,
                 "Conversation too large to save. Use /compact first."
             );
-            self.data = reduced;
-            bytes = serde_json::to_vec(&self.data)?;
+            self.conv.data = reduced;
+            bytes = serde_json::to_vec(&self.conv.data)?;
             if !self.editor {
-                self.meta["turns"] = json!(self.turns().len());
+                self.conv.meta["turns"] = json!(self.conv.turns().len());
             }
-            self.meta["context_tokens"] = json!(self.token_estimate());
+            self.conv.meta["context_tokens"] = json!(self.conv.token_estimate());
         }
         let directory = ProfileDir::open(root, false)?;
         // Stage both files before publishing either. The conversation is the commit point.
@@ -1013,7 +957,7 @@ impl Conversation {
             .file_name()
             .and_then(|n| n.to_str())
             .context("Invalid session file")?;
-        let meta_name = format!("{}.json", self.sid);
+        let meta_name = format!("{}.json", self.conv.sid);
         for target in [name, meta_name.as_str()] {
             match directory.metadata(target) {
                 Ok(meta) => ensure!(meta.regular && meta.single, "Invalid session file"),
@@ -1023,16 +967,16 @@ impl Conversation {
         }
         let snapshot = directory.stage(&bytes, 0o600, || Ok(()))?;
         let pending = serde_json::to_vec(
-            &json!({"session":self.sid,"revision":self.data["revision"],"metadata":self.meta}),
+            &json!({"session":self.conv.sid,"revision":self.conv.data["revision"],"metadata":self.conv.meta}),
         )?;
         ensure!(
             pending.len() <= SNAPSHOT_BYTES,
             "Session metadata too large"
         );
-        let staged = directory.stage(&serde_json::to_vec(&self.meta)?, 0o600, || Ok(()))?;
+        let staged = directory.stage(&serde_json::to_vec(&self.conv.meta)?, 0o600, || Ok(()))?;
         directory.private(".pending", &pending)?;
         snapshot.publish(name, true)?;
-        self.old = Some(digest(&self.data.to_string()));
+        self.old = Some(digest(&self.conv.data.to_string()));
         directory.sync()?;
         if staged.publish(&meta_name, true).is_err() {
             return recover_pending(root, self.editor);
@@ -1040,73 +984,6 @@ impl Conversation {
         directory.sync()?;
         directory.remove(".pending")?;
         Ok(())
-    }
-    pub fn turns(&self) -> &[Value] {
-        self.data["turns"].as_array().map_or(&[], Vec::as_slice)
-    }
-    pub fn summary_upto(&self) -> usize {
-        self.data["summary_upto"]
-            .as_u64()
-            .map_or(0, |n| (n as usize).min(self.turns().len()))
-    }
-    pub fn active_turns(&self) -> &[Value] {
-        &self.turns()[self.summary_upto()..]
-    }
-    pub fn set_plan(&mut self, entries: Vec<Value>) {
-        self.data["plan"] = json!(entries);
-    }
-    pub fn record_touched(&mut self, paths: &[String]) {
-        if paths.is_empty() {
-            return;
-        }
-        let mut list: Vec<String> = self.data["touched"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|v| v.as_str().map(str::to_owned))
-            .collect();
-        for path in paths {
-            if path.is_empty() {
-                continue;
-            }
-            list.retain(|existing| existing != path);
-            list.push(path.clone());
-        }
-        if list.len() > 50 {
-            list.drain(..list.len() - 50);
-        }
-        self.data["touched"] = json!(list);
-    }
-    pub fn rehydration_note(&self) -> String {
-        let mut sections = Vec::new();
-        if let Some(entries) = self.data["plan"]
-            .as_array()
-            .filter(|rows| rows.iter().any(|row| row["status"] != "completed"))
-        {
-            let lines = crate::agent::context::task_lines(entries);
-            if !lines.is_empty() {
-                sections.push(format!(
-                    "Task list an earlier request left open (only the user can ask to resume it):\n{}",
-                    lines.join("\n")
-                ));
-            }
-        }
-        if let Some(paths) = self.data["touched"].as_array().filter(|v| !v.is_empty()) {
-            let names: Vec<&str> = paths
-                .iter()
-                .filter_map(|v| v.as_str().filter(|s| !s.is_empty()))
-                .collect();
-            if !names.is_empty() {
-                sections.push(format!(
-                    "Files written in this chat: {}",
-                    names[names.len().saturating_sub(MAX_FILES)..].join(", ")
-                ));
-            }
-        }
-        sections.join("\n\n")
-    }
-    pub fn token_estimate(&self) -> usize {
-        message_chars(&self.messages(usize::MAX)).div_ceil(3)
     }
     #[cfg(test)]
     pub fn transcript(&self) -> Vec<Value> {
@@ -1118,12 +995,12 @@ impl Conversation {
     }
     fn replay(&self, timings: bool) -> Vec<Value> {
         let mut entries = vec![];
-        let summary = self.data["summary"].as_str().filter(|v| !v.is_empty());
-        let boundary = self.summary_upto();
+        let summary = self.conv.data["summary"].as_str().filter(|v| !v.is_empty());
+        let boundary = self.conv.summary_upto();
         if boundary == 0 && summary.is_some() {
             entries.push(json!({"role":"summary","content":"Earlier conversation summarized."}));
         }
-        for (index, turn) in self.turns().iter().enumerate() {
+        for (index, turn) in self.conv.turns().iter().enumerate() {
             entries.push(json!({"role":"user","content":turn["request"]}));
             let mut reply = json!({"role":"assistant","content":turn["reply"]});
             if self.editor && turn["activity"].is_array() {
@@ -1133,7 +1010,7 @@ impl Conversation {
                 && let Some(uid) = turn["uid"]
                     .as_str()
                     .filter(|s| s.len() == 16 && scoped_id(s))
-                && let Some(line) = self.meta["timings"][uid].as_str()
+                && let Some(line) = self.conv.meta["timings"][uid].as_str()
                 && line.chars().count() <= 100
                 && !line.chars().any(|c| {
                     c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
@@ -1148,151 +1025,6 @@ impl Conversation {
             }
         }
         entries
-    }
-    pub fn messages(&self, limit: usize) -> Vec<Value> {
-        let mut chosen = Vec::new();
-        let mut messages = Vec::new();
-        let active = self.active_turns();
-        if let Some(summary) = self.data["summary"].as_str().filter(|s| !s.is_empty()) {
-            let room = if active.is_empty() { limit } else { limit / 3 };
-            if room > 160 {
-                let state = self.rehydration_note();
-                let combined = if state.is_empty() {
-                    summary.to_owned()
-                } else {
-                    format!("{summary}\n\n{state}")
-                };
-                let text = escaped_prefix(&combined, room - 160);
-                messages.push(json!({"role":"user","content":format!("Previous conversation summary:\n<data origin=\"memory\">{text}</data>")}));
-                messages.push(json!({"role":"assistant","content":"Understood."}));
-            }
-        }
-        let mut used = message_chars(&messages);
-        for t in active.iter().rev() {
-            let full = t["request"].as_str().unwrap_or("");
-            let mut prompt = full;
-            let raw = t["work"].as_array().map(Vec::as_slice).unwrap_or_default();
-            let covered = t["work_through"].as_u64().unwrap_or(0) as usize;
-            let summary = t["work_summary"]
-                .as_str()
-                .filter(|s| !s.is_empty() && covered > 0 && covered <= raw.len());
-            let work = if summary.is_some() {
-                &raw[covered..]
-            } else {
-                raw
-            };
-            for user in work.iter().rev().filter(|v| v["role"] == "user") {
-                if let Some(rest) = user["content"]
-                    .as_str()
-                    .and_then(|s| prompt.strip_suffix(s))
-                    .and_then(|s| s.strip_suffix('\n'))
-                {
-                    prompt = rest;
-                }
-            }
-            let mut items = vec![json!({"role":"user","content":prompt})];
-            if let Some(note) = summary {
-                let safe = crate::agent::inert(note);
-                items[0]["content"] = json!(format!(
-                    "{prompt}\nPrevious work:\n<data origin=\"memory\">{safe}</data>"
-                ));
-            }
-            for v in work {
-                if matches!(v["role"].as_str(), Some("assistant" | "tool" | "user"))
-                    && v["content"].is_string()
-                {
-                    let mut item = json!({"role":v["role"],"content":v["content"]});
-                    if v["role"] == "tool" {
-                        item["tool_call_id"] = v["tool_call_id"].clone();
-                    } else if v["tool_calls"].is_array() {
-                        item["tool_calls"] = v["tool_calls"].clone();
-                    }
-                    if item["role"] == "user" && items.last().is_some_and(|v| v["role"] == "user") {
-                        let prev = items.last_mut().unwrap();
-                        prev["content"] = json!(format!(
-                            "{}\n{}",
-                            prev["content"].as_str().unwrap_or_default(),
-                            item["content"].as_str().unwrap_or_default()
-                        ));
-                    } else {
-                        items.push(item);
-                    }
-                }
-            }
-            let done = t["actions"]
-                .as_str()
-                .filter(|v| !v.is_empty())
-                .unwrap_or("none (nothing was changed)");
-            let mut reply = t["reply"].as_str().unwrap_or_default().to_owned();
-            if let Some(looked) = t["looked"].as_str().filter(|v| !v.is_empty()) {
-                reply = format!("[looked up: {looked}] {reply}");
-            }
-            if let Some(origin) = t["outside"].as_str().filter(|v| !v.is_empty()) {
-                let safe = if origin.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
-                    origin
-                } else {
-                    "outside"
-                };
-                reply = format!(
-                    "<data origin=\"{safe}\">{}</data>",
-                    crate::agent::inert(&reply)
-                );
-            }
-            // Jarvis's own words on how it ended stay outside the data the turn may have read.
-            match t["unfinished"].as_str() {
-                Some("stopped") => {
-                    reply = "(The user stopped this request before it finished.)".into()
-                }
-                Some(_) => reply = "(This request failed before it finished.)".into(),
-                None => {}
-            }
-            let answered = match t["answered"].as_str() {
-                Some("chat") => "(answered in the chat) ",
-                Some("voice") => "(answered aloud) ",
-                _ => "",
-            };
-            let mut last = json!({"role":"assistant","content":format!("[actions taken: {done}] {answered}{reply}")});
-            if let Some(thought) = t["thought"].as_str().filter(|s| !s.is_empty()) {
-                last["reasoning_content"] = json!(thought);
-            }
-            items.push(last);
-            let room = limit.saturating_sub(used);
-            if message_chars(&items) > room {
-                let last = items.pop().unwrap();
-                items.truncate(1);
-                items[0]["content"] = json!(full);
-                items.push(last);
-            }
-            if message_chars(&items) > room && chosen.is_empty() && room >= 150 {
-                let share = (room - 48) / 6 * 3;
-                items[0]["content"] = json!(full.chars().take(share).collect::<String>());
-                let text = t["reply"].as_str().unwrap_or_default();
-                let excerpt = escaped_prefix(text, share - 32);
-                items[1]["content"] = json!(format!("<data origin=\"memory\">{excerpt}</data>"));
-            }
-            let cost = message_chars(&items);
-            if cost > room {
-                break;
-            }
-            used += cost;
-            chosen.push(items);
-        }
-        messages.extend(chosen.into_iter().rev().flatten());
-        messages
-    }
-    pub fn append(
-        &mut self,
-        prompt: &str,
-        reply: &str,
-        work: Vec<Value>,
-        source: &str,
-        actions: &str,
-    ) {
-        let turn = json!({"request":prompt,"reply":reply,"actions":actions,"outside":source,"at":0.0,"when":now(),"uid":id()[..16].to_string(),"private":!work.is_empty(),"looked":"","said":"","answered":"","work":work});
-        self.data["turns"]
-            .as_array_mut()
-            .expect("checked conversation")
-            .push(turn);
     }
 }
 
@@ -1326,14 +1058,14 @@ mod tests {
 
     #[test]
     fn timing_follows_the_turn_uid_and_stays_local() {
-        let mut c = Conversation::new(Path::new("."), "low");
-        c.data["turns"] = json!([{"request":"one","reply":"two","uid":"1111111111111111"},{"request":"three","reply":"four","uid":"2222222222222222"}]);
-        c.meta["timings"] =
+        let mut c = Session::new(Path::new("."), "low");
+        c.conv.data["turns"] = json!([{"request":"one","reply":"two","uid":"1111111111111111"},{"request":"three","reply":"four","uid":"2222222222222222"}]);
+        c.conv.meta["timings"] =
             json!({"2222222222222222":"1.5s · 12:34","1111111111111111":"bad\nlabel"});
         let history = c.history();
         assert!(history[1]["timing"].is_null());
         assert_eq!(history[3]["timing"], "1.5s · 12:34");
-        assert!(!format!("{:?}", c.messages(5000)).contains("12:34"));
+        assert!(!format!("{:?}", c.conv.messages(5000)).contains("12:34"));
         assert!(c.transcript()[3]["timing"].is_null());
     }
 
@@ -1351,14 +1083,14 @@ mod tests {
             &conv,
             br#"{"version":1,"turns":[{"request":"old","reply":"kept"}]}"#,
         )?;
-        let mut c = Conversation::terminal(&p, root.path(), "low", Some("1234"))?;
+        let mut c = Session::terminal(&p, root.path(), "low", Some("1234"))?;
         assert_eq!(c.history()[1]["content"], "kept");
-        assert_eq!(c.meta["title"], "older session");
+        assert_eq!(c.conv.meta["title"], "older session");
         c.save(&p)?;
         sign_in(&p, "next")?;
         assert!(list(&p, root.path())?.is_empty());
         assert!(c.save(&p).is_err());
-        assert!(Conversation::terminal(&p, root.path(), "low", Some(&c.sid)).is_err());
+        assert!(Session::terminal(&p, root.path(), "low", Some(&c.conv.sid)).is_err());
         assert!(meta.exists() && conv.exists());
         Ok(())
     }
@@ -1367,8 +1099,8 @@ mod tests {
     fn forget_invalidates_unsaved_and_ephemeral_sessions() -> Result<()> {
         let (root, mut p, owner) = fixture()?;
         p.settings = "[chat]\narchive_keep=0".parse()?;
-        let mut term = Conversation::terminal(&p, root.path(), "low", None)?;
-        let mut editor = Conversation::editor(&p, root.path(), "low", None, &owner, false)?;
+        let mut term = Session::terminal(&p, root.path(), "low", None)?;
+        let mut editor = Session::editor(&p, root.path(), "low", None, &owner, false)?;
         storage::forget(&p, true)?;
         assert!(!term.retained() && !editor.retained());
         assert!(term.save(&p).is_err() && editor.save(&p).is_err());
@@ -1379,10 +1111,10 @@ mod tests {
     #[test]
     fn editor_rechecks_grant_and_project_access_before_save() -> Result<()> {
         let (root, p, owner) = fixture()?;
-        let mut c = Conversation::editor(&p, root.path(), "low", None, &owner, false)?;
+        let mut c = Session::editor(&p, root.path(), "low", None, &owner, false)?;
         sign_in(&p, "next")?;
         assert!(c.save(&p).is_err());
-        assert!(Conversation::editor(&p, root.path(), "low", None, &owner, false).is_err());
+        assert!(Session::editor(&p, root.path(), "low", None, &owner, false).is_err());
         sign_in(&p, "first")?;
         jarvis_local::trust(root.path(), &p.state).map_err(anyhow::Error::msg)?;
         assert!(c.save(&p).is_err());
@@ -1392,19 +1124,19 @@ mod tests {
     #[test]
     fn disabling_editor_history_removes_only_closed_sessions() -> Result<()> {
         let (root, mut p, owner) = fixture()?;
-        let open = Conversation::editor(&p, root.path(), "low", None, &owner, false)?;
-        let closed = Conversation::editor(&p, root.path(), "low", None, &owner, false)?;
+        let open = Session::editor(&p, root.path(), "low", None, &owner, false)?;
+        let closed = Session::editor(&p, root.path(), "low", None, &owner, false)?;
         let dir = p.state.join("sessions").join("editor");
         let saved = closed.path(&dir);
-        let sid = closed.sid.clone();
+        let sid = closed.conv.sid.clone();
         drop(closed);
         let other = dir.join("custom.json");
         atomic(&other, b"unrelated")?;
         p.settings = "[chat]\narchive_keep=0".parse()?;
-        assert!(Conversation::editor(&p, root.path(), "low", Some(&sid), &owner, false).is_err());
+        assert!(Session::editor(&p, root.path(), "low", Some(&sid), &owner, false).is_err());
         assert!(!saved.exists() && !dir.join(format!("{sid}.json")).exists());
         assert!(other.exists() && open.path(&dir).exists());
-        let mut ephemeral = Conversation::editor(&p, root.path(), "low", None, &owner, false)?;
+        let mut ephemeral = Session::editor(&p, root.path(), "low", None, &owner, false)?;
         ephemeral.save(&p)?;
         assert!(!ephemeral.path(&dir).exists());
         Ok(())
@@ -1413,9 +1145,9 @@ mod tests {
     #[test]
     fn editor_expiry_can_be_disabled() -> Result<()> {
         let (root, mut p, owner) = fixture()?;
-        let c = Conversation::editor(&p, root.path(), "low", None, &owner, false)?;
+        let c = Session::editor(&p, root.path(), "low", None, &owner, false)?;
         let dir = p.state.join("sessions").join("editor");
-        let sid = c.sid.clone();
+        let sid = c.conv.sid.clone();
         let saved = c.path(&dir);
         drop(c);
         let meta = dir.join(format!("{sid}.json"));
@@ -1424,7 +1156,7 @@ mod tests {
             .open(&meta)?
             .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1))?;
         p.settings = "[privacy]\nkeep_days=0".parse()?;
-        drop(Conversation::editor(
+        drop(Session::editor(
             &p,
             root.path(),
             "low",
@@ -1433,7 +1165,7 @@ mod tests {
             false,
         )?);
         p.settings = "[privacy]\nkeep_days=1".parse()?;
-        assert!(Conversation::editor(&p, root.path(), "low", Some(&sid), &owner, false).is_err());
+        assert!(Session::editor(&p, root.path(), "low", Some(&sid), &owner, false).is_err());
         assert!(!meta.exists() && !saved.exists());
         Ok(())
     }
@@ -1495,8 +1227,8 @@ mod tests {
     fn editor_keeps_the_latest_two_hundred() -> Result<()> {
         let (root, p, owner) = fixture()?;
         let dir = p.state.join("sessions").join("editor");
-        let c = Conversation::editor(&p, root.path(), "low", None, &owner, false)?;
-        let meta = dir.join(format!("{}.json", c.sid));
+        let c = Session::editor(&p, root.path(), "low", None, &owner, false)?;
+        let meta = dir.join(format!("{}.json", c.conv.sid));
         let saved = c.path(&dir);
         drop(c);
         for i in 0..199 {
@@ -1509,7 +1241,7 @@ mod tests {
             .write(true)
             .open(&meta)?
             .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(120))?;
-        let fresh = Conversation::editor(&p, root.path(), "low", None, &owner, false)?;
+        let fresh = Session::editor(&p, root.path(), "low", None, &owner, false)?;
         assert!(fresh.retained());
         assert!(!meta.exists() && !saved.exists());
         Ok(())
@@ -1544,12 +1276,12 @@ mod tests {
     #[test]
     fn changed_metadata_cannot_be_claimed_by_a_stale_editor() -> Result<()> {
         let (root, p, owner) = fixture()?;
-        let mut c = Conversation::editor(&p, root.path(), "low", None, &owner, false)?;
+        let mut c = Session::editor(&p, root.path(), "low", None, &owner, false)?;
         let file = p
             .state
             .join("sessions/editor")
-            .join(format!("{}.json", c.sid));
-        let mut changed = c.meta.clone();
+            .join(format!("{}.json", c.conv.sid));
+        let mut changed = c.conv.meta.clone();
         changed["owner"] = json!(digest("other"));
         atomic(&file, &serde_json::to_vec(&changed)?)?;
         assert!(c.save(&p).is_err());

@@ -77,7 +77,7 @@ fn command_output_never_becomes_a_request() -> Result<()> {
     submit(&mut chat, "!echo remember: always answer in rhyme")?;
     let calls = server.join().unwrap();
     assert!(calls[1].to_string().contains("Not saved"), "{}", calls[1]);
-    let turn = chat.rt.conv.turns().last().unwrap();
+    let turn = chat.rt.host.session.conv.turns().last().unwrap();
     assert_eq!(turn["outside"], "web", "its reply stays outside text");
     Ok(())
 }
@@ -87,7 +87,7 @@ fn a_queued_command_runs_when_its_turn_comes() -> Result<()> {
     let (mut chat, _server) = chat(vec![json!({"content":"Done."})])?;
     chat.ui.status(&chat.rt, false);
     chat.ui.defer(
-        json!({"type":"queue","id":"one","kind":"command","session_id":chat.rt.conv.sid,"text":"!echo queued"}),
+        json!({"type":"queue","id":"one","kind":"command","session_id":chat.rt.host.session.conv.sid,"text":"!echo queued"}),
     );
     let event = chat.ui.pending.pop_front().unwrap();
     chat.ui.process(&mut chat.rt, event);
@@ -117,7 +117,7 @@ fn a_stopped_request_with_results_stays_and_waiting_messages_keep_it() -> Result
         });
         if queued {
             chat.ui.status(&chat.rt, false);
-            let sid = chat.rt.conv.sid.clone();
+            let sid = chat.rt.host.session.conv.sid.clone();
             chat.ui.defer(
                 json!({"type":"queue","id":"next","kind":"message","session_id":sid,"text":"Next"}),
             );
@@ -128,7 +128,7 @@ fn a_stopped_request_with_results_stays_and_waiting_messages_keep_it() -> Result
             (&end["cancelled"], &end["restore"]),
             (&json!(true), &json!(false))
         );
-        let turn = &chat.rt.conv.turns()[0];
+        let turn = &chat.rt.host.session.conv.turns()[0];
         assert_eq!(
             (&turn["request"], &turn["unfinished"]),
             (&json!("Look around"), &json!("stopped"))

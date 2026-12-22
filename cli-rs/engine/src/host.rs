@@ -1,0 +1,227 @@
+//! What the engine needs from the program around it. The engine never opens a connection, a file or
+//! a window itself: it asks through these traits.
+use crate::{Conversation, SearchLimits, Settings};
+use anyhow::Result;
+use serde_json::Value;
+use std::{
+    any::Any,
+    path::PathBuf,
+    sync::atomic::AtomicBool,
+    time::{Duration, Instant},
+};
+
+/// All the traits together, with the settings and whether the request may still run.
+pub trait Host: Model + Tools + Workspace + Store + Clock {
+    /// Read again whenever it matters, so a changed setting counts at once.
+    fn settings(&self) -> Settings;
+    /// Whether the sign-in, the project's trust and the saved chat are still the ones the request
+    /// began with. The engine asks before each step and every tool.
+    fn active(&self) -> bool;
+}
+
+/// A turn of the model.
+pub trait Model {
+    /// Ask for one reply. What `delta` receives is a draft until the whole reply is back.
+    fn complete(
+        &self,
+        body: Value,
+        cancel: &AtomicBool,
+        delta: &mut dyn FnMut(Value),
+        timeout: Duration,
+    ) -> Result<Value, ModelError>;
+}
+
+#[derive(Debug)]
+pub struct ModelError {
+    /// Why the same call can be made again, in words for the user.
+    pub passing: Option<&'static str>,
+    /// The model is there but serves another request.
+    pub busy: bool,
+    pub error: anyhow::Error,
+}
+
+/// One tool call that passed the engine's own checks.
+pub struct Call<'a> {
+    pub name: &'a str,
+    pub args: &'a Value,
+    /// Text the user did not write that this request has read. The program refuses a local action
+    /// whose target comes from it.
+    pub outside: &'a [String],
+    /// Ask about this one even where edits are automatic.
+    pub reviewed: bool,
+    /// The mode answers permission questions with yes.
+    pub automatic: bool,
+}
+
+/// What runs the tools. It checks its own boundaries before it acts, and after every answer to
+/// `approve` once more whether the request is active, not cancelled and still has the same target.
+pub trait Tools {
+    /// Whether this computer can run a tool that needs a helper program.
+    fn available(&self, name: &str) -> bool;
+    fn execute(
+        &mut self,
+        call: Call<'_>,
+        cancel: &AtomicBool,
+        approve: &mut dyn FnMut(Value) -> String,
+    ) -> Result<Value>;
+    /// A command of this request built this file, so a preview may open it.
+    fn built(&mut self, output: &str);
+    /// Read a web page. The searches it may fall back on count towards the request's limit.
+    fn read_page(
+        &mut self,
+        args: &Value,
+        cancel: &AtomicBool,
+        searches: &mut SearchLimits,
+    ) -> Value;
+    /// The address and text of the first `count` pages a search listed.
+    fn read_results(
+        &self,
+        found: &str,
+        query: &str,
+        count: usize,
+        cancel: &AtomicBool,
+    ) -> Vec<(String, String)>;
+}
+
+/// The project folder and what its tools know about the request in progress.
+pub trait Workspace {
+    /// Whether this chat was opened with access to the project.
+    fn access(&self) -> bool;
+    /// Whether the project may still be used now.
+    fn allowed(&self) -> bool;
+    /// Also forgets what was read and approved so far.
+    fn set_mode(&mut self, mode: &str);
+
+    fn begin_turn(&mut self);
+    /// The user's own words: the request, and what they add while it runs.
+    fn user_words(&mut self, words: &str);
+    fn begin_message(&mut self);
+    fn set_timeout(&mut self, command: Duration);
+    /// The same file may be read again, after new words or a summary.
+    fn revisit_inspections(&mut self);
+    fn finish_turn(&mut self, interrupted: bool) -> Result<()>;
+
+    fn edit_denied(&self) -> bool;
+    fn commands_blocked(&self) -> bool;
+    /// Whether the mode lifts the limits on repeating this tool.
+    fn unrestricted(&self, name: &str) -> bool;
+    /// Whether a command does nothing but change files, so the edit mode covers it.
+    fn automatic_file_command(&self, args: &Value) -> bool;
+    /// Whether this value appears in text the user did not write.
+    fn named_outside(&self, value: &str, outside: &[String]) -> bool;
+    fn document_allowed(&self, args: &Value, outside: &[String]) -> bool;
+    fn starts_project(&self, path: &str) -> bool;
+    /// One name for a file, however its path is written.
+    fn revision_key(&self, path: &str) -> Option<String>;
+    /// The arguments as the user sees them.
+    fn shown_args(&self, args: &Value) -> Value;
+
+    fn recovery(&self) -> Value;
+    fn interrupted_changes(&self) -> String;
+    /// The user's own instruction files.
+    fn preferences(&self) -> Value;
+    fn saved_notes(&self) -> String;
+    /// `seen` is text the user did not write, which no note may repeat.
+    fn remember(&mut self, args: &Value, seen: &[String]) -> Value;
+
+    /// Whether there is a private folder for temporary files.
+    fn has_scratch(&self) -> bool;
+    /// Copy an attachment there for the tools. Returns its name.
+    fn stage_attachment(&self, original: &Original) -> Option<String>;
+    /// Keep a long result there, so the model can read the rest.
+    fn persist_output(&self, call: &str, text: &str) -> Option<PathBuf>;
+}
+
+/// Where the chat and the audit log are kept.
+pub trait Store {
+    fn conversation(&self) -> &Conversation;
+    fn conversation_mut(&mut self) -> &mut Conversation;
+    /// Whether the saved chat is still there.
+    fn retained(&self) -> bool;
+    /// Fails when another program changed the saved chat.
+    fn verify_revision(&self) -> Result<()>;
+    fn save(&mut self) -> Result<()>;
+    /// Save the turn just added, with what was attached to it. If nothing was written, the turn is
+    /// taken out again.
+    fn save_turn(&mut self, media: &[Original]) -> Result<()>;
+    /// Held while a chat is summarized, so only one program does it.
+    fn compact_lease(&self) -> Result<Box<dyn Any>>;
+    /// Whether summarizing exactly this was not tried before.
+    fn check_compaction_claim(&self, input: &str) -> Result<bool>;
+    fn record_compaction_attempt(&self, input: &str) -> Result<()>;
+    fn backup_for_compaction(&self) -> Result<()>;
+    /// One event for each decision about a tool.
+    fn audit(&self, event: &Value) -> Result<()>;
+}
+
+/// The time the engine decides by.
+pub trait Clock {
+    fn instant(&self) -> Instant {
+        Instant::now()
+    }
+    /// The day and date where the user is, such as "Tuesday, 2026-12-22".
+    fn today(&self) -> String {
+        jiff::Timestamp::now()
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .strftime("%A, %Y-%m-%d")
+            .to_string()
+    }
+    fn sleep(&self, length: Duration) {
+        std::thread::sleep(length);
+    }
+    /// How long to wait before the model is asked again: half a second, doubled each time up to
+    /// 32 seconds.
+    fn retry_pause(&self, tries: u32) -> Duration {
+        Duration::from_millis(500) * (1 << tries.min(6))
+    }
+}
+
+/// Where the engine reports what it does, and where the user answers it.
+pub trait Interaction {
+    fn emit(&mut self, event: Value);
+    fn approve(&mut self, request: Value) -> String;
+    fn settling(&mut self, _active: bool) {}
+    fn reports(&mut self) -> Vec<String> {
+        vec![]
+    }
+    fn steer(&mut self) -> Vec<String> {
+        vec![]
+    }
+    /// Whether a stopped request can go back into the message box. Never while more messages
+    /// wait: they go out next.
+    fn takes_back(&mut self) -> bool {
+        false
+    }
+}
+
+/// An attached file as the user gave it.
+pub struct Original {
+    pub bytes: Vec<u8>,
+    pub extension: &'static str,
+    /// "Image" or "Video".
+    pub kind: &'static str,
+}
+
+/// What came with a request besides its words.
+#[derive(Default)]
+pub struct Submission {
+    /// Pictures for the model, as data URLs.
+    pub pictures: Vec<String>,
+    pub originals: Vec<Original>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_retry_waits_twice_as_long_each_time_up_to_a_limit() {
+        struct Wall;
+        impl Clock for Wall {}
+        let waits: Vec<_> = (0..9).map(|n| Wall.retry_pause(n).as_millis()).collect();
+        assert_eq!(
+            waits,
+            [500, 1000, 2000, 4000, 8000, 16000, 32000, 32000, 32000]
+        );
+    }
+}

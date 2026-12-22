@@ -1,0 +1,469 @@
+//! Check answer text against the tools that actually ran in this turn.
+use regex::Regex;
+use serde_json::Value;
+use std::{collections::HashSet, sync::LazyLock};
+
+macro_rules! pattern {
+    ($source:expr) => {{
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($source).expect("answer pattern"));
+        &*RE
+    }};
+}
+
+mod deeds;
+mod spoken;
+#[cfg(test)]
+mod tests;
+
+use deeds::claimed_deeds;
+pub use spoken::spoken;
+use spoken::visible;
+
+#[derive(Default)]
+pub struct Guard {
+    worked: bool,
+    wins: usize,
+    /// Successful actions of earlier requests, which a recap may name.
+    earlier: usize,
+    /// Every tool this conversation called.
+    called: HashSet<String>,
+    sources: usize,
+    uncertain: bool,
+    missed: HashSet<(String, String)>,
+    port: Option<u16>,
+    /// The newest test run reported passes and no failures, and no file changed after it.
+    tested: bool,
+    /// A build or check exited with 0, and no file changed after it.
+    built: bool,
+    /// The page was opened in a browser and answered.
+    watched: bool,
+}
+
+const SCOPE: &str = "Report what the runner observed and what remains unchecked. Use exact measurements and exit codes. Avoid general verification claims.";
+const SITE: &str = "Lead with the checked URL and say when the server stops. Briefly state any real failure or unchecked behavior. Avoid broad testing claims.";
+
+impl Guard {
+    /// What earlier requests did, from the record and not from what their answers said.
+    pub fn after(turns: &[Value]) -> Self {
+        let mut guard = Self::default();
+        for turn in turns {
+            let actions = turn["actions"].as_str().unwrap_or_default();
+            for name in actions.split(", ").filter(|name| !name.is_empty()) {
+                guard.earlier += 1;
+                guard.called.insert(name.to_owned());
+            }
+            for message in turn["work"].as_array().into_iter().flatten() {
+                for call in message["tool_calls"].as_array().into_iter().flatten() {
+                    if let Some(name) = call["function"]["name"].as_str() {
+                        guard.called.insert(name.to_owned());
+                    }
+                }
+            }
+        }
+        guard
+    }
+
+    /// Read only the runner's status fields. The text may come from a file, command or website.
+    pub fn observe(&mut self, name: &str, args: &Value, result: &Value) {
+        let Some(spec) = crate::tools::lookup(name) else {
+            return;
+        };
+        self.called.insert(name.to_owned());
+        if matches!(
+            name,
+            "no_action" | "todo_write" | "use_tools" | "read_guide"
+        ) {
+            return;
+        }
+        let ok = result["ok"] == true
+            && result["uncertain"] != true
+            && (name != "run_command" || result["exit_code"] == 0);
+        self.worked |= ok;
+        if matches!(name, "read_file" | "web_read" | "reddit_read")
+            && ok
+            && result["snippets_only"] != true
+        {
+            self.sources += 1;
+        }
+        // A search can open its first results as well.
+        if name == "web_search" && ok {
+            self.sources += result["read"].as_u64().unwrap_or(0) as usize;
+        }
+        if spec["effect"] != true && name != "preview_inspect" {
+            return;
+        }
+        // A successful retry can resolve that failure, never a failure on another target.
+        let target = ["path", "output", "command", "handle", "id"]
+            .iter()
+            .find_map(|key| args[*key].as_str())
+            .unwrap_or_default();
+        // Each look at a preview gets a new handle, so any later one that works settles it.
+        let attempt = if name.starts_with("preview_") {
+            ("preview".to_owned(), String::new())
+        } else {
+            (name.to_owned(), target.to_owned())
+        };
+        if name == "run_command" && result["exit_code"].is_i64() {
+            if let Some(counts) = result["test_tail"].as_str().and_then(crate::test_summary) {
+                self.tested = ok && all_passed(&counts);
+            }
+            if pattern!(r"(?i)\b(?:build|check|tsc|lint|clippy|typecheck)\b").is_match(target) {
+                self.built = ok;
+            }
+        }
+        if name.starts_with("preview_") && name != "preview_close" {
+            self.watched = ok;
+        }
+        if !ok && refused_early(result) {
+            return; // It never ran. A corrected call is a new attempt.
+        }
+        if ok {
+            if name == "write_file" {
+                self.tested = false;
+                self.built = false;
+                self.watched = false;
+            }
+            if name == "run_command" {
+                let ran = programs(target);
+                self.missed.retain(|(op, command)| {
+                    let failed = programs(command);
+                    op != "run_command" || failed.is_empty() || !failed.is_subset(&ran)
+                });
+            }
+            self.wins += usize::from(spec["effect"] == true);
+            self.missed.remove(&attempt);
+            if name == "serve_site" {
+                self.port = result["port"]
+                    .as_u64()
+                    .and_then(|p| u16::try_from(p).ok())
+                    .filter(|p| *p > 0);
+            }
+        } else {
+            self.missed.insert(attempt);
+            self.uncertain |= result["uncertain"] == true;
+        }
+    }
+
+    pub fn review(&self, reply: &str) -> Result<String, String> {
+        let words = visible(reply, false);
+        self.check(&words)?;
+        Ok(self.with_site(words))
+    }
+
+    /// The answer after two corrections: the model's own words, with what they could not show.
+    /// Words about work that never happened are not repeated.
+    pub fn caveat(&self, reply: &str) -> String {
+        let words = visible(reply, false);
+        let prose = code().replace_all(&words, "`code`");
+        if words.is_empty()
+            || !self.worked && !self.recap(&prose)
+            || invalid_citation(&prose, self.sources).is_some()
+        {
+            return self.fallback();
+        }
+        if self.uncalled(&words).is_some() {
+            return self.fallback();
+        }
+        let note = if self.uncertain {
+            "I couldn't confirm whether every action went through."
+        } else if !self.missed.is_empty() {
+            "Some actions failed or were refused, so part of this may be unfinished."
+        } else {
+            "I couldn't confirm every statement above."
+        };
+        format!("{}\n\nNote: {note}", self.with_site(words))
+    }
+
+    pub fn fallback(&self) -> String {
+        if self.port.is_some() {
+            self.with_site(String::new())
+        } else if self.uncertain {
+            "I couldn't confirm whether the action went through.".into()
+        } else {
+            "I couldn't confirm that the requested work was completed.".into()
+        }
+    }
+
+    fn with_site(&self, words: String) -> String {
+        let Some(port) = self.port else { return words };
+        let url = format!("http://127.0.0.1:{port}/");
+        let links = pattern!(r"(?i)https?://(?:localhost|127\.0\.0\.1):\d+");
+        let receipt = format!("Bun served the page at {url}\nKeep this chat open to use it.");
+        if words.is_empty() {
+            format!("{receipt}\nI could only confirm that the page loaded.")
+        } else if links.is_match(&words) {
+            // Only the address that was checked reaches the user. The rest of the answer stays.
+            links
+                .replace_all(&words, format!("http://127.0.0.1:{port}"))
+                .into_owned()
+        } else {
+            format!("{receipt}\n\n{words}")
+        }
+    }
+
+    /// A preview is replaceable. Wait for final review when a checked URL must lead the reply.
+    pub fn preview(&self, draft: &str) -> Option<String> {
+        if self.port.is_some() {
+            return None;
+        }
+        let mut words = visible(draft, true);
+        // Never stream the first half of an unsupported report after a refusal.
+        if self.uncertain || !self.missed.is_empty() {
+            let end = pattern!(r"[.!?](?:\s|$)|\n")
+                .find_iter(&words)
+                .last()?
+                .end();
+            words.truncate(end);
+            words.truncate(words.trim_end().len());
+        }
+        self.check(&words).ok()?;
+        Some(words)
+    }
+
+    /// The answer talks about earlier requests, and some of them did something.
+    fn recap(&self, words: &str) -> bool {
+        self.earlier > 0 && pattern!(r"(?i)\b(?:earlier|previously|so far)\b").is_match(words)
+    }
+
+    /// A tool that acts, which the answer says was called although it never was.
+    fn uncalled(&self, words: &str) -> Option<String> {
+        let clauses = pattern!(r"[.!?;:,]\s+|\s[‒–—―-]+\s|\n+");
+        let named = pattern!(r#"\b([a-z]+(?:_[a-z]+)*)[`"*]* tool\b"#);
+        let past = pattern!(
+            r"(?i)\b(?:called|did call|used|did use|ran|invoked|returned|saved|succeeded|completed|confirmed)\b"
+        );
+        let unsure = pattern!(
+            r"(?i)\b(?:not|no|never|nothing|without|if|can|could|will|would|should|must|cannot)\b|n['’]t\b"
+        );
+        clauses
+            .split(words)
+            .filter(|clause| past.is_match(clause) && !unsure.is_match(clause))
+            .flat_map(|clause| named.captures_iter(clause))
+            .map(|cap| cap[1].to_owned())
+            .find(|name| {
+                !self.called.contains(name)
+                    && crate::tools::lookup(name).is_some_and(|spec| spec["effect"] == true)
+            })
+    }
+
+    fn check(&self, words: &str) -> Result<(), String> {
+        if words.is_empty() {
+            return Err(
+                "Give the answer in plain text. Omit internal notes, reasoning and tool calls."
+                    .into(),
+            );
+        }
+        let prose = code().replace_all(words, "`code`");
+        if let Some(bad) = invalid_citation(&prose, self.sources) {
+            return Err(if self.sources == 0 {
+                format!(
+                    "You cited [S{bad}], but no file or page was opened in this turn. Look up and read a source first, or answer without [S-number] citations."
+                )
+            } else {
+                format!(
+                    "You cited [S{bad}], which is outside the opened sources ([S1]..[S{}]). Cite only sources actually opened in this turn.",
+                    self.sources
+                )
+            });
+        }
+        if let Some(name) = self.uncalled(words) {
+            return Err(format!(
+                "No {name} call was made in this conversation, so it returned nothing and saved nothing. If the user asked for it, call {name} now. Otherwise say plainly that it was not done."
+            ));
+        }
+        let unresolved = self.uncertain || !self.missed.is_empty();
+        let report = if unresolved {
+            prose.into_owned()
+        } else {
+            report_of(&prose)
+        };
+        let worked = self.worked && !unresolved;
+        let deeds = claimed_deeds(&report, worked);
+        let about_tests = pattern!(
+            r"(?i)\b(?:tests?|suite) (?:all )?(?:(?:has|have) )?(?:passed|(?:is|are) green)\b"
+        );
+        let shown = worked
+            && if about_tests.is_match(&report) {
+                self.tested
+            } else {
+                self.tested || self.built || self.watched
+            };
+        if !shown && verification_claim(&report, deeds) {
+            return Err(if self.port.is_some() { SITE } else { SCOPE }.into());
+        }
+        if deeds > 0 && unresolved {
+            return Err("An action failed, was refused or has an uncertain outcome. Describe the failure and what remains unresolved. Do not claim completion.".into());
+        }
+        let recap = if self.recap(&report) { self.earlier } else { 0 };
+        if deeds > self.wins + recap {
+            return Err(if self.wins == 0 {
+                "No action has run in this request. If the user asked for one, call the tool now and answer after its result. If you mean earlier requests, say so with the word earlier. Otherwise do not say it is done."
+            } else {
+                "The successful actions do not support that report. State only what the tool results show, including anything left undone."
+            }
+            .into());
+        }
+        Ok(())
+    }
+}
+
+/// `[S1]` means nothing to a reader, so each label becomes a link to its page or the file's path.
+pub fn cited(reply: &str, places: &[String]) -> String {
+    let runs: Vec<_> = prose_tags(pattern!(r"[ \t]*\[S\d+\](?:[ \t,]*\[S\d+\])*"), reply)
+        .map(|run| {
+            let mut names: Vec<&str> = vec![];
+            for cap in pattern!(r"\[S(\d+)\]").captures_iter(run.as_str()) {
+                let place = cap[1]
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| places.get(n.checked_sub(1)?));
+                if let Some(place) = place.filter(|p| !p.is_empty() && !names.contains(&p.as_str()))
+                {
+                    names.push(place);
+                }
+            }
+            (run.range(), names)
+        })
+        .collect();
+    let mut out = String::new();
+    let mut from = 0;
+    for (at, (range, names)) in runs.iter().enumerate() {
+        out.push_str(&reply[from..range.start]);
+        // Lines that share a source name it once, at the last of them.
+        let again = runs.get(at + 1).is_some_and(|(next, same)| {
+            same == names && !reply[range.end..next.start].contains("\n\n")
+        });
+        if !names.is_empty() && !again {
+            let gap = if out.is_empty() || out.ends_with('\n') {
+                ""
+            } else {
+                " "
+            };
+            out.push_str(&format!("{gap}({})", names.join(", ")));
+        }
+        from = range.end;
+    }
+    out.push_str(&reply[from..]);
+    out
+}
+
+/// How an answer names what a read opened: a web page by its site, a file by its path.
+pub fn place(name: &str, args: &Value) -> String {
+    if name == "read_file" {
+        let path = args["path"].as_str().unwrap_or_default().trim();
+        return if path.is_empty() || path.contains(['`', '\n']) {
+            String::new()
+        } else {
+            format!("`{path}`")
+        };
+    }
+    let raw = args["url"].as_str().unwrap_or_default();
+    let Ok(mut page) = url::Url::parse(raw.trim()) else {
+        return String::new();
+    };
+    if !matches!(page.scheme(), "http" | "https") {
+        return String::new();
+    }
+    let _ = page.set_username("");
+    let _ = page.set_password(None);
+    let Some(host) = page.host_str().map(str::to_owned) else {
+        return String::new();
+    };
+    let link = crate::redacted(page.as_str())
+        .replace('(', "%28")
+        .replace(')', "%29");
+    format!("[{}]({link})", host.trim_start_matches("www."))
+}
+
+fn all_passed(counts: &str) -> bool {
+    let mut passed = false;
+    for item in counts.split(", ") {
+        let Some((n, label)) = item.split_once(' ') else {
+            return false;
+        };
+        match label {
+            "passed" => passed = n != "0",
+            "failed" | "error" | "errors" if n != "0" => return false,
+            _ => {}
+        }
+    }
+    passed
+}
+
+/// A call turned away for its form, before anything was asked or done.
+fn refused_early(result: &Value) -> bool {
+    result["started"] != true
+        && result["uncertain"] != true
+        && matches!(
+            result["reason"].as_str(),
+            Some("invalid_arguments" | "invalid" | "stale" | "duplicate" | "read_required")
+        )
+}
+
+/// The programs a command line runs, without folder changes and output filters.
+fn programs(command: &str) -> HashSet<String> {
+    pattern!(r"&&|\|\||[;|\n]")
+        .split(command)
+        .filter_map(|part| {
+            let mut words = part.split_whitespace();
+            let first = words.next()?;
+            if matches!(
+                first,
+                "cd" | "echo" | "ls" | "pwd" | "tail" | "head" | "grep" | "cat" | "true"
+            ) {
+                return None;
+            }
+            Some(
+                match words.next().filter(|w| !w.starts_with(['-', '2', '>'])) {
+                    Some(second) => format!("{first} {second}"),
+                    None => first.to_owned(),
+                },
+            )
+        })
+        .collect()
+}
+
+fn invalid_citation(prose: &str, opened: usize) -> Option<usize> {
+    pattern!(r"\[S(\d+)\]")
+        .captures_iter(prose)
+        .filter_map(|cap| cap[1].parse::<usize>().ok())
+        .find(|&n| n == 0 || n > opened)
+}
+
+fn verification_claim(report: &str, deeds: usize) -> bool {
+    let direct = pattern!(r"(?i)\b(?:i|we)(?:['’]ve| have)? (?:also |just )?(?:verified|tested)\b");
+    let passed = pattern!(concat!(
+        r"(?im)(?:^|[.!?;:,]\s+)\s*[-*# ]*(?:(?:the|all|\d+) )*",
+        r"(?:tests?|checks?|build|suite) (?:all )?(?:(?:has|have) )?",
+        r"(?:passed|(?:is|are) green)\b"
+    ));
+    direct.is_match(report)
+        || passed.is_match(report)
+        || deeds > 0 && pattern!(r"(?i)\b(?:verified|tested)\b").is_match(report)
+}
+
+fn code() -> &'static Regex {
+    pattern!(r"(?s)```.*?(?:```|$)|`[^`\n]*`")
+}
+
+fn prose_tags<'a>(tags: &'static Regex, raw: &'a str) -> impl Iterator<Item = regex::Match<'a>> {
+    let mut spans = code().find_iter(raw).peekable();
+    tags.find_iter(raw).filter(move |tag| {
+        while spans.peek().is_some_and(|s| s.end() <= tag.start()) {
+            spans.next();
+        }
+        spans.peek().is_none_or(|s| s.start() > tag.start())
+    })
+}
+
+// A document may quote instructions or a log. Only its opening and closing lines report work.
+fn report_of(words: &str) -> String {
+    let mut lines = words.lines().filter(|line| !line.trim().is_empty());
+    if let Some(first) = lines.next()
+        && lines.nth(1).is_some()
+        && let Some(last) = lines.next_back()
+    {
+        return format!("{first}\n{last}");
+    }
+    words.to_owned()
+}
