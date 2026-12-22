@@ -1718,6 +1718,45 @@ fn a_call_that_is_always_too_long_ends_with_a_plain_error() {
 }
 
 #[test]
+fn a_linter_is_not_asked_for_when_the_user_rules_out_commands() {
+    for (limit, calls, answer) in [("forbidden", 3, "Changed."), ("free", 4, "Not linted.")] {
+        let (tmp, mut client, socket) = fixture();
+        let peer = serve(
+            socket,
+            vec![
+                call(
+                    "write_file",
+                    json!({"path":"main.py","mode":"create","content":"print('PRIVATE')"}),
+                ),
+                json!({"role":"assistant","content":"Changed."}),
+                call("command_limit", json!({"commands":limit})),
+                json!({"role":"assistant","content":"Not linted."}),
+            ][..calls]
+                .to_vec(),
+        );
+        let output = client
+            .args(["--agent", "--yolo", "-p", "Write main.py and run nothing."])
+            .output()
+            .unwrap();
+        let requests = peer.join().unwrap();
+        let vote = &requests[2];
+        assert_eq!(vote["tool_choice"]["function"]["name"], "command_limit");
+        assert!(!vote.to_string().contains("PRIVATE"));
+        assert_eq!(
+            requests
+                .last()
+                .unwrap()
+                .to_string()
+                .contains("no linter has passed"),
+            limit == "free"
+        );
+        let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(data["reply"], answer);
+        assert!(tmp.path().join("project/main.py").exists());
+    }
+}
+
+#[test]
 fn a_very_long_answer_is_kept_when_it_reaches_the_limit() {
     let (_tmp, mut client, socket) = fixture();
     let part = |text: &str| json!({"role":"assistant","content":text,"cut":true});

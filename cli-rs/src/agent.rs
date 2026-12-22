@@ -1075,6 +1075,7 @@ impl Runtime {
                     !text.trim().is_empty(),
                     "Jarvis gave no answer. Send the message again."
                 );
+                self.check_limits(state, &intent_words, last_step, cancel, ui);
                 if state.carry_on(&text, None, last_step, messages) {
                     let idx = messages.len().saturating_sub(2);
                     if let Some(thought) = thought
@@ -1245,6 +1246,7 @@ impl Runtime {
                     denial("duplicate")
                 } else if name == "no_action" {
                     if let Some(reply) = explicit_answer(&args, tools.len()) {
+                        self.check_limits(state, &intent_words, last_step, cancel, ui);
                         if state.carry_on(reply, Some(uid), last_step, messages) {
                             continue 'steps;
                         }
@@ -1502,6 +1504,25 @@ impl Runtime {
         ensure!(state.stop.is_none() && !state.inspection_only, "{reply}");
         self.outcome = "completed".into();
         Ok(reply.clone())
+    }
+    /// Drop the lint reminder when the user wants no commands. Told so in the reminder itself,
+    /// the model still tried one now and then.
+    fn check_limits(
+        &self,
+        state: &mut Turn,
+        words: &str,
+        last: bool,
+        cancel: &AtomicBool,
+        ui: &mut dyn Interaction,
+    ) {
+        if !last
+            && !state.commanded
+            && state.lint_asks == 0
+            && state.lint_due()
+            && self.commands_ruled_out(words, cancel, ui)
+        {
+            state.lint_asks = 3;
+        }
     }
     /// Keep a request that was stopped or failed, with what it did, so the next one knows of it.
     fn keep_unfinished(
@@ -2191,6 +2212,8 @@ struct Turn {
     /// Code was written and no linter has passed since.
     unlinted: bool,
     lint_asks: u8,
+    /// A command ran in this request, so the user did not rule them out.
+    commanded: bool,
     /// The guide for new projects was read, or the model was told to read it.
     setup_known: bool,
     /// Something was written or linted since the last time it was asked.
@@ -2447,12 +2470,14 @@ impl Turn {
     // only be proposed again after a successful read. Local still checks its
     // revision, authorization and exact approval independently.
     fn file_revision(&mut self, local: &Local, name: &str, args: &Value, result: &Value) {
-        if name == "run_command" && result["started"] == true
-            || name == "write_file" && result["ok"] == true
-        {
+        let changed = name == "run_command" && result["started"] == true
+            || name == "write_file" && result["ok"] == true;
+        if changed || name.starts_with("preview_") && result["ok"] != true {
             for key in self.view_keys.drain() {
                 self.seen.remove(&key);
             }
+        }
+        if changed {
             let own = digest(&format!("{name}:{args}"));
             for key in self.command_keys.extract_if(|key| *key != own) {
                 self.seen.remove(&key);
@@ -2740,6 +2765,7 @@ impl Turn {
                 }
             }
             "run_command" => {
+                self.commanded |= result["started"] == true;
                 let command = args["command"].as_str().unwrap_or_default();
                 let ran = command
                     .split(['&', '|', ';', '\n'])
@@ -2849,6 +2875,16 @@ impl Turn {
         }
         sections.join("\n\n")
     }
+    fn tasks_due(&self) -> bool {
+        self.pending > 0 && !self.reminded && self.reminders < 5
+    }
+    fn lint_due(&self) -> bool {
+        !self.tasks_due()
+            && !self.inspection_only
+            && self.unlinted
+            && self.lint_moved
+            && self.lint_asks < 3
+    }
     fn carry_on(
         &mut self,
         text: &str,
@@ -2860,10 +2896,10 @@ impl Turn {
         if last || self.report_only() || self.stop.is_some() || jarvis_terminal::asks(text) {
             return false;
         }
-        let tasks = self.pending > 0 && !self.reminded && self.reminders < 5;
+        let tasks = self.tasks_due();
         // Open tasks come first. Checking half-finished work would only have to be repeated.
         let work = !tasks && !self.inspection_only;
-        let lint = work && self.unlinted && self.lint_moved && self.lint_asks < 3;
+        let lint = self.lint_due();
         let large = self.code_files.len() >= 3
             || !self.code_files.is_empty()
                 && self

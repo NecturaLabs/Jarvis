@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 pub const CHROMIUM: &str = "/usr/lib/chromium/chromium";
 const BWRAP: &str = "/usr/bin/bwrap";
 const INVALID: &str = "Invalid preview action. Keep the same handle.";
-const HANDLE: &str = "Use the newest preview handle or reopen the build.";
+const HANDLE: &str = "This preview is no longer open, or the handle is not its newest. Use the handle of the last result, or open the page again with preview_open.";
 const CLOSED: &str = "No isolated browser observation. Reopen the preview.";
 const LIMIT: usize = 128 * 1024;
 const METRICS: &[&str] = &[

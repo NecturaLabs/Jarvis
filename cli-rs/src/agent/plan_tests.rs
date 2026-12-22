@@ -726,6 +726,12 @@ fn a_rebuilt_page_can_be_opened_again() {
     let build = json!({"command":"bun run build"});
     turn.file_revision(&local, "run_command", &build, &json!({"started":true}));
     assert!(turn.new_call("preview_open", &page));
+    // A preview closes by itself after a while. Then opening it again is no repeat either.
+    let key = json!({"handle":"old","action":"key"});
+    turn.file_revision(&local, "preview_interact", &key, &json!({"ok":true}));
+    assert!(!turn.new_call("preview_open", &page));
+    turn.file_revision(&local, "preview_interact", &key, &json!({"ok":false}));
+    assert!(turn.new_call("preview_open", &page));
 }
 
 #[test]
