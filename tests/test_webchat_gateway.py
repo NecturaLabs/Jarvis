@@ -26,7 +26,7 @@ from jarvis import config
 from jarvis.client.research import ROUTES
 from jarvis.config import Config, ModelConfig, SpotifyConfig, ToolsConfig
 from jarvis.config_testers import TierLimits
-from jarvis.contract import CALLERS
+from jarvis.contract import CALLERS, SPOTIFY
 from jarvis.efforts import Routing
 from jarvis.model import StrataModel
 from jarvis.operations import Result
@@ -563,6 +563,7 @@ class CallersMusic:
     def __init__(self, served: Served, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         self.queue: Sequence[object] = ()
         self.refused: httpx.Response | None = None
+        self.goes_through = 0  # commands, before Spotify refuses
         self.song = {"uri": "spotify:track:q", "name": "Next Song", "artists": [{"name": "A"}]}
         self.file = spotify_path(served.site.root / "profiles" / served.profile)
         link = SpotifyLink("client", served.store)
@@ -571,10 +572,6 @@ class CallersMusic:
         )
         self._headers = Message()
         self._headers["Authorization"] = f"Bearer {served.access}"
-        write_private(
-            tmp_path / "token.json",
-            json.dumps({"access_token": "a", "refresh_token": "r", "expires_at": 1e11}),
-        )
 
         def ops(*_: object) -> SpotifyOps:
             client = httpx.Client(
@@ -584,6 +581,7 @@ class CallersMusic:
             return SpotifyOps(SpotifyApi(tokens, client), SpotifyConfig())
 
         monkeypatch.setattr(music, "spotify_ops", ops)
+        monkeypatch.setattr(TokenStore, "access_token", lambda *_, **__: "a")
         # Each request is looked at by itself: no limit is kept from the one before.
         monkeypatch.setattr(SpotifyLink, "held", lambda *_: None)
 
@@ -593,11 +591,15 @@ class CallersMusic:
 
     def _spotify(self, request: httpx.Request) -> httpx.Response:
         if self.refused is not None:
-            return self.refused
+            if self.goes_through == 0:
+                return self.refused
+            self.goes_through -= request.method != "GET"
         if request.url.path.endswith("/queue") and request.method == "GET":
             return httpx.Response(200, json={"currently_playing": None, "queue": list(self.queue)})
         if request.url.path.endswith("/search"):
-            return httpx.Response(200, json={"tracks": {"items": [self.song]}})
+            other = {**self.song, "uri": "spotify:track:r", "name": "Another Song"}
+            songs = {"tracks": {"items": [self.song, other]}, "artists": {"items": []}}
+            return httpx.Response(200, json=songs)
         return httpx.Response(204)
 
     def ask(self, op: str, args: object, *, callers: bool) -> tuple[object, object]:
@@ -647,6 +649,37 @@ def test_callers_do_not_learn_how_the_users_spotify_stands(
         spotify.refused = refused
         assert spotify.ask("spotify_queue", wanted, callers=True) == failed, refused
         assert spotify.ask("spotify_queue", wanted, callers=False) != failed, refused
+
+
+def test_what_stops_a_request_of_callers_half_way_is_not_named(
+    served: Served, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    spotify = CallersMusic(served, monkeypatch, tmp_path)
+    spotify.sign_in()
+
+    def told(op: str, args: object, *, callers: bool) -> set[tuple[object, object]]:
+        answers = set()
+        for spotify.refused in (
+            httpx.Response(429, headers={"Retry-After": "600"}),
+            httpx.Response(429, json={"error": {"status": 429, "reason": "QUOTA_EXCEEDED"}}),
+            httpx.Response(401),
+            httpx.Response(403, json={"error": {"status": 403, "message": "Premium required"}}),
+        ):
+            spotify.goes_through = 1
+            answers.add(spotify.ask(op, args, callers=callers))
+            assert spotify.goes_through == 0
+        return answers
+
+    # The first one did go through, so this is no plain failure.
+    ((ok, text),) = told("spotify_next", {"count": 3}, callers=True)
+    assert ok is False
+    assert f"skipped 1 of 3 tracks, then {SPOTIFY['said']['skip']['failed']}." in str(text)
+    several = {"query": "A", "count": 2}
+    ((_, text),) = told("spotify_queue", several, callers=False)
+    assert "Queued 1 of 2" in str(text)
+    assert told("spotify_queue", several, callers=True) == {
+        (True, CALLERS["done"]["spotify_queue"])
+    }
 
 
 def test_a_testers_spotify_waits_as_spotify_asked_and_its_words_are_marked(
