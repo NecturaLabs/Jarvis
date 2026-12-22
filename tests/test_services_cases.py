@@ -7,7 +7,8 @@ from typing import Any
 import pytest
 import services_cases
 
-from jarvis_host import ramguard, services
+from jarvis import contract
+from jarvis_host import ramguard
 
 ROOT = Path(__file__).resolve().parent.parent
 CASES: dict[str, Any] = json.loads(
@@ -34,4 +35,6 @@ def test_every_unit_and_question_has_a_case() -> None:
 
 
 def test_the_shell_lets_through_the_exit_the_memory_check_uses() -> None:
-    assert services._FAIL_OPEN.count(str(ramguard.EXIT_SHORT)) == 2
+    check = contract.SERVICES["memory_check"]
+    assert check["exit"] == ramguard.EXIT_SHORT
+    assert check["only_if_short"].count(str(check["exit"])) == 2
