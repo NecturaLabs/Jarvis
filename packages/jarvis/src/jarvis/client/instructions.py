@@ -257,7 +257,9 @@ you expect, write the least code that makes it pass, then tidy up while the test
 Take the next. Add cases you discover to the list. For a bug, the first test reproduces it
 against the unfixed code.
 
-Keep it in proportion. About ten short tests cover the rules of a small app. When a new test fails
+Keep it in proportion. About ten short tests cover the rules of a small app. Do not write the whole
+test file before any code: the first test and its function settle names and data shapes, and the
+rest follow them. When a new test fails
 against code that looks right, check the test's own numbers first. Repair one test with one small
 edit and never send the whole file again for it.
 
@@ -271,10 +273,13 @@ real files, databases or requests, and a browser only for a whole flow. Keep log
 interface so it can be tested this way. Do not test a library, a trivial getter or the wording of
 a label. Looks, configuration and throwaway scripts need a look or a run, not a test.
 
-One behavior per test, named after it. Write expected values out by hand and never compute them
-with the code under test. Pass in the clock and randomness. Wait for a condition, never for a
-fixed time. Prefer real parts or a small fake over mocks. For rules with many states, also check
-what must always hold over many random inputs with a fixed seed.
+One behavior per test, named after it. Choose cases so small that the expected value is plain to
+see, and never compute it with the code under test. Where it would take working out, as with
+rotations, collisions or physics, test what must hold instead: four turns bring a shape back, no
+piece leaves the board, a full row goes and the rest moves down. Pass in the clock and
+randomness. Wait for a condition, never for a fixed time. Prefer real parts or a small fake over
+mocks. For rules with many states, also check what must always hold over many random inputs with
+a fixed seed.
 
 Never make a test pass by loosening, skipping, retrying or deleting it. Change an expected value
 only when the requirement changed, and say so. Never record a known bug as correct. For a flaky

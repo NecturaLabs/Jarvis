@@ -1146,6 +1146,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- In long CLI work, Jarvis's own earlier thinking filled the context window and the work was summarized every few
+  steps. The thinking now goes first, and calls and results stay whole. Notes that run a little long are kept, too.
 - The CLI no longer tries to lint its change when you asked it not to run commands.
 - The CLI can run the same test again after it fixes a file. Before, the second run was refused as a repeat.
 - A CLI answer that reaches the length limit keeps its text and says so, and a file too long for one answer is

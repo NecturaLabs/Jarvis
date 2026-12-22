@@ -17,6 +17,8 @@ fn is_summary(request: &Value) -> bool {
         .starts_with("Write the notes an assistant will")
 }
 
+/// Ends an answer that the length limit cut.
+const CUT: &str = "[cut]";
 type Seen = Arc<Mutex<Vec<Value>>>;
 type Summary = fn(usize) -> &'static str;
 
@@ -81,7 +83,12 @@ fn serve(steps: Vec<Value>, summary: Summary, fail: bool) -> (String, Seen) {
                 );
                 continue;
             }
-            let why = if message.get("tool_calls").is_some() {
+            let why = if message["content"]
+                .as_str()
+                .is_some_and(|s| s.ends_with(CUT))
+            {
+                "length"
+            } else if message.get("tool_calls").is_some() {
                 "tool_calls"
             } else {
                 "stop"
@@ -202,6 +209,68 @@ fn a_new_result_always_reaches_the_model_whole() -> Result<()> {
         }
         assert!(!newest.contains("<persisted-output"));
     }
+    Ok(())
+}
+
+#[test]
+fn old_thinking_makes_room_before_any_work_is_summarized() -> Result<()> {
+    let steps = (0..10).map(|n| {
+        let mut step = read(n);
+        step["reasoning_content"] = json!(format!("THOUGHT{n} {}", "t ".repeat(12_000)));
+        step
+    });
+    let (addr, seen) = serve(steps.collect(), NOTES, false);
+    let mut chat = long_chat(&addr, 1, 10)?;
+    for n in 0..10 {
+        let text = format!("file {n} {} END{n}", "w ".repeat(500));
+        fs::write(chat.rt.folder.join(format!("f{n}.txt")), text)?;
+    }
+    assert_eq!(run(&mut chat, "Count the words")?, "Finished.");
+    let (summaries, requests) = split(&seen);
+    assert!(summaries.is_empty(), "{} summaries", summaries.len());
+    let last = requests.last().unwrap();
+    // Every result is still whole, and so is the thinking behind the newest step.
+    let read = results(last);
+    assert_eq!(read.len(), 10);
+    assert!((0..10).all(|n| read[n].contains(&format!("END{n}"))));
+    let text = last.to_string();
+    assert!(text.contains("THOUGHT9") && !text.contains("THOUGHT0"));
+    // What was dropped stays dropped, so the server can reuse what it already read.
+    let mut dropped = Vec::new();
+    for (steps, request) in requests.iter().enumerate() {
+        let text = request.to_string();
+        for n in 0..steps {
+            let there = text.contains(&format!("THOUGHT{n} "));
+            assert!(!there || !dropped.contains(&n), "step {n} came back");
+            if !there {
+                dropped.push(n);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn notes_a_little_too_long_are_used_without_their_last_line() -> Result<()> {
+    let long: Summary = |_| "- Requests: count words\n- Files & Changes: NOTES: f0.txt was read.\n- Current Work: half a sen[cut]";
+    let (addr, seen) = serve((0..12).map(read).collect(), long, false);
+    let mut chat = long_chat(&addr, 1, 10)?;
+    run(&mut chat, "Count the words in every file")?;
+    let (summaries, requests) = split(&seen);
+    assert!(asked(&summaries[1]).contains("Conversation data"));
+    assert!(
+        summaries[1]["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("even more concise")
+    );
+    let last = requests.last().unwrap().to_string();
+    assert!(last.contains("NOTES: f0.txt was read.") && !last.contains("half a sen"));
+    assert!(
+        !notices(&chat)
+            .iter()
+            .any(|s| s.contains("Could not summarize"))
+    );
     Ok(())
 }
 

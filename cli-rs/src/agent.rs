@@ -2888,13 +2888,15 @@ impl Turn {
         if lint {
             self.lint_asks += 1;
             self.lint_moved = false;
-            notes.push(
+            // Far below the request, the model overlooked what it rules out. So the words come again.
+            let asked = messages.get(1).and_then(|m| m["content"].as_str());
+            let asked = context::cut(asked.unwrap_or_default(), 600);
+            notes.push(format!(
                 "(Automatic reminder, not from the user. Do not mention it.) You changed code in this request and no linter has passed on it since. \
-                 If the user told you not to run commands or not to check it, run nothing: give your answer again and say the code was not linted. \
+                 The user asked: \"{asked}\" If that says not to run commands or not to check, call no tool: give your answer again and say the code was not linted. \
                  Otherwise run the project's formatter and automatic fixes first, then its linter and type check, without a pipe that hides the exit code. Fix every finding that is left at its cause, minor ones too, all in one step. If you started this project and it has no linter, \
                  read the linting guide and add it. If no linter can run, answer and say the code was not linted."
-                    .to_owned(),
-            );
+            ));
         }
         messages.push(match explicit {
             Some(uid) => json!({"role":"tool","tool_call_id":uid,"content":ANSWER_RECORDED}),

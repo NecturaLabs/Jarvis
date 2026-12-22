@@ -291,11 +291,16 @@ fn the_lint_reminder_puts_the_user_first_and_ends_with_a_refusal() {
         &json!({"path":"main.rs"}),
         &json!({"ok":true}),
     );
-    let mut messages = vec![];
+    let asked = "Fix the sign. Do not run commands.";
+    let mut messages = vec![
+        json!({"role":"system"}),
+        json!({"role":"user","content":asked}),
+    ];
     assert!(turn.carry_on("Done", None, false, &mut messages));
-    let note = messages[1]["content"].as_str().unwrap();
+    let note = messages[3]["content"].as_str().unwrap();
     let (first, rest) = note.split_once("Otherwise").unwrap();
-    assert!(first.contains("told you not to run commands"), "{note}");
+    assert!(first.contains(asked), "{note}");
+    assert!(first.contains("not to run commands"), "{note}");
     assert!(!first.contains("formatter"), "{note}");
     assert!(rest.contains("formatter"), "{note}");
     turn.note_lint(

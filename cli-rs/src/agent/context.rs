@@ -135,6 +135,11 @@ fn short_result(text: &str, limit: usize) -> String {
     excerpt(text, limit)
 }
 
+/// Where the newest step begins.
+fn newest_step(work: &[Value]) -> usize {
+    work.iter().rposition(has_calls).unwrap_or(work.len())
+}
+
 fn escaped_len(text: &str) -> usize {
     text.chars()
         .map(|ch| if matches!(ch, '<' | '>') { 4 } else { 1 })
@@ -317,7 +322,8 @@ impl Runtime {
                     {"role": "system", "content": summary_system(words, stricter)},
                     {"role": "user", "content": asked}
                 ],
-                "max_tokens": output,
+                // The words asked for fill about half of it. Notes full of paths and code take more.
+                "max_tokens": output * 2,
                 "reasoning_effort": "none",
                 "chat_template_kwargs": {"enable_thinking": false}
             });
@@ -333,11 +339,17 @@ impl Runtime {
                 stricter = true;
                 continue;
             }
+            let mut text = choice["message"]["content"].as_str().unwrap_or("").trim();
+            if choice["finish_reason"] == "length" {
+                // Cut twice. The whole lines still say far more than no notes at all.
+                text = text.rsplit_once('\n').map_or("", |(whole, _)| whole.trim());
+                ensure!(is_notes(text), "Incomplete summary. History unchanged.");
+            }
             ensure!(
-                choice["finish_reason"] == "stop" && !has_calls(&choice["message"]),
+                matches!(choice["finish_reason"].as_str(), Some("stop" | "length"))
+                    && !has_calls(&choice["message"]),
                 "Incomplete summary. History unchanged."
             );
-            let text = choice["message"]["content"].as_str().unwrap_or("").trim();
             // A few words, or the next step of the work, cannot replace a long piece of it.
             let hollow =
                 piece.chars().count() > LONG_PIECE && !is_notes(text) && !lead.starts_with(FOCUS);
@@ -357,7 +369,7 @@ impl Runtime {
     /// Characters one summary call may read, and the tokens it may write.
     fn summary_room(&self) -> (usize, usize) {
         let output = (self.context / 8).clamp(128, MAX_SUMMARY_TOKENS);
-        (self.context.saturating_sub(output + 256) * 2, output)
+        (self.context.saturating_sub(output * 2 + 256) * 2, output)
     }
 
     /// `lead` comes before the notes and data in every call: a focus, or the work's goal.
@@ -532,6 +544,9 @@ pub(super) struct Window {
     pub(super) history_tried: bool,
     /// Characters of the earlier conversation still sent, once all of it no longer fits.
     history: Option<usize>,
+    /// Where the thinking and screenshots still sent begin. What came before is dropped for good,
+    /// so the model server reuses what it already read.
+    quiet: usize,
     /// Results shortened to fit, by their place in the work. A shortened result stays the same
     /// in every later call, so the model server reuses what it already read.
     shortened: HashMap<usize, String>,
@@ -573,7 +588,29 @@ impl Window {
     }
 
     fn work_chars(&self, work: &[Value]) -> usize {
-        message_chars(&self.notes) + message_chars(&work[self.through..])
+        self.chars_without(work, self.quiet)
+    }
+
+    fn chars_without(&self, work: &[Value], quiet: usize) -> usize {
+        message_chars(&self.notes) + message_chars(&self.tail(work, quiet))
+    }
+
+    /// The work no summary covers, without the thinking and screenshots before `quiet`.
+    fn tail(&self, work: &[Value], quiet: usize) -> Vec<Value> {
+        let mut tail = work[self.through..].to_vec();
+        for (index, item) in tail.iter_mut().enumerate() {
+            let index = self.through + index;
+            if index >= quiet {
+                break;
+            }
+            if let Some(obj) = item.as_object_mut() {
+                obj.remove("reasoning_content");
+            }
+            if index + 1 < work.len() && item["content"].is_array() {
+                item["content"] = json!("(Earlier screenshot omitted.)");
+            }
+        }
+        tail
     }
 
     /// Whether the earlier conversation leaves this request too little room for its own work.
@@ -584,7 +621,7 @@ impl Window {
         }
         let room = (self.fits(rt.compact_at()) * 3).saturating_sub(Self::fixed(header, schemas));
         let history = message_chars(&rt.conv.messages(rt.memory_budget() * 3));
-        history > room / 3 && history + self.work_chars(work) > room
+        history > room / 3 && history + self.chars_without(work, newest_step(work)) > room
     }
 
     /// Shorten one result to `limit` characters and say where the whole text can be read.
@@ -722,20 +759,11 @@ impl Window {
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<Vec<Value>> {
-        let mut tail = work[self.through..].to_vec();
-        let pressure = message_chars(&tail) + message_chars(&self.notes) > self.trigger;
-        if pressure {
-            let count = tail.len();
-            for (index, item) in tail.iter_mut().enumerate() {
-                if let Some(obj) = item.as_object_mut() {
-                    obj.remove("reasoning_content");
-                }
-                if index + 1 < count && item["content"].is_array() {
-                    item["content"] = json!("(Earlier screenshot omitted.)");
-                }
-            }
+        if self.work_chars(work) > self.trigger {
+            self.quiet = work.len();
         }
-        if pressure
+        let mut tail = self.tail(work, self.quiet);
+        if self.work_chars(work) > self.trigger
             && let Some(end) = tail.iter().rposition(has_calls)
             && message_chars(&tail[..end]) >= MIN_PREFIX
             && self.failures < MAX_FAILURES
@@ -817,6 +845,10 @@ impl Window {
         let room = (self.due(rt.compact_at()) * 3).saturating_sub(fixed);
         let history = |limit: usize| message_chars(&rt.conv.messages(limit));
         let mut history_size = history(self.history.unwrap_or(rt.memory_budget() * 3));
+        // One step can think for a fifth of the window. Its call and result say what came of it.
+        if history_size + self.work_chars(work) > room.min(capacity) {
+            self.quiet = self.quiet.max(newest_step(work));
+        }
         // Without this the earlier conversation could leave the work no room at all, and every
         // step would be summarized at once.
         if !work.is_empty()
