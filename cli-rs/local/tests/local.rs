@@ -1729,6 +1729,20 @@ fn a_new_projects_guide_holds_the_lint_setup() {
 }
 
 #[test]
+fn a_new_projects_guide_says_where_the_project_goes() {
+    let f = Fixture::new();
+    let mut l = f.local("yolofr", false);
+    let mut place = || {
+        let guide = call(&mut l, "read_guide", json!({"id":"project_setup"}));
+        guide["model_text"].as_str().unwrap().to_owned()
+    };
+    fs::write(f.root.join(".env"), "").unwrap();
+    assert!(place().contains("The open folder is empty. Build a new project directly in it"));
+    fs::write(f.root.join("notes.txt"), "").unwrap();
+    assert!(place().contains("The open folder already holds files"));
+}
+
+#[test]
 fn a_replacement_that_drops_most_of_a_file_is_questioned_once() {
     let f = Fixture::new();
     let mut l = f.local("yolofr", false);

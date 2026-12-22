@@ -1,6 +1,5 @@
 //! Long requests: what is summarized, what stays whole, and what a stopped one leaves behind.
 use super::*;
-use crate::agent::COMMAND_CHARS;
 
 const WINDOW: usize = 65536;
 
@@ -839,7 +838,9 @@ fn a_long_command_output_reaches_the_model_without_its_middle() -> Result<()> {
         "{output}"
     );
     assert!(output.contains("characters left out") && !output.contains("\n1200\n"));
-    assert!(output.contains("<persisted-output") && output.len() < COMMAND_CHARS + 800);
+    assert!(
+        output.contains("<persisted-output") && output.len() < crate::agent::COMMAND_CHARS + 800
+    );
     Ok(())
 }
 

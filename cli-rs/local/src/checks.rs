@@ -187,7 +187,7 @@ fn parse(script: &str, check: bool) -> Result<Vec<Stage>> {
     }
     let syntax = || {
         Error::invalid(
-            "Use separate direct checks or join executables with &&. Shell syntax is unsupported.",
+            "mode=check takes direct commands, alone or joined with &&. Use mode=shell for pipes, redirects and variables.",
         )
     };
     if check && script.contains(['$', '\n', '\r', '\x60']) {

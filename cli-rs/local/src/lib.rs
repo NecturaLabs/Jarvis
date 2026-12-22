@@ -453,7 +453,11 @@ impl Local {
         }
         self.check(cancel)?;
         if name == "read_guide" {
-            return instructions::read(args, self.budget);
+            let mut guide = instructions::read(args, self.budget)?;
+            if args["id"] == "project_setup" && guide["truncated"] == false {
+                guide["note"] = json!(self.new_project_place());
+            }
+            return Ok(guide);
         }
         let action = matches!(name, "write_file" | "run_command");
         if action && matches!(self.mode, Mode::Plan | Mode::ReadOnly | Mode::Invalid) {
@@ -662,6 +666,26 @@ impl Local {
         out["audit_saved"] = json!(log.and_then(|file| Self::audit(file, &receipt)).is_ok());
         out["tool_outcome"] = receipt;
         out
+    }
+
+    /// Where a new project belongs. Left to find out, the model chose differently each time.
+    fn new_project_place(&self) -> &'static str {
+        let mut empty = true;
+        let read = storage::Dir::open(&self.root, false).and_then(|dir| {
+            dir.visit(|name| {
+                empty = name.is_some_and(|name| name.starts_with('.'));
+                empty
+            })
+        });
+        match (read, empty) {
+            (Err(_), _) => "",
+            (Ok(()), true) => {
+                "The open folder is empty. Build a new project directly in it, without another folder around it."
+            }
+            (Ok(()), false) => {
+                "The open folder already holds files. A new project gets one new folder in it, named after the project."
+            }
+        }
     }
 
     fn audit_file(state: &std::path::Path) -> io::Result<std::fs::File> {
