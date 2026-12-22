@@ -1166,8 +1166,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
-- Jarvis no longer sends you to the chat window, which is gone: PC audio is turned on in its panel in the bar,
-  and changed plugins are used after `jarvisctl restart`.
+- Jarvis no longer sends you to the chat window, which is gone: PC audio is turned on in its settings
+  (`jarvisctl pc-audio on`, or the panel in the bar), and changed plugins are used after `jarvisctl restart`.
 - The host's messages and docs name its own command, `jarvisctl`, where they said `jarvis`, and installs and
   updates follow `dev` unless `update.branch` names another branch. An install that chose `main` before has to
   name it again (`jarvisctl setup --update-branch main`), because a value equal to the default was not saved.

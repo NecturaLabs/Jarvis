@@ -3,6 +3,7 @@
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -31,6 +32,10 @@ SPEECH = (
 )
 
 
+# What this test process set for itself, which a process that starts on its own does not have.
+SET_HERE = {"JARVIS_AGENT_FORMAT", "ORT_DISABLE_TELEMETRY"}
+
+
 def _loaded(code: str, names: tuple[str, ...]) -> list[str]:
     """Run `code` in a new interpreter; return which of `names`, or what is under one, it loaded."""
     probe = (
@@ -41,7 +46,7 @@ def _loaded(code: str, names: tuple[str, ...]) -> list[str]:
         "if any(m == n or m.startswith(n + '.') for n in names))\n"
         "print(json.dumps(found), file=sys.__stderr__)\n"
     )
-    env = {name: value for name, value in os.environ.items() if name != "JARVIS_AGENT_FORMAT"}
+    env = {name: value for name, value in os.environ.items() if name not in SET_HERE}
     env |= {"PIPEWIRE_REMOTE": "/nonexistent", "PULSE_SERVER": "unix:/nonexistent"}
     done = subprocess.run(
         [sys.executable, "-I", "-c", probe, json.dumps(names)],
@@ -98,24 +103,41 @@ def test_the_inference_library_sends_and_keeps_no_telemetry(tmp_path: Path) -> N
     assert [str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*")] == []
 
 
+# ONNX Runtime itself, and the libraries that load it.
+INFERENCE = {"onnxruntime", "livekit", "piper"}
+
+
+def _imports(path: Path) -> set[str]:
+    """Return the top-level packages a file imports, wherever in it."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found |= {alias.name.partition(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            found.add(node.module.partition(".")[0])
+    return found
+
+
+def _places(text: str, package: str) -> list[int]:
+    """Return where `text` imports `package`."""
+    return [m.start() for m in re.finditer(rf"^\s*(?:import|from) {package}\b", text, re.MULTILINE)]
+
+
 def test_whatever_loads_the_inference_library_turns_its_telemetry_off_first() -> None:
     # The host package does it for all its modules. A tool imports it before them.
     root = Path(__file__).resolve().parent.parent
     loads = [
         path
         for path in [*root.glob("tools/**/*.py"), *root.glob("packages/*/src/**/*.py")]
-        if any(
-            "onnxruntime" in {alias.name for alias in node.names}
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-            if isinstance(node, ast.Import)
-        )
+        if not INFERENCE.isdisjoint(_imports(path))
     ]
     outside = [path for path in loads if "jarvis_host" not in path.parts]
     assert len(loads) > len(outside)
     for path in outside:
-        before, found, _ = path.read_text(encoding="utf-8").partition("import onnxruntime")
-        assert found
-        assert 'os.environ["ORT_DISABLE_TELEMETRY"] = "1"' in before, path
+        text = path.read_text(encoding="utf-8")
+        off = text.find('os.environ["ORT_DISABLE_TELEMETRY"] = "1"')
+        first = min(at for name in INFERENCE for at in _places(text, name))
+        assert 0 <= off < first, path
 
 
 # What `jarvisctl` needs only once it runs a command: the commands, the services and tools they

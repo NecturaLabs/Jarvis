@@ -209,9 +209,9 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # workspace artifacts (`artifact_create`) by default; voice prompt is unchanged.
 # Both prompts now route CPU and RAM rankings to find_processes.
 # Changed on purpose again (2026-12-22): the voice prompt says PC audio is turned on in Jarvis's
-# panel, since the chat window it named is gone.
+# settings, since the chat window it named is gone.
 _PROMPT_SHA256 = {
-    "voice": "022d31fc98813090c8ce7d08fe05e0ae0df5cd1cbed329b3fde8e4bc0d6bd49b",
+    "voice": "9d516d6aa9c69b7ab209c71461bc2136f040bbf2e15a10937271c7151341b852",
     "chat": "4dda1a25172dc4dc60e66310bcc2a10e44adda48ab69dbc76c3ab0698adb234e",
 }
 

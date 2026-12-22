@@ -887,7 +887,9 @@ def finish_update() -> int:
         return 0
     if sys.argv[1] != "health":
         return 2
-    import_module("jarvis_host.cli.entry")  # every command's code loads, the voice service's too
+    # A stopped service would load its code only on its next start.
+    for name in ("cli.entry", "voice.loop", "webchat.server", "webchat.worker"):
+        import_module(f"jarvis_host.{name}")
     match cfg.strata.mode:
         case "remote":
             services.write_voice_unit()

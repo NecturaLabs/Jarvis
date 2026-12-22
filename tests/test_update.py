@@ -250,15 +250,15 @@ def test_failure_restores_checkout_and_locked_environment(
     assert _results() == ["rolled back"]
 
 
-def test_an_update_whose_commands_do_not_load_is_not_healthy(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("broken", ["cli.entry", "voice.loop", "webchat.server", "webchat.worker"])
+def test_an_update_whose_services_do_not_load_is_not_healthy(
+    monkeypatch: pytest.MonkeyPatch, broken: str
 ) -> None:
-    # The voice service may be stopped, so nothing else in the update would load its code.
+    # A stopped service loads its code only when it starts, so nothing else here would.
     monkeypatch.setattr(sys, "argv", ["jarvis", "health"])
-    monkeypatch.delitem(sys.modules, "jarvis_host.cli.entry", raising=False)
-    monkeypatch.setitem(sys.modules, "jarvis_host.cli.run", None)
+    monkeypatch.setitem(sys.modules, f"jarvis_host.{broken}", None)
 
-    with pytest.raises(ImportError, match=r"jarvis_host\.cli\.run"):
+    with pytest.raises(ImportError, match=broken):
         cli.finish_update()
 
 
