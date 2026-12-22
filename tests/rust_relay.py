@@ -5,6 +5,7 @@ where names lead and what connections end at is answered here.
 """
 
 import contextlib
+import json
 import os
 import socket
 import threading
@@ -52,12 +53,13 @@ class Network[C](Protocol):
 
 @dataclass(frozen=True, slots=True)
 class World:
-    """The time and the chance a test gives the program instead of the computer's."""
+    """The time, the chance and the programs a test gives the program instead of the computer's."""
 
     now: Callable[[], float]
     sleep: Callable[[float], None]
     rng: random.Random
     wall: Callable[[], float] = time.time
+    run: Callable[[dict[str, Any]], dict[str, Any]] | None = None
 
     def answer(self, what: str, asked: list[str]) -> str | None:
         """Return what the program asked for, or None when it is not this world's to answer."""
@@ -72,6 +74,8 @@ class World:
             case "sample":
                 below, count = map(int, asked)
                 return " ".join(map(str, self.rng.sample(range(below), count)))
+            case "run" if self.run is not None:
+                return json.dumps(self.run(json.loads(" ".join(asked))))
             case _:
                 return None
 

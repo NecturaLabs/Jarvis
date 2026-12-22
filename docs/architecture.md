@@ -37,8 +37,8 @@ Paths are relative to either Python package.
   [`engine/`](../cli-rs/engine/README.md). [`process/`](../cli-rs/process/README.md) runs that for
   Jarvis Web if set ([0073](adr/0073-jarvis-web-on-the-rust-engine.md)).
 - [`host-rs/`](../host-rs/README.md) has `jarvis-web` for Jarvis Web's address
-  (ADR 0070) and `jarvis-tools` for web and Spotify tools
-  (ADR 0072).
+  (ADR 0070) and `jarvis-tools` for web, Spotify and
+  video tools (ADR 0072).
 - `client/` has the document tools: `document_tools.py`, `documents.py`, `document_create.py`,
   `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists a gateway's web lookups.
 - `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and
@@ -135,7 +135,7 @@ See [The time, weather, web and Reddit](reference/web-tools.md).
 | `web/searxng.py`, `web/outgoing.py`, `web/passages.py` | SearXNG; what a query carries; best parts of a page. | Reach beyond `research.searxng_url`. |
 | `web/openmeteo.py` | Open-Meteo lookups, numbers and fixed fields only. | Return free text. |
 | `web/reddit.py`, `web/arctic.py` | Thread URLs, archived posts and top comments. | Request invalid post IDs. |
-| `media/download.py`, `media/watch.py` | Get or watch a video: yt-dlp proxied, FFmpeg offline | Reach what it may not |
+| `media/`: `rustmedia.py` | Get or watch a video: yt-dlp proxied, FFmpeg offline | Reach what it may not |
 
 ### Services and CLI
 

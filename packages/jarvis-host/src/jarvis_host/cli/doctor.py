@@ -754,12 +754,13 @@ def engine_program_check(cfg: config.Config) -> _Checks:
 
 def tools_program_check(cfg: config.Config) -> _Checks:
     """Say whether the program that is to run some of the tools can (ADR 0072), if one is."""
-    chosen = {"web tools": cfg.tools.web, "Spotify": cfg.tools.spotify}
+    chosen = {"web tools": cfg.tools.web, "Spotify": cfg.tools.spotify, "videos": cfg.tools.media}
     which = [name for name, side in chosen.items() if side == "rust"]
     if not which:
         return [], []
     path = toolprogram.chosen(cfg.tools)
-    what = f"the Rust program for {' and '.join(which)}"
+    names = " and ".join(filter(None, (", ".join(which[:-1]), which[-1])))
+    what = f"the Rust program for {names}"
     return _program_check(what, path, toolprogram.problem(path))
 
 

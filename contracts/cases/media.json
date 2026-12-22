@@ -1,0 +1,86 @@
+{
+  "clock": {"-1": "0:00", "0": "0:00", "7.9": "0:07", "59.99": "0:59", "60": "1:00", "247": "4:07", "3599.9": "59:59", "3600": "1:00:00", "3750": "1:02:30", "36000": "10:00:00"},
+  "frame_names": {"0": "frame at 0m00s", "8.1": "frame at 0m08s", "620": "frame at 10m20s", "3661": "frame at 61m01s"},
+  "windows": [
+    {"seconds": 600.0, "start": null, "end": null, "gives": [0.0, 600.0]},
+    {"seconds": 600.0, "start": 10, "end": 20, "gives": [10.0, 20.0]},
+    {"seconds": 600.0, "start": 600, "end": null, "fails": "the video is only 10:00 long; give a start before its end."},
+    {"seconds": 600.0, "start": 20, "end": 20, "fails": "the end must come after the start."},
+    {"seconds": 600.0, "start": 0, "end": 900, "gives": [0.0, 600.0]},
+    {"seconds": 7200.0, "start": null, "end": null, "fails": "That video is 2:00:00 long; I watch at most an hour of one at a time. Say which part (start and end) to watch."},
+    {"seconds": 7200.0, "start": 0, "end": 3600, "gives": [0.0, 3600.0]},
+    {"seconds": 7200.0, "start": 0, "end": 3601, "fails": "That video is 1:00:01 long; I watch at most an hour of one at a time. Say which part (start and end) to watch."},
+    {"seconds": 61.4, "start": 61, "end": null, "gives": [61.0, 61.4]}
+  ],
+  "moments": [
+    {"part": [0.0, 130.0], "count": 8, "gives": [8.125, 24.375, 40.625, 56.875, 73.125, 89.375, 105.625, 121.875]},
+    {"part": [600.0, 720.0], "count": 3, "gives": [620.0, 660.0, 700.0]},
+    {"part": [0.0, 0.5], "count": 1, "gives": [0.25]}
+  ],
+  "probes": [
+    {"said": "{\"streams\": [{\"codec_type\": \"video\", \"width\": 1280, \"height\": 720}, {\"codec_type\": \"audio\"}], \"format\": {\"duration\": \"600.0\"}}", "gives": [600.0, true, true]},
+    {"said": "{\"streams\": [{\"codec_type\": \"audio\"}], \"format\": {\"duration\": 61.5}}", "gives": [61.5, false, true]},
+    {"said": "{\"streams\": [{\"codec_type\": \"video\", \"width\": 1280, \"height\": 720, \"disposition\": {\"attached_pic\": 1}}, {\"codec_type\": \"audio\"}], \"format\": {\"duration\": \"5\"}}", "gives": [5.0, false, true]},
+    {"said": "{\"streams\": [{\"codec_type\": \"video\", \"width\": 1280, \"height\": 720, \"disposition\": {\"attached_pic\": 1}}], \"format\": {\"duration\": \"5\"}}", "fails": "that is not a video or recording I can read."},
+    {"said": "{\"streams\": [{\"codec_type\": \"video\", \"width\": 1280, \"height\": 720, \"disposition\": {\"attached_pic\": 0}}], \"format\": {\"duration\": \" 7 \"}}", "gives": [7.0, true, false]},
+    {"said": "warning\n{\"streams\": [{\"codec_type\": \"video\", \"width\": 1280, \"height\": 720}], \"format\": {\"duration\": \"1\"}}", "gives": [1.0, true, false]},
+    {"said": "{\"streams\": [{\"codec_type\": \"video\", \"width\": 1280, \"height\": 720}], \"format\": {\"duration\": \"nan\"}}", "fails": "that is not a video or recording I can read."},
+    {"said": "{\"streams\": [{\"codec_type\": \"video\", \"width\": 1280, \"height\": 720}], \"format\": {\"duration\": \"inf\"}}", "fails": "that is not a video or recording I can read."},
+    {"said": "{\"streams\": [{\"codec_type\": \"video\", \"width\": 1280, \"height\": 720}], \"format\": {\"duration\": \"-1\"}}", "fails": "that is not a video or recording I can read."},
+    {"said": "{\"streams\": [{\"codec_type\": \"video\", \"width\": 1280, \"height\": 720}], \"format\": {}}", "fails": "that is not a video or recording I can read."},
+    {"said": "{\"streams\": [{\"codec_type\": \"video\", \"width\": 1280, \"height\": 720}]}", "fails": "that is not a video or recording I can read."},
+    {"said": "{\"format\": {\"duration\": \"3\"}}", "fails": "that is not a video or recording I can read."},
+    {"said": "", "fails": "that is not a video or recording I can read."},
+    {"said": "{", "fails": "that is not a video or recording I can read."},
+    {"said": "none", "fails": "that is not a video or recording I can read."},
+    {"said": "{\"streams\": [{\"codec_type\": \"video\", \"width\": 1280, \"height\": 720}], \"format\": {\"duration\": \"3\"}}x", "fails": "that is not a video or recording I can read."}
+  ],
+  "lines": [
+    {"facts": "{\"title\": \"Launch day\", \"channel\": \"Space\", \"upload_date\": \"20260402\", \"view_count\": 1530000, \"like_count\": 11, \"comment_count\": 2}", "cuts": 0, "site": "video.example", "seconds": 1.0, "gives": "Video \"Launch day\" by Space on video.example: 0:01 long, uploaded 2026-04-02, 1.5 million views, 11 likes, 2 comments, 0 cuts between shots in the part watched."},
+    {"facts": "{\"title\": \"TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT\", \"uploader\": \"someone\", \"upload_date\": \"2026\", \"view_count\": 999, \"like_count\": 1000, \"comment_count\": 1234567}", "cuts": 1, "site": "", "seconds": 101.0, "gives": "Video \"TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT\" by someone: 1:41 long, 999 views, 1,000 likes, 1.2 million comments, 1 cuts between shots in the part watched."},
+    {"facts": "{\"channel\": \"\", \"uploader\": \"UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU\", \"view_count\": -1, \"like_count\": true, \"comment_count\": 2.5}", "cuts": null, "site": "video.example", "seconds": 201.0, "gives": "Video by UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU on video.example: 3:21 long."},
+    {"facts": "{\"title\": null, \"view_count\": 1000000, \"like_count\": 1949999, \"comment_count\": 1950001}", "cuts": 3, "site": "", "seconds": 301.0, "gives": "Video: 5:01 long, 1 million views, 1.9 million likes, 2 million comments, 3 cuts between shots in the part watched."},
+    {"facts": "{\"title\": \"a {b} \\\"c\\\"\", \"view_count\": 0}", "cuts": 4, "site": "video.example", "seconds": 401.0, "gives": "Video \"a {b} \"c\"\" on video.example: 6:41 long, 0 views, 4 cuts between shots in the part watched."},
+    {"facts": "[]", "cuts": null, "site": "", "seconds": 501.0, "gives": "Video: 8:21 long."},
+    {"facts": "{}", "cuts": 6, "site": "video.example", "seconds": 601.0, "gives": "Video on video.example: 10:01 long, 6 cuts between shots in the part watched."},
+    {"facts": "", "cuts": 7, "site": "", "seconds": 701.0, "gives": "Video: 11:41 long, 7 cuts between shots in the part watched."},
+    {"facts": "x", "cuts": null, "site": "video.example", "seconds": 801.0, "gives": "Video on video.example: 13:21 long."}
+  ],
+  "whys": [
+    {"status": null, "said": "", "download": "it took over an hour", "watch": "it took over an hour"},
+    {"status": 1, "said": "ERROR: does not pass filter (duration)", "download": "it is live, a playlist, or longer than three hours", "watch": "it is live, a playlist, or longer than an hour"},
+    {"status": 1, "said": "ERROR: This LIVE event", "download": "it is live, a playlist, or longer than three hours", "watch": "it is live, a playlist, or longer than an hour"},
+    {"status": 1, "said": "ERROR: Unsupported URL: x", "download": "that site is not one it can download from", "watch": "that site is not one it can download from"},
+    {"status": 1, "said": "Sign in to confirm you're not a bot", "download": "the site asked to confirm it is not a bot; try again in a minute", "watch": "the site asked to confirm it is not a bot; try again in a minute"},
+    {"status": 1, "said": "Private video", "download": "it needs an account to watch", "watch": "it needs an account to watch"},
+    {"status": 1, "said": "Sign in to confirm your age", "download": "it needs an account to watch", "watch": "it needs an account to watch"},
+    {"status": 1, "said": "Join this channel to get access to members-only", "download": "it needs an account to watch", "watch": "it needs an account to watch"},
+    {"status": 1, "said": "HTTP Error 403", "download": "the site refused or the connection failed", "watch": "the site refused or the connection failed"},
+    {"status": -9, "said": "", "download": "the site refused or the connection failed", "watch": "the site refused or the connection failed"}
+  ],
+  "sounds": [
+    {"seconds": 30, "loud": [], "pieces": [[0, 480000, true]]},
+    {"seconds": 65, "loud": [[0, 65, 500]], "pieces": [[0, 1040000, false]]},
+    {"seconds": 65.1, "loud": [[0, 65.1, 500]], "pieces": [[0, 880800, false], [880800, 1041599, false]]},
+    {"seconds": 130, "loud": [[0, 61.3, 900], [61.6, 60, 900]], "pieces": [[0, 981600, false], [981600, 1947200, false], [1947200, 2080000, true]]},
+    {"seconds": 200, "loud": [[60, 60, 29]], "pieces": [[0, 880800, true], [880800, 1920000, true], [1920000, 2800800, true], [2800800, 3200000, true]]},
+    {"seconds": 70, "loud": [[0, 70, 30]], "pieces": [[0, 880800, false], [880800, 1120000, false]]}
+  ],
+  "yt_dlp": [
+    {"kind": "video", "command": ["/usr/bin/yt-dlp", "--ignore-config", "--no-plugin-dirs", "--no-cache-dir", "--no-playlist", "--quiet", "--no-progress", "--no-colors", "--downloader", "native", "--js-runtimes", "node", "--match-filter", "!is_live & !playlist_id & duration <= 10800", "--windows-filenames", "--no-mtime", "--paths", "/work/a", "--output", "%(title).80B [%(id)s].%(ext)s", "--print-to-file", "after_move:filepath", "/work/a/done.txt", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "--merge-output-format", "mp4", "-S", "res:1080,vcodec:h264,acodec:aac", "--batch-file", "/work/a/url.txt"]},
+    {"kind": "audio", "command": ["/usr/bin/yt-dlp", "--ignore-config", "--no-plugin-dirs", "--no-cache-dir", "--no-playlist", "--quiet", "--no-progress", "--no-colors", "--downloader", "native", "--js-runtimes", "node", "--match-filter", "!is_live & !playlist_id & duration <= 10800", "--windows-filenames", "--no-mtime", "--paths", "/work/a", "--output", "%(title).80B [%(id)s].%(ext)s", "--print-to-file", "after_move:filepath", "/work/a/done.txt", "-f", "ba[ext=m4a]/ba/b", "--batch-file", "/work/a/url.txt"]},
+    {"kind": "watch", "command": ["/usr/bin/yt-dlp", "--ignore-config", "--no-plugin-dirs", "--no-cache-dir", "--no-playlist", "--quiet", "--no-progress", "--no-colors", "--downloader", "native", "--js-runtimes", "node", "--match-filter", "!is_live & !playlist_id & duration <= 3600", "--windows-filenames", "--no-mtime", "--paths", "/work/a", "--output", "%(title).80B [%(id)s].%(ext)s", "--print-to-file", "after_move:filepath", "/work/a/done.txt", "-f", "bv*[height<=720]+ba/b[height<=720]/b", "--merge-output-format", "mp4", "-S", "res:720", "--a", "b", "--batch-file", "/work/a/url.txt"]}
+  ],
+  "download_sandbox": ["/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--unit=unit-1", "--description=Jarvis download", "-p", "MemoryMax=2G", "-p", "MemorySwapMax=0", "-p", "TasksMax=64", "-p", "CPUWeight=20", "-p", "RuntimeMaxSec=3660", "--", "/usr/bin/setpriv", "--no-new-privs", "/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv", "--setenv", "PATH", "/usr/bin", "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/bin", "/sbin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64", "--ro-bind", "/etc", "/etc", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run", "--dir", "/tmp/home", "--bind", "/work/a", "/work/a", "--bind", "/run/s", "/run/bridge"],
+  "watch_sandbox": [
+    {"shows": false, "command": ["/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--unit=unit-1", "--description=Jarvis video", "-p", "MemoryMax=2G", "-p", "MemorySwapMax=0", "-p", "TasksMax=256", "-p", "CPUWeight=20", "-p", "RuntimeMaxSec=90", "--", "/usr/bin/setpriv", "--no-new-privs", "/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv", "--setenv", "PATH", "/usr/bin", "--setenv", "HOME", "/tmp", "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--bind", "/work/a", "/work/a", "--chdir", "/work/a", "--", "/usr/bin/x", "-a"]},
+    {"shows": true, "command": ["/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--unit=unit-1", "--description=Jarvis video", "-p", "MemoryMax=2G", "-p", "MemorySwapMax=0", "-p", "TasksMax=256", "-p", "CPUWeight=20", "-p", "RuntimeMaxSec=90", "--", "/usr/bin/setpriv", "--no-new-privs", "/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv", "--setenv", "PATH", "/usr/bin", "--setenv", "HOME", "/tmp", "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--bind", "/work/a", "/work/a", "--ro-bind-fd", "0", "/in/video", "--chdir", "/work/a", "--", "/usr/bin/x", "-a"]}
+  ],
+  "probe_command": ["/usr/bin/ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", "/in/video"],
+  "sound_commands": [
+    {"pictures": true, "sound": true, "part": [10.0, 72.25], "command": ["/usr/bin/ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-filter_threads", "2", "-threads", "4", "-ss", "10.000", "-t", "62.250", "-i", "/in/video", "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "/work/a/sound.raw", "-map", "0:v:0", "-an", "-vf", "scale=320:-2,select='gt(scene,0.3)',metadata=print:file=cuts.txt", "-f", "null", "-"]},
+    {"pictures": true, "sound": false, "part": [10.0, 72.25], "command": ["/usr/bin/ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-filter_threads", "2", "-threads", "4", "-ss", "10.000", "-t", "62.250", "-i", "/in/video", "-map", "0:v:0", "-an", "-vf", "scale=320:-2,select='gt(scene,0.3)',metadata=print:file=cuts.txt", "-f", "null", "-"]},
+    {"pictures": false, "sound": true, "part": [10.0, 72.25], "command": ["/usr/bin/ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-filter_threads", "2", "-threads", "4", "-ss", "10.000", "-t", "62.250", "-i", "/in/video", "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "/work/a/sound.raw"]}
+  ],
+  "frames_command": {"moments": [8.125, 24.3756], "command": ["/usr/bin/ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-filter_threads", "1", "-threads", "1", "-ss", "8.125", "-i", "/in/video", "-threads", "1", "-ss", "24.376", "-i", "/in/video", "-map", "0:v:0", "-frames:v", "1", "-vf", "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease", "-threads", "1", "/work/a/frame-0.png", "-map", "1:v:0", "-frames:v", "1", "-vf", "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease", "-threads", "1", "/work/a/frame-1.png"]}
+}

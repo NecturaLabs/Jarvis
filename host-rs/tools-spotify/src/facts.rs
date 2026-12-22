@@ -2,6 +2,7 @@
 
 use std::{collections::HashMap, sync::LazyLock, time::Duration};
 
+use jarvis_tools_web::facts::fill;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -70,19 +71,9 @@ pub struct Part {
     pub inside: String,
 }
 
-/// The words for `name`, with each `{key}` filled in. What is filled in is not looked at again.
-pub fn say(about: &str, name: &str, fill: &[(&str, &str)]) -> String {
-    let mut rest = FACTS.said[about][name].as_str();
-    let mut words = String::with_capacity(rest.len());
-    while let Some((before, after)) = rest.split_once('{') {
-        words.push_str(before);
-        let (key, after) = after.split_once('}').unwrap_or((after, ""));
-        if let Some((_, value)) = fill.iter().find(|(name, _)| *name == key) {
-            words.push_str(value);
-        }
-        rest = after;
-    }
-    words + rest
+/// The words for `name`, with each `{key}` filled in.
+pub fn say(about: &str, name: &str, with: &[(&str, &str)]) -> String {
+    fill(&FACTS.said[about][name], with)
 }
 
 pub fn seconds(value: f64) -> Duration {

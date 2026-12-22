@@ -40,6 +40,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from jarvis import contract
 from jarvis.operations import (
     DATA_WRAP_CHARS,
     FileReference,
@@ -181,6 +182,11 @@ def _open_inner(fd: int, name: str, *, make: bool) -> int:
     return os.open(name, _FOLDER_FLAGS, dir_fd=fd)
 
 
+def _unread(why: str, shown: str) -> str:
+    words: str = contract.FILES["said"][why]
+    return words.format(path=shown)
+
+
 def open_regular(path: Path, shown: str, *, single: bool) -> tuple[int, os.stat_result]:
     """Open a file for reading without following any link or blocking on a pipe.
 
@@ -191,49 +197,39 @@ def open_regular(path: Path, shown: str, *, single: bool) -> tuple[int, os.stat_
             or hard-linked when `single`.
     """
     if not path.name:
-        msg = f"{shown} is a folder."
-        raise FileRefusalError(msg, note="Use list_dir to see inside it.")
+        raise FileRefusalError(_unread("folder", shown), note="Use list_dir to see inside it.")
     try:
         folder = _open_folder(path.parent)
     except FileNotFoundError as exc:
-        msg = f"There's no file at {shown}."
-        raise FileRefusalError(msg) from exc
+        raise FileRefusalError(_unread("missing", shown)) from exc
     except OSError as exc:
         log.warning("a file could not be opened: %s", exc)
-        msg = (
-            f"The way to {shown} changed (a folder became a link), so it was not read."
-            if exc.errno in _SWAPPED
-            else f"{shown} could not be opened."
-        )
-        raise FileRefusalError(msg) from exc
+        why = "swapped" if exc.errno in _SWAPPED else "unopened"
+        raise FileRefusalError(_unread(why, shown)) from exc
     try:
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
         fd = os.open(path.name, flags, dir_fd=folder)
     except FileNotFoundError as exc:
-        msg = f"There's no file at {shown}."
-        raise FileRefusalError(msg) from exc
+        raise FileRefusalError(_unread("missing", shown)) from exc
     except IsADirectoryError as exc:
-        msg = f"{shown} is a folder."
-        raise FileRefusalError(msg, note="Use list_dir to see inside it.") from exc
+        raise FileRefusalError(
+            _unread("folder", shown), note="Use list_dir to see inside it."
+        ) from exc
     except OSError as exc:
         log.warning("a file could not be opened: %s", exc)
-        msg = f"{shown} could not be opened."
-        raise FileRefusalError(msg) from exc
+        raise FileRefusalError(_unread("unopened", shown)) from exc
     finally:
         os.close(folder)
     info = os.fstat(fd)
     if stat.S_ISDIR(info.st_mode):
         os.close(fd)
-        msg = f"{shown} is a folder."
-        raise FileRefusalError(msg, note="Use list_dir to see inside it.")
+        raise FileRefusalError(_unread("folder", shown), note="Use list_dir to see inside it.")
     if not stat.S_ISREG(info.st_mode):
         os.close(fd)
-        msg = f"{shown} is not a regular file, so it was not read."
-        raise FileRefusalError(msg)
+        raise FileRefusalError(_unread("not_regular", shown))
     if single and info.st_nlink > 1:
         os.close(fd)
-        msg = f"{shown} has another name on disk (a hard link), so it was not read."
-        raise FileRefusalError(msg)
+        raise FileRefusalError(_unread("linked", shown))
     return fd, info
 
 
