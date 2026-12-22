@@ -52,7 +52,18 @@
                 "query"
               ],
               "verbatim": [],
-              "origin": "web"
+              "origin": "web",
+              "concurrent": true,
+              "narrated": true,
+              "partial": false,
+              "alone": null,
+              "by_effect": false,
+              "later": {
+                "argument": "query",
+                "when": {
+                  "action": "do"
+                }
+              }
             }
           }
         ],
@@ -61,6 +72,7 @@
         "window": 32768
       },
       "optional": {
+        "prime": true,
         "compact": "the harbour",
         "pictures": [
           "data:image/png;base64,"
@@ -71,7 +83,8 @@
         "limits": {},
         "chat": {
           "data": {},
-          "meta": {}
+          "meta": {},
+          "idle_ms": 1000
         },
         "instructions": {
           "system": "You are Jarvis.",
@@ -98,7 +111,17 @@
             "It is five."
           ]
         },
-        "checks": true
+        "checks": true,
+        "ran": {
+          "name": "image_search",
+          "args": {
+            "query": "heron"
+          },
+          "result": {
+            "ok": true,
+            "text": "A heron"
+          }
+        }
       }
     },
     "model_delta": {
@@ -168,6 +191,17 @@
         "reason": "scope",
         "read_only": true,
         "folder": "shop"
+      }
+    },
+    "cut_args": {
+      "required": {
+        "request": "r1",
+        "id": "q1"
+      },
+      "optional": {
+        "args": {
+          "query": "heron"
+        }
       }
     },
     "saved": {
@@ -267,6 +301,15 @@
       },
       "optional": {}
     },
+    "cut_call": {
+      "required": {
+        "request": "r1",
+        "id": "q1",
+        "name": "image_search",
+        "arguments": "{\"query\": \"her"
+      },
+      "optional": {}
+    },
     "read_results": {
       "required": {
         "request": "r1",
@@ -347,6 +390,13 @@
       "optional": {
         "reply": "Hello",
         "compacted": true,
+        "primed": true,
+        "forgotten": {
+          "all": false,
+          "turns": [
+            0
+          ]
+        },
         "code": "limit",
         "error": "The daily limit is used up",
         "turn": {},

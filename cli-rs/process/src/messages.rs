@@ -69,6 +69,12 @@ pub enum Message {
         #[serde(default)]
         folder: Option<String>,
     },
+    /// The start of a cut call as arguments of its own. Without them it cannot stand alone.
+    CutArgs {
+        request: String,
+        id: String,
+        args: Option<Map<String, Value>>,
+    },
     /// The checkpoint before an action is stored, so the action may begin.
     Saved {
         request: String,
@@ -197,6 +203,8 @@ pub struct Notes {
 pub struct Chat {
     pub data: Map<String, Value>,
     pub meta: Map<String, Value>,
+    /// How long nobody has used it, for `limits.forget_after`.
+    pub idle_ms: u64,
 }
 
 #[derive(Deserialize)]
@@ -227,6 +235,9 @@ pub struct Start {
     /// Only summarize the chat, with what the user wants kept in mind. There are no parts then.
     #[serde(default)]
     pub compact: Option<String>,
+    /// Only have the model read what the next request will begin with. There are no parts then.
+    #[serde(default)]
+    pub prime: bool,
     /// Data URLs.
     #[serde(default)]
     pub pictures: Vec<String>,
@@ -258,6 +269,17 @@ pub struct Start {
     pub timezone: Option<String>,
     #[serde(default)]
     pub resume: Option<Resume>,
+    /// A call that already ran for this request, before the model is asked.
+    #[serde(default)]
+    pub ran: Option<Ran>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ran {
+    pub name: String,
+    pub args: Map<String, Value>,
+    pub result: Map<String, Value>,
 }
 
 /// `Settings` as a message carries it. What is missing keeps the engine's default.
@@ -273,11 +295,16 @@ pub struct Limits {
     max_seconds: Option<u64>,
     max_steps: Option<usize>,
     max_tool_calls: Option<usize>,
+    max_lookups: Option<usize>,
     compact_percent: Option<usize>,
     memory_tokens: Option<usize>,
     keep_work: Option<bool>,
     day_clock: Option<bool>,
     number_format: Option<String>,
+    /// Seconds without a request after which the chat is forgotten, and what text from outside marks
+    /// in it. Never without a number.
+    pub forget_after: u64,
+    pub forget_outside_after: u64,
 }
 impl Limits {
     pub fn settings(self) -> Settings {
@@ -297,6 +324,7 @@ impl Limits {
             max_time: seconds(self.max_seconds, base.max_time),
             max_steps: self.max_steps.unwrap_or(base.max_steps),
             max_tool_calls: self.max_tool_calls.unwrap_or(base.max_tool_calls),
+            max_lookups: self.max_lookups.unwrap_or(base.max_lookups),
             compact_percent: self.compact_percent.unwrap_or(base.compact_percent),
             memory_tokens: self.memory_tokens.or(base.memory_tokens),
             keep_work: self.keep_work.unwrap_or(base.keep_work),

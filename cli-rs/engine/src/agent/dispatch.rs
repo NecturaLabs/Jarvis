@@ -85,6 +85,22 @@ impl<H: Host> Runtime<H> {
         let mut targets = tools::targets(spec, args).into_iter();
         targets.any(|text| self.not_the_users(text))
     }
+    /// Why an action that names nothing to compare is not the user's, once text from outside came in.
+    fn unasked(&self, name: &str, args: &Value, t: &Turn) -> Option<&'static str> {
+        if t.outside.is_empty() {
+            return None;
+        }
+        let before = t.before.iter().filter(|(ran, _)| ran == name);
+        let before: Vec<_> = before.map(|(_, args)| args.clone()).collect();
+        if let Some(words) = self.given.later(name, args) {
+            // It would act on its own later, so a page's order in other words is refused as well.
+            let said = before.contains(args) || self.host.mostly_said(words);
+            return (!said).then_some("outside_later");
+        }
+        let bare =
+            self.given.marked(name, "by_effect") || t.transcript && self.given.targetless(name);
+        (bare && !self.host.said(args, &before)).then_some("outside_effect")
+    }
     /// A refusal in the engine's own words.
     fn blocked(&self, text: &str) -> Value {
         json!({"ok":false,"reason":"blocked","text":notes::named(text, &self.abilities.person)})
@@ -175,6 +191,7 @@ impl<H: Host> Runtime<H> {
                 outside,
                 reviewed: false,
                 automatic: self.automatic(),
+                early: false,
             };
             let result = self
                 .host
@@ -214,6 +231,7 @@ impl<H: Host> Runtime<H> {
                 outside,
                 reviewed: false,
                 automatic: self.automatic(),
+                early: false,
             };
             let result = self
                 .host
@@ -235,6 +253,7 @@ impl<H: Host> Runtime<H> {
                 outside,
                 reviewed,
                 automatic: self.automatic(),
+                early: false,
             };
             let result = self
                 .host
@@ -290,6 +309,9 @@ impl<H: Host> Runtime<H> {
             if targets.any(|text| self.host.named_outside(text, outside) || from_a_list(text)) {
                 return Ok(denial("outside_target"));
             }
+            if let Some(reason) = self.unasked(name, args, t) {
+                return Ok(denial(reason));
+            }
             let decision=ui.approve(json!({"kind":"remote","op":name,"text":format!("{name}\n{}",serde_json::to_string_pretty(args)?),"args":args,"choices":["deny","once"]}));
             if decision == "once" && self.words_wait(ui) {
                 return Ok(steered_first());
@@ -297,6 +319,9 @@ impl<H: Host> Runtime<H> {
             if decision != "once" || !self.active() || cancel.load(Ordering::Acquire) {
                 t.denied = true;
                 return Ok(denial("denied"));
+            }
+            if t.outside.is_empty() {
+                t.before.push((name.to_owned(), args.clone()));
             }
         }
         if known
@@ -329,6 +354,7 @@ impl<H: Host> Runtime<H> {
                 outside,
                 reviewed: false,
                 automatic: self.automatic(),
+                early: false,
             },
             cancel,
             &mut |request| ui.approve(request),
@@ -354,6 +380,7 @@ impl<H: Host> Runtime<H> {
             outside: &t.outside,
             reviewed: false,
             automatic: self.automatic(),
+            early: false,
         };
         let mut result = self
             .host

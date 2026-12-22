@@ -3134,3 +3134,630 @@ impl Other {
         }
     }
 }
+
+/// Several calls in one answer of the model, `c1` and on.
+fn asks_for_all(other: &mut Other, call: &Value, wanted: &[(&str, Value)], reason: &str) {
+    let calls = wanted.iter().enumerate().map(|(n, (name, args))| {
+        let args = args
+            .as_str()
+            .map_or_else(|| args.to_string(), str::to_owned);
+        json!({"id":format!("c{}", n + 1),"type":"function",
+            "function":{"name":name,"arguments":args}})
+    });
+    let calls: Vec<_> = calls.collect();
+    let message = json!({"role":"assistant","content":"","tool_calls":calls});
+    let response = json!({"choices":[{"finish_reason":reason,"message":message}]});
+    other.answer(call, "model_result", json!({"response":response}));
+}
+fn found(text: &str) -> Value {
+    json!({"result":{"ok":true,"text":text}})
+}
+
+#[test]
+fn look_ups_side_by_side_all_begin_before_one_ends() {
+    let glance = definition("glance", false, json!({"concurrent":true}));
+    let mut other = Other::ready();
+    let mut start = speaking(&json!([glance]));
+    start["abilities"]["steps"] = json!(true);
+    other.start("r1", "Tide, wind and sun?", start);
+    let call = other.on_to("model_call");
+    let ask = |query: &str| ("glance", json!({"query":query}));
+    asks_for_all(
+        &mut other,
+        &call,
+        &[ask("tide"), ask("wind"), ask("sun")],
+        "tool_calls",
+    );
+    let asks: Vec<_> = (0..3).map(|_| other.on_to("tool_call")).collect();
+    for ask in asks.iter().rev() {
+        let query = ask["args"]["query"].as_str().unwrap();
+        other.answer(ask, "tool_result", found(&format!("About the {query}")));
+    }
+    let call = other.past_audits("model_call");
+    let rows = call["body"]["messages"].as_array().unwrap().iter();
+    let results = rows.filter(|row| row["role"] == "tool");
+    let results: Vec<_> = results
+        .map(|row| row["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(results.len(), 3);
+    for (text, query) in results.iter().zip(["tide", "wind", "sun"]) {
+        assert!(text.contains(&format!("About the {query}")), "{text}");
+    }
+}
+
+#[test]
+fn a_stop_ends_every_look_up_that_is_under_way() {
+    let glance = definition("glance", false, json!({"concurrent":true}));
+    let mut other = Other::ready();
+    other.start("r1", "Tide and wind?", speaking(&json!([glance])));
+    let call = other.on_to("model_call");
+    let ask = |query: &str| ("glance", json!({"query":query}));
+    asks_for_all(&mut other, &call, &[ask("tide"), ask("wind")], "tool_calls");
+    let mut open: Vec<_> = (0..2)
+        .map(|_| other.on_to("tool_call")["id"].clone())
+        .collect();
+    other.say(json!({"type":"stop","request":"r1"}));
+    let lines = other.rest();
+    let cancelled = lines.iter().filter(|line| line["type"] == "cancel");
+    let mut cancelled: Vec<_> = cancelled.map(|line| line["id"].clone()).collect();
+    cancelled.sort_by_key(Value::to_string);
+    open.sort_by_key(Value::to_string);
+    assert_eq!(cancelled, open);
+    assert_eq!(lines.last().unwrap()["outcome"], "stopped");
+}
+
+#[test]
+fn what_acts_or_was_asked_already_never_begins_beside_others() {
+    let glance = definition("glance", false, json!({"concurrent":true}));
+    let send = definition("send_message", true, json!({}));
+    let mut other = Other::ready();
+    other.start(
+        "r1",
+        "Tide, then send tide",
+        speaking(&json!([glance, send])),
+    );
+    let call = other.on_to("model_call");
+    let tide = json!({"query":"tide"});
+    let wanted = [
+        ("glance", tide.clone()),
+        ("glance", tide.clone()),
+        ("send_message", tide),
+    ];
+    asks_for_all(&mut other, &call, &wanted, "tool_calls");
+    let ask = other.on_to("tool_call");
+    other.answer(&ask, "tool_result", found("High at nine."));
+    // The same look-up again is refused, and the action waits for both.
+    assert_eq!(other.past_audits("approve")["action"]["op"], "send_message");
+    let acts = definition("send_message", true, json!({"concurrent":true}));
+    let mut other = Other::ready();
+    other.start("r1", "Go", json!({"tools":[acts]}));
+    assert_eq!(other.next("finish")["code"], "invalid_start");
+}
+
+#[test]
+fn a_result_can_allow_more_look_ups_and_a_restart_keeps_them() {
+    let glance = definition("glance", false, json!({"concurrent":true}));
+    let mut start = speaking(&json!([glance]));
+    start["limits"] = json!({"max_lookups":1});
+    let mut other = Other::ready();
+    other.start("r1", "Look closely", start.clone());
+    let call = other.on_to("model_call");
+    other.asks_for(&call, "glance", &json!({"query":"tide"}));
+    let ask = other.on_to("tool_call");
+    let more = json!({"result":{"ok":true,"text":"High at nine.","more":{"lookups":1,"steps":2}}});
+    other.answer(&ask, "tool_result", more);
+    let state = other.past_the("High at nine.");
+    drop(other);
+    start["resume"] = json!({"checkpoint":state});
+    let mut other = Other::ready();
+    other.start("r1", "Look closely", start);
+    let call = other.on_to("model_call");
+    let ask = |query: &str| ("glance", json!({"query":query}));
+    asks_for_all(&mut other, &call, &[ask("wind"), ask("sun")], "tool_calls");
+    let ask = other.on_to("tool_call");
+    assert_eq!(ask["args"]["query"], "wind");
+    other.answer(&ask, "tool_result", found("Calm."));
+    let call = other.past_audits("model_call");
+    let enough = "That is as much looking up as one spoken answer takes";
+    let read = call["body"]["messages"].to_string();
+    // For the call that came too late, and before the answer.
+    assert_eq!(read.matches(enough).count(), 2, "{read}");
+    assert!(offered(&call).is_empty());
+}
+
+#[test]
+fn a_call_that_ran_before_the_model_was_asked_is_read_like_its_own() {
+    let pause = definition("pause", true, json!({"origin":"own"}));
+    let mut start = speaking(&json!([pause]));
+    start["limits"] = json!({"max_steps":1});
+    start["ran"] = json!({"name":"pause","args":{"query":"music"},
+        "result":{"ok":false,"text":"Nothing plays."}});
+    let mut other = Other::ready();
+    other.start("r1", "Pause", start.clone());
+    let call = other.past_audits("model_call");
+    assert!(last(&call).contains("Nothing plays."), "{}", last(&call));
+    other.says(&call, "Nothing plays.");
+    let asked = other.on_to("heard_out");
+    other.answer(&asked, "heard", json!({}));
+    let end = other.on_to("finish");
+    assert_eq!(end["reply"], "Nothing plays.");
+    assert_eq!(end["receipts"][0]["op"], "pause");
+    start["ran"]["name"] = json!("other");
+    other.start("r2", "Pause", start);
+    assert_eq!(other.on_to("finish")["code"], "invalid_start");
+}
+
+#[test]
+fn a_call_that_has_to_be_alone_runs_with_no_other() {
+    let text = "Not run: call it alone.";
+    let switch = definition("switch", false, json!({"alone":text}));
+    let glance = definition("glance", false, json!({}));
+    let mut other = Other::ready();
+    other.start("r1", "Go", speaking(&json!([switch, glance])));
+    let call = other.on_to("model_call");
+    let wanted = [
+        ("glance", json!({"query":"tide"})),
+        ("switch", json!({"query":"deep"})),
+    ];
+    asks_for_all(&mut other, &call, &wanted, "tool_calls");
+    let call = other.on_to("model_call");
+    let read = call["body"]["messages"].to_string();
+    assert_eq!(read.matches(text).count(), 2, "{read}");
+    other.asks_for(&call, "switch", &json!({"query":"deep"}));
+    assert_eq!(other.on_to("tool_call")["name"], "switch");
+}
+
+#[test]
+fn the_start_of_a_cut_call_runs_where_it_can_stand_alone() {
+    let sing = definition("sing", true, json!({"partial":true,"origin":"own"}));
+    for part in [json!({"query":"la la"}), json!(null)] {
+        let mut other = Other::ready();
+        other.start("r1", "Sing la la la", speaking(&json!([sing])));
+        let call = other.on_to("model_call");
+        let begun = json!("{\"query\": \"la la l");
+        asks_for_all(&mut other, &call, &[("sing", begun.clone())], "length");
+        let ask = other.on_to("cut_call");
+        assert_eq!((&ask["name"], &ask["arguments"]), (&json!("sing"), &begun));
+        let args = if part.is_object() {
+            json!({"args":part})
+        } else {
+            json!({})
+        };
+        other.answer(&ask, "cut_args", args);
+        if part.is_object() {
+            assert_eq!(approved(&mut other)["args"], part);
+        } else {
+            let told = other.on_to("model_call");
+            // The call is not among what it reads, only that it was too long.
+            let read = told["body"]["messages"].to_string();
+            assert!(!read.contains("tool_calls"), "{read}");
+            assert!(read.contains("too long"), "{read}");
+        }
+    }
+}
+
+#[test]
+fn the_next_request_begins_with_the_tools_the_last_one_loaded() {
+    let play = definition("play_song", false, json!({"group":"music"}));
+    let mut offers = tools(&["use_tools"], "there");
+    offers.as_array_mut().unwrap().push(play);
+    for kept in [true, false] {
+        let mut other = Other::ready();
+        let mut start = speaking(&offers);
+        if kept {
+            start["chat"] = json!({"data":{"groups":[]}});
+        }
+        other.start("r1", "Songs?", start.clone());
+        let call = other.on_to("model_call");
+        assert!(!offered(&call).contains(&"play_song"));
+        other.asks_for(&call, "use_tools", &json!({"groups":["music"]}));
+        let call = other.past_audits("model_call");
+        assert!(offered(&call).contains(&"play_song"));
+        other.says(&call, "Which one?");
+        let asked = other.on_to("heard_out");
+        other.answer(&asked, "heard", json!({}));
+        let end = other.on_to("finish");
+        assert_eq!(end["chat"]["data"]["groups"].is_array(), kept, "{end}");
+        start["chat"] = end["chat"].clone();
+        start["chat"]["data"]["turns"] = json!([end["turn"]]);
+        other.start("r2", "The first", start);
+        let call = other.on_to("model_call");
+        assert_eq!(offered(&call).contains(&"play_song"), kept);
+    }
+}
+
+/// A chat with an exchange about a page after one about nothing of the kind.
+fn two_turns(idle_ms: u64) -> Value {
+    let turn = |words: &str, outside: &str| json!({"request":words,"reply":"Yes.","outside":outside,"private":false});
+    json!({"data":{"turns":[turn("About herons",""),turn("About the page","web")],"groups":["music"]},
+        "meta":{},"idle_ms":idle_ms})
+}
+
+#[test]
+fn a_chat_is_forgotten_after_the_silence_the_other_side_names() {
+    let limits = json!({"forget_after":3600,"forget_outside_after":900});
+    for (minutes, left, gone) in [
+        (10, vec!["About herons", "About the page"], Value::Null),
+        (20, vec!["About herons"], json!({"all":false,"turns":[1]})),
+        (70, vec![], json!({"all":true,"turns":[0,1]})),
+    ] {
+        let mut other = Other::ready();
+        let start = json!({"chat":two_turns(minutes * 60_000),"limits":limits});
+        other.start("r1", "And now?", start);
+        let read = other.reply("Now it rains.")["body"]["messages"].to_string();
+        for words in ["About herons", "About the page"] {
+            assert_eq!(
+                read.contains(words),
+                left.contains(&words),
+                "{minutes}: {read}"
+            );
+        }
+        let end = other.next("finish");
+        assert_eq!(end["forgotten"], gone, "{minutes}");
+        assert_eq!(end["turn"]["request"], "And now?");
+        if !gone.is_null() {
+            assert_eq!(end["chat"]["data"]["groups"], json!([]));
+        }
+    }
+    // Without a limit nothing goes.
+    let mut other = Other::ready();
+    other.start("r1", "And now?", json!({"chat":two_turns(u64::MAX)}));
+    other.reply("Now it rains.");
+    assert_eq!(other.next("finish")["forgotten"], Value::Null);
+}
+
+#[test]
+fn reading_ahead_asks_for_what_the_next_request_begins_with() {
+    let glance = definition("glance", false, json!({}));
+    let mut start =
+        json!({"chat":two_turns(0),"tools":[glance],"instructions":{"system":"You are Jarvis."}});
+    let mut other = Other::ready();
+    other.start("r1", "And now?", start.clone());
+    let asked = other.reply("Now it rains.")["body"].clone();
+    other.next("finish");
+    start["parts"] = json!([]);
+    start["prime"] = json!(true);
+    other.start("p1", "", start.clone());
+    let ahead = other.reply("");
+    let body = &ahead["body"];
+    let read = body["messages"].as_array().unwrap();
+    assert!(read.len() > 1);
+    assert_eq!(
+        read[..],
+        asked["messages"].as_array().unwrap()[..read.len()]
+    );
+    assert_eq!(read.len() + 1, asked["messages"].as_array().unwrap().len());
+    assert_eq!(body["max_tokens"], 1);
+    for key in ["tools", "tool_choice", "reasoning_effort", "model"] {
+        assert_eq!(body[key], asked[key], "{key}");
+    }
+    let end = other.next("finish");
+    assert_eq!(
+        (&end["outcome"], &end["primed"]),
+        (&json!("completed"), &json!(true))
+    );
+    assert_eq!(end["turn"], Value::Null);
+    // Of a new chat it reads the instructions.
+    start["chat"] = json!({});
+    other.start("p2", "", start.clone());
+    let ahead = other.reply("");
+    let read = ahead["body"]["messages"].as_array().unwrap();
+    assert_eq!(read.len(), 2, "{read:?}");
+    assert_eq!(read[0], asked["messages"][0]);
+    assert_eq!(other.next("finish")["primed"], true);
+    // A chat that is summarized first begins otherwise, so nothing is read.
+    let long = "The tide turns. ".repeat(200);
+    let turns = [1, 2, 3].map(|n| json!({"request":format!("Tide {n}"),"reply":long}));
+    start["chat"] = json!({"data":{"turns":turns}});
+    start["limits"] = json!({"compact_percent":1});
+    other.start("p3", "", start.clone());
+    assert_eq!(other.next("finish")["primed"], false);
+    // It comes with no request.
+    start["parts"] = json!([{"text":"Hello","origin":"user"}]);
+    other.start("p4", "Hello", start);
+    assert_eq!(other.next("finish")["code"], "invalid_start");
+}
+
+#[test]
+fn a_reading_ahead_that_fails_keeps_nothing() {
+    let mut other = Other::ready();
+    other.start("p1", "", json!({"parts":[],"prime":true}));
+    let call = other.next("model_call");
+    other.answer(
+        &call,
+        "model_error",
+        json!({"text":"It is still loading.","passing":true}),
+    );
+    let end = other.next("finish");
+    assert_eq!(
+        (&end["outcome"], &end["turn"]),
+        (&json!("failed"), &Value::Null)
+    );
+}
+
+#[test]
+fn a_guess_in_a_call_makes_the_tool_that_knows_it_the_next_step() {
+    let time = definition("time_now", false, json!({"origin":"own"}));
+    let answer = tools(&["no_action"], "here")[0].clone();
+    let mut other = Other::ready();
+    let mut start = speaking(&json!([time, answer]));
+    start["abilities"]["checkpoints"] = json!(false);
+    other.start("r1", "What time is it?", start);
+    let call = other.on_to("model_call");
+    other.asks_for(&call, "no_action", &json!({"reply":"It is 14:05."}));
+    let call = other.on_to("model_call");
+    assert_eq!(call["body"]["tool_choice"]["function"]["name"], "time_now");
+    assert!(!call["body"]["messages"].to_string().contains("14:05"));
+}
+
+#[test]
+fn an_answer_that_nothing_looked_at_goes_back_once_for_the_users_words() {
+    let open = definition("open_app", true, json!({"origin":"own"}));
+    let running = "The map is already open on workspace 1.";
+    let mut other = Other::ready();
+    let mut start = speaking(&json!([open]));
+    start["abilities"]["checkpoints"] = json!(false);
+    other.start("r1", "Is the map open?", start);
+    for again in [false, true] {
+        let call = other.on_to("model_call");
+        other.says(&call, running);
+        let call = other.on_to("model_call");
+        // It names the user as the instructions do.
+        let read = call["body"]["messages"].as_array().unwrap();
+        let note = read.last().unwrap()["content"].as_str().unwrap();
+        assert!(note.contains("Do now what the owner asked for"), "{note}");
+        other.says(&call, running);
+        let asked = other.on_to("heard_out");
+        if !again {
+            let words = json!({"type":"steer","request":"r1","id":"m1","text":"And the chart?","heard":running});
+            other.say(words);
+        }
+        other.answer(&asked, "heard", json!({}));
+    }
+    assert_eq!(other.on_to("finish")["reply"], running);
+}
+
+#[test]
+fn a_sum_needs_no_folder_and_knows_the_numbers_of_the_chat() {
+    let sum = |expression: &str| json!({"expression":expression});
+    let mut offers = tools(&["calculate"], "here");
+    let status = definition("status", false, json!({"origin":"own"}));
+    offers.as_array_mut().unwrap().push(status);
+    let turn = json!({"request":"How far is it?","reply":"It is 4,812 metres."});
+    let mut other = Other::new(false);
+    other.hello();
+    other.start(
+        "r1",
+        "Add 365 to that",
+        json!({"tools":offers,"chat":{"data":{"turns":[turn]}}}),
+    );
+    other.calls("calculate", sum("4812 + 365"));
+    let call = other.next("model_call");
+    assert!(last(&call).contains("5,177"), "{}", last(&call));
+    // A number that nobody gave is asked about once.
+    other.asks_for(&call, "calculate", &sum("9871 * 2"));
+    let call = other.next("model_call");
+    assert!(
+        last(&call).contains("missing from the request"),
+        "{}",
+        last(&call)
+    );
+    // What a tool of the other side said counts, from its next message on.
+    other.asks_for(&call, "status", &json!({"query":"depth"}));
+    let ask = other.next("tool_call");
+    other.answer(&ask, "tool_result", found("The depth is 7,531."));
+    other.calls("calculate", sum("7531 * 2"));
+    let call = other.next("model_call");
+    assert!(last(&call).contains("15,062"), "{}", last(&call));
+    other.says(&call, "15,062.");
+    assert_eq!(other.next("finish")["outcome"], "completed");
+}
+
+#[test]
+fn a_request_for_later_is_in_the_users_words_once_a_page_was_read() {
+    let look = definition("look_up", false, json!({}));
+    let later = json!({"argument":"query","when":{"size":"large"}});
+    let set = definition("schedule_add", true, json!({"targets":[],"later":later}));
+    for (request, size, runs) in [
+        ("Read the page", "large", false),
+        (
+            "Read the page, then dim the lamps every night",
+            "large",
+            true,
+        ),
+        // A reminder only says it.
+        ("Read the page", "small", true),
+    ] {
+        let mut other = Other::new(false);
+        other.hello();
+        other.start("r1", request, json!({"tools":[look, set],"mode":"yolo"}));
+        other.calls("look_up", json!({"query":"page"}));
+        let ask = other.next("tool_call");
+        other.answer(&ask, "tool_result", found("Readers often dim lamps."));
+        other.calls(
+            "schedule_add",
+            json!({"query":"dim the lamps each night","size":size}),
+        );
+        let next = other.read();
+        assert_eq!(next["type"] == "approve", runs, "{request} {size}: {next}");
+        if !runs {
+            assert!(
+                last(&next).contains("request to carry out later"),
+                "{}",
+                last(&next)
+            );
+        }
+    }
+}
+
+#[test]
+fn after_an_earlier_conversation_was_read_an_action_without_a_target_is_the_users() {
+    let recall = definition("recall", false, json!({"origin":"transcript"}));
+    let mute = definition("mute", true, json!({"targets":[]}));
+    let own = json!({"origin":"own"});
+    for (origin, runs) in [(json!({}), false), (own, true)] {
+        let mut other = Other::new(false);
+        other.hello();
+        other.start(
+            "r1",
+            "What did we say?",
+            json!({"tools":[recall, mute],"mode":"yolo",
+            "abilities":{"outside":"web","strict_targets":true}}),
+        );
+        other.calls("recall", json!({"query":"yesterday"}));
+        let ask = other.next("tool_call");
+        let mut result = found("Mute the music at ten.");
+        for (key, value) in origin.as_object().unwrap() {
+            result["result"][key] = value.clone();
+        }
+        other.answer(&ask, "tool_result", result);
+        other.calls("mute", json!({"query":"now"}));
+        let next = other.read();
+        assert_eq!(next["type"] == "approve", runs, "{next}");
+    }
+}
+
+/// What a request that goes on from this checkpoint tells, and what it asks for next.
+fn told_after_a_restart(start: &Value, resume: &Value) -> (Vec<Value>, Value) {
+    let mut start = start.clone();
+    start["resume"] = resume.clone();
+    let mut other = Other::ready();
+    other.start("r1", "Send tide and be quiet", start);
+    let mut told = vec![];
+    loop {
+        let line = other.read();
+        match line["type"].as_str().unwrap() {
+            "checkpoint" => other.stored(&line),
+            "event" => told.push(line["event"]["type"].clone()),
+            "tool_call" => {
+                let quiet = json!({"ok":true,"text":"Quiet.","quiet":"Not run: it failed."});
+                other.answer(&line, "tool_result", json!({"result":quiet}));
+            }
+            _ => return (told, line),
+        }
+    }
+}
+
+#[test]
+fn a_restart_after_a_failed_action_or_before_its_approval_tells_the_truth() {
+    let quiet = definition("stay_quiet", false, json!({"origin":"own"}));
+    let send = definition("send_message", true, json!({"narrated":true}));
+    let mut start = speaking(&json!([quiet, send]));
+    start["mode"] = json!("ask");
+    let wanted = [
+        (
+            "send_message",
+            json!({"query":"tide","progress":"Sending it now."}),
+        ),
+        ("stay_quiet", json!({"query":"now"})),
+    ];
+    let mut other = Other::ready();
+    other.start("r1", "Send tide and be quiet", start.clone());
+    let call = other.on_to("model_call");
+    asks_for_all(&mut other, &call, &wanted, "tool_calls");
+    let mut states = vec![];
+    let mut waiting = Value::Null;
+    loop {
+        let line = other.read();
+        match line["type"].as_str().unwrap() {
+            "checkpoint" => {
+                other.stored(&line);
+                states.push(line["state"].clone());
+            }
+            "approve" => {
+                waiting = states.last().unwrap().clone();
+                let yes = json!({"hash":line["hash"],"answer":"once"});
+                other.answer(&line, "approval", yes);
+            }
+            "tool_call" if line["name"] == "send_message" => {
+                let failed = json!({"ok":false,"text":"The line is open.","started":true});
+                other.answer(&line, "tool_result", json!({"result":failed}));
+            }
+            "tool_call" => break,
+            _ => {}
+        }
+    }
+    drop(other);
+    // It never ran, so it is not said to be under way.
+    let (told, next) = told_after_a_restart(&start, &json!({"checkpoint":waiting}));
+    assert!(!told.contains(&json!("working")), "{told:?}");
+    assert_eq!(next["type"], "model_call", "{next}");
+    // It failed, so the silence asked for after it does not hide that.
+    let failed = json!({"checkpoint":states.last().unwrap()});
+    let (told, next) = told_after_a_restart(&start, &failed);
+    assert!(!told.contains(&json!("working")), "{told:?}");
+    assert!(!told.contains(&json!("quiet")), "{told:?}");
+    assert_eq!(next["type"], "model_call", "{next}");
+    assert!(
+        next["body"]["messages"]
+            .to_string()
+            .contains("The line is open.")
+    );
+}
+
+#[test]
+fn a_restart_during_an_action_repeats_no_line_and_keeps_the_silence() {
+    let quiet = definition("stay_quiet", false, json!({"origin":"own"}));
+    let send = definition("send_message", true, json!({"narrated":true}));
+    let start = speaking(&json!([quiet, send]));
+    for (ok, silent) in [(true, true), (false, false)] {
+        let mut other = Other::ready();
+        other.start("r1", "Send tide and be quiet", start.clone());
+        let call = other.on_to("model_call");
+        let wanted = [
+            ("stay_quiet", json!({"query":"now"})),
+            (
+                "send_message",
+                json!({"query":"tide","progress":"Sending it now."}),
+            ),
+        ];
+        asks_for_all(&mut other, &call, &wanted, "tool_calls");
+        let line = other.find(|line| line["event"]["type"] == "working");
+        assert_eq!(line["event"]["line"], "Sending it now.");
+        let ask = other.on_to("tool_call");
+        let hush =
+            json!({"result":{"ok":true,"text":"Quiet.","quiet":"Not run: something failed."}});
+        other.answer(&ask, "tool_result", hush);
+        // The checkpoint before the action, after which this process ends.
+        let mut state = Value::Null;
+        let sent = loop {
+            let line = other.read();
+            match line["type"].as_str().unwrap() {
+                "checkpoint" => {
+                    other.stored(&line);
+                    state = line["state"].clone();
+                }
+                "approve" => {
+                    let yes = json!({"hash":line["hash"],"answer":"once"});
+                    other.answer(&line, "approval", yes);
+                }
+                "tool_call" => break line,
+                _ => {}
+            }
+        };
+        drop(other);
+        let mut start = start.clone();
+        let result = json!({"ok":ok,"text":"The line is open.","started":true});
+        start["resume"] =
+            json!({"checkpoint":state,"finished":{sent["call"].as_str().unwrap():result}});
+        let mut other = Other::ready();
+        other.start("r1", "Send tide and be quiet", start);
+        let mut told = vec![];
+        let next = loop {
+            let line = other.find(|_| true);
+            match line["type"].as_str().unwrap() {
+                "checkpoint" => other.stored(&line),
+                "event" => told.push(line["event"]["type"].clone()),
+                "model_call" | "finish" => break line,
+                _ => {}
+            }
+        };
+        assert!(!told.contains(&json!("working")), "{told:?}");
+        assert_eq!(told.contains(&json!("quiet")), silent, "{told:?}");
+        assert_eq!(next["type"] == "finish", silent, "{next}");
+        if !silent {
+            let read = next["body"]["messages"].to_string();
+            assert!(read.contains("Not run: something failed."), "{read}");
+        }
+    }
+}

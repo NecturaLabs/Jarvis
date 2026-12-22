@@ -23,6 +23,8 @@ pub(super) struct Speech {
     /// What was said of this answer before its connection was lost.
     #[serde(skip)]
     lost: String,
+    /// A sound plays that words between two calls would interrupt, so only a whole answer is said.
+    whole: bool,
     #[serde(skip)]
     answer: Answer,
 }
@@ -61,6 +63,7 @@ pub(super) struct Checks<'a> {
     pub(super) earlier: &'a str,
     /// The conversation, while a time or temperature could still be a guess.
     pub(super) guesses: Option<&'a Value>,
+    pub(super) unlooked: Unlooked,
     /// An answer may come as a `no_action` call.
     pub(super) replies: bool,
 }
@@ -90,6 +93,21 @@ impl Speech {
     }
     /// The user added words, so what was said before them may be said again.
     pub(super) fn steered(&mut self) {
+        *self = Self {
+            whole: self.whole,
+            ..Self::default()
+        };
+    }
+    /// A sound plays from here on.
+    pub(super) fn sounds(&mut self) {
+        self.whole = true;
+    }
+    /// The user wants no answer. What was said and not heard yet goes, but not a sound.
+    pub(super) fn quiet(&mut self, ui: &mut dyn Interaction) {
+        if !self.whole {
+            ui.emit(json!({"type":"hush"}));
+        }
+        ui.emit(json!({"type":"quiet"}));
         *self = Self::default();
     }
     /// What another process said since the checkpoint.
@@ -116,6 +134,9 @@ impl Speech {
 
     /// Take in a part of the message and say what is ready.
     pub(super) fn add(&mut self, delta: &Value, checks: &Checks<'_>, ui: &mut dyn Interaction) {
+        if self.whole {
+            return;
+        }
         let answer = &mut self.answer;
         let mut part = delta["content"].as_str().unwrap_or_default();
         if answer.source == Source::Reply {
@@ -233,7 +254,10 @@ impl Speech {
             if so_far.chars().count() > limit
                 || !checks.guard.speakable(so_far)
                 || is_offer(piece)
-                || checks.guesses.is_some_and(|asked| guessed(piece, asked))
+                || checks
+                    .guesses
+                    .is_some_and(|asked| guessed(piece, asked).is_some())
+                || checks.unlooked.note(piece).is_some()
             {
                 self.answer.waits = true;
                 return;

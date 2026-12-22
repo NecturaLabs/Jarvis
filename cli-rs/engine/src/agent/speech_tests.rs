@@ -31,6 +31,7 @@ fn write(speech: &mut Speech, text: &str, size: usize, ear: &mut Ear) {
         guard: &guard,
         earlier: "",
         guesses: None,
+        unlooked: Default::default(),
         replies: true,
     };
     let chars: Vec<char> = text.chars().collect();
@@ -150,6 +151,7 @@ fn another_process_goes_on_from_what_was_said_since_the_checkpoint() {
             beside: "",
             overheard: None,
             submission: Submission::default(),
+            ran: None,
         };
         let since = Since {
             said: said.iter().map(|text| (*text).to_owned()).collect(),
@@ -291,6 +293,7 @@ fn a_restart_after_words_over_an_answer_keeps_the_words_and_no_quote() {
             beside: "",
             overheard: None,
             submission: Submission::default(),
+            ran: None,
         };
         let since = Since {
             steers: vec!["And low tide?".into()],
@@ -421,6 +424,7 @@ fn a_changed_checkpoint_puts_no_words_in_a_stopped_answer() {
             beside: "",
             overheard: None,
             submission: Submission::default(),
+            ran: None,
         };
         let stop = AtomicBool::new(true);
         let ended = rt.resume(state, Since::default(), asked, &stop, &mut Ear::default());

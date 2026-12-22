@@ -53,6 +53,8 @@ pub struct Call<'a> {
     pub reviewed: bool,
     /// The mode answers permission questions with yes.
     pub automatic: bool,
+    /// It was among the last calls given to `Tools::ahead`.
+    pub early: bool,
 }
 
 /// What runs the tools. It checks its own boundaries before it acts, and after every answer to
@@ -66,6 +68,13 @@ pub trait Tools {
         cancel: &AtomicBool,
         approve: &mut dyn FnMut(Value) -> String,
     ) -> Result<Value>;
+    /// Look-ups that `execute` is asked for next, in this order. A program that can begin all of them
+    /// at once.
+    fn ahead(&mut self, _calls: &[Call<'_>]) {}
+    /// The arguments in the start of a call that the length limit cut, if that start can stand alone.
+    fn whole_part(&self, _name: &str, _arguments: &str) -> Option<Value> {
+        None
+    }
     /// A command of this request built this file, so a preview may open it.
     fn built(&mut self, output: &str);
     /// Read a web page. The searches it may fall back on count towards the request's limit.
@@ -119,6 +128,14 @@ pub trait Workspace {
     fn automatic_file_command(&self, args: &Value) -> bool;
     /// Whether this value appears in text the user did not write.
     fn named_outside(&self, value: &str, outside: &[String]) -> bool;
+    /// Whether the user said the numbers and choices of this call, or one of `before` was the same.
+    fn said(&self, _args: &Value, _before: &[Value]) -> bool {
+        false
+    }
+    /// Whether at least half the words of this text are the user's.
+    fn mostly_said(&self, _text: &str) -> bool {
+        false
+    }
     fn document_allowed(&self, args: &Value, outside: &[String]) -> bool;
     fn starts_project(&self, path: &str) -> bool;
     /// One name for a file, however its path is written.

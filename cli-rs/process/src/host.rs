@@ -10,12 +10,12 @@ use jarvis_engine::{
     Abilities, Call, Clock, Conversation, Host, Interaction, Model, ModelError, Original,
     SearchLimits, Settings, Steer, Store, Tools, Workspace, agent::named, tools,
 };
-use jarvis_local::Local;
+use jarvis_local::{Local, Numbers};
 use serde_json::{Map, Value, json};
 use std::{
     any::Any,
     cell::RefCell,
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashSet, VecDeque},
     hash::{BuildHasher, RandomState},
     path::PathBuf,
     sync::{
@@ -70,6 +70,10 @@ pub struct Program {
     speaks: bool,
     /// Whom the instructions work for.
     person: String,
+    /// The numbers given in the request, for sums where there is no folder.
+    numbers: Numbers,
+    /// Calls that began together, in the order their results are asked for.
+    begun: VecDeque<Result<String, Value>>,
 }
 
 impl Program {
@@ -117,18 +121,40 @@ impl Program {
             summarized: RefCell::default(),
             speaks: abilities.speaks,
             person: abilities.person.clone(),
+            numbers: Numbers::default(),
+            begun: VecDeque::new(),
         })
     }
 
     /// Have the other side run a tool. Without an answer nobody knows what became of it.
+    fn numbers(&mut self) -> &mut Numbers {
+        match &mut self.local {
+            Some(local) => local.numbers(),
+            None => &mut self.numbers,
+        }
+    }
+    /// The model reads this result next, and may work with its numbers.
+    fn read(&mut self, result: &Value) {
+        if result["ok"] == true {
+            let text = result["text"].as_str().unwrap_or_default().to_owned();
+            self.numbers().stage(&text);
+        }
+    }
     fn there(&self, call: &Call<'_>) -> Value {
         self.send(call).unwrap_or_else(|refused| refused)
     }
     /// The same. An error is the result of a call that the other side never got.
     fn send(&self, call: &Call<'_>) -> Result<Value, Value> {
+        self.pose(call).map(|id| self.answer(&id))
+    }
+    /// Only begin it.
+    fn pose(&self, call: &Call<'_>) -> Result<String, Value> {
+        let stopped = || {
+            json!({"ok":false,"started":false,"reason":"cancelled",
+                "text":"Stopped before it began."})
+        };
         if self.link.cancel.load(Ordering::Acquire) {
-            return Err(json!({"ok":false,"started":false,"reason":"cancelled",
-                "text":"Stopped before it began."}));
+            return Err(stopped());
         }
         let ask = json!({"call":self.link.call(),"approved":self.link.approved(),"name":call.name,"args":call.args,
             "outside":call.outside,"reviewed":call.reviewed,"automatic":call.automatic});
@@ -136,21 +162,35 @@ impl Program {
             return Err(json!({"ok":false,"started":false,"reason":"too_large",
                 "text":"Not done: this call is too long."}));
         }
-        let answer = self
-            .link
-            .ask("tool_call", ask, None, SETTLE, false, |message| {
-                let Message::ToolResult { result, .. } = message else {
-                    return None;
-                };
-                Some(result)
-            });
-        Ok(answer.map_or_else(
+        self.link.pose("tool_call", ask).ok_or_else(stopped)
+    }
+    fn answer(&self, id: &str) -> Value {
+        let answer = self.link.answer(id, None, SETTLE, false, |message| {
+            let Message::ToolResult { result, .. } = message else {
+                return None;
+            };
+            Some(result)
+        });
+        answer.map_or_else(
             || {
                 json!({"ok":false,"started":true,"uncertain":true,"reason":"cancelled",
                     "text":"Stopped. Its result is unknown."})
             },
             received,
-        ))
+        )
+    }
+    /// The pieces of text from outside that the other side was not told yet. An empty one only says
+    /// that some was lost.
+    fn untold(&self, outside: &[String]) -> (HashSet<u64>, Vec<String>) {
+        let mut new = HashSet::new();
+        let mut pieces = vec![];
+        for text in outside.iter().filter(|text| !text.is_empty()) {
+            let mark = self.marks.hash_one(text);
+            if !self.told.contains(&mark) && new.insert(mark) {
+                pieces.push(text.clone());
+            }
+        }
+        (new, pieces)
     }
 }
 
@@ -338,6 +378,9 @@ impl Tools for Program {
         cancel: &AtomicBool,
         approve: &mut dyn FnMut(Value) -> String,
     ) -> Result<Value> {
+        if call.name == "calculate" && self.local.is_none() && self.here.contains(call.name) {
+            return Ok(self.numbers.answer(call.args));
+        }
         let local = self
             .local
             .as_mut()
@@ -350,15 +393,14 @@ impl Tools for Program {
                     "text":"Commands are blocked for this request."}),
                 );
             }
-            // Each piece of text from outside crosses once. An empty one only says that some was lost.
-            let mut new = HashSet::new();
-            let mut outside = vec![];
-            for text in call.outside.iter().filter(|text| !text.is_empty()) {
-                let mark = self.marks.hash_one(text);
-                if !self.told.contains(&mark) && new.insert(mark) {
-                    outside.push(text.clone());
-                }
+            if call.early
+                && let Some(begun) = self.begun.pop_front()
+            {
+                let result = begun.map_or_else(|refused| refused, |id| self.answer(&id));
+                self.read(&result);
+                return Ok(result);
             }
+            let (new, outside) = self.untold(call.outside);
             let sent = self.send(&Call {
                 outside: &outside,
                 ..call
@@ -368,6 +410,7 @@ impl Tools for Program {
             }
             let result = sent.unwrap_or_else(|refused| refused);
             self.no_commands |= command && result["reason"] == "denied";
+            self.read(&result);
             return Ok(result);
         };
         let (name, args, outside) = (call.name, call.args, call.outside);
@@ -414,6 +457,34 @@ impl Tools for Program {
         }
         Ok(result)
     }
+    fn ahead(&mut self, calls: &[Call<'_>]) {
+        self.begun.clear();
+        for call in calls {
+            let (new, outside) = self.untold(call.outside);
+            let posed = self.pose(&Call {
+                outside: &outside,
+                ..*call
+            });
+            if posed.is_ok() {
+                self.told.extend(new);
+            }
+            self.begun.push_back(posed);
+        }
+    }
+    fn whole_part(&self, name: &str, arguments: &str) -> Option<Value> {
+        let ask = json!({"name":name,"arguments":arguments});
+        if !Link::fits("cut_call", &ask) {
+            return None;
+        }
+        self.link
+            .ask("cut_call", ask, None, Duration::ZERO, false, |message| {
+                let Message::CutArgs { args, .. } = message else {
+                    return None;
+                };
+                Some(args.map(Value::Object))
+            })
+            .flatten()
+    }
     fn built(&mut self, output: &str) {
         self.link
             .tell("event", json!({"event":{"type":"built","path":output}}));
@@ -430,6 +501,7 @@ impl Tools for Program {
             outside: &[],
             reviewed: false,
             automatic: false,
+            early: false,
         });
         for _ in 0..result["searches"].as_u64().unwrap_or(0).min(3) {
             searches.record("web_search", result["ok"] == true);
@@ -481,18 +553,27 @@ impl Workspace for Program {
         self.owner.clear();
         self.told.clear();
         self.no_commands = false;
+        self.numbers = Numbers::default();
         if let Some(local) = &mut self.local {
             local.begin_turn();
+        }
+        // What was said before is known to the model as well.
+        let messages = self.conv.messages(usize::MAX);
+        let numbers = self.numbers();
+        for message in messages.iter().rev() {
+            numbers.earlier(message["content"].as_str().unwrap_or_default());
         }
     }
     fn user_words(&mut self, words: &str) {
         self.owner.push('\n');
         self.owner.push_str(words);
+        self.numbers.add(words);
         if let Some(local) = &mut self.local {
             local.user_words(words);
         }
     }
     fn begin_message(&mut self) {
+        self.numbers.next_message();
         if let Some(local) = &mut self.local {
             local.begin_message();
         }
@@ -542,6 +623,13 @@ impl Workspace for Program {
     }
     fn named_outside(&self, value: &str, outside: &[String]) -> bool {
         jarvis_local::from_outside(value, &self.owner, outside)
+    }
+    fn said(&self, args: &Value, before: &[Value]) -> bool {
+        jarvis_local::repeats(args, before, &self.owner)
+            || jarvis_local::owns_effect(args, &self.owner)
+    }
+    fn mostly_said(&self, text: &str) -> bool {
+        jarvis_local::owned(text, &self.owner, false)
     }
     fn document_allowed(&self, args: &Value, outside: &[String]) -> bool {
         fn named(value: &Value, check: &dyn Fn(&str) -> bool) -> bool {
@@ -609,6 +697,7 @@ impl Workspace for Program {
             outside: seen,
             reviewed: false,
             automatic: false,
+            early: false,
         })
     }
     fn has_scratch(&self) -> bool {

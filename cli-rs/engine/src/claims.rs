@@ -45,8 +45,16 @@ pub struct Guard {
     built: bool,
     /// The page was opened in a browser and answered.
     watched: bool,
+    /// Tools that acted, and those that were tried to, by name.
+    #[serde(default)]
+    won: BTreeSet<String>,
+    #[serde(default)]
+    lost: BTreeSet<String>,
     #[serde(skip)]
     pub given: crate::Given,
+    /// Answers are in another language, and say this of an action that did not go through.
+    #[serde(skip)]
+    pub status: Option<crate::Status>,
 }
 
 const SCOPE: &str = "Report what the runner observed and what remains unchecked. Use exact measurements and exit codes. Avoid general verification claims.";
@@ -174,6 +182,29 @@ impl Guard {
         }
     }
 
+    /// Count an action that was tried, also one that was refused.
+    pub fn tried(&mut self, name: &str, result: &Value) {
+        if result["ok"] == true && result["uncertain"] != true {
+            self.won.insert(name.to_owned());
+        } else {
+            self.lost.insert(name.to_owned());
+        }
+    }
+
+    /// What an answer in another language has to say of the actions, whatever it claims.
+    fn standing(&self) -> Option<&str> {
+        let lines = self.status.as_ref()?;
+        if self.uncertain {
+            Some(&lines.maybe)
+        } else if self.lost.is_subset(&self.won) {
+            None
+        } else if self.won.is_empty() {
+            Some(&lines.undone)
+        } else {
+            Some(&lines.not_all)
+        }
+    }
+
     /// What was seen of the work, for whoever decides on it without the model's own words.
     pub fn seen(&self) -> Value {
         let mut failed: Vec<_> = self
@@ -188,13 +219,27 @@ impl Guard {
 
     pub fn review(&self, reply: &str) -> Result<String, String> {
         let words = visible(reply, false);
-        self.check(&words)?;
-        Ok(self.with_site(words))
+        if self.status.is_none() || self.won.is_empty() || self.uncertain {
+            self.check(&words)?;
+        }
+        let words = self.with_site(words);
+        Ok(match self.standing() {
+            Some(line) => format!("{words} {line}"),
+            None => words,
+        })
     }
 
     /// The answer after two corrections: the model's own words, with what they could not show.
     /// Words about work that never happened are not repeated.
     pub fn caveat(&self, reply: &str) -> String {
+        if let Some(lines) = &self.status {
+            let line = if self.uncertain {
+                &lines.maybe
+            } else {
+                &lines.undone
+            };
+            return line.clone();
+        }
         let words = visible(reply, false);
         let prose = code().replace_all(&words, "`code`");
         if words.is_empty()
@@ -261,6 +306,38 @@ impl Guard {
     /// Whether words tell of something done.
     pub(crate) fn claims(&self, words: &str) -> bool {
         claimed_deeds(words, self.worked) > 0
+    }
+
+    /// A line the model wrote about its work, as it can be said aloud while a call runs, or why not.
+    pub(crate) fn sayable(&self, line: &str) -> Result<String, &'static str> {
+        const MOST: usize = jarvis_contracts::LIMITS
+            .at("progress_line")
+            .at("characters")
+            .whole();
+        // Read out, these would be a page's text, not the model's.
+        let not_said = pattern!(r"(?i)https?://|www\.|[<>{}\[\]`]");
+        let line = pattern!(r"[\p{C}\p{Z}]").replace_all(line, " ");
+        let mut line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if let Some((most, _)) = line.char_indices().nth(MOST) {
+            // Only its whole sentences that fit.
+            line.truncate(most);
+            line.push(' ');
+            let mut end = 0;
+            while let Some(next) = crate::sentences::sentence_end(&line, end) {
+                end = next;
+            }
+            line.truncate(line[..end].trim_end().len());
+            if line.is_empty() {
+                return Err("too long");
+            }
+        }
+        if not_said.is_match(&line) || visible(&line, false) != line {
+            return Err("an address or markup");
+        }
+        if claimed_deeds(&line, false) > self.wins {
+            return Err("claims a deed");
+        }
+        Ok(line)
     }
 
     /// A preview is replaceable. Wait for final review when a checked URL must lead the reply.

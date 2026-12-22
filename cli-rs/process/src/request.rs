@@ -8,8 +8,8 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use jarvis_engine::{
     Conversation, Submission,
-    agent::{Asked, Runtime, Since, Unreadable, overheard, shorten},
-    conversation::chat_field,
+    agent::{Asked, Ran, Runtime, Since, Unreadable, overheard, shorten},
+    conversation::{Forgotten, chat_field},
     given::{Given, OWN},
 };
 use serde_json::{Map, Value, json};
@@ -20,6 +20,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 /// Boundaries of this process never fall away, so the mode that lifts them does not exist here.
@@ -27,18 +28,27 @@ const MODES: [&str; 5] = ["ask", "auto_edit", "plan", "read_only", "yolo"];
 
 pub fn run(start: Start, place: Option<&Place>, link: &Arc<Link>) -> Value {
     match prepare(start, place, link) {
-        Ok((mut rt, ask)) => {
+        Ok((mut rt, ask, forgotten)) => {
             let turns = rt.host.conv.turns().len();
             let private = ask.private;
-            let mut compacted = None;
-            let result = match &ask.compact {
-                Some(focus) => summarize(&mut rt, focus, link).map(|done| {
-                    compacted = Some(done);
+            let mut did = Map::new();
+            if let Some(gone) = forgotten {
+                did.insert("forgotten".into(), json!(gone));
+            }
+            let result = if let Some(focus) = &ask.compact {
+                summarize(&mut rt, focus, link).map(|done| {
+                    did.insert("compacted".into(), json!(done));
                     String::new()
-                }),
-                None => carry_out(&mut rt, ask, link),
+                })
+            } else if ask.prime {
+                read_ahead(&mut rt, link).map(|done| {
+                    did.insert("primed".into(), json!(done));
+                    String::new()
+                })
+            } else {
+                carry_out(&mut rt, ask, link)
             };
-            ended(&rt, result, turns, private, compacted, link)
+            ended(&rt, result, turns, private, did, link)
         }
         Err(error) => {
             let why: String = format!("{error:#}").chars().take(1000).collect();
@@ -50,6 +60,8 @@ pub fn run(start: Start, place: Option<&Place>, link: &Arc<Link>) -> Value {
 /// The request itself, once everything around it is set up.
 struct Ask {
     compact: Option<String>,
+    /// Only the model reads ahead.
+    prime: bool,
     words: Words,
     /// Only words heard in the computer's own sound ask for it.
     overheard: bool,
@@ -57,6 +69,7 @@ struct Ask {
     /// Some of it is from the user's own files, commands or conversations.
     private: bool,
     resume: Option<(Value, Since)>,
+    ran: Option<Ran>,
 }
 
 fn name(text: &str, most: usize) -> bool {
@@ -70,7 +83,7 @@ fn prepare(
     mut start: Start,
     place: Option<&Place>,
     link: &Arc<Link>,
-) -> Result<(Runtime<Program>, Ask)> {
+) -> Result<(Runtime<Program>, Ask, Option<Forgotten>)> {
     ensure!(name(&start.request, 64), "Invalid request name");
     ensure!(name(&start.session, 128), "Invalid session name");
     ensure!(MODES.contains(&start.mode.as_str()), "Unknown mode");
@@ -99,15 +112,24 @@ fn prepare(
     );
     let given = defined(&mut start.tools)?;
     let here = offered(&start.tools, &given, place)?;
-    let conv = conversation(&mut start)?;
+    let mut conv = conversation(&mut start)?;
+    let forgotten = conv.forget(
+        Duration::from_millis(start.chat.idle_ms),
+        Duration::from_secs(start.limits.forget_after),
+        Duration::from_secs(start.limits.forget_outside_after),
+    );
     let compact = start.compact.take();
+    let alone = compact.is_some() || start.prime;
+    let nothing = start.parts.is_empty()
+        && start.pictures.is_empty()
+        && start.resume.is_none()
+        && start.ran.is_none();
     ensure!(
-        compact.is_none()
-            || start.parts.is_empty() && start.pictures.is_empty() && start.resume.is_none(),
-        "A summary comes with no request"
+        !alone || nothing && !(compact.is_some() && start.prime),
+        "A summary or reading ahead comes with no request"
     );
     let only_heard = start.overheard();
-    let mut words = if compact.is_some() {
+    let mut words = if alone {
         Default::default()
     } else {
         words(&start.parts)?
@@ -124,12 +146,24 @@ fn prepare(
     };
     let ask = Ask {
         compact,
+        prime: start.prime,
         words,
         overheard: only_heard,
         pictures: std::mem::take(&mut start.pictures),
         private: start.parts.iter().any(private),
         resume: start.resume.take().map(taken_up),
+        ran: start.ran.take().map(|ran| Ran {
+            name: ran.name,
+            args: ran.args.into(),
+            result: received(ran.result),
+        }),
     };
+    ensure!(
+        ask.ran.as_ref().is_none_or(|ran| ask.resume.is_none()
+            && start.tools.iter().any(|tool| tool.name == ran.name)
+            && given.defined(&ran.name).is_some()),
+        "A call that ran before a new request is one of the defined tools it offers"
+    );
     let abilities = std::mem::take(&mut start.abilities);
     let (mode, effort) = (start.mode.clone(), start.effort.clone());
     let (window, vision, model) = (start.window, start.vision, start.model.clone());
@@ -151,7 +185,7 @@ fn prepare(
     rt.context = window;
     rt.vision = vision;
     rt.selected = model;
-    Ok((rt, ask))
+    Ok((rt, ask, forgotten))
 }
 
 fn taken_up(resume: Resume) -> (Value, Since) {
@@ -209,7 +243,7 @@ fn offered(offers: &[Offer], given: &Given, place: Option<&Place>) -> Result<BTr
             "Tool {name:?} cannot run in this process"
         );
         ensure!(
-            place.is_some(),
+            place.is_some() || name == "calculate",
             "Tool {name:?} needs the folder this process was not started with"
         );
         here.insert(name.to_owned());
@@ -297,7 +331,7 @@ fn conversation(start: &mut Start) -> Result<Conversation> {
             "plan" => value
                 .as_array()
                 .is_some_and(|rows| rows.iter().all(Value::is_object)),
-            "touched" => value
+            "touched" | "groups" => value
                 .as_array()
                 .is_some_and(|rows| rows.iter().all(Value::is_string)),
             "turns" => value.as_array().is_some_and(|rows| rows.iter().all(turn)),
@@ -330,6 +364,15 @@ fn summarize(rt: &mut Runtime<Program>, focus: &str, link: &Arc<Link>) -> Result
     Ok(done)
 }
 
+/// Have the model read what the next request begins with. False when that will change first.
+fn read_ahead(rt: &mut Runtime<Program>, link: &Arc<Link>) -> Result<bool> {
+    let mut page = Page {
+        link: link.clone(),
+        checkpoints: false,
+    };
+    rt.prime(&link.cancel, &mut page)
+}
+
 fn carry_out(rt: &mut Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Result<String> {
     let mut page = Page {
         link: link.clone(),
@@ -345,6 +388,7 @@ fn carry_out(rt: &mut Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Result<St
             pictures: ask.pictures,
             originals: vec![],
         },
+        ran: ask.ran,
     };
     match ask.resume {
         Some((state, since)) => rt.resume(state, since, asked, &link.cancel, &mut page),
@@ -358,7 +402,7 @@ fn ended(
     result: Result<String>,
     turns: usize,
     private: bool,
-    compacted: Option<bool>,
+    did: Map<String, Value>,
     link: &Arc<Link>,
 ) -> Value {
     let is = |flag: &AtomicBool| flag.load(Ordering::Acquire);
@@ -387,8 +431,8 @@ fn ended(
             json!({"outcome":"failed","code":code,"error":error.to_string()})
         }
     };
-    if let Some(done) = compacted {
-        out["compacted"] = json!(done);
+    for (key, what) in did {
+        out[key] = what;
     }
     out["turn"] = json!(rt.host.conv.turns().get(turns));
     if private && out["turn"].is_object() {
@@ -408,6 +452,7 @@ fn ended(
         "compact_meta",
         "plan",
         "touched",
+        "groups",
     ];
     let chat: Map<String, Value> = keys
         .into_iter()

@@ -3,7 +3,7 @@ use crate::messages::{Message, Start, VERSION};
 use jarvis_engine::{Origin, Steer};
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io::{BufRead, Read, StdoutLock, Write},
     process::ExitCode,
     sync::{
@@ -47,6 +47,8 @@ struct Open {
     /// The request before. Words for it may still be on their way.
     last: Option<String>,
     questions: HashSet<String>,
+    /// Answers to questions that nobody waits for yet.
+    early: HashMap<String, Message>,
     /// Questions the engine no longer waits for.
     withdrawn: HashSet<String>,
     steers: Vec<(String, Steer)>,
@@ -198,6 +200,7 @@ impl Link {
         fields["type"] = json!("finish");
         fields["request"] = json!(request);
         self.confirm();
+        self.withdraw(None);
         let mut open = held(&self.open);
         *open = Open {
             greeted: true,
@@ -249,19 +252,21 @@ impl Link {
         std::mem::take(&mut held(&self.open).approved)
     }
 
-    /// Ask the other side something and hand each answer to `take`, until it returns a value.
-    /// Without one in time, or after a stop, the question is withdrawn. `settle` is how long an
-    /// answer may still come then, for work that was already under way. With `yields`, words that
-    /// the user adds withdraw it as well.
-    pub fn ask<T>(
-        &self,
-        kind: &str,
-        mut fields: Value,
-        wait: Option<Duration>,
-        settle: Duration,
-        yields: bool,
-        mut take: impl FnMut(Message) -> Option<T>,
-    ) -> Option<T> {
+    /// No answer is needed any more to what is still open, but for the question that waits.
+    fn withdraw(&self, waits: Option<&str>) {
+        let mut open = held(&self.open);
+        let ids = open.questions.extract_if(|id| Some(id.as_str()) != waits);
+        let ids: Vec<_> = ids.collect();
+        open.withdrawn.extend(ids.iter().cloned());
+        drop(open);
+        for id in ids {
+            self.tell("cancel", json!({"id":id}));
+        }
+    }
+
+    /// Send a question. Its answer can be taken later, beside those of others. None if the request
+    /// ends anyway.
+    pub fn pose(&self, kind: &str, mut fields: Value) -> Option<String> {
         if self.cancel.load(Ordering::Acquire) {
             return None;
         }
@@ -274,16 +279,50 @@ impl Link {
             held(&self.open).questions.remove(&id);
             return None;
         }
+        Some(id)
+    }
+
+    /// Ask the other side something and wait for the answer (`answer`).
+    pub fn ask<T>(
+        &self,
+        kind: &str,
+        fields: Value,
+        wait: Option<Duration>,
+        settle: Duration,
+        yields: bool,
+        take: impl FnMut(Message) -> Option<T>,
+    ) -> Option<T> {
+        let id = self.pose(kind, fields)?;
+        self.answer(&id, wait, settle, yields, take)
+    }
+
+    /// Hand each answer to a question to `take`, until it returns a value. Without one in time, or after a stop, the question is withdrawn. `settle` is how long an
+    /// answer may still come then, for work that was already under way. With `yields`, words that
+    /// the user adds withdraw it as well.
+    pub fn answer<T>(
+        &self,
+        id: &str,
+        wait: Option<Duration>,
+        settle: Duration,
+        yields: bool,
+        mut take: impl FnMut(Message) -> Option<T>,
+    ) -> Option<T> {
         let mut end = wait.map(|wait| Instant::now() + wait);
         let mut settling = false;
         // When the other side last said that it had not begun.
         let mut idle = Instant::now();
         let inbox = held(&self.inbox);
+        let early = held(&self.open).early.remove(id);
+        if let Some(value) = early.and_then(&mut take) {
+            held(&self.open).questions.remove(id);
+            return Some(value);
+        }
         loop {
             if yields && self.steering() {
                 break;
             }
             if !settling && self.cancel.load(Ordering::Acquire) {
+                self.withdraw(Some(id));
                 self.tell("cancel", json!({"id":id}));
                 settling = true;
                 end = Some(Instant::now() + settle);
@@ -307,8 +346,14 @@ impl Link {
                 }
                 Ok(Incoming::Answer(to, message)) if to == id => {
                     if let Some(value) = take(message) {
-                        held(&self.open).questions.remove(&id);
+                        held(&self.open).questions.remove(id);
                         return Some(value);
+                    }
+                }
+                Ok(Incoming::Answer(to, message)) => {
+                    let mut open = held(&self.open);
+                    if open.questions.contains(&to) {
+                        open.early.insert(to, message);
                     }
                 }
                 Ok(_) => {}
@@ -318,8 +363,8 @@ impl Link {
             }
         }
         let mut open = held(&self.open);
-        open.questions.remove(&id);
-        open.withdrawn.insert(id.clone());
+        open.questions.remove(id);
+        open.withdrawn.insert(id.to_owned());
         drop(open);
         if !settling {
             self.tell("cancel", json!({"id":id}));
@@ -420,6 +465,7 @@ impl Link {
             | Message::ModelWaits { request, id }
             | Message::Heard { request, id, .. }
             | Message::Saved { request, id }
+            | Message::CutArgs { request, id, .. }
             | Message::Pages { request, id, .. }
             | Message::Checked { request, id, .. }
             | Message::Approval { request, id, .. } => (request, Some(id)),

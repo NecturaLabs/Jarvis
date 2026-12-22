@@ -71,12 +71,31 @@ pub(super) struct Turn {
     pub(super) reviewed: bool,
     /// The answer gave a figure without a look-up, so the next step has to call a tool.
     pub(super) must_look: bool,
+    /// The one tool to call then.
+    #[serde(default)]
+    pub(super) look_with: Option<String>,
+    /// An answer told what nothing had looked at, or asked what a try would have shown, and went
+    /// back for that. Once for the user's words.
     pub(super) guess_asked: bool,
+    /// A tool was called, and one that acts.
+    #[serde(default)]
+    pub(super) looked: bool,
+    #[serde(default)]
+    pub(super) tried: bool,
+    /// Actions that ran before any text from outside came in: the name and the arguments.
+    #[serde(default)]
+    pub(super) before: Vec<(String, Value)>,
+    /// A tool brought the text of an earlier conversation.
+    #[serde(default)]
+    pub(super) transcript: bool,
     /// How the model came to its latest reply.
     pub(super) thought: String,
     pub(super) stop: Option<String>,
     pub(super) inspection_only: bool,
     pub(super) rejected_batches: u8,
+    /// Look-ups on the web that brought something.
+    #[serde(default)]
+    pub(super) lookups: usize,
     /// No step or call is left for more work.
     #[serde(default)]
     pub(super) over: bool,
@@ -122,6 +141,11 @@ impl Turn {
                 self.seen.insert(key)
             }
         }
+    }
+
+    /// Whether this call of a defined tool would be the same as an earlier one.
+    pub(super) fn made(&self, name: &str, args: &Value) -> bool {
+        self.seen.contains(&digest(&format!("{name}:{args}")))
     }
 
     /// The call was not made after all, so it is not made again when it comes once more.
@@ -436,6 +460,7 @@ impl Turn {
         self.released.clear();
         self.searches = SearchLimits::default();
         self.edit_requested = None;
+        self.guess_asked = false;
     }
     pub(super) fn vetoed(&self, name: &str) -> bool {
         matches!(

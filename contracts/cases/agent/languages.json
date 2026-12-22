@@ -1,0 +1,273 @@
+[
+  {
+    "name": "an action that began and failed is not done",
+    "request": "Send it to the harbour",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "harbour"
+        }
+      },
+      "Enviado."
+    ],
+    "results": [
+      {
+        "text": "The server refused it.",
+        "ok": false
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "answer": "Enviado. Eso no se hizo."
+    },
+    "status": {
+      "maybe": "No estoy seguro de que eso se haya hecho.",
+      "not_all": "No se hizo todo.",
+      "undone": "Eso no se hizo."
+    },
+    "python": {
+      "expect": {
+        "answer": "Enviado."
+      },
+      "why": "The engine wins: an action that began and failed is not done."
+    }
+  },
+  {
+    "name": "an action that failed is told of in the language of the answer",
+    "request": "Send it to the harbour",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "harbour"
+        }
+      },
+      "Enviado."
+    ],
+    "results": [
+      {
+        "text": "The line is down.",
+        "ok": false,
+        "started": false
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "answer": "Enviado. Eso no se hizo."
+    },
+    "status": {
+      "maybe": "No estoy seguro de que eso se haya hecho.",
+      "not_all": "No se hizo todo.",
+      "undone": "Eso no se hizo."
+    }
+  },
+  {
+    "name": "one of two that failed too",
+    "request": "Send it to the harbour and the pier",
+    "tools": [
+      "send",
+      "save"
+    ],
+    "model": [
+      {
+        "calls": [
+          {
+            "call": "send",
+            "args": {
+              "target": "harbour"
+            }
+          },
+          {
+            "call": "save",
+            "args": {
+              "target": "pier"
+            }
+          }
+        ]
+      },
+      "Listo."
+    ],
+    "results": [
+      {
+        "text": "Sent."
+      },
+      {
+        "text": "The disk is full.",
+        "ok": false,
+        "started": false
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send",
+        "save"
+      ],
+      "answer": "Listo. No se hizo todo."
+    },
+    "status": {
+      "maybe": "No estoy seguro de que eso se haya hecho.",
+      "not_all": "No se hizo todo.",
+      "undone": "Eso no se hizo."
+    }
+  },
+  {
+    "name": "and one of which nobody knows",
+    "request": "Send it to the harbour",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "harbour"
+        }
+      },
+      "Listo."
+    ],
+    "results": [
+      {
+        "text": "No answer came.",
+        "ok": false,
+        "uncertain": true
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "answer": "Listo. No estoy seguro de que eso se haya hecho."
+    },
+    "status": {
+      "maybe": "No estoy seguro de que eso se haya hecho.",
+      "not_all": "No se hizo todo.",
+      "undone": "Eso no se hizo."
+    }
+  },
+  {
+    "name": "a second try that worked leaves nothing to tell",
+    "request": "Send it to the harbour",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "harbour"
+        }
+      },
+      {
+        "call": "send",
+        "args": {
+          "target": "the harbour"
+        }
+      },
+      "Listo."
+    ],
+    "results": [
+      {
+        "text": "The line is down.",
+        "ok": false,
+        "started": false
+      },
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send",
+        "send"
+      ],
+      "answer": "Listo."
+    },
+    "status": {
+      "maybe": "No estoy seguro de que eso se haya hecho.",
+      "not_all": "No se hizo todo.",
+      "undone": "Eso no se hizo."
+    }
+  },
+  {
+    "name": "nor does an answer without actions",
+    "request": "When is high tide?",
+    "tools": [
+      "look_up"
+    ],
+    "model": [
+      {
+        "call": "look_up",
+        "args": {
+          "target": "tide"
+        }
+      },
+      "A las nueve."
+    ],
+    "results": [
+      {
+        "text": "High at nine."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "look_up"
+      ],
+      "answer": "A las nueve."
+    },
+    "status": {
+      "maybe": "No estoy seguro de que eso se haya hecho.",
+      "not_all": "No se hizo todo.",
+      "undone": "Eso no se hizo."
+    }
+  },
+  {
+    "name": "said aloud it comes last",
+    "request": "Send it to the harbour",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "harbour"
+        }
+      },
+      "Enviado. Hasta luego."
+    ],
+    "results": [
+      {
+        "text": "The line is down.",
+        "ok": false,
+        "started": false
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "answer": "Enviado. Hasta luego. Eso no se hizo.",
+      "said": [
+        "Enviado.",
+        "Hasta luego. Eso no se hizo."
+      ]
+    },
+    "speaks": true,
+    "status": {
+      "maybe": "No estoy seguro de que eso se haya hecho.",
+      "not_all": "No se hizo todo.",
+      "undone": "Eso no se hizo."
+    }
+  }
+]

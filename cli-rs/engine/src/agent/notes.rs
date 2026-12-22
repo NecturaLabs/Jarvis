@@ -93,8 +93,14 @@ pub fn without_heard(text: &str) -> Option<String> {
     note.starts_with(HEARD)
         .then(|| format!("{NOTED} {HEARD_SOME}"))
 }
+/// No look-up is left. The same for the call that comes too late.
+pub const LOOKED_ENOUGH: &str = TEXTS.at("request").at("looked_enough").words();
 /// The result of a call that the user's words came before.
 pub const STEERED_FIRST: &str = TEXTS.at("request").at("words_first").words();
+
+/// An answer said that a program is open, or asked what was meant, before anything was tried.
+pub const UNLOOKED: &str = TEXTS.at("request").at("unlooked").words();
+pub const ASKED_FIRST: &str = TEXTS.at("request").at("asked_first").words();
 
 /// Follows a message sent during the work, so a question is answered without ending the work.
 const ADDED_AFTER: &str = "(Sent while you were working. If it asks something, answer in a sentence or two first and make the next call in the same message. If it changes the work, follow it. Still answer what was asked before, unless this replaces it.)";
@@ -190,6 +196,7 @@ pub fn named_note(text: &str, person: &str) -> String {
 pub fn made_here(text: &str, asked: &str) -> bool {
     let whole = [
         LAST,
+        LOOKED_ENOUGH,
         NEW_PROJECT,
         PICTURE_GONE,
         LIST_KEPT,
@@ -263,6 +270,8 @@ mod tests {
             handed_on("Notes", true),
             REJECTED.into(),
             STEERED_FIRST.into(),
+            UNLOOKED.into(),
+            ASKED_FIRST.into(),
             added("Yes", true),
         ];
         for note in all {

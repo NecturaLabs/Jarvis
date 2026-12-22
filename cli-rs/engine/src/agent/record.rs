@@ -231,6 +231,7 @@ impl<H: Host> Runtime<H> {
             self.host.conversation_mut().set_plan(entries.clone());
         }
         self.host.conversation_mut().record_touched(&state.touched);
+        self.host.conversation_mut().keep_groups(&state.loaded);
         self.host.conversation_mut().meta["effort"] = json!(self.effort);
         self.host.save_turn(&state.media)
     }

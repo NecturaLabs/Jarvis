@@ -38,6 +38,9 @@
     "hours_max": 72,
     "title_characters": 200
   },
+  "progress_line": {
+    "characters": 120
+  },
   "compaction": {
     "focus_characters": 500
   },

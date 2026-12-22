@@ -15,6 +15,15 @@ pub struct Asked<'a> {
     /// Words of the program around the engine. Only the model reads them, and they are not saved.
     pub beside: &'a str,
     pub submission: Submission,
+    /// A call that already ran for it, before the model was asked.
+    pub ran: Option<Ran>,
+}
+
+/// A call with its result.
+pub struct Ran {
+    pub name: String,
+    pub args: Value,
+    pub result: Value,
 }
 
 /// How a request comes in: from the user, or from a checkpoint after a restart.
@@ -37,6 +46,18 @@ pub(super) fn with(prompt: String, beside: &str) -> String {
 }
 
 impl Progress {
+    /// Put a call that already ran where the model would have made it. Returns its result by the
+    /// identifier of the call.
+    fn takes_in(&mut self, ran: Ran) -> (String, Value) {
+        let uid = "ran".to_owned();
+        let call = json!({"id":uid,"type":"function","function":{"name":ran.name,"arguments":ran.args.to_string()}});
+        self.messages
+            .push(json!({"role":"assistant","content":"","tool_calls":[call]}));
+        self.running = Some(uid.clone());
+        self.step = 1;
+        (uid, ran.result)
+    }
+
     /// What the request changed and what was seen of it.
     pub(super) fn proof(&self) -> Value {
         let mut proof = self.guard.seen();
@@ -65,6 +86,7 @@ impl<H: Host> Runtime<H> {
             time: None,
             steps: settings.max_steps.max(1),
             calls: settings.max_tool_calls.max(1),
+            lookups: settings.max_lookups,
         };
         if let Begin::Again { elapsed, .. } = &begin {
             self.before = *elapsed;
@@ -72,8 +94,13 @@ impl<H: Host> Runtime<H> {
         if !limits.unlimited {
             limits.time = Some(settings.max_time);
         }
-        match begin {
-            Begin::New(asked) => self.prepare(progress, asked, cancel, ui)?,
+        let new = matches!(begin, Begin::New(_));
+        let finished = match begin {
+            Begin::New(mut asked) => {
+                let ran = asked.ran.take();
+                self.prepare(progress, asked, cancel, ui)?;
+                ran.map(|ran| progress.takes_in(ran)).into_iter().collect()
+            }
             Begin::Again {
                 asked, finished, ..
             } => {
@@ -85,15 +112,20 @@ impl<H: Host> Runtime<H> {
                 );
                 progress.messages[1] =
                     self.first_message(&progress.prompt, &asked.submission.pictures)?;
-                if pending(&progress.messages).is_some() {
-                    let schemas = self.offered(&progress.state);
-                    if let Some(answer) =
-                        self.run_calls(progress, &schemas, &limits, &finished, cancel, ui)?
-                        && let Some(reply) = self.close(progress, answer, cancel, ui)?
-                    {
-                        return Ok(reply);
-                    }
-                }
+                finished
+            }
+        };
+        if pending(&progress.messages).is_some() {
+            let schemas = self.offered(&progress.state);
+            if let Some(answer) =
+                self.run_calls(progress, &schemas, &limits, &finished, cancel, ui)?
+                && let Some(reply) = self.close(progress, answer, cancel, ui)?
+            {
+                return Ok(reply);
+            }
+            if new {
+                // The model has not been asked yet.
+                progress.step = 0;
             }
         }
         loop {
@@ -109,6 +141,46 @@ impl<H: Host> Runtime<H> {
         }
     }
 
+    /// Have the model read what the next request will begin with, so that request waits only for its
+    /// own words. It writes one token, nothing runs and nothing is kept. False where the chat would
+    /// be summarized first, as the request begins with something else then.
+    pub fn prime(&mut self, cancel: &AtomicBool, ui: &mut dyn Interaction) -> Result<bool> {
+        /// Stands for the request where nothing comes before it.
+        const WORDS: &str = "Hello.";
+        self.begin_turn("");
+        let mut state = Turn::default();
+        let earlier = !self.host.conversation().active_turns().is_empty();
+        if earlier {
+            state.loaded = self.host.conversation().groups();
+        }
+        state.given = self.given.clone();
+        let system = json!({"role":"system","content":self.system_prompt()});
+        let messages = [system, json!({"role":"user","content":WORDS})];
+        let schemas = self.offered(&state);
+        if earlier
+            && (self.context_estimate().used >= self.compact_at()
+                || state.window.crowded(self, &messages, &schemas))
+        {
+            return Ok(false);
+        }
+        let mut body = state
+            .window
+            .request(self, &messages, &schemas, "", "", "", cancel, ui)?;
+        if let Some(prompt) = body["messages"].as_array_mut().filter(|v| v.len() > 2) {
+            prompt.pop();
+        }
+        body["max_tokens"] = json!(1);
+        if !body["reasoning_budget_tokens"].is_null() {
+            body["reasoning_budget_tokens"] = json!(1);
+        }
+        body["stream"] = json!(false);
+        let timeout = self.host.settings().request_timeout;
+        self.host
+            .complete(body, cancel, &mut |_| {}, timeout)
+            .map_err(|failed| failed.error)?;
+        Ok(true)
+    }
+
     /// End the request with this answer. Returns None if the user spoke over it, as their words
     /// belong to the same request.
     fn close(
@@ -118,7 +190,9 @@ impl<H: Host> Runtime<H> {
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<Option<String>> {
-        if self.abilities.speaks && !cancel.load(Ordering::Acquire) {
+        if answer.quiet {
+            progress.speech.quiet(ui);
+        } else if self.abilities.speaks && !cancel.load(Ordering::Acquire) {
             if !self.words_wait(ui) {
                 progress.speech.finish(&answer.words, ui);
                 if let Some(heard) = ui.heard_out() {
@@ -202,6 +276,7 @@ impl<H: Host> Runtime<H> {
             beside,
             overheard,
             submission,
+            ran: _,
         } = asked;
         progress.given = references.len();
         progress.state = Turn {
@@ -219,6 +294,9 @@ impl<H: Host> Runtime<H> {
             .push(json!({"role":"system","content":self.system_prompt()}));
         progress.request = input.to_owned();
         self.host.verify_revision()?;
+        if !self.host.conversation().active_turns().is_empty() {
+            progress.state.loaded = self.host.conversation().groups();
+        }
         if !self.host.conversation().active_turns().is_empty()
             && self.context_estimate().used >= self.compact_at()
         {
@@ -239,6 +317,7 @@ impl<H: Host> Runtime<H> {
         progress.messages.push(first);
         progress.guard = claims::Guard::after(self.host.conversation().turns());
         progress.guard.given = self.given.clone();
+        progress.guard.status.clone_from(&self.abilities.status);
         if let Some((args, result)) = progress.ran.take() {
             progress.prompt = format!("{input}\n\n{TYPED_COMMAND}");
             progress.messages[WORK_BEGINS - 1]["content"] = json!(progress.prompt);

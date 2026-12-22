@@ -21,7 +21,7 @@ mod test_summary;
 mod text;
 pub mod tools;
 
-pub use abilities::Abilities;
+pub use abilities::{Abilities, Status};
 pub use conversation::{Conversation, now};
 pub use given::Given;
 pub use host::{

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from itertools import starmap
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
+from jarvis.contract import LIMITS
 from jarvis.grounding import MAX_KEPT, plain, taken_from
 from jarvis.jsonutil import unbroken
 from jarvis.numbersource import Sources, unsourced
@@ -28,7 +29,7 @@ MAX_STRING = 200
 PROGRESS = "progress"
 DEPTH = "depth"
 THOROUGH = "thorough"
-MAX_PROGRESS = 120  # characters of one such line
+MAX_PROGRESS = LIMITS["progress_line"]["characters"]  # of one such line
 AGENT_ARGS = frozenset({PROGRESS, DEPTH})
 # How the voice prompt tells the model to use them (`prompts/voice.md`): each schema stays short,
 # since every narrated look-up carries it in every first call.

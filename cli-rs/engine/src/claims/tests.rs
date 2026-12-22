@@ -497,3 +497,11 @@ fn every_correction_can_name_the_person_as_the_instructions_do() {
     guard.observe("run_command", &json!({"command":"make"}), &unknown);
     named(&guard, "I deleted it.");
 }
+
+#[test]
+fn a_line_about_the_work_holds_nothing_unseen() {
+    let line = Guard::default().sayable("Looking\u{202e} it\u{200b} up\u{1b}[2J.\u{2028}Soon.");
+    assert_eq!(line, Err("an address or markup"));
+    let line = Guard::default().sayable("Looking\u{202e} it\u{200b}up\u{2028}now\u{a0}for you.");
+    assert_eq!(line.as_deref(), Ok("Looking it up now for you."));
+}

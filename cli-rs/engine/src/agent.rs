@@ -34,8 +34,8 @@ use std::{
 };
 
 use arguments::{invalid_reason, validate};
-pub use begin::Asked;
 use begin::Begin;
+pub use begin::{Asked, Ran};
 pub use checkpoint::{Since, Unreadable, shorten};
 use checkpoint::{interrupted, pending};
 use dispatch::page_address;
@@ -47,12 +47,12 @@ use receipts::{
     denial, local_receipt, masked, public_receipt, steered_first, tool_event, tool_receipt,
 };
 use replies::{
-    ANSWER_RECORDED, Draft, MAX_PARTS, TYPED_COMMAND, Writing, explicit_answer, guessed, joined,
-    looped_at, measured_completion, part_of_reply, picture_message, second_try, typed_call,
+    ANSWER_RECORDED, Draft, MAX_PARTS, TYPED_COMMAND, Unlooked, Writing, explicit_answer, guessed,
+    joined, looped_at, measured_completion, part_of_reply, picture_message, second_try, typed_call,
 };
 use speech::Speech;
 use state::Turn;
-use steps::{Answered, Limits};
+use steps::{Answered, Limits, More, Silence};
 use summary::{cut, has_calls};
 use window::Window;
 
@@ -114,6 +114,10 @@ struct Progress {
     interrupted: bool,
     /// The action in progress. Its result is unknown if the process ends now.
     running: Option<String>,
+    #[serde(default)]
+    more: More,
+    #[serde(default)]
+    silence: Silence,
 }
 const WORK_BEGINS: usize = 2;
 /// One chat and the request in it.
@@ -142,6 +146,8 @@ pub struct Runtime<H> {
     pub selected: Option<String>,
     /// When this process took the request up.
     started: Instant,
+    /// When the last answer of the model was asked for.
+    step_began: Instant,
     /// Part of an answer is on the screen.
     drafted: bool,
     /// Words that the last process was sent and its checkpoint does not hold.
@@ -172,6 +178,7 @@ impl<H: Host> Runtime<H> {
             context: 49152,
             selected: None,
             started: Instant::now(),
+            step_began: Instant::now(),
             before: Duration::ZERO,
             waited: Duration::ZERO,
             drafted: false,
@@ -389,6 +396,7 @@ impl<H: Host> Runtime<H> {
             beside: "",
             overheard: None,
             submission,
+            ran: None,
         };
         self.turn_with(asked, cancel, ui)
     }
@@ -473,6 +481,7 @@ impl<H: Host> Runtime<H> {
                     outside: &[],
                     reviewed: false,
                     automatic: self.automatic(),
+                    early: false,
                 },
                 cancel,
                 &mut |q| ui.approve(q),
@@ -516,6 +525,7 @@ impl<H: Host> Runtime<H> {
             beside: "",
             overheard: None,
             submission: Submission::default(),
+            ran: None,
         });
         let reply = self.answer(progress, begin, cancel, ui)?;
         Ok((reply, false))

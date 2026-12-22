@@ -103,10 +103,11 @@ pub(super) fn picture_message(words: &str, pictures: &[String]) -> Value {
 /// A longer answer that holds a time is a story, a plan or code, not an answer to it.
 pub(super) const MAX_READING: usize = 600;
 
-/// Whether a short answer gives a clock time or a temperature that the user did not write.
-pub(super) fn guessed(text: &str, messages: &Value) -> bool {
+/// The tool that tells what a short answer gives and the user did not write: a clock time or a
+/// temperature.
+pub(super) fn guessed(text: &str, messages: &Value) -> Option<&'static str> {
     static FIGURE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)-?\d+(?:[.,]\d+)?\s?°\s?[cf]?|\b\d{1,2}[:.]\d{2}\s?[ap]\.?m\b|\b(?:[01]?\d|2[0-3]):[0-5]\d\b")
+        regex::Regex::new(r"(?i)(?P<warmth>-?\d+(?:[.,]\d+)?\s?°\s?[cf]?)|\b\d{1,2}[:.]\d{2}\s?[ap]\.?m\b|\b(?:[01]?\d|2[0-3]):[0-5]\d\b")
             .expect("fixed pattern")
     });
     let written = |figure: &str| {
@@ -118,7 +119,38 @@ pub(super) fn guessed(text: &str, messages: &Value) -> bool {
             .filter_map(|m| m["content"].as_str())
             .any(|words| words.contains(figure))
     };
-    text.chars().count() <= MAX_READING && FIGURE.find_iter(text).any(|m| !written(m.as_str()))
+    if text.chars().count() > MAX_READING {
+        return None;
+    }
+    let figure = FIGURE
+        .captures_iter(text)
+        .find(|figure| !written(&figure[0]))?;
+    Some(if figure.name("warmth").is_some() {
+        "weather"
+    } else {
+        "time_now"
+    })
+}
+
+/// What an answer may not say yet, as nothing in the request has looked or tried.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Unlooked {
+    /// That a program is open or running.
+    pub(super) state: bool,
+    /// A question what the user meant, whose words may be misheard.
+    pub(super) question: bool,
+}
+
+impl Unlooked {
+    /// What the model reads of such an answer.
+    pub(super) fn note(self, answer: &str) -> Option<&'static str> {
+        if self.state && crate::openers::tells_program_state(answer) {
+            Some(notes::UNLOOKED)
+        } else {
+            (self.question && crate::openers::asks_what_was_meant(answer))
+                .then_some(notes::ASKED_FIRST)
+        }
+    }
 }
 
 /// The words of a lone `no_action` call that the length limit cut, or that goes on with an answer.

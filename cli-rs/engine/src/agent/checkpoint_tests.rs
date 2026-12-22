@@ -29,6 +29,7 @@ fn resume(rt: &mut Runtime<Fake>, state: Value, finished: &[(&str, Value)]) -> R
         beside: "",
         overheard: None,
         submission: Submission::default(),
+        ran: None,
     };
     rt.resume(state, since, asked, &go, &mut ui)
 }
@@ -382,6 +383,7 @@ fn the_words_of_the_user_come_from_the_program_and_are_never_lost() {
             beside: "",
             overheard: None,
             submission: Submission::default(),
+            ran: None,
         };
         let done = rt.resume(state, since, asked, &go, &mut person(|_| "once"));
         (done, turn(&world), world)
@@ -421,6 +423,7 @@ fn with_words(rt: &mut Runtime<Fake>, state: Value, cancel: bool) -> Result<Stri
         beside: "",
         overheard: None,
         submission: Submission::default(),
+        ran: None,
     };
     let cancel = AtomicBool::new(cancel);
     rt.resume(state, since, asked, &cancel, &mut person(|_| "once"))
@@ -657,6 +660,7 @@ fn no_note_is_saved_unseen_once_the_model_saw_a_picture() {
             pictures: vec![picture.into()],
             originals: vec![],
         },
+        ran: None,
     };
     let mut ui = person(|_| "once");
     rt.resume(todays(), Since::default(), asked, &go, &mut ui)
@@ -766,6 +770,7 @@ fn a_result_from_before_the_restart_is_told_without_a_second_call() {
         beside: "",
         overheard: None,
         submission: Submission::default(),
+        ran: None,
     };
     rt.resume(state, since, asked, &AtomicBool::new(false), &mut ui)
         .unwrap();

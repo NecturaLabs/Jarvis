@@ -65,6 +65,7 @@ To the engine:
 | `approval` | `id`, `hash`, `answer` | One of the action's `choices`. Anything else is a no |
 | `heard` | `id`, `stopped_at` | Answers `heard_out`: the answer was heard to its end, or the user spoke over it. In that case their `steer` comes before this. `stopped_at` holds what was heard if the user stopped it before its end. The chat keeps that and no more |
 | `checked` | `id`, `ok`, `text`, `reason`, `read_only`, `folder` | Answers `check`. Without `ok` nothing runs and the model reads `text`. `read_only` lets a command change nothing, `folder` only that one, by its path from the project. `text` then follows the command's output |
+| `cut_args` | `id`, `args` | Answers `cut_call` with the arguments of the start that can stand alone. Without `args` there is none |
 | `saved` | `id` | The checkpoint is stored. Answers a `checkpoint` that has an `id` |
 | `steer` | `id`, `text`, `heard`, `origin`, `note`, `granted`, `typed`, `outside` | Words added while it works: the user's, unless `origin` says otherwise. `heard` is what was heard of the answer they were said over |
 | `stop` | | Stop now |
@@ -78,6 +79,7 @@ From the engine:
 | `model_call` | `id`, `body`, `timeout_ms` | Get a reply from the model |
 | `tool_call` | `id`, `call`, `name`, `args`, `approved`, `outside`, `reviewed`, `automatic` | Run a tool. `approved` lists the hashes of the approvals given for it, as a hint: only a yes you recorded yourself counts. `outside` holds what was read since the last call from the web, Spotify, previews, remote files and parts that are not the user's, but no ordinary result of a file tool or command. For `remember` it holds everything the request and the chat have read, files and commands included |
 | `check` | `id`, `name`, `args` | With `checks` in `start`: may this edit or command begin here? Asked before every `write_file` and `run_command` that runs here. The other side then decides alone on a command whose words also stand in text from outside |
+| `cut_call` | `id`, `name`, `arguments` | The length limit cut this call of a `partial` tool. `arguments` is the text as far as it came |
 | `read_results` | `id`, `found`, `query`, `count` | Open the first pages of a search |
 | `approve` | `id`, `call`, `hash`, `action` | Ask the user about exactly this action. `hash` is the SHA-256, in lowercase hex, of its JSON in UTF-8 with sorted keys, no spaces between tokens and no escapes for letters outside ASCII |
 | `cancel` | `id` | The answer is no longer needed. Stop the work. A tool has two seconds to say how it ended |
@@ -107,7 +109,7 @@ came first, `finish` says so instead, and nothing may take the request up again.
 
 `start` needs `request`, `session`, `parts`, `tools`, `mode`, `effort`, `window` (the model's context in tokens) and
 `abilities.outside`, one word for what text from outside is called in the saved chat. The rest is in
-[`messages.rs`](src/messages.rs): `pictures`, `compact`, `model`, `vision`, `limits`, `chat`, `instructions`, `notes`, `checks`, `timezone` and `resume`.
+[`messages.rs`](src/messages.rs): `pictures`, `compact`, `model`, `vision`, `limits`, `chat`, `instructions`, `notes`, `checks`, `timezone`, `resume`, `ran` and `prime`.
 
 - **Parts.** Each has `text` and `origin`. Only `user` counts as the user's own words. `own` is for words of the
   other side itself beside the request, such as where attached files are: they follow the request unchanged and are
@@ -130,6 +132,18 @@ came first, `finish` says so instead, and nothing may take the request up again.
   schema it cannot check is refused. Its name decides nothing about what it may do. Under a name of the catalog, with the same
   `effect` and an `origin` like that tool's (`web` for `web_search`, `shell` for `run_command`), it also gets the help the engine
   has for that tool, such as a hint after searches that find nothing new, and its results count in `proof` in the same way. It cannot stand for `use_tools`, `todo_write` or `no_action`.
+- **More in a definition**, all off unless named. `concurrent`: a look-up that may begin beside its neighbours in the same answer of the
+  model. Each gets its `tool_call` at once, up to four together, the results may come in any order, and a stop sends a `cancel` for every
+  open one and waits for none but the first.
+  `narrated`: the argument `progress` is a line for the user, which never reaches the tool (see `working` below). `partial`: the start of a
+  call that was cut can stand alone (`cut_call`): say in the `note` of its result that only the start arrived. `alone` is what the model reads when this call was not the only one of its answer, and then none
+  of them runs.
+- **Once text from outside came in**, an action needs more than an unnamed target. `by_effect` marks one whose effect is all there is to
+  compare, such as turning the computer off: it runs only if the user said its numbers and choices, or the request did the same before
+  that text came. This holds for every action without `targets` once a tool brought the text of an earlier conversation (the origin
+  `transcript`). `later` names the `argument` that holds a request to carry out later, and `when` the arguments of the calls that set one.
+  At least half its words have to be the user's.
+- **`calculate`** also runs `here` without a folder.
 - **A `description`** in a tool that runs `here` replaces the words of the catalog about it, which tell of the user's own
   computer. Its arguments and rules stay.
 - **`origin`** in the result of a defined tool replaces the one of its definition for this result. What counts as writing
@@ -138,6 +152,19 @@ came first, `finish` says so instead, and nothing may take the request up again.
   the result, outside its data, and are never text from outside.
 - **`effort`** in the result of a defined tool that went well has the model think that hard for the rest of the request, with
   `thinking_raised_tokens` as the most. It never lowers the effort, and the next request starts at its own.
+- **`more`** in the result of a defined tool that went well raises the limits of this request by `steps`, `calls`, `lookups` and `seconds`.
+  `sound: true` says that it plays something now: only a whole answer is said from then on, and the request gets a step, a call and the
+  time of this step, up to 60 seconds, for each of its first 16 sounds. `quiet` ends the request in silence, unless another call of the same
+  answer failed. It holds what the model reads instead in that case.
+- **`limits.max_lookups`** is how many results from the web a request may read before only its answer is left. 0 is any number.
+- **`ran`** in `start` is a call of a defined tool that already ran for this request, with `name`, `args` and `result`, such as a plain
+  command. The model reads it as its own.
+- **`chat.data.groups`**, if given, holds the tool groups that the last request loaded. The next one begins with them, and `finish` returns the new list.
+- **Silence.** `chat.idle_ms` says how long nobody has used the chat. After more than `limits.forget_after` seconds the request begins a
+  new one. After more than `limits.forget_outside_after` seconds what text from outside marks goes: turns that read such text or private
+  files, those answered while it was in the chat, and a summary of them. The task list and the list of written files go with them. `forgotten` in `finish` then says which `turns` went, by their
+  place in the list you sent, and whether it was `all`. Without a number, or with 0, nothing is ever forgotten. After a restart send the
+  same `idle_ms` again.
 - **`pictures`** in the result of a defined tool, as PNG, JPEG, WebP or GIF `data:` URLs, are shown to the model if the
   request has the ability `pictures` and `vision`, up to six in one step. They count as text from outside.
 - **Abilities** are off unless named ([`abilities.rs`](../engine/src/abilities.rs)).
@@ -146,6 +173,10 @@ came first, `finish` says so instead, and nothing may take the request up again.
   `outcome`, `reason`, `exit_code`, `text` up to 20,000 characters, `seconds`), `thinking` (`text`), `context` (`used` and
   `window` in tokens) and `compacted` (`of` `chat` or `work`, `before` and `after` in tokens, `failed`). After a restart,
   the `result` of a call that was cut off comes without a second `call`.
+  Where the defined tool `open_app` is offered, an answer that a program is open goes back once if nothing looked. With `hears` the user's
+  words were heard and may be wrong, so a question what they meant goes back as well if nothing was tried.
+  `status` holds the sentences `maybe`, `not_all` and `undone` in another language, for answers in that language. The checks of what an
+  answer claims read English only, so an answer after an action that did not go through ends with one of them.
 - **With `speaks`**, a tool that changes something must run `there`: nothing here waits for words said while it is approved.
   `speaks` has the engine say the answer while the model writes it, so the first words come early. The event `answering` comes
   once the words of an answer begin. Then each `say` holds the next `text` to speak: a sentence, or the first clause of a long first
@@ -154,6 +185,10 @@ came first, `finish` says so instead, and nothing may take the request up again.
   on after them, until the user adds words. An answer said aloud has no stock opener ("Sure!") and no stock offer of more help at its end
   ([`replies.json`](../../contracts/replies.json)), and none of the labels of its sources are said. A request that is stopped or fails keeps
   what was said of its answer as its `reply`, and `spoken` in the `turn` says so.
+- **`working`** is an event with the `line` the model wrote for the user beside a look-up, before it runs: one line of at most 120 characters without an address or
+  markup that claims no more than was done. `name` is the tool, and `outside` says that the request had read text from outside. A line that is
+  not fit to be said is dropped with a `narration_dropped` in the audit. Someone heard in PC audio gets none. The event **`quiet`** means that the user
+  wants no answer: `finish` then has an empty `reply`.
 - **Words heard in PC audio** come as a part or a `steer` with the origin `pc_audio`. `note` says whose they are, and the model reads it before
   them. They are text from outside and never the user's words. With `granted`, which only you can set, they may name what the request
   acts on, but not once a page or another text names it too. You still decide on every action, so a grant that was taken back holds
@@ -184,6 +219,11 @@ checkpoint could not be used, `proof`.
 A `start` with `compact` only has the model summarize the older exchanges of the chat, because the user asked. `compact` holds
 what they want kept in mind, or nothing, and `parts` is empty. `compacted` in `finish` says whether the `chat` has a new
 summary. It is false when there was too little to summarize, and missing when it failed or was stopped.
+
+A `start` with `prime` only has the model read what the next request will begin with: the instructions, the tools and the chat. It makes one
+`model_call` for a single token, runs nothing and keeps nothing. Send it with the fields of that request but without `parts`. The engine never
+does this on its own, so it is up to you when, and whether the model still holds what the call asks for. `primed` in `finish` is false when
+the chat will be summarized first, as the request then begins otherwise.
 
 `proof` is what was seen of the work, whatever the answer says: the files that were `changed`, whether the newest test
 run (`tested`) and build (`built`) passed and a page opened (`previewed`) with no file written since, whether an action has an

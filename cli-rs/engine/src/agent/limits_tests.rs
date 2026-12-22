@@ -115,6 +115,7 @@ fn again(rt: &mut Runtime<Fake>, state: Value) -> Result<String> {
         beside: "",
         overheard: None,
         submission: Submission::default(),
+        ran: None,
     };
     let go = AtomicBool::new(false);
     rt.resume(state, Since::default(), asked, &go, &mut person(|_| "once"))

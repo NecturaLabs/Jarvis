@@ -96,6 +96,10 @@ claims. The other side has the speakers. It only plays the sentences in order an
 lines, such as those while the model loads, stay there. Words the user says over an answer cut it, and the request ends only once the
 other side says that the answer was heard, as only it knows. The model is told what was heard, so it neither repeats that nor relies on the rest.
 
+**Time.** The engine does nothing between requests, so it keeps no clock of a silence. The other side says how long a chat was idle and after
+how long to forget it, and the engine decides what goes, as it knows what text from outside marks. It also only reads ahead when it is asked to, since
+the other side knows whether the model is loaded and what it read last.
+
 **Restarts.** With `checkpoints` on, the engine sends its state at each step and around each action, and an action
 waits until the other side has stored it. After a restart another process goes on from there, in the same mode and
 with everything that was refused. An action that was running is reported to the model as unknown and is not
