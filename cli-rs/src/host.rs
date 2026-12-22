@@ -1,6 +1,6 @@
 //! What the engine works with in this client: the settings, the sign-in, the project and the chat.
 use crate::{
-    Profile, agent,
+    Profile,
     sessions::{Session, folder_id},
     storage, tools,
 };
@@ -33,7 +33,7 @@ pub struct Client {
     identity: String,
     access: bool,
 }
-pub type Runtime = agent::Runtime<Client>;
+pub type Runtime = jarvis_engine::agent::Runtime<Client>;
 
 /// Start the agent on a chat in a trusted folder.
 pub fn open(

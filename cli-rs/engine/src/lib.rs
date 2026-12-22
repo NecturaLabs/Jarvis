@@ -4,6 +4,7 @@
 //! Nothing here draws, signs in or opens a connection. The program around it does.
 #![forbid(unsafe_code)]
 
+pub mod agent;
 pub mod claims;
 pub mod conversation;
 mod host;

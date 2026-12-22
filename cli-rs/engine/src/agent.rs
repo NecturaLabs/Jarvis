@@ -1,15 +1,15 @@
 //! One local tool loop for terminal, one-shot and ACP turns.
-pub(crate) mod context;
+mod context;
 mod intent;
 mod shown;
 mod title;
-use anyhow::{Context, Result, ensure};
-use jarvis_engine::{
+use crate::{
     Call, Conversation, Host, Interaction, ModelError, Original, SearchLimits, Submission, asks,
     claims, clean,
     conversation::{self, digest, id},
     inert, redacted, test_summary, tools,
 };
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -117,7 +117,7 @@ impl<H: Host> Runtime<H> {
             ui.emit(json!({"type":"status","tests":summary,"local_tests":true}));
         }
     }
-    pub(crate) fn compact_at(&self) -> usize {
+    pub fn compact_at(&self) -> usize {
         let percent = self.host.settings().compact_percent;
         self.context
             * if (1..=100).contains(&percent) {
@@ -173,8 +173,8 @@ impl<H: Host> Runtime<H> {
         } else {
             "No summary"
         };
-        let shown = |count: usize| jarvis_engine::grouped(count as u64);
-        let figure = |value: &Value| jarvis_engine::grouped(value.as_u64().unwrap_or_default());
+        let shown = |count: usize| crate::grouped(count as u64);
+        let figure = |value: &Value| crate::grouped(value.as_u64().unwrap_or_default());
         let report = format!(
             "Context  {} / {} tokens  ·  {percent}%  ·  {turns} turn{suffix}\nPrompt and tools {}  ·  Memory {} / {}  ·  {summary}",
             shown(used),
@@ -205,13 +205,10 @@ impl<H: Host> Runtime<H> {
                 metrics["elapsed_ms"].as_u64().unwrap_or_default()
             ));
             if let Some(next) = metrics["next_input"].as_u64() {
-                report.push_str(&format!(
-                    " · Next input {} tokens",
-                    jarvis_engine::grouped(next)
-                ));
+                report.push_str(&format!(" · Next input {} tokens", crate::grouped(next)));
             }
         }
-        let report = jarvis_engine::figures(&report, &self.host.settings().number_format);
+        let report = crate::figures(&report, &self.host.settings().number_format);
         ContextEstimate {
             percent,
             report,
@@ -2091,7 +2088,7 @@ fn picture_message(words: &str, pictures: &[String]) -> Value {
 const NEW_PROJECT: &str = "(Automatic reminder, not from the user. Do not mention it.) This is where a new project would start. If the request needs more than a single script or document, call read_guide for project_setup and testing now, together, and follow them before you write any more files.";
 
 /// Characters of one command's output the model reads. More would crowd out its other work.
-pub(crate) const COMMAND_CHARS: usize = 12000;
+pub const COMMAND_CHARS: usize = 12000;
 
 /// A longer answer that holds a time is a story, a plan or code, not an answer to it.
 const MAX_READING: usize = 600;

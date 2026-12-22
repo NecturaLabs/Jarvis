@@ -1,7 +1,7 @@
 //! Native, side-by-side Jarvis client.
 mod account;
 mod acp;
-mod agent;
+
 #[cfg(feature = "voice")]
 mod audio;
 

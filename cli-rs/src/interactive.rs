@@ -7,13 +7,15 @@ mod jobs;
 mod slash_tests;
 use crate::{
     Args, Profile, Reply, account,
-    agent::{self, ContextEstimate},
     host::{self, Runtime},
     sessions::{self, Session},
     storage,
 };
 use anyhow::{Context, Result, ensure};
-use jarvis_engine::Interaction;
+use jarvis_engine::{
+    Interaction,
+    agent::{self, ContextEstimate},
+};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,

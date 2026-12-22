@@ -7,7 +7,7 @@ const WAIT: Duration = Duration::from_secs(5);
 
 impl<H: Host> Runtime<H> {
     /// A new title, once saved. `request` is the one under way, if it is not saved yet.
-    pub(crate) fn retitle(&mut self, request: Option<&str>, cancel: &AtomicBool) -> Option<String> {
+    pub fn retitle(&mut self, request: Option<&str>, cancel: &AtomicBool) -> Option<String> {
         let title = self.host.conversation().meta["title"]
             .as_str()
             .unwrap_or_default()

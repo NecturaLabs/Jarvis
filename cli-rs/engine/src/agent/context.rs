@@ -1,11 +1,11 @@
 //! Bound model input independently of the durable session.
 use super::{Interaction, Runtime};
-use anyhow::{Result, ensure};
-use jarvis_engine::{
+use crate::{
     Host,
     conversation::{message_chars, now, take_escaped},
     inert,
 };
+use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
