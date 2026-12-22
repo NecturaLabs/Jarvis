@@ -375,8 +375,8 @@ Closing stdout early does not end the time limit or disable Stop.
 
 Open the output directory, including its assets. The worker checks the files against a
 manifest on every request. The folder can contain up to 10,000 entries and 128 MiB of
-eligible assets. Hidden files, dependencies under `node_modules`, links and private files
-stay out. The preview URL is private. A changed build needs a new preview.
+eligible assets. Hidden files, dependencies under `node_modules`, links and credential files
+such as `server.pem` or `id_rsa` stay out. The preview URL is private. A changed build needs a new preview.
 
 In a preview, `browser_act` accepts a fresh element reference, a key, horizontal and vertical
 wheel deltas, a viewport size, reload or an observation. A check compares the requested
@@ -431,6 +431,11 @@ Markdown opens in **Preview**, which uses the same sanitized renderer as chat re
 image files (PNG, JPEG, WebP, GIF, BMP, up to 10 MB) preview directly in the browser with a
 click-to-enlarge lightbox. The preview accepts UTF-8 and UTF-16 files with a byte-order
 mark. Use Download for other formats. The Files tab also supports revision-checked editing of UTF-8 text. Appending preserves a UTF-16 file's byte order and refuses files detected as binary.
+
+Jarvis can read, search and edit any file in the workspace, whatever its name: `password-reset.tsx`,
+`secrets.py`, `.env` or `.npmrc`. Only the owner's `files.deny` closes a name. A preview and a hosted
+site never serve credential files (`.env`, `.npmrc`, `.netrc`, private keys, `.ssh`, `.git`),
+and a site that links to one does not publish.
 
 ### Conditional changes
 

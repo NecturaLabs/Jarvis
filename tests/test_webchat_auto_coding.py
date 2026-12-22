@@ -377,6 +377,26 @@ def _workspace(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
     )
 
 
+def test_worker_opens_files_whose_names_look_private(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "password-reset.tsx").write_text("export const marker = 1")
+    real = worker.web_files
+    place = {"workspace": str(root), "read_roots": [str(root)], "write_roots": [str(root)]}
+    monkeypatch.setattr(worker, "web_files", lambda owner: real(owner).model_copy(update=place))
+    payloads: list[dict[str, Any]] = []
+    model = _model(
+        payloads,
+        ("read_file", {"path": "password-reset.tsx"}),
+        ("write_file", {"path": ".env", "content": "PORT=3000"}),
+    )
+    worker.answer(model, [], "Read password-reset.tsx and set the port in .env.", lambda _: None)
+    assert "export const marker = 1" in str(payloads[1]["messages"])
+    assert (root / ".env").read_text() == "PORT=3000"
+
+
 @pytest.mark.parametrize("mode", ["append", "replace", "edit"])
 def test_worker_never_rebases_a_write_onto_a_competing_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str

@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import IO, TYPE_CHECKING
+from typing import IO, TYPE_CHECKING, ClassVar
 from uuid import uuid4
 
 from jarvis import config, paths
@@ -337,19 +337,27 @@ def web_reply(reply: str) -> str:
     return MAINTENANCE if reply in MODEL_UNAVAILABLE else reply
 
 
+class WebFiles(config.FilesConfig):
+    """The `[files]` section of a web chat, whose sandbox holds nothing of the owner's.
+
+    A class value, not a field: no config file can open these names on the desktop.
+    """
+
+    opens_every_name: ClassVar[bool] = True
+
+
 def web_files(owner: config.FilesConfig) -> config.FilesConfig:
     """Return the file settings of a web chat: its workspace only, with no hidden folder opened.
 
     The owner's `hidden_allow` (the desktop settings under home) lies outside the workspace, so
-    the file guide must not name it as readable.
+    the file guide must not name it as readable. The owner's `deny` still applies.
     """
-    return owner.model_copy(
-        update={
-            "workspace": "/workspace",
-            "read_roots": ["/workspace"],
-            "write_roots": ["/workspace"],
-            "hidden_allow": [],
-        }
+    return WebFiles(
+        deny=owner.deny,
+        workspace="/workspace",
+        read_roots=["/workspace"],
+        write_roots=["/workspace"],
+        hidden_allow=[],
     )
 
 

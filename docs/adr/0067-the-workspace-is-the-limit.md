@@ -9,7 +9,7 @@
 Each Web account works in its own sandbox: its own workspace, its own network namespace, public HTTP and
 HTTPS only, and limits on memory, processes, time, disk and usage. On top of that, Jarvis restricted what
 the user could do inside the sandbox. After it read `package.json`, `npm install` had no network for the
-rest of the request.
+rest of the request. File tools refused `password-reset.tsx` and `.env`, although a command could open both.
 
 The owner decided on 2026-12-22 that Jarvis Web should do everything the terminal client can, limited
 only by each account's isolated environment.
@@ -31,6 +31,11 @@ around most of them. A setting would leave the default as it was. Permission mod
   command, its last path part or four words in a row occur in the outside text and not in the user's
   words. Such a command still runs, without the network. Its result gives the reason and says that the
   user can ask for it in their next message, where text from earlier turns does not count.
+- **Every file opens.** In a Web workspace the file tools no longer refuse names that look private, nor
+  writes inside `.git`. The property `Boundary.opens_every_name` is off by default, and only the
+  Web worker's `WebFiles` turns it on. It is not a setting, so a config file cannot open these names
+  on the desktop. The owner's `files.deny` still applies. What is served to others is stricter: a preview
+  leaves credential files out (`CREDENTIAL_NAMES`), and a site that links to one is refused.
 
 **What stays.** An account sees only its own workspace. Host, LAN and loopback addresses, other accounts
 and the model key stay out of reach. Commands heard in PC audio or run from a schedule are refused. Text
@@ -40,6 +45,7 @@ from outside still cannot make a site public, act on Spotify, or save a memory o
 ## Consequences
 
 - **Good:** a dependency install works after Jarvis has read the project.
+- **Bad, accepted:** the model reads the contents of an account's own `.env` when it opens the file.
 - **Bad, accepted:** a planted page can try to make the model write a command in other words that sends
   the workspace's files to a public host. The comparison finds copies, not rewordings. The files at risk are that
   account's own. The host and other accounts are not reachable this way.
@@ -55,4 +61,5 @@ from outside still cannot make a site public, act on Spotify, or save a memory o
   becomes a run without the network, and only for a command that text supplied
 - [ADR 0066](0066-web-workspace.md): local rebuilds no longer lose the network after outside reading
 - `packages/jarvis-host/src/jarvis_host/webchat/proof.py`,
-  `packages/jarvis-host/src/jarvis_host/webchat/shell.py`, `docs/web-chat.md`
+  `packages/jarvis-host/src/jarvis_host/webchat/shell.py`,
+  `packages/jarvis-host/src/jarvis_host/pc/boundary.py`, `docs/web-chat.md`

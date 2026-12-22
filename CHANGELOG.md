@@ -172,6 +172,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - In Jarvis Web, commands keep network access after Jarvis reads files, command output or web
   pages. Only a command whose wording came from outside text and not from you runs offline, and
   its result says how to run it with the network.
+- In Jarvis Web, file tools open every file in the workspace, including names such as
+  `password-reset.tsx`, `secrets.py`, `.env` and `.npmrc`. Previews and sites still leave out
+  credential files.
 - In Web, **Artifacts** is laid out like the rest of **Files**: one list with columns, search, sorting and
   a filter by type, and a **Public** or **Shared** label on artifacts other people can open. The forms for
   creating and sharing look like those on **Sites**.

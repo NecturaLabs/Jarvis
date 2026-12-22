@@ -9,6 +9,7 @@ from html.parser import HTMLParser
 from typing import TYPE_CHECKING, override
 from urllib.parse import unquote, urlsplit
 
+from jarvis_host.pc.boundary import credential_file
 from jarvis_host.webchat.site_store import SiteError
 from jarvis_host.webchat.workspaces import WorkspaceTooLargeError, download_file
 
@@ -125,6 +126,8 @@ def collect(root: Path, folder: str) -> dict[str, bytes]:
             continue
         if len(files) >= MAX_ASSETS or path.rpartition(".")[2].lower() not in _ALLOWED:
             raise SiteError("Use a static build of at most 1,000 supported assets.")
+        if credential_file(f"{folder}/{path}".split("/")):
+            raise SiteError(f"Leave {path} out of the site. Its name marks a private key or login.")
         try:
             _, data = download_file(
                 root, f"{folder}/{path}", max_bytes=min(remaining, MAX_SITE_BYTES), single_link=True

@@ -97,7 +97,7 @@ class FolderServer:
             ]
             for name in names:
                 parts = (*Path(folder).parts, name)
-                if name.startswith(".") or self._boundary.secret(self.folder.joinpath(*parts)):
+                if name.startswith(".") or self._boundary.unserved(self.folder.joinpath(*parts)):
                     continue
                 info = os.stat(name, dir_fd=fd, follow_symlinks=False)
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
@@ -162,7 +162,7 @@ class FolderServer:
         parts = Path(path.lstrip("/")).parts
         if any(part in {"..", ""} or part.startswith(".") for part in parts):
             return None
-        if self._boundary.secret(self.folder.joinpath(*parts)):
+        if self._boundary.unserved(self.folder.joinpath(*parts)):
             return None
         return parts
 

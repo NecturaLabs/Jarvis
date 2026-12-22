@@ -1313,7 +1313,8 @@ Whatever the roots say, Jarvis never reads or writes keys, tokens, password stor
 its own state and its own config folder (`~/.config/jarvis`, with your skills): `.ssh`, `.gnupg`, `.aws`, `.kube`, `.docker`, `.netrc`, `.env` files, `*.pem`,
 `*.key`, `id_rsa*` and the like, any name with `secret`, `password` or `credential` in it, shell
 history files and cookie stores, `~/.config/gh`, keyrings and browser profiles (the full lists are `SECRET_NAMES` and `SECRET_PATHS`
-in `packages/jarvis-host/src/jarvis_host/pc/files.py`). Paths are resolved through links first, so a link cannot lead out of a
+in `packages/jarvis-host/src/jarvis_host/pc/boundary.py`). Jarvis Web opens these names in its own workspace
+([Browser chat](web-chat.md#workspace-files)). Paths are resolved through links first, so a link cannot lead out of a
 root or to a secret. The checked path is then opened one folder at a time without following a link, so a
 folder swapped for a link in between is refused, not followed. A file under home or in the workspace with a
 second name on disk (a hard link) is never read or added to, since that name could be a secret's or

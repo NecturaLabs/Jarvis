@@ -12,7 +12,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `pc/boundary.py`
 
-**Owns.** `Boundary`: the read and write roots, plus the workspace, resolved through links, and the secrets never touched (`SECRET_NAMES`, `SECRET_PATHS`, `files.deny`, Jarvis's state); hidden things directly under home shut unless `files.hidden_allow` opens them, except inside the workspace; a relative path is in the workspace. Also the refusals a file operation gives (`FileRefusalError`, and `FileBoundaryError` for a path the boundary does not allow).
+**Owns.** `Boundary`: the read and write roots, plus the workspace, resolved through links, and the secrets never touched (`SECRET_NAMES`, `SECRET_PATHS`, `files.deny`, Jarvis's state); hidden things directly under home shut unless `files.hidden_allow` opens them, except inside the workspace; a relative path is in the workspace. In a web chat's sandbox `opens_every_name` opens every name but `files.deny`'s; `unserved` still keeps credential files (`CREDENTIAL_NAMES`) out of previews (ADR 0067). Also the refusals a file operation gives (`FileRefusalError`, and `FileBoundaryError` for a path the boundary does not allow).
 
 **Must not.** Judge a path before resolving its links, or open one: opening, one name at a time with no link followed, is `pc/files.py`'s.
 
