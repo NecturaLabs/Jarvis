@@ -857,10 +857,10 @@ export function App() {
   const adoptPrefsRef = React.useRef<(next: Pick<Profile, "subject" | "preferences">, asked: number) => void>(() => {});
   const pollStatus = React.useCallback(async (): Promise<ServiceStatus | null> => {
     const request = ++statusRequest.current;
-    const personal = profile?.consented && !profile.local && profile.subject;
+    const personal = profile?.consented && profile.subject;
     try {
       if (personal) {
-        setLimitsLoading(true);
+        setLimitsLoading(!profile.local);
         const askedPrefs = prefsVersionRef.current;
         const response = await call("/api/usage?status=1");
         if (!response.ok) throw new Error();
@@ -872,7 +872,7 @@ export function App() {
           return null;
         }
         if (!data.status || !data.usage) throw new Error();
-        applyServiceStatus(data.status, data);
+        applyServiceStatus(data.status, profile.local ? undefined : data);
         adoptPrefsRef.current(data, askedPrefs);
         return data.status;
       }

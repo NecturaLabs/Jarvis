@@ -347,6 +347,10 @@ def test_nothing_is_served_until_the_current_terms_are_accepted(site: tuple[Serv
     _consent(origin)
     assert json.loads(_call(origin, "GET", "/api/me")[2])["consented"] is True
     assert _call(origin, "GET", "/api/chats")[0] == 200
+    # The page asks this every 15 seconds without a sign-in too: settings follow from it.
+    polled = json.loads(_call(origin, "GET", "/api/usage?status=1")[2])
+    assert (polled["subject"], polled["preferences"]) == (me["subject"], {})
+    assert polled["status"]
 
 
 def test_speech_routes_take_only_recordings_and_saved_replies(site: tuple[Server, str]) -> None:

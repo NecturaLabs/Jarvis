@@ -434,3 +434,19 @@ def test_a_session_that_ran_out_is_forgotten_while_others_go_on(
     with closing(sqlite3.connect(tmp_path / "access.sqlite3")) as db, db:
         left = db.execute("SELECT COUNT(*) FROM email_session WHERE token = ?", (key,)).fetchone()
     assert left == (0,)
+
+
+def test_a_sign_out_while_a_request_is_checked_is_no_error(
+    running: Running, tmp_path: Path
+) -> None:
+    store = running.site.auth_store
+    assert store is not None
+    with closing(sqlite3.connect(tmp_path / "access.sqlite3")) as db, db:
+        db.execute("UPDATE email_account SET last_seen_at = 0")
+        db.execute("DELETE FROM session_browser")
+        db.execute(  # the sign-out lands between the check and the note of its last use
+            "CREATE TRIGGER signed_out AFTER UPDATE OF last_seen_at ON email_account "
+            "BEGIN DELETE FROM email_session; END"
+        )
+    store.session(running.tester_cookie)
+    assert store.session(running.tester_cookie) is None

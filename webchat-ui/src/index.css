@@ -549,6 +549,7 @@
 :root[data-motion="reduce"] .animate-stream-cursor,
 :root[data-motion="reduce"] .animate-live-dot,
 :root[data-motion="reduce"] .animate-pulse,
+:root[data-motion="reduce"] .step-spinner,
 :root[data-motion="reduce"] .animate-word-reveal,
 :root[data-motion="reduce"] .animate-block-reveal,
 :root[data-motion="reduce"] .animate-popover-enter,
@@ -2001,8 +2002,8 @@ html:has(.people-view) { scroll-padding-block-end: 0; }
 .state { display: inline-flex; align-items: center; gap: 0.25rem; color: var(--accent-text); font-size: 0.8125rem; font-weight: 500; line-height: 1.25rem; white-space: nowrap; }
 .state > svg { width: 0.875rem; height: 0.875rem; flex: none; stroke-width: 2.25; }
 .state[data-state="available"] { color: var(--ok); }
-.state:is([data-state="starting"], [data-state="degraded"]) { color: var(--degraded); }
-.state:is([data-state="starting"], [data-state="degraded"]) > svg { color: var(--load-mid); }
+.state[data-state="degraded"] { color: var(--degraded); }
+.state[data-state="degraded"] > svg { color: var(--load-mid); }
 .state[data-state="unavailable"] { color: var(--error); }
 .state[data-state="unknown"] { color: var(--muted); }
 .setting-name > .state { margin-inline-start: 0.375rem; vertical-align: top; }

@@ -472,9 +472,11 @@ class AuthStore(BrowserSessions):
             if row and now - int(row[6] or 0) >= LAST_SEEN_INTERVAL:
                 # A session from before browsers were named gets its name when its page next loads.
                 db.execute(
-                    "INSERT INTO session_browser VALUES (?, '', '', ?) "
+                    # Selected, not given: a sign-out may have deleted the session just now.
+                    "INSERT INTO session_browser "
+                    "SELECT token, '', '', ? FROM email_session WHERE token = ? "
                     "ON CONFLICT(token) DO UPDATE SET seen = excluded.seen",
-                    (key, now),
+                    (now, key),
                 )
                 db.execute("DELETE FROM email_session WHERE expires <= ?", (now,))
         return (
