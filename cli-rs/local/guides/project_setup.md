@@ -10,6 +10,9 @@ clear names, keep logic apart from the interface so a test can run it, and make 
 when it has files to hold. Avoid one huge file, catch-all names such as misc or helpers2, and
 copies such as app-old or final2. Skip layers and options nobody asked for.
 
+Set up the linter below before the first feature file. Added at the end, it finds everything at
+once.
+
 Add a .gitignore for dependencies, build output, caches, logs and .env. Keep one lockfile from
 one package manager. Give the usual commands their usual names: dev, build, test, lint. Write a
 short README with what it is, how to run it and how to test it. Keep secrets out of the code and

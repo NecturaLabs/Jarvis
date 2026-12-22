@@ -81,6 +81,13 @@ impl Media {
                 site::DECLINED => "denied",
                 _ => "blocked",
             };
+            let found = args["path"]
+                .as_str()
+                .and_then(|path| files::in_the_way(&self.root, path, text));
+            let text = match found {
+                Some(file) => format!("{text} In the way: {file}"),
+                None => text.to_owned(),
+            };
             json!({"ok":false, "text":text, "reason":reason})
         })
     }

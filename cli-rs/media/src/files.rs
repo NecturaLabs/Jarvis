@@ -15,6 +15,7 @@ const MIXED: &str = "This folder also holds hidden files, links or agent configu
 const OUTSIDE: &str = "Choose a folder in the project, by its path from the project folder.";
 const LIMIT: &str = "Build exceeds limits or changed while copying.";
 const INDEX: &str = "Choose a build directory containing index.html. Use . for the project root.";
+const PRIVATE: &str = "Choose a folder containing only public static assets.";
 const ASSETS: &[&str] = &[
     "html",
     "css",
@@ -311,13 +312,8 @@ pub fn assets(root: &Path, public: bool, cancel: &AtomicBool) -> Result<Assets> 
             if files.len() >= 1024 {
                 return Err(LIMIT);
             }
-            if public
-                && !path
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|ext| ASSETS.iter().any(|suffix| suffix.eq_ignore_ascii_case(ext)))
-            {
-                return Err("Choose a folder containing only public static assets.");
+            if public && !asset(&path) {
+                return Err(PRIVATE);
             }
             let key = path
                 .strip_prefix(root)
@@ -334,6 +330,44 @@ pub fn assets(root: &Path, public: bool, cancel: &AtomicBool) -> Result<Assets> 
         return Err(INDEX);
     }
     Ok(files)
+}
+
+fn asset(path: &Path) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|ext| ASSETS.iter().any(|suffix| suffix.eq_ignore_ascii_case(ext)))
+}
+
+/// Name the file that made `assets` refuse a folder, so it can be moved or removed.
+pub fn in_the_way(root: &Path, path: &str, refusal: &str) -> Option<String> {
+    let public = refusal == PRIVATE;
+    if !public && refusal != MIXED {
+        return None;
+    }
+    let path = Path::new(path.trim());
+    let start = root.join(path.strip_prefix(root).unwrap_or(path));
+    let start = if start.ends_with("index.html") {
+        start.parent()?.to_owned()
+    } else {
+        start
+    };
+    let mut folders = vec![start];
+    let mut left = 4096;
+    while let Some(folder) = folders.pop() {
+        for item in fs::read_dir(folder).ok()?.flatten() {
+            left -= 1;
+            let (path, kind) = (item.path(), item.file_type().ok()?);
+            let plain = item.file_name().to_str().is_some_and(safe_name) && !kind.is_symlink();
+            if left == 0 || !plain || public && !kind.is_dir() && !asset(&path) {
+                let shown = path.strip_prefix(root).ok()?;
+                return Some(shown.to_str()?.replace('\\', "/"));
+            }
+            if kind.is_dir() {
+                folders.push(path);
+            }
+        }
+    }
+    None
 }
 
 pub fn digest(data: &[u8]) -> String {

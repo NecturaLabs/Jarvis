@@ -1,5 +1,6 @@
 //! Long requests: what is summarized, what stays whole, and what a stopped one leaves behind.
 use super::*;
+use crate::agent::COMMAND_CHARS;
 
 const WINDOW: usize = 65536;
 
@@ -819,6 +820,26 @@ fn a_time_or_temperature_nobody_looked_up_is_never_an_answer() -> Result<()> {
             assert_eq!((answer.as_str(), seen.len()), (first, 1));
         }
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_long_command_output_reaches_the_model_without_its_middle() -> Result<()> {
+    let steps = vec![call(1, "run_command", json!({"command":"seq 1 3000"}))];
+    let (server, seen) = serve(steps, NOTES, false);
+    let mut chat = Chat::with_server(&server)?;
+    chat.rt.conv.meta["title"] = json!("Fixture");
+    chat.rt.change_mode("yolofr")?;
+    run(&mut chat, "Count to 3000")?;
+    let seen = seen.lock().unwrap();
+    let output = &results(seen.last().unwrap())[0];
+    assert!(
+        output.contains("\n1\n2\n") && output.contains("\n3000"),
+        "{output}"
+    );
+    assert!(output.contains("characters left out") && !output.contains("\n1200\n"));
+    assert!(output.contains("<persisted-output") && output.len() < COMMAND_CHARS + 800);
     Ok(())
 }
 

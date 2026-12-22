@@ -79,6 +79,10 @@ pub fn read(args: &Value, budget: usize) -> Result<Value> {
             parts.push(include_str!("../guides/apple.md"));
         }
     }
+    // A new project gets its linter first. Told only where to read about it, the model chose its own.
+    if args["id"] == "project_setup" {
+        parts.push(include_str!("../guides/linting.md"));
+    }
     let text = parts.join("\n");
     let text = text.trim_end();
     let offset = args["offset"].as_u64().unwrap_or(0) as usize;

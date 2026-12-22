@@ -1127,6 +1127,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Hands-free listening on Web and in the CLI checked the last bit of a finished spoken request for the wake word. That
   audio is now dropped.
+- Linting took most of the time when the CLI built something new, up to 17 minutes for a small game. Jarvis now lets the
+  tools fix what they can, corrects the rest in one step, and does not apply TypeScript's type rules to plain JavaScript.
+- The CLI could replace a whole file with its first few lines. A replacement that drops more than half of a longer
+  file is now questioned once.
+- A failed edit in the CLI says whether the text was missing or found several times, and where it may be now. A folder
+  that cannot be served names the file in the way.
+- The CLI's model reads the start and end of a command's output over 12,000 characters. The rest stays in a file. One
+  command could fill a fifth of its context.
 - In the CLI, Up recalls earlier input while Jarvis works. Messages sent during the work are saved to that
   history, and the same input twice in a row counts once.
 - In the CLI, Up takes waiting messages out of the queue and into the message box, where you can edit, resend

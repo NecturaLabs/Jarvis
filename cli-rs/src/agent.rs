@@ -437,10 +437,10 @@ impl Runtime {
                  - project_repair: diagnose or fix a bug. Skip for docs or a security review alone.\n\
                  - security_guidance: diagnose, fix, review, design or implement code handling authorization, access control, permissions, login, passwords, tokens, API keys, cookies, secrets, untrusted input, file I/O or network access.\n\
                  - frontend_design: design, sketch, plan or redesign any UI or screen (even for one sentence or no files; give text only when asked for a description).\n\
-                 - project_setup: start a new project or app, restructure one or tidy it up, together with the other guides that match.\n\
+                 - project_setup: start a new project or app, restructure one or tidy it up, together with the other guides that match. It includes linting.\n\
                  - testing: build new behavior in code, or write, fix or review tests.\n\
                  - game_design: build, plan, restyle or improve any game, together with frontend_design.\n\
-                 - rendered_ui: audit/test a running UI. linting: any new project, and lint config or checks. documentation: write or review docs.\n\
+                 - rendered_ui: audit/test a running UI. linting: lint config or checks in an existing project. documentation: write or review docs.\n\
                  Bug + security -> request BOTH project_repair and security_guidance together. \
                  UI + security -> request BOTH frontend_design and security_guidance together. \
                  If inspecting files reveals security-sensitive code, call read_guide(id=\"security_guidance\") before answering or editing. \
@@ -1312,12 +1312,13 @@ impl Runtime {
                     }
                 }
                 let raw_text = result["text"].as_str().unwrap_or("Tool failed");
-                let persisted_path =
-                    if result["model_text"].is_null() && raw_text.chars().count() > 20000 {
-                        self.local.persist_tool_output(uid, raw_text)
-                    } else {
-                        None
-                    };
+                let length = raw_text.chars().count();
+                let long = name == "run_command" && length > COMMAND_CHARS;
+                let persisted_path = if long || result["model_text"].is_null() && length > 20000 {
+                    self.local.persist_tool_output(uid, raw_text)
+                } else {
+                    None
+                };
                 let mut content = raw_text.chars().take(20000).collect::<String>();
                 let mut source = None;
                 if matches!(name, "read_file" | "web_read" | "reddit_read")
@@ -1363,12 +1364,13 @@ impl Runtime {
                     }
                     content = format!("<data origin=\"{origin}\">{}</data>", inert(&content));
                 }
-                if let Some(saved) = &persisted_path {
+                let saved = persisted_path.map(|saved| {
                     let safe_path = inert(&saved.display().to_string()).replace('"', "&quot;");
-                    content.push_str(&format!(
+                    format!(
                         "\n<persisted-output path=\"{safe_path}\">Full output saved to {safe_path}; use read_file to inspect.</persisted-output>"
-                    ));
-                }
+                    )
+                });
+                content.push_str(saved.as_deref().unwrap_or_default());
                 let receipt = if result["tool_outcome"].is_object() {
                     local_receipt(&result, ui).clone()
                 } else {
@@ -1400,6 +1402,10 @@ impl Runtime {
                 ensure!(!interrupted, Cancelled("Cancelled"));
                 if let Some(model) = result["model_text"].as_str() {
                     content = model.to_owned();
+                    if long {
+                        content = context::cut(model, COMMAND_CHARS);
+                        content.push_str(saved.as_deref().unwrap_or_default());
+                    }
                     if name == "read_file" && ok {
                         content = format!("[S{}] {content}", self.sources.len());
                     }
@@ -2193,6 +2199,9 @@ fn picture_message(words: &str, pictures: &[String]) -> Value {
     json!({"role":"user","content":parts})
 }
 
+/// Characters of one command's output the model reads. More would crowd out its other work.
+pub(crate) const COMMAND_CHARS: usize = 12000;
+
 /// A longer answer that holds a time is a story, a plan or code, not an answer to it.
 const MAX_READING: usize = 600;
 
@@ -2823,7 +2832,7 @@ impl Turn {
             self.lint_moved = false;
             notes.push(
                 "(Automatic reminder, not from the user. Do not mention it.) You changed code in this request and no linter has passed on it since. \
-                 Run the project's formatter, linter and type check now, without a pipe that hides the exit code, and fix every finding at its cause, minor ones too. If you started this project and it has no linter, \
+                 Run the project's formatter and automatic fixes first, then its linter and type check, without a pipe that hides the exit code. Fix every finding that is left at its cause, minor ones too, all in one step. If you started this project and it has no linter, \
                  read the linting guide and add it. If the user forbade it or no linter can run, answer and say the code was not linted."
                     .to_owned(),
             );

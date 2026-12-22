@@ -20,14 +20,23 @@ lists references makes the type check pass without reading any code. In the new 
 as vite/client, set noEmit to true and include src and the build config. Use tsc --noEmit in the
 build script instead of tsc -b. Then plant one type error, see the check fail and remove it.
 
+For plain JavaScript set allowJs to true and checkJs to false. The strict type rules are made for
+TypeScript and report nearly every line of untyped code. Say that types were not checked. Never add
+type comments or null checks only to please them.
+
 If the standard does not cover the language or cannot run on this PC, set up the usual strict
 formatter and linter of that language and say so. For a single script, run the linter on it
 without installing anything into the folder. If an existing project of the user has no linter,
 check your files with what is available and offer to add the standard.
 
-Run the formatter and safe fixes first, such as biome check --write or ruff check --fix, on your
-own files. Then run lint, type checking and affected tests. Use one direct command per check.
-Check the exit status and that the intended files were covered. From .lint/check.sh, exit 1 is a
-failure and exit 3 means a tool is missing: name that check as not run. Fix causes. Do not
-suppress rules, lower thresholds, edit managed settings or format unrelated files. Keep
-pre-existing findings separate. Never claim a missing check passed.
+Let the tools do the work. In a project you started, run the fixer on everything after each larger
+step: npx biome check --write --unsafe --reporter=github . or ruff check --fix with ruff format.
+It fixes most findings and prints the rest one per line. In the user's project use safe fixes, on
+your own files only. Then read the lines that are left, fix all of them in one step with one small
+edit each, and run the fixer again. It moves lines, so never edit from what you read before it ran.
+
+At the end run lint, type checking and affected tests, one direct command per check. Check the exit
+status and that the intended files were covered. From .lint/check.sh, exit 1 is a failure and exit
+3 means a tool is missing: name that check as not run. Fix causes. Do not suppress rules, lower
+thresholds, edit managed settings or format unrelated files. Keep pre-existing findings separate.
+Never claim a missing check passed.

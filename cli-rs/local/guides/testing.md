@@ -4,6 +4,10 @@ you expect, write the least code that makes it pass, then tidy up while the test
 Take the next. Add cases you discover to the list. For a bug, the first test reproduces it
 against the unfixed code.
 
+Keep it in proportion. About ten short tests cover the rules of a small app. When a new test fails
+against code that looks right, check the test's own numbers first. Repair one test with one small
+edit and never send the whole file again for it.
+
 Follow the project's own runner, folders, names and helpers. In a new project use the runner that
 comes with its tools, such as bun test, cargo test or pytest. Find the command that runs one file
 and use it while you work. Run what the change reaches before you finish.

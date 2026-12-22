@@ -389,16 +389,15 @@ fn a_guessed_folder_outside_the_project_points_back_to_it() {
 fn shown_paths_leave_out_the_project_folder_only() {
     let f = Fixture::new();
     let l = f.local("yolofr", false);
+    // Windows TEMP can use a short directory name. The model reads the full one.
+    let root = jarvis_local::project_path(&f.root).unwrap();
     let shown = |path: &std::path::Path| l.shown_args(&json!({"path":path}))["path"].clone();
-    assert_eq!(shown(&f.root.join("src/main.ts")), "src/main.ts");
-    assert_eq!(shown(&f.root), ".");
+    assert_eq!(shown(&root.join("src/main.ts")), "src/main.ts");
+    assert_eq!(shown(&root), ".");
     assert_eq!(shown(&f.other), json!(f.other));
     assert_eq!(shown("src/main.ts".as_ref()), "src/main.ts");
     let shown = |command: String| l.shown_args(&json!({"command":command}))["command"].clone();
-    for folder in [
-        f.root.display().to_string(),
-        format!("'{}/'", f.root.display()),
-    ] {
+    for folder in [root.display().to_string(), format!("'{}/'", root.display())] {
         assert_eq!(shown(format!("cd {folder} && make && ls")), "make && ls");
     }
     let elsewhere = format!("cd {} && ls", f.other.display());
@@ -1718,6 +1717,49 @@ fn a_file_that_was_read_can_be_replaced_in_one_call() {
         result["text"].as_str().unwrap().contains("Only part"),
         "{result}"
     );
+}
+
+#[test]
+fn a_new_projects_guide_holds_the_lint_setup() {
+    let f = Fixture::new();
+    let mut l = f.local("yolofr", false);
+    let guide = call(&mut l, "read_guide", json!({"id":"project_setup"}));
+    let text = guide["text"].as_str().unwrap();
+    assert!(text.contains("lint-standards") && guide["truncated"] == false);
+}
+
+#[test]
+fn a_replacement_that_drops_most_of_a_file_is_questioned_once() {
+    let f = Fixture::new();
+    let mut l = f.local("yolofr", false);
+    let long = "a line of the file\n".repeat(60);
+    let short = json!({"path":"app","mode":"write","content":"only the head\n"});
+    fs::write(f.root.join("app"), &long).unwrap();
+    call(&mut l, "read_file", json!({"path":"app"}));
+    let result = call(&mut l, "write_file", short.clone());
+    let text = result["text"].as_str().unwrap();
+    assert!(text.contains("60 lines with 1"), "{result}");
+    assert_eq!(fs::read_to_string(f.root.join("app")).unwrap(), long);
+    let result = call(&mut l, "write_file", short);
+    assert_eq!(result["ok"], true, "{result}");
+}
+
+#[test]
+fn an_edit_that_fits_nowhere_says_why() {
+    let f = Fixture::new();
+    let mut l = f.local("yolofr", false);
+    fs::write(f.root.join("app"), "one\n  two\none\nthree\n").unwrap();
+    call(&mut l, "read_file", json!({"path":"app"}));
+    for (find, why) in [
+        ("one", "2 times"),
+        ("four", "not in the file"),
+        ("two\nthree", "line 2"), // Reformatted since: the first line is still there.
+    ] {
+        let args = json!({"path":"app","mode":"edit","find":find,"content":"new"});
+        let result = call(&mut l, "write_file", args);
+        assert_eq!(result["ok"], false);
+        assert!(result["text"].as_str().unwrap().contains(why), "{result}");
+    }
 }
 
 #[test]

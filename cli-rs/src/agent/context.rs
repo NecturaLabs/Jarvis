@@ -80,6 +80,21 @@ fn is_notes(text: &str) -> bool {
     found.count() >= 2
 }
 
+/// Keep the start and the end of a long text and say how much is missing between them.
+pub(super) fn cut(text: &str, limit: usize) -> String {
+    let missing = text.chars().count().saturating_sub(limit);
+    if missing == 0 {
+        return text.to_owned();
+    }
+    let at = |n| text.char_indices().nth(n).map_or(text.len(), |(i, _)| i);
+    let (start, end) = (at(limit / 3), at(limit / 3 + missing));
+    format!(
+        "{}\n[{missing} characters left out]\n{}",
+        &text[..start],
+        &text[end..]
+    )
+}
+
 fn excerpt(text: &str, limit: usize) -> String {
     let count = text.chars().count();
     if count <= limit {

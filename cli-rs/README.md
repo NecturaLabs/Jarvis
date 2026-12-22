@@ -119,7 +119,7 @@ of it and continues it only if you ask.
 Each session also creates a private `0700` scratch folder under `[client] temp_dir`,
 `JARVIS_TMPDIR`, or the system temp directory (`TMPDIR`), exported as `TMPDIR`
 to local commands and swept after 24 hours. Tool outputs over 20,000 characters,
-or trimmed to fit context, are saved under `<scratch>/tool-results/` (read-only
+command outputs over 12,000 (the model reads their start and end), or outputs trimmed to fit context, are saved under `<scratch>/tool-results/` (read-only
 to file tools) with a `<persisted-output>` reference so the model can inspect
 them with `read_file`.
 

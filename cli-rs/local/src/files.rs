@@ -446,6 +446,21 @@ fn normalized(args: &Value, path: &str, automatic: bool, before: Option<&str>) -
     Ok(args)
 }
 
+/// A replacement of a file this long by less than half as many lines is questioned once.
+const SHRINK_LINES: usize = 40;
+
+/// Say why an edit fits nowhere, and where the text may be now: a formatter often moved it.
+fn not_found(text: &str, find: &str) -> String {
+    let first = find.lines().map(str::trim).find(|line| line.len() > 2);
+    let near = first.and_then(|line| text.lines().position(|l| l.trim() == line));
+    let near = near.map_or(String::new(), |i| {
+        format!(" Its first line is at line {}.", i + 1)
+    });
+    format!(
+        "Not written. The text in find is not in the file as it is now.{near} Read that part again and copy it exactly."
+    )
+}
+
 struct Edit {
     target: PathBuf,
     chain: Vec<storage::Identity>,
@@ -594,15 +609,31 @@ impl Local {
                         "A line matches escaped display text. Use literal angle brackets or an exact edit.",
                     ));
                 }
+                let (lines, kept) = (s.lines().count(), content.lines().count());
+                if automatic
+                    && lines >= SHRINK_LINES
+                    && kept * 2 < lines
+                    && self.turn.shrunk.insert(label.clone())
+                {
+                    return Err(Error::invalid(&format!(
+                        "Not written. This would replace {lines} lines with {kept}. To change a part use mode=edit, to add to the end use mode=append. If the whole file really shrinks to this, send it again."
+                    )));
+                }
                 content.to_owned()
             }
             (Some(s), "edit") => {
                 let find = normalized["find"].as_str().unwrap_or("");
-                if find.is_empty()
-                    || find == s
-                    || !s.contains(find)
-                    || s.find(find) != s.rfind(find)
-                {
+                match s.matches(find).count() {
+                    _ if find.is_empty() || find == s => {}
+                    0 => return Err(Error::invalid(&not_found(s, find))),
+                    1 => {}
+                    n => {
+                        return Err(Error::invalid(&format!(
+                            "Not written. The text in find is in the file {n} times. Include lines around it so that it fits one place."
+                        )));
+                    }
+                }
+                if find.is_empty() || find == s || s.find(find) != s.rfind(find) {
                     return Err(Error::invalid(
                         "Use one unique exact find smaller than the file. For replacement use mode=write with a reason and review.",
                     ));

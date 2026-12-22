@@ -197,6 +197,8 @@ struct Turn {
     entries: HashMap<String, String>,
     created: HashMap<String, String>,
     refused: HashSet<String>,
+    /// Files whose replacement by a much shorter text was questioned once.
+    shrunk: HashSet<String>,
     edit_denied: bool,
     command_stop: bool,
     seen: HashMap<String, u64>,

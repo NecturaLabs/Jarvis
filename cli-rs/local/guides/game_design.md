@@ -5,6 +5,9 @@ needs a hold slot, several upcoming pieces, a clear landing shadow, a short dela
 locks, wall kicks and an even mix of pieces. Build every item on that list or leave it out of the
 report.
 
+Open it in the preview as soon as something moves, before the extras. A game that crashes on its
+start screen is cheap to fix then.
+
 Look: choose one theme and carry it through background, pieces, type and effects. Size the play
 field from the window height so it fills most of the screen on a desktop and a phone, with the
 title and status centered around it as one composition. Leave no large empty area and use no

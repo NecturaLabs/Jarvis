@@ -227,6 +227,9 @@ clear names, keep logic apart from the interface so a test can run it, and make 
 when it has files to hold. Avoid one huge file, catch-all names such as misc or helpers2, and
 copies such as app-old or final2. Skip layers and options nobody asked for.
 
+Set up the linter below before the first feature file. Added at the end, it finds everything at
+once.
+
 Add a .gitignore for dependencies, build output, caches, logs and .env. Keep one lockfile from
 one package manager. Give the usual commands their usual names: dev, build, test, lint. Write a
 short README with what it is, how to run it and how to test it. Keep secrets out of the code and
@@ -251,6 +254,10 @@ edges and failures. Take one: write a small test for it, run it and see it fail 
 you expect, write the least code that makes it pass, then tidy up while the tests stay green.
 Take the next. Add cases you discover to the list. For a bug, the first test reproduces it
 against the unfixed code.
+
+Keep it in proportion. About ten short tests cover the rules of a small app. When a new test fails
+against code that looks right, check the test's own numbers first. Repair one test with one small
+edit and never send the whole file again for it.
 
 Follow the project's own runner, folders, names and helpers. In a new project use the runner that
 comes with its tools, such as bun test, cargo test or pytest. Find the command that runs one file
@@ -277,6 +284,9 @@ standard controls, helpers, scoring, difficulty and modes. A falling-block game,
 needs a hold slot, several upcoming pieces, a clear landing shadow, a short delay before a piece
 locks, wall kicks and an even mix of pieces. Build every item on that list or leave it out of the
 report.
+
+Open it in the preview as soon as something moves, before the extras. A game that crashes on its
+start screen is cheap to fix then.
 
 Look: choose one theme and carry it through background, pieces, type and effects. Size the play
 field from the window height so it fills most of the screen on a desktop and a phone, with the
@@ -324,17 +334,26 @@ lists references makes the type check pass without reading any code. In the new 
 as vite/client, set noEmit to true and include src and the build config. Use tsc --noEmit in the
 build script instead of tsc -b. Then plant one type error, see the check fail and remove it.
 
+For plain JavaScript set allowJs to true and checkJs to false. The strict type rules are made for
+TypeScript and report nearly every line of untyped code. Say that types were not checked. Never add
+type comments or null checks only to please them.
+
 If the standard does not cover the language or cannot run on this PC, set up the usual strict
 formatter and linter of that language and say so. For a single script, run the linter on it
 without installing anything into the folder. If an existing project of the user has no linter,
 check your files with what is available and offer to add the standard.
 
-Run the formatter and safe fixes first, such as biome check --write or ruff check --fix, on your
-own files. Then run lint, type checking and affected tests. Use one direct command per check.
-Check the exit status and that the intended files were covered. From .lint/check.sh, exit 1 is a
-failure and exit 3 means a tool is missing: name that check as not run. Fix causes. Do not
-suppress rules, lower thresholds, edit managed settings or format unrelated files. Keep
-pre-existing findings separate. Never claim a missing check passed.""",
+Let the tools do the work. In a project you started, run the fixer on everything after each larger
+step: npx biome check --write --unsafe --reporter=github . or ruff check --fix with ruff format.
+It fixes most findings and prints the rest one per line. In the user's project use safe fixes, on
+your own files only. Then read the lines that are left, fix all of them in one step with one small
+edit each, and run the fixer again. It moves lines, so never edit from what you read before it ran.
+
+At the end run lint, type checking and affected tests, one direct command per check. Check the exit
+status and that the intended files were covered. From .lint/check.sh, exit 1 is a failure and exit
+3 means a tool is missing: name that check as not run. Fix causes. Do not suppress rules, lower
+thresholds, edit managed settings or format unrelated files. Keep pre-existing findings separate.
+Never claim a missing check passed.""",
     "documentation": """Start with the reader's goal and the relevant existing page. Verify
 commands, defaults and paths against the running code. Use public primary sources for external
 claims when research tools are available. Read the source beyond its search snippet. Flag
@@ -379,6 +398,8 @@ def guide_operation(budget: int = 20000) -> Operation:
     def read(args: dict[str, Any]) -> Result:
         name = args["id"]
         parts = [_GUIDES[name]]
+        if name == "project_setup":
+            parts.append(_GUIDES["linting"])
         if name == "frontend_design":
             target = args.get("target", "web")
             if target in {"react", "react_apple"}:
@@ -402,7 +423,7 @@ def guide_operation(budget: int = 20000) -> Operation:
             "properties": {
                 "id": {"type": "string", "enum": list(_GUIDES)},
                 "target": {"type": "string", "enum": ["web", "react", "apple", "react_apple"]},
-                "offset": {"type": "integer", "minimum": 0, "maximum": 4096},
+                "offset": {"type": "integer", "minimum": 0, "maximum": 8192},
             },
             "required": ["id"],
             "additionalProperties": False,

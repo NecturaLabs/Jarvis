@@ -150,7 +150,7 @@
               "offset": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 4096,
+                "maximum": 8192,
                 "description": "Start at zero. Continue at the returned offset with the same id and target."
               }
             },

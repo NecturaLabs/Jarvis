@@ -403,7 +403,8 @@ lets the OS choose a free port unless you request one, and checks that the root
 returns the copied page before sharing the URL. The client keeps the checked
 address in the reply even if it drops an unsupported claim about other tests.
 It leaves your browser closed.
-Only public web assets belong in the folder. Hidden files and links are refused.
+Only public web assets belong in the folder. Hidden files and links are refused,
+and the refusal names the first file in the way.
 Edits require a fresh snapshot. Serving a new snapshot replaces the previous
 server after the check succeeds. Closing the chat stops the server.
 This session-only tool is absent from the one-shot `jarvis tools` list.
