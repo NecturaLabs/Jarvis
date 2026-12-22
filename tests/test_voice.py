@@ -2343,7 +2343,9 @@ def test_dropping_unheard_words_puts_the_loop_back_to_thinking() -> None:
 
 
 # Follow-up requests (#11): after a spoken reply, `follow_up_s` of speech needs no wake word.
-FOLLOW_UP = CFG.model_copy(update={"follow_up_s": 1.0})
+# No barge-in watcher: its thread reads the same microphone while the agent works, and on a busy
+# machine it can take a script's frames before the window opens.
+FOLLOW_UP = CFG.model_copy(update={"follow_up_s": 1.0, "barge_in": False})
 FOLLOW_UP_REQUEST = [SPEECH, SPEECH, SPEECH, SPEECH, *[SILENCE] * 5]  # 0.32 s of speech
 WINDOW_FRAMES = 13  # 1.0 s of 80 ms frames: the window ends after the 13th silent frame
 # A request whose capture uses up every frame (0.3 s of trailing silence is 4 frames), so the
@@ -2391,7 +2393,7 @@ def test_follow_up_listening_is_on_by_default_for_six_seconds() -> None:
     """The owner wants it on (#11, 2026-11-21); 0 turns it off."""
     assert AudioConfig().follow_up_s == pytest.approx(6.0)
     agent = Agent()
-    cfg = CFG.model_copy(update={"follow_up_s": AudioConfig().follow_up_s})
+    cfg = FOLLOW_UP.model_copy(update={"follow_up_s": AudioConfig().follow_up_s})
 
     _run(_follow_loop(agent, Mic(*REQUEST, *FOLLOW_UP_REQUEST), Speaker(), "a", "b", cfg=cfg))
 
@@ -2756,10 +2758,7 @@ def test_the_window_does_not_even_open_while_the_owner_is_dictating() -> None:
     states: list[State] = []
     agent = Agent()
     mic = Mic(*EXACT_REQUEST, SILENCE, lambda: states.append(loop.state), SILENCE)
-    # No barge-in watcher: its thread reads the microphone while the agent works and can take the
-    # probe's frame first, which would show THINK on a slow machine.
-    cfg = FOLLOW_UP.model_copy(update={"barge_in": False})
-    loop = _follow_loop(agent, mic, Speaker(), cfg=cfg, dictating=lambda: bool(agent.calls))
+    loop = _follow_loop(agent, mic, Speaker(), dictating=lambda: bool(agent.calls))
 
     _run(loop)
 
