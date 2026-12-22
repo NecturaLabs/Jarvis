@@ -568,11 +568,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Exchange for Turn<'_, S> {
         }
         match line {
             Line::Event(event) => self.say("delta", &format!(r#","event":{event}"#)),
-            Line::Other(line) => match line.strip_prefix("data:").map(str::trim) {
-                Some("[DONE]") => self.is_done = true,
-                Some(_) => self.end = End::Cancelled, // no event of a model: nothing after it counts
-                None => {}
-            },
+            Line::Done => self.is_done = true,
+            Line::Odd => self.end = End::Cancelled, // nothing after it counts
+            Line::Blank | Line::Comment | Line::Unknown => {}
         }
     }
 

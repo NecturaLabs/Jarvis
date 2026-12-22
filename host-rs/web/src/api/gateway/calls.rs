@@ -81,7 +81,16 @@ type Admitted = Result<(Caller, Option<String>), (Said, String)>;
 pub enum Line {
     /// An event of the model, as JSON on one line that does not name the model.
     Event(String),
-    Other(String),
+    /// The model has said everything.
+    Done,
+    /// The end of an event.
+    Blank,
+    /// A comment: a sign of life, without what it says.
+    Comment,
+    /// Data that is no event of a model. Like everything else nobody knows it goes no further: it
+    /// could say anything, such as the model's real name.
+    Odd,
+    Unknown,
 }
 
 /// Where an answer goes: an HTTP reply, or a turn on a computer's socket.
@@ -657,11 +666,19 @@ impl Api {
 
 /// What a line cost, whether it is a piece of the reply, and the line to pass on.
 fn event(line: &str) -> (Option<Spent>, bool, Line) {
-    let fields: Option<Fields<'_>> = line
-        .strip_prefix("data:")
-        .and_then(|data| serde_json::from_str(data).ok());
-    let Some(fields) = fields else {
-        return (None, false, Line::Other(line.to_owned()));
+    let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+        let line = match line.as_bytes().first() {
+            None => Line::Blank,
+            Some(b':') => Line::Comment,
+            Some(_) => Line::Unknown,
+        };
+        return (None, false, line);
+    };
+    if data == "[DONE]" {
+        return (None, false, Line::Done);
+    }
+    let Ok(fields) = serde_json::from_str::<Fields<'_>>(data) else {
+        return (None, false, Line::Odd);
     };
     let usage = read::<Value>(fields.get("usage")).filter(Value::is_object);
     (
@@ -799,7 +816,10 @@ impl Exchange for Http {
                 self.held.extend_from_slice(b"data: ");
                 self.held.extend_from_slice(event.as_bytes());
             }
-            Line::Other(line) => self.held.extend_from_slice(line.as_bytes()),
+            Line::Done => self.held.extend_from_slice(b"data: [DONE]"),
+            Line::Blank => {}
+            Line::Comment => self.held.extend_from_slice(b":"),
+            Line::Odd | Line::Unknown => return,
         }
         self.held.extend_from_slice(b"\n");
     }

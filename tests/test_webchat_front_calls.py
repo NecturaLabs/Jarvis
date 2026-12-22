@@ -77,6 +77,21 @@ STREAMS: dict[str, tuple[list[bytes], bool]] = {
     "usage is a list": ([_event(choices=[], usage=[1]), DONE], False),
     "comments": ([b": ping\n\n", b"event: x\r\n", _said("Hi"), b"\n", DONE], False),
     "no JSON": ([b"data: {broken\n\n", b"data: [1]\n\n", _said("Hi"), DONE], False),
+    "no events": (
+        [json.dumps({"model": REAL_NAME, "choices": []}, indent=1).encode() + b"\n"],
+        False,
+    ),
+    "a name in between": (
+        [
+            f": {REAL_NAME}\n\nevent: {REAL_NAME}\nid: {REAL_NAME}\n".encode(),
+            f"data: {REAL_NAME}\n\n{REAL_NAME}\n".encode(),
+            f'data: ["{REAL_NAME}"]\n\n'.encode(),
+            _said("Hi"),
+            END,
+            b"data:[DONE]\n\n",
+        ],
+        False,
+    ),
     "half an emoji": ([_said("\ud83d"), _said("\ude00"), END, DONE], False),
     "no name": ([b'data:{"choices":[{"delta":{}}]}\n\n', DONE], False),
     "no last line end": ([_said("Hi"), b"data: [DONE]"], False),
