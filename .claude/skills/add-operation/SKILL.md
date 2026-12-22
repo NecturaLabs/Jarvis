@@ -15,11 +15,12 @@ agent before merging.
 
 For the terminal client, describe the operation in `cli-rs/contracts/catalog.json`, name it in
 `ORDER` in `cli-rs/src/tools.rs` and write it in the crate that runs it: `cli-rs/local/`,
-`cli-rs/media/`, `cli-rs/documents/` or `cli-rs/gateway/`. `cli-rs/src/host.rs` picks the crate by
-the lists `local`, `media` and `document` in `cli-rs/engine/src/tools.rs`, and sends any other name
-to the gateway. The engine's checks before a call are in `cli-rs/engine/src/agent/arguments.rs`
-and `cli-rs/engine/src/agent/dispatch.rs`. Keep the names in
-`tools/audit_stats.py` current. The client has its own approval rules. Keep host
+`cli-rs/media/`, `cli-rs/documents/` or `cli-rs/gateway/`. `cli-rs/src/host.rs` picks the crate with
+`media`, `document` and `local` in `cli-rs/engine/src/tools.rs`, and sends any other name to the
+gateway. The engine itself handles `use_tools`, `todo_write`, `remember` and `no_action`. A remote
+change lists its target arguments under `targets` in the catalog. The engine's checks before a call
+are in `cli-rs/engine/src/agent/arguments.rs` and `cli-rs/engine/src/agent/dispatch.rs`. Keep the
+names in `tools/audit_stats.py` current. The client has its own approval rules. Keep host
 imports and host skills out of it. State the destination and the safe recovery
 step. Preserve literal payloads, hash sensitive fields and name only real targets.
 

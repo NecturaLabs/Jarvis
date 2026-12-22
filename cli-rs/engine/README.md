@@ -25,18 +25,22 @@ Only an `interactive` chat can save notes.
 ## Checks on both sides
 
 The engine refuses a call when the tool is not offered in this chat, its arguments do not fit
-the schema, or a remote action takes its target from text the user did not write. The program's
-`Workspace::named_outside` does that comparison. `Call::outside` carries the text, so the program
-can check a local action's target too.
+the schema, or a remote change has a target, listed under `targets` in the catalog, that appears in
+text the user did not write. The program's `Workspace::named_outside` does that comparison. The
+engine also asks the user before every remote change. `Call::outside` carries the text, so the
+program can refuse a local action whose target comes from it.
 
 The program's `Tools` must check its own boundaries before it acts, because a passed `Call` grants
-no permission. The engine also believes some fields of a result: `tool_outcome` says the program
-wrote its own audit event, `model_text` replaces what the model reads, and `own_words` says a preview
-brought no text from outside. Remove them from anything a less trusted process returns.
+no permission. An answer to `approve` can take minutes, so the program must check `Host::active`,
+the cancel flag and the target again after it. The engine also believes some fields of a result:
+`tool_outcome` says the program wrote its own audit event, `model_text` replaces what the model
+reads, and `own_words` says a preview brought no text from outside. Remove them from anything a less
+trusted process returns.
 
 ## Where to find things
 
-- `agent.rs` starts and finishes a request, and `agent/steps.rs` runs its steps.
+- `agent.rs` starts a request, `agent/steps.rs` runs its steps and `agent/record.rs` saves what it
+  leaves.
 - `agent/arguments.rs` compares a call with its schema. `agent/dispatch.rs` checks its target and
   makes it.
 - `agent/prompt.rs` builds the instructions from its own rules and the opening text in

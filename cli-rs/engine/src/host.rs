@@ -10,12 +10,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Everything the engine works with, plus what holds for all of it.
+/// All the traits together, with the settings and whether the request may still run.
 pub trait Host: Model + Tools + Workspace + Store + Clock {
     /// Read again whenever it matters, so a changed setting counts at once.
     fn settings(&self) -> Settings;
     /// Whether the sign-in, the project's trust and the saved chat are still the ones the request
-    /// began with. Checked before every model call and every tool.
+    /// began with. The engine asks before each step and every tool.
     fn active(&self) -> bool;
 }
 
@@ -44,7 +44,8 @@ pub struct ModelError {
 pub struct Call<'a> {
     pub name: &'a str,
     pub args: &'a Value,
-    /// Text the user did not write that this request has read. No action takes its target from it.
+    /// Text the user did not write that this request has read. The program refuses a local action
+    /// whose target comes from it.
     pub outside: &'a [String],
     /// Ask about this one even where edits are automatic.
     pub reviewed: bool,
@@ -52,7 +53,8 @@ pub struct Call<'a> {
     pub automatic: bool,
 }
 
-/// What runs the tools. It checks its own boundaries again before it acts.
+/// What runs the tools. It checks its own boundaries before it acts, and after every answer to
+/// `approve` once more whether the request is active, not cancelled and still has the same target.
 pub trait Tools {
     /// Whether this computer can run a tool that needs a helper program.
     fn available(&self, name: &str) -> bool;
@@ -139,7 +141,8 @@ pub trait Store {
     /// Fails when another program changed the saved chat.
     fn verify_revision(&self) -> Result<()>;
     fn save(&mut self) -> Result<()>;
-    /// Save the turn just added, with what was attached to it. On failure the turn is taken out again.
+    /// Save the turn just added, with what was attached to it. If nothing was written, the turn is
+    /// taken out again.
     fn save_turn(&mut self, media: &[Original]) -> Result<()>;
     /// Held while a chat is summarized, so only one program does it.
     fn compact_lease(&self) -> Result<Box<dyn Any>>;
@@ -166,7 +169,8 @@ pub trait Clock {
     fn sleep(&self, length: Duration) {
         std::thread::sleep(length);
     }
-    /// How long to wait before the model is asked again: half a second, doubled each time up to 32.
+    /// How long to wait before the model is asked again: half a second, doubled each time up to
+    /// 32 seconds.
     fn retry_pause(&self, tries: u32) -> Duration {
         Duration::from_millis(500) * (1 << tries.min(6))
     }

@@ -35,7 +35,8 @@ pub struct Client {
 }
 pub type Runtime = jarvis_engine::agent::Runtime<Client>;
 
-/// Start the agent on a chat in a trusted folder.
+/// Start the agent on a chat. Outside an editor the folder must be trusted, unless the mode is
+/// `yolo` or `yolofr`.
 pub fn open(
     p: Profile,
     folder: PathBuf,
