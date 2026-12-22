@@ -1150,7 +1150,8 @@ in the desktop Jarvis layout:
   in the transcript) and spoken replies (reply-<hash>.wav, one per reply and voice, kept as the
   reply streams or when it is first played in another voice);
 - speech/pending/: recordings from the page turned into text but not sent yet, capped at 16 per
-  profile and deleted after a day. A recording from a signed-in computer is never kept.
+  profile and deleted within about 30 hours (after a day, at the next six-hourly tidy-up). A recording from a
+  signed-in computer is never kept.
 
 Recordings and transcripts are never deleted for being old. A chat none of whose files changed for
 seven days is compressed (`webchat/coldstore.py`, a few minutes after the service starts and every
