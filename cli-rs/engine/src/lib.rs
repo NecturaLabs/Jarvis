@@ -14,6 +14,7 @@ mod numbers;
 mod questions;
 mod redact;
 mod searches;
+pub mod sentences;
 mod settings;
 mod test_summary;
 mod text;

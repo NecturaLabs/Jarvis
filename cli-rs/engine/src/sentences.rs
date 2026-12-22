@@ -1,0 +1,124 @@
+//! Where a sentence of an answer ends, so speech can start before the whole answer is written.
+//!
+//! A sentence ends at `.`, `!` or `?` followed by white space, or at a line break. An abbreviation
+//! ("Dr.", "a.m."), an initial ("J.") or a list number ("1.") ends none, except "a.m." and "p.m."
+//! at the end of a line. The same words as in `jarvis/sentences.py`: both sides run
+//! `contracts/cases/sentences.json`.
+
+/// A clause shorter than this is not worth a sound of its own.
+const LEAST_CLAUSE: usize = 24;
+const ABBREVIATIONS: [&str; 22] = [
+    "mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "sr.", "jr.", "vs.", "etc.", "e.g.", "i.e.",
+    "approx.", "no.", "fig.", "ft.", "mt.", "inc.", "ltd.", "co.", "a.m.", "p.m.",
+];
+
+/// Whether the full stop at the end of `text` ends its sentence.
+fn ends(text: &str, line_end: bool) -> bool {
+    if !text.ends_with('.') {
+        return true;
+    }
+    let word = text.rsplit(char::is_whitespace).next().unwrap_or_default();
+    let word = word.to_lowercase();
+    let word = word.trim_start_matches(['(', '"', '\'']);
+    if ABBREVIATIONS.contains(&word) {
+        return line_end && matches!(word, "a.m." | "p.m.");
+    }
+    let stem = word.trim_end_matches('.');
+    let mut letters = stem.chars();
+    let single = letters.next().is_some_and(char::is_alphabetic) && letters.next().is_none();
+    let number = !stem.is_empty() && stem.chars().all(char::is_numeric);
+    !(number || single)
+}
+
+/// Where the first whole sentence from `start` on ends. It is whole only once the white space
+/// after it has arrived, so a growing answer never splits "3." from ".5".
+pub fn sentence_end(text: &str, start: usize) -> Option<usize> {
+    let mut from = start;
+    while let Some(at) = text[from..].find(char::is_whitespace) {
+        let at = from + at;
+        let gap = &text[at..];
+        let gap = &gap[..gap.len() - gap.trim_start().len()];
+        let stopped = text[..at].ends_with(['.', '!', '?']);
+        if stopped || gap.contains('\n') {
+            // Spaces before a line break are not the sentence's.
+            let end = text[..at].trim_end().len();
+            if end > start
+                && !text[start..end].trim().is_empty()
+                && ends(&text[..end], gap.contains('\n'))
+            {
+                return Some(end);
+            }
+        }
+        from = at + gap.len();
+    }
+    None
+}
+
+/// Whether `text` ends inside brackets or quotes that are not closed yet.
+fn open(text: &str) -> bool {
+    let count = |c: char| text.matches(c).count();
+    count('(') > count(')')
+        || count('[') > count(']')
+        || count('“') > count('”')
+        || count('"') % 2 == 1
+}
+
+/// Whether a dash after `text` may be a minus: a figure, a bracket or a lone letter before it.
+fn term(text: &str) -> bool {
+    let text = text.trim_end().trim_end_matches(['*', '_', '`']);
+    let mut back = text.chars().rev();
+    match back.next() {
+        Some(c) if c == ')' || c.is_numeric() => true,
+        Some(c) if c.is_ascii_alphabetic() => !back.next().is_some_and(|c| c.is_ascii_alphabetic()),
+        _ => false,
+    }
+}
+
+/// Where the first clause from `start` on ends, its mark included: a comma, semicolon or colon
+/// with space after it, or a dash that sets off a clause. Not after a digit, in brackets or in
+/// quotes. A long first sentence is spoken from here, so the first words come sooner.
+pub fn first_clause_end(text: &str, start: usize) -> Option<usize> {
+    text[start..].char_indices().find_map(|(at, mark)| {
+        let at = start + at;
+        let end = at + mark.len_utf8();
+        let before = &text[start..at];
+        let rest = &text[end..];
+        let spaced = rest.starts_with(char::is_whitespace);
+        let word = rest.trim_start().starts_with(char::is_alphabetic);
+        let sets_off = match mark {
+            ',' | ';' | ':' => spaced,
+            '—' => word,
+            '–' => spaced && word && text[..at].ends_with(char::is_whitespace) && !term(before),
+            _ => false,
+        };
+        let long = before.trim().chars().count() + 1 >= LEAST_CLAUSE;
+        let figure = before.trim_end().ends_with(char::is_numeric);
+        (sets_off && long && !figure && !open(before)).then_some(end)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn an_answer_is_cut_where_the_shared_cases_say() {
+        let cases = include_str!("../../../contracts/cases/sentences.json");
+        let cases: Value = serde_json::from_str(cases).unwrap();
+        for case in cases["sentences"].as_array().unwrap() {
+            let text = case["text"].as_str().unwrap();
+            let (mut pieces, mut from) = (vec![], 0);
+            while let Some(end) = sentence_end(text, from) {
+                pieces.push(text[from..end].trim());
+                from = end;
+            }
+            assert_eq!(Value::from(pieces), case["whole"], "{text:?}");
+        }
+        for case in cases["clauses"].as_array().unwrap() {
+            let text = case["text"].as_str().unwrap();
+            let clause = first_clause_end(text, 0).map(|end| &text[..end]);
+            assert_eq!(Value::from(clause), case["first"], "{text:?}");
+        }
+    }
+}

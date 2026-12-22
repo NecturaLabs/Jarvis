@@ -128,7 +128,6 @@ pub(super) fn explicit_answer(args: &Value, calls: usize) -> Option<&str> {
 /// How often a longer draft is checked again while it grows.
 const DRAFT_PAUSE: Duration = Duration::from_millis(40);
 
-/// Shows an answer while it is written: only what the claim checks let through so far.
 /// How often an answer that the length limit cut goes on.
 pub(super) const MAX_PARTS: u8 = 12;
 
@@ -171,6 +170,7 @@ pub(super) fn looped_at(text: &str) -> Option<usize> {
     })
 }
 
+/// Shows an answer while it is written: only what the claim checks let through so far.
 pub(super) struct Draft<'a> {
     guard: &'a claims::Guard,
     /// Its earlier parts, when the length limit cut it.
