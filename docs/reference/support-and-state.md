@@ -334,7 +334,7 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
   `web/browserops.py`, and downloads, `media/`;
 - the Rust program `jarvis-tools`, which can make the web tools' requests, run the Spotify operations, and download
   and watch videos: `host-rs/tools-web/`, `host-rs/tools-spotify/`, `host-rs/tools-media/`, `host-rs/system/` and
-  `host-rs/tools/` with `toolprogram.py`; its rules for commands, `host-rs/tools-pc/`; which build of it may run, `hostprogram.py` and `host-rs/program/`; and
+  `host-rs/tools/` with `toolprogram.py`; its rules for commands and files, `host-rs/tools-pc/`; which build of it may run, `hostprogram.py` and `host-rs/program/`; and
   which download becomes one, `programbuilds.py`;
 - the PC-operation tools: `pc/`, above all `pc/files.py`, `pc/processes.py` and `pc/shell.py`;
 - pictures: `pictures.py`, decoding picture bytes anyone may have made;

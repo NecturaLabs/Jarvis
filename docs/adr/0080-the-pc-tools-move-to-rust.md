@@ -22,19 +22,19 @@ language is a hole.
 Chosen option: 1. With option 2 a path would be judged in one process and opened in another, and with option 3 nobody
 could say what had changed.
 
-- `host-rs/tools-pc` is the library. The rules for serious commands (`serious.rs`) are its first part; nothing calls them
-  yet. Which files are open and the file tools come next, then the shell tools that need both.
-- **The names, limits and words are shared** in `contracts/serious.json`. Python reads them too.
-  `contracts/cases/serious.json` holds both sides to the same verdicts.
+- `host-rs/tools-pc` is the library. The rules for serious commands (`serious.rs`) and for which files are open
+  (`boundary.rs`) are its first parts; nothing calls them yet. The file tools come next, then the shell tools.
+- **The names, limits and words are shared** in `contracts/files.json` and `contracts/serious.json`. Python reads them
+  too. `contracts/cases/pc_files.json` and `serious.json` hold both sides to the same verdicts.
 
 ## Consequences
 
-- **Good:** 180,000 generated commands got the same verdict from both. The comparison and the reviews found four mistakes
+- **Good:** 180,000 generated commands and 100,000 paths got the same verdict from both. The comparison and the reviews found four mistakes
   in Python, which are fixed there as well.
 - **Bad:** two copies until Python's is removed.
 
 ## Related
 
-- [ADR 0033](0033-serious-actions-and-coding-commands.md): serious commands; [ADR 0041](0041-nothing-asks-before-an-action.md): nothing asks
+- [ADR 0025](0025-workspace-folder.md): the workspace; [ADR 0033](0033-serious-actions-and-coding-commands.md): serious commands; [ADR 0041](0041-nothing-asks-before-an-action.md): nothing asks
 - [ADR 0068](0068-one-contract-folder.md): where the shared words and limits live
-- `host-rs/tools-pc/`, `pc/serious.py`
+- `host-rs/tools-pc/`, `pc/boundary.py`, `pc/serious.py`

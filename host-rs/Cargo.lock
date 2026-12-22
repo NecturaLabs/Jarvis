@@ -897,9 +897,12 @@ dependencies = [
 name = "jarvis-tools-pc"
 version = "0.1.0"
 dependencies = [
+ "caseless",
+ "jarvis-tools-web",
  "regex",
  "serde",
  "serde_json",
+ "unicode-properties",
 ]
 
 [[package]]
@@ -946,6 +949,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "unicode-normalization",
+ "unicode-properties",
  "url",
 ]
 

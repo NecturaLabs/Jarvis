@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 
+from jarvis import contract
 from jarvis.jsonutil import unbroken
 from jarvis.operations import FileReference, Result, inert_chars
 from jarvis.policy import Origin
@@ -10,6 +11,9 @@ from jarvis.policy import Origin
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from pathlib import Path
+
+
+_LISTED: dict[str, str] = contract.FILES["listed"]
 
 
 class Row(NamedTuple):
@@ -76,9 +80,9 @@ class Reports:
         )
         text = [head, *(row.text for row in visible)]
         if not visible:
-            text.append("(nothing to show)")
+            text.append(_LISTED["nothing"])
         if len(visible) < total:
-            text.append(f"… and {total - len(visible)} more.")
+            text.append(_LISTED["rest"].format(count=total - len(visible)))
         return Result(
             "\n".join(text),
             Origin.FILE,
@@ -92,7 +96,7 @@ def matches(head: str, rows: list[Row], room: int, notes: list[str], *, incomple
     """Keep context lines as outside text and omit rows past the output limit."""
     visible = _fit(rows, room)
     if omitted := len(rows) - len(visible):
-        notes.insert(0, f"{omitted} more lines are not shown; narrow the search.")
+        notes.insert(0, contract.FILES["searched"]["hidden_lines"].format(count=omitted))
     return Result(
         "\n".join([head, *(row.text for row in visible)]),
         Origin.FILE,

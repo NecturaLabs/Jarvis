@@ -17,6 +17,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from jarvis import contract
 from jarvis.posixutil import O_NOFOLLOW
 
 # What Strata's picture reader makes of one picture, at most: Jarvis writes it into the profile it
@@ -31,7 +32,7 @@ MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_PNG_BYTES = 3 * 1024 * 1024  # a picture still larger as PNG is a photo: sent as JPEG
 JPEG_QUALITY = 85
 FORMATS = ("PNG", "JPEG", "WEBP", "GIF", "BMP")
-SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"})
+SUFFIXES = frozenset(f".{end}" for end in contract.FILES["pictures"])
 FORMATS_SAID = "PNG, JPEG, WebP, GIF or BMP"
 SHOWN_SIDE = 1024  # a picture shown in the chat: enough for a terminal's width
 KEPT_PICTURES = 50
