@@ -1,6 +1,6 @@
 """The gateway a signed-in computer reaches the model through (ADR 0061)."""
 
-import gc
+import contextlib
 import json
 import select
 import socket
@@ -12,34 +12,20 @@ from email.message import Message
 from http import HTTPStatus
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast, override
-from urllib.parse import urlsplit
 
 import httpx
 import pytest
+from gateway_client import CHAT, DROPPED, Computer, finish_turn, generate, run_turn, said
+from waiting import wait_until
 from wsproto import WSConnection
 from wsproto.connection import ConnectionType
-from wsproto.events import BytesMessage, CloseConnection, Request, TextMessage
+from wsproto.events import CloseConnection, Request, TextMessage
 
 from jarvis import config
-from jarvis.client import creds
-from jarvis.client.client import (
-    EditorTransport,
-    GatewayError,
-    GatewayModel,
-    TokenSession,
-    format_local_reset,
-    format_usage_lines,
-    get_usage,
-)
-from jarvis.client.creds import Credentials
-from jarvis.client.gateway_chat_socket import ROUTE as CHAT_SOCKET
-from jarvis.client.gateway_chat_socket import SocketAttempt
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.efforts import Routing
-from jarvis.model import ModelCancelledError, StrataModel
-from jarvis.operations import request_scope
-from jarvis.voice_client.ws import GatewayWebSocket, UpgradeRefusedError, build_ws_url
+from jarvis.model import StrataModel
 from jarvis.web.page import Page, PageReader
 from jarvis_host.web.arctic import ArcticShift, Comment, Post, RedditBusyError
 from jarvis_host.web.searxng import Hit, Searched, Searxng
@@ -117,9 +103,10 @@ class Served:
     device: str
 
     def cli(self, token: str | None = None) -> httpx.Client:
-        bearer = self.access if token is None else token
-        headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
-        return httpx.Client(base_url=self.origin, trust_env=False, headers=headers)
+        return Computer(self.origin, self.access if token is None else token).http()
+
+    def computer(self) -> Computer:
+        return Computer(self.origin, self.access)
 
     def usage(self) -> UsageStore:
         return self.site.usage_store()
@@ -330,20 +317,20 @@ def test_upstream_errors_say_nothing_of_the_owners_server(served: Served) -> Non
     assert not served.usage().calls(served.profile)
 
 
-def test_cli_renders_server_usage_resets_and_rate_limit_code(served: Served) -> None:
+def test_over_its_limit_a_chat_socket_is_refused_with_the_reset(served: Served) -> None:
     served.usage().record(served.profile, Spent(prompt=1000))
-    session = TokenSession(Credentials(served.origin, served.access, "unused", 9e9))
-    data = get_usage(session)
+    with served.cli() as cli:
+        usage = cli.get(USAGE).json()
     reset = served.usage().usage(served.profile).five.resets
     assert reset is not None
-    assert format_local_reset(reset) in format_usage_lines(data)[1]
-    model = GatewayModel(session)
-    try:
-        with pytest.raises(GatewayError) as exc:
-            model.chat([{"role": "user", "content": "hello"}], [])
-    finally:
-        model.close()
-    assert exc.value.code == "usage_limit"
+    assert usage["five_hours"]["resets"] == reset
+    with served.computer().chat() as ws:
+        assert ws.receive() == {"type": "ready", "version": 1}
+        (refused,) = run_turn(ws, 1)
+    assert (refused["type"], refused["status"]) == ("result", 429)
+    assert 0 < int(refused["headers"]["Retry-After"]) <= 5 * 3600
+    assert refused["body"]["error"]["type"] == "usage_limit"
+    assert refused["body"]["error"]["resets_at"] == reset
     assert not served.strata.sent
 
 
@@ -626,109 +613,62 @@ def test_nonstreaming_reply_lost_after_headers_is_not_a_connect_failure(
     assert "Jarvis-Dispatch" not in answer.headers
 
 
-@pytest.mark.parametrize("editor", [False, True], ids=["terminal", "acp"])
-def test_native_model_steps_reuse_one_gateway_websocket(
-    served: Served, monkeypatch: pytest.MonkeyPatch, *, editor: bool
-) -> None:
+def test_model_steps_reuse_one_chat_socket(served: Served, monkeypatch: pytest.MonkeyPatch) -> None:
     upgrades = 0
     actual = Handler.do_GET
 
     def count(handler: Handler) -> None:
         nonlocal upgrades
-        if handler.path == CHAT_SOCKET:
+        if handler.path == CHAT:
             upgrades += 1
         actual(handler)
 
     monkeypatch.setattr(Handler, "do_GET", count)
-    saved = Credentials(served.origin, served.access, "fixture-refresh", 9e9)
-    creds.save(saved)
-    session = TokenSession(saved, transport=EditorTransport(None) if editor else None)
-    model = GatewayModel(session)
-    messages = [{"role": "user", "content": "Hello"}]
-    try:
-        assert model.chat(messages, [])["content"] == "Hello"
-        assert model.chat(messages, [], on_delta=lambda _delta: None)["content"] == "Hi there"
-        assert model.chat(messages, [], on_delta=lambda _delta: None)["content"] == "Hi there"
+    with served.computer().chat() as ws:
+        assert ws.receive() == {"type": "ready", "version": 1}
+        assert said(run_turn(ws, 1)) == "Hello"
+        assert said(run_turn(ws, 2, stream=True)) == "Hi there"
+        assert said(run_turn(ws, 3, stream=True)) == "Hi there"
         assert upgrades == 1
         assert len(served.strata.sent) == 3
         assert served.usage().usage(served.profile).five.used == 45 + 2 * (10 + 9 + 2)
-    finally:
-        model.close()
 
 
-def _socket_frame(ws: GatewayWebSocket) -> dict[str, Any]:
-    for _ in range(20):
-        data = ws.receive(timeout_s=0.2)
-        if data:
-            (frame,) = data
-            return frame
-    pytest.fail("No WebSocket response.")
-
-
-def test_gateway_websocket_requires_bearer_and_revalidates_each_turn(served: Served) -> None:
-    url = build_ws_url(served.origin, CHAT_SOCKET)
-    with pytest.raises(UpgradeRefusedError) as missing:
-        GatewayWebSocket(url, "")
-    assert missing.value.status == 401
-    with GatewayWebSocket(url, served.access) as ws:
-        assert _socket_frame(ws) == {"type": "ready", "version": 1}
+def test_a_chat_socket_needs_a_token_and_checks_it_again_for_each_turn(served: Served) -> None:
+    with Computer(served.origin, "").chat() as visitor:
+        assert visitor.status == 401
+    with Computer(served.origin, "not-a-token").chat() as wrong:
+        assert wrong.status == 401
+    with served.computer().socket(f"{CHAT}/none") as unknown:
+        assert unknown.status == 404
+    with served.computer().chat() as ws:
+        assert ws.receive() == {"type": "ready", "version": 1}
         served.usage().pause(served.profile, paused=True, actor="fixture")
-        ws.send_json({"type": "generate", "id": 1, "body": {"messages": [{"role": "user"}]}})
-        paused = _socket_frame(ws)
+        (paused,) = run_turn(ws, 1)
         assert paused["status"] == 403
         assert paused["body"]["error"]["type"] == "paused"
         served.usage().pause(served.profile, paused=False, actor="fixture")
         assert served.site.computers().revoke(served.device)
-        ws.send_json({"type": "generate", "id": 2, "body": {"messages": [{"role": "user"}]}})
-        assert _socket_frame(ws)["status"] == 401
+        (revoked,) = run_turn(ws, 2)
+        assert revoked["status"] == 401
     assert not served.strata.sent
 
 
-def test_old_gateway_can_use_http_before_any_generation(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    upgrades = 0
-
-    actual = Handler.do_GET
-
-    def missing(handler: Handler) -> None:
-        nonlocal upgrades
-        if handler.path == CHAT_SOCKET:
-            upgrades += 1
-            handler.send_error(404, "No such route")
-        else:
-            actual(handler)
-
-    monkeypatch.setattr(Handler, "do_GET", missing)
-    model = GatewayModel(TokenSession(Credentials(served.origin, served.access, "fixture", 9e9)))
-    messages = [{"role": "user", "content": "Hello"}]
-    try:
-        assert model.chat(messages, [])["content"] == "Hello"
-        assert model.chat(messages, [])["content"] == "Hello"
-        assert upgrades == 1
-        assert len(served.strata.sent) == 2
-    finally:
-        model.close()
-
-
-def test_broken_websocket_generation_is_not_replayed(
+def test_a_generation_cut_short_is_told_and_counted_once(
     served: Served, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(globals(), "SSE", SSE.removesuffix(b"data: [DONE]\n\n"))
-    model = GatewayModel(TokenSession(Credentials(served.origin, served.access, "fixture", 9e9)))
-    messages = [{"role": "user", "content": "Hello"}]
-    try:
-        with pytest.raises(GatewayError, match="may have started"):
-            model.chat(messages, [], on_delta=lambda _delta: None)
+    with served.computer().chat() as ws:
+        ws.receive()
+        frames = run_turn(ws, 1, stream=True)
+        assert [frame["type"] for frame in frames] == ["start", *["delta"] * 3, "interrupted"]
         assert len(served.strata.sent) == 1
         assert served.usage().usage(served.profile).five.used == 10 + 9 + 2
-        assert model.chat(messages, [])["content"] == "Hello"
+        assert said(run_turn(ws, 2)) == "Hello"
         assert len(served.strata.sent) == 2
-    finally:
-        model.close()
 
 
-def test_gateway_accounts_for_disconnect_before_start_frame(
+def test_a_reply_that_could_not_start_is_counted(
     served: Served, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     send = listen.Link.send
@@ -739,223 +679,142 @@ def test_gateway_accounts_for_disconnect_before_start_frame(
         send(link, kind, **values)
 
     monkeypatch.setattr(listen.Link, "send", interrupted)
-    model = GatewayModel(TokenSession(Credentials(served.origin, served.access, "fixture", 9e9)))
-    try:
-        with pytest.raises(GatewayError):
-            model.chat([{"role": "user", "content": "Hello"}], [], on_delta=lambda _delta: None)
-        assert len(served.strata.sent) == 1
-        assert served.usage().usage(served.profile).five.used > 0
-    finally:
-        model.close()
+    with served.computer().chat() as ws:
+        ws.receive()
+        assert run_turn(ws, 1, stream=True) == [{"type": "interrupted", "id": 1}]
+    assert len(served.strata.sent) == 1
+    assert served.usage().usage(served.profile).five.used > 0
+    assert len(served.usage().calls(served.profile)) == 1
 
 
-def test_cancelled_upgrade_cannot_dispatch_a_legacy_post(
+class _Stalled(httpx.SyncByteStream):
+    """A reply that says `first`, then nothing until the server gives up on it."""
+
+    def __init__(self, first: bytes = b"") -> None:
+        self.first = first
+        self.started = threading.Event()
+        self.aborted = threading.Event()
+
+    @override
+    def __iter__(self) -> Generator[bytes]:
+        if self.first:
+            yield self.first
+        self.started.set()
+        if self.aborted.wait(5.0):
+            raise httpx.ReadError("cancelled")
+
+    @override
+    def close(self) -> None:
+        self.aborted.set()
+
+
+def test_a_computer_lost_during_a_reply_ends_it_and_is_counted_once(
     served: Served, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stopped, release, done = threading.Event(), threading.Event(), threading.Event()
+    reply = _Stalled(SSE.split(b"\n\n", maxsplit=1)[0] + b"\n\n")
+    monkeypatch.setattr(
+        Strata,
+        "__call__",
+        lambda *_: httpx.Response(200, stream=reply, headers={"Content-Type": "text/event-stream"}),
+    )
+    ws = served.computer().chat("cancel")
+    ws.receive()
+    ws.send_json(generate(1, stream=True))
+    assert [ws.receive()["type"] for _ in range(2)] == ["start", "delta"]
+    ws.abort()
+    assert reply.aborted.wait(2.0), "the model kept writing for nobody"
+    assert wait_until(lambda: not served.site.chat.holds(f"{served.profile}:cli"))
+    (call,) = served.usage().calls(served.profile)
+    assert call["completion"] == 1  # the one piece that was said
+    assert served.usage().usage(served.profile).five.used > 1  # and a guess at the question
+
+
+def test_an_upgrade_given_up_dispatches_nothing_and_frees_its_place(
+    served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gateway_socket, "_MAX_PER_PROFILE", 1)
+    asked, release, done = threading.Event(), threading.Event(), threading.Event()
     actual = Handler.do_GET
-    check = SocketAttempt.check
 
-    def late_missing(handler: Handler) -> None:
-        if handler.path != CHAT_SOCKET:
+    def late(handler: Handler) -> None:
+        asked.set()
+        assert release.wait(timeout=3)
+        try:
             actual(handler)
-            return
-        stopped.set()
-        if release.wait(timeout=3):
-            handler.send_error(404, "No such route")
-
-    def checked(attempt: SocketAttempt) -> None:
-        try:
-            check(attempt)
-        except InterruptedError:
-            done.set()
-            raise
-
-    monkeypatch.setattr(Handler, "do_GET", late_missing)
-    monkeypatch.setattr(SocketAttempt, "check", checked)
-    model = GatewayModel(TokenSession(Credentials(served.origin, served.access, "fixture", 9e9)))
-    with request_scope(foreign=False, cancelled=stopped.is_set):
-        try:
-            with pytest.raises(ModelCancelledError):
-                model.chat([{"role": "user", "content": "Hello"}], [])
         finally:
-            release.set()
-            model.close()
-    assert done.wait(timeout=3)
+            done.set()
+
+    with monkeypatch.context() as slow:
+        slow.setattr(Handler, "do_GET", late)
+        with pytest.raises(TimeoutError):
+            served.computer().chat(timeout_s=0.1)
+        assert asked.is_set()
+        release.set()
+        assert done.wait(timeout=3)
     assert not served.strata.sent
+    assert not served.usage().calls(served.profile)
+    with served.computer().chat() as ws:
+        assert ws.receive() == {"type": "ready", "version": 1}
 
 
-def test_cancelled_next_attempt_retires_its_borrowed_idle_socket(
+def test_a_socket_lost_between_turns_dispatches_nothing_and_frees_its_place(
     served: Served, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    closed = []
-    abort, check = GatewayWebSocket.abort, SocketAttempt.check
+    monkeypatch.setattr(gateway_socket, "_MAX_PER_PROFILE", 1)
+    first = served.computer().chat()
+    first.receive()
+    assert said(run_turn(first, 1)) == "Hello"
+    with served.computer().chat() as second:
+        assert second.status == 503
+    first.abort()
 
-    def track(socket: GatewayWebSocket) -> None:
-        closed.append(socket)
-        abort(socket)
+    def answered() -> bool:
+        with served.computer().chat() as ws:
+            if ws.status != 101:
+                return False
+            ws.receive()
+            return said(run_turn(ws, 1)) == "Hello"
 
-    def stopped(attempt: SocketAttempt) -> None:
-        attempt.abort()
-        check(attempt)
-
-    model = GatewayModel(TokenSession(Credentials(served.origin, served.access, "fixture", 9e9)))
-    messages = [{"role": "user", "content": "Hello"}]
-    gc.collect()
-    monkeypatch.setattr(GatewayWebSocket, "abort", track)
-    try:
-        assert model.chat(messages, [])["content"] == "Hello"
-        with monkeypatch.context() as cancel:
-            cancel.setattr(SocketAttempt, "check", stopped)
-            with pytest.raises(GatewayError, match="Lost connection"):
-                model.chat(messages, [])
-        assert len(closed) == 1
-        assert closed[0].closed
-        assert len(served.strata.sent) == 1
-        assert model.chat(messages, [])["content"] == "Hello"
-        assert len(served.strata.sent) == 2
-    finally:
-        model.close()
-
-
-def _open_cap_ws(origin: str, access: str, caps: str) -> tuple[socket.socket, WSConnection]:
-    """Open a raw wsproto client socket with an explicit X-Jarvis-Capabilities header."""
-    parsed = urlsplit(origin)
-    host = parsed.hostname or "127.0.0.1"
-    port = parsed.port or 80
-    sock = socket.create_connection((host, port), timeout=5.0)
-    try:
-        conn = WSConnection(ConnectionType.CLIENT)
-        headers: list[tuple[bytes, bytes]] = [(b"Authorization", f"Bearer {access}".encode())]
-        if caps:
-            headers.append((b"X-Jarvis-Capabilities", caps.encode()))
-        sock.sendall(
-            conn.send(
-                Request(
-                    host=f"{host}:{port}",
-                    target=CHAT_SOCKET,
-                    extra_headers=headers,
-                )
-            )
-        )
-    except Exception:
-        sock.close()
-        raise
-    return sock, conn
-
-
-def _ws_read_json(
-    sock: socket.socket, conn: WSConnection, pending: list[dict[str, Any]] | None = None
-) -> dict[str, Any]:
-    if pending:
-        return pending.pop(0)
-    buf: list[str] = []
-    found: list[dict[str, Any]] = []
-    while not found:
-        chunk = sock.recv(65536)
-        assert chunk, "socket closed unexpectedly"
-        conn.receive_data(chunk)
-        for ev in conn.events():
-            if isinstance(ev, TextMessage):
-                buf.append(ev.data)
-                if ev.message_finished:
-                    found.append(json.loads("".join(buf)))
-                    buf.clear()
-    first = found.pop(0)
-    if pending is not None and found:
-        pending.extend(found)
-    return first
+    assert wait_until(answered)
+    assert len(served.strata.sent) == 2
+    assert served.usage().usage(served.profile).five.used == 2 * 45
 
 
 def test_chat_socket_negotiates_zlib_and_in_band_cancel(served: Served) -> None:
-    sock, conn = _open_cap_ws(served.origin, served.access, "cancel,zlib")
-    try:
-        ready = _ws_read_json(sock, conn)
-        assert ready == {"type": "ready", "version": 1, "capabilities": ["cancel", "zlib"]}
+    with served.computer().chat("cancel,zlib") as ws:
+        assert ws.receive() == {
+            "type": "ready",
+            "version": 1,
+            "capabilities": ["cancel", "zlib"],
+        }
 
         # Send a zlib-compressed generate request as a binary frame.
-        payload = json.dumps(
-            {
-                "type": "generate",
-                "id": 1,
-                "body": {"messages": [{"role": "user", "content": "hi " * 600}], "stream": False},
-            }
-        ).encode()
+        payload = json.dumps(generate(1, "hi " * 600)).encode()
         compressed = zlib.compress(payload, level=1)
         assert len(compressed) < len(payload) // 4
-        sock.sendall(conn.send(BytesMessage(data=compressed)))
-        res1 = _ws_read_json(sock, conn)
-        assert res1["type"] == "result"
-        assert res1["id"] == 1
-        assert res1["status"] == 200
+        ws.send_bytes(compressed)
+        assert said(finish_turn(ws, 1)) == "Hello"
+        assert served.strata.body()["messages"][0]["content"] == "hi " * 600
 
         # A late cancel for an already-completed turn is ignored and leaves the socket open.
-        sock.sendall(conn.send(TextMessage(data=json.dumps({"type": "cancel", "id": 1}))))
-        sock.sendall(
-            conn.send(
-                TextMessage(
-                    data=json.dumps(
-                        {
-                            "type": "generate",
-                            "id": 2,
-                            "body": {
-                                "messages": [{"role": "user", "content": "again"}],
-                                "stream": False,
-                            },
-                        }
-                    )
-                )
-            )
-        )
-        res2 = _ws_read_json(sock, conn)
-        assert res2["type"] == "result"
-        assert res2["id"] == 2
-        assert res2["status"] == 200
-    finally:
-        sock.close()
+        ws.send_json({"type": "cancel", "id": 1})
+        assert said(run_turn(ws, 2, "again")) == "Hello"
 
 
 def test_chat_socket_rejects_oversized_zlib_payload(served: Served) -> None:
-    sock, conn = _open_cap_ws(served.origin, served.access, "zlib")
-    try:
-        ready = _ws_read_json(sock, conn)
-        assert ready["capabilities"] == ["zlib"]
-        # Small compressed payload that expands well past MAX_CALL_BODY (zip-bomb defense).
-        bomb = zlib.compress(b"a" * (MAX_CALL_BODY + 4096), level=9)
-        sock.sendall(conn.send(BytesMessage(data=bomb)))
-        closed = False
-        for _ in range(10):
-            data = sock.recv(65536)
-            if not data:
-                closed = True
-                break
-            conn.receive_data(data)
-            if any(isinstance(ev, CloseConnection) for ev in conn.events()):
-                closed = True
-                break
-        assert closed
-    finally:
-        sock.close()
+    with served.computer().chat("zlib") as ws:
+        assert ws.receive()["capabilities"] == ["zlib"]
+        # Small compressed call that expands well past MAX_CALL_BODY (zip-bomb defense).
+        bomb = json.dumps(generate(1, "a" * (MAX_CALL_BODY + 4096))).encode()
+        ws.send_bytes(zlib.compress(bomb, level=9))
+        ws.closed()
+    assert not served.strata.sent
 
 
 def test_chat_socket_cancels_upstream_immediately_during_prefill(tmp_path: Path) -> None:
     """In-band cancel aborts a stalled upstream stream before the first token arrives."""
-    started = threading.Event()
-    aborted = threading.Event()
+    stalled = _Stalled()
     calls = 0
-
-    class StalledStream(httpx.SyncByteStream):
-        @override
-        def __iter__(self) -> Generator[bytes]:
-            started.set()
-            aborted.wait(5.0)
-            if aborted.is_set():
-                raise httpx.ReadError("cancelled")
-            yield from ()
-
-        @override
-        def close(self) -> None:
-            aborted.set()
 
     def respond(request: httpx.Request) -> httpx.Response:
         nonlocal calls
@@ -965,7 +824,7 @@ def test_chat_socket_cancels_upstream_immediately_during_prefill(tmp_path: Path)
         calls += 1
         if calls == 1:
             return httpx.Response(
-                200, stream=StalledStream(), headers={"Content-Type": "text/event-stream"}
+                200, stream=stalled, headers={"Content-Type": "text/event-stream"}
             )
         return httpx.Response(200, content=SSE, headers={"Content-Type": "text/event-stream"})
 
@@ -975,77 +834,21 @@ def test_chat_socket_cancels_upstream_immediately_during_prefill(tmp_path: Path)
             OWNER_KEY,
             transport=httpx.MockTransport(respond),
         )
-        sock, conn = _open_cap_ws(s.origin, s.access, "cancel,zlib")
-        try:
-            ready = _ws_read_json(sock, conn)
-            assert ready["capabilities"] == ["cancel", "zlib"]
-            sock.sendall(
-                conn.send(
-                    TextMessage(
-                        data=json.dumps(
-                            {
-                                "type": "generate",
-                                "id": 1,
-                                "body": {
-                                    "messages": [{"role": "user", "content": "slow prefill"}],
-                                    "stream": True,
-                                },
-                            }
-                        )
-                    )
-                )
-            )
-            start_frame = _ws_read_json(sock, conn)
-            assert start_frame["type"] == "start"
-            assert started.wait(2.0)
+        with s.computer().chat("cancel,zlib") as ws:
+            assert ws.receive()["capabilities"] == ["cancel", "zlib"]
+            ws.send_json(generate(1, "slow prefill", stream=True))
+            assert ws.receive()["type"] == "start"
+            assert stalled.started.wait(2.0)
 
             # Cancel while upstream has emitted ZERO tokens.
-            sock.sendall(conn.send(TextMessage(data=json.dumps({"type": "cancel", "id": 1}))))
-            assert aborted.wait(1.0), "upstream Strata stream was not closed on in-band cancel"
-            end_frame = _ws_read_json(sock, conn)
-            assert end_frame == {"type": "interrupted", "id": 1}
+            ws.send_json({"type": "cancel", "id": 1})
+            assert stalled.aborted.wait(1.0), "upstream stream was not closed on in-band cancel"
+            assert ws.receive() == {"type": "interrupted", "id": 1}
 
             # Same socket immediately serves the next turn with zero reconnect.
-            sock.sendall(
-                conn.send(
-                    TextMessage(
-                        data=json.dumps(
-                            {
-                                "type": "generate",
-                                "id": 2,
-                                "body": {
-                                    "messages": [{"role": "user", "content": "next"}],
-                                    "stream": True,
-                                },
-                            }
-                        )
-                    )
-                )
-            )
-            frames = []
-            pending: list[dict[str, Any]] = []
-            while True:
-                fr = _ws_read_json(sock, conn, pending)
-                frames.append(fr)
-                if fr["type"] in {"done", "interrupted", "result"}:
-                    break
+            frames = run_turn(ws, 2, "next", stream=True)
             assert frames[0]["type"] == "start"
             assert frames[-1] == {"type": "done", "id": 2}
-        finally:
-            sock.close()
-
-
-def _ws_expect_close(sock: socket.socket, conn: WSConnection) -> str | None:
-    """Read until the peer sends a WebSocket close frame or closes the socket."""
-    for _ in range(10):
-        data = sock.recv(65536)
-        if not data:
-            return ""
-        conn.receive_data(data)
-        for ev in conn.events():
-            if isinstance(ev, CloseConnection):
-                return ev.reason
-    return None
 
 
 @dataclass
@@ -1246,28 +1049,22 @@ def test_socket_turn_watch_cancel_fallback_and_edges(monkeypatch: pytest.MonkeyP
 
 def test_chat_socket_capabilities_ping_and_frame_errors(served: Served) -> None:
     # Oversized X-Jarvis-Capabilities header negotiates no capabilities.
-    sock, conn = _open_cap_ws(served.origin, served.access, "a" * 129)
-    try:
-        assert _ws_read_json(sock, conn) == {"type": "ready", "version": 1}
-        sock.sendall(conn.send(TextMessage(data='{"type":"ping"}')))
-        assert _ws_read_json(sock, conn) == {"type": "pong"}
-    finally:
-        sock.close()
+    with served.computer().chat("a" * 129) as ws:
+        assert ws.receive() == {"type": "ready", "version": 1}
+        ws.send_json({"type": "ping"})
+        assert ws.receive() == {"type": "pong"}
 
     # Mixed case + unknown capability tokens normalize to sorted known caps.
-    sock, conn = _open_cap_ws(served.origin, served.access, "ZLIB , unknown , , Cancel")
-    try:
-        assert _ws_read_json(sock, conn) == {
+    with served.computer().chat("ZLIB , unknown , , Cancel") as ws:
+        assert ws.receive() == {
             "type": "ready",
             "version": 1,
             "capabilities": ["cancel", "zlib"],
         }
         # Revoking the device causes ping to close the socket cleanly.
         assert served.site.computers().revoke(served.device)
-        sock.sendall(conn.send(TextMessage(data='{"type":"ping"}')))
-        assert _ws_expect_close(sock, conn) == "sign-in changed"
-    finally:
-        sock.close()
+        ws.send_json({"type": "ping"})
+        assert ws.closed().reason == "sign-in changed"
 
 
 def test_chat_socket_rejects_malformed_and_invalid_frames(served: Served) -> None:
@@ -1282,19 +1079,14 @@ def test_chat_socket_rejects_malformed_and_invalid_frames(served: Served) -> Non
         ("", '{"type":"cancel","id":1}', "invalid request"),
     ]
     for caps, payload, expected_reason in bad_frames:
-        sock, conn = _open_cap_ws(served.origin, served.access, caps)
-        try:
-            _ = _ws_read_json(sock, conn)
-            event = (
-                BytesMessage(data=payload)
-                if isinstance(payload, bytes)
-                else TextMessage(data=payload)
-            )
-            sock.sendall(conn.send(event))
-            reason = _ws_expect_close(sock, conn)
-            assert reason == expected_reason
-        finally:
-            sock.close()
+        with served.computer().chat(caps) as ws:
+            ws.receive()
+            if isinstance(payload, bytes):
+                ws.send_bytes(payload)
+            else:
+                ws.send_text(payload)
+            assert (ws.closed().reason or "") == expected_reason
+    assert not served.strata.sent
 
 
 def test_chat_socket_admission_cap(served: Served) -> None:
@@ -1308,19 +1100,12 @@ def test_chat_socket_admission_cap(served: Served) -> None:
         s_sock.close()
         c_sock.close()
 
-    opened: list[socket.socket] = []
-    try:
+    with contextlib.ExitStack() as opened:
         for _ in range(8):
-            sock, conn = _open_cap_ws(served.origin, served.access, "")
-            opened.append(sock)
-            assert _ws_read_json(sock, conn) == {"type": "ready", "version": 1}
-        url = build_ws_url(served.origin, CHAT_SOCKET)
-        with pytest.raises(UpgradeRefusedError) as refused:
-            GatewayWebSocket(url, served.access)
-        assert refused.value.status == 503
-    finally:
-        for sock in opened:
-            sock.close()
+            ws = opened.enter_context(served.computer().chat())
+            assert ws.receive() == {"type": "ready", "version": 1}
+        with served.computer().chat() as refused:
+            assert refused.status == 503
 
 
 @pytest.mark.parametrize(("send_ping", "expected"), [(False, "idle"), (True, "expired")])
@@ -1331,7 +1116,7 @@ def test_chat_socket_serve_timeouts(
     server_sock, client_sock = socket.socketpair()
     try:
         client = WSConnection(ConnectionType.CLIENT)
-        req_lines = client.send(Request(host="127.0.0.1", target=CHAT_SOCKET)).decode().splitlines()
+        req_lines = client.send(Request(host="127.0.0.1", target=CHAT)).decode().splitlines()
         ws_key = next(
             line.split(":", 1)[1].strip()
             for line in req_lines
@@ -1388,39 +1173,23 @@ def test_chat_socket_binary_and_upstream_error_paths(
     served: Served, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Non-zlib socket rejects a binary frame (listen.Link binary refusal).
-    sock, conn = _open_cap_ws(served.origin, served.access, "")
-    try:
-        _ = _ws_read_json(sock, conn)
-        sock.sendall(conn.send(BytesMessage(data=b"abc")))
-        assert not sock.recv(65536)
-    finally:
-        sock.close()
+    with served.computer().chat() as ws:
+        ws.receive()
+        ws.send_bytes(zlib.compress(json.dumps(generate(1)).encode()))
+        assert ws.closed().code == DROPPED
+    assert not served.strata.sent
 
     # Zlib socket accepts a fragmented binary frame and rejects an oversized binary frame.
-    sock, conn = _open_cap_ws(served.origin, served.access, "zlib")
-    try:
-        _ = _ws_read_json(sock, conn)
-        payload = zlib.compress(
-            json.dumps(
-                {
-                    "type": "generate",
-                    "id": 1,
-                    "body": {"messages": [{"role": "user", "content": "frag"}], "stream": False},
-                }
-            ).encode()
-        )
+    with served.computer().chat("zlib") as ws:
+        ws.receive()
+        payload = zlib.compress(json.dumps(generate(1, "frag")).encode())
         mid = len(payload) // 2
-        sock.sendall(conn.send(BytesMessage(data=payload[:mid], message_finished=False)))
-        sock.sendall(conn.send(BytesMessage(data=payload[mid:], message_finished=True)))
-        res = _ws_read_json(sock, conn)
-        assert res["type"] == "result"
-        assert res["status"] == 200
+        ws.send_bytes(payload[:mid], last=False)
+        ws.send_bytes(payload[mid:])
+        assert said(finish_turn(ws, 1)) == "Hello"
 
-        oversized = b"\x00" * (MAX_CALL_BODY + 256)
-        sock.sendall(conn.send(BytesMessage(data=oversized)))
-        assert not sock.recv(65536)
-    finally:
-        sock.close()
+        ws.send_bytes(b"\x00" * (MAX_CALL_BODY + 256))
+        assert ws.closed().code == DROPPED
 
     # Malformed upstream SSE JSON, non-dict JSON, and mid-stream ReadError all send interrupted.
     class _BrokenStream(httpx.SyncByteStream):
@@ -1437,35 +1206,9 @@ def test_chat_socket_binary_and_upstream_error_paths(
         httpx.Response(200, stream=_BrokenStream(), headers={"Content-Type": "text/event-stream"}),
     ):
         monkeypatch.setattr(Strata, "__call__", lambda _self, _req, r=response: r)
-        sock, conn = _open_cap_ws(served.origin, served.access, "")
-        try:
-            _ = _ws_read_json(sock, conn)
-            sock.sendall(
-                conn.send(
-                    TextMessage(
-                        data=json.dumps(
-                            {
-                                "type": "generate",
-                                "id": 1,
-                                "body": {
-                                    "messages": [{"role": "user", "content": "err"}],
-                                    "stream": True,
-                                },
-                            }
-                        )
-                    )
-                )
-            )
-            frames = []
-            pending: list[dict[str, Any]] = []
-            while True:
-                fr = _ws_read_json(sock, conn, pending)
-                frames.append(fr)
-                if fr["type"] in {"done", "interrupted", "result"}:
-                    break
-            assert frames[-1] == {"type": "interrupted", "id": 1}
-        finally:
-            sock.close()
+        with served.computer().chat() as ws:
+            ws.receive()
+            assert run_turn(ws, 1, "err", stream=True)[-1] == {"type": "interrupted", "id": 1}
 
 
 def test_gateway_reports_challenge_without_page_text_or_site_diagnostics(

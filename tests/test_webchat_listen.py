@@ -3,38 +3,23 @@
 import base64
 import contextlib
 import hashlib
-import json
 import os
 import socket
-import sys
 import threading
 import time
 from dataclasses import replace
 from email.message import Message
 from typing import TYPE_CHECKING, override
-from unittest.mock import MagicMock, Mock
+from unittest.mock import Mock
 
 import httpx
 import numpy as np
 import pytest
-from wsproto import ConnectionType, WSConnection
-from wsproto.events import (
-    AcceptConnection,
-    BytesMessage,
-    CloseConnection,
-    Ping,
-    Pong,
-    RejectConnection,
-    Request,
-    TextMessage,
-)
+from gateway_client import Computer, WebSocket
+from wsproto.events import BytesMessage, CloseConnection, Ping, Pong
 
-from jarvis.client.client import GatewayError, TokenSession
-from jarvis.client.creds import Credentials
 from jarvis.config import Config, ModelConfig
 from jarvis.model import StrataModel
-from jarvis.voice_client import VoiceClientError, mic, ptt, tts, vad, wake
-from jarvis.voice_client.ws import GatewayWebSocket, build_ws_url
 from jarvis_host import models
 from jarvis_host.audio.base import FRAME, RATE
 from jarvis_host.voice.parts import VadModel
@@ -50,7 +35,6 @@ from jarvis_host.webchat.speech import (
     SpeechBusyError,
     SpeechError,
     speech_folder,
-    wav_bytes,
 )
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.wake_listen import VAD_SETTINGS
@@ -270,51 +254,17 @@ def test_half_a_sample_at_the_end_of_a_message_is_kept_for_the_next() -> None:
 # --- over the WebSocket -------------------------------------------------------------------------
 
 
-class _Page:
+class _Page(WebSocket):
     """The page's end of the socket."""
 
     def __init__(self, port: int, headers: dict[str, str], path: str = "/api/listen") -> None:
-        self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
-        self.ws = WSConnection(ConnectionType.CLIENT)
-        asked = Request(host=f"127.0.0.1:{port}", target=path, extra_headers=[
-            (name.encode(), value.encode()) for name, value in headers.items()
-        ])  # fmt: skip
-        self.sock.sendall(self.ws.send(asked))
-        self.events: list[object] = []
-        self.status = self._status()
-
-    def _status(self) -> int:
-        event = self.next()
-        if isinstance(event, AcceptConnection):
-            return 101
-        assert isinstance(event, RejectConnection)
-        return event.status_code
-
-    def next(self) -> object:
-        while not self.events:
-            data = self.sock.recv(65_536)
-            self.ws.receive_data(data or None)
-            self.events += list(self.ws.events())
-        return self.events.pop(0)
-
-    def message(self) -> dict[str, object]:
-        text = ""
-        while True:
-            event = self.next()
-            assert isinstance(event, TextMessage), event
-            text += event.data
-            if event.message_finished:
-                return json.loads(text)
+        super().__init__(f"http://127.0.0.1:{port}", path, headers)
 
     def say(self, seconds: float, frame: NDArray[np.int16] = LOUD) -> None:
-        sound = np.tile(frame, round(seconds * RATE / FRAME)).astype("<i2").tobytes()
-        self.sock.sendall(self.ws.send(BytesMessage(data=sound)))
+        self.send_bytes(np.tile(frame, round(seconds * RATE / FRAME)).astype("<i2").tobytes())
 
     def text(self, **message: object) -> None:
-        self.sock.sendall(self.ws.send(TextMessage(data=json.dumps(message))))
-
-    def close(self) -> None:
-        self.sock.close()
+        self.send_json(message)
 
 
 def _speech(words: Callable[[NDArray[np.int16]], str | None] = lambda _s: "play jazz") -> Speech:
@@ -378,12 +328,12 @@ def signed_in(site: tuple[Server, str], tmp_path: Path) -> tuple[Server, str, Au
 def test_words_come_while_they_are_said_and_the_recording_is_kept(
     page: _Page, tmp_path: Path
 ) -> None:
-    assert page.message() == {"type": "ready"}
+    assert page.receive() == {"type": "ready"}
     page.say(1)
-    assert page.message() == {"type": "words", "text": "play jazz"}
+    assert page.receive() == {"type": "words", "text": "play jazz"}
     page.say(1)
     page.text(type="stop")
-    final = page.message()
+    final = page.receive()
     assert (final["type"], final["text"]) == ("final", "play some jazz")
     assert isinstance(page.next(), CloseConnection)
     (pending,) = tmp_path.glob("profiles/*/state/jarvis/speech/pending/*.wav")
@@ -392,19 +342,19 @@ def test_words_come_while_they_are_said_and_the_recording_is_kept(
 
 
 def test_a_dictation_with_no_words_keeps_nothing(page: _Page, tmp_path: Path) -> None:
-    page.message()
+    page.receive()
     page.say(2, QUIET)
     page.text(type="stop")
-    assert page.message() == {"type": "final", "text": "", "clip": ""}
+    assert page.receive() == {"type": "final", "text": "", "clip": ""}
     assert not list(tmp_path.glob("profiles/*/state/jarvis/speech/pending/*"))
 
 
 def test_closing_the_socket_drops_what_was_said(
     page: _Page, site: tuple[Server, str], tmp_path: Path
 ) -> None:
-    page.message()
+    page.receive()
     page.say(1)
-    page.message()
+    page.receive()
     page.close()
     _until(lambda: _listens_again(site))
     assert not list(tmp_path.glob("profiles/*/state/jarvis/speech/pending/*"))
@@ -427,7 +377,7 @@ def _listens_again(site: tuple[Server, str]) -> bool:
 def test_a_second_dictation_of_the_same_person_is_refused(
     page: _Page, site: tuple[Server, str]
 ) -> None:
-    page.message()
+    page.receive()
     second = _Page(site[0].server_address[1], {"Origin": site[1]})
     assert second.status == 429
     second.close()
@@ -441,10 +391,10 @@ def test_a_dictation_that_fails_says_so(
 
     monkeypatch.setattr(Speech, "hear_all", broken)
     speech.live_words = lambda _s: None
-    page.message()
+    page.receive()
     page.say(1)
     page.text(type="stop")
-    assert page.message()["type"] == "error"
+    assert page.receive()["type"] == "error"
 
 
 def test_a_person_whose_access_is_withdrawn_is_cut_off(
@@ -453,7 +403,7 @@ def test_a_person_whose_access_is_withdrawn_is_cut_off(
     server, origin, store, cookie = signed_in
     monkeypatch.setattr(listen, "CHECK_S", 0.0)
     page = _Page(server.server_address[1], {"Origin": origin, "Cookie": cookie})
-    assert page.message() == {"type": "ready"}
+    assert page.receive() == {"type": "ready"}
     store.allow_discord(_PERSON.principal, permitted=False)
     page.say(0.1)
     assert isinstance(page.next(), CloseConnection)
@@ -507,14 +457,13 @@ def test_a_page_that_sends_next_to_nothing_is_let_go(
 ) -> None:
     monkeypatch.setattr(listen, "MAX_HEARD_S", 0.5)
     monkeypatch.setattr(listen, "LATE_S", 0.5)
-    page.message()
-    page.sock.settimeout(0.05)
+    page.receive()
     ends: list[dict[str, object]] = []
 
     def ended() -> bool:
-        page.sock.sendall(page.ws.send(BytesMessage(data=b"x")))
+        page.send(BytesMessage(data=b"x"))
         with contextlib.suppress(TimeoutError):
-            ends.append(page.message())
+            ends.append(page.receive(timeout_s=0.05))
         return bool(ends)
 
     _until(ended)
@@ -524,7 +473,7 @@ def test_a_page_that_sends_next_to_nothing_is_let_go(
 def test_a_page_that_stops_sending_is_let_go(
     page: _Page, site: tuple[Server, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    page.message()
+    page.receive()
     monkeypatch.setattr(listen, "IDLE_S", 0.1)
     _until(lambda: _listens_again(site))
 
@@ -533,22 +482,22 @@ def test_a_dictation_ends_by_itself_at_its_limit(
     page: _Page, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(listen, "MAX_HEARD_S", 1)
-    page.message()
+    page.receive()
     page.say(2)
-    while (message := page.message())["type"] == "words":
+    while (message := page.receive())["type"] == "words":
         pass
     assert message["type"] == "final"
 
 
 def test_an_endless_text_message_is_cut_off(page: _Page, site: tuple[Server, str]) -> None:
-    page.message()
+    page.receive()
     page.text(type="x" * 5_000)
     _until(lambda: _listens_again(site))
 
 
 def test_a_ping_is_answered(page: _Page) -> None:
-    page.message()
-    page.sock.sendall(page.ws.send(Ping(payload=b"hi")))
+    page.receive()
+    page.send(Ping(payload=b"hi"))
     event = page.next()
     assert isinstance(event, Pong)
     assert bytes(event.payload) == b"hi"
@@ -654,13 +603,13 @@ def test_a_missing_speech_detection_model_is_said(tmp_path: Path) -> None:
 def request_page(site: tuple[Server, str]) -> Iterator[_Page]:
     _accept_terms(site[1])
     page = _Page(site[0].server_address[1], {"Origin": site[1]}, "/api/listen?request=1")
-    assert page.message() == {"type": "ready"}
+    assert page.receive() == {"type": "ready"}
     yield page
     page.close()
 
 
-def _final(page: _Page) -> dict[str, object]:
-    while (message := page.message())["type"] == "words":
+def _final(page: WebSocket) -> dict[str, object]:
+    while (message := page.receive())["type"] == "words":
         pass
     return message
 
@@ -708,7 +657,7 @@ def test_words_whisper_hears_in_noise_are_no_request(tmp_path: Path) -> None:
     try:
         _accept_terms(origin)
         page = _Page(server.server_address[1], {"Origin": origin}, "/api/listen?request=1")
-        page.message()
+        page.receive()
         page.say(1)
         page.say(Config().audio.end_silence_s + 0.2, QUIET)
         assert not _final(page)["text"]
@@ -777,16 +726,16 @@ def test_wake_socket_discards_unmatched_bursts(
     page = _Page(server.server_address[1], {"Origin": origin}, "/api/wake-listen")
     try:
         assert page.status == 101
-        assert page.message()["mode"] == "wake"
+        assert page.receive()["mode"] == "wake"
         for _ in range(2):
             page.text(type="burst_start")
             page.say(0.08)
             page.text(type="burst_end")
             page.text(type="ping")
-            assert page.message()["type"] == "pong"
+            assert page.receive()["type"] == "pong"
             page.say(0.08)  # late audio of a finished request comes after its burst
         page.text(type="ping")
-        assert page.message()["type"] == "pong"
+        assert page.receive()["type"] == "pong"
         assert len(frames) == 2
         page.text(type="stop")
     finally:
@@ -794,7 +743,7 @@ def test_wake_socket_discards_unmatched_bursts(
 
 
 @pytest.fixture
-def computer(signed_in: tuple[Server, str, AuthStore, str]) -> TokenSession:
+def computer(signed_in: tuple[Server, str, AuthStore, str]) -> Computer:
     server, origin, store, cookie = signed_in
     account = store.session(cookie.split("=", 1)[1])
     assert account
@@ -803,31 +752,30 @@ def computer(signed_in: tuple[Server, str, AuthStore, str]) -> TokenSession:
     assert devices.decide(code, "session", account.profile, allow=True)
     tokens = devices.poll(device)
     assert isinstance(tokens, Tokens)
-    return TokenSession(Credentials(origin, tokens.access, tokens.refresh, 9e9))
+    return Computer(origin, tokens.access)
 
 
-def test_voice_download_verifies_before_replacing_cache(
-    computer: TokenSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_computer_gets_the_wake_settings_and_the_speech_model_with_its_digest(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cache = tmp_path / "model"
-    cache.write_bytes(b"old")
-    assert not wake.fetch_wake_info(computer)["available"]
-    with pytest.raises(VoiceClientError):
-        vad.ensure_vad_model(computer, cache)
     raw = b"fixture model"
     digest = hashlib.sha256(raw).hexdigest()
-    monkeypatch.setattr(Speech, "vad_model_bytes", lambda _self: (raw, digest))
-    with pytest.raises(VoiceClientError, match="SHA-256"):
-        vad.ensure_vad_model(computer, cache)
-    assert cache.read_bytes() == b"old"
-    monkeypatch.setattr(vad, "SILERO_VAD_SHA256", digest)
-    assert vad.ensure_vad_model(computer, cache).read_bytes() == raw
-    monkeypatch.setattr(Speech, "vad_model_bytes", lambda _self: pytest.fail("downloaded twice"))
-    assert vad.ensure_vad_model(computer, cache) == cache
+    with Computer(computer.origin, "bad").http() as wrong:
+        for route in ("wake", "vad/model"):
+            assert wrong.get(f"/gateway/v1/{route}").status_code == 401
+    with computer.http() as client:
+        info = client.get("/gateway/v1/wake").json()
+        assert info == {"available": False, "phrases": [], "vad": dict(VAD_SETTINGS)}
+        assert client.get("/gateway/v1/vad/model").status_code == 404
+        monkeypatch.setattr(Speech, "vad_model_bytes", lambda _self: (raw, digest))
+        model = client.get("/gateway/v1/vad/model")
+    assert model.status_code == 200
+    assert model.content == raw
+    assert model.headers["X-Content-SHA256"] == digest
 
 
 def test_voice_gateway_speaks_only_valid_requests(
-    computer: TokenSession, monkeypatch: pytest.MonkeyPatch
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(Speech, "can_speak", lambda _self: True)
     calls: list[str] = []
@@ -837,236 +785,105 @@ def test_voice_gateway_speaks_only_valid_requests(
         return b"wave"
 
     monkeypatch.setattr(Speech, "say", say)
-    for invalid in ([], {}, {"text": " "}):
-        assert computer.request("POST", "/gateway/v1/speech", json_body=invalid).status_code == 400
-    assert tts.synthesize_wav(computer, " ") == b""
-    assert tts.synthesize_wav(computer, " hello ") == b"wave"
+    with computer.http() as client:
+        for invalid in ([], {}, {"text": " "}):
+            assert client.post("/gateway/v1/speech", json=invalid).status_code == 400
+        spoken = client.post("/gateway/v1/speech", json={"text": " hello ", "format": "wav"})
+    assert spoken.status_code == 200
+    assert spoken.content == b"wave"
     assert calls == ["hello"]
 
 
+class _Awake:
+    """A wake word heard in every frame, which counts what it is given."""
+
+    def __init__(self) -> None:
+        self.frames = 0
+
+    def heard(self, _frame: NDArray[np.int16]) -> bool:
+        self.frames += 1
+        return True
+
+    @staticmethod
+    def take_detection() -> None:
+        return None
+
+
 def test_wake_match_then_cancel_then_dictate_on_same_connection(
-    computer: TokenSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    computer: Computer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    class Detector:
-        @staticmethod
-        def heard(_frame: NDArray[np.int16]) -> bool:
-            return True
-
-        @staticmethod
-        def take_detection() -> None:
-            return None
-
-    monkeypatch.setattr(Speech, "open_wake_detector", lambda _self: Detector())
-    url = build_ws_url(computer.server, "/gateway/v1/wake-listen")
-    with GatewayWebSocket(url, computer.current().access_token) as ws:
-        events: list[dict[str, object]] = []
-
-        def read() -> dict[str, object]:
-            end = time.monotonic() + 5
-            while not events:
-                assert time.monotonic() < end
-                events.extend(ws.receive())
-            return events.pop(0)
-
+    monkeypatch.setattr(Speech, "open_wake_detector", lambda _self: _Awake())
+    with computer.socket("/gateway/v1/wake-listen") as ws:
         for action in ("cancel", "stop"):
-            assert read()["mode"] == "wake"
+            assert ws.receive()["mode"] == "wake"
             ws.send_json({"type": "burst_start"})
             ws.send_bytes(LOUD.tobytes())
-            assert read() == {"type": "wake", "phrase": "hey jarvis"}
+            assert ws.receive() == {"type": "wake", "phrase": "hey jarvis"}
             if action == "stop":
                 ws.send_bytes(LOUD.tobytes() * 25)
             ws.send_json({"type": action})
-            result = read()
-            while result["type"] == "words":
-                result = read()
+            result = _final(ws)
             if action == "cancel":
                 assert result == {"type": "cancelled"}
             else:
                 assert result == {"type": "final", "text": "play some jazz", "clip": ""}
-        assert read()["mode"] == "wake"
+        assert ws.receive()["mode"] == "wake"
         ws.send_json({"type": "stop"})
+        assert ws.closed().reason == "stopped"
     assert not list(tmp_path.rglob("*.wav"))
 
 
-def test_push_to_talk_returns_the_final_words(
-    computer: TokenSession, monkeypatch: pytest.MonkeyPatch
+def test_a_request_after_the_wake_word_is_never_scored_as_one(
+    computer: Computer, speech: Speech, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    recording = threading.Event()
-
-    def mic(callback: Callable[[bytes], None]) -> contextlib.AbstractContextManager[None]:
-        callback(LOUD.tobytes() * 25)
-        recording.set()
-        return contextlib.nullcontext()
-
-    monkeypatch.setattr(ptt, "MicStream", mic)
-    session = ptt.PushToTalkSession(computer)
-    session.start()
-    assert recording.wait(3)
-    assert session.finish(timeout_s=5) == "play some jazz"
-    assert not session.active
-
-
-def test_final_transcript_and_close_in_one_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    peer = WSConnection(ConnectionType.SERVER)
-
-    class Socket:
-        closed = False
-
-        def settimeout(self, _timeout: float) -> None:
-            pass
-
-        @staticmethod
-        def sendall(raw: bytes) -> None:
-            peer.receive_data(raw)
-
-        @staticmethod
-        def recv(_size: int) -> bytes:
-            if list(peer.events()):
-                return peer.send(AcceptConnection())
-            return peer.send(TextMessage(data='{"type":"final","text":"hello"}')) + peer.send(
-                CloseConnection(code=1000)
-            )
-
-        def close(self) -> None:
-            self.closed = True
-
-    sock = Socket()
-    monkeypatch.setattr(socket, "create_connection", lambda *_args, **_kwargs: sock)
-    with GatewayWebSocket("ws://localhost/listen", "") as conn:
-        assert conn.receive() == [{"type": "final", "text": "hello"}]
-        with pytest.raises(VoiceClientError, match="closed"):
-            conn.receive()
-    assert sock.closed
-
-
-def test_wake_client_filters_silence_and_resumes_after_transcription(
-    computer: TokenSession, speech: Speech, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    speech.live_words = lambda _samples: None
-    states: list[str] = []
-    final: list[str] = []
-    errors: list[str] = []
-    ready = threading.Event()
-    frames: list[bytes] = []
+    detector = _Awake()
     frames_at_end: list[int] = []
 
     def transcribed(_samples: object) -> str:
-        frames_at_end.append(len(frames))
+        frames_at_end.append(detector.frames)
         return "play some jazz"
 
+    speech.live_words = lambda _samples: None
     speech.transcribe = transcribed
-    model = tmp_path / "vad.onnx"
-    model.write_bytes(b"fixture")
-    monkeypatch.setattr(vad, "SILERO_VAD_SHA256", hashlib.sha256(model.read_bytes()).hexdigest())
-    monkeypatch.setattr(Speech, "wake_available", lambda _self: True)
-
-    class Detector:
-        @staticmethod
-        def heard(frame: NDArray[np.int16]) -> bool:
-            frames.append(frame.tobytes())
-            return True
-
-        @staticmethod
-        def take_detection() -> None:
-            return None
-
-    monkeypatch.setattr(Speech, "open_wake_detector", lambda _self: Detector())
-    inference = Mock()
-    inference.run.side_effect = lambda _, args: (
-        np.array([float(args["input"][0, -1] > 0)]),
-        args["state"],
-    )
-    monkeypatch.setattr("onnxruntime.InferenceSession", lambda *_args, **_kwargs: inference)
-    feed: list[Callable[[bytes], None]] = []
-
-    def microphone(callback: Callable[[bytes], None]) -> contextlib.AbstractContextManager[None]:
-        feed.append(callback)
-        callback(QUIET.tobytes() * 20 + LOUD.tobytes())
-        return contextlib.nullcontext()
-
-    monkeypatch.setattr(wake, "MicStream", microphone)
-
-    def heard(phrase: str) -> None:
-        assert phrase == "hey jarvis"
-        feed[0](LOUD.tobytes() * 25 + QUIET.tobytes() * 18)
-
-    def done(text: str) -> None:
-        final.append(text)
-        ready.set()
-
-    client = wake.WakeClient(
-        computer,
-        wake.WakeCallbacks(
-            on_wake=heard, on_final=done, on_state=states.append, on_error=errors.append
-        ),
-        vad_cache_path=model,
-    )
-    client.start()
-    try:
-        assert ready.wait(5), errors
-        assert client.running
-    finally:
-        client.stop()
-    assert not errors
-    assert states[:3] == ["listening", "hearing", "listening"]
-    assert states[-1] == "off"
-    assert final == ["play some jazz"]
-    # Counted as the request is transcribed: after it, a late frame is listened to again.
-    assert frames_at_end == [1]
-    assert inference.run.call_count == 52
-    assert not client.running
+    monkeypatch.setattr(Speech, "open_wake_detector", lambda _self: detector)
+    with computer.socket("/gateway/v1/wake-listen") as ws:
+        for turn in (1, 2):  # after a request ends by itself, the wake word is listened for again
+            assert ws.receive()["mode"] == "wake"
+            ws.send_bytes(LOUD.tobytes())  # late sound of the last request, in no burst
+            ws.send_json({"type": "ping"})
+            assert ws.receive() == {"type": "pong"}
+            ws.send_json({"type": "burst_start"})
+            ws.send_bytes(LOUD.tobytes())
+            assert ws.receive() == {"type": "wake", "phrase": "hey jarvis"}
+            ws.send_bytes(LOUD.tobytes() * 25 + QUIET.tobytes() * 18)
+            assert ws.receive() == {"type": "final", "text": "play some jazz", "clip": ""}
+            assert frames_at_end == list(range(1, turn + 1))
 
 
-def test_mic_and_speaker_use_pcm_and_release_the_stream(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = Mock()
-    monkeypatch.setitem(sys.modules, "sounddevice", fake)
-    frames: list[bytes] = []
-    with pytest.raises(VoiceClientError, match="disabled"):
-        mic.MicStream(frames.append).start()
-    mic.play_wav(b"muted")
-    fake.RawOutputStream.assert_not_called()
-    # Only the in-memory driver above can receive audio.
-    monkeypatch.setattr(mic, "_audio_muted", lambda: False)
-    with mic.MicStream(frames.append):
-        settings = fake.RawInputStream.call_args.kwargs
-        assert settings["channels"] == 1
-        assert settings["samplerate"] == RATE
-        settings["callback"](LOUD.tobytes(), FRAME, None, None)
-    assert frames == [LOUD.tobytes()]
-    fake.RawInputStream.return_value.stop.assert_called_once()
-    fake.RawInputStream.return_value.close.assert_called_once()
-    with pytest.raises(VoiceClientError, match="Invalid WAV"):
-        mic.play_wav(b"invalid")
-    output = MagicMock()
-    fake.RawOutputStream.return_value = output
-    mic.play_wav(wav_bytes(LOUD, RATE))
-    output.__enter__.return_value.write.assert_called_once_with(LOUD.tobytes())
-    output.__exit__.assert_called_once()
-    fake.RawOutputStream.assert_called_once_with(samplerate=RATE, channels=1, dtype="int16")
-    fake.RawOutputStream.side_effect = OSError("gone")
-    with pytest.raises(VoiceClientError, match="gone"):
-        mic.play_wav(wav_bytes(LOUD, RATE))
-    fake.RawInputStream.side_effect = OSError("no device")
-    with pytest.raises(VoiceClientError, match="no device"):
-        mic.MicStream(frames.append).start()
+def test_a_computer_dictates_over_its_own_socket(computer: Computer) -> None:
+    with computer.socket("/gateway/v1/listen") as ws:
+        assert ws.receive() == {"type": "ready"}
+        ws.send_bytes(LOUD.tobytes() * 25)
+        ws.send_json({"type": "stop"})
+        final = _final(ws)
+        assert (final["type"], final["text"]) == ("final", "play some jazz")
+        assert isinstance(ws.next(), CloseConnection)
 
 
-def test_unavailable_voice_endpoints_refuse_without_a_microphone(
-    computer: TokenSession, monkeypatch: pytest.MonkeyPatch
+def test_unavailable_voice_endpoints_refuse_a_computer(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with pytest.raises(VoiceClientError, match="not enabled"):
-        wake.WakeClient(computer).start()
-    with pytest.raises(VoiceClientError, match="401"):
-        GatewayWebSocket(build_ws_url(computer.server, "gateway/v1/listen"), "bad")
+    with computer.socket("/gateway/v1/wake-listen") as ws:
+        assert ws.status == 503
+    for route in ("listen", "wake-listen"):
+        with Computer(computer.origin, "bad").socket(f"/gateway/v1/{route}") as ws:
+            assert ws.status == 401
     monkeypatch.setattr(Speech, "can_speak", lambda _self: True)
-    for error, status in [(SpeechBusyError, 429), (SpeechError, 503)]:
-        monkeypatch.setattr(Speech, "say", Mock(side_effect=error))
-        assert (
-            computer.request("POST", "/gateway/v1/speech", json_body={"text": "ok"}).status_code
-            == status
-        )
-        with pytest.raises(VoiceClientError):
-            tts.speak_text(computer, "test")
+    with computer.http() as client:
+        for error, status in [(SpeechBusyError, 429), (SpeechError, 503)]:
+            monkeypatch.setattr(Speech, "say", Mock(side_effect=error))
+            answer = client.post("/gateway/v1/speech", json={"text": "ok"})
+            assert answer.status_code == status
 
 
 def test_vad_is_pinned_and_wake_weights_are_private(
@@ -1133,245 +950,3 @@ def test_custom_voice_previews_use_cached_audio(
     synth.return_value.synthesize.return_value = QUIET[:0]
     with pytest.raises(SpeechError, match="preview failed"):
         Speech(speech.cfg).preview_voice(setting)
-
-
-@pytest.mark.parametrize(
-    "failure", [OSError("offline"), b"", b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"]
-)
-def test_voice_handshake_releases_socket(
-    failure: OSError | bytes, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    sock = Mock()
-    sock.recv.side_effect = [failure]
-    monkeypatch.setattr(socket, "create_connection", Mock(return_value=sock))
-    with pytest.raises(VoiceClientError):
-        GatewayWebSocket("ws://localhost/listen?mode=voice", "test")
-    sock.close.assert_called_once()
-
-
-def test_voice_transport_failures_and_playback(monkeypatch: pytest.MonkeyPatch) -> None:
-    session = Mock()
-    session.request.side_effect = GatewayError("offline")
-    with pytest.raises(VoiceClientError, match="offline"):
-        wake.fetch_wake_info(session)
-    with pytest.raises(VoiceClientError, match="offline"):
-        tts.synthesize_wav(session, "hi")
-    session.request.side_effect = None
-    session.request.return_value = httpx.Response(503, json={"error": "unavailable"})
-    with pytest.raises(VoiceClientError):
-        wake.fetch_wake_info(session)
-    play = Mock()
-    monkeypatch.setattr(tts, "play_wav", play)
-    tts.speak_text(session, " ")
-    play.assert_not_called()
-    session.request.return_value = httpx.Response(200, content=b"audio")
-    tts.speak_text(session, " hello ")
-    play.assert_called_once_with(b"audio")
-    assert session.request.call_args.kwargs["json_body"] == {"text": "hello", "format": "wav"}
-
-
-@pytest.mark.parametrize("fault", ["read", "write", "eof", "close", "protocol"])
-def test_ws_releases_tls_after_failure(fault: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    peer = WSConnection(ConnectionType.SERVER)
-    tls = Mock()
-    context = Mock()
-    context.wrap_socket.return_value = tls
-    monkeypatch.setattr(socket, "create_connection", Mock())
-    monkeypatch.setattr("ssl.create_default_context", Mock(return_value=context))
-    tls.sendall.side_effect = peer.receive_data
-
-    def accept(_size: int) -> bytes:
-        [req] = peer.events()
-        assert isinstance(req, Request)
-        return peer.send(AcceptConnection())
-
-    tls.recv.side_effect = accept
-    with GatewayWebSocket("wss://example.com/voice", "access") as conn:
-        context.wrap_socket.assert_called_once()
-        tls.recv.side_effect = [
-            TimeoutError(),
-            peer.send(Ping()) + peer.send(TextMessage(data="[]")),
-        ]
-        assert conn.receive() == []
-        assert conn.receive() == []
-        assert any(isinstance(event, Pong) for event in peer.events())
-        if fault == "write":
-            tls.sendall.side_effect = OSError("lost")
-            with pytest.raises(VoiceClientError, match="lost"):
-                conn.send_bytes(b"audio")
-        else:
-            data = {
-                "read": OSError("lost"),
-                "eof": b"",
-                "close": peer.send(CloseConnection(code=1000)),
-                "protocol": b"\xff\xff\xff\xff",
-            }
-            tls.recv.side_effect = [data[fault]]
-            with pytest.raises(VoiceClientError):
-                conn.receive()
-        conn.send_json({"type": "stop"})
-        conn.send_bytes(b"more")
-    tls.close.assert_called_once()
-
-
-def test_push_to_talk_partial_error_and_cancellation(monkeypatch: pytest.MonkeyPatch) -> None:
-    session = Mock()
-    session.current.return_value.server = "https://example.com"
-    words: list[str] = []
-    client = ptt.PushToTalkSession(session, on_words=words.append)
-    sock = MagicMock()
-    stream = sock.return_value.__enter__.return_value
-    stream.receive.return_value = [
-        {"type": "words", "text": "partial"},
-        {"type": "error", "error": "denied"},
-    ]
-    monkeypatch.setattr(ptt, "GatewayWebSocket", sock)
-    monkeypatch.setattr(ptt, "MicStream", MagicMock())
-    received = threading.Event()
-    stream.receive.side_effect = lambda **_: (received.set(), stream.receive.return_value)[1]
-    client.start()
-    assert received.wait(2)
-    with pytest.raises(VoiceClientError, match="denied"):
-        client.finish(timeout_s=2)
-    assert words == ["partial"]
-    connecting = threading.Event()
-
-    def disconnect(*_args: object) -> None:
-        connecting.set()
-        raise VoiceClientError("disconnected")
-
-    sock.side_effect = disconnect
-    client.start()
-    assert connecting.wait(2)
-    with pytest.raises(VoiceClientError, match="disconnected"):
-        client.finish(timeout_s=2)
-    sock.side_effect = None
-    waiting = threading.Event()
-
-    def wait(*, timeout_s: float) -> list[object]:
-        waiting.set()
-        time.sleep(timeout_s)
-        return []
-
-    stream.receive.side_effect = wait
-    client.start()
-    try:
-        assert waiting.wait(2)
-        client.start()
-    finally:
-        client.cancel()
-    assert not client.active
-    assert sock.call_count == 3
-
-
-def test_wake_event_lifecycle_and_connection_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    session = Mock()
-    session.current.return_value.server = "https://example.com"
-    session.request.return_value = httpx.Response(200, json={"available": True})
-    sock = MagicMock()
-    stream = sock.return_value.__enter__.return_value
-    monkeypatch.setattr(wake, "ensure_vad_model", lambda *_: tmp_path)
-    monkeypatch.setattr(wake, "SileroVad", Mock())
-    monkeypatch.setattr(wake, "GatewayWebSocket", sock)
-    monkeypatch.setattr(wake, "MicStream", MagicMock())
-    states: list[str] = []
-    errors: list[str] = []
-    words: list[str] = []
-    done = threading.Event()
-
-    def state(value: str) -> None:
-        states.append(value)
-        if value == "off":
-            done.set()
-
-    callbacks = wake.WakeCallbacks(
-        on_state=state,
-        on_error=errors.append,
-        on_words=words.append,
-        on_wake=lambda _phrase: client.cancel_turn(),
-    )
-    client = wake.WakeClient(session, callbacks)
-    stream.receive.side_effect = [
-        [{"type": "wake"}, {"type": "words", "text": "part"}],
-        [{"type": "cancelled"}, {"type": "error", "error": "busy"}],
-        VoiceClientError("offline"),
-    ]
-    client.start()
-    try:
-        assert done.wait(2)
-    finally:
-        client.stop()
-    assert words == ["part"]
-    assert errors == ["busy", "offline"]
-    stream.send_json.assert_any_call({"type": "cancel"})
-    assert states[:4] == ["listening", "hearing", "listening", "listening"]
-
-
-def test_wake_ready_in_handshake_needs_no_second_socket_read(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    peer = WSConnection(ConnectionType.SERVER)
-
-    class Socket:
-        def settimeout(self, _timeout: float) -> None:
-            pass
-
-        @staticmethod
-        def sendall(raw: bytes) -> None:
-            peer.receive_data(raw)
-
-        @staticmethod
-        def recv(_size: int) -> bytes:
-            assert list(peer.events()), "waited for another packet despite buffered ready"
-            return peer.send(AcceptConnection()) + peer.send(
-                TextMessage(data='{"type":"ready","mode":"wake"}')
-            )
-
-        def close(self) -> None:
-            pass
-
-    monkeypatch.setattr(socket, "create_connection", lambda *_args, **_kwargs: Socket())
-    with GatewayWebSocket("ws://localhost/wake-listen", "") as conn:
-        assert conn.receive() == [{"type": "ready", "mode": "wake"}]
-
-
-def test_cancel_while_preparing_voice_never_opens_microphone(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    client = ptt.PushToTalkSession(Mock())
-    entered = threading.Event()
-    release = threading.Event()
-
-    def prepare(_group: str) -> None:
-        entered.set()
-        assert release.wait(5)
-
-    stream = MagicMock()
-    monkeypatch.setattr(ptt, "prepare", prepare)
-    monkeypatch.setattr(ptt, "MicStream", stream)
-    client.start()
-    assert entered.wait(2)
-    client.cancel()
-    release.set()
-    client.finish(timeout_s=2)
-    stream.assert_not_called()
-
-
-def test_stop_during_wake_model_download_does_not_start_worker(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    session = Mock()
-    session.request.return_value = httpx.Response(200, json={"available": True})
-    client = wake.WakeClient(session)
-
-    def stop(*_args: object) -> Path:
-        client.stop()
-        return tmp_path
-
-    thread = Mock()
-    monkeypatch.setattr(wake, "ensure_vad_model", stop)
-    monkeypatch.setattr(wake.threading, "Thread", thread)
-    client.start()
-    thread.assert_not_called()
