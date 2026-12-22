@@ -26,7 +26,7 @@ import secrets
 import stat
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
 
@@ -36,6 +36,7 @@ from jarvis_host.pc.gitlook import (
     Look,
     Place,
     Seen,
+    Setting,
     Start,
     expanded,
     git_folder,
@@ -82,6 +83,7 @@ FETCHES = re.compile(
     r"|remote\..*\.(uploadpack|vcs)|protocol\.(.*\.)?allow",
     re.DOTALL,
 )
+FILTER = re.compile(r"filter\.(.*)\.(?:clean|smudge|process)", re.DOTALL)
 LAZY = re.compile(r"remote\..*\.promisor|extensions\.partialclone", re.DOTALL)
 SWITCHES = frozenset({"", "true", "false", "yes", "no", "on", "off", "1", "0"})  # no program
 HOOK = "post-index-change"  # the one they start, once a file has changed
@@ -360,7 +362,7 @@ class GitGuard:
     def _take_away(self, project: Path, before: _Before, now: Seen, start: Start) -> None:
         """Put back, or give another name, what leads git to a program of a command's."""
         if start.how == "shared":
-            self._take_files(project, before, {one.file for one in now.shared})
+            self._take_files(project, before, {one.file for one in now.shared}, now.shared)
             return
         if start.how == "named" and start.place == project:
             self._change(project, project / ".git" / "index", None)
@@ -393,20 +395,39 @@ class GitGuard:
         links = {place.git / name for name in (*FILES, "hooks")} | {place.hooks / HOOK}
         settings = place.settings | (frozenset() if old is None else old.settings)
         files = {one.file for one in settings} | set(filter(Path.is_symlink, links))
-        return self._take_files(project, before, files)
+        return self._take_files(project, before, files, place.settings)
 
-    def _take_files(self, project: Path, before: _Before, files: set[Path]) -> bool:
-        """Put back those of the files that changed, or else take away the new ones."""
+    def _take_files(
+        self, project: Path, before: _Before, files: set[Path], told: Iterable[Setting]
+    ) -> bool:
+        """Put back those of the files that changed, or else take away the new ones.
+
+        What `told` says of a filter goes with that. Git stops from then on at files under it, as it
+        would otherwise store those as they are that it was to encrypt.
+        """
         known = files & before.files.keys()
         changed = {file for file in known if _found(project, file) != before.files[file]}
-        done = [
-            self._change(project, file, before.files.get(file))
-            for file in sorted(changed or files - known)
-        ]
-        return any(done)
+        done = False
+        for file in sorted(changed or files - known):
+            was = before.files.get(file)
+            if lost := _lost_filters(before, file, told):
+                text = b"" if was is None else was.text
+                shut = _File(regular=True, text=text + b"".join(map(_required, sorted(lost))))
+                shut = shut if was is None else replace(shut, mode=was.mode)
+                if self._change(project, file, shut, lost):
+                    before.files[file] = shut  # what it is now
+                    done = True
+            else:
+                done |= self._change(project, file, was)
+        return done
 
-    def _change(self, project: Path, file: Path, old: _File | None) -> bool:
-        """Put back what `file` was, or give what is there a name git does not read."""
+    def _change(
+        self, project: Path, file: Path, old: _File | None, lost: Iterable[str] = ()
+    ) -> bool:
+        """Put back what `file` was, or give what is there a name git does not read.
+
+        `lost` are the filters without a program after that.
+        """
         held = _in_project(project, file)
         if held is None:
             return False  # no command can write there
@@ -426,7 +447,8 @@ class GitGuard:
             self._changed,
             f"In {_plain(project.name)}, with what a command left at {_plain(shown)}, git would "
             "have started a program of the command's, or been led to one, outside the sandbox. "
-            f"Jarvis {done}; the new one is now {_plain(aside)}.",
+            f"Jarvis {done}; the new one is now {_plain(aside)}."
+            + "".join(f" Git now stops at files under the filter {_plain(one)}." for one in lost),
         )
         log.warning("something that git would have read in a project was set aside")
         if self._audit is not None:
@@ -499,6 +521,38 @@ def _is_swapped(project: Path, step: Path, was: _File | None) -> bool:
     if now is None:
         return False
     return bool(now.target) if was is None else not now.is_like(was)
+
+
+def _lost_filters(before: _Before, file: Path, told: Iterable[Setting]) -> set[str]:
+    """Return the filters whose programs only `file` names, and did not name before."""
+    seen = before.seen or Seen()
+    old = {one for place in seen.places.values() if place is not None for one in place.settings}
+    named = {(one.file, found[1]) for one in {*told, *old} if (found := FILTER.fullmatch(one.key))}
+    left = {name for at, name in named if at != file}
+    left |= {found[1] for one in old if (found := FILTER.fullmatch(one.key))}
+    return {name for at, name in named if at == file} - left
+
+
+def _required(name: str) -> bytes:
+    """Return the setting that has git stop where a filter has no program."""
+    quoted = name.replace("\\", "\\\\").replace('"', '\\"')
+    return os.fsencode(f'\n[filter "{quoted}"]\n\trequired = true\n')
+
+
+def _stops_itself(place: Place | None) -> bool:
+    """Return whether git stops in a repository, started by the owner too, at a file it filters."""
+    if place is None:
+        return False
+    with_program = {
+        found[1] for one in place.settings if one.value and (found := FILTER.fullmatch(one.key))
+    }
+    return any(
+        one.key.startswith("filter.")
+        and one.key.endswith(".required")
+        and one.value.lower() in {"", "true", "yes", "on", "1"}
+        and one.key.removeprefix("filter.").removesuffix(".required") not in with_program
+        for one in place.settings
+    )
 
 
 def _is_hidden(project: Path, seen: Seen) -> bool:
@@ -586,7 +640,9 @@ def _planted(
             found |= _dormant(project, before, now, at)
     # Git also fails where a program of the owner's does, as each does in the sandbox.
     # That also ends the git of each repository above, which asks for what changed in there.
-    excused = {above for start in now.starts for above in (start.place, *start.place.parents)}
+    ended = {start.place for start in now.starts}
+    ended |= {at for at, place in now.places.items() if _stops_itself(place)}
+    excused = {above for at in ended for above in (at, *at.parents)}
     failed = now.broken - was.broken - excused
     unseen = _is_hidden(project, now) or any(now.places.get(at) for at in failed)
     if not found and (unseen or not now.whole):

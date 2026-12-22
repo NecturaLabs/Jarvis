@@ -360,4 +360,6 @@ replaced by a folder or by a link; and a repository that the command made and ad
   folders while it runs; they are looked at when it ends and before the next command. Nothing looks when Jarvis itself
   is killed first. What is changed as a session closes is only in the logs and the audit log. A change of the owner's own that has git start a new program, made while a command runs, cannot be
   told from the command's: it is put back, and the result says so. A background command can run for hours, so this can
-  undo a `git-crypt unlock`: git would then commit files that it should encrypt as they are.
+  undo a `git-crypt unlock`. Git must not store such files as they are then: a filter whose programs were taken away gets
+  `required = true`, which stops `git add` and `git commit` with "clean filter failed" (tried with git 2.56). The result
+  names the filter. `git status` and `git diff` stop too, at a file that changed under it, until the owner unlocks again.

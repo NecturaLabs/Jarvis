@@ -933,6 +933,10 @@ class _Said:
         self.asked: list[str] = []
         self.thinking: list[tuple[str, str]] = []
         self.memory = Conversation(budget=10_000)
+        self.released = 0
+
+    def release_operations(self) -> None:
+        self.released += 1
 
     def set_thinking(self, section: config.AgentConfig) -> None:
         self.thinking.append((section.thinking, section.thinking_max))
@@ -1316,11 +1320,13 @@ def test_acp_coding_keeps_a_reopened_sessions_talk_when_it_builds_the_new_models
     session = acp.made("s1")
     acp.agent.memory.add(Turn("earlier question", "earlier answer", outside="web"))
     acp.agent.memory.summary, acp.agent.memory.summary_private = "older talk", True
-    rebuilt = acp.agent = _Said()  # the next build hands out a new agent
+    first, rebuilt = acp.agent, _Said()
+    acp.agent = rebuilt  # the next build hands out a new agent
     _own_coding_model(tmp_path)
 
     assert session.handle("hello", Hooks()) == "answer"
     assert rebuilt.asked == ["hello"]
+    assert (first.released, rebuilt.released) == (1, 0)  # nobody could stop its commands any more
     assert [(t.request, t.outside) for t in rebuilt.memory.turns] == [("earlier question", "web")]
     assert (rebuilt.memory.summary, rebuilt.memory.summary_private) == ("older talk", True)
 

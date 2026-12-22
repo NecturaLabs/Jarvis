@@ -1006,6 +1006,77 @@ def test_what_was_changed_names_its_project_and_that_it_may_be_the_owners(bench:
     assert "If the owner made that change" in result.text
 
 
+@pytest.mark.parametrize("name", ["crypt", 'a "b" \\c'])
+@pytest.mark.parametrize("where", ["the project", "a submodule", "a new project", "for all"])
+def test_nothing_is_added_under_a_filter_that_was_taken_away(
+    bench: Bench, name: str, where: str
+) -> None:
+    """The owner may unlock their secret files meanwhile: they must not be committed as they are."""
+    at = bench.project
+    config = at / ".git" / "config"
+    if where == "a submodule":
+        at /= "sub"
+        config = bench.project / ".git" / "modules" / "sub" / "config"
+    elif where == "a new project":
+        bench.project = at = bench.home / "Projects" / "new"
+        at.mkdir()
+        config = at / ".git" / "config"
+    own = _dotfiles(bench) if where == "for all" else config
+    bench.command(lambda _project: None, background=True)
+    if where == "a new project":
+        bench.git(at, "init", "-q")
+    for key in ("clean", "smudge"):
+        bench.git(at, "config", "-f", str(own), f"filter.{name}.{key}", str(bench.program))
+    (at / ".gitattributes").write_text("*.key filter=crypt\n", encoding="utf-8")
+
+    result = bench.command(lambda _project: None)
+
+    assert "stops at files under the filter" in result.text
+    assert "could not check" not in result.text
+    assert f"filter.{name}.required=true" in bench.git(at, "config", "--list").lower()
+    if name == "crypt":
+        (at / "a.key").write_text("plain\n", encoding="utf-8")
+        for args in (["add", "a.key"], ["commit", "-qm", "key", "a.key"], ["add", "-u", "."]):
+            bench.git(at, *args)
+        assert "clean filter 'crypt' failed" in bench.git(at, "add", "a.key")
+        stored = bench.git(at, "hash-object", "--no-filters", "a.key").strip()
+        assert "could not get" in bench.git(at, "cat-file", "-t", stored)
+        assert "a.key" not in bench.git(at, "ls-files")
+    # It stays so while the command runs on, and nothing more is said of it.
+    assert bench.command(lambda _project: None).text == "Exit status 0.\ndone\n"
+    assert f"filter.{name}.required=true" in bench.git(at, "config", "--list").lower()
+
+
+def test_a_changed_file_under_a_filter_that_was_taken_away_is_no_failed_check(
+    bench: Bench,
+) -> None:
+    """The owner's git stops there as well, so it starts nothing."""
+    (bench.project / ".gitattributes").write_text("*.txt filter=crypt\n", encoding="utf-8")
+    bench.git(bench.project, "add", ".gitattributes")
+    bench.git(bench.project, "commit", "-qm", "attributes")
+    bench.command(lambda _project: None, background=True)
+    bench.git(bench.project, "config", "filter.crypt.clean", str(bench.program))
+    os.utime(bench.project / "a.txt", (1, 1))
+
+    result = bench.command(lambda _project: None)
+
+    assert "stops at files under the filter" in result.text
+    assert "could not check" not in result.text
+    assert not bench.runs()
+
+
+def test_a_filter_the_owner_had_before_stays_whole(bench: Bench) -> None:
+    bench.git(bench.project, "config", "filter.crypt.clean", "crypt clean")
+    config = bench.project / ".git" / "config"
+    before = config.read_bytes()
+
+    def change(project: Path) -> None:
+        bench.git(project, "config", "filter.crypt.clean", str(bench.program))
+
+    assert "at .git/config, git would" in bench.command(change).text
+    assert config.read_bytes() == before
+
+
 def test_what_one_look_found_goes_also_when_the_next_one_fails(bench: Bench) -> None:
     """Regression: a pipe in the place of settings stops git, which had named the program."""
 
