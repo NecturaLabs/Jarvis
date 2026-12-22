@@ -17,5 +17,5 @@ class ToolsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     web: Literal["python", "rust"] = "rust"
-    spotify: Literal["python", "rust"] = "python"
+    spotify: Literal["python", "rust"] = "rust"
     program: Annotated[str, AfterValidator(whole_path)] = ""

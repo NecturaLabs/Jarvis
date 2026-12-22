@@ -1369,7 +1369,7 @@ checkout. `jarvisctl update --apply` does that too. After its sources change, it
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
 | `web` | `"rust"` | `"rust"`, `"python"` | With `"rust"` the program `jarvis-tools` answers the time and weather, and makes the requests for web search, pages, pictures and Reddit. Python still turns a page into text. Without a usable program Python answers and the log says why. The research the terminal client asks your server for goes the same way. The tools in Jarvis Web's sandbox stay on Python. |
-| `spotify` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` does every Spotify operation and renews the login, also for the accounts connected to your server. Without a usable program Python does. A command the program had when it crashed is not sent again, and Jarvis says that it may have run. `jarvisctl spotify-login` stays on Python. |
+| `spotify` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` does every Spotify operation and renews the login, also for the accounts connected to your server. Without a usable program Python does. A command the program had when it crashed is not sent again, and Jarvis says that it may have run. `jarvisctl spotify-login` stays on Python. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
 
 ## `[webchat]`: the programs behind Jarvis Web
