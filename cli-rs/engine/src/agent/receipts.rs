@@ -176,9 +176,19 @@ pub(super) fn masked(value: &Value) -> Value {
         Value::String(text) => json!(redacted(text)),
         Value::Array(rows) => rows.iter().map(masked).collect(),
         Value::Object(fields) => {
-            let fields = fields
-                .iter()
-                .map(|(key, value)| (key.clone(), masked(value)));
+            let fields = fields.iter().map(|(key, value)| {
+                // `password: hunter2` is known by its name alone.
+                let named = value.as_str().is_some_and(|text| {
+                    let first = text.split_whitespace().next().unwrap_or_default();
+                    !first.is_empty() && redacted(&format!("{key}={first}")) == "[redacted]"
+                });
+                let shown = if named {
+                    json!("[redacted]")
+                } else {
+                    masked(value)
+                };
+                (key.clone(), shown)
+            });
             Value::Object(fields.collect())
         }
         other => other.clone(),

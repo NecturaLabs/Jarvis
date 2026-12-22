@@ -83,8 +83,9 @@ came first, `finish` says so instead, and nothing may take the request up again.
 [`messages.rs`](src/messages.rs): `pictures`, `model`, `vision`, `limits`, `chat`, `instructions`, `notes`, `timezone` and `resume`.
 
 - **Parts.** Each has `text` and `origin`. Only `user` counts as the user's own words. `own` is for words of the
-  other side itself beside the request, such as the names of attached files: they follow the request unchanged and are
-  neither the user's words nor text from outside, and the saved turn leaves them out. Any other origin reaches the
+  other side itself beside the request, such as where attached files are: they follow the request unchanged and are
+  neither the user's words nor text from outside, and the saved turn leaves them out. Because of that, put nothing in them that
+  someone else may have written, such as the name of a file from the web. Any other origin reaches the
   model as data, and the tools refuse a target that only such text names.
 - **Tools.** Each has a `name` and `runs`, `here` or `there`. What is not listed is refused. This
   also applies to `use_tools`, `todo_write` and `no_action`. The engine answers these three itself, so either side
@@ -120,8 +121,9 @@ came first, `finish` says so instead, and nothing may take the request up again.
 
 `finish` has an `outcome`: `completed` with `reply`, `stopped`, or `failed` with `code` and `error`. The code is
 `invalid_start`, `invalid_checkpoint`, `revoked`, `ended` (the process was told to end, so another can go on), `no_answer`,
-`invalid_response`, `too_large`, one from `model_error`, or empty. Except after `invalid_start` and `ended`, `finish` also has the `turn` to append to
-the chat (null when there is none; `outside`, `private` and `pictures` in it say what the request read), the `chat` fields that may have changed, `receipts`, `checks` and `proof`.
+`invalid_response`, `too_large`, one from `model_error`, or empty. Except after `invalid_start`, `ended` and an answer too long to send, `finish` also has the `turn` to append to
+the chat (null when there is none; `outside`, `private` and `pictures` in it say what the request read), the `chat` fields that may have changed, `receipts` and `checks`, and unless the
+checkpoint could not be used, `proof`.
 
 `proof` is what was seen of the work, whatever the answer says: the files that were `changed`, whether the newest test
 run (`tested`) and build (`built`) passed and a page opened (`previewed`) with no file written since, whether an action has an

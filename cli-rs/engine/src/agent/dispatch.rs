@@ -59,7 +59,7 @@ impl<H: Host> Runtime<H> {
     /// Whether an action has a target the user did not name. Without all the text from outside, that
     /// target may come from there.
     fn unnamed(&self, name: &str, args: &Value) -> bool {
-        if tools::document(name) {
+        if tools::document(name) && self.given.defined(name).is_none() {
             let mut all = vec![];
             strings(args, &mut all);
             return self.host.document_allowed(args, &[])
@@ -72,12 +72,8 @@ impl<H: Host> Runtime<H> {
         else {
             return false;
         };
-        let mut targets = tools::targets(spec).into_iter();
-        targets.any(|key| {
-            args[key]
-                .as_str()
-                .is_some_and(|text| self.not_the_users(text))
-        })
+        let mut targets = tools::targets(spec, args).into_iter();
+        targets.any(|text| self.not_the_users(text))
     }
     /// Whether this has words that the user did not write in this request.
     fn not_the_users(&self, text: &str) -> bool {
@@ -144,7 +140,9 @@ impl<H: Host> Runtime<H> {
             return Ok(json!({"ok":false,"started":false,"reason":"outside_target",
                 "text":"Not done: this request read more text from outside than can be compared, so it can act only on what the user named. Ask the user to name the target or command in a message of their own."}));
         }
-        if tools::media(name) {
+        // These names mean something only for the tools of the catalog.
+        let known = self.given.defined(name).is_none();
+        if known && tools::media(name) {
             if !self.active() || !self.host.allowed() || self.host.commands_blocked() || t.denied {
                 return Ok(denial("blocked"));
             }
@@ -171,7 +169,7 @@ impl<H: Host> Runtime<H> {
             }
             return Ok(result);
         }
-        if tools::document(name) {
+        if known && tools::document(name) {
             let source = args[if args["path"].is_string() {
                 "path"
             } else {
@@ -210,7 +208,7 @@ impl<H: Host> Runtime<H> {
             }
             return Ok(result);
         }
-        if tools::local(name) {
+        if known && tools::local(name) {
             let reviewed = t.interactive_auto
                 && t.edit_requested != Some(intent::Vote::Edit)
                 && (name == "write_file"
@@ -267,12 +265,9 @@ impl<H: Host> Runtime<H> {
             );
         }
         if spec["effect"] == true {
-            for target in tools::targets(spec) {
-                if let Some(path) = args[target].as_str()
-                    && self.host.named_outside(path, outside)
-                {
-                    return Ok(denial("outside_target"));
-                }
+            let mut targets = tools::targets(spec, args).into_iter();
+            if targets.any(|text| self.host.named_outside(text, outside)) {
+                return Ok(denial("outside_target"));
             }
             let decision=ui.approve(json!({"kind":"remote","op":name,"text":format!("{name}\n{}",serde_json::to_string_pretty(args)?),"args":args,"choices":["deny","once"]}));
             if decision != "once" || !self.active() || cancel.load(Ordering::Acquire) {

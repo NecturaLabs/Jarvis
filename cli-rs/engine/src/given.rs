@@ -3,6 +3,8 @@ use crate::tools;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+/// Notes reach every later chat, so the engine's own checks belong to this name.
+const KEPT: &str = "remember";
 /// The engine answers these itself, so nobody else can define them.
 pub const OWN: [&str; 3] = ["no_action", "todo_write", "use_tools"];
 
@@ -82,6 +84,17 @@ impl Given {
         let origin = result.get("origin").unwrap_or(&tool["origin"]);
         Some(origin.as_str().filter(|text| word(text)).unwrap_or("web"))
     }
+    /// Whether a tool writes files of the user.
+    pub fn writes(&self, name: &str) -> bool {
+        let Some(tool) = self.defined(name) else {
+            return name == "write_file"
+                || tools::document(name)
+                || name.starts_with("workspace_") && self.acts(name);
+        };
+        tool["effect"] == true
+            && tool["group"] != "preview"
+            && matches!(tool["origin"].as_str(), Some("file" | "shell"))
+    }
     /// Whether a tool changes something.
     pub fn acts(&self, name: &str) -> bool {
         self.lookup(name).is_some_and(|tool| tool["effect"] == true)
@@ -115,7 +128,7 @@ pub(crate) fn word(text: &str) -> bool {
 }
 
 fn entry(name: &str, definition: Definition) -> Result<Value, String> {
-    if !word(name) || OWN.contains(&name) {
+    if !word(name) || name == KEPT || OWN.contains(&name) {
         return Err("has a name it cannot have".into());
     }
     if !word(&definition.group) || !word(&definition.origin) {
@@ -137,8 +150,13 @@ fn entry(name: &str, definition: Definition) -> Result<Value, String> {
         .iter()
         .flatten()
         .chain(&definition.verbatim);
-    if let Some(field) = named.find(|field| fields[field.as_str()]["type"] != "string") {
-        return Err(format!("names {field:?}, which is no text argument"));
+    if let Some(field) = named.find(|field| {
+        !matches!(
+            fields[field.as_str()]["type"].as_str(),
+            Some("string" | "array" | "object")
+        )
+    }) {
+        return Err(format!("names {field:?}, which holds no text"));
     }
     Ok(
         json!({"schema":schema,"group":definition.group,"effect":definition.effect,

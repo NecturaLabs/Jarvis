@@ -1,13 +1,7 @@
 //! What a running request leaves behind at each step, so another process can take it up.
 use super::*;
-use super::{
-    replies::REJECTED,
-    steps::{REPORT, steered},
-};
+use super::{begin::with, steps::steered};
 use crate::conversation::chat_field;
-
-/// Stands for a picture in the work, which no checkpoint holds.
-const PICTURE_GONE: &str = "(Earlier screenshot omitted.)";
 
 /// The format. The next one has to read what this one wrote, as a server that is updated hands over
 /// running requests: a field added later needs `#[serde(default)]`, and `checkpoint_v1.json` stays.
@@ -67,29 +61,30 @@ impl std::fmt::Display for Unreadable {
 }
 impl std::error::Error for Unreadable {}
 
-/// How each text begins that the engine itself puts in the place of the user.
-const NOTES: [&str; 8] = [
-    "(Automatic ",
-    PICTURE_GONE,
-    REPORT,
-    REJECTED,
-    "Open tasks remaining: ",
-    "Your last answer had no words.",
-    "Three tool batches supplied no new evidence.",
-    "The check did not run.",
-];
+/// The request as the model reads it, without its pictures.
+fn read_as(messages: &[Value]) -> String {
+    let request = messages.get(WORK_BEGINS - 1);
+    let words = request.and_then(|message| message["content"].as_str());
+    words.unwrap_or_default().to_owned()
+}
+/// Where the messages end that a later process gets. A rejected answer and its correction are left
+/// out, so it asks again from before them.
+fn lasting(progress: &Progress) -> usize {
+    progress.rejected.unwrap_or(progress.messages.len())
+}
 /// Whether everything in the user's place is a note of the engine or one of the words the user
 /// added, each where the window says it is.
-fn own_notes(progress: &Progress) -> bool {
+fn own_notes(progress: &Progress, asked: &str) -> bool {
     let window = &progress.state.window;
-    let work = progress.messages.get(WORK_BEGINS..).unwrap_or_default();
+    let work = progress
+        .messages
+        .get(WORK_BEGINS..lasting(progress))
+        .unwrap_or_default();
     let steers: Vec<_> = progress.steers.iter().map(|text| steered(text)).collect();
     let known = |message: &Value| match message["role"].as_str() {
         Some("user") => {
-            message["content"].is_array()
-                || message["content"].as_str().is_some_and(|text| {
-                    NOTES.iter().any(|note| text.starts_with(note)) || steers.contains(message)
-                })
+            let text = message["content"].as_str();
+            text.is_some_and(|text| notes::made_here(text, asked)) || steers.contains(message)
         }
         Some("assistant" | "tool") => true,
         _ => false,
@@ -176,8 +171,6 @@ pub(super) fn interrupted() -> Value {
 
 impl<H: Host> Runtime<H> {
     pub(super) fn checkpoint(&mut self, progress: &Progress) {
-        // A note that a later process would not know as the engine's.
-        debug_assert!(own_notes(progress), "{:?}", progress.messages);
         if self.abilities.checkpoints {
             let snapshot = self.snapshot(progress);
             self.host.checkpoint(snapshot);
@@ -196,9 +189,17 @@ impl<H: Host> Runtime<H> {
             *message = Value::Null;
         }
         for message in work.iter_mut().filter(|m| m["content"].is_array()) {
-            message["content"] = json!(PICTURE_GONE);
+            message["content"] = json!(notes::PICTURE_GONE);
         }
+        work.truncate(lasting(progress));
         shorten(work);
+        saved["rejected"] = Value::Null;
+        // A later process would not know another note as the engine's.
+        debug_assert!(
+            serde_json::from_value(saved.clone())
+                .is_ok_and(|saved| own_notes(&saved, &read_as(&progress.messages))),
+            "{saved}"
+        );
         let state = &progress.state;
         let read: Vec<_> = state.outside.iter().skip(progress.given).collect();
         let known: HashSet<_> = state.outside.iter().collect();
@@ -247,7 +248,12 @@ impl<H: Host> Runtime<H> {
             added.push_str(&format!("\n{steer}"));
         }
         self.begin_turn(asked.typed);
-        let saved = match self.readable(snapshot, &since.steers) {
+        let read = if asked.submission.pictures.is_empty() {
+            with(asked.input.to_owned(), asked.beside)
+        } else {
+            String::new()
+        };
+        let saved = match self.readable(snapshot, &since.steers, &read) {
             Ok(saved) => saved,
             Err(why) => {
                 let words = format!("{}{added}", asked.input);
@@ -298,8 +304,12 @@ impl<H: Host> Runtime<H> {
             let marked = conversation.data[*key] == true;
             conversation.data[*key] = saved.chat[*key].clone();
             if matches!(*key, "summary_outside" | "summary_private") {
-                conversation.data[*key] = json!(marked || new || saved.chat[*key] == true);
+                conversation.data[*key] = json!(marked || saved.chat[*key] == true);
             }
+        }
+        if new {
+            conversation.data["summary_outside"] = json!(true);
+            conversation.data["summary_private"] = json!(true);
         }
         for key in META_KEYS.iter().filter(|key| !saved.meta[**key].is_null()) {
             conversation.meta[*key] = saved.meta[*key].clone();
@@ -327,6 +337,7 @@ impl<H: Host> Runtime<H> {
         &self,
         snapshot: Value,
         steers: &[String],
+        asked: &str,
     ) -> std::result::Result<Snapshot<Progress>, &'static str> {
         if snapshot["version"] != VERSION {
             return Err("its state has another version");
@@ -336,9 +347,6 @@ impl<H: Host> Runtime<H> {
         let progress = &saved.progress;
         let work = progress.messages.get(WORK_BEGINS..);
         if !work.is_some_and(|work| progress.state.window.valid(work))
-            || progress
-                .rejected
-                .is_some_and(|at| !(WORK_BEGINS..=progress.messages.len()).contains(&at))
             || progress.step == 0 && pending(&progress.messages).is_some()
         {
             return Err("its state does not fit together");
@@ -355,7 +363,7 @@ impl<H: Host> Runtime<H> {
         if !steers.starts_with(&progress.steers) {
             return Err("its state holds words the user did not write");
         }
-        if !own_notes(progress) {
+        if progress.rejected.is_some() || !own_notes(progress, asked) {
             return Err("its state holds words the user did not write");
         }
         Ok(saved)

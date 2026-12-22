@@ -71,10 +71,7 @@ impl Turn {
             return None;
         }
         self.since_list = 0;
-        Some(format!(
-            "(Automatic reminder, not from the user. Do not mention it.) The user is watching your task list, which still says:\n{}\nCompare it with the work done so far. If any status is behind, include todo_write with every task in your next response, along with your next call. If the list no longer applies, send it empty.",
-            conversation::task_lines(entries).join("\n")
-        ))
+        Some(notes::list(&conversation::task_lines(entries).join("\n")))
     }
     pub(super) fn plan(&mut self, args: &Value, ui: &mut dyn Interaction) -> Result<Value> {
         // Match the default string limit and one_line in operations.py.
@@ -176,29 +173,19 @@ impl Turn {
         if !tasks && !lint && !review {
             return false;
         }
-        let mut notes = Vec::new();
+        let mut due = Vec::new();
         if tasks {
             self.reminded = true;
             self.reminders += 1;
-            notes.push(format!(
-                "Open tasks remaining: {}. The user still sees them as open. If they are done and checked, \
-                 mark them completed with todo_write. Otherwise continue authorized work with the next tool call. \
-                 Respect refusals. If blocked, report what remains and why. Ask only for a decision or information you need.",
-                self.pending
-            ));
+            due.push(notes::open_tasks(self.pending));
         }
         if lint {
             self.lint_asks += 1;
             self.lint_moved = false;
             // Far below the request, the model overlooked what it rules out. So the words come again.
             let asked = messages.get(1).and_then(|m| m["content"].as_str());
-            let asked = cut(asked.unwrap_or_default(), 600);
-            notes.push(format!(
-                "(Automatic reminder, not from the user. Do not mention it.) You changed code in this request and no linter has passed on it since. \
-                 The user asked: \"{asked}\" If that says not to run commands or not to check, call no tool: give your answer again and say the code was not linted. \
-                 Otherwise run the project's formatter and automatic fixes first, then its linter and type check, without a pipe that hides the exit code. Fix every finding that is left at its cause, minor ones too, all in one step. If you started this project and it has no linter, \
-                 read the linting guide and add it. If no linter can run, answer and say the code was not linted."
-            ));
+            let asked = asked.unwrap_or_default();
+            due.push(notes::lint(asked));
         }
         messages.push(match explicit {
             Some(uid) => json!({"role":"tool","tool_call_id":uid,"content":ANSWER_RECORDED}),
@@ -206,16 +193,9 @@ impl Turn {
         });
         if review {
             self.reviewed = true;
-            notes.push(
-                "(Automatic reminder, not from the user. Do not mention it.) Audit your work before you answer, as a strict reviewer who did not write it. \
-                 Read the user's request again and check each part of it against the files as they are now, not as you remember them. \
-                 Look for wrong or missing behavior, unhandled errors, edge cases, security problems, code used nowhere, leftovers of yours, \
-                 rules without a test you saw fail first, and anything you are about to claim without having seen it work. Fix every finding in what you made, then run the checks again, unless the user told you not to run commands. \
-                 Problems in the user's own code outside this request you only mention. If you find nothing, answer."
-                    .to_owned(),
-            );
+            due.push(notes::REVIEW.to_owned());
         }
-        messages.push(json!({"role":"user","content":notes.join("\n\n")}));
+        messages.push(json!({"role":"user","content":due.join("\n\n")}));
         true
     }
 }

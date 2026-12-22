@@ -79,11 +79,14 @@ pub(super) struct Turn {
 
 impl Turn {
     pub(super) fn new_call(&mut self, name: &str, args: &Value) -> bool {
+        let defined = self.given.defined(name).is_some();
         match name {
             "no_action" => true,
-            "read_guide" => self.seen.insert(Self::guide_key(args)),
+            "read_guide" if !defined => self.seen.insert(Self::guide_key(args)),
             "list_files" | "search_files" | "read_file" | "web_search" | "web_read"
-            | "reddit_search" | "reddit_read" => {
+            | "reddit_search" | "reddit_read"
+                if !defined =>
+            {
                 let key = digest(&format!("{name}:{args}"));
                 self.inspection_keys.insert(key.clone());
                 self.seen.insert(key)
@@ -163,7 +166,7 @@ impl Turn {
             for key in self.view_keys.drain() {
                 self.seen.remove(&key);
             }
-        } else if acted && self.given.defined(name).is_some() {
+        } else if acted && !name.starts_with("preview_") && name != "serve_site" {
             for key in self.view_keys.extract_if(|key| *key != own) {
                 self.seen.remove(&key);
             }

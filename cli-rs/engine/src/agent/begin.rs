@@ -26,7 +26,7 @@ pub(super) enum Begin<'a> {
 }
 
 /// The request, then what the program around the engine adds to it.
-fn with(prompt: String, beside: &str) -> String {
+pub(super) fn with(prompt: String, beside: &str) -> String {
     if beside.is_empty() {
         return prompt;
     }
