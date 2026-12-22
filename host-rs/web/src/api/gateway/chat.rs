@@ -5,7 +5,10 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -125,6 +128,8 @@ pub struct Chat {
     guest: Guest,
     abilities: Abilities,
     seat: Seat,
+    /// Whether the log tells of a message that was no call: one line, however many there are.
+    told_of_no_call: AtomicBool,
 }
 
 /// Why no more is read from a client.
@@ -156,6 +161,7 @@ impl Guest {
             guest: self,
             abilities,
             seat,
+            told_of_no_call: AtomicBool::new(false),
         })
     }
 }
@@ -273,6 +279,9 @@ impl Chat {
         drop(message); // what goes on is a copy, and its place is free for another
         match call {
             Ok(Some(call)) => self.guest.api.complete(&caller, &call, warned, turn).await,
+            _ if self.told_of_no_call.swap(true, Ordering::Relaxed) => {
+                turn.whole(super::no_call()).await;
+            }
             _ => turn.whole(no_call(&caller)).await,
         }
         Some(())

@@ -615,7 +615,7 @@ def test_a_model_server_that_is_not_there_is_told_as_not_started(tmp_path: Path)
 
 
 def _certificate(
-    folder: Path, *, names: str = "127.0.0.1", signs: bool = True, days: int = 1, by: str = ""
+    folder: Path, *, names: str = "127.0.0.1", signs: bool = True, days: float = 1, by: str = ""
 ) -> tuple[Path, Path]:
     """Make a certificate for an address, by itself or by the one named `by`, and its key."""
     folder.mkdir(exist_ok=True)
@@ -685,6 +685,8 @@ def test_a_model_server_on_another_machine_is_asked_only_when_it_shows_who_it_is
     own, leaf = _certificate(made), _certificate(made, signs=False)
     other, old = _certificate(made, names="127.0.0.2"), _certificate(made, days=-1)
     signed = _certificate(made, signs=False, by="127.0.0.1 True 1")
+    late = _certificate(made, signs=False, by="127.0.0.1 True -1")
+    unfit = _certificate(made, signs=False, by="127.0.0.1 False 1")
     nothing = made / "nothing.pem"
     nothing.write_text("no certificate")
     for name, shows, trusts, status in (
@@ -692,6 +694,8 @@ def test_a_model_server_on_another_machine_is_asked_only_when_it_shows_who_it_is
         ("its own, which signs nothing", leaf, leaf[0], 200),
         ("signed by the one that is trusted", signed, own[0], 200),
         ("the very one, whoever signed it", signed, signed[0], 200),
+        ("signed by a trusted one that is over", late, old[0], 503),
+        ("signed by a trusted one that may not sign", unfit, leaf[0], 503),
         ("another", own, leaf[0], 503),
         ("one for another address", other, other[0], 503),
         ("one that is over", old, old[0], 503),
@@ -726,6 +730,23 @@ def test_a_certificate_that_is_renewed_counts_at_once(tmp_path: Path) -> None:
         trusted.write_bytes(own[0].read_bytes())
         assert b" 200 " in pair.side.send(step(pair.side))[:20]
         assert not pair.side.handed_on
+
+
+def test_a_trusted_certificate_that_runs_out_counts_no_longer(tmp_path: Path) -> None:
+    made = tmp_path / "made"
+    soon = 4 / 86_400  # days
+    signer = _certificate(made, days=soon)
+    ends = time.time() + 4
+    signed = _certificate(made, signs=False, by=signer[0].stem)
+    with _far(tmp_path / "side", rust=True, shows=signed, trusts=signer[0]) as pair:
+
+        def answers(how: str) -> bytes:
+            return pair.side.send(ask(COMPLETIONS, _call(how, stream=True))(pair.side))
+
+        assert b"Hi" in answers("breaks")  # and the connection with it
+        assert time.time() < ends
+        time.sleep(ends + 1.1 - time.time())  # it counts whole seconds
+        assert b" 503 " in answers("plain")[:20]
 
 
 def test_a_model_server_elsewhere_must_be_on_a_private_network(tmp_path: Path) -> None:

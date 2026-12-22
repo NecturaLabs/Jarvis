@@ -520,8 +520,9 @@ def test_a_call_on_a_socket_is_logged_as_any_other(
             with opened(pair) as ws:
                 run_turn(ws, 1, "plain", stream=True)
                 run_turn(ws, 2, "refuses fails", stream=True)
-                ws.send_json({"type": "generate", "id": 3, "body": {}})
-                finish_turn(ws, 3)
+                for key in (3, 4, 5) if rust else (3,):  # only the first of them is worth a line
+                    ws.send_json({"type": "generate", "id": key, "body": {}})
+                    assert finish_turn(ws, key)[-1]["status"] == 400
             assert wait_until(lambda: '"route": "/gateway/v1/chat/ws"' in caplog.text)
         lines = [json.loads(line) for line in caplog.text.splitlines()]
         keys = ("event", "outcome", "reason", "route", "prompt_tokens", "completion_tokens")
