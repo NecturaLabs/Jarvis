@@ -27,6 +27,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   without the program, and always with `spotify = "python"` under `[tools]`.
 - `jarvis-tools` also downloads and watches videos, in the same sandbox as before, for you and for Jarvis Web's
   accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
+- `jarvis-tools` can also list, read, search and write your files, within the same folders and with the same files kept
+  shut. It is off by default: set `pc = "rust"` under `[tools]`.
 - `jarvis-tools` can also list the open windows, and find the installed programs and Steam games that Jarvis can open. It
   is off by default: set `desktop = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
@@ -1300,6 +1302,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   refused as a repeat.
 - When the model stops answering after Jarvis already did something, Jarvis Web says what was done and that it is
   under maintenance. Before, it gave the desktop's words about the model.
+- Jarvis takes two more kinds of shell command as serious: one that Python starts with `-m` and no space after it, as in
+  `python -mpdm run sudo reboot`, and one of Jarvis's own that `xargs` starts. A command with many `env` in a row or
+  deep nesting no longer takes long to judge or fails: Jarvis takes it as serious. A warning or `-X` option before the
+  `-m` no longer hides it, as in `python -Wm -m uv run sudo reboot`. A few lines are no longer taken as serious, because
+  they start nothing of the kind: `python -mfoomuv run sudo reboot`, `python -W -m uv run sudo reboot`, and lines whose
+  digits are not ASCII, such as `٣>x reboot` and `python٣ -c x`.
+- A search also refuses some regular expressions that could take forever when a space or a comment hides the repeat, as in
+  `(a+)(?#again)+`, or when the repeat is written `{,}`. What only stands in a comment no longer gets one refused.
+- Jarvis says what is wrong when you change a file by a path through another file or an endless link, and lists a folder
+  that holds a link to itself. Before, both ended in an error without a reason.
 - Words you say over an answer that Jarvis gave on the last step of a request, or after its time ran out, are answered.
   Before, that request never ended.
 - Jarvis Web always says that a file is too large when it is. Before, it could report another error, depending on timing.
@@ -1968,6 +1980,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A command that still runs in the background can no longer make the next `run_command` open another folder of yours, by
   putting a link where a project inside its own was, or where a tool folder of `[coding.shell] tool_paths` was. This
   needs bubblewrap 0.10 or later; an older one runs nothing.
+- A search no longer shows lines of a file in your workspace that has a second name elsewhere on the disk, when the
+  workspace is outside your home folder. Reading or changing such a file was refused already.
 - The CLI no longer deletes a remote file, changes a site or plays music under a name that only a web page or another
   outside text gave, not even after a yes. Say the name yourself and it does. Jarvis on the PC already worked this way.
 - The CLI saves no note from a request with a picture unless you wrote the note's words yourself, because the words in a

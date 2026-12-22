@@ -1399,7 +1399,8 @@ the hidden files under home stay shut unless you open them.
 ## `[tools]`: tools run by the Rust program
 
 Jarvis reads this section when it starts ([ADR 0072](adr/0072-the-web-tools-move-to-rust.md),
-[ADR 0075](adr/0075-spotify-moves-to-rust.md), [ADR 0076](adr/0076-videos-move-to-rust.md)). `jarvisctl update --apply`
+[ADR 0075](adr/0075-spotify-moves-to-rust.md), [ADR 0076](adr/0076-videos-move-to-rust.md),
+[ADR 0080](adr/0080-the-pc-tools-move-to-rust.md)). `jarvisctl update --apply`
 brings the program ([update](#update)). To build it yourself, run
 `cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target` in the checkout.
 After its sources change, it is not used until there is a new build.
@@ -1409,6 +1410,7 @@ After its sources change, it is not used until there is a new build.
 | `web` | `"rust"` | `"rust"`, `"python"` | With `"rust"` the program `jarvis-tools` answers the time and weather, and makes the requests for web search, pages, pictures and Reddit. Python still turns a page into text. Without a usable program Python answers and the log says why. The research the terminal client asks your server for goes the same way. In Jarvis Web it makes them for requests the Rust engine answers. The Python worker's sandbox does not have the program. |
 | `spotify` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` does every Spotify operation and renews the login, also for the accounts connected to your server. Without a usable program Python does. A command the program had when it crashed is not sent again, and Jarvis says that it may have run. `jarvisctl spotify-login` stays on Python. |
 | `media` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` downloads and watches videos, also the ones Jarvis Web watches for its accounts. Without a usable program Python does. A download that had started when the program crashed has failed, and Jarvis says so. |
+| `pc` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists, reads, searches and writes your files, within the same [`[files]`](#files-the-folders-jarvis-may-read-and-write) rules. Pictures stay on Python. Without a usable program Python does all of it. A write the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been done. |
 | `desktop` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists the open windows, and finds the installed programs and Steam games that Jarvis can open. Opening and changing them stays on Python. Without a usable program Python does all of it. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
 

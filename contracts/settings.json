@@ -392,6 +392,7 @@
       "web": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side runs the web, weather and time tools."},
       "spotify": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side runs the Spotify operations."},
       "media": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side downloads and watches videos."},
+      "pc": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side lists, reads, searches and writes your files."},
       "desktop": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side lists the open windows and the installed programs."},
       "program": {"type": "text", "rules": ["whole_path"], "default": "", "about": "Another build of `jarvis-tools`; empty: the checkout's."}
     }},
