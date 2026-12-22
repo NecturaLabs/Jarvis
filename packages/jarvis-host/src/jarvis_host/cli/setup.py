@@ -65,10 +65,16 @@ def _whole(path: Path) -> Path:
     Raises:
         ConfigError: it starts with `~name`, and there is no such user.
     """
+    if path == Path():
+        return path
     try:
-        return path if path == Path() else path.expanduser().absolute()
+        parts = path.expanduser().absolute().parts
     except RuntimeError as exc:
         raise config.ConfigError(said("setup_no_user", path=path)) from exc
+    # What `..` leaves depends on the links before it, so those are followed; no others are.
+    ups = [at for at, part in enumerate(parts, 1) if part == ".."]
+    at = ups[-1] if ups else 0
+    return Path(*parts[:at]).resolve().joinpath(*parts[at:]) if at else Path(*parts)
 
 
 def _setup_mode(args: argparse.Namespace, current: config.StrataConfig) -> str:
@@ -139,6 +145,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
     except config.ConfigError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
+    if data_dir == Path():
+        data_dir = paths.default_data_dir()
     spotify = current.spotify.model_copy(
         update={"client_id": args.spotify_client_id} if args.spotify_client_id is not None else {}
     )
@@ -192,8 +200,12 @@ def _setup_local(args: argparse.Namespace, updated: config.Config, current: conf
         except config.ConfigError as exc:
             print(f"jarvis: {exc}", file=sys.stderr)
             return 2
+    try:
+        ensure_api_key(strata_key_file())
+    except OSError:  # a link, say, or a file that others can read
+        print(f"jarvis: {said('setup_files')}", file=sys.stderr)
+        return 2
     config.save(updated, base=current)
-    ensure_api_key(strata_key_file())
     _setup_workspace(updated)
     if updated.strata.run_config == Path():
         _record_setup(updated, args)
@@ -252,18 +264,17 @@ def _setup_workspace(cfg: config.Config) -> None:
 def _record_setup(cfg: config.Config, args: argparse.Namespace, *units: str) -> None:
     """Add what this setup made to the install record, which `jarvisctl uninstall` removes.
 
-    That is the units it wrote, the update timer when automatic updates are on, a model folder
-    that was not there (made now), and from the installer its environment and `jarvisctl` link.
+    That is the units it wrote, the update timer when automatic updates are on, and from the
+    installer its environment and `jarvisctl` link. A model folder that is not there is made, and
+    not recorded: nothing removes it.
     """
-    folders: tuple[Path, ...] = ()
     if not cfg.data_dir.exists():
         cfg.data_dir.mkdir(parents=True, exist_ok=True)
-        folders = (cfg.data_dir,)
     if cfg.update.auto and (services.unit_dir() / update.TIMER).is_file():
         units = (*units, update.TIMER, update.JOB)
     venv, link = _installer_files() if args.from_installer else (None, None)
     try:
-        installed.record(units=units, venv=venv, link=link, folders=folders)
+        installed.record(units=units, venv=venv, link=link)
     except OSError as exc:
         print(f"jarvis: {said('record_unwritten', why=exc)}", file=sys.stderr)
 

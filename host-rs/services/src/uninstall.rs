@@ -1,19 +1,16 @@
 //! `jarvisctl uninstall`: stops and removes what Jarvis installed (ADR 0019).
 //!
 //! What goes is what the install record lists. An install from before the record goes by the names
-//! Jarvis installs under. The settings, the state and the models go only with an option of their
-//! own, and never what is not Jarvis's: the checkout, the workspace, Strata and the user's models.
+//! Jarvis installs under. Nothing here deletes the settings, a model, a voice or the user's data,
+//! whatever is asked: the last lines say where they are. The checkout, the workspace and Strata are
+//! not touched either.
 
 use std::{
-    collections::BTreeSet,
     fs, io,
     path::{Path, PathBuf},
 };
 
-use jarvis_settings::{
-    folders::{pure, real},
-    words::quoted,
-};
+use jarvis_settings::{folders::real, words::quoted};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -23,9 +20,8 @@ use crate::{
     place::Place,
     python::trouble,
     record::{self, Record},
-    runconfig::{paths_in, read_run_config},
     setup::{TIMER, UPDATE},
-    strata::{Mode, Role, Strata, set},
+    strata::{Mode, Strata, set},
     systemd::Systemd,
     units::{JARVIS, SPEECH, STRATA},
     workspace,
@@ -33,15 +29,16 @@ use crate::{
 
 /// In the order they stop: the timer before the update it starts, the voice before its model.
 const UNITS: [&str; 5] = [TIMER, UPDATE, JARVIS, SPEECH, STRATA];
-/// What Jarvis keeps in a folder for models that is the user's own.
-const IN_SHARED_MODELS: [&str; 7] = [
-    "wake",
-    "vad",
-    "voices",
-    "plugins",
-    "azure-wake",
-    "sing",
-    "speech-test",
+/// The folders and files `uv` and packages make at the top of an environment. Others are somebody's
+/// own.
+const VENV_FOLDERS: [&str; 6] = ["bin", "lib", "lib64", "include", "share", "etc"];
+const VENV_FILES: [&str; 6] = [
+    "pyvenv.cfg",
+    ".gitignore",
+    ".lock",
+    "CACHEDIR.TAG",
+    "CMakeLists.txt",
+    "COPYING",
 ];
 /// What the user types to go on.
 const CONFIRM: &str = "yes";
@@ -51,6 +48,7 @@ const CONFIRM: &str = "yes";
 pub struct Asked {
     /// Goes on without a question.
     pub yes: bool,
+    /// Options of earlier releases that deleted the user's own. They are refused.
     pub remove_config: bool,
     pub remove_data: bool,
     pub remove_models: bool,
@@ -64,15 +62,8 @@ struct Plan {
     remove: Vec<(PathBuf, String)>,
     keep: Vec<(PathBuf, String)>,
     notes: Vec<String>,
-}
-
-/// What decides which of the user's data goes.
-struct OfData<'a> {
-    asked: Asked,
-    settings: Option<&'a Map<String, Value>>,
-    record: Option<&'a Record>,
-    /// Which models are the user's.
-    known: bool,
+    /// What only the user deletes, for the last lines.
+    left: Vec<(String, PathBuf)>,
 }
 
 /// Something that could not be stopped or removed.
@@ -91,9 +82,24 @@ pub struct Uninstall<'a> {
 
 impl Uninstall<'_> {
     /// Removes what Jarvis installed, once the user agreed. Returns the exit code and what the
-    /// command tells an agent.
-    pub fn run(&mut self, asked: Asked) -> (i32, Value) {
-        let plan = self.plan(asked);
+    /// command tells an agent, which is nothing when an option of an earlier release is given.
+    pub fn run(&mut self, asked: Asked) -> (i32, Option<Value>) {
+        let old = [
+            (asked.remove_config, "--remove-config"),
+            (asked.remove_data, "--remove-data"),
+            (asked.remove_models, "--remove-models"),
+        ];
+        let old: Vec<_> = old
+            .iter()
+            .filter(|(given, _)| *given)
+            .map(|(_, name)| *name)
+            .collect();
+        if !old.is_empty() {
+            let about = [("options", old.join(" or "))];
+            self.talk.warn(&said("gone_old_option", &about));
+            return (2, None);
+        }
+        let plan = self.plan();
         self.show(&plan);
         let entry = |key: &'static str| move |(path, about): &(PathBuf, String)| json!({"path": path.to_string_lossy(), key: about});
         let mut answer = json!({
@@ -109,15 +115,16 @@ impl Uninstall<'_> {
         });
         if plan.units.is_empty() && plan.remove.is_empty() {
             self.talk.line(&said("gone_nothing", &[]));
+            self.say_left(&plan);
             answer["done"] = true.into();
-            return (0, answer);
+            return (0, Some(answer));
         }
         if !asked.yes
             && let Some(code) = self.refused()
         {
-            return (code, answer);
+            return (code, Some(answer));
         }
-        let failed = self.remove(&plan, asked, &mut answer);
+        let failed = self.remove(&plan, &mut answer);
         for one in &failed {
             let what = format!("could not remove {}", one.what);
             self.talk.check(&what, Some(&one.why));
@@ -128,13 +135,24 @@ impl Uninstall<'_> {
             .map(|one| json!({"what": one.what, "why": one.why}));
         answer["failed"] = failures.collect();
         if !failed.is_empty() {
-            return (1, answer);
+            return (1, Some(answer));
         }
         self.talk.line("Jarvis is uninstalled.");
-        (0, answer)
+        self.say_left(&plan);
+        (0, Some(answer))
     }
 
-    fn plan(&self, asked: Asked) -> Plan {
+    /// Says where the settings, the data and the models are.
+    fn say_left(&mut self, plan: &Plan) {
+        if !plan.left.is_empty() {
+            self.talk.line(&said("gone_left", &[]));
+        }
+        for (what, path) in &plan.left {
+            self.talk.line(&format!("  {}  ({what})", path.display()));
+        }
+    }
+
+    fn plan(&self) -> Plan {
         let place = self.place;
         let mut plan = Plan::default();
         let record = record::read(place).unwrap_or_else(|Refused(why)| {
@@ -159,9 +177,8 @@ impl Uninstall<'_> {
             }
         }
         let venv = self.venv(record, &mut plan.notes);
-        let runs_from = self.runs_from();
-        if let Some(own) = &runs_from
-            && venv.as_ref() != Some(own)
+        if let Some(own) = self.runs_from()
+            && venv.as_ref() != Some(&own)
         {
             let about = [("path", own.display().to_string())];
             plan.notes.push(said("gone_runs_from", &about));
@@ -170,25 +187,11 @@ impl Uninstall<'_> {
             plan.remove
                 .push((link, "the jarvisctl command link".into()));
         }
-        let mut protected = vec![record::file(place).into(), self.checkout()];
-        protected.extend(settings.into_iter().flat_map(|all| self.of_the_user(all)));
-        let served = match settings {
-            _ if !(asked.remove_config || asked.remove_data || asked.remove_models) => Some(vec![]),
-            Some(settings) => served_files(settings, &mut plan.notes),
-            None => None,
-        };
-        let known = served.is_some();
-        protected.extend(served.into_iter().flatten().map(PathBuf::from));
-        let made = record.and_then(|record| record.venv.as_ref());
-        let checkouts = made.map(PathBuf::from).into_iter().chain(runs_from);
-        protected.extend(checkouts.filter_map(|venv| venv.parent().map(Path::to_owned)));
-        let about = OfData {
-            asked,
-            settings,
-            record,
-            known,
-        };
-        self.data(&mut plan, &about, protected);
+        plan.left = self.of_the_user(settings);
+        let kept = plan.left.iter();
+        plan.keep = kept
+            .map(|(what, path)| (path.clone(), what.clone()))
+            .collect();
         if let Some(settings) = settings {
             let folder = PathBuf::from(workspace::folder(settings, &place.folders.home));
             if folder.is_dir() {
@@ -208,6 +211,11 @@ impl Uninstall<'_> {
             }
         }
         if let Some(venv) = venv {
+            if let Some(why) = self.may_hold_own_files(&venv, settings) {
+                let about = [("path", venv.display().to_string()), ("why", why)];
+                plan.notes.push(said("gone_venv_stays", &about));
+                return plan; // the record stays too, for a second run
+            }
             plan.remove
                 .push((venv, "Jarvis's Python environment".into()));
         }
@@ -288,85 +296,85 @@ impl Uninstall<'_> {
         Some(path.to_owned())
     }
 
-    /// What the settings name that Jarvis never made: the workspace, Strata, and the user's own
-    /// models for speech.
-    fn of_the_user(&self, settings: &Map<String, Value>) -> Vec<PathBuf> {
-        let strata = Strata::of(settings, Mode::Normal);
-        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-        let audio = &settings["audio"];
-        let mut named = vec![
-            workspace::folder(settings, &self.place.folders.home),
-            strata.home,
-            strata.run_config,
-            strata.coding_run_config,
-            text(&audio["transcribe_model"]),
-            text(&audio["azure_keyword_model"]),
+    /// What is always kept and where it is: the settings, the data and the models.
+    fn of_the_user(&self, settings: Option<&Map<String, Value>>) -> Vec<(String, PathBuf)> {
+        let place = self.place;
+        let kept = [
+            ("keeps_config", place.config.clone()),
+            ("keeps_state", place.state.clone()),
+            ("keeps_models", self.models(settings)),
         ];
-        let voices = audio["rvc"]["voices"].as_object();
-        for voice in voices.into_iter().flat_map(Map::values) {
-            named.extend([text(&voice["model"]), text(&voice["index"])]);
-        }
-        named.retain(|path| path.starts_with('/'));
-        named.iter().map(|path| pure(path).into()).collect()
+        let kept = kept.map(|(what, path)| (said(what, &[]), PathBuf::from(path)));
+        kept.into_iter()
+            .filter(|(_, path)| is_there(path))
+            .collect()
     }
 
-    /// Adds the user's data that an option names to what goes, and the rest to what stays. Unless it
-    /// is `known` which models are the user's, every folder with models stays.
-    fn data(&self, plan: &mut Plan, about: &OfData<'_>, mut protected: Vec<PathBuf>) {
-        let place = self.place;
-        let OfData {
-            asked,
-            settings,
-            record,
-            known,
-        } = *about;
-        let usual = format!("{}/jarvis-host", place.data_home);
-        let named = settings.and_then(|all| all["data_dir"].as_str());
-        let models = pure(named.unwrap_or(&usual));
-        let own = [usual, format!("{}/models", place.state)];
-        let folders = [
-            (asked.remove_config, &place.config, "config"),
-            (asked.remove_data, &place.state, "state"),
-            (asked.remove_models, &models, "models"),
+    /// Why files of the user may be in the environment `venv`, if anything says so. Without settings
+    /// that can be read nobody knows what they name in there.
+    fn may_hold_own_files(
+        &self,
+        venv: &Path,
+        settings: Option<&Map<String, Value>>,
+    ) -> Option<String> {
+        let Some(settings) = settings else {
+            return Some(said("venv_unknown", &[]));
+        };
+        let place = real(venv);
+        let kept = [
+            self.models(Some(settings)),
+            workspace::folder(settings, &self.place.folders.home),
+            self.place.config.clone(),
+            self.place.state.clone(),
         ];
-        let mut keep: Vec<(&String, &str)> = Vec::new();
-        let stays = folders.into_iter().filter(|(goes, ..)| !goes);
-        let stays = stays.map(|(_, folder, what)| (folder, what));
-        let unknown = [&models, &own[0], &own[1]].map(|folder| (folder, "unknown"));
-        for (folder, why) in stays.chain(unknown.into_iter().filter(|_| !known)) {
-            if !keep.iter().any(|(kept, _)| *kept == folder) {
-                keep.push((folder, why));
+        if kept
+            .iter()
+            .any(|kept| real(Path::new(kept)).starts_with(&place))
+        {
+            return Some(said("venv_holds_own", &[]));
+        }
+        let strata = Strata::of(settings, Mode::Normal);
+        let mut named = vec![Value::Object(settings.clone())];
+        for run in [&strata.run_config, &strata.coding_run_config] {
+            let Some(path) = set(run) else { continue };
+            let read = fs::read_to_string(path).ok();
+            match read.and_then(|text| serde_json::from_str(&text).ok()) {
+                Some(run) => named.push(run),
+                None => return Some(said("venv_run_unknown", &[("path", path.to_owned())])),
             }
         }
-        for (folder, why) in &keep {
-            let folder = PathBuf::from(folder);
-            if is_there(&folder) {
-                protected.push(folder.clone());
-                plan.keep.push((folder, said(&format!("keeps_{why}"), &[])));
-            }
+        if named.iter().any(|value| names_a_part_of(&place, value)) {
+            return Some(said("venv_holds_own", &[]));
         }
-        // As written and with links followed.
-        let links: Vec<_> = protected.iter().map(|path| real(path)).collect();
-        protected.extend(links);
-        for (goes, folder, what) in folders {
-            if !goes || keep.iter().any(|(kept, _)| *kept == folder) {
-                continue;
-            }
-            let made = record.is_some_and(|record| record.folders.contains(folder));
-            let parts = if what != "models" || own.contains(folder) || made {
-                vec![PathBuf::from(folder)]
+        let listed = fs::read_dir(venv).and_then(|parts| {
+            parts
+                .map(|part| Ok(part?.path()))
+                .collect::<io::Result<_>>()
+        });
+        let mut parts: Vec<PathBuf> = match listed {
+            Ok(parts) => parts,
+            Err(error) => return Some(trouble(&error, &venv.display().to_string())),
+        };
+        parts.sort();
+        let other = parts.iter().find_map(|part| {
+            let name = part.file_name()?.to_string_lossy();
+            let usual = if part.is_dir() {
+                VENV_FOLDERS
             } else {
-                let about = [("path", folder.clone())];
-                plan.notes.push(said("gone_shared_models", &about));
-                let parts = IN_SHARED_MODELS.iter();
-                parts.map(|part| Path::new(folder).join(part)).collect()
+                VENV_FILES
             };
-            for part in parts {
-                let found = without(&part, &protected);
-                let found = found.into_iter().map(|path| (path, what.to_owned()));
-                plan.remove.extend(found);
-            }
-        }
+            (!part.is_symlink() && !usual.contains(&&*name)).then(|| name.into_owned())
+        });
+        other.map(|part| said("venv_other_part", &[("part", part)]))
+    }
+
+    /// The folder with the models: the one of the settings, else the usual one.
+    fn models(&self, settings: Option<&Map<String, Value>>) -> String {
+        let named = settings.and_then(|all| all["data_dir"].as_str());
+        named.map_or_else(
+            || format!("{}/jarvis-host", self.place.data_home),
+            str::to_owned,
+        )
     }
 
     fn show(&mut self, plan: &Plan) {
@@ -409,7 +417,7 @@ impl Uninstall<'_> {
     }
 
     /// Stops the units and then removes what the plan lists. When one does not stop, nothing goes.
-    fn remove(&mut self, plan: &Plan, asked: Asked, answer: &mut Value) -> Vec<Failure> {
+    fn remove(&mut self, plan: &Plan, answer: &mut Value) -> Vec<Failure> {
         let place = self.place;
         let systemd = Systemd { place };
         let mut failed = Vec::new();
@@ -456,37 +464,26 @@ impl Uninstall<'_> {
         if !plan.units.is_empty() {
             systemd.run(&["daemon-reload"], self.talk);
         }
-        if asked.remove_data && failed.is_empty() {
-            // Goes only when it is empty.
-            let _ = fs::remove_dir(&place.state);
-        }
         failed
     }
 }
 
-/// All that the run configs of both modes name, or `None`, with a note, when one cannot be read. The
-/// run config of a model that another computer serves now still names files of the user.
-fn served_files(settings: &Map<String, Value>, notes: &mut Vec<String>) -> Option<Vec<String>> {
-    let mut strata = Strata::of(settings, Mode::Normal);
-    strata.mode = Role::Local;
-    let mut paths = vec![strata.run_config.clone(), strata.coding_run_config.clone()];
-    paths.dedup();
-    let mut named = Vec::new();
-    let mut known = true;
-    for path in paths.into_iter().filter(|path| set(path).is_some()) {
-        strata.run_config = path;
-        match read_run_config(&strata) {
-            Ok(run) => run
-                .data
-                .values()
-                .for_each(|part| paths_in(part, &mut named)),
-            Err(Refused(why)) => {
-                notes.push(why);
-                known = false;
-            }
-        }
+/// Whether a text in `value`, settings or a run config, has the path of something in `place`.
+fn names_a_part_of(place: &Path, value: &Value) -> bool {
+    match value {
+        Value::Object(parts) => parts.values().any(|part| names_a_part_of(place, part)),
+        Value::Array(parts) => parts.iter().any(|part| names_a_part_of(place, part)),
+        // `--mmproj=/a` and `/a:0.5,/b:1` hold a path, too.
+        Value::String(text) => [&**text]
+            .into_iter()
+            .chain(text.split([',', '=']))
+            .any(|part| {
+                part.starts_with('/')
+                    && !part.contains('\0')
+                    && real(Path::new(part)).starts_with(place)
+            }),
+        _ => false,
     }
-    known.then_some(named)
 }
 
 /// Whether there is anything at `path`, a link that leads nowhere included.
@@ -498,31 +495,6 @@ fn is_there(path: &Path) -> bool {
 fn leads_into(link: &Path, folder: &Path) -> bool {
     let folder = real(folder);
     record::target(link).is_some_and(|target| target != folder && target.starts_with(folder))
-}
-
-/// What to remove for `folder`: itself, or those of its parts that hold nothing `protected`.
-fn without(folder: &Path, protected: &[PathBuf]) -> Vec<PathBuf> {
-    if !is_there(folder) {
-        return Vec::new();
-    }
-    // Reached through a link, it holds files that are protected by their real path. Where it is a
-    // link itself, only the link would go.
-    let names = [folder.to_owned(), record::real_place(folder)];
-    let inside: Vec<_> = protected
-        .iter()
-        .filter(|path| names.iter().any(|name| path.starts_with(name)))
-        .cloned()
-        .collect();
-    if inside.is_empty() {
-        return vec![folder.to_owned()];
-    }
-    if inside.iter().any(|path| names.contains(path)) || folder.is_symlink() || !folder.is_dir() {
-        return Vec::new();
-    }
-    let parts = fs::read_dir(folder).into_iter().flatten().flatten();
-    let parts: BTreeSet<_> = parts.map(|part| part.path()).collect();
-    let parts = parts.iter().flat_map(|part| without(part, &inside));
-    parts.collect()
 }
 
 /// Removes a file, a link, or a folder with all that is in it. It follows no link.

@@ -6,7 +6,7 @@ use std::{
 };
 
 use jarvis_settings::{
-    folders::{expanded, pure},
+    folders::{expanded, pure, real},
     is_private_address, is_this_computer, parse,
     words::strip,
 };
@@ -216,19 +216,31 @@ impl Setup<'_> {
 
     /// A path as it is from every folder. An empty one unsets the key.
     fn whole(&self, path: &str) -> Result<Value, Stop> {
-        let path = pure(path);
-        if path == "." {
+        if path.is_empty() {
             return Ok(Value::Null);
         }
+        let path = pure(path);
         let long = expanded(&path, &self.place.folders.home);
         let long = long.and_then(|long| long.into_os_string().into_string().ok());
         let Some(long) = long else {
             return Err(Stop::Refused(said("setup_no_user", &[("path", path)])));
         };
-        Ok(match long.starts_with('/') {
-            true => pure(&long).into(),
-            false => pure(&format!("{}/{long}", self.here)).into(),
-        })
+        let long = match long.starts_with('/') {
+            true => pure(&long),
+            false => pure(&format!("{}/{long}", self.here)),
+        };
+        // What `..` leaves depends on the links before it, so those are followed; no others are.
+        let up = match long.strip_suffix("/..") {
+            Some(_) => Some((long.as_str(), "")),
+            None => long
+                .rfind("/../")
+                .map(|at| (&long[..at + 3], &long[at + 4..])),
+        };
+        let Some((before, after)) = up else {
+            return Ok(long.into());
+        };
+        let whole = real(Path::new(before)).join(after);
+        Ok(pure(&whole.to_string_lossy()).into())
     }
 
     fn of_role(&self, asked: &Asked, role: Role, old: &Strata) -> Result<Vec<Change>, Stop> {
@@ -335,8 +347,8 @@ impl Setup<'_> {
         if has_run_config {
             self.check(plan)?;
         }
-        place.save(&plan.changes)?;
         keys::ensure(&plan.strata(Mode::Normal), place)?;
+        place.save(&plan.changes)?;
         self.make_workspace(plan);
         let config = place.settings_file();
         if !has_run_config {
@@ -592,8 +604,9 @@ impl Setup<'_> {
         }
     }
 
-    /// Adds what this setup made to the record: units, the timer of updates if it is on, a folder
-    /// for models that was not there, and the files of the installer.
+    /// Adds what this setup made to the record: units, the timer of updates if it is on, and the
+    /// files of the installer. The folder for models is made if it is not there, and not recorded:
+    /// nothing removes it.
     fn record(&mut self, plan: &Plan<'_>, names: &[&str]) -> Result<(), Stop> {
         let place = self.place;
         let mut made = Record {
@@ -603,7 +616,6 @@ impl Setup<'_> {
         let models = plan.values["data_dir"].as_str().unwrap_or_default();
         if !Path::new(models).exists() {
             fs::create_dir_all(models)?;
-            made.folders.push(models.to_owned());
         }
         let timer = format!("{}/{TIMER}", place.unit_folder());
         if plan.is_on("update", "auto") && Path::new(&timer).is_file() {

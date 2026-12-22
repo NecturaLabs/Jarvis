@@ -85,7 +85,7 @@ def answer(
         "out": said.out,
         "err": said.err,
         "calls": calls.read_text(encoding="utf-8").splitlines() if calls.exists() else [],
-        "answer": args.uninstall_answer,
+        "answer": getattr(args, "uninstall_answer", None),
         "left": _left(home),
     }
     return cast("Case", json.loads(json.dumps(found).replace(str(home), services_cases.HOME)))

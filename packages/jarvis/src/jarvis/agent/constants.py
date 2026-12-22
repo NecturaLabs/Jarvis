@@ -147,6 +147,9 @@ LAST_STEP_REMINDER = (
     "Answer now from what you found, and say plainly what you could not find."
 )
 LOOKED_ENOUGH: str = contract.TEXTS["request"]["looked_enough"]
+# The Rust engine stopped working on it. After an action, asking again would repeat that.
+LOST = "I lost track of that request, so ask me again."
+LOST_AFTER = "Then I lost track of the rest."
 CUT_SHORT = "That is as far as one reply goes. Ask me to go on."
 # A reply the length cap ends is carried on in further answers, each joined to the last, so a long
 # reply is never cut; this many at most, after which it ends with CUT_SHORT.

@@ -35,6 +35,9 @@ def systemctl(*args: str) -> int:
         slow = said("systemctl_slow", args=" ".join(args), seconds=f"{SYSTEMCTL_S:.0f}")
         print(f"jarvis: {slow}")
         return 1
+    except OSError as exc:
+        print(f"jarvis: {said('no_systemctl', why=exc)}", file=sys.stderr)
+        return 1
 
 
 def unit_state(unit: str) -> str:
@@ -47,7 +50,7 @@ def unit_state(unit: str) -> str:
             check=False,
             timeout=SYSTEMCTL_QUERY_S,
         )
-    except subprocess.TimeoutExpired:
+    except OSError, subprocess.TimeoutExpired:
         return "unknown"
     return done.stdout.strip() or "unknown"
 

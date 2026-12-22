@@ -4,6 +4,7 @@
 //! let in by the computer's sign-in and by how its account stands now.
 
 mod calls;
+mod messages;
 pub mod model;
 
 use std::{sync::atomic::AtomicBool, time::Duration};
@@ -25,6 +26,11 @@ const COMPLETIONS: &str = "/gateway/v1/chat/completions";
 pub const DELETE_IF_CURRENT: &str = "/gateway/v1/workspace/delete-if-current";
 /// A file of 50 MB as Base64, and what is around it.
 pub const LARGEST_BODY: usize = 68 * 1024 * 1024;
+/// A conversation with its pictures.
+pub const LARGEST_CALL: usize = jarvis_contracts::LIMITS
+    .at("model_call")
+    .at("bytes")
+    .whole();
 /// Bytes a second that a slow line still sends.
 const SLOWEST: usize = 128 * 1024;
 const NO_CALL: &str = "invalid_request";
@@ -60,10 +66,7 @@ pub fn is_call(path: &str) -> bool {
 /// The most bytes a request for `path` may send.
 pub fn largest_body(path: &str) -> usize {
     if is_call(path) {
-        jarvis_contracts::LIMITS
-            .at("model_call")
-            .at("bytes")
-            .whole()
+        LARGEST_CALL
     } else {
         LARGEST_BODY
     }

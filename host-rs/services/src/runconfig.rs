@@ -84,32 +84,21 @@ impl RunConfig {
         self.value_of("--expert-cache") == Some("auto")
     }
 
-    /// The files and folders it names: the model and all it is served with.
-    pub fn named_files(&self) -> Vec<String> {
+    /// The files it names that are not there: a disk that is not mounted, or a move.
+    pub fn missing_files(&self) -> Vec<String> {
         let mut named: Vec<String> = self.picture_reader().into_iter().collect();
         let mut scaled = false;
         for arg in &self.args {
-            let (flag, value) = match arg.split_once('=') {
-                Some((flag, value)) if flag.starts_with("--") => (flag, value),
-                _ => ("", arg.as_str()),
-            };
-            if scaled || flag == "--control-vector-scaled" {
-                named.extend(value.split(',').map(|part| split_scale(part).0.to_owned()));
+            if scaled {
+                named.extend(arg.split(',').map(|part| split_scale(part).0.to_owned()));
             } else {
-                named.push(value.to_owned());
+                named.push(arg.clone());
             }
             scaled = arg == "--control-vector-scaled";
         }
-        named.retain(|file| file.starts_with('/'));
-        let named: BTreeSet<_> = named.into_iter().collect();
-        named.into_iter().collect()
-    }
-
-    /// Those of them that are not there: a disk that is not mounted, or a move.
-    pub fn missing_files(&self) -> Vec<String> {
-        let mut named = self.named_files();
-        named.retain(|file| !Path::new(file).exists());
-        named
+        let gone = |file: &String| file.starts_with('/') && !Path::new(file).exists();
+        let gone: BTreeSet<_> = named.into_iter().filter(gone).collect();
+        gone.into_iter().collect()
     }
 }
 
@@ -216,24 +205,4 @@ pub fn model_title(strata: &Strata) -> Option<String> {
     }
     let cut: String = title.chars().take(most - 1).collect();
     Some(format!("{}\u{2026}", cut.trim_end()))
-}
-
-/// Adds every absolute path in `value`, a run config or part of one. That is more than
-/// `named_files`: the options set by hand, the tokenizer and what only Strata reads.
-pub fn paths_in(value: &Value, found: &mut Vec<String>) {
-    match value {
-        Value::Object(parts) => parts.values().for_each(|part| paths_in(part, found)),
-        Value::Array(parts) => parts.iter().for_each(|part| paths_in(part, found)),
-        Value::String(text) => {
-            let text = match text.split_once('=') {
-                Some((flag, value)) if flag.starts_with("--") => value,
-                _ => text,
-            };
-            let parts = text.split(',').map(|part| split_scale(part).0);
-            let paths = [text].into_iter().chain(parts);
-            let paths = paths.filter(|path| path.starts_with('/') && !path.contains('\0'));
-            found.extend(paths.map(pure));
-        }
-        _ => {}
-    }
 }

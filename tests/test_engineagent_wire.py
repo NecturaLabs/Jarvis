@@ -19,6 +19,8 @@ from jarvis.agent import Hooks, Limits, Steer
 from jarvis.agent.constants import (
     CALL_TOO_LONG,
     CONTEXT_FULL,
+    LOST,
+    LOST_AFTER,
     NO_ACTION,
     TOO_LONG,
     TOO_LONG_ALONE,
@@ -34,7 +36,7 @@ from jarvis.todos import TodoList
 from jarvis.todos import operation as _plan_operation
 from jarvis_host import enginechoice
 from jarvis_host.app import no_action_operation
-from jarvis_host.engineagent import LOST, LOST_AFTER, EngineAgent
+from jarvis_host.engineagent import EngineAgent
 from jarvis_host.enginelink import NAME, PROTOCOL
 from jarvis_host.router import use_tools_operation
 
@@ -223,6 +225,27 @@ def test_a_request_is_told_whole_and_its_answer_is_said(tmp_path: Path) -> None:
     assert run.agent.handle("when?", Hooks()) == "At noon."
     [_, again] = run.heard("start")
     assert again["chat"]["data"]["turns"][0]["reply"] == "Dry."
+
+
+def test_the_engine_is_told_how_much_of_the_window_the_chat_may_take(tmp_path: Path) -> None:
+    """What fitted here has to fit there, or it leaves out exchanges and all is read again."""
+    limits = Limits(memory_tokens=6000, context_tokens=32_768)
+    plan = [*_asks("weather"), _ends("Dry.")]
+    answer = {**said("Dry."), "usage": {"prompt_tokens": 40}}
+    run = _plays(
+        tmp_path, plan, [_ends("Dry.")], answers=[answer], ops=[_op("weather")], limits=limits
+    )
+
+    run.agent.handle("rain?", Hooks())
+    run.agent.handle("when?", Hooks())
+
+    first, second = run.heard("start")
+    assert first["chat"]["meta"] == {"token_ratio": 1.0}
+    learned = second["chat"]["meta"]["token_ratio"]
+    assert 0 < learned < 1
+    assert first["limits"]["memory_tokens"] == 6000
+    assert second["limits"]["memory_tokens"] == int(6000 / learned)
+    assert second["limits"]["compact_percent"] == 100  # a summary waits for the end of the reply
 
 
 def test_a_call_is_decided_run_and_audited_here(tmp_path: Path) -> None:

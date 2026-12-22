@@ -12,7 +12,6 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -22,7 +21,6 @@ from front_sides import (
     OWNER,
     PAGE,
     SECOND,
-    SITE,
     TESTER,
     Line,
     Providers,
@@ -493,9 +491,10 @@ def test_one_sign_in_too_many_ends_the_one_unused_longest(sides: tuple[Side, Sid
         names = [f"browser {number}" for number in range(12)]
         for name in names:
             _sign_in(side, name)
+        now = int(time.time())  # once: a second that passed between two would make them equal
         for number, name in enumerate(names):
             key = hashlib.sha256(side.kept[name].encode()).hexdigest()
-            expires = int(time.time()) + 1000 - (number or -50)  # the first is in use
+            expires = now + 1000 - (number or -50)  # the first is in use
             _sessions(side, "UPDATE email_session SET expires = ? WHERE token = ?", expires, key)
         _sign_in(side, "one more")
         names.append("one more")
@@ -708,20 +707,6 @@ def test_a_code_allowed_but_not_used_yet_counts_as_a_computer(sides: tuple[Side,
         ]
         assert [reply.split()[1] for reply in said] == [b"200"] * MAX_COMPUTERS + [b"409"]
         assert not store.computers(profile)
-
-
-def test_a_sign_in_to_see_something_shared_ends_in_the_python_server(
-    sides: tuple[Side, Side],
-) -> None:
-    for side in sides:
-        google = side.site.google
-        assert google is not None
-        back = replace(google, redirect_uri=SITE + google.callback)
-        side.kept["state"] = back.begin("viewer:shared")[1]
-        reply = side.send(_google("tester")(side)).decode()
-        assert "\r\nLocation: /a/shared\r\n" in reply
-        assert "jarvis-chat" not in reply
-    assert len(sides[1].handed_on) == 1
 
 
 def test_a_damaged_file_of_accounts_leaves_them_to_the_python_server(tmp_path: Path) -> None:

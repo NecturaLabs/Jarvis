@@ -22,8 +22,6 @@ pub struct Record {
     pub venv: Option<String>,
     /// The link to `jarvisctl` among the user's programs.
     pub link: Option<String>,
-    /// The folders for models that were not there before.
-    pub folders: Vec<String>,
 }
 
 pub fn file(place: &Place) -> String {
@@ -50,7 +48,8 @@ pub fn target(path: &Path) -> Option<PathBuf> {
     Some(real_place(&path.parent()?.join(target)))
 }
 
-/// Reads the record. `None` when there is none, as in an install from before it.
+/// Reads the record. The list of model folders in one of an earlier release is passed over, for
+/// nothing removes them. `None` when there is none, as in an install from before it.
 ///
 /// # Errors
 ///
@@ -80,13 +79,10 @@ pub fn read(place: &Place) -> Result<Option<Record>, Refused> {
         None | Some(Value::Null) => Ok(None),
         Some(value) => whole(value.as_str().unwrap_or("no path"), key),
     };
-    let folders = names(&held, "folders", &path)?;
-    let folders: Result<Vec<_>, _> = folders.iter().map(|one| whole(one, "folders")).collect();
     Ok(Some(Record {
         units: names(&held, "units", &path)?,
         venv: one("venv")?,
         link: one("link")?,
-        folders: folders?.into_iter().flatten().collect(),
     }))
 }
 
@@ -114,7 +110,6 @@ pub fn add(place: &Place, made: Record) -> io::Result<()> {
         units: joined(old.units, made.units),
         venv: made.venv.or(old.venv),
         link: made.link.or(old.link),
-        folders: joined(old.folders, made.folders),
     };
     if known.is_none_or(|known| known != new) {
         write(place, &new)?;
@@ -148,7 +143,6 @@ pub fn drop_unit(place: &Place, unit: &str) -> io::Result<()> {
 
 fn write(place: &Place, record: &Record) -> io::Result<()> {
     let held = json!({
-        "folders": record.folders,
         "link": record.link.as_deref().unwrap_or_default(),
         "units": record.units,
         "venv": record.venv.as_deref().unwrap_or_default(),
