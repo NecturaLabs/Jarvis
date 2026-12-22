@@ -254,12 +254,7 @@ class GitGuard:
 
     def _before(self, project: Path) -> _Before:
         before = _Before(git=git_folder(project))
-        steps = [step for file in owners_files(project) for step in way(file)]
-        before.led = {
-            step: _found(project, step)
-            for step in steps
-            if step != project and step.is_relative_to(project)
-        }
+        before.led = _steps(project, owners_files(project))
         if not _has_git(project) and not before.led:
             before.seen = Seen()
             return before
@@ -273,6 +268,7 @@ class GitGuard:
             log.warning("git did not come to its end before a command, or found no repository")
             return before
         before.seen = seen
+        before.led |= _steps(project, (one.file for one in seen.shared))
         before.files = {file: was for file in files if (was := _found(project, file)) is not None}
         for at, place in seen.places.items():
             before.ways[at] = _ways_out(project, at, place, before.git)
@@ -317,10 +313,11 @@ class GitGuard:
         if before.seen is None:
             return
         for step, was in before.led.items():
-            now = _found(project, step)
-            other = now is not None and (was is None or not now.is_like(was))
-            if other and (was is not None or now.target):
+            if _is_swapped(project, step, was):
                 self._change(project, step, was)
+            if _is_swapped(project, step, was):
+                msg = "the owner's settings are led elsewhere"
+                raise OSError(msg)
         file = project / ".git"
         for change in (True, False):
             git = git_folder(project)
@@ -428,8 +425,8 @@ class GitGuard:
         self._say(
             self._changed,
             f"In {_plain(project.name)}, with what a command left at {_plain(shown)}, git would "
-            "have started a program of the command's outside the sandbox. Jarvis "
-            f"{done}; the new one is now {_plain(aside)}.",
+            "have started a program of the command's, or been led to one, outside the sandbox. "
+            f"Jarvis {done}; the new one is now {_plain(aside)}.",
         )
         log.warning("something that git would have read in a project was set aside")
         if self._audit is not None:
@@ -487,6 +484,21 @@ def _inner(folder: Path) -> list[Path]:
 
 def _is_of_a_worktree(git: Path) -> bool:
     return git.parent.name == "worktrees" and os.path.lexists(git.parent.parent / "HEAD")
+
+
+def _steps(project: Path, files: Iterable[Path]) -> dict[Path, _File | None]:
+    """Return what in the project leads to these files, with the files that lie there."""
+    steps = {step for file in files for step in way(file)}
+    inside = (step for step in steps if step != project and step.is_relative_to(project))
+    return {step: _found(project, step) for step in sorted(inside)}
+
+
+def _is_swapped(project: Path, step: Path, was: _File | None) -> bool:
+    """Return whether another kind of file, or another link, now stands on the way to settings."""
+    now = _found(project, step)
+    if now is None:
+        return False
+    return bool(now.target) if was is None else not now.is_like(was)
 
 
 def _is_hidden(project: Path, seen: Seen) -> bool:
@@ -617,13 +629,10 @@ def _dormant(project: Path, before: _Before, now: Seen, at: Path) -> set[Start]:
     # A submodule may be cloned or added anew. Behind the same `.git` as before, another git folder
     # may only be what a clone is, as its hooks and settings were read-only.
     link = before.files.get(at / ".git")
-    another = old is not None and old.marks != place.marks and link is not None
-    if (
-        another
-        and link == _found(project, at / ".git")
-        and (hooks or not all(ORDINARY.fullmatch(key) for key, _ in named))
-    ):
-        found.add(Start(at, "what its settings and hooks name"))
+    another = old is not None and old.marks != place.marks
+    if another and link is not None and link.regular and link == _found(project, at / ".git"):
+        more = hooks or not all(ORDINARY.fullmatch(key) for key, _ in named)
+        found |= {Start(at, "what its settings and hooks name")} if more else set()
     return found
 
 

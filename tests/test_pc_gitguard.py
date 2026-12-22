@@ -715,6 +715,49 @@ def test_a_link_in_the_place_of_the_owners_settings_goes_before_git_is_asked(
     assert folder or own.read_bytes() == before
 
 
+@pytest.mark.parametrize("to", ["/proc/self/cwd/evil", "private"])
+def test_a_link_in_the_place_of_a_file_the_owners_settings_name_goes(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, to: str
+) -> None:
+    """Regression: only the first file was held to where it was."""
+    own = _dotfiles(bench)
+    more = bench.project / "more"
+    more.write_text("[alias]\n\tst = status\n", encoding="utf-8")
+    bench.git(bench.home, "config", "-f", str(own), "include.path", str(more))
+    monkeypatch.chdir(bench.project)
+
+    def swap(project: Path) -> None:
+        for file in (project / "evil", bench.home / "private"):
+            file.write_text(f"[core]\n\tfsmonitor = {bench.program}\n", encoding="utf-8")
+        more.unlink()
+        more.symlink_to(bench.home / to)  # one of the two is a whole path already
+
+    result = bench.command(swap)
+
+    assert "at more, git would" in result.text
+    assert "status" in more.read_text(encoding="utf-8")
+    assert not more.is_symlink()
+    assert (bench.project / "sub" / ".git").exists()
+
+
+def test_a_link_that_cannot_be_taken_away_is_told(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: its settings are not shown in the sandbox, so nothing seemed to be wrong."""
+    own = _dotfiles(bench)
+
+    def full(*_: object) -> bool:
+        raise OSError(28, "no space")
+
+    monkeypatch.setattr("jarvis_host.pc.gitguard._replace", full)
+
+    def swap(_project: Path) -> None:
+        own.unlink()
+        own.symlink_to(bench.home / "elsewhere")
+
+    assert "Jarvis could not check whether git" in bench.command(swap).text
+
+
 def test_the_owners_settings_are_watched_in_a_folder_without_git(bench: Bench) -> None:
     """They count wherever the owner uses git."""
     project = bench.project
@@ -784,6 +827,39 @@ def test_a_repository_that_the_sandbox_does_not_see_is_no_checked_one(bench: Ben
     result = bench.command(lambda project: _replaced(bench, project))
 
     assert "Jarvis could not check whether git" in result.text
+
+
+def test_a_repository_that_git_sees_no_more_after_a_command_is_told(bench: Bench) -> None:
+    looks: list[int] = []
+
+    def look(project: Path, args: list[str]) -> str:
+        looks.append(1)
+        said = bench.look(project, args)
+        if len(looks) < 3:  # it asks twice at first, as there is a submodule
+            return said
+        told, asked, _ = said.partition("\0\0@asked\n")
+        return "\0\0@" * told.count("\0\0@") + asked + "\nover\n"
+
+    bench.shell = bench.new_shell(look)
+
+    assert "Jarvis could not check whether git" in bench.command(lambda _project: None).text
+
+
+@pytest.mark.local
+def test_nothing_in_a_git_folder_outside_the_project_runs_while_git_is_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bench = _real(tmp_path, monkeypatch)
+    side = tmp_path / "Projects" / "side"
+    bench.git(bench.project, "worktree", "add", "-q", str(side))
+    kept = bench.project / ".git" / "kept"
+    shutil.copy2("/usr/bin/grep", kept)
+    tried = f"\n{kept} -c sid /dev/null; [ -x {kept} ] || echo not to be run\n"
+    monkeypatch.setattr("jarvis_host.pc.gitlook.ASK", ASK + tried)
+
+    said = look_in_sandbox(side, [str(side), "--"])
+
+    assert said.partition("\nover\n")[2] == "not to be run\n"
 
 
 @pytest.mark.local
@@ -857,6 +933,9 @@ def test_a_submodule_that_is_not_there_yet_takes_no_settings_from_elsewhere(
 ) -> None:
     kept = bench.project / ".git" / "modules" / inner
     shutil.copytree(bench.project / ".git" / "modules" / "sub", kept)
+    if inner == "later":  # git reads the name in such a link, and goes to no file
+        (kept / "HEAD").unlink()
+        (kept / "HEAD").symlink_to("refs/heads/none")
 
     result = bench.command(lambda project: _commondir(bench, project, f".git/modules/{inner}"))
 
@@ -1547,7 +1626,7 @@ def test_the_owners_template_may_hold_hooks(bench: Bench, *, whole: bool) -> Non
     assert "Jarvis" not in result.text
 
 
-@pytest.mark.parametrize("how", ["cloned", "added again", "with LFS"])
+@pytest.mark.parametrize("how", ["cloned", "cloned again", "added again", "with LFS"])
 def test_a_submodule_made_anew_may_have_what_the_owners_tools_put_there(
     bench: Bench, how: str
 ) -> None:
@@ -1555,6 +1634,9 @@ def test_a_submodule_made_anew_may_have_what_the_owners_tools_put_there(
     template = bench.home / "template" / "hooks"
     template.mkdir(parents=True)
     shutil.copy2(bench.program, template / "commit-msg")
+    if how == "cloned again":  # as it was before, but for the hook
+        shutil.rmtree(bench.project / "sub")
+        bench.git(bench.project, "clone", "-q", str(bench.library), "sub")
     bench.git(bench.home, "config", "--global", "init.templateDir", str(template.parent))
 
     def work(project: Path) -> None:

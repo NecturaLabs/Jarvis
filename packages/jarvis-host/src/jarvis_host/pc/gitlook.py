@@ -517,8 +517,9 @@ def _settings(project: Path, place: Path, said: str) -> Iterable[Setting]:
         if file not in held:
             path = Path(os.path.normpath(place / file.removeprefix("file:")))
             real = resolved(path)
-            inside = real.is_relative_to(project)
-            held[file] = (real if inside and not path.is_relative_to(project) else path), inside
+            inside = real.is_relative_to(project) or path.is_relative_to(project)
+            # By its own name there, as a link leads elsewhere for another process.
+            held[file] = (path if path.is_relative_to(project) or not inside else real), inside
         path, inside = held[file]
         key, _, value = setting.partition("\n")
         shared = scope in {"system", "global"}
