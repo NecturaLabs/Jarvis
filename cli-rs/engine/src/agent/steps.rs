@@ -384,7 +384,7 @@ impl<H: Host> Runtime<H> {
         );
         let ended = written && body.is_err() && !cancel.load(Ordering::Acquire);
         let mut body = if ended { json!({}) } else { body? };
-        if state.window.through != through {
+        if std::mem::take(&mut state.window.lost) || state.window.through != through {
             state.condensed();
             self.host.revisit_inspections();
         }

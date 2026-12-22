@@ -246,6 +246,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- A long request goes on when its earlier work cannot be summarized: the oldest steps are left out, and the model is
+  told so. It ended with an error before in the terminal client, in Coding chats on the web and on the Rust engine.
 - Jarvis reads the certificates for its model client once and not for each call, which took 3 to 4 ms a time: about
   10 ms less for a request with one tool.
 - Every setting of the host, with its limits, is now defined once, in `contracts/settings.json`. The configuration page
