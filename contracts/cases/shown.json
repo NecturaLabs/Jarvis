@@ -1,0 +1,580 @@
+{
+  "told": {
+    "private": [
+      "searx.example.test:8888",
+      "/srv/jarvis/state",
+      "k3y-of-the-model"
+    ],
+    "receipt_label": "**Verification** ",
+    "receipt": "(?:No\\ file\\ edits\\ were\\ recorded\\ for\\ this\\ request\\.|A\\ file\\ edit\\ failed\\.\\ Check\\ Steps\\ for\\ details\\.|A\\ command\\ did\\ not\\ start\\.\\ See\\ Steps\\ for\\ the\\ reason\\.|A\\ command\\ failed\\ or\\ stopped\\.\\ See\\ Steps\\ for\\ details\\.|A\\ file\\ change\\ was\\ refused;\\ the\\ operation\\ failed\\ only\\ on\\ its\\ own\\.|A\\ screenshot\\ records\\ a\\ capture\\ only\\.|An\\ output\\ manifest\\ alone\\ cannot\\ verify\\ a\\ build\\ from\\ current\\ sources\\.|Ask\\ for\\ the\\ command\\ or\\ workspace\\ change\\ explicitly\\ if\\ you\\ want\\ it\\ run\\.|Changes\\ saved\\.\\ Behavior\\ remains\\ unverified\\.|Earlier\\ checks\\ remain\\ unresolved\\ because\\ their\\ details\\ exceeded\\ the\\ record\\ limit\\.|Earlier\\ unresolved\\ commands\\ are\\ still\\ recorded\\.|Jarvis\\ could\\ not\\ finish\\ checking\\ the\\ request\\.\\ Try\\ the\\ request\\ again\\.|Name\\ what\\ you\\ want\\ Bash\\ to\\ do\\ in\\ your\\ next\\ message\\.|Other\\ behavior\\ remains\\ unverified\\.|Rendered\\ behavior\\ remains\\ unverified\\.|Replacement\\ review\\ is\\ pending\\.\\ Commands\\ have\\ read\\-only\\ workspace\\ access\\.|Some\\ checks\\ from\\ this\\ request\\ remain\\ unresolved\\.\\ See\\ Steps\\.|The\\ command\\ exited\\ successfully\\.|The\\ last\\ action\\ has\\ an\\ uncertain\\ outcome\\.\\ Inspect\\ it\\ before\\ continuing\\.|The\\ result\\ remains\\ unverified\\.|The\\ workspace\\ was\\ read\\-only\\ for\\ this\\ command\\.|(?:Blocked checks|Failed checks|Measured in the preview): [a-z_]+(?:, [a-z_]+)*\\.|Workspace files changed: (?:0|unknown)\\.)(?=\\s|$)"
+  },
+  "cases": [
+    {
+      "as": "cut",
+      "kept": "",
+      "shown": ""
+    },
+    {
+      "as": "cut",
+      "kept": "plain words",
+      "shown": "plain words"
+    },
+    {
+      "as": "cut",
+      "kept": "a\r\nb\rc\td\u0000\u001b‮!",
+      "shown": "a\nb\nc\td!"
+    },
+    {
+      "as": "cut",
+      "kept": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "shown": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\n… 1 more characters not shown"
+    },
+    {
+      "as": "cut",
+      "kept": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "shown": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n… 1,240 more characters not shown"
+    },
+    {
+      "as": "cut",
+      "kept": "ghp_aaaaaaaaaaaaaaaaaaaa and sk-bbbbbbbbbbbbbbbbbbbbbbbb",
+      "shown": "ghp_aa[redacted]aaaa and sk-bbb[redacted]bbbb"
+    },
+    {
+      "as": "cut",
+      "kept": "xsk-bbbbbbbbbbbbbbbbbbbbbbbb",
+      "shown": "xsk-bbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "as": "cut",
+      "kept": "xoxb-1234567890",
+      "shown": "[redacted]"
+    },
+    {
+      "as": "cut",
+      "kept": "AKIAAAAAAAAAAAAAAAAA",
+      "shown": "AKIAAA[redacted]AAAA"
+    },
+    {
+      "as": "cut",
+      "kept": "Bearer abcdefghijklmnop1234==",
+      "shown": "Bearer abcdef[redacted]34=="
+    },
+    {
+      "as": "cut",
+      "kept": "https://me:secret@example.com/x",
+      "shown": "https://me:[redacted]@example.com/x"
+    },
+    {
+      "as": "cut",
+      "kept": "sudo -S ls",
+      "shown": "[redacted]"
+    },
+    {
+      "as": "cut",
+      "kept": "sudo ls -S",
+      "shown": "sudo ls -S"
+    },
+    {
+      "as": "cut",
+      "kept": "echo x | sudo -u me -S id",
+      "shown": "[redacted]"
+    },
+    {
+      "as": "cut",
+      "kept": "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY----- after",
+      "shown": "[redacted] private key after"
+    },
+    {
+      "as": "cut",
+      "kept": "-----BEGIN RSA PRIVATE KEY-----\nabc",
+      "shown": "[redacted] private key"
+    },
+    {
+      "as": "cut",
+      "kept": "eyJaaaaaaaaa.eyJbbbbbbbbb.ccccccccc",
+      "shown": "eyJaaa[redacted]cccc"
+    },
+    {
+      "as": "cut",
+      "kept": "/home/someone/x and https://example.com/home/someone",
+      "shown": "/home/[user]/x and https://example.com/home/someone"
+    },
+    {
+      "as": "cut",
+      "kept": "/srv/jarvis/state/x k3y-of-the-model http://searx.example.test:8888/q",
+      "shown": "[jarvis]/x [internal address] http://[internal address]/q"
+    },
+    {
+      "as": "cut",
+      "kept": "/profile /profiles /jarvis/src/x.py x/jarvis/src",
+      "shown": "[jarvis] /profiles [jarvis]/x.py x/jarvis/src"
+    },
+    {
+      "as": "cut",
+      "kept": "10.0.0.1 10.0.0.1:80 10.0.0.1:80x 1.10.0.0.1 172.16.0.1 172.32.0.1 192.168.1.1",
+      "shown": "[internal address] [internal address] [internal address]:80x\n… 60 more characters not shown"
+    },
+    {
+      "as": "cut",
+      "kept": "100.64.0.1 [fd00::1]:80 fe80::1:2:xyz a.b.ts.net A.TS.NET a.ts.net.example",
+      "shown": "[internal address] [internal address] [internal address]:xyz\n… 55 more characters not shown"
+    },
+    {
+      "as": "cut",
+      "kept": "127.0.0.1é é127.0.0.1",
+      "shown": "127.0.0.1é é127.0.0.1"
+    },
+    {
+      "as": "steps",
+      "kept": "[{\"step_id\": 3, \"action\": \"search\", \"label\": \"Searching the web\", \"status\": \"done\", \"name\": \"Search\", \"call\": \"rain\", \"input\": \"query: rain\", \"summary\": \"2 results\", \"output\": \"1. Rain\", \"seconds\": 1.25}]",
+      "shown": [
+        {
+          "step_id": 3,
+          "action": "search",
+          "label": "Searching the web",
+          "status": "done",
+          "name": "Search",
+          "call": "rain",
+          "input": "query: rain",
+          "seconds": 1.2,
+          "summary": "2 results",
+          "output": "1. Rain"
+        }
+      ]
+    },
+    {
+      "as": "steps",
+      "kept": "[{\"step_id\": 3, \"action\": \"search\", \"label\": \"Made up\", \"status\": \"done\", \"name\": \"Search\", \"call\": \"rain\", \"input\": \"query: rain\", \"summary\": \"2 results\", \"output\": \"1. Rain\", \"seconds\": 1.25}]",
+      "shown": [
+        {
+          "step_id": 3,
+          "action": "other",
+          "label": "Using a tool",
+          "status": "done",
+          "name": "Search",
+          "call": "rain",
+          "input": "query: rain",
+          "seconds": 1.2,
+          "summary": "2 results",
+          "output": "1. Rain"
+        }
+      ]
+    },
+    {
+      "as": "steps",
+      "kept": "[{\"step_id\": 3, \"action\": \"search\", \"label\": \"Searching the web\", \"status\": \"running\", \"name\": \"Search\", \"call\": \"rain\", \"input\": \"query: rain\", \"summary\": \"2 results\", \"output\": \"1. Rain\", \"seconds\": 1.25}]",
+      "shown": []
+    },
+    {
+      "as": "steps",
+      "kept": "[{\"step_id\": 0, \"action\": \"search\", \"label\": \"Searching the web\", \"status\": \"done\", \"name\": \"Search\", \"call\": \"rain\", \"input\": \"query: rain\", \"summary\": \"2 results\", \"output\": \"1. Rain\", \"seconds\": 1.25}]",
+      "shown": []
+    },
+    {
+      "as": "steps",
+      "kept": "[{\"step_id\": true, \"action\": \"search\", \"label\": \"Searching the web\", \"status\": \"done\", \"name\": \"Search\", \"call\": \"rain\", \"input\": \"query: rain\", \"summary\": \"2 results\", \"output\": \"1. Rain\", \"seconds\": 1.25}]",
+      "shown": []
+    },
+    {
+      "as": "steps",
+      "kept": "[{\"step_id\": 100001, \"action\": \"search\", \"label\": \"Searching the web\", \"status\": \"done\", \"name\": \"Search\", \"call\": \"rain\", \"input\": \"query: rain\", \"summary\": \"2 results\", \"output\": \"1. Rain\", \"seconds\": 1.25}]",
+      "shown": []
+    },
+    {
+      "as": "steps",
+      "kept": "[{\"step_id\": 3, \"action\": \"search\", \"label\": \"Searching the web\", \"status\": \"blocked\", \"name\": \"Search\", \"call\": \"rain\", \"input\": \"query: rain\", \"summary\": \"Why\", \"output\": \"1. Rain\", \"seconds\": 1.25}]",
+      "shown": [
+        {
+          "step_id": 3,
+          "action": "search",
+          "label": "Searching the web",
+          "status": "blocked",
+          "name": "Search",
+          "call": "rain",
+          "input": "query: rain",
+          "summary": "Why",
+          "seconds": 1.2,
+          "output": "1. Rain"
+        }
+      ]
+    },
+    {
+      "as": "steps",
+      "kept": "[{\"step_id\": 3, \"action\": \"search\", \"label\": \"Searching the web\", \"status\": \"done\", \"name\": \"Search\", \"call\": \"rain\", \"input\": \"query: rain\", \"summary\": \"2 results\", \"output\": \"1. Rain\", \"seconds\": 1.25, \"category\": \"exit\"}, {\"step_id\": 3, \"action\": \"search\", \"label\": \"Searching the web\", \"status\": \"done\", \"name\": \"Search\", \"call\": \"rain\", \"input\": \"query: rain\", \"summary\": \"2 results\", \"output\": \"1. Rain\", \"seconds\": 1.25, \"category\": \"odd\"}]",
+      "shown": [
+        {
+          "step_id": 3,
+          "action": "search",
+          "label": "Searching the web",
+          "status": "done",
+          "category": "exit",
+          "name": "Search",
+          "call": "rain",
+          "input": "query: rain",
+          "seconds": 1.2,
+          "summary": "2 results",
+          "output": "1. Rain"
+        },
+        {
+          "step_id": 3,
+          "action": "search",
+          "label": "Searching the web",
+          "status": "done",
+          "name": "Search",
+          "call": "rain",
+          "input": "query: rain",
+          "seconds": 1.2,
+          "summary": "2 results",
+          "output": "1. Rain"
+        }
+      ]
+    },
+    {
+      "as": "steps",
+      "kept": "[{\"action\": \"note\", \"step_id\": -4, \"label\": \"Resumed after a restart\", \"status\": \"done\"}, {\"action\": \"note\", \"step_id\": 4, \"label\": \"x\", \"status\": \"done\"}, {\"action\": \"note\", \"step_id\": 5, \"label\": \"Checking standing instructions\", \"status\": \"done\"}]",
+      "shown": [
+        {
+          "step_id": -1,
+          "action": "note",
+          "label": "Resumed after a restart",
+          "status": "done"
+        },
+        {
+          "step_id": 4,
+          "action": "other",
+          "label": "Using a tool",
+          "status": "done"
+        },
+        {
+          "step_id": 5,
+          "action": "note",
+          "label": "Checking standing instructions",
+          "status": "done"
+        }
+      ]
+    },
+    {
+      "as": "steps",
+      "kept": "[{\"action\": \"thought\", \"step_id\": 1, \"text\": \"Hm /home/me\", \"status\": \"done\", \"seconds\": 86400.1}, {\"action\": \"thought\", \"step_id\": 2, \"text\": \"\", \"status\": \"done\"}, {\"action\": \"thought\", \"step_id\": 2, \"text\": \"y\", \"status\": \"done\", \"seconds\": 2}]",
+      "shown": [
+        {
+          "step_id": 1,
+          "action": "thought",
+          "label": "Thinking",
+          "status": "done",
+          "text": "Hm /home/[user]"
+        },
+        {
+          "step_id": 2,
+          "action": "thought",
+          "label": "Thinking",
+          "status": "done",
+          "text": "y",
+          "seconds": 2.0
+        }
+      ]
+    },
+    {
+      "as": "steps",
+      "kept": "[{\"action\": \"read\", \"label\": \"Reading a file\", \"status\": \"done\", \"step_id\": 1, \"detail\": \"notes.txt\"}, {\"action\": \"read\", \"label\": \"Reading a file\", \"status\": \"done\", \"step_id\": 2, \"detail\": \".env\"}, {\"action\": \"read\", \"label\": \"Reading a file\", \"status\": \"done\", \"step_id\": 3, \"detail\": \"a/b\"}, {\"action\": \"read\", \"label\": \"Reading a file\", \"status\": \"done\", \"step_id\": 4, \"detail\": \"sk-aaaaaaaaaaaaaaaaaaaaaaaa\"}, {\"action\": \"read\", \"label\": \"Reading a file\", \"status\": \"done\", \"step_id\": 5, \"detail\": \"é x.txt\"}, {\"action\": \"read\", \"label\": \"Reading a file\", \"status\": \"done\", \"step_id\": 6, \"detail\": \"ń.txt\"}, {\"action\": \"read\", \"label\": \"Reading a file\", \"status\": \"done\", \"step_id\": 7, \"detail\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}, {\"action\": \"read\", \"label\": \"Reading a file\", \"status\": \"done\", \"step_id\": 8, \"detail\": 5}, {\"action\": \"read\", \"label\": \"Reading a file\", \"status\": \"done\", \"step_id\": 9, \"detail\": \"\"}]",
+      "shown": [
+        {
+          "step_id": 1,
+          "action": "read",
+          "label": "Reading a file",
+          "status": "done",
+          "detail": "notes.txt"
+        },
+        {
+          "step_id": 2,
+          "action": "read",
+          "label": "Reading a file",
+          "status": "done"
+        },
+        {
+          "step_id": 3,
+          "action": "read",
+          "label": "Reading a file",
+          "status": "done"
+        },
+        {
+          "step_id": 4,
+          "action": "read",
+          "label": "Reading a file",
+          "status": "done"
+        },
+        {
+          "step_id": 5,
+          "action": "read",
+          "label": "Reading a file",
+          "status": "done",
+          "detail": "é x.txt"
+        },
+        {
+          "step_id": 6,
+          "action": "read",
+          "label": "Reading a file",
+          "status": "done"
+        },
+        {
+          "step_id": 7,
+          "action": "read",
+          "label": "Reading a file",
+          "status": "done"
+        },
+        {
+          "step_id": 8,
+          "action": "read",
+          "label": "Reading a file",
+          "status": "done"
+        },
+        {
+          "step_id": 9,
+          "action": "read",
+          "label": "Reading a file",
+          "status": "done"
+        }
+      ]
+    },
+    {
+      "as": "steps",
+      "kept": "[{\"action\": \"page\", \"label\": \"Reading a web page\", \"status\": \"failed\", \"step_id\": 1, \"detail\": \"example.com\", \"seconds\": 0.05}, {\"action\": \"page\", \"label\": \"Reading a web page\", \"status\": \"failed\", \"step_id\": 2, \"detail\": \"Search result #12\", \"seconds\": 0.25}, {\"action\": \"page\", \"label\": \"Reading a web page\", \"status\": \"failed\", \"step_id\": 3, \"detail\": \"Search result #0\", \"seconds\": 0.35}, {\"action\": \"page\", \"label\": \"Reading a web page\", \"status\": \"failed\", \"step_id\": 4, \"detail\": \"EXAMPLE.com\", \"seconds\": -1}, {\"action\": \"page\", \"label\": \"Reading a web page\", \"status\": \"failed\", \"step_id\": 5, \"detail\": \"a.b-c\", \"seconds\": true}, {\"action\": \"page\", \"label\": \"Reading a web page\", \"status\": \"failed\", \"step_id\": 6, \"detail\": \"a..com\", \"seconds\": 86400}]",
+      "shown": [
+        {
+          "step_id": 1,
+          "action": "page",
+          "label": "Reading a web page",
+          "status": "failed",
+          "detail": "example.com",
+          "seconds": 0.1
+        },
+        {
+          "step_id": 2,
+          "action": "page",
+          "label": "Reading a web page",
+          "status": "failed",
+          "detail": "Search result #12",
+          "seconds": 0.2
+        },
+        {
+          "step_id": 3,
+          "action": "page",
+          "label": "Reading a web page",
+          "status": "failed",
+          "seconds": 0.3
+        },
+        {
+          "step_id": 4,
+          "action": "page",
+          "label": "Reading a web page",
+          "status": "failed"
+        },
+        {
+          "step_id": 5,
+          "action": "page",
+          "label": "Reading a web page",
+          "status": "failed",
+          "detail": "a.b-c"
+        },
+        {
+          "step_id": 6,
+          "action": "page",
+          "label": "Reading a web page",
+          "status": "failed",
+          "detail": "a..com",
+          "seconds": 86400.0
+        }
+      ]
+    },
+    {
+      "as": "steps",
+      "kept": "[{\"step_id\": 3, \"action\": \"search\", \"label\": \"Searching the web\", \"status\": \"done\", \"name\": \"Search\", \"call\": \"rain\", \"input\": \"query: rain\", \"summary\": \"2 results\", \"output\": \"oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo\", \"seconds\": 1.25}, {\"step_id\": 3, \"action\": \"search\", \"label\": \"Searching the web\", \"status\": \"done\", \"name\": \"Search\", \"call\": \"rain\", \"input\": \"query: rain\", \"summary\": \"2 results\", \"output\": \"ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo\", \"seconds\": 1.25}, {\"step_id\": 3, \"action\": \"search\", \"label\": \"Searching the web\", \"status\": \"done\", \"name\": \"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\", \"call\": \"rain\", \"input\": \"query: rain\", \"summary\": \"2 results\", \"output\": \"1. Rain\", \"seconds\": 1.25}]",
+      "shown": [
+        {
+          "step_id": 3,
+          "action": "search",
+          "label": "Searching the web",
+          "status": "done",
+          "name": "Search",
+          "call": "rain",
+          "input": "query: rain",
+          "seconds": 1.2,
+          "summary": "2 results",
+          "output": "oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo"
+        },
+        {
+          "step_id": 3,
+          "action": "search",
+          "label": "Searching the web",
+          "status": "done",
+          "name": "Search",
+          "call": "rain",
+          "input": "query: rain",
+          "seconds": 1.2,
+          "summary": "2 results"
+        },
+        {
+          "step_id": 3,
+          "action": "search",
+          "label": "Searching the web",
+          "status": "done",
+          "call": "rain",
+          "input": "query: rain",
+          "seconds": 1.2,
+          "summary": "2 results",
+          "output": "1. Rain"
+        }
+      ]
+    },
+    {
+      "as": "steps",
+      "kept": "[5, null, \"x\", {\"step_id\": 3, \"action\": \"search\", \"label\": \"Searching the web\", \"status\": null, \"name\": \"Search\", \"call\": \"rain\", \"input\": \"query: rain\", \"summary\": \"2 results\", \"output\": \"1. Rain\", \"seconds\": 1.25}, {\"step_id\": 3, \"action\": 7, \"label\": \"Searching the web\", \"status\": \"done\", \"name\": \"Search\", \"call\": \"rain\", \"input\": \"query: rain\", \"summary\": \"2 results\", \"output\": \"1. Rain\", \"seconds\": 1.25}]",
+      "shown": []
+    },
+    {
+      "as": "steps",
+      "kept": "{\"a\": 1}",
+      "shown": []
+    },
+    {
+      "as": "steps",
+      "kept": "[]",
+      "shown": []
+    },
+    {
+      "as": "steps",
+      "kept": "7",
+      "shown": []
+    },
+    {
+      "as": "todos",
+      "kept": "[]",
+      "shown": []
+    },
+    {
+      "as": "todos",
+      "kept": "[{\"content\": \" a \", \"status\": \"pending\"}, {\"content\": \"b\", \"status\": \"in_progress\", \"activeForm\": \"B-ing\"}]",
+      "shown": [
+        {
+          "content": "a",
+          "status": "pending"
+        },
+        {
+          "content": "b",
+          "status": "in_progress",
+          "activeForm": "B-ing"
+        }
+      ]
+    },
+    {
+      "as": "todos",
+      "kept": "[{\"content\": \"\", \"status\": \"pending\"}]",
+      "shown": []
+    },
+    {
+      "as": "todos",
+      "kept": "[{\"content\": \"a\", \"status\": \"odd\"}]",
+      "shown": []
+    },
+    {
+      "as": "todos",
+      "kept": "[{\"content\": \"a\", \"status\": \"completed\", \"activeForm\": 5}]",
+      "shown": [
+        {
+          "content": "a",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "as": "todos",
+      "kept": "[{\"content\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"status\": \"completed\"}]",
+      "shown": [
+        {
+          "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n… 1 more characters not shown",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "as": "todos",
+      "kept": "[{\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}, {\"content\": \"a\", \"status\": \"pending\"}]",
+      "shown": []
+    },
+    {
+      "as": "todos",
+      "kept": "[3]",
+      "shown": []
+    },
+    {
+      "as": "todos",
+      "kept": "{}",
+      "shown": []
+    },
+    {
+      "as": "todos",
+      "kept": "[{\"content\": \"\\u001c a\", \"status\": \"pending\"}]",
+      "shown": [
+        {
+          "content": "a",
+          "status": "pending"
+        }
+      ]
+    },
+    {
+      "as": "reply",
+      "kept": "no receipt",
+      "shown": "no receipt"
+    },
+    {
+      "as": "reply",
+      "kept": "**Verification** No file edits were recorded for this request.\n\nDone.",
+      "shown": "**Verification** No file edits were recorded for this request.\n\nDone."
+    },
+    {
+      "as": "reply",
+      "kept": "First\n**Verification** No file edits were recorded for this request.\nLast\n",
+      "shown": "First\nLast"
+    },
+    {
+      "as": "reply",
+      "kept": "First\n**Verification** No file edits were recorded for this request. A screenshot records a capture only. my own words\nLast",
+      "shown": "First\nmy own words\nLast"
+    },
+    {
+      "as": "reply",
+      "kept": "First\n**Verification** Something else\nLast",
+      "shown": "First\n**Verification** Something else\nLast"
+    },
+    {
+      "as": "reply",
+      "kept": "First\n```\n**Verification** No file edits were recorded for this request.\n```\n**Verification** No file edits were recorded for this request.\n",
+      "shown": "First\n```\n**Verification** No file edits were recorded for this request.\n```"
+    },
+    {
+      "as": "reply",
+      "kept": "First\n~~~~ x\n~~~\n**Verification** No file edits were recorded for this request.\n~~~~\n**Verification** Failed checks: build, test_a. ok\n",
+      "shown": "First\n~~~~ x\n~~~\n**Verification** No file edits were recorded for this request.\n~~~~\nok"
+    },
+    {
+      "as": "reply",
+      "kept": "First\n**Verification** Workspace files changed: 0.\n**Verification** Workspace files changed: 3.",
+      "shown": "First\n**Verification** Workspace files changed: 3."
+    },
+    {
+      "as": "reply",
+      "kept": "First\r**Verification** A file edit failed. Check Steps for details.\r\nx **Verification** A command did not start. See Steps for the reason.y",
+      "shown": "First\rx y"
+    },
+    {
+      "as": "reply",
+      "kept": "\n**Verification** No file edits were recorded for this request.",
+      "shown": ""
+    },
+    {
+      "as": "reply",
+      "kept": "First\n    ```\n**Verification** No file edits were recorded for this request.x\n**Verification** No file edits were recorded for this request.\tx",
+      "shown": "First\n    ```\n**Verification** No file edits were recorded for this request.x\nx"
+    }
+  ]
+}

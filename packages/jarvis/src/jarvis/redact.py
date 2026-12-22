@@ -11,24 +11,15 @@ import re
 import shlex
 from typing import cast
 
+from jarvis import contract
+
 MARK = "[redacted]"
 _KEEP_FROM = 18  # a token this long or longer keeps its ends
 
-_KEY_BLOCK = re.compile(
-    r"-----BEGIN[A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END[A-Z0-9 ]*PRIVATE KEY-----|\Z)", re.DOTALL
+_KEY_BLOCK, _TOKEN, _BEARER, _URL_PASSWORD = (
+    re.compile(contract.MASKS["secrets"][name])
+    for name in ("key_block", "token", "bearer", "url_password")
 )
-_TOKEN = re.compile(
-    r"(?<![A-Za-z0-9_-])(?:"
-    r"gh[pousr]_[A-Za-z0-9]{20,}"
-    r"|github_pat_[A-Za-z0-9_]{20,}"
-    r"|sk-[A-Za-z0-9_-]{20,}"
-    r"|xox[abprs]-[A-Za-z0-9-]{10,}"
-    r"|A[KS]IA[0-9A-Z]{16}"
-    r"|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
-    r")"
-)
-_BEARER = re.compile(r"(?i)(\bbearer\s+)([A-Za-z0-9._~+/-]{16,}=*)")
-_URL_PASSWORD = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^\s:/@]+:)([^\s/@]+)(@)")
 
 
 _SUDO = re.compile(r"(?:^|[|;&\n])\s*!?\s*(?:[^\s|;&]*/)?sudo(?=\s|$)([^\n|;&]*)")

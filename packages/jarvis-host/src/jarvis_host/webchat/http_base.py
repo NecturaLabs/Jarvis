@@ -163,8 +163,11 @@ class HttpHandler(BaseHTTPRequestHandler):
 
     @override
     def parse_request(self) -> bool:
-        """Read the head of the request, which its log line begins with."""
-        whole = super().parse_request()
+        """Read the head of the request, which its log line begins with.
+
+        One that names no HTTP version ends here: it has no headers, so no site address.
+        """
+        whole = super().parse_request() and self.request_version != "HTTP/0.9"
         if whole:
             self._exchange = Exchange(self.command, self.path, self.headers)
         return whole

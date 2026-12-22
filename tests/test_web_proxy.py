@@ -10,6 +10,7 @@ import base64
 import contextlib
 import itertools
 import socket
+import socketserver
 import ssl
 import stat
 import threading
@@ -351,6 +352,46 @@ def test_each_proxy_has_a_credential_of_its_own() -> None:
     assert one.authorization.startswith("Basic ")
     assert one.url(40123).startswith("http://jarvis:")
     assert one.url(40123).endswith("@127.0.0.1:40123")
+
+
+def test_a_client_turned_away_can_still_read_why(monkeypatch: pytest.MonkeyPatch) -> None:
+    request = b"CONNECT site.example:443 HTTP/1.1\r\n\r\n"
+    egress = EgressProxy(resolve=_resolve, max_connections=1)
+    egress.start()
+
+    sent = threading.Event()
+    sent.set()
+    monkeypatch.setattr(socketserver.BaseServer, "verify_request", lambda *_: sent.wait(5))
+
+    def is_closed(client: socket.socket) -> bool:
+        try:
+            client.sendall(request)
+        except OSError:
+            return True
+        return False
+
+    try:
+        with socket.create_connection(("127.0.0.1", egress.port), timeout=5):
+            assert wait_until(lambda: egress.connections == 1)  # the first takes the only slot
+            sent.clear()
+            with socket.create_connection(("127.0.0.1", egress.port), timeout=5) as client:
+                client.sendall(request)
+                sent.set()  # only now does the server look at it
+                assert client.recv(4096).startswith(b"HTTP/1.1 503")
+                assert client.recv(4096) == b""
+                time.sleep(0.05)
+                # No reset came. On a busy computer one overtakes the answer, which is then lost.
+                assert client.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0
+            # It does not stay open for long, and only so many do.
+            monkeypatch.setattr(proxy_module, "LINGER_S", 0.05)
+            with socket.create_connection(("127.0.0.1", egress.port), timeout=5) as client:
+                assert wait_until(lambda: is_closed(client))
+            monkeypatch.setattr(proxy_module, "LINGER_S", 60.0)
+            monkeypatch.setattr(proxy_module, "MAX_LINGERING", 0)
+            with socket.create_connection(("127.0.0.1", egress.port), timeout=5) as client:
+                assert wait_until(lambda: is_closed(client))
+    finally:
+        egress.stop()
 
 
 def test_a_slot_is_taken_before_a_thread_is_made(

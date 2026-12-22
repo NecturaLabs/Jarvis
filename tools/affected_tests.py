@@ -50,7 +50,15 @@ WEBCHAT_TESTS = TESTS / "test_webchat_service.py"
 # hold what no change may break. A change that reaches no test through imports still runs these.
 CONTRACT = tuple(
     TESTS / f"test_{name}.py"
-    for name in ("product_rules", "check_docs", "guards", "hermetic", "policy", "operations")
+    for name in (
+        "product_rules",
+        "check_docs",
+        "contract_copies",
+        "guards",
+        "hermetic",
+        "policy",
+        "operations",
+    )
 )
 
 

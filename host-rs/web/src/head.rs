@@ -53,6 +53,7 @@ pub fn as_http1(request: &request::Parts) -> Option<Vec<u8>> {
         head.extend_from_slice(part);
     }
     let mut lengths = 0;
+    let mut cookies: Vec<&[u8]> = Vec::new();
     for (name, value) in &request.headers {
         let value = value.as_bytes();
         match name.as_str() {
@@ -65,12 +66,22 @@ pub fn as_http1(request: &request::Parts) -> Option<Vec<u8>> {
                 }
             }
             "host" => continue,
+            "cookie" => {
+                cookies.push(value);
+                continue;
+            }
             name if of_connection(name) => continue,
             _ => {}
         }
         for part in [name.as_str().as_bytes(), b": ", value, b"\r\n"] {
             head.extend_from_slice(part);
         }
+    }
+    if !cookies.is_empty() {
+        // Browsers send each cookie in a field of its own (RFC 9113 section 8.2.3).
+        head.extend_from_slice(b"cookie: ");
+        head.extend_from_slice(&cookies.join(&b"; "[..]));
+        head.extend_from_slice(b"\r\n");
     }
     head.extend_from_slice(b"connection: close\r\n\r\n");
     Some(head)
@@ -187,12 +198,14 @@ mod tests {
                 ("x-ok", "1"),
                 ("te", "trailers"),
                 ("cookie", "a=b"),
+                ("x-too", "2"),
+                ("cookie", "c=d; e=f"),
                 ("upgrade", "h2c"),
             ],
         );
         assert_eq!(
             head.unwrap(),
-            "GET /x?y=1%20 HTTP/1.1\r\nhost: a.test\r\nx-ok: 1\r\ncookie: a=b\r\nconnection: close\r\n\r\n"
+            "GET /x?y=1%20 HTTP/1.1\r\nhost: a.test\r\nx-ok: 1\r\nx-too: 2\r\ncookie: a=b; c=d; e=f\r\nconnection: close\r\n\r\n"
         );
     }
 

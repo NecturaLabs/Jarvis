@@ -4,7 +4,7 @@ Each function returns the body and the HTTP status, so the server only sends the
 """
 
 from http import HTTPStatus
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from jarvis import contract
 
@@ -13,12 +13,14 @@ if TYPE_CHECKING:
 
 type Reply = tuple[dict[str, object], int]
 
+TEXTS: Final[dict[str, str]] = contract.TEXTS["accounts"]
+
 
 def _owner_store(store: AuthStore | None, user: Identity) -> AuthStore | Reply:
     if store is None:
         return {"error": "Access management is unavailable in local preview."}, HTTPStatus.NOT_FOUND
     if not user.owner:
-        return {"error": "Only the owner can manage the whitelist."}, HTTPStatus.FORBIDDEN
+        return {"error": TEXTS["owner_only"]}, HTTPStatus.FORBIDDEN
     return store
 
 
@@ -43,7 +45,7 @@ def allow_access(
         return owned
     provider, account = body.get("provider"), body.get("account")
     if not isinstance(provider, str) or not isinstance(account, str):
-        return {"error": "Choose a provider and enter an account."}, HTTPStatus.BAD_REQUEST
+        return {"error": TEXTS["allow_missing"]}, HTTPStatus.BAD_REQUEST
     try:
         entry_id, already_approved = owned.approve_entry_with_status(provider, account)
     except ValueError:
@@ -76,7 +78,7 @@ def revoke_access(
     try:
         profiles = owned.revoke_entry(provider, target, caller_profile=user.profile)
     except ValueError:
-        return ({"error": "Enter a valid account to revoke."}, HTTPStatus.BAD_REQUEST), []
+        return ({"error": TEXTS["revoke_invalid"]}, HTTPStatus.BAD_REQUEST), []
     except LookupError as exc:
         return ({"error": str(exc)}, HTTPStatus.NOT_FOUND), []
     except PermissionError as exc:
