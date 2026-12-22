@@ -36,8 +36,10 @@ curl --http3-only --cacert /path/to/preview-state/tls/cert.pem \
 
 Jarvis Web's server is moving to Rust one group of addresses at a time
 ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). The program `jarvis-web` can hold the address
-today: it serves the page's files and `/api/status` and hands every other request to the Python
-server. Build it in the checkout, then set `server = "rust"` under `[webchat]` in the
+today. It serves the page's files and `/api/status`. It signs people and their computers in and out,
+and answers for their settings, devices and usage and for the owner's access and accounts pages. Every
+other request goes to the Python server, and so does one it cannot read with certainty. Build it in the
+checkout, then set `server = "rust"` under `[webchat]` in the
 [configuration](configuration.md#webchat-the-programs-behind-jarvis-web) and start the server as before:
 
 ~~~sh
@@ -1236,6 +1238,13 @@ six hours): its transcript becomes `<session>.jsonl.zst` (Zstandard) and each re
 `<name>.<rate>.opus` (Opus at 32 kbit/s, about a twelfth of the WAV, by FFmpeg; without FFmpeg the
 recordings stay WAV). Nothing waits on it: Jarvis searches and reads a compressed transcript as it
 is, opening the chat restores its transcript, and playing a reply restores only that recording.
+
+A profile's worker can write the folders `home/`, `data/`, `config/` and `state/` of its profile and
+sees nothing else of it: not `chat.sqlite3`, which holds its chats. The folders with its settings,
+memories, transcripts and checks are mounted by themselves, so a worker cannot put anything in their
+place. The server follows no link in a profile (`webchat/profilefiles.py`) and keeps any other
+folder, such as `speech/`, open while it works there. It refuses a link: memories, settings and the
+Spotify login behind it are not read or changed, and a transcript or recording stays where it is.
 
 Transcripts cannot be turned off for a profile, and deleting a chat keeps its transcript. The
 terms of use say so.

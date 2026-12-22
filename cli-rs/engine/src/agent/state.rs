@@ -280,7 +280,10 @@ impl Turn {
                 {
                     self.evidence.insert(revision(result));
                 }
+                // The names of files or a count are not in the files that were read.
                 if name == "search_files"
+                    && args["query"].is_string()
+                    && args["mode"].as_str().is_none_or(|mode| mode == "content")
                     && let Some(rows) = result["entries"].as_array()
                     && !rows.is_empty()
                     && rows

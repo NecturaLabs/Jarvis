@@ -204,6 +204,7 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
     let key = match name {
         "run_command" => "command",
         "web_read" => "url",
+        "search_files" if args["query"].is_null() => "glob",
         "search_files" | "web_search" | "reddit_search" | "spotify_play" | "spotify_queue" => {
             "query"
         }
@@ -291,7 +292,13 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
             "read_file" => format!("Read {}", count(lines, "line", numbers)),
             "list_files" if detail.trim() == "No entries." => "Empty folder".into(),
             "list_files" => format!("Listed {}", count(lines, "path", numbers)),
-            "search_files" => format!("Found {}", count(lines, "line", numbers)),
+            "search_files" => {
+                let found = result["found"].as_u64().map_or(lines, |n| n as usize);
+                let names = args["query"].is_null()
+                    || matches!(args["mode"].as_str(), Some("files" | "count"));
+                let what = if names { "file" } else { "line" };
+                format!("Found {}", count(found, what, numbers))
+            }
             "web_read" | "reddit_read" => format!("Received {}", count(lines, "line", numbers)),
             "web_search" | "reddit_search" => {
                 let found = result["listed"]

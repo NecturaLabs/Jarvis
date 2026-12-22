@@ -8,16 +8,21 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
+from jarvis import contract
+
 if TYPE_CHECKING:
     import sqlite3
     from contextlib import AbstractContextManager
 
-SESSION_IDLE: Final = 14 * 86_400  # a sign-in ends when it is unused for so long
-COOKIE_AGE: Final = 400 * 86_400  # the most a browser keeps a cookie
+# A sign-in ends when it is unused for so long.
+SESSION_IDLE: Final[int] = contract.LIMITS["session"]["idle_s"]
+COOKIE_AGE: Final[int] = contract.LIMITS["session"]["cookie_s"]  # the most a browser keeps one
 # Safari, and so every browser on an iPhone, keeps a cookie that comes with a background request no
 # longer than this. The one that comes with the sign-in itself, opened as a page, it keeps in full.
-COOKIE_LEAST: Final = 7 * 86_400
-_KEEP_IN_FULL = ("Chrome/", "Firefox/")  # all with these engines; on an iPhone they say otherwise
+COOKIE_LEAST: Final[int] = contract.LIMITS["session"]["cookie_least_s"]
+COOKIE_EVERY: Final[int] = contract.LIMITS["session"]["cookie_every_s"]  # given no more often
+# All with these engines; on an iPhone they say otherwise.
+_KEEP_IN_FULL: Final[list[str]] = contract.CHOICES["cookie_engine"]
 # The first match names the browser: most of them also claim to be Chrome or Safari.
 _BROWSERS = (
     ("Edg", "Edge"),
@@ -102,6 +107,11 @@ class BrowserSessions:
                 (SESSION_IDLE, profile, int(time.time())),
             ).fetchall()
         return [Browser(str(row[0]), str(row[1]), str(row[2]), int(row[3])) for row in rows]
+
+    def close(self, token: str) -> None:
+        """Expire the browser's current session."""
+        if token:
+            self.close_key(hashlib.sha256(token.encode()).hexdigest())
 
     def close_key(self, key: str) -> None:
         """End one browser session, known by the hash of its cookie."""

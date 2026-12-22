@@ -23,6 +23,7 @@ from jarvis_host.webchat.auth import (
 )
 from jarvis_host.webchat.browsers import COOKIE_AGE
 from jarvis_host.webchat.pagefiles import CSP
+from jarvis_host.webchat.profilefiles import RefusedError
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.weblog import Exchange, TurnedAway
 from jarvis_host.webchat.workspaces import WorkspaceStaleError
@@ -140,6 +141,10 @@ class HttpHandler(BaseHTTPRequestHandler):
             failure: BaseException | None = None
             try:
                 super().handle_one_request()
+            except RefusedError as exc:
+                failure = exc
+                LOG.exception("A profile's chats were not opened.")
+                self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Your chats could not be read.")
             except BaseException as exc:
                 failure = exc
                 if not isinstance(exc, ConnectionError | TimeoutError):
@@ -158,8 +163,11 @@ class HttpHandler(BaseHTTPRequestHandler):
 
     @override
     def parse_request(self) -> bool:
-        """Read the head of the request, which its log line begins with."""
-        whole = super().parse_request()
+        """Read the head of the request, which its log line begins with.
+
+        One that names no HTTP version ends here: it has no headers, so no site address.
+        """
+        whole = super().parse_request() and self.request_version != "HTTP/0.9"
         if whole:
             self._exchange = Exchange(self.command, self.path, self.headers)
         return whole

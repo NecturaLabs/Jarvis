@@ -10,7 +10,7 @@ from jarvis.agent.limits import thinking_budget
 from jarvis.model import Thinking
 from jarvis_host import voices
 from jarvis_host.personaprompt import browser_audience, identity_line, persona_block, voice_note
-from jarvis_host.webchat.profile import settings_path
+from jarvis_host.webchat.profile import settings
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -163,7 +163,7 @@ def persona_prompt(root: Path, *, web_owner: bool = False) -> str:
     """
     del web_owner  # Administrative roles do not change the audience.
     try:
-        saved = config.load(settings_path(root))
+        saved = settings(root)
     except config.ConfigError, OSError:
         saved = config.Config()
     return " ".join(

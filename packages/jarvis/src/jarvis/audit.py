@@ -26,7 +26,7 @@ import stat
 import threading
 import time
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, cast
 
 from jarvis import logfiles, steplog
 from jarvis.files import write_atomic_bytes
@@ -117,6 +117,27 @@ def _written_at(line: bytes) -> datetime | None:
     return when if when.tzinfo else when.replace(tzinfo=UTC)
 
 
+def _regular(path: Path) -> BinaryIO:
+    """Open a log to read it, never through a link: a sandbox may write the folder it is in.
+
+    Raises:
+        PermissionError: it is no regular file. A link is another `OSError`.
+    """
+    file = os.fdopen(os.open(path, os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC), "rb")
+    if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+        file.close()
+        msg = f"{path.name} is no regular file"
+        raise PermissionError(msg)
+    return file
+
+
+def _written_since(path: Path, cutoff: datetime) -> list[bytes]:
+    """Return the lines of a log from `cutoff` on, and those whose time cannot be read."""
+    with _regular(path) as file:
+        lines = file.read().splitlines(keepends=True)
+    return [line for line in lines if (when := _written_at(line)) is None or when >= cutoff]
+
+
 def _first_written(path: Path) -> datetime | None:
     """Return when the first event whose time can be read in the log at `path` was written.
 
@@ -124,7 +145,7 @@ def _first_written(path: Path) -> datetime | None:
     was written, so this is also its oldest event.
     """
     try:
-        with path.open("rb") as handle:
+        with _regular(path) as handle:
             for _ in range(_LINES_LOOKED_AT):
                 line = handle.readline()
                 if not line:
@@ -377,11 +398,7 @@ class AuditLog:
             if first is None or first >= cutoff:
                 continue
             try:
-                kept = [
-                    line
-                    for line in older.read_bytes().splitlines(keepends=True)
-                    if (when := _written_at(line)) is None or when >= cutoff
-                ]
+                kept = _written_since(older, cutoff)
                 if kept:
                     write_atomic_bytes(older, b"".join(kept), _PRIVATE)
                 else:

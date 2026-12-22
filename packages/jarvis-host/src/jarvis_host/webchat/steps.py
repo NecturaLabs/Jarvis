@@ -24,57 +24,29 @@ if TYPE_CHECKING:
 
     from jarvis.agent.hooks import CallShown, Progress
 
-MAX_STEPS = 100_000  # calls and thoughts of one request: a runaway's ceiling, bytes are the bound
-MAX_TARGET = 80
-MAX_CALL = 240  # the argument shown beside the tool's name
-MAX_SUMMARY = 200  # the result's line under it
-MAX_INPUT = 4000
-MAX_OUTPUT = 12_000
-MAX_THOUGHT = 32_000
-MAX_SECONDS = 86_400.0
+_LIMITS: dict[str, int] = contract.LIMITS["trace"]
+# Calls and thoughts of one request: a runaway's ceiling, since bytes are the bound.
+MAX_STEPS: int = _LIMITS["calls"]
+MAX_TARGET: int = _LIMITS["target_characters"]
+MAX_NAME: int = _LIMITS["tool_characters"]
+MAX_CALL: int = _LIMITS["call_characters"]  # the argument shown beside the tool's name
+MAX_SUMMARY: int = _LIMITS["summary_characters"]  # the result's line under it
+MAX_INPUT: int = _LIMITS["arguments_characters"]
+MAX_OUTPUT: int = _LIMITS["output_characters"]
+MAX_THOUGHT: int = _LIMITS["thought_characters"]
+MAX_SECONDS: int = _LIMITS["seconds"]
 _MAX_RESULT = 9999
-_MAX_SAVED = 640_000  # one reply's saved steps, as JSON
+_MAX_SAVED: int = _LIMITS["saved_characters"]  # one reply's saved steps, as JSON
 _MAX_LIVE = 8_000_000  # the steps of a request still running, kept in memory, as text
 _MIN_CUT = 200  # an output this short is kept whole when saved steps are cut to fit
 _HEAVY = ("output", "input", "text", "call", "summary")  # what old steps lose first when too long
 _NAME = re.compile(r"[\w][\w .-]*\Z")
 _HOST = re.compile(r"[a-z0-9][a-z0-9.-]*\.[a-z][a-z0-9-]*\Z")
 _RESULT = re.compile(r"Search result #[1-9][0-9]{0,3}\Z")
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]")  # bidi overrides too
-_LABELS = {
-    "workspace_download": ("write", "Downloading to Files"),
-    "site_manage": ("other", "Managing site"),
-    "web_search": ("search", "Searching the web"),
-    "reddit_search": ("search", "Searching Reddit"),
-    "image_search": ("search", "Searching for images"),
-    "search_files": ("file_search", "Searching workspace files"),
-    "web_read": ("page", "Reading a web page"),
-    "see_pictures": ("page", "Looking at pictures"),
-    "watch_video": ("page", "Watching a video"),
-    "reddit_read": ("page", "Reading a Reddit thread"),
-    "browser_open": ("open_page", "Opening a web page"),
-    "browser_preview": ("open_page", "Opening a private preview"),
-    "browser_act": ("page", "Testing a preview"),
-    "browser_screenshot": ("page", "Capturing a page"),
-    "create_document": ("write", "Create document"),
-    "edit_document": ("write", "Edit document"),
-    "redact_pdf": ("write", "Redact PDF"),
-    "redact_docx": ("write", "Redact Word"),
-    "redact_xlsx": ("write", "Redact Excel"),
-    "artifact_create": ("write", "Creating an artifact"),
-    "artifact_update": ("write", "Editing an artifact"),
-    "artifact_delete": ("write", "Deleting an artifact"),
-    "list_dir": ("folder", "Listing a workspace folder"),
-    "read_file": ("read", "Reading a file"),
-    "write_file": ("write", "Writing a file"),
-    "run_command": ("command", "Running a workspace command"),
-    "weather": ("weather", "Checking the weather"),
-    "time_now": ("time", "Checking the time"),
-    "memory_save": ("memory", "Saving to memory"),
-    "memory_search": ("memory", "Searching memory"),
-    "memory_forget": ("memory", "Forgetting a memory"),
-    "remember": ("note", "Checking standing instructions"),
-    "switch_model": ("mode", "Switching mode"),
+_CONTROL = re.compile(contract.MASKS["control"])  # bidi overrides too
+# Each operation's class and the words shown for it.
+_LABELS: dict[str, tuple[str, str]] = {
+    op: (action, label) for op, (action, label) in contract.CHOICES["step_label"].items()
 }
 # The short name shown for a call, as a coding agent's log names its tools.
 _NAMES = {
@@ -127,7 +99,19 @@ _COUNTED = {
 }
 _PAGE_ADDRESS = re.compile(r":(?: +https?://\S*)?\Z")  # how a page's first line ends
 # The argument that says what a call is about, in the order looked for; quoted when it is words.
-_MAIN = ("command", "url", "source", "path", "query", "pattern", "find", "location", "name", "text")
+_MAIN = (
+    "command",
+    "url",
+    "source",
+    "path",
+    "query",
+    "pattern",
+    "glob",
+    "find",
+    "location",
+    "name",
+    "text",
+)
 _QUOTED = frozenset({"query", "pattern", "find", "text"})
 _OTHER = ("other", "Using a tool")
 # `todo_write` too: the page shows the list itself, docked above the message box.
@@ -139,28 +123,7 @@ _RESULTS = {
     "tool_uncertain": "unconfirmed",
     "action_limit": "blocked",
 }
-CATEGORIES = frozenset(
-    {
-        "ok",
-        "failed",
-        "denied",
-        "scope",
-        "target",
-        "review",
-        "invalid",
-        "incomplete",
-        "stale",
-        "ambiguous",
-        "exists",
-        "exit",
-        "cancelled",
-        "timeout",
-        "cutoff",
-        "uncertain",
-        "blocked",
-        "repeat",
-    }
-)
+CATEGORIES = frozenset(contract.CHOICES["step_category"])
 _OUTCOMES = frozenset(contract.CHOICES["step_outcome"])
 # The audit events that start a compaction, and the line the page shows while it runs (a
 # `status` step): it ends with the `compacted` event or the next step.
@@ -191,23 +154,10 @@ class StepRow(TypedDict):
 # Addresses of the service's own network: private, shared (a tailnet's), link-local and unique
 # local ranges, and tailnet names. A profile reaches only the public internet, so none of these is
 # ever the person's own.
-_INTERNAL = re.compile(
-    r"(?<![\w.:-])(?:"
-    r"(?:127|10)(?:\.\d{1,3}){3}"
-    r"|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}"
-    r"|192\.168(?:\.\d{1,3}){2}"
-    r"|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2}"
-    r"|169\.254(?:\.\d{1,3}){2}"
-    r"|\[?(?:f[cd][0-9a-f]{2}|fe80)(?::[0-9a-f]{0,4}){2,7}\]?"
-    r"|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net"
-    r")(?::\d{1,5})?(?![\w.-])",
-    re.IGNORECASE,
-)
-_HOME = re.compile(r"(?<![\w.:/\]-])/home/[^/\s'\"`]+")  # a path, not a web address's
+_INTERNAL = re.compile(contract.MASKS["set_up"]["address"])
+_HOME = re.compile(contract.MASKS["set_up"]["home"])  # a path, not a web address's
 # Jarvis's own mounts in a profile's sandbox: its code, environment and the profile's state.
-_MOUNTS = re.compile(
-    r"(?<![\w.\]/-])/(?:profile|jarvis/(?:src|packages|contracts|venv|bin))(?![\w.-])"
-)
+_MOUNTS = re.compile(contract.MASKS["set_up"]["mount"])
 _HIDDEN_PATH = "[jarvis]"
 _HIDDEN_ADDRESS = "[internal address]"
 _SHORTEST_SECRET = 6
@@ -364,7 +314,7 @@ def _describe(action: str, args: object) -> str:
 
 
 def _name(op: str) -> str:
-    return _NAMES.get(op) or op.replace("_", " ").strip().capitalize()[:40] or "Tool"
+    return _NAMES.get(op) or op.replace("_", " ").strip().capitalize()[:MAX_NAME] or "Tool"
 
 
 def _seconds(raw: object) -> float | None:
@@ -388,7 +338,7 @@ def _row(raw: dict[str, object], status: str) -> StepRow | None:
         row["category"] = code
     if detail := _target(action, raw.get("detail")):
         row["detail"] = detail
-    if name := _bounded(raw.get("name"), 40):
+    if name := _bounded(raw.get("name"), MAX_NAME):
         row["name"] = name
     if call := _bounded(raw.get("call"), MAX_CALL):
         row["call"] = call

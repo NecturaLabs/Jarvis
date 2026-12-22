@@ -4,14 +4,24 @@
 //! gives it the address to serve and what to know (`link`). A request this program does not answer
 //! itself goes back to the Python server on a socket of its own.
 
+mod api;
 mod door;
 mod files;
 mod head;
 mod link;
 mod plain;
+mod pyjson;
+mod quic;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the chats, which are next, are read through it")
+)]
+mod shown;
+mod store;
 mod streams;
 mod tls;
 mod told;
+mod words;
 
 use std::{process::ExitCode, sync::Arc, time::Duration};
 
@@ -62,7 +72,7 @@ async fn serve() -> anyhow::Result<()> {
     let tls = hello.tls.as_ref().map(tls::Tls::load).transpose()?;
     let connections = hello.connections;
     let log_level = hello.log_level.clone();
-    let door = Arc::new(Door::new(hello, Arc::clone(&link)));
+    let door = Arc::new(Door::new(hello, Arc::clone(&link))?);
     let quic = match (&tls, sockets.pop()) {
         (Some(tls), Some(socket)) => Some(tls.quic(socket.into())?),
         _ => None,

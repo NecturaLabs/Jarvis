@@ -5,7 +5,6 @@ use crate::{
 };
 use jarvis_contracts::TEXTS;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -14,14 +13,14 @@ use std::{
 
 pub const SKIP: [&str; 4] = [".git", ".venv", "node_modules", "__pycache__"];
 
-fn text(bytes: Vec<u8>) -> Result<String> {
+pub(crate) fn text(bytes: Vec<u8>) -> Result<String> {
     if bytes.contains(&0) {
         return Err(Error::invalid("Binary files are unsupported."));
     }
     String::from_utf8(bytes).map_err(|_| Error::invalid("Choose a UTF-8 text file."))
 }
 
-fn size(n: u64) -> String {
+pub(crate) fn size(n: u64) -> String {
     if n >= 1_000_000 {
         format!("{:.2} MB", n as f64 / 1_000_000.0)
     } else if n >= 1000 {
@@ -34,11 +33,11 @@ fn size(n: u64) -> String {
 fn cursor(op: &str) -> &'static str {
     match op {
         "read_file" => "read_file only, same path",
-        "search_files" => "search_files only, same path and query",
-        _ => "list_files only, same path",
+        "search_files" => "search_files only, same path and arguments",
+        _ => "list_files only, same path and arguments",
     }
 }
-fn mismatch(op: &str) -> Error {
+pub(crate) fn mismatch(op: &str) -> Error {
     Error::new(
         "stale",
         "cursor_mismatch",
@@ -48,7 +47,7 @@ fn mismatch(op: &str) -> Error {
         ),
     )
 }
-fn page_note(revision: &str, offset: usize, more: bool, op: &str) -> String {
+pub(crate) fn page_note(revision: &str, offset: usize, more: bool, op: &str) -> String {
     let end = if more {
         format!("Truncated. Continue with offset={offset} and this revision.")
     } else {
@@ -61,83 +60,6 @@ pub struct Inspection {
     pub revision: String,
     pub end: usize,
     pub message: u64,
-}
-
-#[derive(Default)]
-struct Rows {
-    hash: Sha256,
-    offset: usize,
-    index: usize,
-    more: bool,
-    used: usize,
-    text: Vec<String>,
-    entries: Vec<Value>,
-    prose: Vec<String>,
-}
-
-impl Rows {
-    fn add(
-        &mut self,
-        path: &str,
-        info: &Info,
-        line: String,
-        excerpt: Option<String>,
-        budget: usize,
-    ) {
-        let source = if excerpt.is_some() {
-            "search_files"
-        } else {
-            "list_files"
-        };
-        for field in [source, path, &info.revision, &line] {
-            self.hash.update(field.as_bytes());
-            self.hash.update([0]);
-        }
-        self.index += 1;
-        if self.index <= self.offset || self.more {
-            return;
-        }
-        let cost = inert(&line).chars().count() + 1;
-        if self.entries.len() >= if excerpt.is_some() { 100 } else { 200 }
-            || self.used + cost > budget.saturating_sub(190)
-        {
-            self.more = true;
-            return;
-        }
-        self.used += cost;
-        self.text.push(line);
-        self.entries.push(
-            json!({"namespace":"local","source":source,"path":path,"revision":info.revision}),
-        );
-        if let Some(s) = excerpt {
-            self.prose.push(s);
-        }
-    }
-    fn finish(self, args: &Value) -> Result<Value> {
-        let op = if args["query"].is_string() {
-            "search_files"
-        } else {
-            "list_files"
-        };
-        let rev = format!("{:x}", self.hash.finalize());
-        if args.get("revision").is_some_and(|v| v != &rev) {
-            return Err(mismatch(op));
-        }
-        if self.more && self.entries.is_empty() {
-            return Err(Error::invalid("Entry exceeds the available result budget."));
-        }
-        let end = self.offset + self.entries.len();
-        let body = if self.text.is_empty() {
-            "No entries.".into()
-        } else {
-            self.text.join("\n")
-        };
-        Ok(
-            json!({"ok":true,"text":body,"entries":self.entries,"prose":self.prose.join("\n"),
-            "note":page_note(&rev,end,self.more,op),"revision":rev,"next_offset":end,
-            "origin":"file","truncated":self.more}),
-        )
-    }
 }
 
 impl Local {
@@ -188,7 +110,7 @@ impl Local {
         let result = match name {
             "read_file" => self.read_page(&path, args),
             "write_file" => return self.edit(&path, args, cancel, approve),
-            _ => self.discover(&path, args, cancel),
+            _ => self.discover(name, &path, args, cancel),
         }?;
         if let Err(e) = self.check(cancel) {
             if name == "read_file" {
@@ -294,115 +216,6 @@ impl Local {
             result["prose"] = json!("");
         }
         Ok(result)
-    }
-
-    fn discover(&self, scope: &Path, args: &Value, cancel: &AtomicBool) -> Result<Value> {
-        let mut rows = Rows {
-            offset: args["offset"].as_u64().unwrap_or(0) as usize,
-            ..Rows::default()
-        };
-        let query = args["query"].as_str().map(str::to_lowercase);
-        rows.hash
-            .update(json!([self.label(scope), query]).to_string());
-        if let Some(q) = &query
-            && let Ok((parent, leaf)) = split(scope)
-            && !Dir::open(parent, false)?.metadata(leaf)?.dir
-        {
-            self.search(scope, q, &mut rows, cancel)?;
-            return rows.finish(args);
-        }
-        let mut pending = vec![scope.to_path_buf()];
-        while let Some(path) = pending.pop() {
-            self.check(cancel)?;
-            let dir = Dir::open(&path, false)?;
-            let mut files = Vec::new();
-            let mut dirs = Vec::new();
-            let mut overflow = false;
-            dir.visit(|name| {
-                if cancel.load(Ordering::Relaxed) {
-                    return false;
-                }
-                if files.len() + dirs.len() + pending.len() >= 100_000 {
-                    overflow = true;
-                    return false;
-                }
-                let Some(name) = name else { return true };
-                if !trust::valid_name(name)
-                    || name.chars().any(char::is_control)
-                    || self.protected(&path.join(name))
-                {
-                    return true;
-                }
-                if let Ok(info) = dir.metadata(name) {
-                    if info.dir {
-                        dirs.push((name.to_owned(), info));
-                    } else if info.regular {
-                        files.push((name.to_owned(), info));
-                    }
-                }
-                true
-            })?;
-            if overflow {
-                return Err(Error::invalid(
-                    "Folder too large. Choose a narrower search path.",
-                ));
-            }
-            if let Some(q) = &query {
-                dirs.sort_by(|a, b| a.0.cmp(&b.0));
-                files.sort_by(|a, b| a.0.cmp(&b.0));
-                for (name, _) in dirs.into_iter().rev() {
-                    if !SKIP.contains(&name.as_str()) {
-                        pending.push(path.join(name));
-                    }
-                }
-                for (name, i) in files {
-                    if i.size <= LIMIT as u64 && i.single {
-                        self.search(&path.join(name), q, &mut rows, cancel)?;
-                    }
-                }
-            } else {
-                for group in [&mut dirs, &mut files] {
-                    group.sort_by_cached_key(|(name, _)| (name.to_lowercase(), name.clone()));
-                }
-                for (name, i) in dirs.into_iter().chain(files) {
-                    let label = self.label(&path.join(name));
-                    let line = if i.dir {
-                        format!("dir  {label}")
-                    } else {
-                        format!("file {label} ({})", size(i.size))
-                    };
-                    rows.add(&label, &i, line, None, self.budget);
-                }
-            }
-        }
-        rows.finish(args)
-    }
-
-    fn search(&self, path: &Path, query: &str, rows: &mut Rows, cancel: &AtomicBool) -> Result<()> {
-        self.check(cancel)?;
-        let Ok((raw, info)) = storage::read(path, LIMIT) else {
-            return Ok(());
-        };
-        let Ok(content) = text(raw) else {
-            return Ok(());
-        };
-        let label = self.label(path);
-        for (idx, line) in content.lines().enumerate() {
-            if idx % 1024 == 0 && cancel.load(Ordering::Relaxed) {
-                return Err(Error::cancelled());
-            }
-            if line.to_lowercase().contains(query) {
-                let excerpt: String = line.trim().chars().take(160).collect();
-                rows.add(
-                    &label,
-                    &info,
-                    format!("{label}:{}: {excerpt}", idx + 1),
-                    Some(excerpt),
-                    self.budget,
-                );
-            }
-        }
-        Ok(())
     }
 }
 

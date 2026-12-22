@@ -39,7 +39,8 @@ from jarvis_host.audioerror import HearingError
 from jarvis_host.speechproc import backend
 from jarvis_host.speechproc.turns import StoppedError
 from jarvis_host.webchat.coldstore import opus_from_wav, restore_recording
-from jarvis_host.webchat.profile import settings_path
+from jarvis_host.webchat.profile import settings
+from jarvis_host.webchat.profilefiles import held, open_folder
 from jarvis_host.webchat.runs import state_folder, transcript_folder
 from jarvis_host.webchat.weblog import speech_timed
 
@@ -613,9 +614,9 @@ _WEB_PREFIXES = frozenset({voices.KOKORO, voices.BLUETTS, voices.POCKETTTS})
 
 def _profile_voices(root: Path, cfg: config.Config) -> tuple[str, str]:
     try:
-        audio = config.load(settings_path(root)).audio
+        audio = settings(root).audio
         setting, fb = audio.synth_voice, audio.fallback_voice
-    except config.ConfigError:
+    except config.ConfigError, OSError:
         setting, fb = "", ""
     bluetts = cfg.audio.bluetts
     pockettts = cfg.audio.pockettts
@@ -638,30 +639,12 @@ def _profile_voices(root: Path, cfg: config.Config) -> tuple[str, str]:
     return primary, fallback
 
 
-_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-
-
 def _speech_dir(root: Path, last: str) -> int:
     """Open (making it) `speech/<last>` below the profile without following any link.
 
-    The profile's sandbox can write its folders, so a link there must not lead the server
-    elsewhere. The caller closes the returned descriptor.
+    The caller closes the returned descriptor.
     """
-    root.mkdir(
-        mode=0o700, parents=True, exist_ok=True
-    )  # the mount point: the sandbox can't swap it
-    fd = os.open(root, _DIR_FLAGS)
-    try:
-        for part in (*state_folder(root).relative_to(root).parts, "speech", last):
-            with contextlib.suppress(FileExistsError):
-                os.mkdir(part, 0o700, dir_fd=fd)
-            inner = os.open(part, _DIR_FLAGS, dir_fd=fd)
-            os.close(fd)
-            fd = inner
-    except BaseException:
-        os.close(fd)
-        raise
-    return fd
+    return open_folder(root, speech_folder(root) / last)
 
 
 def _read_regular(folder: int, name: str, *, limit: int = 1 << 20) -> bytes:
@@ -703,9 +686,9 @@ def _read_kept(root: Path, session: str, name: str) -> bytes:
 
     One compressed since its chat went quiet is restored first (`restore_recording`).
     """
-    restore_recording(speech_folder(root) / session / name)
     folder = _speech_dir(root, session)
     try:
+        restore_recording(folder, name)
         return _read_regular(folder, name, limit=MAX_REPLY_BYTES)
     finally:
         os.close(folder)
@@ -744,7 +727,11 @@ def _write_new(folder: int, name: str, data: bytes) -> None:
 def _record(root: Path, session: str, file: Path, kind: str, heard: str = "") -> None:
     """Name a kept recording in the chat's transcript, by its path below the state folder."""
     relative = str(file.relative_to(state_folder(root)))
-    Transcript(transcript_folder(root), "web").speech(session, kind, relative, heard)
+    try:
+        with held(root, transcript_folder(root)) as transcripts:
+            Transcript(transcripts, "web").speech(session, kind, relative, heard)
+    except OSError:
+        log.warning("a web recording could not be named in its transcript")
 
 
 def _stamp() -> str:
@@ -754,10 +741,8 @@ def _stamp() -> str:
 def forget_unsent(profiles: Path) -> None:
     """Delete every profile's recordings that waited longer than `PENDING_AGE_S` to be sent."""
     for root in profiles.glob("*/"):
-        if not (speech_folder(root) / PENDING).is_dir():
-            continue  # opening it below would make it
-        with contextlib.suppress(OSError):
-            pending = _speech_dir(root, PENDING)
+        with contextlib.suppress(OSError):  # none were ever kept, or a link is there
+            pending = open_folder(root, speech_folder(root) / PENDING, make=False)
             try:
                 _expire(pending)
             finally:

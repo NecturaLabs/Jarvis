@@ -24,8 +24,12 @@ pub const LIMITS: Json = Json::new(include_str!("../../../contracts/limits.json"
 pub const CHOICES: Json = Json::new(include_str!("../../../contracts/choices.json"));
 /// What more than one side says in the same words; `{names}` are filled in.
 pub const TEXTS: Json = Json::new(include_str!("../../../contracts/texts.json"));
+/// What is masked wherever text is kept or shown, as patterns with look-around.
+pub const MASKS: &str = include_str!("../../../contracts/masks.json");
 /// The numbers that name what went wrong.
 pub const ERRORS: Json = Json::new(include_str!("../../../contracts/errors.json"));
+/// What a line in the logs may hold.
+pub const LOGS: Json = Json::new(include_str!("../../../contracts/logs.json"));
 /// The slash commands, and what each does in a few words.
 pub const COMMANDS: Json = Json::new(include_str!("../../../contracts/commands.json"));
 /// The tools the client offers the model: name, description, arguments and what each one does.

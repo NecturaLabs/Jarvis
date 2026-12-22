@@ -1,0 +1,429 @@
+//! What this program answers about accounts: who is signed in, and what they may see and change.
+//!
+//! A request is checked in the order the Python server checks it. Until something is changed, a
+//! request that cannot be answered here is handed on, and the Python server answers it instead.
+
+mod oauth;
+mod own;
+mod owner;
+mod sign_in;
+
+use std::{cell::OnceCell, path::PathBuf, sync::Arc, time::Duration};
+
+use bytes::Bytes;
+use http::StatusCode;
+use serde_json::{Map, Value, json};
+use tokio::{runtime::Handle, sync::Semaphore, task::spawn_blocking};
+
+use crate::{
+    door::{Call, Wanted},
+    link::{Accounts, Link, Provider, Question},
+    pyjson,
+    store::{
+        Db,
+        access::{Access, Identity},
+        consent::Consent,
+        devices::Devices,
+        hashed,
+        settings::{self, Choices},
+        usage::Usage,
+    },
+    told::SignIn,
+};
+use oauth::{Exchange, Google};
+
+const LARGEST_BODY: usize = jarvis_contracts::LIMITS.at("json_body").at("bytes").whole();
+/// What a computer that signs in may send.
+const LARGEST_DEVICE_BODY: usize = jarvis_contracts::LIMITS
+    .at("json_body")
+    .at("device_bytes")
+    .whole();
+const SESSION_COOKIE: &str = "jarvis-chat";
+const SIGN_IN_FIRST: &str = "Sign in to Jarvis first.";
+const TERMS_FIRST: &str = jarvis_contracts::TEXTS
+    .at("service")
+    .at("terms_first")
+    .words();
+const MAINTENANCE: &str = jarvis_contracts::TEXTS
+    .at("service")
+    .at("maintenance")
+    .words();
+
+/// An answer, without the headers every answer has.
+#[derive(Debug)]
+pub struct Said {
+    pub status: StatusCode,
+    pub kind: String,
+    pub body: Bytes,
+    /// `Location` and cookies, in the order they are sent.
+    pub extra: Vec<(&'static str, String)>,
+    /// The sign-in that ended with it.
+    pub sign_in: Option<SignIn>,
+}
+
+impl Said {
+    fn json(status: StatusCode, body: &Value) -> Self {
+        Self {
+            status,
+            kind: "application/json".to_owned(),
+            body: pyjson::dumps(body).into(),
+            extra: Vec::new(),
+            sign_in: None,
+        }
+    }
+
+    fn error(status: StatusCode, words: &str) -> Self {
+        Self::json(status, &json!({"error": words}))
+    }
+
+    fn empty(status: StatusCode, extra: Vec<(&'static str, String)>) -> Self {
+        Self {
+            status,
+            kind: "text/plain".to_owned(),
+            body: Bytes::new(),
+            extra,
+            sign_in: None,
+        }
+    }
+}
+
+/// Why there is no answer.
+#[derive(Debug)]
+pub enum Halt {
+    /// Nothing was changed: the Python server answers.
+    HandOn,
+    /// Something was changed and the rest failed. The connection ends without an answer, as when
+    /// a request fails in the Python server.
+    Broken(anyhow::Error),
+}
+
+impl From<anyhow::Error> for Halt {
+    fn from(_: anyhow::Error) -> Self {
+        Self::HandOn
+    }
+}
+
+/// For what comes after a change.
+trait AfterChange<T> {
+    fn after_change(self) -> Result<T, Halt>;
+}
+
+impl<T> AfterChange<T> for anyhow::Result<T> {
+    fn after_change(self) -> Result<T, Halt> {
+        self.map_err(Halt::Broken)
+    }
+}
+
+type Answer = Result<Said, Halt>;
+
+/// A request with its whole body read.
+struct Asked<'a> {
+    wanted: &'a Wanted,
+    call: &'a Call,
+    body: Map<String, Value>,
+    /// Whose request it is, once that is known.
+    account: &'a OnceCell<String>,
+}
+
+impl Asked<'_> {
+    fn words(&self, name: &str) -> Option<&str> {
+        self.body.get(name).and_then(Value::as_str)
+    }
+
+    /// One opaque token of the browser's cookies, or "". A name said twice counts for nothing.
+    fn cookie(&self, name: &str) -> &str {
+        let prefix = if self.wanted.secure { "__Host-" } else { "" };
+        let cookies = self.call.cookies.as_deref().unwrap_or_default();
+        let mut found = cookies.split(';').filter_map(|part| {
+            let (key, value) = part.split_once('=')?;
+            (key.trim().strip_prefix(prefix) == Some(name)).then(|| value.trim())
+        });
+        let (Some(value), None) = (found.next(), found.next()) else {
+            return "";
+        };
+        let quoted = value.strip_prefix('"').and_then(|v| v.strip_suffix('"'));
+        Some(quoted.unwrap_or(value))
+            .filter(|value| is_token(value))
+            .unwrap_or_default()
+    }
+
+    /// A cookie to set; an age of 0 deletes it.
+    fn set_cookie(&self, name: &str, value: &str, age: i64) -> (&'static str, String) {
+        let (prefix, flag) = if self.wanted.secure {
+            ("__Host-", "; Secure")
+        } else {
+            ("", "")
+        };
+        let kept = format!("Path=/; Max-Age={age}; HttpOnly; SameSite=Lax{flag}");
+        ("Set-Cookie", format!("{prefix}{name}={value}; {kept}"))
+    }
+
+    /// What is kept of the session's cookie, or "" without one.
+    fn session(&self) -> String {
+        match self.cookie(SESSION_COOKIE) {
+            "" => String::new(),
+            token => hashed(token),
+        }
+    }
+}
+
+fn is_token(words: &str) -> bool {
+    words.len() == 43
+        && words
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+/// Who may ask, and what answers.
+#[derive(Clone, Copy)]
+enum Route {
+    Anyone(fn(&Api, &Asked<'_>) -> Answer),
+    /// Someone signed in who accepted the terms.
+    Member(fn(&Api, &Asked<'_>, &Identity) -> Answer),
+}
+
+fn route(is_post: bool, path: &str) -> Option<Route> {
+    use Route::{Anyone, Member};
+    Some(match (is_post, path) {
+        (false, "/auth/start") => Anyone(|api, asked| api.start(asked, api.discord.as_ref())),
+        (false, "/auth/callback") => Anyone(|api, asked| api.finish(asked, api.discord.as_ref())),
+        (false, "/auth/google/start") => Anyone(|api, asked| api.start(asked, api.google.as_ref())),
+        (false, "/auth/google/callback") => {
+            Anyone(|api, asked| api.finish(asked, api.google.as_ref()))
+        }
+        (true, "/auth/logout") => Anyone(Api::sign_out),
+        (true, "/auth/link") => Member(Api::link),
+        (true, "/device/start") => Anyone(Api::device_start),
+        (true, "/device/token") => Anyone(Api::device_token),
+        (true, "/device/logout") => Anyone(Api::device_sign_out),
+        (false, "/api/me") => Anyone(Api::me),
+        (true, "/api/consent") => Anyone(Api::consent),
+        (true, "/api/preferences") => Member(Api::preferences),
+        (false, "/api/usage") => Member(Api::usage),
+        (false, "/api/devices") => Member(|api, asked, user| {
+            let devices = api.devices_of(asked, user)?;
+            Ok(Said::json(StatusCode::OK, &devices))
+        }),
+        (true, "/api/devices/code") => Member(Api::device_code),
+        (true, "/api/devices/allow") => Member(|api, asked, user| api.decide(asked, user, true)),
+        (true, "/api/devices/deny") => Member(|api, asked, user| api.decide(asked, user, false)),
+        (true, "/api/devices/revoke") => Member(Api::revoke_device),
+        (false, "/api/access") => Member(Api::access),
+        (true, "/api/access/allow") => Member(Api::allow),
+        (true, "/api/access/revoke") => Member(Api::revoke),
+        (false, "/api/accounts") => Member(|api, _, user| api.accounts(user)),
+        (
+            true,
+            "/api/accounts/tier"
+            | "/api/accounts/reset"
+            | "/api/accounts/reset-all"
+            | "/api/accounts/pause"
+            | "/api/accounts/unlink",
+        ) => Member(Api::change_account),
+        _ => return None,
+    })
+}
+
+/// Whether `path` is asked by the terminal client, which has no cookie and no page.
+pub fn is_for_computers(path: &str) -> bool {
+    path.starts_with("/device/")
+}
+
+/// The most bytes a request for `path` may send, or `None` when this program does not answer it.
+pub fn largest_body(is_post: bool, path: &str) -> Option<usize> {
+    route(is_post, path).map(|_| {
+        if is_for_computers(path) {
+            LARGEST_DEVICE_BODY
+        } else {
+            LARGEST_BODY
+        }
+    })
+}
+
+/// What is said to a body that does not come, or not in time.
+pub fn unreadable(path: &str) -> Said {
+    let words = if is_for_computers(path) {
+        "invalid_request"
+    } else {
+        "Invalid request."
+    };
+    Said::error(StatusCode::BAD_REQUEST, words)
+}
+
+pub struct Api {
+    access: Access,
+    consent: Consent,
+    devices: Devices,
+    usage: Usage,
+    settings: Choices,
+    profiles: PathBuf,
+    /// Is there while the site serves its owners alone.
+    maintenance: PathBuf,
+    discord: Option<Provider>,
+    google: Option<Provider>,
+    exchange: Exchange,
+    /// The origin of the page when it is hosted apart, else "".
+    page: String,
+    link: Arc<Link>,
+    under_way: Semaphore,
+}
+
+impl Api {
+    pub fn new(
+        accounts: Accounts,
+        page: String,
+        most: usize,
+        link: Arc<Link>,
+    ) -> anyhow::Result<Self> {
+        let db = |file, seconds| Db::new(file, Duration::from_secs(seconds));
+        Ok(Self {
+            access: Access {
+                db: db(accounts.access, 5),
+                patterns: accounts.patterns.try_into()?,
+            },
+            consent: Consent {
+                db: db(accounts.consent, 5),
+                version: accounts.terms,
+            },
+            devices: Devices(db(accounts.devices, 5)),
+            usage: Usage {
+                db: db(accounts.usage, 10),
+                limits: accounts.limits,
+            },
+            settings: accounts.settings,
+            profiles: accounts.profiles,
+            maintenance: accounts.maintenance,
+            exchange: Exchange::new(
+                &accounts.certificates,
+                accounts.user_agent,
+                Google {
+                    issuers: accounts.google_issuers,
+                    pictures: accounts.google_pictures,
+                },
+                accounts.discord_pictures,
+            )?,
+            discord: accounts.discord,
+            google: accounts.google,
+            page,
+            link,
+            under_way: Semaphore::new(most),
+        })
+    }
+
+    /// Answers a request on a thread that may wait for a file. It goes on when the client leaves,
+    /// so that nothing stays half done.
+    ///
+    /// The other half is the account of whoever asked, or "", for the log.
+    pub async fn answer(self: &Arc<Self>, wanted: &Wanted, body: Bytes) -> (Answer, String) {
+        let (api, wanted) = (Arc::clone(self), wanted.clone());
+        let done = spawn_blocking(move || {
+            let Ok(_permit) = api.under_way.try_acquire() else {
+                return (Err(Halt::HandOn), String::new());
+            };
+            let account = OnceCell::new();
+            let answer = api.answer_now(&wanted, &body, &account);
+            (answer, account.into_inner().unwrap_or_default())
+        });
+        done.await
+            // What a panic says may hold part of a request: its place is in the log already.
+            .unwrap_or_else(|_| {
+                let panicked = Halt::Broken(anyhow::anyhow!("it panicked"));
+                (Err(panicked), String::new())
+            })
+    }
+
+    fn answer_now(&self, wanted: &Wanted, body: &[u8], account: &OnceCell<String>) -> Answer {
+        let call = wanted.call.as_ref().ok_or(Halt::HandOn)?;
+        let route = route(call.length.is_some(), &wanted.path).ok_or(Halt::HandOn)?;
+        let body = match call.length {
+            // What is not a plain object is for the Python server to refuse.
+            Some(_) => serde_json::from_slice(body).map_err(|_| Halt::HandOn)?,
+            None => Map::new(),
+        };
+        let asked = Asked {
+            wanted,
+            call,
+            body,
+            account,
+        };
+        match route {
+            Route::Anyone(answer) => answer(self, &asked),
+            Route::Member(answer) => {
+                let Some(user) = self.identity(&asked)? else {
+                    return Ok(Said::error(StatusCode::UNAUTHORIZED, SIGN_IN_FIRST));
+                };
+                if !self.consent.accepted(&user.profile)? {
+                    let terms = json!({"error": TERMS_FIRST, "terms": true});
+                    return Ok(Said::json(StatusCode::FORBIDDEN, &terms));
+                }
+                if self.turns_away(&user.profile)? {
+                    return Ok(closed());
+                }
+                answer(self, &asked, &user)
+            }
+        }
+    }
+
+    /// Who is signed in, with a provider the site still has.
+    fn identity(&self, asked: &Asked<'_>) -> anyhow::Result<Option<Identity>> {
+        let session = asked.session();
+        if session.is_empty() {
+            return Ok(None);
+        }
+        let user = self.access.session(&session)?;
+        if let Some(user) = &user {
+            asked.account.get_or_init(|| user.profile.clone());
+        }
+        Ok(user.filter(|user| self.provider(user.provider()).is_some()))
+    }
+
+    /// Whether an account is refused because the site is closed for maintenance.
+    fn turns_away(&self, profile: &str) -> anyhow::Result<bool> {
+        Ok(self.maintenance.exists() && !self.access.is_owner(profile)?)
+    }
+
+    fn provider(&self, name: &str) -> Option<&Provider> {
+        match name {
+            "google" => self.google.as_ref(),
+            "discord" => self.discord.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// What only the Python server's memory holds.
+    fn ask(&self, question: Question<'_>) -> anyhow::Result<Value> {
+        let answer = Handle::current().block_on(self.link.ask(question));
+        let answer = answer.ok_or_else(|| anyhow::anyhow!("no answer from the Python server"))?;
+        Ok(serde_json::from_slice(&answer)?)
+    }
+
+    /// The public status, with everyone else who asks for it now.
+    fn status(&self) -> anyhow::Result<Value> {
+        let status = Handle::current().block_on(self.link.status());
+        let status = status.ok_or_else(|| anyhow::anyhow!("no answer from the Python server"))?;
+        Ok(serde_json::from_slice(&status)?)
+    }
+
+    fn settings(&self, user: &Identity) -> anyhow::Result<Map<String, Value>> {
+        settings::read(&self.profiles.join(&user.profile), &self.settings)
+    }
+
+    /// Signs one browser out. The session closes first, so that nothing it sends meanwhile
+    /// outlives the sign-out.
+    fn end_session(&self, profile: &str, session: &str) -> Result<(), Halt> {
+        self.access.close(session)?;
+        self.ask(Question::EndSession { profile, session })
+            .after_change()?;
+        Ok(())
+    }
+}
+
+/// What someone is told whom the site turns away for now.
+fn closed() -> Said {
+    Said::error(StatusCode::SERVICE_UNAVAILABLE, MAINTENANCE)
+}
+
+/// What the page calls an account: it says nothing of whose it is or where it is kept.
+fn subject(user: &Identity) -> String {
+    hashed(&format!("web-ui:{}", user.profile))[..16].to_owned()
+}

@@ -1,10 +1,11 @@
 """Writing a file so that readers see the old content or the new, never a part of either."""
 
 import os
+import stat
 import tempfile
 from pathlib import Path
 
-from jarvis.posixutil import fchmod_if_supported
+from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW, O_NONBLOCK, fchmod_if_supported
 
 
 def _fill(fd: int, data: bytes, mode: int) -> None:
@@ -13,6 +14,23 @@ def _fill(fd: int, data: bytes, mode: int) -> None:
         handle.write(data)
         handle.flush()
         os.fsync(handle.fileno())
+
+
+def read_text(path: Path, *, links: bool = True) -> str:
+    """Return the file's text (UTF-8); without `links`, only that of a regular file, not a link's.
+
+    Raises:
+        PermissionError: it is no regular file, without `links`. A link is another `OSError`.
+    """
+    if links:
+        return path.read_text(encoding="utf-8")
+    fd = os.open(path, os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        msg = f"{path.name} must be a regular file, not a link"
+        raise PermissionError(msg)
+    with os.fdopen(fd, encoding="utf-8") as file:
+        return file.read()
 
 
 def write_atomic(path: Path, text: str, mode: int = 0o644) -> None:

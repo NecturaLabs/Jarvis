@@ -11,6 +11,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `errors.json` | The error numbers an editor gets over ACP. |
 | `commands.json` | The slash commands: what each does in a few words, and the client's menu in order. |
 | `patterns.json` | How the text of some values must look, whole, as regular expressions that every language can run. |
+| `masks.json` | What is masked wherever text is kept or shown: secrets, and what names how Jarvis is set up. The patterns look around a match, so in Rust they need `fancy-regex`. |
 | `messages.json` | What the server, the page and the terminal client send each other, by channel: for each message the fields it always has and the ones it may have, each with an example whose JSON kind is its type. An example of `null` may be a number. Every event of a run but `audio` and `ping` also has its number, `seq`. |
 | `engine.json` | What the engine's process and the program that runs it send each other, in the form of `messages.json`. `call` and `turn` may be null. [Its README](../cli-rs/process/README.md) says what each message means. |
 | `catalog.json` | The tools the terminal client offers the model, with their descriptions and arguments. |

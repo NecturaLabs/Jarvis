@@ -60,5 +60,30 @@
   },
   "question": {
     "own_answer": "Describe what you want instead…"
+  },
+  "accounts": {
+    "link_other": "Choose another available sign-in method.",
+    "terms_changed": "The terms changed. Reload the page to read them.",
+    "account_changed": "Another account is signed in now. Reload the page.",
+    "unknown_setting": "Choose one of the listed settings.",
+    "allow_missing": "Choose a provider and enter an account.",
+    "revoke_invalid": "Enter a valid account to revoke.",
+    "revoke_no_google": "No approved Google account matched that email or ID.",
+    "revoke_no_discord": "No approved Discord account matched that ID.",
+    "revoke_owner": "Owner accounts can only be changed from the server CLI.",
+    "revoke_self": "You cannot revoke your own access from the browser.",
+    "owner_only": "Only the owner can manage the whitelist.",
+    "reset_window": "Choose a usage window or all counters.",
+    "reset_confirm": "Confirm the reset for everyone.",
+    "pause_missing": "Say whether to pause the account.",
+    "computer_unknown": "That computer is not signed in to this account.",
+    "device_gone": "That device is already signed out.",
+    "device_no_code": "No sign-in is waiting for that code.",
+    "device_wrong_codes": "Too many wrong codes. Sign out of the web chat and in again to try more.",
+    "device_most": "This account has the most computers it may have. Sign one out first.",
+    "device_busy": "Too many sign-ins are waiting. Try again in a minute.",
+    "revoked": "This account no longer has access. Ask the owner.",
+    "terms": "The terms of use changed. Open the web chat and accept them, then try again.",
+    "paused": "The owner paused this account. Ask the owner."
   }
 }

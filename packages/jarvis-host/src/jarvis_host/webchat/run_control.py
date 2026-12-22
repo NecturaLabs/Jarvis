@@ -8,6 +8,7 @@ The queue's routes add, edit, remove and send now a chat's waiting messages; whe
 import logging
 import sqlite3
 import time
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -23,6 +24,7 @@ from jarvis_host.webchat.chat import (
     transcript_folder,
 )
 from jarvis_host.webchat.images import MAX_IMAGES_PER_TURN, ImageUploadError, image_id
+from jarvis_host.webchat.profilefiles import held
 from jarvis_host.webchat.queue import MAX_QUEUED, Queued, QueueFullError, QueueView, compact_text
 from jarvis_host.webchat.run_meta import MAX_INPUT
 from jarvis_host.webchat.runs import BUSY_ELSEWHERE, NO_RUN
@@ -149,7 +151,9 @@ def chat_detail(
         }
     title, messages = found
     # Opening a quiet chat restores its transcript first, ready for the next request.
-    thaw_transcript(transcript_folder(history.file.parent) / f"{history.session(key)}{SUFFIX}")
+    root = history.file.parent
+    with suppress(OSError), held(root, transcript_folder(root), make=False) as transcripts:
+        thaw_transcript(transcripts / f"{history.session(key)}{SUFFIX}")
     detail: dict[str, object] = {"id": key, "title": title, "messages": messages}
     if effort := history.effort(key):
         detail["effort"] = effort

@@ -78,7 +78,7 @@ from jarvis_host.webchat.images import (
 )
 from jarvis_host.webchat.memories import Answer, forget_notes_reply, forget_reply, list_reply
 from jarvis_host.webchat.pagefiles import ASSET_DIR, ASSETS
-from jarvis_host.webchat.profile import SpotifyLink, change, preferences
+from jarvis_host.webchat.profile import NOT_DISCONNECTED, SpotifyLink, change, preferences
 from jarvis_host.webchat.run_control import Sender
 from jarvis_host.webchat.runs import BUSY_ELSEWHERE, RESTARTING
 from jarvis_host.webchat.services import ServiceMonitor, public_status
@@ -114,7 +114,8 @@ if TYPE_CHECKING:
 LOG = logging.getLogger(__name__)
 SPOTIFY_COOKIE = "jarvis-spotify"
 MAX_CONNECTIONS = 32 + gateway_socket.MAX_SOCKETS + MAX_DICTATIONS + MAX_WAKE_SESSIONS  # at once
-MAX_BODY = 64_000
+MAX_BODY: int = contract.LIMITS["json_body"]["bytes"]
+MAX_DEVICE_BODY: int = contract.LIMITS["json_body"]["device_bytes"]
 MAX_EDIT_BODY = MAX_EDIT_BYTES * 2 + 4096
 # Base64 of a 16 MiB document plus a bounded path and JSON envelope.
 MAX_DOCUMENT_BODY: int = 4 * ((contract.LIMITS["document"]["bytes"] + 2) // 3) + 4096
@@ -397,10 +398,8 @@ class Handler(HttpHandler):
             "terms": TERMS_VERSION,
             "consented": consented,
         }
-        cookies: tuple[str, ...] = ()
         if user is not None and (store := self._site.auth_store):
             store.saw_browser(self._session_key(), self.headers.get("User-Agent", ""))
-            cookies = self._kept_cookie()
         if user is not None and consented:
             root = self._history(self._profile(user)).file.parent
             payload["preferences"] = webprefs.read(root)
@@ -424,7 +423,8 @@ class Handler(HttpHandler):
                         user, params.get("chat", []), paged=params.get("paged") == ["1"]
                     )
                 )
-        self._json(payload, cookies=cookies)
+        # Last, because nothing may fail once it is noted that the browser gets it.
+        self._json(payload, cookies=self._kept_cookie() if user is not None else ())
 
     def _initial_workspace(
         self, user: Identity, keys: list[str], *, paged: bool = False
@@ -502,7 +502,7 @@ class Handler(HttpHandler):
                     bluetts=audio.bluetts if audio else None,
                     pockettts=audio.pockettts if audio else None,
                 )
-            except ConfigError:
+            except ConfigError, OSError:
                 self._error(HTTPStatus.CONFLICT, "These profile settings could not be read.")
                 return
             link = self._site.spotify
@@ -970,7 +970,7 @@ class Handler(HttpHandler):
     def _device_cli(self) -> None:
         """Answer the CLI's device sign-in routes: no cookie, no page origin (ADR 0061)."""
         try:
-            body = self._body(max_bytes=4096)
+            body = self._body(max_bytes=MAX_DEVICE_BODY)
         except ValueError, TypeError, TimeoutError:
             self._json({"error": "invalid_request"}, HTTPStatus.BAD_REQUEST)
             return
@@ -991,7 +991,7 @@ class Handler(HttpHandler):
         try:
             self._site.terms().accept(self._profile(user), body.get("version"))
         except ValueError:
-            self._error(HTTPStatus.CONFLICT, "The terms changed. Reload the page to read them.")
+            self._error(HTTPStatus.CONFLICT, contract.TEXTS["accounts"]["terms_changed"])
         else:
             self._json({})
 
@@ -1014,7 +1014,7 @@ class Handler(HttpHandler):
         elif provider == "discord":
             auth = self._site.auth
         if not session_key or auth is None or user.provider == provider:
-            self._error(HTTPStatus.BAD_REQUEST, "Choose another available sign-in method.")
+            self._error(HTTPStatus.BAD_REQUEST, contract.TEXTS["accounts"]["link_other"])
             return
         auth = replace(auth, redirect_uri=self._origin() + auth.callback)
         location, state = auth.begin(session_key)
@@ -1130,9 +1130,7 @@ class Handler(HttpHandler):
                 self._json({})
             return
         if self.path == "/spotify/disconnect" and site.spotify is not None and user.principal:
-            site.chat.stop_profile(profile)
-            site.spotify.disconnect(self._history(profile).file.parent)
-            self._json({})
+            self._disconnect_spotify(site.spotify, profile)
             return
         if self.path in run_control.ROUTES:
             if self.path in {"/api/steer", "/api/queue/add"}:
@@ -1152,6 +1150,15 @@ class Handler(HttpHandler):
             self._reply(body, request, profile, web_owner=user.owner)
         else:
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
+
+    def _disconnect_spotify(self, link: SpotifyLink, profile: str) -> None:
+        self._site.chat.stop_profile(profile)
+        try:
+            link.disconnect(self._history(profile).file.parent)
+        except OSError:
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, NOT_DISCONNECTED)
+        else:
+            self._json({})
 
     def _reply(
         self, body: dict[str, object], request: str, profile: str, *, web_owner: bool

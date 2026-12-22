@@ -19,7 +19,7 @@ import pytest
 from webchat_engine import Folders, ListModel, called, said, with_model
 
 from jarvis import config
-from jarvis.agent.constants import MAINTENANCE
+from jarvis.agent.constants import LOOKED_ENOUGH, MAINTENANCE
 from jarvis.audit import AuditLog
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.ratelimit import ActionRate
@@ -93,7 +93,8 @@ for line in sys.stdin:
             continue
         told = [call["name"], call["args"], call["heard"], call["marks"]]
         text = json.dumps(told[: 4 if call["marks"]["outside"] else 3])
-        say({"result": {"id": call["id"], "ok": True, "text": text, "origin": "web"}})
+        result = {"id": call["id"], "ok": "fail" not in call["args"], "text": text}
+        say({"result": {**result, "origin": call["args"].get("from", "web")}})
 """
 
 
@@ -305,6 +306,100 @@ def test_an_edit_or_command_waits_for_the_servers_yes(line: Line) -> None:
     assert other["id"] == "k3"
     assert len(model.scopes) == 1
     assert cast("dict[str, Any]", line.stats["intent"])
+
+
+def _limited(line: Line, **chat: int) -> None:
+    line.limits = Limits.from_config(config.Config(chat=config.ChatConfig.model_validate(chat)))
+
+
+def test_after_so_many_lookups_a_request_may_only_answer(line: Line) -> None:
+    _limited(line, max_lookups=1)
+    call = {"type": "tool_call", "call": "c1", "name": "tide_table", "args": {}}
+    check = {"type": "check", "id": "k1", "name": "run_command", "args": {"command": "ls"}}
+    plan = [
+        {**call, "id": "q1"},
+        {"wait": "tool_result"},
+        {**call, "id": "q2"},
+        {"wait": "tool_result"},
+        check,
+        {"wait": "checked"},
+        DONE,
+    ]
+    line.ask(*plan)
+    first, second = (m["result"] for m in line.told("tool_result"))
+    assert first["ok"] is True
+    assert (second["ok"], second["started"], second["text"]) == (False, False, LOOKED_ENOUGH)
+    assert line.told("checked")[0]["text"] == LOOKED_ENOUGH
+
+
+def test_a_thorough_request_may_look_up_more(line: Line) -> None:
+    _limited(line, max_lookups=1, thorough_lookups=2)
+    deep = called("tide_table", "c1", depth="thorough")
+    ask = {"type": "model_call", "id": "m1", "body": {"messages": [], "stream": True}}
+    call = {"type": "tool_call", "name": "tide_table"}
+    line.ask(
+        ask,
+        {"wait": "model_result"},
+        {**call, "id": "q1", "call": "c1", "args": {"depth": "thorough"}},
+        {"wait": "tool_result"},
+        {**call, "id": "q2", "call": "c2", "args": {}},
+        {"wait": "tool_result"},
+        {**call, "id": "q3", "call": "c3", "args": {}},
+        {"wait": "tool_result"},
+        DONE,
+        model=ListModel([deep]),
+    )
+    assert [m["result"]["ok"] for m in line.told("tool_result")] == [True, True, False]
+
+
+def _table(question: str, **args: object) -> dict[str, Any]:
+    name, call = "tide_table", f"c{question}"
+    return {"type": "tool_call", "id": question, "call": call, "name": name, "args": args}
+
+
+def test_lookups_under_way_count_and_the_next_waits_for_them(line: Line) -> None:
+    ended = {"wait": "tool_result"}
+    _limited(line, max_lookups=2)
+    line.ask(_table("q1"), _table("q2"), _table("q3"), ended, ended, ended, DONE)
+    results = {m["id"]: m["result"] for m in line.told("tool_result")}
+    assert [results[key]["ok"] for key in ("q1", "q2", "q3")] == [True, True, False]
+    assert results["q3"]["text"] == LOOKED_ENOUGH
+    audit = line.root / "profiles" / "p1" / "state" / "jarvis" / "audit.jsonl"
+    (capped,) = (
+        row for row in map(json.loads, audit.read_text().splitlines())
+        if row["event"] == "lookups_capped"
+    )  # fmt: skip
+    assert (capped["op"], capped["lookups"]) == ("tide_table", 2)
+    # Neither a look-up that failed nor what never left the PC takes a place.
+    line.ask(_table("q1", fail=1), _table("q2", **{"from": "own"}), _table("q3"), _table("q4"),
+             ended, ended, ended, ended, DONE)  # fmt: skip
+    assert [m["result"]["ok"] for m in line.told("tool_result")] == [False, True, True, True]
+
+
+def test_a_lookup_that_waits_can_be_withdrawn_and_no_question_is_asked_twice(line: Line) -> None:
+    _limited(line, max_lookups=1)
+    line.ask({**_table("q1"), "name": ""}, {"wait": "tool_result"}, DONE)  # answered as any other
+    withdraw = {"type": "cancel", "id": "q2"}
+    line.ask(_table("q1", wait=1), _table("q2"), withdraw, {"wait": "tool_result"}, DONE)
+    (told,) = line.told("tool_result")
+    assert (told["id"], told["result"]["started"]) == ("q2", False)
+    under_way = _table("q1", wait=1)
+    for asked in ([under_way, under_way], [under_way, _table("q2"), _table("q2")]):
+        with pytest.raises(WorkspaceError):
+            line.ask(*asked, {"wait": "tool_result"}, DONE)
+
+
+def test_lookups_are_counted_over_a_restart_until_the_user_says_more(line: Line) -> None:
+    _limited(line, max_lookups=1)
+    save = {"type": "checkpoint", "state": {"at": 1}}
+    line.ask(_table("q1"), {"wait": "tool_result"}, save, DONE)
+    kept = line.saved[-1]
+    ended = {"wait": "tool_result"}
+    line.ask(_table("q2"), ended, DONE, resume=kept)
+    assert line.told("tool_result")[0]["result"]["text"] == LOOKED_ENOUGH
+    said = ({"wait": "steer"}, {"type": "steered", "ids": ["1"]})
+    line.ask(*said, _table("q2"), ended, DONE, resume=kept, steering=_added("And at night?"))
+    assert line.told("tool_result")[0]["result"]["ok"] is True
 
 
 def test_tools_that_ended_answer_the_next_call_too(line: Line) -> None:

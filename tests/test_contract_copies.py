@@ -33,6 +33,10 @@ SENTENCE = 30  # characters from which words are a sentence that only one langua
 SENTENCE_WORDS = 5
 # Sentences written out in two languages, for the next reader to move into the contracts. None now.
 SHARED_SENTENCES = 0
+# Until the Python half of the web server goes (ADR 0070), both halves run the same SQL on the same
+# files. That is code, not words: `test_webchat_front_accounts.py` compares what the two do.
+SQL_OF_BOTH_SERVERS = "host-rs/web/src/store/"
+_SQL = re.compile(r"\s*(?:SELECT|INSERT|UPDATE|DELETE)\s.*\b(?:FROM|INTO|SET)\s", re.DOTALL)
 # Words of a name that say how a number is counted, not what it is about.
 UNITS = {"bytes", "characters", "chars", "s", "ms", "hz", "max", "min", "default", "of", "per"}
 # Constants with the number and a word of a contract that are about something else, and what. Each
@@ -111,6 +115,10 @@ def _plain(words: str) -> str:
     return " ".join(words.split()).casefold()
 
 
+def _is_shared_sql(file: Path, words: str) -> bool:
+    return _name(file).startswith(SQL_OF_BOTH_SERVERS) and _SQL.match(words) is not None
+
+
 @functools.cache
 def _sentences() -> dict[str, dict[str, str]]:
     """Return the sentences of each language, each with the last file that holds it."""
@@ -119,7 +127,9 @@ def _sentences() -> dict[str, dict[str, str]]:
             words: _name(file)
             for file in files
             if not _tests(file)
-            for words in map(_plain, _strings(file))
+            for words in (
+                _plain(words) for words in _strings(file) if not _is_shared_sql(file, words)
+            )
             if len(words) >= SENTENCE and words.count(" ") >= SENTENCE_WORDS - 1
         }
         for side, files in CODE.items()
@@ -174,6 +184,15 @@ def test_no_sentence_is_written_in_two_languages() -> None:
         for words in said[one].keys() & said[other].keys()
     }
     assert len(shared) <= SHARED_SENTENCES, f"write these once, in contracts/texts.json: {shared}"
+
+
+def test_only_sql_of_the_shared_stores_may_be_in_both() -> None:
+    store, api = (ROOT / "host-rs/web/src" / name for name in ("store/access.rs", "api/own.rs"))
+    sql = "DELETE FROM flow WHERE expires <= ?"
+    assert _is_shared_sql(store, sql)
+    assert not _is_shared_sql(api, sql)
+    assert not _is_shared_sql(store, "Select another account from the list, then try again.")
+    assert not _is_shared_sql(store, "Update your settings and set a name for this computer.")
 
 
 def test_no_sentence_of_the_contracts_is_typed_again() -> None:
