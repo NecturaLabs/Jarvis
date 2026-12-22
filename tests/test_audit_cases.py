@@ -4,9 +4,10 @@
 the same file is in `cli-rs/local/src/auditlog.rs`.
 """
 
+import functools
 import json
 import operator
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -35,10 +36,23 @@ def test_events_are_written_as_the_shared_cases_say(tmp_path: Path, words: str) 
     assert written == [case[words] for case in CASES["events"]]
 
 
-def test_the_time_of_an_event_is_read_as_the_shared_cases_say() -> None:
-    for case in CASES["times"]:
-        when = audit._written_at(case["line"].encode())
-        assert when == (case["when"] and datetime.fromisoformat(case["when"])), case
+@pytest.mark.parametrize("case", CASES["times"], ids=operator.itemgetter("line"))
+def test_the_time_of_an_event_is_read_as_the_shared_cases_say(
+    tmp_path: Path, case: dict[str, Any]
+) -> None:
+    older = tmp_path / "audit.jsonl.1"
+    when = datetime.fromisoformat(case["when"]) if case["when"] else None
+    # An event stays until the moment it is a day old. One without a time stays for good.
+    for late, stays in ((timedelta(0), True), (timedelta(microseconds=1), when is None)):
+        older.write_text(case["line"] + "\n", encoding="utf-8")
+        now = (when or NOW) + timedelta(days=1) + late
+        log = audit.AuditLog(
+            tmp_path / "audit.jsonl",
+            privacy=PrivacyConfig(keep_days=1),
+            clock=functools.partial(lambda at: at, now),
+        )
+        log.expire()
+        assert older.exists() == stays
 
 
 @pytest.mark.parametrize("case", CASES["logs"], ids=operator.itemgetter("what"))
