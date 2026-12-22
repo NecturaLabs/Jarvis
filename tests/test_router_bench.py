@@ -138,7 +138,7 @@ def test_a_case_names_only_tools_that_exist() -> None:
 
 def test_each_expected_tool_is_offered_on_every_channel_of_its_case(tmp_path: Path) -> None:
     cases = load_cases(CASES_FILE)
-    for channel in ("voice", "chat"):
+    for channel in router_bench.CHANNELS:
         with router_bench.isolated(tmp_path / channel), router_bench.offering_everything():
             session = router_bench.make_session(
                 config.Config(),
@@ -151,7 +151,7 @@ def test_each_expected_tool_is_offered_on_every_channel_of_its_case(tmp_path: Pa
             if channel in case.channels:
                 wanted = {w.tool for alternatives in case.expect for w in alternatives}
                 assert wanted <= offered, (channel, case.id, wanted - offered)
-            else:
+            elif channel != "web":  # which offers most of what the cases of the others ask for
                 # A case left out of a channel is one its tools are not offered on.
                 wanted = {w.tool for alternatives in case.expect for w in alternatives}
                 assert not wanted <= offered, (channel, case.id)
@@ -1548,3 +1548,17 @@ def test_process_stub_ranks_programs_without_inventing_a_target_pid() -> None:
     assert "editor" in memory.text
     assert "encoder" not in memory.text
     assert "PID 4242" in find({"name": "editor"}).text
+
+
+def test_the_web_channel_is_what_jarvis_web_sends(tmp_path: Path) -> None:
+    web = Variant("web", "all")
+    with router_bench.isolated(tmp_path), router_bench.offering_everything():
+        session = router_bench.make_session(config.Config(), ScriptedModel([]), web, tmp_path)
+    create, sites = session.registry.get("artifact_create"), session.registry.get("site_manage")
+    assert create
+    assert sites
+    assert "part" in create.parameters["properties"]  # Jarvis Web's own guard around it
+    assert "pc_shell" not in session.registry.names()
+    assert create.run({"title": "x", "category": "notes", "kind": "report"}).ok  # a stub
+    assert not list(tmp_path.rglob("*.html"))
+    assert [call.tool for call in session.ran] == ["artifact_create"]

@@ -30,7 +30,7 @@ is judged here too, with `tools/prompt_size.py` for its size.
   plays no sound and each case runs in an empty home folder.
 - Pass the key with `--key-file`, never `--key`: a key on the command line is visible to other users of the PC.
   Write results to a temporary folder outside the repository.
-- The run is long (over 300 cases, three runs each, two channels). While changing a prompt, iterate on
+- The run is long (over 300 cases, three runs each, two channels, and Jarvis Web with every tool). While changing a prompt, iterate on
   `--split dev --only GROUP --channel voice`; run the whole set once, at the end, for the gate.
 - Each case's home holds three invented long-term memories (`KEPT` in `tools/router_bench.py`, [3] being the bike
   lock one the `memory_search` stub lists), and `memory_save` and `memory_forget` keep their real `prepare`: a
