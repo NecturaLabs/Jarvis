@@ -54,7 +54,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
-      - "tests/test_ctl_program.py"
+      - "tests/test_ctl_*.py"
       - "tests/rust_*.py"
       - "tests/scripted_program.py"
       - "tests/test_engine*.py"
@@ -104,7 +104,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
-      - "tests/test_ctl_program.py"
+      - "tests/test_ctl_*.py"
       - "tests/rust_*.py"
       - "tests/scripted_program.py"
       - "tests/test_engine*.py"
@@ -182,7 +182,7 @@ jobs:
       - name: jarvisctl's program beside Python's commands
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
-        run: uv run --no-sync pytest -q tests/test_ctl_program.py
+        run: uv run --no-sync pytest -q tests/test_ctl_*.py
 
       - name: The web tools' tests, with the program at the network
         env:

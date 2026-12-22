@@ -20,6 +20,7 @@ pub struct Line {
     /// What `pause`, `resume` and `hush` say.
     pub control: HashMap<String, String>,
     pub archive: Archive,
+    pub memory: Memory,
     pub groups: Vec<Group>,
     /// The last lines of the list of commands.
     pub closing: Vec<String>,
@@ -50,6 +51,16 @@ pub struct Archive {
     /// The events of the voice service that end a spoken conversation.
     pub voice_ends: Vec<String>,
     pub readme: Vec<String>,
+    pub said: HashMap<String, String>,
+}
+
+/// What `memory` says.
+#[derive(Deserialize)]
+pub struct Memory {
+    /// So many memories are shown of a longer list.
+    pub newest: usize,
+    /// What is typed to forget.
+    pub yes: Vec<String>,
     pub said: HashMap<String, String>,
 }
 
@@ -116,6 +127,12 @@ pub struct Argument {
     pub help: String,
 }
 
+impl Argument {
+    fn allows(&self, value: &str) -> bool {
+        self.choices.is_empty() || self.choices.iter().any(|choice| choice == value)
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Takes {
@@ -161,6 +178,23 @@ impl Command {
     pub fn action(&self, name: &str) -> Option<&Command> {
         named(name, &self.actions.as_ref()?.of)
     }
+
+    /// The argument that a word belongs to by its place, after what was given before it.
+    ///
+    /// Words for places that need not be filled stand together, before any option: which place one
+    /// gets elsewhere is for Python to say.
+    fn placed<'a>(
+        &self,
+        word: &'a str,
+        given: &[(&str, Option<&str>)],
+    ) -> Option<(&Argument, &'a str)> {
+        let filled = |one: &Argument| given.iter().any(|(name, _)| *name == one.name);
+        let mut places = self.arguments.iter().filter(|one| one.options.is_empty());
+        let next = places.find(|one| one.takes == Some(Takes::Any) || !filled(one))?;
+        let needed = next.takes == Some(Takes::One);
+        let after_option = given.iter().any(|(name, _)| name.starts_with('-'));
+        ((needed || !after_option) && next.allows(word)).then_some((next, word))
+    }
 }
 
 /// A line that is written out in full: its command, and the options with their values.
@@ -190,12 +224,8 @@ impl<'a> Asked<'a> {
                 continue;
             }
             if !word.starts_with('-') {
-                let mut placed = command.arguments.iter();
-                let next = placed.find(|one| {
-                    let is_free = !given.iter().any(|(name, _)| *name == one.name);
-                    one.options.is_empty() && one.takes == Some(Takes::One) && is_free
-                })?;
-                given.push((&*next.name, Some(word)));
+                let (next, value) = command.placed(word, &given)?;
+                given.push((&*next.name, Some(value)));
                 continue;
             }
             let (option, value) = match word.split_once('=') {
@@ -210,10 +240,7 @@ impl<'a> Asked<'a> {
                 (Some(Takes::One), None) => Some(words.next_if(|word| !word.starts_with('-'))?),
                 _ => return None,
             };
-            let allowed = value.is_none_or(|value| {
-                known.choices.is_empty() || known.choices.iter().any(|choice| choice == value)
-            });
-            if !allowed {
+            if !value.is_none_or(|value| known.allows(value)) {
                 return None;
             }
             given.push((option, value));
@@ -233,6 +260,12 @@ impl<'a> Asked<'a> {
     pub fn value(&self, option: &str) -> Option<&'a str> {
         let mut given = self.given.iter().rev();
         given.find(|(name, _)| *name == option)?.1
+    }
+
+    /// All the values of an option, or the words in a place that takes several.
+    pub fn values(&self, option: &str) -> Vec<&'a str> {
+        let given = self.given.iter().filter(|(name, _)| *name == option);
+        given.filter_map(|(_, value)| *value).collect()
     }
 
     /// Whether any option but the one for an agent is given.

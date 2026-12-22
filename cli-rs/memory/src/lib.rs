@@ -70,9 +70,11 @@ impl std::error::Error for Error {}
 impl From<rusqlite::Error> for Error {
     /// SQLite's own words for the code: its longer message can repeat a part of what was asked.
     fn from(error: rusqlite::Error) -> Self {
-        let why = match error.sqlite_error() {
-            Some(error) => error.to_string(),
-            None => "it holds something else than memories".to_owned(),
+        let said = error.sqlite_error().map(ToString::to_string);
+        let why = match &said {
+            // "Error code 5: database is locked": the number says nothing to a user.
+            Some(said) => said.split_once(": ").map_or(&**said, |(_, why)| why),
+            None => "it holds something else than memories",
         };
         Self::File(format!("the memory file could not be used ({why})"))
     }

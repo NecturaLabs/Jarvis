@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from jarvis import cliout, config, paths
-from jarvis.longterm.store import MemoryStore
+from jarvis.longterm.store import MemoryStore, StoreError
 from jarvis_host.cli import main
 
 if TYPE_CHECKING:
@@ -416,6 +416,28 @@ def test_a_change_made_here_is_audited_by_number_and_never_by_text() -> None:
     ]
     assert "Okafor" not in written
     assert "neighbour" not in written
+
+
+def test_what_is_forgotten_before_one_fails_is_audited(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _store().save(DENTIST)
+    _store().save(KEY)
+    forget = MemoryStore.forget
+
+    def fails(store: MemoryStore, number: int, *, revision: int, stamp: str) -> object:
+        if number == 2:
+            message = "the file is busy"
+            raise StoreError(message)
+        return forget(store, number, revision=revision, stamp=stamp)
+
+    monkeypatch.setattr(MemoryStore, "forget", fails)
+
+    assert main(["memory", "forget", "1", "2", "--yes"]) == 1
+
+    assert "could not be used: the file is busy" in capsys.readouterr().err
+    (event,) = map(json.loads, paths.audit_file().read_text(encoding="utf-8").splitlines())
+    assert (event["event"], event["ids"]) == ("memory_forgotten", [1])
 
 
 # --- a file that cannot be used ---------------------------------------------------------------

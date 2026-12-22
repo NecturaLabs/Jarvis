@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use crate::{
     archive, control, forget, help, journal,
     line::{Asked, LINE},
-    logs, overview, shown, status,
+    logs, memory, overview, shown, status,
 };
 
 /// Python in its environment.
@@ -98,6 +98,7 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
                     | "hush"
                     | "archive"
                     | "forget"
+                    | "memory"
             ) && current(environment);
             return knows.then(|| command(&asked, wanted, &environment.join(PYTHON)))?;
         }
@@ -173,6 +174,7 @@ fn command(asked: &Asked, wanted: bool, python: &Path) -> Option<Answer> {
         }
         "archive" => archive::answer(asked, agent, &state).map(|said| Answer::Said(said, 0)),
         "forget" if asked.has("--everything") && !agent => forget::answer(&state, python),
+        "memory" => memory::answer(asked, agent, &state),
         "status" => {
             let (said, code) = status::answer(asked, agent, python)?;
             Some(Answer::Said(said, code))

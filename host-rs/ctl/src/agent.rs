@@ -29,6 +29,15 @@ pub fn lines(command: &str, said: &str, code: u8) -> String {
     written(command, Map::new(), code, Map::from_iter(after))
 }
 
+/// The answer of a command that said something to people as errors, with its own fields when it did
+/// its work all the same.
+pub fn told(command: &str, fields: Map<String, Value>, errors: &[String], code: u8) -> String {
+    let lines = errors.iter().flat_map(|error| error.split(BREAKS));
+    let lines: Vec<_> = lines.filter(|line| !strip(line).is_empty()).collect();
+    let after = (!lines.is_empty()).then(|| ("errors".to_owned(), lines.into()));
+    written(command, fields, code, after.into_iter().collect())
+}
+
 fn written(
     command: &str,
     before: Map<String, Value>,

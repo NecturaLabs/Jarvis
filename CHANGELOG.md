@@ -253,6 +253,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   else as before, also when that program is missing or does not run. Ctrl+C now ends `pause`, `resume` and `hush` at once
   when the voice service does not answer. The same program writes `archive`, and one that is broken off leaves no file. It
   does `forget --everything`, too, which no longer follows a linked `sandbox` folder to the transcripts there.
+- `jarvisctl memory` is answered by the Rust program too, with the same words, exit codes and `--agent` line. When one of
+  several memories cannot be forgotten, the audit log now names those that were; before, it named none.
 - The terminal client keeps its audit log as the host does. `privacy.keep_days` (30 by default) and
   `privacy.audit_text` now apply to it. A log that reaches 5 MB is moved aside, with five older ones kept, which
   `jarvis archive` and `jarvis forget` include. Two clients never write at once, and secrets in an event are masked.

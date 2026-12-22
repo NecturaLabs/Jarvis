@@ -10,9 +10,9 @@ none (`--topics`).
 
 import sys
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Final
 
-from jarvis import cliout, config, paths
+from jarvis import cliout, config, contract, paths
 from jarvis.audit import AuditLog
 from jarvis.longterm.store import (
     MAX_ITEMS,
@@ -28,12 +28,15 @@ if TYPE_CHECKING:
     import argparse
     from collections.abc import Sequence
 
-SHOWN = 20  # memories a plain listing shows; `--all` shows every one
-YES = frozenset({"y", "yes"})
-MARK_STAYS = (
-    "still marked as saved beside outside text: some of its old words or topics were kept. "
-    "New words with other topics (`--topics WORDS`, or `--topics ''`) take the mark off."
-)
+# What it says, and `host-rs/ctl/src/memory.rs`, which answers when it is there.
+_MEMORY: Final[dict[str, Any]] = contract.jarvisctl()["memory"]
+SHOWN: Final[int] = _MEMORY["newest"]  # a plain listing shows these; `--all` shows every one
+YES: Final = frozenset(_MEMORY["yes"])
+
+
+def _said(name: str, **about: object) -> str:
+    text: str = _MEMORY["said"][name]
+    return text.format(**about)
 
 
 def _audit(event: str, **fields: object) -> None:
@@ -48,15 +51,20 @@ def _day(when: float) -> str:
 
 
 def _line(memory: Memory) -> str:
-    extras = [f"topics: {', '.join(memory.topics)}"] if memory.topics else []
+    extras = [_said("topics", topics=", ".join(memory.topics))] if memory.topics else []
     if memory.outside:
-        extras.append("saved beside outside text")
-    tail = f"  ({'; '.join(extras)})" if extras else ""
-    return f"[{memory.id}] {_day(memory.changed)}  {memory.text}{tail}"
+        extras.append(_said("outside"))
+    tail = _said("extras", extras="; ".join(extras)) if extras else ""
+    return _said("line", id=memory.id, day=_day(memory.changed), text=memory.text) + tail
 
 
 def _fail(what: str, fix: str = "") -> None:
     print(cliout.check(what, fix, ok=False, stream=sys.stderr), file=sys.stderr)
+
+
+def _wrong(name: str, **about: object) -> None:
+    """Say what is wrong, with how to mend it."""
+    _fail(_said(name, **about), _said(f"{name}_fix", **about))
 
 
 def _numbers(values: Sequence[str]) -> list[int] | None:
@@ -69,27 +77,20 @@ def _list(store: MemoryStore, args: argparse.Namespace) -> int:
     count = store.count()
     if args.unused is not None:
         found = store.unused(args.unused)
-        head = f"{len(found)} of {count} not used in {args.unused} days, longest unused first:"
-        lines = [f"{_line(memory)}  last used {_day(memory.used)}" for memory in found]
+        head = _said("unused", found=len(found), count=count, days=args.unused)
+        lines = [_line(memory) + _said("last_used", day=_day(memory.used)) for memory in found]
     elif args.action == "search":
         found = store.search(" ".join(args.values), MAX_ITEMS)
-        head = (
-            f"The best {len(found)} of {count} share a word with it (a search reaches that far):"
-            if len(found) >= SEARCH_DEPTH
-            else f"{len(found)} of {count} share a word with it, best match first:"
-        )
+        name = "search_whole" if len(found) >= SEARCH_DEPTH else "search"
+        head = _said(name, found=len(found), count=count)
         lines = [_line(memory) for memory in found]
     else:
         found = store.newest(MAX_ITEMS if args.all else SHOWN)
-        head = (
-            f"{count} kept, newest first:"
-            if len(found) == count
-            else (f"The newest {len(found)} of {count} (`--all` lists every one):")
-        )
+        head = _said("all" if len(found) == count else "newest", found=len(found), count=count)
         lines = [_line(memory) for memory in found]
     args.memory_answer = {"count": count, "memories": [memory.entry() for memory in found]}
     if not count:
-        print(cliout.note("Long-term memory holds nothing yet."))
+        print(cliout.note(_said("nothing")))
         return 0
     print(head)
     for line in lines:
@@ -102,16 +103,16 @@ def _refused(count: int, args: argparse.Namespace) -> int:
     if args.yes:
         return 0
     if cliout.agent_mode(asked=getattr(args, "agent", False)):
-        _fail("forget asks at the terminal, and nobody is there", "add --yes to forget unasked")
+        _wrong("nobody")
         return 2
-    what = "this memory" if count == 1 else f"these {count} memories"
+    what = _said("one" if count == 1 else "several", count=count)
     try:
-        typed = input(f"Forget {what} for good? [y/N] ")
+        typed = input(_said("ask", what=what))
     except EOFError:
         typed = ""
     if typed.strip().lower() in YES:
         return 0
-    print("Nothing was forgotten.")
+    print(_said("not_forgotten"))
     return 1
 
 
@@ -120,38 +121,42 @@ def _dropped(store: MemoryStore, memory: Memory) -> bool:
     try:
         store.forget(memory.id, revision=memory.revision, stamp=memory.stamp)
     except LookupError, ChangedError:
-        _fail(f"memory [{memory.id}] changed meanwhile and was kept", "look at it again")
+        _wrong("changed", id=memory.id)
         return False
-    print(cliout.check(f"forgot [{memory.id}]", ok=True))
+    print(cliout.check(_said("forgot", id=memory.id), ok=True))
     return True
 
 
 def _left(store: MemoryStore) -> bool:
     """Say when a copy from before could not be deleted, which may hold what is gone."""
     if left := store.drop_copy():
-        _fail(left, "delete that file")
+        _fail(left, _said("copy_fix"))
     return bool(left)
 
 
 def _forget(store: MemoryStore, args: argparse.Namespace) -> int:
     numbers = _numbers(args.values)
     if numbers is None:
-        _fail("forget takes the numbers of the memories", "jarvisctl memory forget 12 15")
+        _wrong("forget_numbers")
         return 2
     found = [(number, store.get(number)) for number in dict.fromkeys(numbers)]
     missing = [number for number, memory in found if memory is None]
     if missing:
-        _fail(f"there is no memory {', '.join(f'[{n}]' for n in missing)}", "jarvisctl memory")
+        _wrong("missing", ids=", ".join(f"[{number}]" for number in missing))
         return 1
     kept = [memory for _number, memory in found if memory is not None]
     for memory in kept:
         print(_line(memory))
     if code := _refused(len(kept), args):
         return code
-    gone = [memory.id for memory in kept if _dropped(store, memory)]
-    left = _left(store) if gone else False
-    if gone:
-        _audit("memory_forgotten", ids=gone)
+    gone: list[int] = []
+    left = False
+    try:
+        gone += (memory.id for memory in kept if _dropped(store, memory))
+    finally:  # also when a later one fails
+        if gone:
+            left = _left(store)
+            _audit("memory_forgotten", ids=gone)
     args.memory_answer = {"forgotten": gone, "count": store.count()}
     return 0 if len(gone) == len(kept) and not left else 1
 
@@ -159,12 +164,12 @@ def _forget(store: MemoryStore, args: argparse.Namespace) -> int:
 def _not_corrected(old: Memory, why: Exception) -> int:
     """Say why memory `old` kept its words, and return the exit code for it."""
     if isinstance(why, SecretError):
-        _fail(f"long-term memory never keeps a secret, and {why}")
+        _fail(_said("secret", why=why))
         return 1
     if isinstance(why, ValueError):
         _fail(str(why))
         return 2
-    _fail(f"memory [{old.id}] changed meanwhile and was kept", "look at it again")
+    _wrong("changed", id=old.id)
     return 1
 
 
@@ -172,13 +177,11 @@ def _correct(store: MemoryStore, args: argparse.Namespace) -> int:
     numbers = _numbers(args.values[:1])
     text = " ".join(args.values[1:])
     if numbers is None or not text.strip():
-        _fail(
-            "correct takes a memory's number and its new text", 'jarvisctl memory correct 12 "..."'
-        )
+        _wrong("correct_what")
         return 2
     old = store.get(numbers[0])
     if old is None:
-        _fail(f"there is no memory [{numbers[0]}]", "jarvisctl memory")
+        _wrong("missing", ids=f"[{numbers[0]}]")
         return 1
     topics = None if args.topics is None else [t.strip() for t in args.topics.split(",")]
     try:
@@ -190,12 +193,12 @@ def _correct(store: MemoryStore, args: argparse.Namespace) -> int:
     kept = saved.memory
     assert kept is not None  # ruff: ignore[assert] - a correction names the memory it left
     if saved.status == "known":
-        _fail(f"memory [{kept.id}] already says that; nothing was changed")
+        _fail(_said("known", id=kept.id))
         return 1
     _audit("memory_corrected", ids=[kept.id])
-    print(cliout.check(f"memory {_line(kept)}", ok=True))
+    print(cliout.check(_said("corrected", line=_line(kept)), ok=True))
     if kept.outside:
-        print(cliout.note(MARK_STAYS))
+        print(cliout.note(_said("mark_stays")))
     args.memory_answer = {"corrected": kept.entry()}
     return 1 if _left(store) else 0
 
@@ -205,15 +208,15 @@ def command(args: argparse.Namespace) -> int:
     store = MemoryStore(paths.memory_file())
     run = {"forget": _forget, "correct": _correct}.get(args.action, _list)
     if run is _list and args.action == "list" and args.values:
-        _fail("list takes no words", "jarvisctl memory search WORDS")
+        _wrong("list_words")
         return 2
     if args.topics is not None and run is not _correct:
-        _fail("--topics goes with correct", 'jarvisctl memory correct 12 "..." --topics "a, b"')
+        _wrong("topics_alone")
         return 2
     try:
         return run(store, args)
     except StoreError as exc:
-        _fail(f"long-term memory could not be used: {exc}", f"check {paths.memory_file()}")
+        _wrong("cannot_use", why=exc, file=paths.memory_file())
         return 1
 
 
