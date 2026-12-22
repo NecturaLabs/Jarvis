@@ -34,7 +34,8 @@ See [ADR 0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md
 Paths are relative to either Python package.
 
 - The terminal client is `cli-rs/`, a separate Rust program ([its README](../cli-rs/README.md),
-  [ADR 0065](adr/0065-native-client.md)). Nothing here is part of it.
+  [ADR 0065](adr/0065-native-client.md)). Its agent is the crate [`cli-rs/engine/`](../cli-rs/engine/README.md).
+  Nothing here is part of either.
 - `client/` holds the web chat's document tools: `document_tools.py`, `documents.py`, `document_create.py`,
   `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists the web lookups a gateway accepts.
 - `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and

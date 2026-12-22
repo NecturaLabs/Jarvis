@@ -41,7 +41,8 @@ Start in a disposable project and profile. With a configured gateway, interactiv
 `jarvis-rs acp` from an editor. Settings, trust and sessions saved by the retired Python
 CLI carry over.
 
-The [terminal](terminal/README.md) keeps chat on a temporary screen and
+The [engine](engine/README.md) carries out each request and asks the client for
+everything outside it. The [terminal](terminal/README.md) keeps chat on a temporary screen and
 prints the transcript on exit. A line-based reader is also available.
 The [local tools](local/README.md) apply the project's
 permissions before reading or changing files. Document tools write a new
