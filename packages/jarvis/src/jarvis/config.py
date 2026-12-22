@@ -883,11 +883,10 @@ class FilesConfig(_Section):
     The roots are the whole PC. Omarchy's own folder (`/usr/share/omarchy`) is never written.
     Secrets (keys, tokens, browser profiles, Jarvis's own state) are never read or written,
     whatever the roots; `deny` adds names, paths under home or absolute paths to that list
-    (shell-style patterns such as `diary*`, `~/.config/app` or `/data/finance`). Hidden files
-    and folders under home (shell history, app logins, caches) are not read unless
-    `hidden_allow` names them; by default it opens the desktop's own settings. Writing never
-    touches a hidden file or folder. The `workspace` is Jarvis's own folder, always readable and
-    writable (ADR 0025): what Jarvis makes without a path goes there.
+    (patterns such as `diary*`, `~/.config/app` or `/data/finance`). Hidden files and folders
+    under home (shell history, app logins, caches) are never written, and read only if
+    `hidden_allow` names them; by default it opens the desktop's own settings. The `workspace`
+    (ADR 0025) is Jarvis's own folder, always open: what it makes without a path goes there.
     """
 
     read_roots: list[RootPath] = Field(default_factory=lambda: ["/"])
