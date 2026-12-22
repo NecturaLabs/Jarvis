@@ -21,8 +21,8 @@ use signal_hook::{consts::SIGINT, flag, iterator::Signals};
 
 use crate::{logs, status};
 
-const JARVIS: &str = "jarvis.service";
-const STRATA: &str = "jarvis-strata.service";
+pub const JARVIS: &str = "jarvis.service";
+pub const STRATA: &str = "jarvis-strata.service";
 const SPEECH: &str = "jarvis-speech.service";
 const FIELDS: &str = "MESSAGE,PRIORITY,_SYSTEMD_USER_UNIT,USER_UNIT,COREDUMP_USER_UNIT";
 /// How the lines of an error in Python begin.
