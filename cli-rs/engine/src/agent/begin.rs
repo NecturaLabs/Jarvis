@@ -125,6 +125,8 @@ impl<H: Host> Runtime<H> {
         progress.state = Turn {
             interactive_auto: self.interactive_auto(),
             media: submission.originals,
+            given: self.given.clone(),
+            pictures: !submission.pictures.is_empty(),
             outside: references.to_vec(),
             ..Turn::default()
         };
@@ -151,6 +153,7 @@ impl<H: Host> Runtime<H> {
         let first = self.first_message(&progress.prompt, &submission.pictures)?;
         progress.messages.push(first);
         progress.guard = claims::Guard::after(self.host.conversation().turns());
+        progress.guard.given = self.given.clone();
         if let Some((args, result)) = progress.ran.take() {
             progress.prompt = format!("{input}\n\n{TYPED_COMMAND}");
             progress.messages[WORK_BEGINS - 1]["content"] = json!(progress.prompt);

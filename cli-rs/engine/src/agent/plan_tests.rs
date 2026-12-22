@@ -22,6 +22,7 @@ fn denying(tool: &str) -> Settings {
 /// What an editor's request is offered without project access, less one denied tool.
 fn offered(denied: &str) -> Vec<Value> {
     tools::schemas(
+        &Given::default(),
         &denying(denied),
         "read_only",
         false,
@@ -430,6 +431,7 @@ fn direct_guides_require_both_permissions_and_project_access_in_every_mode() {
                 (&script, true),
             ] {
                 let schemas = tools::schemas(
+                    &Given::default(),
                     &settings,
                     mode,
                     access,

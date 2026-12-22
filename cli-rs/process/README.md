@@ -93,7 +93,8 @@ A tool call longer than that is refused and the model is told. Any other message
 with the code `too_large`, and the process takes the next one.
 
 At the end of its input, or on SIGTERM, the process stops its commands and exits. It sends only a `finish` with the
-code `ended` then: no checkpoint, result or event, and no answer to an open question. If a `stop` or `revoked`
+code `ended` then: no checkpoint, result or event, and no answer to an open question. The one exception is the `audit`
+of a command or edit that had begun here, as nobody else knows of it. If a `stop` or `revoked`
 came first, `finish` says so instead, and nothing may take the request up again.
 
 ## A request
@@ -110,6 +111,15 @@ came first, `finish` says so instead, and nothing may take the request up again.
   that could never be used is refused with what it lacks: tools in optional groups need `use_tools`, the document tools need
   `read_file`, `write_file`, `run_command` and the ability `documents`, previews need `preview_open` and a tool for files, and
   `remember` needs `saves_notes`.
+- **A `definition`** in a tool describes one that the catalog does not have, or has in other words. It has the fields of an
+  entry of [`catalog.json`](../../contracts/catalog.json): `schema` (handed to the model unchanged), `group`, `effect`,
+  `targets` and `verbatim`. Without `targets`, every free text is one, except choices from a list and `verbatim`,
+  the work itself. `origin` says where the results come from: `own` is Jarvis's own text, `file` and `shell` are the user's
+  files and commands, any other word is text from outside, and so is a result without it. Such a tool runs only
+  `there`, and the engine keeps to the same rules with it: arguments, modes, approvals, targets and restarts. A
+  schema it cannot check is refused. It cannot stand for `use_tools`, `todo_write` or `no_action`.
+- **`pictures`** in the result of a defined tool, as PNG, JPEG, WebP or GIF `data:` URLs, are shown to the model if the
+  request has the ability `pictures` and `vision`, up to six in one step. They count as text from outside.
 - **Abilities** are off unless named ([`abilities.rs`](../engine/src/abilities.rs)).
 - **Modes** are `ask`, `auto_edit`, `plan`, `read_only` and `yolo`. **Efforts** are `none`, `low`, `medium` and `high`.
 - **Instructions, notes and the chat** come from the other side only. The process reads none from the folder.

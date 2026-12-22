@@ -1826,6 +1826,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Security
 
+- The CLI no longer deletes a remote file, changes a site or plays music under a name that only a web page or another
+  outside text gave, not even after a yes. Say the name yourself and it does. Jarvis on the PC already worked this way.
+- The CLI saves no note from a request with a picture unless you wrote the note's words yourself, because the words in a
+  picture cannot be compared with it.
 - ONNX Runtime's usage reporting is off in Jarvis. Microsoft's library, which runs the voices and the wake
   words, came with it switched on: it kept a device ID and a queue of events in
   `~/.cache/Microsoft/DeveloperTools/.onnxruntime` and could upload them. The events name the system, its

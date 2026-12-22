@@ -9,7 +9,8 @@ use anyhow::{Context, Result, bail, ensure};
 use jarvis_engine::{
     Conversation, Submission,
     agent::{Asked, Runtime, Since, Unreadable, shorten},
-    tools,
+    conversation::chat_field,
+    given::{Given, OWN},
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -21,8 +22,6 @@ use std::{
     },
 };
 
-/// The engine answers these itself.
-const OWN: [&str; 3] = ["no_action", "todo_write", "use_tools"];
 /// Boundaries of this process never fall away, so the mode that lifts them does not exist here.
 const MODES: [&str; 5] = ["ask", "auto_edit", "plan", "read_only", "yolo"];
 
@@ -73,7 +72,8 @@ fn prepare(
                 .all(|b| b.is_ascii_lowercase()),
         "Name what text from outside is called"
     );
-    let here = offered(&start.tools, place)?;
+    let given = defined(&mut start.tools)?;
+    let here = offered(&start.tools, &given, place)?;
     let conv = conversation(&mut start)?;
     let (input, typed, outside) = words(&start.parts)?;
     let ask = Ask {
@@ -88,6 +88,7 @@ fn prepare(
     let (window, vision, model) = (start.window, start.vision, start.model.clone());
     let host = Program::new(start, here, conv, place, &abilities, link.clone())?;
     let mut rt = Runtime::new(host, abilities, &mode, &effort);
+    rt.given = given;
     if let Some((name, needs)) = rt.unusable() {
         bail!("Tool {name:?} is offered but needs {needs}");
     }
@@ -109,13 +110,29 @@ fn taken_up(resume: Resume) -> (Value, Since) {
     (resume.checkpoint, since)
 }
 
+/// The tools that the other side defines. They run nowhere else.
+fn defined(offers: &mut [Offer]) -> Result<Given> {
+    let mut all = vec![];
+    for offer in offers {
+        if let Some(definition) = offer.definition.take() {
+            ensure!(
+                offer.runs == Side::There,
+                "Tool {:?} is defined by the side that does not run it",
+                offer.name
+            );
+            all.push((offer.name.clone(), definition));
+        }
+    }
+    Given::new(all).map_err(anyhow::Error::msg)
+}
+
 /// The tools that run in this process. Everything not offered stays off.
-fn offered(offers: &[Offer], place: Option<&Place>) -> Result<BTreeSet<String>> {
+fn offered(offers: &[Offer], given: &Given, place: Option<&Place>) -> Result<BTreeSet<String>> {
     let mut here = BTreeSet::new();
     let mut seen = BTreeSet::new();
     for offer in offers {
         let name = offer.name.as_str();
-        ensure!(tools::lookup(name).is_some(), "Unknown tool {name:?}");
+        ensure!(given.lookup(name).is_some(), "Unknown tool {name:?}");
         ensure!(seen.insert(name), "Tool {name:?} is offered twice");
         if offer.runs == Side::There || OWN.contains(&name) {
             continue;
@@ -164,20 +181,18 @@ fn conversation(start: &mut Start) -> Result<Conversation> {
     conv.sid = start.session.clone();
     conv.meta["session_id"] = json!(start.session);
     for (key, value) in std::mem::take(&mut start.chat.meta) {
-        let valid = match key.as_str() {
-            "title" | "auto_title" => value.is_string(),
-            "token_ratio" => value.is_number(),
-            _ => bail!("Unknown chat field {key:?}"),
-        };
-        ensure!(valid, "Invalid chat field {key:?}");
+        ensure!(
+            matches!(key.as_str(), "title" | "auto_title" | "token_ratio"),
+            "Unknown chat field {key:?}"
+        );
+        ensure!(chat_field(&key, &value), "Invalid chat field {key:?}");
         conv.meta[&key] = value;
     }
     for (key, value) in std::mem::take(&mut start.chat.data) {
         let valid = match key.as_str() {
-            "summary" => value.is_string(),
-            "summary_outside" | "summary_private" => value.is_boolean(),
-            "summary_upto" => value.is_u64(),
-            "compact_meta" => value.is_object(),
+            "summary" | "summary_outside" | "summary_private" | "summary_upto" | "compact_meta" => {
+                chat_field(&key, &value)
+            }
             "plan" => value
                 .as_array()
                 .is_some_and(|rows| rows.iter().all(Value::is_object)),
@@ -275,14 +290,28 @@ fn carry_out(mut rt: Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Value {
             out["chat"]["meta"][key] = rt.host.conv.meta[key].clone();
         }
     }
-    if !Link::fits("finish", &out)
+    fitting(out, |out| !Link::fits("finish", out))
+}
+
+/// Leave out of `finish` what makes it too long to send, the least needed first.
+fn fitting(mut out: Value, long: impl Fn(&Value) -> bool) -> Value {
+    if long(&out)
         && let Some(work) = out["turn"]["work"].as_array_mut()
     {
         shorten(work);
     }
-    if !Link::fits("finish", &out) {
-        out["turn"] = Value::Null;
-        out["receipts"] = json!([]);
+    for (key, less) in [
+        ("turn", Value::Null),
+        ("receipts", json!([])),
+        ("checks", json!([])),
+    ] {
+        if long(&out) {
+            out[key] = less;
+        }
+    }
+    if long(&out) {
+        // Its reply or the chat itself.
+        return json!({"outcome":"failed","code":"too_large","error":"The answer is too long to send."});
     }
     out
 }
@@ -305,4 +334,41 @@ pub fn local(start: &Start, place: &Place, unattended: bool) -> Result<jarvis_lo
     local.set_one_shot(unattended);
     let _ = local.bind_scratch(&std::env::temp_dir(), &start.session);
     Ok(local)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_finish_is_never_too_long_to_send() {
+        let long = "tide".repeat(100);
+        let limit = |out: &Value| out.to_string().len() > 300;
+        let whole = |key: &str| {
+            let mut out = json!({"outcome":"completed","reply":"Done.","turn":{"request":"Go"},
+                "receipts":[{}],"checks":[{}],"chat":{"data":{"summary":"Before"},"meta":{}}});
+            match key {
+                "reply" => out[key] = json!(long),
+                "turn" => out[key]["request"] = json!(long),
+                "chat" => out[key]["data"]["summary"] = json!(long),
+                _ => out[key] = json!([long]),
+            }
+            fitting(out, limit)
+        };
+        for (key, left) in [
+            ("turn", Value::Null),
+            ("receipts", json!([])),
+            ("checks", json!([])),
+        ] {
+            let out = whole(key);
+            assert_eq!(out[key], left);
+            assert_eq!(out["reply"], "Done.", "{key}");
+            assert_eq!(out["chat"]["data"]["summary"], "Before", "{key}");
+        }
+        for key in ["reply", "chat"] {
+            let out = whole(key);
+            assert_eq!(out["code"], "too_large", "{key}");
+            assert!(!limit(&out));
+        }
+    }
 }

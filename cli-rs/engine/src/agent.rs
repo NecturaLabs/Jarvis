@@ -17,7 +17,7 @@ mod title;
 mod window;
 
 use crate::{
-    Abilities, Call, Conversation, Host, Interaction, ModelError, Original, SearchLimits,
+    Abilities, Call, Conversation, Given, Host, Interaction, ModelError, Original, SearchLimits,
     Submission, asks, claims, clean,
     conversation::{self, digest, id},
     inert, redacted, test_summary, tools,
@@ -35,7 +35,7 @@ use arguments::{invalid_reason, validate};
 pub use begin::Asked;
 use begin::Begin;
 pub use checkpoint::{Since, Unreadable, shorten};
-use checkpoint::{acts, interrupted, pending};
+use checkpoint::{interrupted, pending};
 use dispatch::page_address;
 pub use receipts::display_outcome;
 use receipts::{denial, local_receipt, public_receipt, tool_event, tool_receipt};
@@ -118,6 +118,8 @@ pub struct Runtime<H> {
     /// The last request was stopped before anything came of it, and is the user's again.
     pub given_back: bool,
     pub checks: Vec<Value>,
+    /// Tools the program defines itself.
+    pub given: Given,
     pub context: usize,
     pub selected: Option<String>,
     /// When this process took the request up.
@@ -144,6 +146,7 @@ impl<H: Host> Runtime<H> {
             checks: vec![],
             outcome: String::new(),
             given_back: false,
+            given: Given::default(),
             context: 49152,
             selected: None,
             started: Instant::now(),
@@ -161,6 +164,7 @@ impl<H: Host> Runtime<H> {
     }
     fn schemas(&self, loaded: &[String]) -> Vec<Value> {
         tools::schemas(
+            &self.given,
             &self.host.settings(),
             &self.mode,
             self.host.access(),
@@ -170,8 +174,9 @@ impl<H: Host> Runtime<H> {
         )
     }
     /// A tool that is not switched off and could still never be used, with what it needs.
-    pub fn unusable(&self) -> Option<(&'static str, String)> {
+    pub fn unusable(&self) -> Option<(String, String)> {
         tools::unusable(
+            &self.given,
             &self.host.settings(),
             self.host.access(),
             &self.abilities,

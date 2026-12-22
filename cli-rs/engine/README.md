@@ -49,6 +49,8 @@ trusted process returns.
   leaves.
 - `agent/arguments.rs` compares a call with its schema. `agent/dispatch.rs` checks its target and
   makes it.
+- `given.rs` holds the tools that the program defines itself (`Runtime::given`), beside or in place of those of the
+  catalog. They follow the same rules.
 - `agent/prompt.rs` builds the instructions from its own rules and the opening text in
   `contracts/guides/system.md` at the top of the repository. The tool descriptions are in
   `contracts/catalog.json` there.

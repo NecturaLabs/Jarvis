@@ -141,10 +141,17 @@ impl Link {
     /// Send with the number of the request in progress. Once the process is told to end nothing
     /// more is told: what an action that is cut off returns is no result, and the request goes on
     /// elsewhere from what the other side has.
-    pub fn tell(&self, kind: &str, mut fields: Value) {
-        if self.over() {
-            return;
+    pub fn tell(&self, kind: &str, fields: Value) {
+        if !self.over() {
+            self.put(kind, fields);
         }
+    }
+    /// The record of something this process did. The other side gets it also at the end, as no one
+    /// else knows of it.
+    pub fn record(&self, event: &Value) {
+        self.put("audit", json!({"event":event}));
+    }
+    fn put(&self, kind: &str, mut fields: Value) {
         if !Self::fits(kind, &fields) {
             self.too_long.store(true, Ordering::Release);
             return self.cancel.store(true, Ordering::Release);

@@ -44,7 +44,7 @@ pub(super) struct Window {
     pub(super) metrics: Option<Value>,
     pub(super) summary: String,
     pub(super) steers: Vec<usize>,
-    notes: Vec<Value>,
+    pub(super) notes: Vec<Value>,
 }
 
 impl Window {

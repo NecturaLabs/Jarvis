@@ -22,6 +22,38 @@
           {
             "name": "read_file",
             "runs": "here"
+          },
+          {
+            "name": "image_search",
+            "runs": "there",
+            "definition": {
+              "schema": {
+                "type": "function",
+                "function": {
+                  "name": "image_search",
+                  "description": "Find pictures on the web.",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "query": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "query"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "group": "core",
+              "effect": false,
+              "targets": [
+                "query"
+              ],
+              "verbatim": [],
+              "origin": "web"
+            }
           }
         ],
         "mode": "ask",

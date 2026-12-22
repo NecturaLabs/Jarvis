@@ -1,5 +1,5 @@
 //! What the other program may send. An unknown type or field is an error.
-use jarvis_engine::{Abilities, Settings};
+use jarvis_engine::{Abilities, Settings, given::Definition};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::{collections::HashMap, time::Duration};
@@ -95,6 +95,9 @@ pub enum Side {
 pub struct Offer {
     pub name: String,
     pub runs: Side,
+    /// A tool of the other side that the catalog does not have, or has in other words.
+    #[serde(default)]
+    pub definition: Option<Definition>,
 }
 
 #[derive(Deserialize)]
