@@ -1493,27 +1493,26 @@ fn a_question_too_long_to_send_ends_the_request_and_not_the_process() {
     assert_eq!(other.next("finish")["outcome"], "completed");
 }
 
+/// Six bytes in a message for one character, so a test of its limits needs little text.
+const LONG: &str = "\u{1}";
+
 #[test]
 fn a_call_too_long_to_send_is_refused_and_its_text_from_outside_not_forgotten() {
     let mut other = Other::new(false);
     other.hello();
-    // Few enough for the model, and more bytes than one message may have.
     let parts = json!([{"text":"Look up the tide","origin":"user"},
-        {"text":"🦉".repeat(4_400_000),"origin":"file"}]);
+        {"text":LONG.repeat(2_900_000),"origin":"file"}]);
     let fields = json!({"window":4_000_000,"parts":parts,
         "tools":tools(&["web_search"], "there")});
     other.start("r1", "", fields);
-    for query in ["tide", "high water"] {
-        other.calls("web_search", json!({"query":query}));
-        let call = other.next("model_call");
-        assert!(last(&call).contains("this call is too long"), "{query}");
-        // Answer this one with the next search or with words.
-        if query == "tide" {
-            other.asks_for(&call, "web_search", &json!({"query":"low water"}));
-        } else {
-            other.says(&call, "I cannot look.");
-        }
-    }
+    other.calls("web_search", json!({"query":"tide"}));
+    let call = other.next("model_call");
+    assert!(last(&call).contains("this call is too long"));
+    // The next one still has to carry that text.
+    other.asks_for(&call, "web_search", &json!({"query":"high water"}));
+    let call = other.next("model_call");
+    assert!(last(&call).contains("this call is too long"));
+    other.says(&call, "I cannot look.");
     assert_eq!(other.next("finish")["outcome"], "completed");
 }
 
@@ -1536,11 +1535,14 @@ fn only_the_start_of_an_endless_result_is_kept() {
 fn a_finish_too_long_to_send_goes_without_its_turn() {
     let mut other = Other::new(false);
     other.hello();
-    let words = "🦉".repeat(5_000_000);
+    let words = LONG.repeat(3_900_000);
     other.start("r1", &words, json!({"window":4_000_000}));
     // Once as the reply and once in the turn.
     let call = other.next("model_call");
-    other.says(&call, &"High water. ".repeat(700_000));
+    other.says(
+        &call,
+        &"High\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\" ".repeat(150_000),
+    );
     let done = other.next("finish");
     assert_eq!(done["outcome"], "completed", "{:.300}", done.to_string());
     assert!(done["turn"].is_null());
