@@ -2,7 +2,7 @@
 
 import hashlib
 from contextlib import nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from jarvis import shortcuts
@@ -78,10 +78,6 @@ class CallShown:
     text: str | None = None
     ok: bool = True
     seconds: float | None = None
-    change: tuple[str, str] | None = field(default=None, repr=False)
-    cancelled: bool = False
-    reason: str = ""
-    source: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,7 +213,6 @@ class Hooks:
     model_turn: Callable[[], AbstractContextManager[object]] | None = None
     checkpoint: Callable[[dict[str, object]], None] | None = None
     checkpoint_each_step: bool = False
-    # A label and the exact read excerpt go in. Only the local reference ID comes back.
 
 
 def audit_args(op: Operation | None, args: Mapping[str, Any]) -> dict[str, Any]:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from io import BytesIO
 from typing import TYPE_CHECKING
+from unittest.mock import Mock
 from zipfile import ZipFile
 
 import pytest
@@ -243,6 +244,30 @@ def test_word_ignores_no_revision_and_refuses_missing_selectors() -> None:
         office.word(archive({}), {"phone"})
     with pytest.raises(ValueError, match="Duplicate"):
         document_create.create("docx", {"title": "Visit", "fields": [{"name": "A"}, {"name": "A"}]})
+
+
+@pytest.mark.parametrize(
+    "place",
+    ["../x.docx", "/x.docx", ".claude/x.docx", "a/.jarvis/x.docx", "kept/x.docx", "up/x.docx"],
+)
+def test_a_document_stays_in_the_project_and_out_of_agent_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: str
+) -> None:
+    root = tmp_path / "project"
+    for folder in (root / ".claude", root / "a/.jarvis", root / "kept"):
+        folder.mkdir(parents=True)
+    (root / "up").symlink_to(tmp_path)
+    monkeypatch.setattr(documents.paths, "protected_dirs", lambda: (root / "kept",))
+    save = Mock(return_value="Saved.")
+    create, edit = document_tools.operations(root, documents.Workspace(lambda: True, save))
+    fields = [{"name": "City", "value": "North"}]
+    assert not create.run({"title": "Visit", "output": place, "fields": fields}).ok
+    change = {"action": "set", "target": "City", "value": "South"}
+    (root / "own.docx").write_bytes(b"x")
+    for asked in ({"path": place, "output": "new.docx"}, {"path": "own.docx", "output": place}):
+        assert not edit.run({**asked, "changes": [change]}).ok
+    save.assert_not_called()
+    assert create.run({"title": "Visit", "output": "a/x.docx", "fields": fields}).ok
 
 
 def test_a_copy_of_each_format_is_edited_and_the_source_stays(tmp_path: Path) -> None:

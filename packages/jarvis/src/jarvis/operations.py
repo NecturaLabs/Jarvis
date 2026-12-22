@@ -560,10 +560,8 @@ class Result:
     text whether it did. `looks` are several such pictures, in order (a video's frames).
     `delivered` is told the result as the model got it, cut to the agent's cap (and wrapped, for
     outside text), so an operation can hold to what was really read.
-    `ends` closes the request with `spoken` as its reply, without another model call, when the
-    call ran alone (`chat_hand_off`: the work went to the chat). `note` is Jarvis's
-    own word to the model about the result (how to read on, what to try next): it follows the data
-    wrapper when `text` is outside text, so it is never read as data.
+    `note` is Jarvis's own word to the model about the result (how to read on, what to try next):
+    it follows the data wrapper when `text` is outside text, so it is never read as data.
     `uncertain` marks a result for a call that may or may not have taken effect
     (`UncertainOutcomeError`): the agent remembers and shares it as "uncertain", counts it as an
     action tried, and never tells the model that nothing changed.
@@ -581,7 +579,6 @@ class Result:
     effort: str = ""
     sound: Sound | None = None
     mode: str = ""
-    ends: bool = False
     groups: tuple[str, ...] = ()
     look: Picture | None = None
     looks: tuple[Picture, ...] = ()
@@ -591,14 +588,11 @@ class Result:
     entries: tuple[FileReference, ...] = ()
     prose: str = ""
     file_report: str = ""
-    change: tuple[str, str] | None = field(default=None, repr=False)
     category: str = ""
     dispatched: bool = False
     source: str = ""
     exit_code: int | None = None
     truncated: bool = False
-    elapsed: float | None = None
-    reason: str = ""  # Stable receipt code, never command text or a file path.
 
     def __post_init__(self) -> None:
         """Keep no lone surrogate (a non-UTF-8 file name): the text is sent, saved and logged."""

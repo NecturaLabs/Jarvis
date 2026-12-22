@@ -1170,8 +1170,7 @@ def test_evicting_an_older_guide_keeps_the_newer_copy_in_force(*, stale: bool) -
     )
     agent.handle("Write a.", Hooks())
     assert probe
-    # A stale Web write never happened and therefore freed no reads. Only
-    # the client registry uses the broader stale reset in _retry_state.
+    # A stale write never happened, so it freed no reads.
     assert reads == ([1, 29] if stale else [1, 8, 29])
 
 

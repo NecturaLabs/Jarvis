@@ -184,7 +184,6 @@ def _came_from(origin: str, *, target: bool, web: bool = False) -> Result:
             ok=False,
             source=origin,
             category="target",
-            reason="outside_target" if target else "outside_effect",
         )
     what = "what this call acts on" if target else "this effect"
     return Result(
@@ -195,7 +194,6 @@ def _came_from(origin: str, *, target: bool, web: bool = False) -> Result:
         ),
         ok=False,
         source=origin,
-        reason="outside_target" if target else "outside_effect",
         spoken=f"That came from {source}, not from you; say it yourself if you want it.",
     )
 
@@ -450,7 +448,6 @@ class AgentGate(AgentWords):
                 "Not run: this request already took as many actions as one may. "
                 "Report unfinished work.",
                 ok=False,
-                reason="tool_budget",
             )
         if self._clock() - turn.started > turn.limit_s:
             return Result(
@@ -842,10 +839,6 @@ class AgentGate(AgentWords):
                     ran.text,
                     ran.ok,
                     seconds,
-                    change=ran.change,
-                    cancelled=ran.category == "cancelled",
-                    reason=ran.reason or ("" if ran.dispatched or ran.acted else ran.category),
-                    source=ran.source,
                 )
             )
         if isinstance(outcome, _Failed):
