@@ -1271,6 +1271,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web is told again when to read its guides to designing a page, writing code and handling secrets. The Rust
+  engine had them, but its instructions no longer named them.
 - Jarvis Web shows nothing that a removed account shared: its public documents and sites answer like links that do not
   exist. They are back when the account is approved again.
 - A shared document can no longer fill the memory of the web server (a small table with many columns and empty rows) or

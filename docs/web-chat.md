@@ -342,7 +342,8 @@ worker still offers the same permitted tools. The prompt asks Jarvis to
 avoid network tools when the user rules out browsing and never guess
 current facts.
 
-The worker lists only skills whose tools the profile can use. Jarvis can
+The worker lists only skills whose tools the profile can use. The Rust engine is not
+offered the guide to files, which explains the worker's file tools. Jarvis can
 request several at once, read the remaining parts and reconsider its choices
 when new facts or instructions change the task. If a long turn drops a
 guide page, the worker allows one reread of that page. A guide can never
