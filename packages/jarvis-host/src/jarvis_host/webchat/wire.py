@@ -10,6 +10,7 @@ import re
 from typing import Final
 
 from jarvis import contract
+from jarvis.agent.longrun import heard_again, heard_row
 from jarvis_host.modes import MODES
 from jarvis_host.webchat.steps import shown
 
@@ -155,10 +156,10 @@ def _binding(raw: dict[str, object]) -> bool:
     )
 
 
-def _heard(raw: object) -> list[dict[str, str]]:
+def _heard(raw: object) -> list[dict[str, object]]:
     """Return the outside text a request read, each piece with its origin."""
     pieces = [piece for piece in raw if isinstance(piece, dict)] if isinstance(raw, list) else []
-    return [{key: str(piece.get(key, "")) for key in ("origin", "text")} for piece in pieces]
+    return [heard_row(heard_again(piece)) for piece in pieces]
 
 
 def clean_engine_checkpoint(raw: dict[str, object]) -> dict[str, object] | None:

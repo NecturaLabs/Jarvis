@@ -198,7 +198,7 @@ def test_the_profiles_own_tools_run_beside_the_engine(
     )
     answers = with_model(monkeypatch, model)
     reply, steps, turn = _ask(sandbox, profile, answers, "I sail a small boat. Note it down.")
-    assert reply == "Saved."
+    assert reply == "**Verification** Changes saved. Behavior remains unverified.\n\nSaved."
     results = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
     assert results[0].startswith("Memory [1] kept"), results
     assert (sandbox.workspaces.mount("p1") / "tides.docx").is_file()

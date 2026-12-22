@@ -40,6 +40,8 @@ process that reads hostile text the key and the network. Option 3 gives it the s
   fail or stay open.
 - The profile's instructions and tools are remembered by the server until the day, a setting or a file of the profile
   changes, so most requests start without Python.
+- The line above a reply that says what was saved, failed or not checked is written by the server, in the worker's own sentences
+  (`engine_receipts.py`). The engine's files and commands are counted here, and the tools beside it add theirs.
 - What the page and the chat get of a request passes the checks a worker's lines pass (`WorkerEvents`). The arguments of a call,
   the thinking and the token counts come from the model's answers, which pass through the server.
 - A turn is kept in the same fields by both, so either can go on with a chat the other answered.
@@ -56,5 +58,5 @@ process that reads hostile text the key and the network. Option 3 gives it the s
 
 - [ADR 0071](0071-the-engine-is-a-process.md): the protocol and what the other side must check
 - `webchat/engine.py`, `engine_sandbox.py`, `engine_network.py`, `engine_model.py`, `engine_turn.py`, `engine_chat.py`,
-  `engine_scope.py`, `engine_tools.py`, `toolhost.py`
+  `engine_scope.py`, `engine_tools.py`, `engine_receipts.py`, `toolhost.py`
 - [Web chat](../web-chat.md) and the [configuration](../configuration.md#webchat-the-programs-behind-jarvis-web)

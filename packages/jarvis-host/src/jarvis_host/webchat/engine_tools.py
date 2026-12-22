@@ -21,6 +21,7 @@ from datetime import datetime
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, Final
 
+from jarvis.agent.longrun import heard_row
 from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError
 from jarvis_host.webchat.sandbox import WRITE_S, ended, open_sandbox, write_within
@@ -159,7 +160,7 @@ class HostTools:
             self._over(question, _failed("Not run: there is no such tool.", started=False))
             return
         self._started()
-        texts = [{"origin": text.origin, "text": text.text} for text in heard]
+        texts = [heard_row(text) for text in heard]
         self.write(
             {"call": {"id": question, "name": name, "args": call.get("args"), "heard": texts}}
         )
@@ -174,10 +175,13 @@ class HostTools:
         if question in self._asked:
             self.write({"stop": True})
 
-    def finish(self, reply: str, *, complete: bool) -> None:
-        """Have the host say what becomes of a site it built; `finished` returns it."""
+    def finish(self, reply: str, *, complete: bool, site: bool) -> None:
+        """Have the host say how its work went and, with `site`, what becomes of one it built.
+
+        `finished` returns it.
+        """
         self._started()
-        self.write({"finish": reply, "complete": complete})
+        self.write({"finish": reply, "complete": complete, "site": site})
 
     def finished(self, seconds: float) -> dict[str, Any] | None:
         """Return what `finish` came to, or None while it is not known after `seconds`.

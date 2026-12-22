@@ -38,7 +38,14 @@ from jarvis_host.webchat.edits import (
 )
 from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.steps import CATEGORIES
-from jarvis_host.webchat.verification import EDIT_FAILED, LABEL, NO_EDITS, without_echoes
+from jarvis_host.webchat.verification import (
+    CHANGES_SAVED,
+    NO_EDITS,
+    UNCERTAIN,
+    command_notes,
+    edit_notes,
+    with_notes,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1328,8 +1335,7 @@ class Proof:
 
     def finish(self, reply: str) -> str:
         """Show relevant verification issues without repeating old or routine command statuses."""
-        clean = without_echoes(reply)
-        notes = self._notes()
+        notes = self.notes()
         rec = self.record
         self._remember_goal()
         if self.active or rec.pending or rec.reviews or rec.write_refused or self._prior_goal:
@@ -1337,11 +1343,9 @@ class Proof:
                 self.preview_stamp and self.preview_stamp == self._preview_revision()
             ):
                 self._invalidate()
-                notes = self._notes()
+                notes = self.notes()
             self._save()
-        if not notes:
-            return clean if clean or clean == reply else "No further result was available."
-        return LABEL + " ".join(notes) + ("\n\n" + clean if clean else "")
+        return with_notes(reply, notes)
 
     def _warnings(self) -> list[str]:
         rec = self.record
@@ -1349,35 +1353,34 @@ class Proof:
         if self._parts:
             notes.append("An artifact was incomplete and was not saved.")
         if rec.pending:
-            notes.append("The last action has an uncertain outcome. Inspect it before continuing.")
+            notes.append(UNCERTAIN)
         if self._overflow_here:
             notes.append("Some checks from this request remain unresolved. See Steps.")
         if rec.write_refused:
-            reasons = {item.partition(":")[0] for item in rec.refused_targets if ":" in item}
-            if "failed" in reasons:
-                notes.append(EDIT_FAILED)
-                reasons.remove("failed")
-            if reasons:
-                notes.append("An edit did not run (" + ", ".join(sorted(reasons)) + ").")
-            if not rec.refused_targets or any(":" not in item for item in rec.refused_targets):
-                notes.append("A file change was refused. Check Steps for the reason.")
+            named = {item.partition(":")[0] for item in rec.refused_targets if ":" in item}
+            unnamed = not rec.refused_targets or any(":" not in i for i in rec.refused_targets)
+            notes.extend(edit_notes(named, unnamed=unnamed))
         if rec.reviews:
             notes.append("Replacement review is pending. Commands have read-only workspace access.")
         return notes
 
-    def _notes(self) -> list[str]:
+    def notes(self) -> list[str]:
+        """Return what the user is told of the work, above the reply."""
         rec = self.record
         current = [c for c in rec.checks if c.run == rec.run]
         notes = self._warnings()
-        notes.extend(self._command_notes(current))
-        if not any(c.kind != "command" for c in current):
-            if self._wrote_files and not current:
-                notes.append("Changes saved. Behavior remains unverified.")
-            elif rec.inspected_file and not (notes or current or rec.effects or self.reconcile):
-                # Report the absence of a write receipt independently of the model's prose.
-                notes.append(NO_EDITS)
-            return notes
+        notes.extend(command_notes((c.state, c.actual) for c in current if c.kind == "command"))
+        if any(c.kind != "command" for c in current):
+            notes.extend(self._page_notes(current))
+        elif self._wrote_files and not current:
+            notes.append(CHANGES_SAVED)
+        elif rec.inspected_file and not (notes or current or rec.effects or self.reconcile):
+            # Report the absence of a write receipt independently of the model's prose.
+            notes.append(NO_EDITS)
+        return notes
 
+    def _page_notes(self, current: list[Check]) -> list[str]:
+        rec, notes = self.record, list[str]()
         # A new preview attempt can still be tied to an unresolved check for the saved build.
         failed = {c.expected for c in rec.checks if c.kind != "command" and c.state == "failed"}
         blocked = {c.expected for c in rec.checks if c.kind != "command" and c.state == "blocked"}
@@ -1400,26 +1403,4 @@ class Proof:
             notes.append("Rendered behavior remains unverified.")
         if any(c.kind == "capture" for c in current):
             notes.append("A screenshot records a capture only.")
-        return notes
-
-    @staticmethod
-    def _command_notes(current: list[Check]) -> list[str]:
-        notes: list[str] = []
-        attempted = any(c.kind == "command" and c.state == "failed" for c in current)
-        refused = [c for c in current if c.kind == "command" and c.state == "blocked"]
-        if attempted:
-            notes.append("A command failed or stopped.")
-            notes.extend(
-                check.actual
-                for check in current
-                if check.kind == "command"
-                and check.state == "failed"
-                and re.fullmatch(
-                    r"Exit status -?\d+\.|Command (?:timed out|stopped)\.", check.actual
-                )
-            )
-        if refused:
-            notes.append("A command did not start.")
-            if any(c.actual == "scope" for c in refused):
-                notes.append("You asked for no commands.")
         return notes

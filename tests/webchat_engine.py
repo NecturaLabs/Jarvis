@@ -78,6 +78,7 @@ class ListModel:
     scopes: list[dict[str, Any]] = field(default_factory=list)
     asked: list[list[dict[str, Any]]] = field(default_factory=list)
     given: list[dict[str, Any]] = field(default_factory=list)
+    missing: list[dict[str, Any]] = field(default_factory=list)  # asked with no answer left
 
     def chat(
         self, messages: list[dict[str, Any]], tools: list[Any], **more: object

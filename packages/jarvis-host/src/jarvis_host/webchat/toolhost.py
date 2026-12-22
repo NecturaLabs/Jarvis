@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Self
 from jarvis import config
 from jarvis.agent.failures import failure
 from jarvis.agent.hooks import audit_args
+from jarvis.agent.longrun import heard_again, take_in
 from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis.operations import ArgumentError, Request, Result, request_scope, validate_args
@@ -154,11 +155,17 @@ class ToolHost:
         }
 
     def finish(self, message: dict[str, Any]) -> dict[str, object]:
-        """Return the reply as `SiteTools.deliver` leaves it, with the change to a site it holds."""
+        """Return the reply as `SiteTools.deliver` leaves it, with the change to a site it holds.
+
+        `notes` is what the user is told of the work of the tools here.
+        """
         reply, output = str(message.get("finish", "")), dict[str, object]()
         if message.get("complete") is True:
             self.proof.event({"event": "web_answer_complete"}, 0)
-        if self.classes.get("site_manage") != "deny":
+        self.proof.finish(reply)
+        output["notes"] = self.proof.notes()
+        output["checked"] = any(check.kind != "command" for check in self.proof.record.checks)
+        if message.get("site") is True and self.classes.get("site_manage") != "deny":
             if self.proof.change_check is not None:  # the words may ask for a site nobody staged
                 self.proof.change_check(self.request)
             reply = self.sites.deliver(reply, output, verify=lambda: self.verified(reply))
@@ -379,7 +386,7 @@ def serve(emit: Callable[[dict[str, object]], None] = worker.emit) -> None:
                     continue
                 call = obj(message.get("call"))
                 for heard in objs(call.get("heard")):
-                    request.saw(str(heard.get("origin", "")), str(heard.get("text", "")))
+                    take_in(request, heard_again(heard))
                 seconds = call.get("seconds")
                 left = float(seconds) if isinstance(seconds, int | float) else NO_LIMIT_S
                 clock.ends = time.monotonic() + left

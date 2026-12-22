@@ -207,6 +207,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- When the web server restarts during a request, Jarvis no longer says that nothing was done after a command or
+  edit had already gone through.
 - `jarvisctl --version` and `--help` answer several times faster: a command's code loads only
   once the command line is read.
 - Jarvis Web starts on each message sooner: the process that answers it no longer loads the

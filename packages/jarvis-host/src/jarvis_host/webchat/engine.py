@@ -36,6 +36,7 @@ from jarvis_host.webchat.engine_tools import FINISH_S, Described, HostTools, fin
 from jarvis_host.webchat.engine_turn import LONGEST_LINE, EngineLines, Kept
 from jarvis_host.webchat.front import unusable
 from jarvis_host.webchat.memories import recalled
+from jarvis_host.webchat.proof import CHECKS, TRANSIENT, WRITERS
 from jarvis_host.webchat.sandbox import (
     WRITE_S,
     Sandbox,
@@ -157,7 +158,7 @@ class EngineSandbox:
         window: int | None = None,
     ) -> str:
         """Run one request and return its reply. The parameters are those of `Sandbox.reply`."""
-        if not self._takes(profile.name, web_turn, resume):
+        if not self.takes(profile.name, web_turn, resume):
             return self.python.reply(
                 profile, model, history, words,
                 cancelled=cancelled, draft=draft, session=session, vision=vision,
@@ -200,7 +201,7 @@ class EngineSandbox:
         tools.names = named(said.get("tools"))
         return said
 
-    def _takes(
+    def takes(
         self, profile: str, web_turn: WebTurn | None, resume: Mapping[str, object] | None
     ) -> bool:
         """Whether the engine answers. A cut request stays with the program that began it."""
@@ -274,6 +275,17 @@ def _whole(budgets: Mapping[str, object], *names: str) -> dict[str, int]:
         for name, value in found.items()
         if isinstance(value, int | float) and not isinstance(value, bool) and value > 0
     }
+
+
+def _acting(start: Mapping[str, object]) -> set[str]:
+    """Return the tools of a request that change something."""
+    given = (obj(tool.get("definition")) for tool in objs(start.get("tools")))
+    names = {
+        str(obj(obj(one.get("schema")).get("function")).get("name"))
+        for one in given
+        if one.get("effect")
+    }
+    return names - TRANSIENT
 
 
 def _made_good(seen: Mapping[str, object]) -> bool:
@@ -422,6 +434,7 @@ class _Run:
                 request.saw(Origin.PICTURE.value)
             if self.resume is None:
                 origin = Origin.OWNER_SPEECH.value
+                kept.audit.record("request", text=self.words, origin=origin)
                 kept.transcript.user(self.session, self.words, origin=origin, words=self.words)
             lines.begin(self.resume)
             began = time.monotonic()
@@ -429,10 +442,11 @@ class _Run:
             try:
                 self.write({"type": "hello", "versions": [PROTOCOL]})
                 self._complete(start, tools, workspace, kept)
+                lines.receipts.acting = _acting(start)
                 self.write(start)
                 reply = self._read(process, lines, relay, wake)
                 finished = lines.outcome == "completed" and _made_good(lines.seen)
-                reply = lines.close(*self._site(lines, relay, reply, complete=finished))
+                reply = lines.close(*self._told(lines, relay, reply, complete=finished))
             finally:
                 calls.close()
                 relay.close()
@@ -441,7 +455,9 @@ class _Run:
                 tools.close()
                 self._end(process)
                 limits.ended(complete=finished)
-            kept.transcript.reply(self.session, reply, seconds=time.monotonic() - began)
+            took = time.monotonic() - began
+            kept.audit.record("reply", text=reply, seconds=round(took, 2))
+            kept.transcript.reply(self.session, reply, seconds=took)
             return reply
 
     def _tools(
@@ -518,27 +534,31 @@ class _Run:
         parts = [{"text": text, "origin": "own"} for text in beside if text]
         start["parts"] = [*objs(start["parts"]), *parts]
 
-    def _site(
+    def _told(
         self, lines: EngineLines, relay: TurnRelay, reply: str, *, complete: bool
     ) -> tuple[str, object]:
-        """Return the reply with what becomes of a site it built, and the change to it."""
+        """Return the reply with what the user is told of the work, and the change to a site."""
         tools, changed = lines.tools, lines.seen.get("changed")
         pages = any(str(path).endswith(".html") for path in changed) if changed else False
         staged = SITES in lines.asked
-        if SITES not in tools.names or lines.outcome != "completed":
-            return reply, None
-        if not (staged or pages or lines.seen.get("built") is True):
-            return reply, None
+        site = (staged or pages or lines.seen.get("built") is True) and (
+            SITES in tools.names and lines.outcome == "completed"
+        )
+        if not site and lines.asked.isdisjoint(WRITERS | CHECKS):
+            return lines.receipts.told(reply), None
         try:
-            tools.finish(reply, complete=complete)
+            tools.finish(reply, complete=complete, site=site)
             said = self._outcome(lines, relay)
         except WorkspaceError:
-            log.warning("What became of a site in a web request is unknown.")
-            return (reply + INCOMPLETE if staged else reply), None
-        return str(said.get("reply", reply)), said.get("site_change")
+            log.warning("What became of the tools' work in a web request is unknown.")
+            return lines.receipts.told(reply) + (INCOMPLETE if site and staged else ""), None
+        notes = [str(note) for note in said.get("notes") or ()]
+        whole = str(said.get("reply", reply))
+        told = lines.receipts.told(whole, notes, checked=said.get("checked") is True)
+        return told, said.get("site_change")
 
     def _outcome(self, lines: EngineLines, relay: TurnRelay) -> dict[str, Any]:
-        """Wait for the tools' word on a site, and give them the model's turn if they ask for it.
+        """Wait for the tools' word on their work, with the model's turn if they ask for it.
 
         Raises:
             ModelCancelledError: the request was stopped meanwhile.

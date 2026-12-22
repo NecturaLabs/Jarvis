@@ -12,20 +12,24 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import re
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis.agent.constants import MAINTENANCE
-from jarvis.agent.hooks import CallShown, Progress
+from jarvis.agent.hooks import CallShown, Progress, with_digests
+from jarvis.agent.longrun import heard_again, heard_row, take_in
 from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError, ModelError
-from jarvis.operations import Heard
+from jarvis.operations import FileReference, Heard
 from jarvis.policy import Origin
 from jarvis_host.activity import progress_parts
 from jarvis_host.webchat.engine_chat import kept_summary, kept_turn
 from jarvis_host.webchat.engine_model import Call, ModelCalls, OwnCalls
+from jarvis_host.webchat.engine_receipts import Receipts
+from jarvis_host.webchat.engine_scope import WORKSPACE
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.steps import CATEGORIES, COMPACTING, OperationSteps
 from jarvis_host.webchat.usage import Spent
@@ -63,6 +67,14 @@ READS: Final = {
 RELAYED: Final = frozenset({"shown_image", "watch"})
 ORIGINS: Final = frozenset(origin.value for origin in Origin)
 _LAST_WORDS: Final = frozenset({"event", "audit", "steered", "alive"})
+# What the audit log keeps of an argument only as a digest, as the Python worker's tools say.
+HASHED: Final = frozenset({"command", "content", "find"})
+LONGEST_ARGUMENT: Final = 1000
+# The rows of its listings: what they name, and in a search the words found there.
+_LISTED: Final = {
+    "list_files": re.compile(r"dir  (?P<dir>.+)|file (?P<file>.+) \([\d.]+ (?:bytes|KB|MB)\)"),
+    "search_files": re.compile(r"(?P<path>.+?):\d+: (?P<text>.*)"),
+}
 OWN_TOOLS: Final = frozenset({"no_action", "todo_write", "use_tools"})
 _ENDED: Final = {
     "ok": "tool_result",
@@ -114,6 +126,7 @@ class EngineLines:
     done: dict[str, object] = field(default_factory=dict[str, object])  # for the chat
     asked: set[str] = field(default_factory=set[str])  # the names of the tools that ran there
     steps: OperationSteps = field(default_factory=OperationSteps)
+    receipts: Receipts = field(default_factory=Receipts)
     _sent: list[str] = field(default_factory=list[str])  # steers sent, by their place
     _calls: dict[str, tuple[str, dict[str, Any]]] = field(
         default_factory=dict[str, tuple[str, dict[str, Any]]]
@@ -244,6 +257,11 @@ class EngineLines:
         if not call.of_the_request:
             return
         self._answers += 1
+        usage = obj(answer.get("usage"))
+        counts = {k: usage[k] for k in ("prompt_tokens", "completion_tokens") if k in usage}
+        self.kept.audit.record(
+            "model_call", step=self._answers - 1, seconds=round(call.took, 2), **counts
+        )
         self.kept.transcript.assistant(
             self.kept.session, answer, step=self._answers, seconds=call.took, mode="normal"
         )
@@ -299,16 +317,16 @@ class EngineLines:
             origin = origin if origin in ORIGINS else Origin.WEB.value
             self._origins.add(origin)
             # What only this text names is no wish of the user's, for a command's hosts either.
-            self._saw(origin, str(result.get("text", "")))
+            self._saw(Heard(origin, str(result.get("text", ""))))
         if call and self._checkpoint is not None:  # a restart from now on finds it
             obj(self._checkpoint["finished"])[call] = result
             self._save()
         self._say("tool_result", id=question, result=result)
 
-    def _saw(self, origin: str, text: str) -> None:
+    def _saw(self, heard: Heard) -> None:
         """Keep what the request read from outside, for the checks here and those of the tools."""
-        self.request.saw(origin, text)
-        if text and self.request.heard_text:
+        take_in(self.request, heard)
+        if heard.text and self.request.heard_text:
             self._heard.append(self.request.heard_text[-1])
 
     def _approve(self, message: dict[str, Any]) -> None:
@@ -362,6 +380,11 @@ class EngineLines:
         if name in OWN_TOOLS:
             return
         op = STEP_NAMES.get(name, name)
+        if name not in self.tools.names:  # those record their own calls, once checked
+            short = {k: v[:LONGEST_ARGUMENT] for k, v in args.items() if isinstance(v, str)}
+            told = with_digests(args, HASHED)
+            told.update({k: v for k, v in short.items() if k not in HASHED})
+            self.kept.audit.record("tool_call", op=op, args=told)
         self.steps.call(CallShown(op, args, key))
         self._show(self.steps.event({"event": "tool_call", "op": op, "action": key, "args": args}))
 
@@ -378,9 +401,11 @@ class EngineLines:
         text = str(event.get("text", ""))
         self._private = True
         if (origin := READS.get(name)) is not None:
-            self._saw(origin.value, text)
+            heard = Heard(origin.value, text)
+            self._saw(read_by_engine(name, heard) if ok else heard)
         code = _category(event, outcome)
         self._outcomes[code] = self._outcomes.get(code, 0) + 1
+        self.receipts.ended(name, args, code, event.get("exit_code"))
         told = self.steps.call(CallShown(op, args, key, text=text, ok=ok))
         about: dict[str, object] = {"op": op, "action": key}
         ended = {"event": _ENDED.get(outcome, "tool_result"), "ok": ok}
@@ -418,7 +443,7 @@ class EngineLines:
         known = obj(self._checkpoint.get("provenance"))
         self._origins.update(o for o in known.get("outside", []) if isinstance(o, str))
         for heard in objs(self._checkpoint.get("heard")):
-            self._saw(str(heard.get("origin", "")), str(heard.get("text", "")))
+            self._saw(heard_again(heard))
         self._strict = {key: True for key in ("private", "pictures") if known.get(key) is True}
         self._save()
 
@@ -440,7 +465,7 @@ class EngineLines:
             self._checkpoint["provenance"] = {"outside": origins, "private": private}
             # What only outside text names stays so after a restart (`Request.saw` bounds it).
             texts = self.request.heard_text
-            self._checkpoint["heard"] = [{"origin": h.origin, "text": h.text} for h in texts]
+            self._checkpoint["heard"] = [heard_row(heard) for heard in texts]
             if self.events.checkpoint is not None:
                 self.events.checkpoint(dict(self._checkpoint))
 
@@ -453,6 +478,7 @@ class EngineLines:
         self.tick()
         self.outcome, code = str(message.get("outcome", "")), str(message.get("code", ""))
         self.seen = obj(message.get("proof"))
+        self.receipts.wrote |= bool(self.seen.get("changed"))  # before a restart too
         memory = kept_turn(message.get("turn"))
         if memory is not None:
             memory.update(self._strict)  # never less than what was known before a restart
@@ -486,6 +512,30 @@ class EngineLines:
         return (
             self.events.accept(json.dumps({"done": reply, **self.done, **site}).encode()) or reply
         )
+
+
+def read_by_engine(name: str, heard: Heard) -> Heard:
+    """Return what a file tool of the engine printed, a listing's names apart from its text.
+
+    A name a listing shows is no word of a file that names it: the user's own file may be acted
+    on by it, as with the listings of the Python worker (`grounding.workspace_source`).
+    """
+    row = _LISTED.get(name)
+    if row is None:
+        return heard
+    entries: dict[FileReference, None] = {}
+    prose: list[str] = []
+    for line in heard.text.splitlines():
+        if (found := row.fullmatch(line)) is None:
+            prose.append(line)
+            continue
+        said = found.groupdict()
+        path = said.get("path") or said.get("dir") or said.get("file") or ""
+        shown = path if "path" in said else path.rsplit("/", 1)[-1]
+        source = STEP_NAMES.get(name, name)
+        entries[FileReference(f"{WORKSPACE}/{path}", "", source, WORKSPACE, shown)] = None
+        prose.append(said.get("text") or "")
+    return heard._replace(listing=True, entries=tuple(entries), prose="\n".join(prose))
 
 
 def _stopped(turn: dict[str, Any], receipts: list[dict[str, Any]]) -> dict[str, Any]:
