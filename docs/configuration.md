@@ -211,9 +211,14 @@ files. If the old environment cannot be synced, rollback still tries to start ea
 and reports both failures. If another program edits the checkout during an update, rollback can stop
 and report the previous commit for manual recovery.
 
-After that, `--apply` builds the Rust programs in `host-rs/` when they are missing or their sources changed, if
-[Cargo](https://doc.rust-lang.org/cargo/) is installed. This can take some minutes. Python does their work until
-then, and also without Cargo or after a failed build. Neither fails the update.
+Before it moves the checkout, `--apply` gets the Rust programs of the new version ready, while the services still run
+([ADR 0077](adr/0077-builds-of-the-rust-programs.md)). It downloads the build that this repository publishes for x64
+Linux and checks its SHA-256 and GitHub's attestation. That needs `curl` and `gh` (`sudo pacman -S github-cli`), but
+no login. When there is no build it can use, it says why and builds them with
+[Cargo](https://doc.rust-lang.org/cargo/), which can take some minutes. Without Cargo the update of
+Jarvis is refused and the checkout stays as it is. A build is published some minutes after a change:
+when that is the reason given, try again later. A rollback
+brings back the programs of before.
 
 The timer checks daily with up to two hours of randomized delay. Update attempts go to the local
 audit log, with errors and applied revisions also in the timer's systemd journal. `jarvisctl doctor`
@@ -1362,9 +1367,9 @@ the hidden files under home stay shut unless you open them.
 ## `[tools]`: tools run by the Rust program
 
 Jarvis reads this section when it starts ([ADR 0072](adr/0072-the-web-tools-move-to-rust.md),
-[ADR 0075](adr/0075-spotify-moves-to-rust.md)). To build the program,
-run `cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target` in the
-checkout. `jarvisctl update --apply` does that too. After its sources change, it is not used until it is built again.
+[ADR 0075](adr/0075-spotify-moves-to-rust.md)). `jarvisctl update --apply` brings
+the program ([update](#update)). To build it yourself, run `cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target` in the
+checkout. After its sources change, it is not used until there is a new build.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|

@@ -37,8 +37,7 @@ Paths are relative to either Python package.
   [`engine/`](../cli-rs/engine/README.md). [`process/`](../cli-rs/process/README.md) runs that for
   Jarvis Web if set ([0073](adr/0073-jarvis-web-on-the-rust-engine.md)).
 - [`host-rs/`](../host-rs/README.md) has `jarvis-web` for Jarvis Web's address
-  (ADR 0070) and `jarvis-tools` for web and Spotify tools
-  (ADR 0072).
+  (ADR 0070), `jarvis-tools` for tools (ADR 0072).
 - `client/` has the document tools: `document_tools.py`, `documents.py`, `document_create.py`,
   `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists a gateway's web lookups.
 - `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and
@@ -143,7 +142,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `hostprogram.py`, `toolprogram.py`, `web/rustclients.py` | Run `host-rs/` programs. | Pass on the environment; retry a refusal. |
+| `hostprogram.py`, `toolprogram.py`, `web/rustclients.py` | Run them. | Pass on the environment; retry a refusal. |
 | `toolswitch.py` | Each tool's on/off setting for `jarvisctl tools` and the chat. | Switch off how Jarvis answers. |
 | `cli/`: `start.py`, `entry.py`, `common.py`, `units.py`, `webchat_cmd.py`, `parser.py`, `setup.py`, `speechproc.py`, `doctor.py`, `lifecycle.py`, `settings.py`, `status.py`, `performance.py`, `frontends.py`, `run.py`, `speech.py`, `say.py`, `data.py`, `uninstall.py` | `jarvisctl` and the wiring. | Logic tests need elsewhere. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
@@ -152,7 +151,8 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `services.py` | The Strata profile and the user units, written. | Write a control character or relative path into a unit. |
 | `install.sh` and `tools/get_models.py` | The installer and verified model downloader. | Run a package manager; replace a user's model. |
 | `update.py`, `installed.py` | `jarvisctl update`: fast-forward, check, roll back; the record. | Cut a request; overwrite edits; start stopped services. |
-| `strataupdate.py` | Keeping local Strata current with its own commands (ADR 0032). | Touch a remote Strata or remove the engine in use. |
+| `programbuilds.py` | `host-rs/` builds (0077). | Skip the check. |
+| `strataupdate.py` | Keeping local Strata current (ADR 0032). | Touch a remote Strata or remove the engine in use. |
 | `strataguard.py` | `Keeper`: restarts a failed local model server, backing off. | Run `systemctl` itself; decide whether the model fits. |
 | `loadbar.py` | The progress line while the model loads. | Read the journal; guess a time. |
 | `modes.py`, `agentmodes.py`, `choices.py` | Desktop coding mode (ADR 0017). | Run `systemctl`; run two models. |

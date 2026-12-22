@@ -38,6 +38,7 @@ def checkout(tmp_path: Path) -> Path:
         "contracts/a.json",
     ):
         _write(folder / name, name)
+    _write(folder / hostprogram.LIST, (ROOT / hostprogram.LIST).read_text(encoding="utf-8"))
     return folder
 
 
@@ -68,14 +69,18 @@ def test_the_digest_is_the_one_the_build_works_out(tmp_path: Path) -> None:
     case = json.loads((ROOT / "contracts/cases/sources.json").read_text(encoding="utf-8"))
     for name, content in case["files"].items():
         _write(tmp_path / name, content)
-    assert hostprogram.digest(tmp_path, tuple(case["roots"])) == case["digest"]
+    assert hostprogram.digest(tmp_path) == case["digest"]
 
 
-def test_the_sources_are_the_ones_the_build_names() -> None:
-    build = (ROOT / "host-rs/program/src/build.rs").read_text(encoding="utf-8")
-    host = build.split("pub const HOST", 1)[1].split("];", 1)[0]
-    assert tuple(host.split('"')[1::2]) == hostprogram.SOURCES
+def test_the_list_names_what_there_is() -> None:
+    listed = hostprogram.programs(ROOT)
+    for source in listed.sources:
+        assert (ROOT / source).exists(), source
     assert hostprogram.digest(ROOT)
+    crates = [path.parents[1] for path in ROOT.glob("host-rs/*/src/main.rs")]
+    said = [tomllib.loads((one / "Cargo.toml").read_text(encoding="utf-8")) for one in crates]
+    built = [one.get("bin", [one["package"]])[0]["name"] for one in said]
+    assert sorted(built) == sorted(listed.names)
 
 
 @pytest.mark.parametrize(
@@ -118,7 +123,9 @@ def test_every_crate_a_program_is_made_of_is_among_the_sources() -> None:
                 for made in manifest.get(kind, {}).values()
                 if isinstance(made, dict) and "path" in made
             ]
-    assert {str(crate.relative_to(ROOT)) for crate in seen} <= set(hostprogram.SOURCES)
+    assert {str(crate.relative_to(ROOT)) for crate in seen} <= set(
+        hostprogram.programs(ROOT).sources
+    )
 
 
 def test_what_no_program_is_built_from_changes_nothing(checkout: Path) -> None:

@@ -1,0 +1,188 @@
+# Builds the host's Rust programs for each change of their sources that reaches `dev`, and publishes them for
+# `jarvisctl update --apply` (ADR 0077). An update accepts only what this very file attested on `dev`, so
+# keep its name. Nothing is published until the repository variable PUBLISH_HOST_PROGRAMS is `true`.
+name: Publish host programs
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - dev
+      - "ci/host-programs*" # builds and packs, and publishes nothing
+    paths:
+      # Everything `contracts/programs.json` names (`tests/test_pack_host_programs.py`).
+      - "host-rs/**"
+      - "cli-rs/Cargo.toml"
+      - "cli-rs/contracts/**"
+      - "cli-rs/engine/**"
+      - "cli-rs/local/**"
+      - "cli-rs/log/**"
+      - "cli-rs/process/**"
+      - "cli-rs/secrets/**"
+      - "contracts/**"
+      - "!contracts/cases/**"
+      - ".github/workflows/publish-host-programs.yml"
+      - "tools/pack_host_programs.py"
+
+permissions: {}
+
+# A build that runs is finished, and of those that wait only the newest is made.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and pack
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    outputs:
+      tag: ${{ steps.sources.outputs.tag }}
+      published: ${{ steps.sources.outputs.published }}
+    env:
+      UV_PYTHON_PREFERENCE: managed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv and Python
+        run: |
+          set -euo pipefail
+          . tools/ci-tool-install.sh
+          ci_install_python
+
+      - name: See whether these sources have a build
+        id: sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          uv sync --locked --no-dev
+          tag=$(uv run --no-sync python tools/pack_host_programs.py tag)
+          published=false
+          if gh release view "${tag}" --json tagName --jq .tagName; then published=true; fi
+          printf 'tag=%s\npublished=%s\n' "${tag}" "${published}" | tee -a "${GITHUB_OUTPUT}"
+
+      - name: Build and pack the programs
+        if: steps.sources.outputs.published != 'true'
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup override set 1.100.1
+          cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target
+          uv run --no-sync python tools/pack_host_programs.py pack host-rs/dist/pack
+          ls -l host-rs/dist/pack
+          cat host-rs/dist/pack/*.sha256
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.sources.outputs.published != 'true'
+        with:
+          name: host-programs
+          path: host-rs/dist/pack/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The jobs below hold the rights to sign and to write, so neither runs what was built or downloaded.
+  attest:
+    name: Attest
+    needs: build
+    if: >-
+      github.ref == 'refs/heads/dev' && vars.PUBLISH_HOST_PROGRAMS == 'true' &&
+      needs.build.outputs.published != 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      attestations: write # keep the attestation with the repository
+      id-token: write # sign as this workflow
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: host-programs
+          path: pack
+
+      - id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: pack/jarvis-host-programs-x86_64-linux.tar.zst
+
+      - name: Name the attestation after the archive
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: cp "${BUNDLE}" jarvis-host-programs-x86_64-linux.tar.zst.sigstore.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: host-programs-attestation
+          path: jarvis-host-programs-x86_64-linux.tar.zst.sigstore.json
+          if-no-files-found: error
+          retention-days: 7
+
+  check:
+    name: Check as an update does
+    needs: attest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    env:
+      UV_PYTHON_PREFERENCE: managed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: host-programs*
+          path: host-rs/dist/pack
+          merge-multiple: true
+
+      - name: Check the build
+        run: |
+          set -euo pipefail
+          . tools/ci-tool-install.sh
+          ci_install_python
+          export PATH="${RUNNER_TEMP}/ci-tools/bin:${PATH}" UV_PYTHON_INSTALL_DIR="${RUNNER_TEMP}/uv-python"
+          uv sync --locked --no-dev
+          uv run --no-sync python tools/pack_host_programs.py check host-rs/dist/pack
+
+  publish:
+    name: Publish
+    needs: [build, check]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # create the release and its tag
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: host-programs*
+          path: pack
+          merge-multiple: true
+
+      # The tag gets a commit of its own, which holds only the text below: GitHub lets no workflow put a
+      # release on a commit that changes a workflow. A release here cannot be changed once it is out.
+      - name: Publish the build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          ARCHIVE: pack/jarvis-host-programs-x86_64-linux.tar.zst
+        run: |
+          set -euo pipefail
+          [[ ${TAG} =~ ^host-programs-[0-9a-f]{16}$ ]]
+          note="Jarvis's Rust programs for x64 Linux, for \`jarvisctl update --apply\`. Not a release of Jarvis.
+          Built from https://github.com/${GH_REPO}/tree/${GITHUB_SHA} (host-rs, cli-rs and contracts)."
+          if [[ $(gh release view "${TAG}" --json isDraft --jq .isDraft || true) == true ]]; then
+            gh release delete "${TAG}" --yes # left by a run that broke off
+          fi
+          tree=$(gh api "repos/${GH_REPO}/git/trees" --jq .sha -f 'tree[][path]=README.md' \
+            -f 'tree[][mode]=100644' -f 'tree[][type]=blob' -f "tree[][content]=${note}")
+          commit=$(gh api "repos/${GH_REPO}/git/commits" --jq .sha -f message="Rust programs ${TAG}" -f tree="${tree}")
+          gh release create "${TAG}" "${ARCHIVE}" "${ARCHIVE}.sha256" "${ARCHIVE}.sigstore.json" \
+            --target "${commit}" --prerelease --latest=false \
+            --title "Rust programs ${TAG#host-programs-}" --notes "${note}"

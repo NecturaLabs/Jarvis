@@ -153,7 +153,13 @@ The output omits prompts, answers and tool arguments.
 
 **Owns.** Fetch one tracked branch and plan or apply a fast-forward. A separate process in the updated environment regenerates the units and runs health checks. The parent holds the mode lock and both request locks through update or rollback. A user timer can run the same command, and each attempt is audited ([ADR 0019](../adr/0019-install-and-update.md)).
 
-**Must not.** Cut a request, overwrite checkout edits or start stopped services.
+**Must not.** Cut a request, overwrite checkout edits, start stopped services, or change anything before the new version's Rust programs are ready.
+
+### `programbuilds.py`
+
+**Owns.** The builds of the Rust programs in `host-rs/target/programs/`: `obtain` gets the one a commit needs before that commit is checked out, from this PC, from the published builds once `check` has passed, or from Cargo; `use` switches the checkout to it with one rename; `save` keeps the one before ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). `tools/pack_host_programs.py` packs a build with the same names and check.
+
+**Must not.** Unpack or run a download before its check, build where the running programs lie, or change its addresses and names in one step: installed versions look for builds with the code they have.
 
 ### `strataupdate.py`
 

@@ -9,7 +9,9 @@ Releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and t
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases are tagged and published from `dev`, and only
 when the owner asks. `main` is not used (`AGENTS.md`, Git).
 
-1. **Ready.** `dev` is clean and its tip passed CI (`gh run list -b dev`). Read the `## [Unreleased]` section of
+1. **Ready.** `dev` is clean and its tip passed CI (`gh run list -b dev`). Its Rust programs are published:
+   `gh release view "$(uv run python tools/pack_host_programs.py tag)"` finds them (ADR 0077), so a release needs no
+   build of its own. Read the `## [Unreleased]` section of
    `CHANGELOG.md` against `git log <last tag>..dev`: every user-visible change has an entry under the right
    heading, and none is missing or false. Run `jarvis-slop-check` on the entries.
 2. **Choose the version.** Below 1.0.0 a breaking change raises the minor number and anything else the patch

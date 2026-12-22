@@ -37,7 +37,7 @@ curl --http3-only --cacert /path/to/preview-state/tls/cert.pem \
 Jarvis Web's server is moving to Rust one group of addresses at a time
 ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). The program `jarvis-web` can hold the address
 today: it serves the page's files and `/api/status` and hands every other request to the Python
-server. Build it in the checkout, then set `server = "rust"` under `[webchat]` in the
+server. `jarvisctl update --apply` brings it, or you build it in the checkout with the command below. Then set `server = "rust"` under `[webchat]` in the
 [configuration](configuration.md#webchat-the-programs-behind-jarvis-web) and start the server as before:
 
 ~~~sh
@@ -46,7 +46,7 @@ cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir h
 
 `jarvisctl webchat serve` starts the program itself and ends it. The one built in the checkout is used only while
 it matches the checkout's sources ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)):
-`jarvisctl update --apply` builds it again, and after a `git pull` you run the command above and restart the
+`jarvisctl update --apply` brings a new one, also after a `git pull`, or you run the command above. Then restart the
 server. `jarvisctl doctor` says whether the program can be used. If the program crashes it starts again, and connections made
 meanwhile wait. After five crashes in a minute, or without a usable program, the Python server
 serves the address alone. The log names each of these. To go back, set `server = "python"` and restart
@@ -57,11 +57,11 @@ the server.
 A request is answered by a Python worker or by the Rust engine, the agent of the terminal client
 ([ADR 0073](adr/0073-jarvis-web-on-the-rust-engine.md)). The engine reads, writes, searches and runs commands itself, and the profile's
 other tools run beside it in the worker's sandbox. Its replies are not measured on the served model yet, so keep
-it to a test account. Build it in the checkout, name the
+it to a test account. `jarvisctl update --apply` brings it, or you build it as below. Name the
 account in `engine_accounts` under `[webchat]` and restart the server:
 
 ~~~sh
-cargo build --release --locked --manifest-path host-rs/Cargo.toml
+cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target
 ~~~
 
 `jarvisctl doctor` checks the program and says whom it answers. To go back, empty the list and restart. Chats
