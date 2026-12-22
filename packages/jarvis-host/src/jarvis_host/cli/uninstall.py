@@ -65,10 +65,13 @@ def _within(folder: Path, protected: list[Path]) -> list[Path]:
     """Return what to remove for `folder`: itself, or what in it holds nothing `protected`."""
     if not _exists(folder):
         return []
-    inside = [p for p in protected if p == folder or folder in p.parents]
+    # Reached through a link, it holds files that are protected by their real path. Where it is a
+    # link itself, only the link would go.
+    names = (folder, folder.parent.resolve() / folder.name)
+    inside = [p for p in protected if any(p == name or name in p.parents for name in names)]
     if not inside:
         return [folder]
-    if folder in inside or folder.is_symlink() or not folder.is_dir():
+    if any(name in inside for name in names) or folder.is_symlink() or not folder.is_dir():
         return []
     return [found for child in sorted(folder.iterdir()) for found in _within(child, inside)]
 
