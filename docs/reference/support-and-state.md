@@ -259,11 +259,10 @@ holds; in `jarvisctl acp` it takes `AcpServer._write_lock`. `AuditLog`, `Transcr
 with its own agent, memory, registry and limits (`[agent]` and `[chat]`, `[coding.voice]` and
 `[coding.chat]`); the Spotify login, the boundaries
 (`boundaries.classes`, the `max_actions` cap counted across processes), `[files]`, `[persona]`
-and the model are shared on purpose. They cooperate in three ways and never block each other unless the owner's words call for it.
+and the model are shared on purpose. They never block each other unless the owner's words call for it.
 
 - **A spoken request is the voice agent's own.** It is done directly and spoken. The voice service tags every
-  audit event it writes with `via` `voice` (`activity.VOICE_VIA`); with `[channels] shared` off the window
-  leaves those out, and on (the default, ADR 0030, ADR 0035) it shows them, except a request heard in PC audio. Typed requests, `jarvisctl -p` and the window's own work show as before.
+  audit event it writes with `via` `voice` (`activity.VOICE_VIA`).
 - **No cutting.** The two share Strata's one slot: a request is never held for its whole run, only each model
   call occupies it, and the order Strata serves waiting calls in has not been measured. A restart of the voice
   service that the chat's `/config` asks for is made while no voice request can begin, or left as a note the voice

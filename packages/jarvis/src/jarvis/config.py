@@ -768,10 +768,10 @@ class ClockConfig(_Section):
 
 
 class ChannelsConfig(_Section):
-    """How the voice service and the chat window go together (ADR 0030, ADR 0035)."""
+    """The conversation the voice service keeps (ADR 0035)."""
 
-    # One session: the voice and the chat keep one conversation file, with no idle reset, and the
-    # chat window shows spoken requests and their replies. False keeps them apart (ADR 0028).
+    # One session, kept in a file with no idle reset, as once shared with the old chat window.
+    # False keeps it in memory only, and `agent.memory_idle_s` forgets it.
     shared: bool = True
     # Seconds the shared session may go unused before the turns that hold outside text (a page, a
     # search, a file) and a summary written from them are dropped, so their mark ends; the
