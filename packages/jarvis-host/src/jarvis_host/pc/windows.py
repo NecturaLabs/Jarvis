@@ -46,7 +46,7 @@ from jarvis_host.pc.ownerrequest import LISTING_OR_REMEMBERED, not_owner_because
 from jarvis_host.pc.spawned import SPAWNS, CallerSpawns, WindowId
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
 _LIMITS: Final = contract.DESKTOP["limits"]
 _PLACE: Final[dict[str, str]] = contract.DESKTOP["said"]["place"]
@@ -368,6 +368,10 @@ class WindowOps:
         reached = self._reached(record, rows) if rows else None
         return Result(seen.text, Origin.PROCESS, delivered=reached, note=seen.note)
 
+    def keep_open(self, windows: Iterable[WindowId]) -> None:
+        """Forget which windows PC audio opened that are not among `windows`, all that are open."""
+        self._spawns.keep_only(windows)
+
     def look(self, args: dict[str, Any]) -> Seen:
         """Read the windows, those of `workspace` if the call names one, and write their list.
 
@@ -376,7 +380,7 @@ class WindowOps:
         """
         wanted = args.get("workspace")
         windows = sorted(self.desktop.windows(), key=_order)
-        self._spawns.keep_only(w.identity for w in windows)
+        self.keep_open(w.identity for w in windows)
         target = SPECIAL if wanted == BACKGROUND else str(wanted)
         if wanted is not None:
             windows = [w for w in windows if w.workspace == target]
@@ -440,13 +444,10 @@ class WindowOps:
         not a refusal; the desktop's own error passes through when it cannot list its windows.
         """
         windows = self.desktop.windows()
-        self._spawns.keep_only(w.identity for w in windows)
+        self.keep_open(w.identity for w in windows)
         current = next((w for w in windows if w.address == window.address), None)
         if current is None or current.identity != window.identity:
-            _deny(
-                f"The {window.app} window that was listed is no longer open.",
-                "List the windows again to see what is open now.",
-            )
+            _deny(_SAID["gone"].format(app=window.app), _SAID["gone_step"])
         return current, windows
 
     # --- pc_window --------------------------------------------------------------------------

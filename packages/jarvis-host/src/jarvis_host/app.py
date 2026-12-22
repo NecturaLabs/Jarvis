@@ -72,8 +72,8 @@ from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAud
 from jarvis_host.pc.media import MediaOps
 from jarvis_host.pc.power import PowerOps
 from jarvis_host.pc.processes import ProcessOps
-from jarvis_host.pc.rustdesktop import installed_programs, window_ops
-from jarvis_host.pc.screenshot import ScreenshotOps, save_folder
+from jarvis_host.pc.rustdesktop import installed_programs, screenshot_ops, window_ops
+from jarvis_host.pc.screenshot import save_folder
 from jarvis_host.pc.shell import ShellOps
 from jarvis_host.pc.stats import StatsOps
 from jarvis_host.pc.volume import VolumeOps
@@ -729,8 +729,8 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
         ).operations(),
         *processes.operations(),
         *windows.operations(),
-        *ScreenshotOps(
-            windows, save_folder(home or Path.home(), os.environ), shown_pictures=shown
+        *screenshot_ops(
+            config.tools, windows, save_folder(home or Path.home(), os.environ), shown
         ).operations(),
         *([] if watching is None else watching.operations()),
         *AppOps(
@@ -1363,7 +1363,7 @@ def _tagged_audit(via: str | None, session: str, privacy: PrivacyConfig) -> Audi
 def _screen_watch(tools: ToolsConfig, audit: AuditLog) -> ScreenWatch:
     """Return the voice service's screen watches, over the window tools and the screen capture."""
     windows = window_ops(tools)
-    shots = ScreenshotOps(windows, save_folder(Path.home(), os.environ))
+    shots = screenshot_ops(tools, windows, save_folder(Path.home(), os.environ))
     return ScreenWatch(windows, shots, ProcessOps(), audit=audit)
 
 

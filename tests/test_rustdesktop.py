@@ -8,13 +8,16 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from PIL import Image
 from scripted_program import scripts
 
 from jarvis.config import AppConfig, ToolsConfig
-from jarvis.operations import OperationError, request_scope
+from jarvis.operations import OperationError, OperationRefusedError, request_scope
+from jarvis.policy import Origin
 from jarvis_host import toolprogram
 from jarvis_host.pc import hyprland, rustdesktop
 from jarvis_host.pc.rustdesktop import RustWindows
+from jarvis_host.pc.screenshot import ScreenshotOps
 from jarvis_host.pc.spawned import CallerSpawns, WindowId
 from jarvis_host.pc.windows import Seen, WindowOps
 
@@ -41,6 +44,7 @@ WINDOW = {
     "game": False,
 }
 ROW = '1. kitty: "A shell" (on workspace 2)'
+FAILED = {"kind": "operation", "text": "No list.", "note": "", "outside": False, "open": None}
 FOUND = {
     "text": f"Open windows:\n{ROW}",
     "note": "Use them.",
@@ -86,7 +90,7 @@ def test_the_programs_list_is_the_one_the_other_window_tools_take(program: Make)
 def test_a_window_a_call_opened_is_forgotten_though_the_program_cannot_read_the_screens(
     program: Make,
 ) -> None:
-    failed = {"kind": "operation", "text": "No screens.", "open": FOUND["open"]}
+    failed = {**FAILED, "text": "No screens.", "open": FOUND["open"]}
     script = program(f"answer(hear(), failed={failed!r})")
     spawns = CallerSpawns()
     spawns.add(gone := WindowId("0xb1", "", "gone", 1), since=0)
@@ -115,7 +119,7 @@ def test_a_row_that_was_cut_is_not_taken_from_the_programs_list_either(program: 
 def test_windows_the_program_cannot_read_are_an_error_and_not_asked_for_again(
     program: Make, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    script = program("answer(hear(), failed={'kind': 'operation', 'text': 'No list.'})")
+    script = program(f"answer(hear(), failed={FAILED!r})")
     monkeypatch.setattr(hyprland, "listing", lambda *_: pytest.fail("Python asked too"))
 
     with request_scope(foreign=False), pytest.raises(OperationError, match=r"No list\."):
@@ -142,8 +146,8 @@ NONE: dict[str, Any] = {"text": "No windows are open.", "note": "", "rows": [], 
 UNFIT: list[dict[str, Any]] = [
     {},
     {"failed": {}},
-    {"failed": {"kind": "odd", "text": "x"}},
-    {"failed": {"kind": "operation", "text": "x", "open": [["0xa1"]]}},
+    {"failed": {**FAILED, "kind": "odd"}},
+    {"failed": {**FAILED, "open": [["0xa1"]]}},
     {"failed": "x"},
     {"done": None},
     {"done": []},
@@ -222,3 +226,84 @@ def test_the_setting_chooses_who_lists_windows_and_programs(
         "entries": [str(tmp_path / "entries")],
         "steam": [str(tmp_path / "steam")],
     }
+
+
+TAKEN = {
+    "path": "/nonexistent/a.png",
+    "what": "the kitty window",
+    "names_program": True,
+    "copied": True,
+    "open": FOUND["open"],
+}
+
+
+def test_the_program_takes_the_picture_and_python_shows_it(
+    program: Make, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    picture = tmp_path / "screenshot-a.png"
+    Image.new("RGB", (40, 30)).save(picture)
+    done = {**TAKEN, "path": str(picture)}
+    script = program(f"answer(hear(), done={FOUND!r})\nanswer(hear(), done={done!r})")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-test")
+    monkeypatch.setenv("A_SECRET", "x")
+    windows = RustWindows(script.link)
+    shots = rustdesktop.RustScreenshots(script.link, windows, tmp_path)
+
+    with request_scope(foreign=False) as request:
+        windows.list_windows({})
+        request.next_message()
+        result = shots.screenshot({"of": "window", "window": 1})
+
+    assert result.text.startswith("Took a screenshot of the kitty window: saved and copied")
+    assert (result.origin, result.spoken) == (Origin.PROCESS, "")
+    assert result.look is not None
+    call = script.told[-1]
+    assert (call["args"]["of"], call["args"]["window"]) == ("window", ["0xa1", "1a", "kitty", 7])
+    given = call["setting"]
+    assert given["caller"] == {
+        "foreign": False,
+        "delegated": False,
+        "sandboxed": False,
+        "noted": "",
+    }
+    assert given["folder"] == str(tmp_path)
+    assert given["environment"]["WAYLAND_DISPLAY"] == "wayland-test"
+    assert "A_SECRET" not in given["environment"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "hear(); sys.exit()",
+        "answer(hear(), failed={})",
+        f"answer(hear(), done={ {**TAKEN, 'path': None}!r})",
+        f"answer(hear(), done={ {**TAKEN, 'open': [[1]]}!r})",
+    ],
+)
+def test_python_takes_the_picture_when_the_program_does_not(
+    program: Make, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, body: str
+) -> None:
+    shots = rustdesktop.RustScreenshots(program(body).link, WindowOps(), tmp_path)
+    monkeypatch.setattr(ScreenshotOps, "take", lambda _shots, args: pytest.skip(str(args["of"])))
+
+    with request_scope(foreign=False), pytest.raises(pytest.skip.Exception, match="screen"):
+        shots.screenshot({"of": "screen"})
+
+
+def test_what_the_program_refuses_is_a_refusal(program: Make, tmp_path: Path) -> None:
+    failed = {**FAILED, "kind": "refused", "note": "Say so.", "outside": True}
+    script = program(f"answer(hear(), failed={failed!r})")
+    shots = rustdesktop.RustScreenshots(script.link, WindowOps(), tmp_path)
+
+    with request_scope(foreign=False), pytest.raises(OperationRefusedError) as caught:
+        shots.screenshot({"of": "screen"})
+
+    assert (caught.value.origin, caught.value.note) == (Origin.PROCESS, "Say so.")
+
+
+def test_a_saved_picture_that_is_gone_is_an_error(program: Make, tmp_path: Path) -> None:
+    script = program(f"answer(hear(), done={TAKEN!r})")
+    shots = rustdesktop.RustScreenshots(script.link, WindowOps(), tmp_path)
+
+    with request_scope(foreign=False), pytest.raises(OperationError, match="could not be saved"):
+        shots.screenshot({"of": "screen"})

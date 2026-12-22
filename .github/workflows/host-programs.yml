@@ -48,6 +48,7 @@ on:
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
       - "tests/test_*media*.py"
+      - "tests/test_pc_screenshot.py"
       - "tests/test_pc_windows.py"
       - "tests/test_web*.py"
       - "tests/webchat_*.py"
@@ -86,6 +87,7 @@ on:
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
       - "tests/test_*media*.py"
+      - "tests/test_pc_screenshot.py"
       - "tests/test_pc_windows.py"
       - "tests/test_web*.py"
       - "tests/webchat_*.py"
@@ -177,13 +179,14 @@ jobs:
           uv run --no-sync pytest -q -p rust_media_plugin -m "not local" \
             tests/test_media_download.py tests/test_media_watch.py
 
-      - name: The window tools' tests, with the program at work
+      - name: The window and screenshot tools' tests, with the program at work
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
         run: |
           set -euo pipefail
-          uv run --no-sync pytest -q -p rust_desktop_plugin -m "not local" tests/test_pc_windows.py
+          uv run --no-sync pytest -q -p rust_desktop_plugin -m "not local" \
+            tests/test_pc_windows.py tests/test_pc_screenshot.py
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

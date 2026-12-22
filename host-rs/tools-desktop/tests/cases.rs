@@ -3,16 +3,11 @@
 
 #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
-use std::{
-    collections::BTreeMap,
-    env, fs,
-    io::{Read as _, Write as _},
-    os::unix::net::UnixListener,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU32, Ordering},
-    thread,
-};
+mod common;
 
+use std::{collections::BTreeMap, os::unix::net::UnixListener};
+
+use common::{Root, cases, hyprland};
 use jarvis_tools_desktop::{call, entries::Programs, game};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -50,62 +45,9 @@ struct Steam {
     games: Value,
 }
 
-fn cases() -> Cases {
-    let usual = || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/cases/desktop.json");
-    let file = env::var_os("JARVIS_DESKTOP_CASES").map_or_else(usual, PathBuf::from);
-    serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
-}
-
-/// A folder with the files of a case, removed at the end.
-struct Root(PathBuf);
-
-impl Root {
-    fn new(files: &BTreeMap<String, String>) -> Self {
-        static MADE: AtomicU32 = AtomicU32::new(0);
-        let made = MADE.fetch_add(1, Ordering::Relaxed);
-        let name = format!("jarvis-tools-desktop-{}-{made}", std::process::id());
-        let root = fs::canonicalize(env::temp_dir()).unwrap().join(name);
-        fs::create_dir(&root).unwrap();
-        for (name, content) in files {
-            let path = root.join(name);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, content.replace("<root>", root.to_str().unwrap())).unwrap();
-        }
-        Self(root)
-    }
-
-    fn places(&self, below: &[String]) -> Vec<PathBuf> {
-        below.iter().map(|name| self.0.join(name)).collect()
-    }
-}
-
-impl Drop for Root {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-/// Answers as Hyprland does: a list, and then the end of the connection.
-fn hyprland(socket: &Path, clients: String, monitors: String) {
-    let listener = UnixListener::bind(socket).unwrap();
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let mut asked = [0; 64];
-            let size = stream.read(&mut asked).unwrap();
-            let answer = match &asked[..size] {
-                b"j/clients" => &clients,
-                b"j/monitors" => &monitors,
-                _ => "unknown request",
-            };
-            let _ = stream.write_all(answer.as_bytes());
-        }
-    });
-}
-
 #[test]
 fn windows_are_listed_as_the_cases_say() {
-    for case in cases().windows {
+    for case in cases::<Cases>().windows {
         let root = Root::new(&BTreeMap::new());
         let socket = root.0.join("socket");
         hyprland(&socket, case.clients.clone(), case.monitors);
@@ -130,7 +72,7 @@ fn windows_are_listed_as_the_cases_say() {
 
 #[test]
 fn programs_are_found_as_the_cases_say() {
-    for case in cases().programs {
+    for case in cases::<Cases>().programs {
         let root = Root::new(&case.files);
         let folders = root.places(&case.folders);
         let said = call("installed_programs", json!({}), json!({"entries": folders})).unwrap();
@@ -153,7 +95,7 @@ fn programs_are_found_as_the_cases_say() {
 
 #[test]
 fn steams_games_are_found_as_the_cases_say() {
-    for case in cases().steam {
+    for case in cases::<Cases>().steam {
         let root = Root::new(&case.files);
         let roots = root.places(&case.roots);
         let said = call("installed_programs", json!({}), json!({"steam": roots})).unwrap();

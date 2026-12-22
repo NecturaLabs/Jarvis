@@ -23,6 +23,8 @@ pub struct Facts {
     pub launch: Vec<String>,
     /// What Steam starts a game by, before the game's number.
     pub game_link: String,
+    /// What shows between the windows of a workspace that is not on screen.
+    pub backdrop: [u8; 3],
     said: HashMap<String, HashMap<String, String>>,
 }
 
@@ -41,6 +43,10 @@ pub struct Limits {
     pub name: usize,
     pub argument: usize,
     pub pattern: usize,
+    pub capture_s: u64,
+    pub copy_s: u64,
+    pub pixels: u64,
+    pub names: usize,
 }
 
 impl Limits {

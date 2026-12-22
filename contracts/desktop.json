@@ -11,7 +11,11 @@
     "games": 2000,
     "name": 80,
     "argument": 400,
-    "pattern": 200
+    "pattern": 200,
+    "capture_s": 10,
+    "copy_s": 5,
+    "pixels": 60000000,
+    "names": 99
   },
   "background": "special:jarvis",
   "stable_id": "[0-9a-f]{1,16}",
@@ -24,7 +28,11 @@
   },
   "launch": ["uwsm-app", "--"],
   "game_link": "steam://rungameid/",
+  "backdrop": [20, 20, 24],
   "said": {
+    "owner": {
+      "only": "only the owner's own request can {action}. Tell the owner they can ask for it themselves."
+    },
     "place": {
       "workspace": "on workspace {workspace}",
       "background": "in the background"
@@ -42,7 +50,29 @@
       "more": "{count} more are not listed; name a workspace.",
       "note": "Use these numbers with pc_window, pc_window_close and pc_screenshot. The owner does not know them: name a window by its program and title.",
       "unreadable": "the window list could not be read. Tell the owner in a few words.",
-      "screens": "the screens could not be read. Tell the owner in a few words."
+      "screens": "the screens could not be read. Tell the owner in a few words.",
+      "gone": "The {app} window that was listed is no longer open.",
+      "gone_step": "List the windows again to see what is open now."
+    },
+    "screenshot": {
+      "action": "take a screenshot",
+      "failed": "the screenshot could not be taken: {why}.",
+      "missing": "the screen capture tool is not installed",
+      "slow": "the capture took longer than {seconds} seconds",
+      "error": "the capture failed",
+      "large": "the picture is too large to keep",
+      "unreadable": "grim's picture could not be read",
+      "no_window": "that window cannot be captured",
+      "empty": "no window is open {place}",
+      "no_screen": "it is not known which screen that workspace is on",
+      "which_workspace": "a workspace screenshot needs a workspace. Ask the owner which one.",
+      "which_window": "a window screenshot needs a window number from pc_windows in this request. Call pc_windows first.",
+      "no_focus": "no window is focused now.",
+      "too_many": "too many screenshots were taken this second.",
+      "unsaved": "the screenshot could not be saved. Tell the owner in a few words.",
+      "screen": "the screen",
+      "windows": "the windows {place}",
+      "window": "the {app} window{place}"
     }
   }
 }
