@@ -212,7 +212,7 @@ An interrupted upload leaves the previous copy intact.
 
 Choose **Files → Artifacts** to create a document, edit it or review its audience before publishing.
 The list has the same columns as Files, newest first. Search it, sort it or show one type. **Public** or
-**Shared** beside a title means other people can open that artifact; one without a mark is only yours.
+**Shared** beside a title means other people can open that artifact; only you can open one with neither.
 The folder stays at the top of My files, even when empty. You can delete individual
 artifacts. The workspace API reserves the folder itself, so a recursive delete cannot
 remove it. Existing links and documents keep their addresses. **Open as folder** opens
@@ -1063,8 +1063,8 @@ open with what was already shown of it, takes no messages, and loads by itself w
 a chat again goes back to where you were reading, unless it has new messages or the page was reloaded.
 Files, Sites, Memories, Whitelist and Usage load again when you return to the tab after 15 seconds or
 more, so changes made on another computer show without a refresh button.
-A page you open again shows what it last had at once and loads afresh behind it. This is kept in the tab's
-memory only, and dropped on a reload, on sign-out and when the account changes.
+A page you open again shows its last contents at once, then updates them. These are kept only in the open
+tab, and cleared on reload, sign-out or account change.
 
 When a newer version of the page is published, a notice at the top of the page says **A new version is
 ready.** without moving the page. **Reload** loads it and puts back the message you were writing,

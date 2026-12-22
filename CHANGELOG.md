@@ -170,10 +170,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Changed
 
 - In Web, **Artifacts** is laid out like the rest of **Files**: one list with columns, search, sorting and
-  a filter by type, and a mark only on what other people can open. Creating and sharing use the same rows as
-  **Sites**.
-- Web pages open again at once with what they last showed, and refresh behind it. A first load that takes
-  a moment says so in one line, in place of the grey bars. Memories stay on screen while a search runs.
+  a filter by type, and a **Public** or **Shared** label on artifacts other people can open. The forms for
+  creating and sharing look like those on **Sites**.
+- In Web, a page you open again shows its last contents at once, then updates them. A page's first slow
+  load shows one line of text instead of grey bars. Memories stay on screen while a search runs.
 - Web shows Jarvis's name in its own typeface instead of a logo, and a spinner while Jarvis works. The
   browser tab has a new icon, a round shape with a small dot beside it. The dot is amber while Jarvis
   works and green when a reply is ready.
