@@ -6,6 +6,7 @@ use crate::{
     set,
     vad::{Burst, Detector, Gate},
 };
+use jarvis_contracts::{Json, LIMITS};
 use jarvis_gateway::VoiceSocket;
 use serde_json::{Value, json};
 use std::{
@@ -13,11 +14,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+const AUDIO: Json = LIMITS.at("audio");
 const POLL: Duration = Duration::from_millis(20);
 const MIC_TIMEOUT: Duration = Duration::from_secs(5);
-const FINAL_TIMEOUT: Duration = Duration::from_secs(30);
+const FINAL_TIMEOUT: Duration = Duration::from_secs(AUDIO.at("words_wait_s").whole() as u64);
 const PING: Duration = Duration::from_secs(60);
-const MAX_TURN: Duration = Duration::from_secs(300);
+const MAX_TURN: Duration = Duration::from_secs(AUDIO.at("recording_s").whole() as u64);
 // The host discards bytes beyond 30 seconds. Split on a common boundary
 // between 512-sample input windows and the detector's 1280-sample frames.
 const BURST_FRAMES: usize = (30 * RATE / SAMPLES) / 5 * 5;

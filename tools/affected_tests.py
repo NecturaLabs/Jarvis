@@ -37,6 +37,7 @@ CI_ONLY = {
     Path("packages/jarvis-host/pyproject.toml"),
     Path("uv.lock"),
 }
+CONTRACTS = Path("contracts")  # what Rust, Python and the page share, linked into the package
 WORKFLOWS = Path(".github/workflows")
 WORKFLOW_CHECKS = TESTS / "test_workflows.py"  # permissions, pins, expressions of every workflow
 WEBCHAT_UI = Path("webchat-ui")
@@ -118,6 +119,18 @@ def _loaders(root: Path, assets: set[Path]) -> set[str]:
     }
 
 
+def _linked(root: Path, contracts: set[Path]) -> set[Path]:
+    """Return the packaged files that are links to these, outside the folder of such links."""
+    targets = {(root / path).resolve() for path in contracts}
+    return {
+        file.relative_to(root)
+        for folder, _base in PACKAGES
+        if targets and (root / folder).is_dir()
+        for file in sorted((root / folder).rglob("*"))
+        if file.is_symlink() and file.resolve() in targets and file.parent.name != CONTRACTS.name
+    }
+
+
 def _graph(root: Path) -> dict[Path, tuple[set[str], set[str], str]]:
     """Return each Python file of the packages, tools and tests with its names, imports and text.
 
@@ -181,6 +194,8 @@ def _select_tests(root: Path, changed: set[Path]) -> list[Path]:
     if not changed:
         return []
     contract = {path for path in CONTRACT if (root / path).is_file()}
+    shared = {path for path in changed if path.is_relative_to(CONTRACTS)}
+    changed |= _linked(root, shared)
     graph = _graph(root)
     source_paths = {
         path.relative_to(base)
@@ -196,10 +211,14 @@ def _select_tests(root: Path, changed: set[Path]) -> list[Path]:
     modules.update(packages)
     modules.update(_loaders(root, assets))
     named = {path.name for path in assets} | {
-        path.name for path in changed if path.is_relative_to(TOOLS)
+        path.name for path in changed if path.is_relative_to(TOOLS) or path in shared
     }
     mentions = [re.compile(rf"(?<![\w.]){re.escape(name)}(?!\w)") for name in sorted(packages)]
     mentions.extend(_filename_patterns(named))
+    # `jarvis/contract.py` reads limits.json as `contract.LIMITS`.
+    mentions.extend(
+        re.compile(rf"\bcontract\.{re.escape(path.stem.upper())}\b") for path in sorted(shared)
+    )
     fixtures = _fixture_patterns({path for path in changed if path.is_relative_to(FIXTURES)})
     # A helper that reads data or runs a script carries that dependency to its importers.
     readers = {
@@ -220,7 +239,7 @@ def _select_tests(root: Path, changed: set[Path]) -> list[Path]:
     ):
         selected.add(WORKFLOW_CHECKS)
     if (
-        any(path.is_relative_to(WEBCHAT_UI) for path in changed)
+        any(path.is_relative_to(WEBCHAT_UI) or path in shared for path in changed)
         and (root / WEBCHAT_TESTS).is_file()
     ):
         selected.add(WEBCHAT_TESTS)

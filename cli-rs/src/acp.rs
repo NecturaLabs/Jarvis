@@ -7,6 +7,7 @@ use crate::{
     storage,
 };
 use anyhow::{Context, Result, ensure};
+use jarvis_contracts::{EFFORTS, Json, LIMITS, is_effort};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -24,6 +25,9 @@ type Decisions = Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>>;
 type Writer = mpsc::Sender<Option<Value>>;
 const LOGIN_REQUIRED: &str = "Run jarvis login in a terminal, then start a new editor thread.";
 const MAX: usize = 1 << 20;
+const EDITOR: Json = LIMITS.at("editor");
+const MAX_SESSIONS: usize = EDITOR.at("sessions").whole();
+const MAX_PROMPT: usize = EDITOR.at("prompt_characters").whole();
 fn send(out: &Writer, mut frame: Value) {
     frame["jsonrpc"] = json!("2.0");
     let _ = out.send(Some(frame));
@@ -99,9 +103,9 @@ fn acp_mode(rt: &Runtime) -> &'static str {
     }
 }
 fn options(rt: &Runtime) -> Value {
-    let efforts: Vec<_> = ["none", "low", "medium", "high"]
-        .into_iter()
-        .map(|v| json!({"value":v,"name":format!("{}{}",v[..1].to_uppercase(),&v[1..])}))
+    let efforts: Vec<_> = EFFORTS
+        .iter()
+        .map(|(value, name)| json!({"value":value,"name":name}))
         .collect();
     let model = if rt.model.is_empty() {
         "jarvis"
@@ -190,7 +194,7 @@ fn prompt(rt: &Runtime, raw: &Value) -> Result<Prompt> {
     }
     let text = parts.join("\n").trim().to_owned();
     ensure!(
-        !text.is_empty() && text.chars().count() <= 128 * 1024 && !text.contains('\0'),
+        !text.is_empty() && text.chars().count() <= MAX_PROMPT && !text.contains('\0'),
         "Invalid prompt"
     );
     Ok(Prompt {
@@ -524,7 +528,8 @@ impl Server {
         } else {
             Some(params["sessionId"].as_str().context("Invalid ID")?)
         };
-        if self.sessions.len() >= 32 || sid.is_some_and(|s| self.sessions.contains_key(s)) {
+        if self.sessions.len() >= MAX_SESSIONS || sid.is_some_and(|s| self.sessions.contains_key(s))
+        {
             error(&self.out, key, -32003, "This session is busy.");
             return Ok(());
         }
@@ -751,7 +756,7 @@ impl Server {
                     let value = &params[if legacy { "modelId" } else { "value" }];
                     if !legacy
                         && params["configId"] == "effort"
-                        && matches!(value.as_str(), Some("none" | "low" | "medium" | "high"))
+                        && value.as_str().is_some_and(is_effort)
                     {
                         let previous = rt.conv.meta["effort"].take();
                         rt.conv.meta["effort"] = value.clone();

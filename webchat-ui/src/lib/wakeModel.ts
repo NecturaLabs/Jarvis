@@ -1,3 +1,5 @@
+import { audio, speech_burst, speech_detector } from "@contracts/limits.json";
+
 /** Minimal ONNX Runtime session interface used by Silero VAD. */
 export interface Tensor {
   data: ArrayLike<number | bigint>;
@@ -7,23 +9,27 @@ export interface Session {
   run(feeds: Record<string, Tensor>): Promise<Record<string, Tensor>>;
 }
 
-export const RATE = 16_000;
-export const VAD_CHUNK = 512; // 32 ms at 16 kHz
-export const VAD_CONTEXT = 64;
+export const RATE = audio.rate_hz;
+export const VAD_CHUNK = speech_detector.chunk_samples; // 32 ms at 16 kHz
+export const VAD_CONTEXT = speech_detector.context_samples;
 
-export interface VadParams {
-  thresh: number;
-  negThresh: number;
-  preRollS: number;
-  hangoverS: number;
+/** When a burst of speech starts and ends, as the server tunes it. */
+export type VadConfig = typeof speech_burst;
+
+/**
+ * The server's tuning, within what is safe: it may make the microphone hear less, never stream
+ * silence or keep more of what came before a burst.
+ */
+export function vadConfig(tuned: Partial<VadConfig> = {}): VadConfig {
+  const vad = { ...speech_burst, ...tuned };
+  const safe =
+    vad.thresh >= speech_burst.thresh && vad.thresh <= 1 &&
+    vad.neg_thresh >= speech_burst.neg_thresh && vad.neg_thresh <= vad.thresh &&
+    vad.pre_roll_s >= 0 && vad.pre_roll_s <= speech_burst.pre_roll_s &&
+    vad.hangover_s >= 0 && vad.hangover_s <= speech_burst.hangover_s;
+  if (!safe) throw new Error("unsafe wake tuning");
+  return vad;
 }
-
-export const DEFAULT_VAD_PARAMS: VadParams = {
-  thresh: 0.25,
-  negThresh: 0.125,
-  preRollS: 0.8,
-  hangoverS: 1.0,
-};
 
 /**
  * Silero VAD v6 runner over 512-sample chunks at 16 kHz with its 64-sample context prefix.
@@ -78,9 +84,9 @@ export class VadBurstGate {
   private active = false;
   private silentChunks = 0;
 
-  constructor(private readonly params: VadParams = DEFAULT_VAD_PARAMS) {
-    this.preRollChunks = Math.max(1, Math.ceil((params.preRollS * RATE) / VAD_CHUNK));
-    this.hangoverChunks = Math.max(1, Math.ceil((params.hangoverS * RATE) / VAD_CHUNK));
+  constructor(private readonly params: VadConfig = speech_burst) {
+    this.preRollChunks = Math.max(1, Math.ceil((params.pre_roll_s * RATE) / VAD_CHUNK));
+    this.hangoverChunks = Math.max(1, Math.ceil((params.hangover_s * RATE) / VAD_CHUNK));
   }
 
   reset(): void {
@@ -107,7 +113,7 @@ export class VadBurstGate {
     }
 
     events.push({ type: "audio", samples: chunk });
-    if (prob >= this.params.negThresh) {
+    if (prob >= this.params.neg_thresh) {
       this.silentChunks = 0;
     } else {
       this.silentChunks += 1;

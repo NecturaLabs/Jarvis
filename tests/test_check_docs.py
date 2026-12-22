@@ -506,6 +506,24 @@ def test_the_index_must_give_the_records_own_status(tmp_path: Path) -> None:
 # Symbolic links are never followed: a tracked link could point at a private file.
 
 
+def test_a_link_to_a_shared_contract_is_left_to_the_contract(tmp_path: Path) -> None:
+    write(tmp_path, {"contracts/limits.json": "{}\n", "private.json": "{}\n"})
+    folder = tmp_path / "packages" / "data"
+    folder.mkdir(parents=True)
+    (folder / "limits.json").symlink_to("../../contracts/limits.json")
+    (folder / "gone.json").symlink_to("../../contracts/gone.json")
+    (folder / "away.json").symlink_to("../../contracts/../private.json")
+    names = ["limits.json", "gone.json", "away.json"]
+    files = ["contracts/limits.json", "private.json", *(f"packages/data/{n}" for n in names)]
+
+    problems = [p for p in cd.check(tmp_path, files) if "symbolic link" in p]
+
+    assert [p.split(":")[0] for p in problems] == [
+        "packages/data/away.json",
+        "packages/data/gone.json",
+    ]
+
+
 def test_a_tracked_symlink_is_reported_and_not_read(tmp_path: Path) -> None:
     secret = tmp_path / "outside.md"
     secret.write_text("`src/private/secret-path.py`\n", encoding="utf-8")

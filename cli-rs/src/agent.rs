@@ -380,7 +380,7 @@ impl Runtime {
         self.execute("remember", args, &mut turn, &AtomicBool::new(false), ui)
     }
     fn system(&self) -> String {
-        let mut out = tools::CATALOG["system"].as_str().unwrap().to_owned();
+        let mut out = jarvis_local::SYSTEM.trim_end().to_owned();
         out.push_str(&format!(
             "\n\nChannel: {}. Permissions: {}.\nLocal project access: {}. OS: {}.",
             self.channel,

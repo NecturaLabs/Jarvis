@@ -21,7 +21,7 @@ from pydantic import (
     model_validator,
 )
 
-from jarvis import config_migrate, logfiles, paths, voiceconfig
+from jarvis import config_migrate, contract, logfiles, paths, voiceconfig
 from jarvis.addresses import (
     CONTROL,
     DNS_HOST,
@@ -57,8 +57,9 @@ if TYPE_CHECKING:
 
 SCHEMA_VERSION = config_migrate.SCHEMA_VERSION
 
-MIN_SPEECH_SPEED = 0.5  # how slow Jarvis may speak: half the voice's own pace
-MAX_SPEECH_SPEED = 3.0  # how fast: three times it
+# How slow and how fast Jarvis may speak, as shares of the voice's own pace.
+MIN_SPEECH_SPEED: float = contract.LIMITS["speech"]["speed_min"]
+MAX_SPEECH_SPEED: float = contract.LIMITS["speech"]["speed_max"]
 PC_SPEAKERS = "the PC speakers"
 PC_AUDIO_SETTING = "audio.listen_to_pc"
 MIN_PC_RECALL_S = 3.0  # the shortest PC audio listen, and recall kept (`pc_audio_listen`)
@@ -69,7 +70,7 @@ type Effort = Literal["none", "low", "medium", "high"]
 # What later requests keep of one: its request, reply, actions and look-ups, or also its work.
 type MemoryDetail = Literal["condensed", "full"]
 type ToolMode = Literal["all", "routed"]
-EFFORTS: tuple[Effort, ...] = ("none", "low", "medium", "high")  # least to most thinking
+EFFORTS: tuple[Effort, ...] = tuple(contract.CHOICES["effort"])  # least to most thinking
 
 
 def _no_control_path(path: Path) -> Path:
@@ -624,7 +625,7 @@ PERSONA_TRAITS = (
     "loyal to the owner's interests and boundaries",
 )
 MAX_PERSONA_NAME = 40
-MAX_PERSONALITY = 4000
+MAX_PERSONALITY: int = contract.LIMITS["personality"]["characters"]
 MAX_TRAITS = 8
 MAX_TRAIT = 100
 MAX_ADDRESS = 30

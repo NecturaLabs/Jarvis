@@ -105,7 +105,7 @@ def native_text(name: str, target: str = "web") -> str:
     root = Path(__file__).resolve().parents[1]
     folder = root / "cli-rs/local/guides"
     if name == "security_guidance":
-        security = root / "packages/jarvis/src/jarvis/prompts/skills/security-guidance.md"
+        security = root / "contracts/guides/security-guidance.md"
         return security.read_text(encoding="utf-8").split("\n---\n", 1)[1].rstrip()
     if name not in {
         "linting",

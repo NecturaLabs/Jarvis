@@ -26,7 +26,8 @@ usage error). It reads only the files git tracks, never untracked ones. The rule
  10. `docs/architecture.md` stays a map: at most 25,000 bytes, and no table cell over 400
      characters (the detail lives in `docs/reference/`)
 
-A tracked symbolic link is reported and never followed. A rule whose index file does not exist yet
+A tracked symbolic link is never followed, and reported unless it names a tracked file of
+`contracts/`, which is checked where it lies. A rule whose index file does not exist yet
 is reported as a finding, never skipped. Code fences and inline code are not read for links.
 Standard library only.
 """
@@ -488,14 +489,22 @@ def check_adr_format(tree: Tree) -> list[str]:
 def check(root: Path, files: Iterable[str]) -> list[str]:
     """Every finding for the tracked `files` of the repository at `root`.
 
-    A tracked symbolic link is reported and left out: following one could read a file outside the
-    repository, such as a private one.
+    A tracked symbolic link is left out: following one could read a file outside the repository,
+    such as a private one. It is reported, too, unless it names a tracked file of `contracts/`.
     """
     names = set(files)
     links = sorted(n for n in names if (root / n).is_symlink())
     tree = Tree(root, frozenset(names - set(links)))
+    shared = {name for name in tree.files if name.startswith("contracts/")}
     return [
-        *(f"{link}:1: a symbolic link; the docs check does not follow it" for link in links),
+        *(
+            f"{link}:1: a symbolic link; the docs check does not follow it"
+            for link in links
+            if posixpath.normpath(
+                posixpath.join(posixpath.dirname(link), (root / link).readlink().as_posix())
+            )
+            not in shared
+        ),
         *check_indexed(tree),
         *check_references(tree),
         *check_architecture(tree),

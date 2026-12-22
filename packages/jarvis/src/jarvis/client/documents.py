@@ -7,14 +7,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from jarvis import paths
+from jarvis import contract, paths
 from jarvis.grounding import taken_from
 from jarvis.operations import Operation, Result, current_request
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-SCAN = 16 * 1024 * 1024  # the largest document read or written
+SCAN: int = contract.LIMITS["document"]["bytes"]  # the largest document read or written
 _PRIVATE: Final = frozenset(
     {
         "agents.md",

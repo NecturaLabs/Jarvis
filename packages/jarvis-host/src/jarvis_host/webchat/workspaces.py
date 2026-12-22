@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast, override
 from uuid import uuid4
 
+from jarvis import contract
 from jarvis.artifacts import ARTIFACTS_DIR
 from jarvis.textfiles import preview_text
 
@@ -38,8 +39,8 @@ _ZIP_TIMES = ((1980, 1, 1, 0, 0, 0), (2107, 12, 31, 23, 59, 58))
 _ZIP64_FROM = 1 << 30  # a file this size may not fit a plain zip entry
 _ZIP_ENTRY_BYTES = 150  # what an entry adds to a zip beside its content and its name, twice
 _MAX_ZIP_NAMES = 16 * 1024 * 1024  # bytes of names in one zip: they are held until its end
-MAX_REL_PATH = 512
-MAX_PATH_DEPTH = 16
+MAX_REL_PATH: int = contract.LIMITS["file_path"]["characters"]
+MAX_PATH_DEPTH: int = contract.LIMITS["file_path"]["depth"]
 MAX_NAME_BYTES = 255
 MAX_RENAME_SIBLINGS = 10_000
 _PATH_MARKS = frozenset("/\\\u2044\u2215\u29f8")

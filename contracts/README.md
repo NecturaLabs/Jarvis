@@ -1,0 +1,25 @@
+# Contracts
+
+What the terminal client, the server and the web page must agree on. Each fact is written here once and read by
+all of them ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
+
+| File | Holds |
+|---|---|
+| `limits.json` | How large and how long things may be. A name ends in its unit: `bytes`, `characters`, `_s` for seconds. |
+| `choices.json` | The values each option may have, in order, most with the label shown. |
+| `catalog.json` | The tools the terminal client offers the model, with their descriptions and arguments. |
+| `help.json` | The terminal client's commands, help text and settings names. |
+| `guides/` | Guides that both the client and the server give the model. |
+| `cases/` | Inputs with the answer each side must give, for rules that more than one language has to run. |
+
+How each side reads them:
+
+- **Rust:** the crate `cli-rs/contracts` embeds the files. `LIMITS.at("message").at("characters").whole()` is read
+  while the client is compiled, so a name that is missing is a build error.
+- **Python:** `jarvis/contract.py` reads them once at import: `contract.LIMITS["message"]["characters"]`.
+  The folder `contracts` beside it holds a link to each file Python reads. A new file needs its link.
+- **The page:** `import { message } from "@contracts/limits.json"`. Types come from the file, too. A list whose
+  values make a type is an object, because TypeScript keeps only the names of an object.
+
+After a change, rebuild the page (`bun run --cwd webchat-ui build`) and run the tests of all three. The model reads
+`catalog.json` and the guides, so a change there needs the tool benchmark first.

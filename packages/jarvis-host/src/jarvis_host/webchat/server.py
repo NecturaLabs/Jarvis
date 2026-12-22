@@ -13,7 +13,7 @@ from http.server import ThreadingHTTPServer
 from typing import TYPE_CHECKING, override
 from urllib.parse import parse_qs, urlsplit
 
-from jarvis import __version__
+from jarvis import __version__, contract
 from jarvis.config import ConfigError, TestersConfig
 from jarvis_host.spotify.auth import SpotifyAuthError
 from jarvis_host.webchat import (
@@ -114,7 +114,7 @@ SPOTIFY_COOKIE = "jarvis-spotify"
 MAX_BODY = 64_000
 MAX_EDIT_BODY = MAX_EDIT_BYTES * 2 + 4096
 # Base64 of a 16 MiB document plus a bounded path and JSON envelope.
-MAX_DOCUMENT_BODY = 4 * ((16 * 1024 * 1024 + 2) // 3) + 4096
+MAX_DOCUMENT_BODY: int = 4 * ((contract.LIMITS["document"]["bytes"] + 2) // 3) + 4096
 
 
 @dataclass(frozen=True, slots=True)

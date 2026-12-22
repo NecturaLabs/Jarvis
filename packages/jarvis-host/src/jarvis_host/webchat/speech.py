@@ -35,7 +35,7 @@ from uuid import UUID, uuid4
 
 import numpy as np
 
-from jarvis import config
+from jarvis import config, contract
 from jarvis.transcript import SESSION_ID, Transcript
 from jarvis_host import models, voices
 from jarvis_host.webchat.chat import state_folder, transcript_folder
@@ -57,23 +57,18 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-RATE = 16_000  # what Voxtype reads and the page records
-MAX_HEARD_S = 300
+RATE: int = contract.LIMITS["audio"]["rate_hz"]  # what Voxtype reads and the page records
+MAX_HEARD_S: int = contract.LIMITS["audio"]["recording_s"]
 MAX_AUDIO_BYTES = 44 + MAX_HEARD_S * RATE * 2
 MIN_HEARD_S = 0.3
-MAX_SPOKEN_CHARS = 4000
+MAX_SPOKEN_CHARS: int = contract.LIMITS["speech"]["request_characters"]
 PENDING = "pending"
 PENDING_AGE_S = 86_400
 MAX_PENDING_CLIPS = 16
 MAX_DICTATIONS = 8  # at once, over all profiles
 MAX_WAKE_SESSIONS = 16  # active server-side wake-listen sockets over all profiles
 MAX_REPLY_BYTES = 64 * 1024 * 1024  # a kept spoken reply larger than this is not ours
-VAD_SETTINGS: dict[str, float] = {
-    "thresh": 0.25,
-    "neg_thresh": 0.125,
-    "pre_roll_s": 0.8,
-    "hangover_s": 1.0,
-}
+VAD_SETTINGS: dict[str, float] = contract.LIMITS["speech_burst"]
 MAX_CACHED_VOICES = 8  # style wrappers per engine; ONNX sessions are already shared process-wide
 # How long playing a reply waits for the same chat's reply still being spoken as it streamed: a
 # reply of `MAX_SPOKEN_CHARS` takes well under this on the CPU; past it, the reply is spoken anew.

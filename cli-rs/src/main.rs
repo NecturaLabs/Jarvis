@@ -16,6 +16,7 @@ mod storage;
 mod tools;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use jarvis_contracts::EFFORTS;
 use profile::Profile;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -54,7 +55,7 @@ struct Args {
     #[arg(short = 'c', long = "continue")]
     latest: bool,
     /// Choose thinking effort for this session.
-    #[arg(long,value_parser=["none","low","medium","high"])]
+    #[arg(long,value_parser=EFFORTS.map(|(effort, _)| effort))]
     effort: Option<String>,
     /// Skip local permission prompts for this session.
     #[arg(long)]
@@ -84,7 +85,7 @@ enum Action {
         read_only: bool,
         #[arg(long)]
         yolo: bool,
-        #[arg(long,value_parser=["none","low","medium","high"])]
+        #[arg(long,value_parser=EFFORTS.map(|(effort, _)| effort))]
         effort: Option<String>,
     },
     /// Start a hands-free conversation.

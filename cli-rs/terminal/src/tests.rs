@@ -2070,7 +2070,7 @@ fn polish_settings_focus_and_search() {
             rows.iter().any(|s| s.contains("Thinking effort")),
             "{rows:?}"
         );
-        assert!(rows.iter().any(|s| s.contains("high  Current")));
+        assert!(rows.iter().any(|s| s.contains("High  Current")));
         if h >= 12 {
             assert_eq!(rows[3], "▁".repeat(w));
         }

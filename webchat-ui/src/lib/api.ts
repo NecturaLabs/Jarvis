@@ -1,3 +1,5 @@
+import { picture_type } from "@contracts/choices.json";
+import { audio, message, personality, picture } from "@contracts/limits.json";
 import { BusyChatError, isUnavailable, MAINTENANCE, ServiceUnavailableError } from "@/lib/connection";
 
 export const API =
@@ -10,18 +12,12 @@ export const PAGE_BUILD =
     : "") || "";
 
 export const NBSP = "\u00a0";
-export const MAX_RECORDING_S = 300;
-export const MAX_MESSAGE_LEN = 10000;
-export const MAX_PERSONALITY_LEN = 4000;
-export const MAX_IMAGES = 4;
-export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-export const ALLOWED_IMAGE_TYPES = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-  "image/gif",
-  "image/bmp",
-]);
+export const MAX_RECORDING_S = audio.recording_s;
+export const MAX_MESSAGE_LEN = message.characters;
+export const MAX_PERSONALITY_LEN = personality.characters;
+export const MAX_IMAGES = picture.per_message;
+export const MAX_IMAGE_BYTES = picture.bytes;
+export const ALLOWED_IMAGE_TYPES = new Set(Object.keys(picture_type));
 
 export class SessionEndedError extends Error {}
 

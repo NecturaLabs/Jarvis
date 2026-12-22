@@ -1,0 +1,69 @@
+{
+  "message": {
+    "characters": 10000
+  },
+  "chat": {
+    "listed": 100,
+    "title_characters": 72
+  },
+  "personality": {
+    "characters": 4000
+  },
+  "picture": {
+    "per_message": 4,
+    "bytes": 10485760
+  },
+  "reply_picture": {
+    "bytes": 524288
+  },
+  "document": {
+    "bytes": 16777216
+  },
+  "todo": {
+    "items": 20,
+    "characters": 500
+  },
+  "file_path": {
+    "characters": 512,
+    "depth": 16
+  },
+  "artifact": {
+    "bytes": 262144,
+    "slug_characters": 80,
+    "name_characters": 100
+  },
+  "site": {
+    "hours_default": 12,
+    "hours_min": 1,
+    "hours_max": 72,
+    "title_characters": 200
+  },
+  "device_code": {
+    "letters": 8
+  },
+  "audio": {
+    "rate_hz": 16000,
+    "recording_s": 300,
+    "words_wait_s": 30
+  },
+  "speech": {
+    "request_characters": 4000,
+    "speed_min": 0.5,
+    "speed_max": 3.0
+  },
+  "speech_detector": {
+    "chunk_samples": 512,
+    "context_samples": 64,
+    "sha256": "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3"
+  },
+  "speech_burst": {
+    "thresh": 0.25,
+    "neg_thresh": 0.125,
+    "pre_roll_s": 0.8,
+    "hangover_s": 1.0
+  },
+  "editor": {
+    "sessions": 32,
+    "prompt_characters": 131072
+  }
+}

@@ -77,7 +77,7 @@ describe("the effort picker", () => {
   test("each stop's name sits under the slider, the current one stressed", () => {
     const html = renderToStaticMarkup(<EffortPicker effort="high" onChange={() => {}} />);
     const panel = html.slice(html.indexOf('type="range"'));
-    for (const name of ["Off", "Low", "Medium", "High"]) expect(panel).toContain(`>${name}</button>`);
+    for (const name of ["None", "Low", "Medium", "High"]) expect(panel).toContain(`>${name}</button>`);
     expect(panel).toMatch(/font-semibold text-foreground">High<\/button>/);
   });
 
@@ -96,7 +96,7 @@ describe("the effort picker", () => {
   test("the trigger stacks every short name in one cell, only the current one shown", () => {
     const html = renderToStaticMarkup(<EffortPicker effort="medium" onChange={() => {}} />);
     const trigger = html.slice(0, html.indexOf("</button>"));
-    for (const name of ["Off", "Low", "Med", "High"]) expect(trigger).toContain(`>${name}<`);
+    for (const name of ["None", "Low", "Med", "High"]) expect(trigger).toContain(`>${name}<`);
     expect((trigger.match(/class="\[grid-area:1\/1\] invisible"/g) ?? []).length).toBe(3);
     expect(trigger).toMatch(/class="\[grid-area:1\/1\]">Med</);
     // The full name is the button's label; no chevron sits after the name to leave a gap.
@@ -111,7 +111,7 @@ describe("the effort picker", () => {
     expect((panel.match(/>Low</g) ?? []).length).toBe(1);
   });
 
-  test("the glyph lights one bar per level above Off", () => {
+  test("the glyph lights one bar per level above None", () => {
     const lit = (level: "none" | "low" | "medium" | "high") =>
       (renderToStaticMarkup(<EffortGlyph level={level} />).match(/data-lit="true"/g) ?? []).length;
     expect([lit("none"), lit("low"), lit("medium"), lit("high")]).toEqual([0, 1, 2, 3]);
@@ -174,7 +174,7 @@ describe("the effort picker", () => {
 });
 
 test("the draft label pairs the assistant name with the current effort and opens Chat options", () => {
-  for (const [level, label] of [["none", "Off"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]] as const) {
+  for (const [level, label] of [["none", "None"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]] as const) {
     const html = renderToStaticMarkup(<DraftEffort name="Jarvis" level={level} onOpen={() => {}} />);
     expect(html).toContain(`aria-label="Jarvis ${label}, open Chat options"`);
     expect(html).toContain('aria-haspopup="dialog"');

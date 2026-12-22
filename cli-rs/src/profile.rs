@@ -493,7 +493,7 @@ fn validate(settings: &DocumentMut) -> Result<Option<String>, String> {
     let client = client.as_table_like().ok_or("Invalid client table")?;
     validate_keys(client, "client.", "client_fields")?;
     if let Some(effort) = client.get("effort")
-        && !matches!(effort.as_str(), Some("none" | "low" | "medium" | "high"))
+        && !effort.as_str().is_some_and(jarvis_contracts::is_effort)
     {
         return Err(validation(
             "client.effort",

@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from jarvis import wording
+from jarvis import contract, wording
 
 MAX_STEPS = 8
 MAX_SECONDS = 90.0
@@ -105,7 +105,7 @@ HEARD_JUST_BEFORE = (
 HAND_OFF = "chat_hand_off"  # `handoff.NAME`: a turn that handed the words to the chat
 
 
-THINKING: tuple[Literal["low", "medium", "high"], ...] = ("low", "medium", "high")
+THINKING: tuple[Literal["low", "medium", "high"], ...] = tuple(contract.CHOICES["effort"])[1:]
 
 MODEL_DOWN = "My model isn't answering right now."
 # What the web chat says instead when the model cannot answer: a reason on the service's side, not

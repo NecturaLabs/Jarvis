@@ -10,6 +10,7 @@ from itertools import starmap
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from jarvis import contract
 from jarvis.agent.constants import SUMMARY_ASK, SUMMARY_PROMPT, SUMMARY_TOKENS
 from jarvis.agent.content import message_text
 from jarvis.agent.digest import is_summary, rendered, result_limit, summary_tokens
@@ -44,7 +45,6 @@ DEFAULT_WINDOW = 24576
 KEEP_RECENT = (2, 1, 0)  # exchanges kept word for word: the most that leaves room and folds enough
 KEEP_SHARE = 0.3  # of the window: what they may take, or the summary would free too little
 _FILE_MUTATIONS = frozenset({"write_file", "edit_file", "delete_file", "rename_file"})
-_VALID_TODO_STATUSES = frozenset({"pending", "in_progress", "completed"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,9 +99,9 @@ def _clean_todos(rows: object) -> list[dict[str, str]]:
         return []
     return [
         {"status": str(row["status"]), "content": str(row["content"])[:200]}
-        for row in rows[:40]
+        for row in rows[: contract.LIMITS["todo"]["items"]]
         if isinstance(row, dict)
-        and row.get("status") in _VALID_TODO_STATUSES
+        and row.get("status") in contract.CHOICES["todo_status"]
         and isinstance(row.get("content"), str)
         and row["content"].strip()
     ]

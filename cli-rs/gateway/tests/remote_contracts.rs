@@ -14,7 +14,7 @@ use tempfile::TempDir;
 
 static RUN: AtomicBool = AtomicBool::new(false);
 static CATALOG: LazyLock<Value> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../contracts/catalog.json")).unwrap());
+    LazyLock::new(|| serde_json::from_str(jarvis_contracts::CATALOG).unwrap());
 
 fn schema(name: &str, effect: bool, required: &[&str], properties: Value) {
     let tool = CATALOG["tools"]

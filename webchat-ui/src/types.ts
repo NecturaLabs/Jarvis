@@ -1,9 +1,16 @@
-export type ThemeMode = "system" | "dark" | "light";
-export type TextSizeMode = "default" | "lg" | "xl";
-export type ResponseMode = "streamed" | "blocks";
-export type BusySendMode = "steer" | "queue";
+import type choices from "@contracts/choices.json";
+
+/** The values one of the shared option lists holds, by its name in `contracts/choices.json`. */
+type Choice<List extends keyof typeof choices> = keyof (typeof choices)[List];
+type WebSetting<Name extends keyof (typeof choices)["web_setting"]> = keyof (typeof choices)["web_setting"][Name];
+type Switches = (typeof choices)["web_switch"];
+
+export type ThemeMode = WebSetting<"theme">;
+export type TextSizeMode = WebSetting<"textSize">;
+export type ResponseMode = WebSetting<"responseMode">;
+export type BusySendMode = WebSetting<"busySendMode">;
 export type ComposerSendMode = "interrupt" | "queue";
-export type EffortLevel = "none" | "low" | "medium" | "high";
+export type EffortLevel = Choice<"effort">;
 
 /** Words typed into a running reply: shown in its request until the request takes them. */
 export interface SteerNote {
@@ -28,7 +35,7 @@ export interface QueueView {
 /** One task of a run's todo list, as `todo_write` keeps it. */
 export interface TodoItem {
   content: string;
-  status: "pending" | "in_progress" | "completed";
+  status: Choice<"todo_status">;
   /** What the task reads as while it is being done ("Running the tests"). */
   activeForm?: string;
 }
@@ -58,24 +65,18 @@ export interface SiteItem {
   views_today: number;
   created_at: number;
 }
-export type SiteVisibility = "public" | "private";
+export type SiteVisibility = Choice<"site_visibility">;
 
 /** How chat times are written: "4:54 PM" or "16:54". */
-export type TimeFormat = "12h" | "24h";
+export type TimeFormat = WebSetting<"timeFormat">;
 
-export interface AccessibilityPrefs {
+/** The page's settings; `handsFree` listens for the wake word while the page is open. */
+export interface AccessibilityPrefs extends Switches {
   theme: ThemeMode;
   textSize: TextSizeMode;
   responseMode: ResponseMode;
   busySendMode: BusySendMode;
-  highContrast: boolean;
-  reduceMotion: boolean;
-  relaxedSpacing: boolean;
-  underlineLinks: boolean;
-  notifications: boolean;
   timeFormat: TimeFormat;
-  /** Listen for the wake word while the page is open. */
-  handsFree: boolean;
 }
 
 export interface ServiceStatus {
@@ -334,12 +335,12 @@ export interface WorkspaceFileData {
   content: string;
 }
 
-export type ArtifactCategory = "research" | "plans" | "code" | "html" | "notes";
-export type ArtifactKind = "markdown" | "html" | "code";
-export type ArtifactShareMode = "private" | "public" | "whitelist";
+export type ArtifactCategory = Choice<"artifact_category">;
+export type ArtifactKind = Choice<"artifact_kind">;
+export type ArtifactShareMode = Choice<"artifact_share">;
 
 export interface ArtifactWhitelistEntry {
-  provider: "google" | "discord";
+  provider: Choice<"share_provider">;
   target: string;
 }
 

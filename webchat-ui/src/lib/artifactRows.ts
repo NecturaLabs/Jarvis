@@ -1,14 +1,10 @@
+import { artifact_category } from "@contracts/choices.json";
+import { optionsOf } from "@/lib/choices";
 import type { ArtifactCategory, ArtifactItem } from "@/types";
 
 export type ArtifactOrder = "recent" | "name" | "size";
 
-export const ARTIFACT_KINDS: { id: ArtifactCategory; label: string }[] = [
-  { id: "research", label: "Research" },
-  { id: "plans", label: "Plans" },
-  { id: "code", label: "Code" },
-  { id: "html", label: "HTML" },
-  { id: "notes", label: "Notes" },
-];
+export const ARTIFACT_KINDS = optionsOf(artifact_category);
 
 const names = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 

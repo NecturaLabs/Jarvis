@@ -6,7 +6,7 @@ on:
     branches: ["bugfix/**", "feature/**", "build/**"]
     paths:
       - "cli-rs/**"
-      - "packages/jarvis/src/jarvis/prompts/skills/security-guidance.md"
+      - "contracts/**"
       - ".github/workflows/web-client.yml"
 
 permissions: {}

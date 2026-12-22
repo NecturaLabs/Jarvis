@@ -1,0 +1,8 @@
+[package]
+name = "jarvis-contracts"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "The facts the Jarvis client shares with its server and the web page, read at compile time"
+publish = false

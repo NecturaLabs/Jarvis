@@ -198,6 +198,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- The thinking effort that turns thinking off reads **None** everywhere. The web page called it **Off**. The CLI's
+  settings show each effort with a capital, as the page does.
+- Editors that use `jarvisctl acp` can send prompts of up to 131,072 characters, as with the CLI. The limit
+  was 100,000.
+- The web page refuses microphone settings from a server that would stream silence, as the CLI does.
+- The CLI opens Jarvis Web files whose names use decomposed letters. It listed them as unavailable before.
 - In Jarvis Web, commands keep network access after Jarvis reads files, command output or web
   pages. Only a connection to a host that a web page or other outside text named, and you did not, is
   refused. Jarvis names that host, and you can ask for it in your next message.

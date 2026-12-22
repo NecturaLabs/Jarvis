@@ -1,3 +1,4 @@
+import { picture_type } from "@contracts/choices.json";
 import { createPortal } from "react-dom";
 import {
   Dialog,
@@ -35,7 +36,7 @@ import { Button } from "@/components/ui/button";
 import { ActionsSkeleton, Bar, DocumentSkeleton, FilesListSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { documentUpload } from "@/lib/documentUpload";
 import { failureText } from "@/lib/connection";
-import { call, formatBytes, formatDiskQuota, NBSP } from "@/lib/api";
+import { ALLOWED_IMAGE_TYPES, call, formatBytes, formatDiskQuota, MAX_IMAGE_BYTES, NBSP } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import {
   langFromPath,
@@ -50,18 +51,10 @@ import type {
   WorkspaceFileData,
 } from "@/types";
 
-const IMAGE_PREVIEW_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "bmp"]);
-const IMAGE_PREVIEW_MIMES = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-  "image/gif",
-  "image/bmp",
-]);
-const MAX_WORKSPACE_IMAGE_BYTES = 10 * 1024 * 1024;
+const IMAGE_PREVIEW_EXTS = new Set(Object.values(picture_type).flat());
 
 function isPreviewableImage(path: string, size: number): boolean {
-  if (size <= 0 || size > MAX_WORKSPACE_IMAGE_BYTES) return false;
+  if (size <= 0 || size > MAX_IMAGE_BYTES) return false;
   const dot = path.lastIndexOf(".");
   if (dot <= 0) return false;
   return IMAGE_PREVIEW_EXTS.has(path.slice(dot + 1).toLowerCase());
@@ -250,11 +243,11 @@ export function FilesView({
         const blob = await res.blob();
         if (abort.signal.aborted) return;
         const type = (blob.type || mime).toLowerCase();
-        if (blob.size === 0 || blob.size > MAX_WORKSPACE_IMAGE_BYTES) {
+        if (blob.size === 0 || blob.size > MAX_IMAGE_BYTES) {
           throw new Error("Image unavailable");
         }
         // Only render verified raster image types, never inline SVG or arbitrary blobs
-        if (type && type !== "application/octet-stream" && !IMAGE_PREVIEW_MIMES.has(type)) {
+        if (type && type !== "application/octet-stream" && !ALLOWED_IMAGE_TYPES.has(type)) {
           throw new Error("Unsupported image type");
         }
         blobUrl = URL.createObjectURL(blob);

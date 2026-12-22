@@ -235,8 +235,7 @@ fn a_direct_reader_alone_does_not_leave_an_empty_loader() {
     let dir = tmp.path();
     std::fs::create_dir_all(dir.join("config/jarvis")).unwrap();
     let mut config = String::from("[boundaries.classes]\n");
-    let catalog: serde_json::Value =
-        serde_json::from_str(include_str!("../contracts/catalog.json")).unwrap();
+    let catalog: serde_json::Value = serde_json::from_str(jarvis_contracts::CATALOG).unwrap();
     for tool in catalog["tools"].as_array().unwrap() {
         let name = tool["schema"]["function"]["name"].as_str().unwrap();
         if tool["group"] != "core" && name != "read_guide" {

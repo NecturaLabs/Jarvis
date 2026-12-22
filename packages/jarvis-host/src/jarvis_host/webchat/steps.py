@@ -205,7 +205,9 @@ _INTERNAL = re.compile(
 )
 _HOME = re.compile(r"(?<![\w.:/\]-])/home/[^/\s'\"`]+")  # a path, not a web address's
 # Jarvis's own mounts in a profile's sandbox: its code, environment and the profile's state.
-_MOUNTS = re.compile(r"(?<![\w.\]/-])/(?:profile|jarvis/(?:src|shared|venv|bin))(?![\w.-])")
+_MOUNTS = re.compile(
+    r"(?<![\w.\]/-])/(?:profile|jarvis/(?:src|packages|contracts|venv|bin))(?![\w.-])"
+)
 _HIDDEN_PATH = "[jarvis]"
 _HIDDEN_ADDRESS = "[internal address]"
 _SHORTEST_SECRET = 6

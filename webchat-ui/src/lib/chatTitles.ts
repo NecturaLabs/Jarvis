@@ -1,3 +1,4 @@
+import { chat } from "@contracts/limits.json";
 import type { ChatListItem, ChatSummary } from "@/types";
 
 export function validateChatTitle(value: string): string {
@@ -37,10 +38,10 @@ export function settleChatRow(
   persisted: boolean,
   recoveredTitle?: string,
 ): ChatListItem[] {
-  if (persisted && recoveredTitle && !chats.some(chat => chat.id === id)) {
-    return [{ id, title: recoveredTitle }, ...chats].slice(0, 100);
+  if (persisted && recoveredTitle && !chats.some(row => row.id === id)) {
+    return [{ id, title: recoveredTitle }, ...chats].slice(0, chat.listed);
   }
-  const optimistic = chats.findIndex((chat) => chat.id === id && chat.unsaved);
+  const optimistic = chats.findIndex((row) => row.id === id && row.unsaved);
   if (optimistic < 0) return chats;
   if (!persisted) return chats.filter((_, index) => index !== optimistic);
   return chats.map((chat, index) => {

@@ -13,7 +13,7 @@ agent before merging.
 
 ## Client operations
 
-For the terminal client, describe the operation in `cli-rs/contracts/catalog.json`, name it in
+For the terminal client, describe the operation in `contracts/catalog.json`, name it in
 `ORDER` in `cli-rs/src/tools.rs` and run it in `cli-rs/src/agent.rs`. Keep the names in
 `tools/audit_stats.py` current. The client has its own approval rules. Keep host
 imports and host skills out of it. State the destination and the safe recovery
