@@ -275,19 +275,25 @@ def hostile(tmp_path: Path) -> Path:
 
 
 def test_a_word_for_sh_is_no_place_to_look_from(command: Path, hostile: Path) -> None:
-    """`sh jarvisctl` finds the script by `PATH` and does not say where."""
-    done = subprocess.run(
-        ["/bin/sh", "jarvisctl", "logs"],
-        cwd=hostile,
-        env={"PATH": f"{command.parent}:/usr/bin:/bin"},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=20,
-    )
+    """`sh jarvisctl` does not say where the script is. Some shells find it by `PATH`."""
+    path = {"PATH": f"{command.parent}:/usr/bin:/bin"}
+    codes = []
+    for folder in (command.parent, hostile):
+        done = subprocess.run(
+            ["/bin/sh", "jarvisctl", "logs"],
+            cwd=folder,
+            env=path,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=20,
+        )
+        assert not done.stdout
+        assert "by its path" in done.stderr or folder == hostile
+        codes.append(done.returncode)
 
-    assert (done.returncode, done.stdout) == (127, "")
-    assert "by its path" in done.stderr
+    assert codes[0] == 127
+    assert codes[1] in {2, 127}  # 2: a shell that looked in the folder only
     assert not (hostile / "ran").exists()
 
 
