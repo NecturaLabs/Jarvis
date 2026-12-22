@@ -1245,6 +1245,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Text with hundreds of blank lines no longer holds Jarvis up while its secrets are masked. 1,500 lines took 14 seconds,
+  and the time grew with the cube of their number.
 - `jarvisctl update --apply` no longer reports that the voice service is not answering when it is, and no longer takes a
   good update back for it. Its last check looked in the terminal client's folder instead of the server's.
 - Jarvis Web answers again when Spotify's operations run in Rust, which is the default. Every message ended in the
