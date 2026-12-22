@@ -288,6 +288,21 @@ fn failing_lint_comes_back_while_work_continues_and_stops_after_three() {
 }
 
 #[test]
+fn a_linter_whose_result_is_hidden_is_asked_for_again_only_after_new_code() {
+    let mut turn = Turn::default();
+    let (args, ok) = (json!({"path":"main.py"}), json!({"ok":true}));
+    let hidden = json!({"command":"ruff check main.py; echo \"exit=$?\""});
+    let ended = json!({"ok":true,"started":true,"exit_code":0});
+    turn.note_lint("write_file", &args, &ok);
+    assert!(turn.carry_on("Done", None, false, &mut vec![]));
+    turn.note_lint("run_command", &hidden, &ended);
+    // The model has read what the linter said.
+    assert!(!turn.carry_on("Done", None, false, &mut vec![]));
+    turn.note_lint("write_file", &args, &ok);
+    assert!(turn.carry_on("Done", None, false, &mut vec![]));
+}
+
+#[test]
 fn the_lint_reminder_puts_the_user_first_and_ends_with_a_refusal() {
     let mut turn = Turn::default();
     turn.note_lint(
@@ -763,6 +778,21 @@ fn a_rebuilt_page_can_be_opened_again() {
         &json!({"ok":false}),
     );
     assert!(turn.new_call("preview_open", &page));
+}
+
+#[test]
+fn a_replacement_that_was_questioned_may_be_sent_again() {
+    let mut turn = Turn::default();
+    let whole = json!({"path":"app","mode":"write","content":"one"});
+    let key = |path: &str| Some(path.to_owned());
+    for reason in ["invalid", "review"] {
+        turn.new_call("write_file", &whole);
+        let refused = json!({"ok":false,"reason":reason});
+        turn.file_revision(&key, "write_file", &whole, &refused);
+        assert_eq!(turn.new_call("write_file", &whole), reason == "review");
+        // Question after question about other texts ends like any other batch that did nothing.
+        assert!(turn.stagnant("write_file", &whole, &refused));
+    }
 }
 
 #[test]

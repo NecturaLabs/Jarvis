@@ -1404,7 +1404,7 @@ After its sources change, it is not used until there is a new build.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `web` | `"rust"` | `"rust"`, `"python"` | With `"rust"` the program `jarvis-tools` answers the time and weather, and makes the requests for web search, pages, pictures and Reddit. Python still turns a page into text. Without a usable program Python answers and the log says why. The research the terminal client asks your server for goes the same way. The tools in Jarvis Web's sandbox stay on Python. |
+| `web` | `"rust"` | `"rust"`, `"python"` | With `"rust"` the program `jarvis-tools` answers the time and weather, and makes the requests for web search, pages, pictures and Reddit. Python still turns a page into text. Without a usable program Python answers and the log says why. The research the terminal client asks your server for goes the same way. In Jarvis Web it makes them for requests the Rust engine answers. The Python worker's sandbox does not have the program. |
 | `spotify` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` does every Spotify operation and renews the login, also for the accounts connected to your server. Without a usable program Python does. A command the program had when it crashed is not sent again, and Jarvis says that it may have run. `jarvisctl spotify-login` stays on Python. |
 | `media` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` downloads and watches videos, also the ones Jarvis Web watches for its accounts. Without a usable program Python does. A download that had started when the program crashed has failed, and Jarvis says so. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
@@ -1417,8 +1417,8 @@ After its sources change, it is not used until there is a new build.
 |---|---|---|---|
 | `server` | `"rust"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-web` holds the address and hands on to the Python server what it does not answer itself. Without a usable program the Python server serves alone and the log says why. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-web` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. |
-| `engine` | `"python"` | `"python"`, `"rust"` | What answers a request: the Python worker or the Rust engine. Web search, documents, sites and the other tools it cannot run itself run in the worker's sandbox beside it. Without a usable program the Python worker answers and the log says why. |
-| `engine_accounts` | `[]` | Google emails, Discord IDs | The accounts answered by whichever of the two `engine` does not name: to try the Rust engine, or to keep a few accounts on Python. |
+| `engine` | `"rust"` | `"python"`, `"rust"` | What answers a request: the Rust engine or the Python worker. Web search, documents, sites and the other tools the engine cannot run itself run in the worker's sandbox beside it. Without a usable program the Python worker answers and the log says why. |
+| `engine_accounts` | `[]` | Google emails, Discord IDs | The accounts answered by whichever of the two `engine` does not name, for example to keep a few on Python. |
 | `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. |
 
 ## `[testers]`: tester accounts and their limits

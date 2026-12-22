@@ -38,6 +38,8 @@ from jarvis_host.webchat.workspaces import WorkspaceError, open_tmp
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+    from jarvis_host.webchat.engine_shut import Shut
+
 SHARED: Final = "/run/jarvis"  # what this server puts there for one request
 STATE: Final = "/state"
 PROGRAM: Final = "/jarvis/bin/jarvis-engine"
@@ -66,6 +68,7 @@ class Prepared:
     command: list[str]
     keep: tuple[int, ...]
     shared: Path
+    commands: bool = True  # False: not all that the user shut could be kept from a command
 
 
 def commands_file(shared: str = SHARED) -> dict[str, object]:
@@ -108,7 +111,9 @@ def state_folder(profile: Path) -> Path:
 
 
 @contextlib.contextmanager
-def prepared(program: Path, profile: Path, workspace: Path) -> Generator[Prepared]:
+def prepared(
+    program: Path, profile: Path, workspace: Path, shut: Shut | None = None
+) -> Generator[Prepared]:
     """Write what one request's engine reads, and remove it afterwards.
 
     Raises:
@@ -123,7 +128,11 @@ def prepared(program: Path, profile: Path, workspace: Path) -> Generator[Prepare
         except (OSError, seccomp.UnsupportedError) as exc:
             raise WorkspaceError from exc
         try:
-            yield Prepared(engine_command(program, state, workspace, shared, tmp), (tmp,), shared)
+            command = engine_command(program, state, workspace, shared, tmp)
+            at = command.index("--chdir")  # once the workspace is there
+            masks, whole = shut.masks(workspace) if shut is not None else ([], True)
+            command[at:at] = masks
+            yield Prepared(command, (tmp,), shared, commands=whole)
         finally:
             os.close(tmp)
     finally:

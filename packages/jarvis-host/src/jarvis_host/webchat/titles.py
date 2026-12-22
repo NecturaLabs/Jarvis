@@ -12,10 +12,10 @@ from jarvis.redact import MARK, redact
 from jarvis_host.webchat.store import chat_id
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from jarvis.model import StrataModel
-    from jarvis_host.webchat.store import Chats
+    from jarvis_host.webchat.store import Chats, Message
 
 LOG = logging.getLogger(__name__)
 MAX_TITLE: int = contract.LIMITS["chat"]["title_characters"]
@@ -77,6 +77,16 @@ def provisional_title(message: str) -> str:
     """Keep the existing first-message fallback if inference is unavailable."""
     text = _one_line(redact(message))
     return "New chat" if MARK in text else text[:MAX_TITLE].rstrip() or "New chat"
+
+
+def never_answered(title: str, said: Sequence[Message]) -> bool:
+    """Whether a chat has only stopped requests, and the first one's words as its title still."""
+    replies = [line for line in said if line["role"] == "assistant"]
+    return (
+        bool(said)
+        and all(line.get("stopped") for line in replies)
+        and (title == provisional_title(said[0]["content"]))
+    )
 
 
 def infer_title(

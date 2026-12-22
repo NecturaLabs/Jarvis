@@ -1,4 +1,4 @@
-import { FileText, Lightbulb, Table2, BookMarked, ListChecks, CircleHelp } from "lucide-react";
+import { FileText, Lightbulb, Table2, BookMarked, ListChecks, CircleHelp } from "../lib/icons";
 import { Callout, CodeBlock, Comparison, type ArticleData } from "./Article";
 
 export const report: ArticleData = {

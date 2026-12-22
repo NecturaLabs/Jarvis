@@ -86,4 +86,5 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0075](0075-spotify-moves-to-rust.md) | Run each Spotify operation whole in Rust, on the login Python also uses | accepted |
 | [0076](0076-videos-move-to-rust.md) | Download and watch videos in Rust, with the sandbox and its proxy | accepted |
 | [0077](0077-builds-of-the-rust-programs.md) | Bring built Rust programs with an update, found by their sources and checked (amends 0070 and 0019) | accepted |
+| [0079](0079-two-uses-the-web-is-refused-for.md) | Refuse the web for two uses, judged by the model before a request leaves the server | proposed |
 | [0081](0081-one-definition-of-the-settings.md) | Write what each setting may be once, and read it in Rust | proposed |

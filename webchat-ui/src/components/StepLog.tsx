@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Copy, LoaderCircle } from "lucide-react";
+import { Check, ChevronRight, Copy, LoaderCircle } from "@/lib/icons";
 import { memo, useEffect, useState } from "react";
 import { isActivityNote, STEP_RESULT, stepName } from "@/lib/operationActivity";
 import { formatDuration, languageDir, replyLabels, type ReplyLanguage } from "@/lib/replyLanguage";

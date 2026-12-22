@@ -72,6 +72,19 @@ impl std::fmt::Display for Cancelled {
 }
 impl std::error::Error for Cancelled {}
 
+/// A limit that ended the request. The program around the engine tells them apart by the code.
+#[derive(Debug)]
+pub struct Ended {
+    pub code: &'static str,
+    text: &'static str,
+}
+impl std::fmt::Display for Ended {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.text)
+    }
+}
+impl std::error::Error for Ended {}
+
 /// A request in progress. It outlives `generate`, so one that stops or fails is still kept.
 #[derive(Default, Serialize, Deserialize)]
 struct Progress {

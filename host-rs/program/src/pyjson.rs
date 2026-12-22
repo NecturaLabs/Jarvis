@@ -7,18 +7,44 @@ use serde_json::{Number, Value};
 /// Writes `value` with a space after each comma and colon, and in ASCII alone.
 pub fn dumps(value: &Value) -> String {
     let mut out = String::new();
-    write(&mut out, value, true);
+    write(&mut out, value, None, true);
     out
 }
 
 /// The same with every letter as it is, as with `ensure_ascii=False`.
 pub fn dumps_letters(value: &Value) -> String {
     let mut out = String::new();
-    write(&mut out, value, false);
+    write(&mut out, value, None, false);
     out
 }
 
-fn write(out: &mut String, value: &Value, ascii: bool) {
+/// Writes `value` with each entry on a line of its own, one space further in than what holds it.
+pub fn indented(value: &Value) -> String {
+    let mut out = String::new();
+    write(&mut out, value, Some(0), true);
+    out
+}
+
+/// What stands before an entry, or before the end of a list or an object: a new line with `depth`
+/// spaces, else what `inline` says.
+fn gap(out: &mut String, depth: Option<usize>, inline: &str) {
+    match depth {
+        Some(depth) => {
+            let _ = write!(out, "\n{:depth$}", "");
+        }
+        None => out.push_str(inline),
+    }
+}
+
+fn write(out: &mut String, value: &Value, depth: Option<usize>, ascii: bool) {
+    let inner = depth.map(|depth| depth + 1);
+    let comma = if depth.is_some() { "," } else { "" };
+    let before = |out: &mut String, at: usize| {
+        if at > 0 {
+            out.push_str(comma);
+        }
+        gap(out, inner, if at > 0 { ", " } else { "" });
+    };
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(yes) => out.push_str(if *yes { "true" } else { "false" }),
@@ -27,22 +53,24 @@ fn write(out: &mut String, value: &Value, ascii: bool) {
         Value::Array(items) => {
             out.push('[');
             for (at, item) in items.iter().enumerate() {
-                if at > 0 {
-                    out.push_str(", ");
-                }
-                write(out, item, ascii);
+                before(out, at);
+                write(out, item, inner, ascii);
+            }
+            if !items.is_empty() {
+                gap(out, depth, "");
             }
             out.push(']');
         }
         Value::Object(items) => {
             out.push('{');
             for (at, (name, item)) in items.iter().enumerate() {
-                if at > 0 {
-                    out.push_str(", ");
-                }
+                before(out, at);
                 write_words(out, name, ascii);
                 out.push_str(": ");
-                write(out, item, ascii);
+                write(out, item, inner, ascii);
+            }
+            if !items.is_empty() {
+                gap(out, depth, "");
             }
             out.push('}');
         }
@@ -114,8 +142,6 @@ fn write_words(out: &mut String, words: &str, ascii: bool) {
 
 #[cfg(test)]
 mod tests {
-    #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
-
     use super::*;
 
     #[test]
@@ -134,5 +160,12 @@ mod tests {
         let letters = "\"\u{e9}\u{1f600}\u{7f}\\u0000\\u001f\"";
         let read: Value = serde_json::from_str(letters).unwrap();
         assert_eq!(dumps_letters(&read), letters);
+    }
+
+    #[test]
+    fn it_indents_as_python_does() {
+        let text = "{\n \"a\": [\n  1,\n  {}\n ],\n \"b\": {\n  \"c\": []\n }\n}";
+        let read: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(indented(&read), text);
     }
 }

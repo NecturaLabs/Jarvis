@@ -543,7 +543,7 @@ def _add(service: ChatService, chats: Chats, body: dict[str, object], sender: Se
         return {"error": FULL}, HTTPStatus.TOO_MANY_REQUESTS
     view = _tell(service, chats, chat)
     if active is not None:
-        service.stop(profile, active.request, settle=kind == "message")
+        service.stop(profile, active.request, settle=kind == "message", replaced=True)
     started = start_next(service, chats, sender.alive, prefer=chat if interrupt else "")
     return {
         "chat": chat,
@@ -621,7 +621,7 @@ def _send(service: ChatService, chats: Chats, body: dict[str, object], sender: S
         except QueueFullError:
             return {"error": FULL}, HTTPStatus.TOO_MANY_REQUESTS
         view = _steer_view(service, chats, active)
-        interrupted = service.stop(profile, active.request, chat, settle=True)
+        interrupted = service.stop(profile, active.request, chat, settle=True, replaced=True)
         if not interrupted:
             start_next(service, chats, sender.alive, prefer=chat)
         return {"interrupted": interrupted, **view}, HTTPStatus.OK

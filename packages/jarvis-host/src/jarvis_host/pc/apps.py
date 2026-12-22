@@ -27,7 +27,6 @@ from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import urlsplit
 
 from jarvis import wording
-from jarvis.jsonutil import obj
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -127,13 +126,13 @@ class HyprlandCompositor:
         placed: list[Placed] = []
         for client in clients:
             address, klass, title = client.get("address"), client.get("class"), client.get("title")
-            name, stable = obj(client.get("workspace")).get("name"), client.get("stableId")
+            stable = client.get("stableId")
             full = [client.get(key) for key in ("fullscreen", "fullscreenClient")]
             # An odd field takes a harmless default: a fullscreen window is never missed.
             placed.append(
                 Placed(
                     address if isinstance(address, str) else "",
-                    name if isinstance(name, str) else "",
+                    hyprland.workspace_of(client.get("workspace")) or "",
                     klass if isinstance(klass, str) else "",
                     title if isinstance(title, str) else "",
                     fullscreen=any(isinstance(f, int) and f > 0 for f in full),
@@ -159,9 +158,8 @@ class HyprlandCompositor:
         shown: set[str] = set()
         for monitor in monitors:
             for key in ("activeWorkspace", "specialWorkspace"):
-                name = obj(monitor.get(key)).get("name")
-                if isinstance(name, str) and name:
-                    shown.add(name)
+                if workspace := hyprland.workspace_of(monitor.get(key)):
+                    shown.add(workspace)
         return shown
 
     @staticmethod

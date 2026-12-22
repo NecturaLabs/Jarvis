@@ -105,6 +105,7 @@ impl Program {
         };
         if let Some(local) = &mut local {
             local.zone.clone_from(&timezone);
+            local.set_budget(settings.result_chars);
         }
         Ok(Self {
             conv,

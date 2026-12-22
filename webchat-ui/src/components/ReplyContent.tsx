@@ -20,7 +20,7 @@ import {
   SquareCheck,
   Table2,
   WrapText,
-} from "lucide-react";
+} from "@/lib/icons";
 import { ChartCard, parseChartSpec } from "@/components/ChartCard";
 import {
   MermaidDiagramCard,
