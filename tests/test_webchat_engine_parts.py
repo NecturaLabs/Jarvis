@@ -520,6 +520,7 @@ def test_a_tool_program_that_does_not_fit_is_not_given_to_a_sandbox(
     monkeypatch.setattr(toolprogram, "problem", lambda _path: "")
     assert both.tool_program() == path
     assert replace(both, tools=ToolsConfig(web="python")).tool_program() is None
+    monkeypatch.setattr("jarvis_host.webchat.sandbox.view", list)  # it reads all of /usr
     shown = worker_command(tmp_path, tmp_path, module=toolhost.__name__, tool_program=path)
     assert shown[shown.index(TOOL_PROGRAM) - 2 :][:2] == ["--ro-bind", str(path)]
     assert TOOL_PROGRAM not in worker_command(tmp_path, tmp_path)
