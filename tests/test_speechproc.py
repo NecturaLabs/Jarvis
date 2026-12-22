@@ -107,8 +107,9 @@ def _client(path: Path, lane: Lane = "web") -> Generator[SpeechClient]:
 def _raw(path: Path) -> Generator[socket.socket]:
     """Give a connection that says what the test makes it say."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.settimeout(10)
+        # With a timeout set first, Linux refuses at once when the queue is full, and does not wait.
         sock.connect(str(path))
+        sock.settimeout(10)
         yield sock
 
 
