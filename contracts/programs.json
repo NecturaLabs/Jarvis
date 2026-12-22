@@ -16,6 +16,7 @@
     "host-rs/settings",
     "host-rs/system",
     "host-rs/tools",
+    "host-rs/tools-desktop",
     "host-rs/tools-media",
     "host-rs/tools-pc",
     "host-rs/tools-spotify",

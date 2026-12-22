@@ -392,9 +392,9 @@ checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 
 [[package]]
 name = "fancy-regex"
-version = "0.22.0"
+version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1996b6de38a7c9efb92dddfc0f5da1a909aa1bee8a91641da1372caa861157b7"
+checksum = "f4c0c707940e9d2a4b631e00c38ca68e562893adadfb411ec81e4dad22e052f2"
 dependencies = [
  "bit-set",
  "regex-automata",
@@ -901,11 +901,13 @@ dependencies = [
  "jarvis-program",
  "jarvis-settings",
  "jarvis-system",
+ "jiff",
  "regex",
  "rustix",
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -939,6 +941,7 @@ dependencies = [
  "jarvis-filter",
  "jarvis-program",
  "jarvis-system",
+ "jarvis-tools-desktop",
  "jarvis-tools-media",
  "jarvis-tools-pc",
  "jarvis-tools-spotify",
@@ -947,6 +950,19 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "jarvis-tools-desktop"
+version = "0.1.0"
+dependencies = [
+ "caseless",
+ "jarvis-tools-web",
+ "regex",
+ "rustix",
+ "serde",
+ "serde_json",
+ "unicode-properties",
 ]
 
 [[package]]

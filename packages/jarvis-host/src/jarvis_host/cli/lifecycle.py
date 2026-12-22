@@ -16,7 +16,13 @@ from jarvis.paths import strata_key_file
 from jarvis_host import loadbar, logview, modes, ramguard, services
 from jarvis_host.cli.common import load_config, strata_client
 from jarvis_host.cli.units import RUNNING, SYSTEMCTL_QUERY_S, reset_failed, systemctl, unit_state
-from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT, parse_systemd_time
+from jarvis_host.services import (
+    JARVIS_UNIT,
+    SPEECH_UNIT,
+    STRATA_UNIT,
+    parse_systemd_time,
+    said,
+)
 
 if TYPE_CHECKING:
     import argparse
@@ -105,11 +111,7 @@ def _not_started(cfg: config.Config, where: str) -> bool:
     """
     if unit_state(STRATA_UNIT) in RUNNING:
         return False
-    print(
-        "jarvis: the model server did not start; see jarvisctl doctor and "
-        "journalctl --user -u jarvis-strata",
-        file=sys.stderr,
-    )
+    print(f"jarvis: {said('server_not_started')}", file=sys.stderr)
     _no_room(cfg, where)
     return True
 
@@ -145,10 +147,10 @@ def _wait_for_model(cfg: config.Config) -> None:
         with load_bar(mode):
             loaded = _wait_until_loaded(server, time.monotonic() + START_WAIT_S)
     except KeyboardInterrupt:
-        print("jarvis: stopped waiting; the model goes on loading in the background")
+        print(f"jarvis: {said('wait_ended')}")
         return
     if not loaded:
-        print("jarvis: the model is still loading; jarvisctl status says when it is ready")
+        print(f"jarvis: {said('still_loading')}")
 
 
 def _wait_until_loaded(server: StrataModel, deadline: float) -> bool:
@@ -166,9 +168,7 @@ def cmd_stop(_args: argparse.Namespace) -> int:
     """Stop the voice service, then the model server (which frees the model)."""
     if paths.profile() == paths.SANDBOX:  # the model server is live's too (ADR 0043)
         code = systemctl("stop", JARVIS_UNIT)
-        print(
-            f"jarvis: {unit_state(JARVIS_UNIT)}; the model server is shared and was left as it is"
-        )
+        print(f"jarvis: {said('server_shared', state=unit_state(JARVIS_UNIT))}")
         return code
     cfg = load_config()
     if cfg.strata.mode != "local":
@@ -190,10 +190,7 @@ def _split_lifecycle(action: str, cfg: config.Config) -> int:
             if _prepare_split_unit(cfg, action):
                 return 1
         except config.ConfigError, OSError, ValueError:
-            print(
-                f"jarvis: could not prepare {unit}. Check jarvisctl setup and jarvisctl doctor.",
-                file=sys.stderr,
-            )
+            print(f"jarvis: {said('unit_not_prepared', unit=unit)}", file=sys.stderr)
             return 1
         reset_failed(unit)
     code = _restart_voice() if remote and action == "restart" else systemctl(action, unit)
@@ -258,7 +255,7 @@ def _refresh_strata() -> None:
         services.write_strata_profile(served)
         services.write_strata_unit(served, strata_key_file())
     except (config.ConfigError, OSError) as exc:
-        print(f"jarvis: the model server's settings were left as they were: {exc}")
+        print(f"jarvis: {said('settings_left', why=exc)}")
         return
     systemctl("daemon-reload")
 
@@ -286,7 +283,7 @@ def cmd_restart(_args: argparse.Namespace) -> int:
     try:
         cfg = config.load()
     except config.ConfigError as exc:
-        print(f"jarvis: the model server's settings were left as they were: {exc}")
+        print(f"jarvis: {said('settings_left', why=exc)}")
         return _restart_voice()
     if cfg.strata.mode != "local":
         return _split_lifecycle("restart", cfg)
@@ -296,7 +293,7 @@ def cmd_restart(_args: argparse.Namespace) -> int:
             held.enter_context(modes.locked())
             free = held.enter_context(modes.nobody_answering())
         except OSError as exc:
-            print(f"jarvis: restarting without the modes' lock: {exc.strerror or exc}")
+            print(f"jarvis: {said('without_lock', why=exc.strerror or exc)}")
             free = True
         _refresh_strata()
         started = _started_at(STRATA_UNIT)
@@ -307,12 +304,12 @@ def cmd_restart(_args: argparse.Namespace) -> int:
         cut = changed and not free
         code = systemctl("restart" if changed else "start", STRATA_UNIT)
         if not code and _not_started(cfg, "restart"):
-            print("jarvis: the voice service was not restarted", file=sys.stderr)
+            print(f"jarvis: {said('voice_not_restarted')}", file=sys.stderr)
             return 1
     code = code or _restart_voice()
     print(f"jarvis: {unit_state(JARVIS_UNIT)}" + (", model server restarted" if changed else ""))
     if cut:
-        print("jarvis: a request that was being answered was cut off by the model server's restart")
+        print(f"jarvis: {said('request_cut')}")
     return code
 
 

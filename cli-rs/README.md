@@ -84,6 +84,14 @@ for streaming, editor requests and permissions. Run `cargo fmt --all --check`
 and `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
 before submitting changes.
 
+On Linux the voice crate can also listen to what a named app plays instead of the microphone
+([ADR 0078](../docs/adr/0078-callers-talk-to-the-terminal-client.md)). Nothing in the client uses that yet.
+One of its tests needs a real PipeWire. [`voice/tests/private-pipewire.sh`](voice/tests/private-pipewire.sh)
+runs it in a sandbox without a sound device:
+
+    program=$(cargo test --no-run -p jarvis-voice --message-format=json | jq -r '.executable // empty')
+    voice/tests/private-pipewire.sh "$program"
+
 ## Compatibility
 
 Memory listings use the local calendar date. The JSON fields `saved`,

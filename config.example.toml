@@ -381,6 +381,7 @@ web = "rust"
 spotify = "rust"
 media = "rust"
 pc = "python"
+desktop = "python"
 program = ""
 
 # The headless browser (agent-browser, when it is on PATH): pages that need scripts, a search

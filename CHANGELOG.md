@@ -29,6 +29,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
 - `jarvis-tools` can also list, read, search and write your files, within the same folders and with the same files kept
   shut. It is off by default: set `pc = "rust"` under `[tools]`.
+- `jarvis-tools` can also list the open windows, and find the installed programs and Steam games that Jarvis can open. It
+  is off by default: set `desktop = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   and the owner's pages. The Python server answers the rest, and everything without the program or with
@@ -250,6 +252,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The host no longer reads a `[client]` section in its `config.toml`. It was only ever for the terminal client,
   which has its own file. The section may stay.
 - Opening a chat that no longer exists in Jarvis Web shows the home page, without a message.
+- What the terminal client says on Linux is called `Jarvis` in a sound mixer, not `pw-cat`.
 - When a step is refused or fails, the terminal client's model is told which one, why, and what it may do next. An
   answer that claims more than what worked is corrected with the names of the actions that did not.
 - During maintenance, and when the page cannot reach the server, Jarvis Web shows people who are signed out the
@@ -1262,10 +1265,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A request in Jarvis Web no longer hangs when the model writes half of an emoji. A � stands in its place.
 - `jarvisctl update --apply` removes an old Strata engine again when another kind of engine has a folder of the same
   name. An engine made for one kind of model is kept while the model's run config names a file in it.
 - Jarvis sees a fullscreen game on a workspace you gave a name of its own. Since Hyprland 0.57 it was missed there, so a
-  window could be opened or moved beside it.
+  window could be opened or moved beside it. The window list no longer takes a workspace that you named `background` for
+  Jarvis's own background.
 - Jarvis no longer runs a linter again in the terminal client when it has just read the linter's result.
 - Text with hundreds of blank lines no longer holds Jarvis up while its secrets are masked. 1,500 lines took 14 seconds,
   and the time grew with the cube of their number.

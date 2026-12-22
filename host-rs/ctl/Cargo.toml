@@ -15,7 +15,7 @@ name = "jarvis-ctl"
 path = "src/main.rs"
 
 [dependencies]
-fancy-regex = "=0.22.0"
+fancy-regex = "=0.21.0"
 jarvis-program = { path = "../program" }
 jarvis-settings = { path = "../settings" }
 rustix = { version = "=1.1.6", features = ["termios"] }
