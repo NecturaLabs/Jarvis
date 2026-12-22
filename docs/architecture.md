@@ -44,7 +44,7 @@ Paths are relative to either Python package.
 - `client/` holds the web chat's document tools: `document_tools.py`, `documents.py`, `document_create.py`,
   `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists the web lookups a gateway accepts.
 - `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and
-  `gateway_voice.py` serve devices. `wake_listen.py` detects wake words ([ADR 0062](adr/0062-cli-split-inline-tui-and-server-side-wake.md)).
+  `gateway_voice.py` serve devices. `wake_listen.py` detects wake words (ADR 0062).
 
 ### Voice pipeline
 
@@ -59,7 +59,7 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 | `wakeclips.py`, `voicelibrary.py` | Off by default: microphone wake clips (ADR 0038); every request, for training (ADR 0044). | Hold up the voice loop; clip PC audio. |
 | `espeak.py` | espeak-ng from Piper's wheel: phonemes for Kokoro and how a name sounds. | Call espeak without Piper's lock. |
 | `kokoro.py`, `wordtimes.py`, `bluetts.py`, `pockettts.py`, `pocket_tone.py`, `speakable.py`, `vendor/renikud_onnx.py`, `pcm.py` | ONNX synthesis, voice EQ, sayable words. | Play audio; download. |
-| `speechproc/`: `server.py`, `client.py`, `wire.py`, `engine.py`, `bank.py`, `turns.py`, `dictation.py`, `base.py`, `backend.py`, `remote.py` | The speech models at work, in place or in `jarvisctl speech` for voice and web ([ADR 0069](adr/0069-one-speech-process.md)). | Log words; answer another user. |
+| `speechproc/`: `server.py`, `client.py`, `wire.py`, `engine.py`, `bank.py`, `turns.py`, `dictation.py`, `base.py`, `backend.py`, `remote.py` | The speech models at work, in place or in `jarvisctl speech` for voice and web (ADR 0069). | Log words; answer another user. |
 | `cloning/`: `recordings.py`, `voice.py`, `pocket.py`, `judges.py`, `fit.py`, `say.py` | Makes BlueTTS and Pocket TTS voices (`tools/voice_clone.py`). | Be imported elsewhere. |
 | `phonemes.py` | The table from espeak phonemes to Kokoro's. | Import beyond the standard library. |
 | `speechtest.py` | `jarvisctl speech-test`: record, score and compare a private speech set. | Open the mic or run Voxtype itself; send anything. |
@@ -89,7 +89,7 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `agent/`: `loop.py`, `constants.py`, `claims.py`, `hooks.py`, `content.py`, `limits.py`, `stream.py`, `turn.py`, `endings.py`, `base.py`, `digest.py`, `memory.py`, `usage.py`, `words.py`, `longrun.py`, `gate.py`, `calls.py`, `steps.py`, `narration.py` | `Agent`: a request as model and tool calls, run or refused, never asked (ADR 0041) | Run a refused operation or exceed the side-effect cap. |
+| `agent/`: `loop.py`, `constants.py`, `claims.py`, `hooks.py`, `content.py`, `limits.py`, `stream.py`, `turn.py`, `endings.py`, `base.py`, `digest.py`, `failures.py`, `memory.py`, `usage.py`, `words.py`, `longrun.py`, `gate.py`, `calls.py`, `steps.py`, `narration.py` | `Agent`: a request as model and tool calls, run or refused, never asked (ADR 0041) | Run a refused operation or exceed the side-effect cap. |
 | `clock.py` | `boot_clock`: time that keeps running while the PC sleeps. | Let a wait outlast its time by a suspend. |
 | `policy.py`, `grounding.py` | `Origin`, `OpClass`, `decide`; whether a target came from outside text (ADR 0042). | Do I/O; let outside text lower a class. |
 | `operations.py` | `Operation`, `Registry`, argument validation and the call path's checks. | Accept an unknown argument or operation. |

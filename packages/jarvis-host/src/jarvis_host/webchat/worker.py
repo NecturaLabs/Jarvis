@@ -1019,6 +1019,58 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
     return _on_current_words(decide)
 
 
+def web_config(  # ruff: ignore[too-many-parameters] - what one request sets over the profile's own
+    *,
+    spotify: str = "",
+    search_url: str = "",
+    vision: bool = False,
+    videos: bool = False,
+    effort: str = "",
+    limits: object = None,
+    window: int | None = None,
+) -> config.Config:
+    """Return the profile's config as a web request runs under it.
+
+    What reaches past the workspace is switched off, and the server's limits hold.
+    """
+    saved = config.load()
+    disabled = {
+        **saved.boundaries.classes,
+        **dict.fromkeys(UNAVAILABLE if videos else UNAVAILABLE | {watch.NAME}, "deny"),
+    }
+    spotify = (
+        spotify if spotify and TokenStore(spotify, paths.spotify_token_file()).has_login() else ""
+    )
+    chat_limits, coding_limits = server_limits(saved, limits)
+    chat_limits = _workspace_limits(chat_limits, coding_limits)
+    thinking = effort_limits(chat_limits, effort or "high")
+    sized = _sized(window)
+    return saved.model_copy(
+        update={
+            "coding": saved.coding.model_copy(
+                update={
+                    "chat": coding_limits.model_copy(update={"auto": False}),
+                    "shell": saved.coding.shell.model_copy(update={"enabled": False}),
+                    "write_roots": [],
+                }
+            ),
+            "research": saved.research.model_copy(
+                update={"searxng_url": search_url or saved.research.searxng_url}
+            ),
+            "boundaries": saved.boundaries.model_copy(update={"classes": disabled}),
+            "chat": chat_limits.model_copy(update={"tools": "all", "browser": True, **thinking}),
+            "channels": saved.channels.model_copy(update={"shared": False}),
+            "plugins": config.PluginsConfig(),
+            "privacy": saved.privacy.model_copy(update={"transcripts": True}),
+            "spotify": saved.spotify.model_copy(update={"client_id": spotify}),
+            "strata": saved.strata.model_copy(
+                update={**sized, "mode": "remote", "remote_pictures": vision}
+            ),
+            "files": web_files(saved.files),
+        }
+    )
+
+
 def answer(  # ruff: ignore[too-many-parameters,too-many-locals] - one request and profile capabilities
     model: StrataModel,
     history: list[Message],
@@ -1076,42 +1128,16 @@ def answer(  # ruff: ignore[too-many-parameters,too-many-locals] - one request a
     pictures = (pictures or []) if vision else []
     if sent_pictures and len(pictures) != sent_pictures:
         return UNREAD_PICTURES
-    saved = config.load()
-    disabled = {
-        **saved.boundaries.classes,
-        **dict.fromkeys(UNAVAILABLE if videos else UNAVAILABLE | {watch.NAME}, "deny"),
-    }
-    spotify = (
-        spotify if spotify and TokenStore(spotify, paths.spotify_token_file()).has_login() else ""
+    cfg = web_config(
+        spotify=spotify,
+        search_url=search_url,
+        vision=vision,
+        videos=videos,
+        effort=effort,
+        limits=limits,
+        window=window,
     )
-    chat_limits, coding_limits = server_limits(saved, limits)
-    chat_limits = _workspace_limits(chat_limits, coding_limits)
-    thinking = effort_limits(chat_limits, effort or "high")
-    sized = _sized(window)
-    cfg = saved.model_copy(
-        update={
-            "coding": saved.coding.model_copy(
-                update={
-                    "chat": coding_limits.model_copy(update={"auto": False}),
-                    "shell": saved.coding.shell.model_copy(update={"enabled": False}),
-                    "write_roots": [],
-                }
-            ),
-            "research": saved.research.model_copy(
-                update={"searxng_url": search_url or saved.research.searxng_url}
-            ),
-            "boundaries": saved.boundaries.model_copy(update={"classes": disabled}),
-            "chat": chat_limits.model_copy(update={"tools": "all", "browser": True, **thinking}),
-            "channels": saved.channels.model_copy(update={"shared": False}),
-            "plugins": config.PluginsConfig(),
-            "privacy": saved.privacy.model_copy(update={"transcripts": True}),
-            "spotify": saved.spotify.model_copy(update={"client_id": spotify}),
-            "strata": saved.strata.model_copy(
-                update={**sized, "mode": "remote", "remote_pictures": vision}
-            ),
-            "files": web_files(saved.files),
-        }
-    )
+    disabled = cfg.boundaries.classes
     proof = Proof(
         files_boundary(cfg),
         root=Path(cfg.files.workspace),
