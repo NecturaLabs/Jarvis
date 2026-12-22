@@ -25,12 +25,12 @@ if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
     from jarvis.agent.hooks import Hooks
-    from jarvis.config import AgentConfig
+    from jarvis.config import RequestConfig
     from jarvis.model import ChatModel
     from jarvis.operations import Registry
 
 
-def thinking_budget(section: AgentConfig, effort: Effort) -> int:
+def thinking_budget(section: RequestConfig, effort: Effort) -> int:
     """Return the thinking-token cap for `effort` under `section`.
 
     `thinking_tokens` sets the cap for `low` and `thinking_raised_tokens` the cap for `high`,
@@ -116,7 +116,7 @@ class Limits:
         return self.reply_tokens + max(caps, default=0)
 
     @classmethod
-    def of(cls, section: AgentConfig, context_tokens: int) -> Limits:
+    def of(cls, section: RequestConfig, context_tokens: int) -> Limits:
         """Return the limits a config section sets, for a model with this context window.
 
         Each effort scales between `thinking_tokens` (`low`) and `thinking_raised_tokens` (`high`)

@@ -398,7 +398,7 @@ fn resets_and_replies_read_as_on_the_page() {
     for case in shared["reset"].as_array().unwrap() {
         let at = |name: &str| {
             let moment: jiff::Timestamp = case[name].as_str().unwrap().parse().unwrap();
-            moment.to_zoned(jiff::tz::TimeZone::UTC)
+            moment.to_zoned_datetime(jiff::tz::TimeZone::UTC)
         };
         let said = reset_at(&at("resets"), &at("now"), case["clock"].as_str().unwrap());
         assert_eq!(said, case["text"]);
@@ -413,7 +413,7 @@ fn resets_and_replies_read_as_on_the_page() {
 
 #[test]
 fn today_reset_only_shows_the_local_clock() {
-    let now = jiff::Zoned::now();
+    let now = jiff::ZonedDateTime::now();
     assert_eq!(
         reset_time(&json!({"resets":now.timestamp().as_second()}), "24h")
             .unwrap()

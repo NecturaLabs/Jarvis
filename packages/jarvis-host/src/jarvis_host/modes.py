@@ -39,7 +39,7 @@ from jarvis_host.choices import MODES, Mode
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
-    from jarvis.config import AgentConfig, Config
+    from jarvis.config import Config, RequestConfig
 
 # What each mode is for, as a model list shows it under the model's name.
 PURPOSE: dict[Mode, str] = {
@@ -183,7 +183,7 @@ def effective(config: Config, mode: Mode) -> Config:
     )
 
 
-def _overlay(section: AgentConfig, over: CodingChatConfig) -> dict[str, object]:
+def _overlay(section: RequestConfig, over: CodingChatConfig) -> dict[str, object]:
     """Return the limits `over` sets, for laying over `section`; the ceiling never ends below."""
     limits: dict[str, object] = {
         name: value for name in _LIMITS if (value := getattr(over, name)) is not None

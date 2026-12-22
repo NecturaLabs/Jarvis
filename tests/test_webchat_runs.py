@@ -13,7 +13,7 @@ from PIL import Image
 
 from jarvis.agent.constants import MAINTENANCE, STOPPED
 from jarvis.config import ModelConfig
-from jarvis.model import ModelCancelledError, StrataModel
+from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis_host.webchat import runs
 from jarvis_host.webchat.chat import (
     ChatBusyError,
@@ -29,6 +29,7 @@ from jarvis_host.webchat.site_tools import INCOMPLETE
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.verification import with_notes
+from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -885,6 +886,78 @@ def test_a_stopped_request_keeps_steps_without_unchecked_words(
     assert told.endswith(STOPPED.replace("owner", "user"))
     kept = sandbox.histories[1][-1]["memory"]
     assert "Searching the web (unconfirmed)" in kept["actions"]
+
+
+def _breaks(how: Exception | str, *, acted: bool = True) -> Callable[..., str]:
+    def script(*, step: Callable[[dict[str, object]], None], **_kw: object) -> str:
+        if acted:
+            step({"kind": "tool", "step_id": 1, "op": "run_command", "detail": "make"})
+        if isinstance(how, str):
+            return how
+        raise how
+
+    return script
+
+
+@pytest.mark.parametrize(
+    ("how", "reply"),
+    [
+        (ModelError("The engine stopped."), MAINTENANCE),
+        (WorkspaceError(), "This profile's isolated workspace is unavailable."),
+        (" ", "The model returned an empty reply. Try sending again."),
+    ],
+)
+def test_a_request_that_fails_after_it_began_something_is_kept_and_told_to_the_next(
+    tmp_path: Path, how: Exception | str, reply: str
+) -> None:
+    sandbox = _Scripted(_breaks(how), _answers("Fine."))
+    service = ChatService(_model(), sandbox=cast("Any", sandbox))
+    chats = _chats(tmp_path, "mine")
+    run = service.start_run(chats, None, "Build it.", request="a" * 32)
+    _until(lambda: service.run_of("mine") is None, "the run ending")
+    done = _events(run)[-1]
+    assert (done["type"], done["text"], done["turn"]) == ("done", reply, 0)
+    found = chats.get(run.chat, with_images=True)
+    assert found is not None
+    asked, answer = found[1]
+    assert (asked["content"], answer["content"]) == ("Build it.", reply)
+    assert "stopped" not in answer
+    assert [s["status"] for s in answer.get("steps", [])] == ["unconfirmed"]
+    service.start_run(chats, run.chat, "Go on.", request="b" * 32)
+    _until(lambda: service.run_of("mine") is None and len(sandbox.words) == 2)
+    kept = sandbox.histories[1][-1]["memory"]
+    assert kept["actions"].startswith(
+        "failed before it finished, after: Running a workspace command (unc"
+    )
+    assert kept["unfinished"] == "failed"
+
+
+def test_a_request_that_fails_as_it_is_stopped_was_stopped(tmp_path: Path) -> None:
+    def script(*, step: Callable[..., None], cancelled: Callable[[], bool], **_kw: object) -> str:
+        step({"kind": "tool", "step_id": 1, "op": "run_command", "detail": "make"})
+        while not cancelled():
+            time.sleep(0.02)
+        raise ModelError
+
+    service = ChatService(_model(), sandbox=cast("Any", _Scripted(script)))
+    chats = _chats(tmp_path, "mine")
+    run = service.start_run(chats, None, "Build it.", request="a" * 32)
+    _until(lambda: any(e["type"] == "step" for e in _events(run)), "the step")
+    service.stop("mine", "a" * 32)
+    _until(lambda: service.run_of("mine") is None, "the run ending")
+    last = _events(run)[-1]
+    assert (last["type"], last.get("saved")) == ("stopped", True)
+
+
+def test_a_request_that_fails_before_it_began_anything_keeps_nothing(tmp_path: Path) -> None:
+    service = ChatService(
+        _model(), sandbox=cast("Any", _Scripted(_breaks(ModelError(), acted=False)))
+    )
+    chats = _chats(tmp_path, "mine")
+    run = service.start_run(chats, None, "Build it.", request="a" * 32)
+    _until(lambda: service.run_of("mine") is None, "the run ending")
+    assert _events(run)[-1]["type"] == "error"
+    assert chats.get(run.chat, with_images=True) is None
 
 
 def test_a_resumed_run_stopped_at_once_keeps_what_its_checkpoint_held(tmp_path: Path) -> None:

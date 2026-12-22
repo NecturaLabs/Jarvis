@@ -7,14 +7,21 @@ use serde_json::{Number, Value};
 /// Writes `value` with a space after each comma and colon, and in ASCII alone.
 pub fn dumps(value: &Value) -> String {
     let mut out = String::new();
-    write(&mut out, value, None);
+    write(&mut out, value, None, true);
+    out
+}
+
+/// The same with every letter as it is, as with `ensure_ascii=False`.
+pub fn dumps_letters(value: &Value) -> String {
+    let mut out = String::new();
+    write(&mut out, value, None, false);
     out
 }
 
 /// Writes `value` with each entry on a line of its own, one space further in than what holds it.
 pub fn indented(value: &Value) -> String {
     let mut out = String::new();
-    write(&mut out, value, Some(0));
+    write(&mut out, value, Some(0), true);
     out
 }
 
@@ -29,7 +36,7 @@ fn gap(out: &mut String, depth: Option<usize>, inline: &str) {
     }
 }
 
-fn write(out: &mut String, value: &Value, depth: Option<usize>) {
+fn write(out: &mut String, value: &Value, depth: Option<usize>, ascii: bool) {
     let inner = depth.map(|depth| depth + 1);
     let comma = if depth.is_some() { "," } else { "" };
     let before = |out: &mut String, at: usize| {
@@ -42,12 +49,12 @@ fn write(out: &mut String, value: &Value, depth: Option<usize>) {
         Value::Null => out.push_str("null"),
         Value::Bool(yes) => out.push_str(if *yes { "true" } else { "false" }),
         Value::Number(number) => write_number(out, number),
-        Value::String(words) => write_words(out, words),
+        Value::String(words) => write_words(out, words, ascii),
         Value::Array(items) => {
             out.push('[');
             for (at, item) in items.iter().enumerate() {
                 before(out, at);
-                write(out, item, inner);
+                write(out, item, inner, ascii);
             }
             if !items.is_empty() {
                 gap(out, depth, "");
@@ -58,9 +65,9 @@ fn write(out: &mut String, value: &Value, depth: Option<usize>) {
             out.push('{');
             for (at, (name, item)) in items.iter().enumerate() {
                 before(out, at);
-                write_words(out, name);
+                write_words(out, name, ascii);
                 out.push_str(": ");
-                write(out, item, inner);
+                write(out, item, inner, ascii);
             }
             if !items.is_empty() {
                 gap(out, depth, "");
@@ -110,7 +117,7 @@ pub fn repr(float: f64) -> String {
     format!("{digits}e{sign}{exponent:0>2}")
 }
 
-fn write_words(out: &mut String, words: &str) {
+fn write_words(out: &mut String, words: &str, ascii: bool) {
     out.push('"');
     for letter in words.chars() {
         match letter {
@@ -122,6 +129,7 @@ fn write_words(out: &mut String, words: &str) {
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
             ' '..='~' => out.push(letter),
+            '\u{7f}'.. if !ascii => out.push(letter),
             _ => {
                 for unit in letter.encode_utf16(&mut [0; 2]) {
                     let _ = write!(out, "\\u{unit:04x}");
@@ -149,6 +157,9 @@ mod tests {
             let read: Value = serde_json::from_str(text).unwrap();
             assert_eq!(dumps(&read), text);
         }
+        let letters = "\"\u{e9}\u{1f600}\u{7f}\\u0000\\u001f\"";
+        let read: Value = serde_json::from_str(letters).unwrap();
+        assert_eq!(dumps_letters(&read), letters);
     }
 
     #[test]
