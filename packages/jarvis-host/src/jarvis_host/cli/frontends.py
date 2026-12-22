@@ -14,9 +14,10 @@ from jarvis.agent import Hooks
 from jarvis.audit import AuditLog
 from jarvis_host import acp, acpstore, control, modes, t3push
 from jarvis_host.app import SetupError, build
-from jarvis_host.cli.common import load_config, setup_logging
+from jarvis_host.cli.common import load_config
 from jarvis_host.cli.status import switch_model
 from jarvis_host.cli.units import StrataUnits
+from jarvis_host.logsetup import setup_logging
 
 if TYPE_CHECKING:
     import argparse

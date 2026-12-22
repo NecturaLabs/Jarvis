@@ -17,6 +17,7 @@ from jarvis.model import NOT_PRIVATE, tls_context
 from jarvis.paths import spotify_token_file, strata_key_file
 from jarvis.secretfile import MAX_KEY_INPUT, ensure_api_key, read_private, remote_key_input
 from jarvis_host import installed, modes, services, update
+from jarvis_host.choices import TRAIT_SEPARATOR
 from jarvis_host.cli.common import load_config, pinned_bytes
 from jarvis_host.cli.units import SYSTEMCTL_S, systemctl, unit_state
 from jarvis_host.pc.workspace import workspace_path, workspace_problem
@@ -25,8 +26,6 @@ from jarvis_host.spotify.auth import SpotifyAuthError, login, redirect_uri, scop
 
 if TYPE_CHECKING:
     import argparse
-
-TRAIT_SEPARATOR = ";"
 
 
 def _traits_of(text: str) -> tuple[str, ...]:

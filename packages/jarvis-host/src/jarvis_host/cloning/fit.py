@@ -31,6 +31,7 @@ from jarvis_host.cloning.judges import (
 from jarvis_host.cloning.recordings import at_16k
 from jarvis_host.cloning.say import wrong_words
 from jarvis_host.cloning.voice import RATE, REFERENCE_S, Style, average
+from jarvis_host.pcm import to_int16_rounded
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -439,7 +440,7 @@ def _wrong_on_test[V](
         return takes, None, elapsed
     wrong = 0
     for (line, _seed), take in zip(cases, takes, strict=True):
-        pcm = np.rint(np.clip(at_16k(take, rate), -1, 1) * 32767).astype(np.int16)
+        pcm = to_int16_rounded(np.clip(at_16k(take, rate), -1, 1))
         wrong += wrong_words(line, hear(pcm))
     return takes, wrong, elapsed
 

@@ -32,6 +32,7 @@ from jarvis.operations import (
     Result,
     current_request,
 )
+from jarvis.voiceconfig import STOCK_BLUETTS
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -144,37 +145,9 @@ VOICES: tuple[Voice, ...] = (
 )
 
 
-def _b(voice_id: str, gender: str, gain_db: float, about: str) -> Voice:
-    return Voice(
-        voice_id,
-        "BlueTTS",
-        gender,
-        "v3",
-        about,
-        gain_db,
-        BLUETTS,
-    )
-
-
-# BlueTTS v3 voices (notmax123/BlueV3-onnx, CC-BY-4.0 LibriTTS-R speaker styles).
-# Gains measured on 2026-12-06 against Kokoro's -22.04 dBFS speech level over the six lines of
-# `tools/voice_loudness.py`, so switching between Kokoro and BlueTTS keeps the same volume.
-BLUETTS_VOICES: tuple[Voice, ...] = (
-    _b("noa", "female", -7.1, "clear and expressive, Hebrew and English"),
-    _b("maya", "female", -7.9, "warm and bright, Hebrew and English"),
-    _b("lily", "female", -6.2, "soft and gentle, Hebrew and English"),
-    _b("tamar", "female", -6.9, "calm and articulate, Hebrew and English"),
-    _b("shira", "female", -7.7, "lively and crisp, Hebrew and English"),
-    _b("yael", "female", -7.5, "steady and conversational, Hebrew and English"),
-    _b("emma", "female", -9.2, "energetic and clear, Hebrew and English"),
-    _b("sara", "female", -7.7, "even and friendly, Hebrew and English"),
-    _b("adam", "male", -7.3, "warm and balanced, Hebrew and English"),
-    _b("daniel", "male", -7.4, "steady and clear, Hebrew and English"),
-    _b("david", "male", -5.5, "calm and measured, Hebrew and English"),
-    _b("jonathan", "male", -6.0, "crisp and confident, Hebrew and English"),
-    _b("ethan", "male", -6.4, "relaxed and natural, Hebrew and English"),
-    _b("michael", "male", -7.6, "direct and articulate, Hebrew and English"),
-    _b("ariel", "male", -7.5, "bright and expressive, Hebrew and English"),
+BLUETTS_VOICES: tuple[Voice, ...] = tuple(
+    Voice(name, "BlueTTS", gender, "v3", about, gain_db, BLUETTS)
+    for name, gender, gain_db, about in STOCK_BLUETTS
 )
 
 

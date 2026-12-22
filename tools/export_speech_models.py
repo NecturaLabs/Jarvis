@@ -22,9 +22,12 @@ the source files that define the model, each already checked against its pinned 
 
 import argparse
 import importlib
+import os
 import sys
 import warnings
 from pathlib import Path
+
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"  # read as ONNX Runtime loads (`jarvis_host`)
 
 import numpy as np
 import onnxruntime as ort

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -886,6 +887,9 @@ def finish_update() -> int:
         return 0
     if sys.argv[1] != "health":
         return 2
+    # A stopped service would load its code only on its next start.
+    for name in ("cli.entry", "voice.loop", "webchat.server", "webchat.worker"):
+        import_module(f"jarvis_host.{name}")
     match cfg.strata.mode:
         case "remote":
             services.write_voice_unit()

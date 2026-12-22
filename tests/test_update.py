@@ -250,6 +250,18 @@ def test_failure_restores_checkout_and_locked_environment(
     assert _results() == ["rolled back"]
 
 
+@pytest.mark.parametrize("broken", ["cli.entry", "voice.loop", "webchat.server", "webchat.worker"])
+def test_an_update_whose_services_do_not_load_is_not_healthy(
+    monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    # A stopped service loads its code only when it starts, so nothing else here would.
+    monkeypatch.setattr(sys, "argv", ["jarvis", "health"])
+    monkeypatch.setitem(sys.modules, f"jarvis_host.{broken}", None)
+
+    with pytest.raises(ImportError, match=broken):
+        cli.finish_update()
+
+
 @pytest.mark.parametrize(("phase", "written"), [("health", False), ("ready", True)])
 def test_an_update_writes_the_migrated_config_only_once_it_is_ready(
     monkeypatch: pytest.MonkeyPatch, phase: str, written: bool

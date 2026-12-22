@@ -97,5 +97,6 @@ the same name; a package manager would need the separate release process this re
 ## Amendment (2026-12-22): updates follow `dev`
 
 Releases are cut from `dev`, and `main` is not used (the owner's decision), so `update.branch` and the
-installer default to `dev`. A config file that sets `update.branch` keeps its value. A checkout on another
+installer default to `dev`. A config file that sets `update.branch` keeps its value. An install that chose
+`main` saved no value, since it was the default then, so it has to name it again. A checkout on another
 branch is refused as before: `jarvisctl update` says which branch is configured and leaves the switch to you.

@@ -820,7 +820,7 @@ def _pc_audio_rule(config: Config, channel: Channel) -> str:
     if not audio.listen_to_pc:
         return (
             "You do not hear the PC's own audio (a call, a video): only the owner's microphone."
-            " The owner can turn that on in the chat window's settings.\n\n"
+            " The owner can turn that on in Jarvis's settings.\n\n"
         )
     heard = pc_audio_heard(config)
     return (

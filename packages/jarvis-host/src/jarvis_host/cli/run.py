@@ -25,7 +25,6 @@ from jarvis_host.cli.common import (
     azure_files,
     load_config,
     probe_fields,
-    setup_logging,
     speech_model_file,
     wake_files,
 )
@@ -37,6 +36,7 @@ from jarvis_host.cli.units import (
     restart_if_running,
     systemctl,
 )
+from jarvis_host.logsetup import setup_logging
 from jarvis_host.media import download
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc.hearing import Listening, PcHearing

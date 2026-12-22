@@ -1148,7 +1148,7 @@ def test_the_voice_prompt_says_pc_audio_cannot_be_heard_while_listening_is_off()
     prompt = system_prompt(Config(), "voice")
 
     assert "You do not hear the PC's own audio" in prompt
-    assert "turn that on in the chat window's settings" in prompt
+    assert "turn that on in Jarvis's settings" in prompt
     assert "jarvisctl pc-audio on" not in prompt
     assert "pc_audio_listen" not in prompt
 

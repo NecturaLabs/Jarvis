@@ -79,6 +79,7 @@ from jarvis_host.cloning.voice import (
     enough,
     read_style,
 )
+from jarvis_host.pcm import to_int16_rounded
 from jarvis_host.pocket_tone import Tone, spectrum
 
 if TYPE_CHECKING:
@@ -644,7 +645,7 @@ def say(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignore[too-m
         )
         sounds = _speak_sentences(blue_booth, style_obj, args.text, args.takes)
         out_rate = RATE
-    pcm = np.rint(np.clip(np.concatenate(sounds), -1, 1) * 32767).astype(np.int16)
+    pcm = to_int16_rounded(np.clip(np.concatenate(sounds), -1, 1))
     recordings.write_wav(args.out, pcm, out_rate)
     print(f"wrote {args.out} ({len(pcm) / out_rate:.1f} s)")
 

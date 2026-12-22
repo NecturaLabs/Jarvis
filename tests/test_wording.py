@@ -33,7 +33,7 @@ def test_owner_only_after_pc_audio_says_to_ask_again_once_it_is_quiet() -> None:
     assert "can ask for it themselves" not in said
     assert said.endswith(
         "Say the PC was playing audio just then, so it may not have been the owner, and that they "
-        "can ask again once it is quiet, or in the chat window."
+        "can ask again once it is quiet."
     )
 
 

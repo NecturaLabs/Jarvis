@@ -29,6 +29,7 @@ import onnxruntime as ort
 
 from jarvis.files import write_atomic_bytes
 from jarvis.sentences import split_sentences
+from jarvis_host.pcm import to_int16
 from jarvis_host.pocket_tone import Tone
 
 if TYPE_CHECKING:
@@ -665,4 +666,4 @@ class PocketTTS:
         audio = self._tone.apply(np.concatenate(parts))
         peak = float(np.abs(audio).max())
         gain = min(self._gain, PEAK_LIMIT / peak) if peak else self._gain
-        return (audio * gain * 32767.0).astype(np.int16)
+        return to_int16(audio * gain)

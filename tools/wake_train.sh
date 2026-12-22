@@ -80,6 +80,7 @@ done <"${key}"
 [[ -n ${livekit_key} ]] || fail 2 "the key file ${key} has no LIVEKIT_API_KEY value"
 [[ -n ${livekit_secret} ]] || fail 2 "the key file ${key} has no LIVEKIT_API_SECRET value"
 
+export ORT_DISABLE_TELEMETRY=1 # the trainer runs ONNX Runtime, which otherwise reports its use
 run=("${trainer}/bin/livekit-wakeword")
 [[ -x ${run[0]} ]] || fail 2 "the trainer is not installed: ${run[0]} is missing (set TRAINER to its virtual environment)"
 if [[ -e ${work}/.ungated ]]; then

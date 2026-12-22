@@ -8,6 +8,7 @@ import numpy as np
 
 from jarvis_host.cloning.recordings import at_16k
 from jarvis_host.cloning.voice import RATE
+from jarvis_host.pcm import to_int16_rounded
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -255,6 +256,6 @@ class Booth[V]:
         sound = self.speak(style, text, seed)
         wrong = None
         if self.hear is not None:
-            pcm = np.rint(np.clip(at_16k(sound, self.rate), -1, 1) * 32767).astype(np.int16)
+            pcm = to_int16_rounded(np.clip(at_16k(sound, self.rate), -1, 1))
             wrong = wrong_words(text, self.hear(pcm))
         return Take(sound, wrong, self.alike(sound))
