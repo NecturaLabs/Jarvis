@@ -1245,6 +1245,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis sees a fullscreen game on a workspace you gave a name of its own. Since Hyprland 0.57 it was missed there, so a
+  window could be opened or moved beside it.
 - `jarvisctl update --apply` no longer reports that the voice service is not answering when it is, and no longer takes a
   good update back for it. Its last check looked in the terminal client's folder instead of the server's.
 - Jarvis Web answers again when Spotify's operations run in Rust, which is the default. Every message ended in the

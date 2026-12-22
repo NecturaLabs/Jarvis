@@ -28,7 +28,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NoReturn, Protocol
 
 from jarvis import wording
-from jarvis.jsonutil import obj
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -145,11 +144,11 @@ def _win(client: dict[str, object]) -> Win | None:
     window, so a fullscreen window is not missed by the guard for an odd field.
     """
     address = client.get("address")
-    workspace = obj(client.get("workspace")).get("name")
+    workspace = hyprland.workspace_of(client.get("workspace"))
     if not (
         isinstance(address, str)
         and _ADDRESS.fullmatch(address)
-        and isinstance(workspace, str)
+        and workspace is not None
         and client.get("mapped") is True
     ):
         return None
@@ -200,8 +199,8 @@ def _monitor(found: dict[str, object]) -> Monitor | None:
         round(width / scale),
         round(height / scale),
         found.get("focused") is True,
-        str(obj(found.get("activeWorkspace")).get("name", "")),
-        str(obj(found.get("specialWorkspace")).get("name", "")),
+        hyprland.workspace_of(found.get("activeWorkspace")) or "",
+        hyprland.workspace_of(found.get("specialWorkspace")) or "",
         float(scale),
     )
 
