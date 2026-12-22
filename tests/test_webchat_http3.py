@@ -14,7 +14,7 @@ import time
 import zipfile
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, cast, override
+from typing import TYPE_CHECKING, Any, Final, cast, override
 
 import h2.config
 import h2.connection
@@ -609,6 +609,44 @@ def test_a_client_that_names_only_unknown_protocols_gets_http1(
         assert client.selected_alpn_protocol() is None
         client.sendall(f"GET /mark.svg HTTP/1.1\r\nHost: 127.0.0.1:{srv.port}\r\n\r\n".encode())
         assert client.recv(4096).startswith(b"HTTP/1.1 200 OK\r\n")
+
+
+def test_a_server_that_stops_as_a_client_leaves_keeps_no_socket_open() -> None:
+    async def exercise() -> None:
+        theirs: list[socket.socket] = []
+        leaving, gone = asyncio.Event(), asyncio.Event()
+
+        class Backend:
+            @staticmethod
+            def process_request(handler: socket.socket, _address: tuple[str, int]) -> None:
+                theirs.append(handler)
+
+        class Reader:
+            @staticmethod
+            async def read(_most: int) -> bytes:
+                theirs[0].shutdown(socket.SHUT_WR)  # the reply is over
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    leaving.set()
+                    await gone.wait()  # its end takes a moment
+                return b""
+
+        served = transport.serve_http1(
+            cast("asyncio.StreamReader", Reader()),
+            cast("Any", None),  # nothing is written
+            cast("Server", Backend()),
+        )
+        serving = asyncio.create_task(served)
+        await asyncio.wait_for(leaving.wait(), 5)
+        serving.cancel()  # the server stops now
+        gone.set()
+        with pytest.raises(asyncio.CancelledError):
+            await serving
+        with theirs[0], pytest.raises(BrokenPipeError):
+            theirs[0].sendall(b"x")
+
+    asyncio.run(exercise())
 
 
 def test_san_entries_and_header_validation_cover_edge_cases() -> None:
