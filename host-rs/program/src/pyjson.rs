@@ -7,23 +7,30 @@ use serde_json::{Number, Value};
 /// Writes `value` with a space after each comma and colon, and in ASCII alone.
 pub fn dumps(value: &Value) -> String {
     let mut out = String::new();
-    write(&mut out, value);
+    write(&mut out, value, true);
     out
 }
 
-fn write(out: &mut String, value: &Value) {
+/// The same with every letter as it is, as with `ensure_ascii=False`.
+pub fn dumps_letters(value: &Value) -> String {
+    let mut out = String::new();
+    write(&mut out, value, false);
+    out
+}
+
+fn write(out: &mut String, value: &Value, ascii: bool) {
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(yes) => out.push_str(if *yes { "true" } else { "false" }),
         Value::Number(number) => write_number(out, number),
-        Value::String(words) => write_words(out, words),
+        Value::String(words) => write_words(out, words, ascii),
         Value::Array(items) => {
             out.push('[');
             for (at, item) in items.iter().enumerate() {
                 if at > 0 {
                     out.push_str(", ");
                 }
-                write(out, item);
+                write(out, item, ascii);
             }
             out.push(']');
         }
@@ -33,9 +40,9 @@ fn write(out: &mut String, value: &Value) {
                 if at > 0 {
                     out.push_str(", ");
                 }
-                write_words(out, name);
+                write_words(out, name, ascii);
                 out.push_str(": ");
-                write(out, item);
+                write(out, item, ascii);
             }
             out.push('}');
         }
@@ -53,7 +60,7 @@ fn write_number(out: &mut String, number: &Number) {
 
 /// A float as Python writes it: the shortest digits that read back as it, and an exponent for the
 /// very large and very small.
-fn repr(float: f64) -> String {
+pub fn repr(float: f64) -> String {
     let plain = format!("{float:?}");
     let size = float.abs();
     if float == 0.0 || (1e-4..1e16).contains(&size) {
@@ -82,7 +89,7 @@ fn repr(float: f64) -> String {
     format!("{digits}e{sign}{exponent:0>2}")
 }
 
-fn write_words(out: &mut String, words: &str) {
+fn write_words(out: &mut String, words: &str, ascii: bool) {
     out.push('"');
     for letter in words.chars() {
         match letter {
@@ -94,6 +101,7 @@ fn write_words(out: &mut String, words: &str) {
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
             ' '..='~' => out.push(letter),
+            '\u{7f}'.. if !ascii => out.push(letter),
             _ => {
                 for unit in letter.encode_utf16(&mut [0; 2]) {
                     let _ = write!(out, "\\u{unit:04x}");
@@ -106,6 +114,8 @@ fn write_words(out: &mut String, words: &str) {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
+
     use super::*;
 
     #[test]
@@ -121,5 +131,8 @@ mod tests {
             let read: Value = serde_json::from_str(text).unwrap();
             assert_eq!(dumps(&read), text);
         }
+        let letters = "\"\u{e9}\u{1f600}\u{7f}\\u0000\\u001f\"";
+        let read: Value = serde_json::from_str(letters).unwrap();
+        assert_eq!(dumps_letters(&read), letters);
     }
 }

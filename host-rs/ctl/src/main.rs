@@ -4,6 +4,8 @@
 mod door;
 mod help;
 mod line;
+mod logs;
+mod status;
 mod wrap;
 
 use std::{

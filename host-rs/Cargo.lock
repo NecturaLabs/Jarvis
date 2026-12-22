@@ -779,8 +779,11 @@ name = "jarvis-ctl"
 version = "0.1.0"
 dependencies = [
  "fancy-regex",
+ "jarvis-contracts",
  "jarvis-program",
  "jarvis-settings",
+ "jiff",
+ "regex",
  "rustix",
  "serde",
  "serde_json",
