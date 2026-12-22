@@ -1,0 +1,37 @@
+"""`services.py` answers `contracts/cases/services.json` as recorded, and as `host-rs/services`."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+import services_cases
+
+from jarvis_host import ramguard, services
+
+ROOT = Path(__file__).resolve().parent.parent
+CASES: dict[str, Any] = json.loads(
+    (ROOT / "contracts" / "cases" / "services.json").read_text(encoding="utf-8")
+)
+
+
+@pytest.mark.parametrize("at", range(len(CASES["cases"])))
+def test_a_case_is_answered_as_recorded(
+    at: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = CASES["cases"][at]
+    recorded = {kind: case[kind] for kind in ("gives", "refused") if kind in case}
+
+    assert services_cases.answer(tmp_path, monkeypatch, case, CASES["runs"]) == recorded
+
+
+def test_every_unit_and_question_has_a_case() -> None:
+    asked = {case["ask"] for case in CASES["cases"] if "gives" in case}
+    assert asked >= {"strata_unit", "jarvis_unit", "speech_unit", "strata_profile", "model"}
+    refused = " ".join(case.get("refused", "") for case in CASES["cases"])
+    assert "is not a Strata run config" in refused
+    assert "names its model by a relative path" in refused
+
+
+def test_the_shell_lets_through_the_exit_the_memory_check_uses() -> None:
+    assert services._FAIL_OPEN.count(str(ramguard.EXIT_SHORT)) == 2
