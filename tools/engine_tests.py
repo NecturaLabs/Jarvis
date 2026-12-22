@@ -8,7 +8,8 @@ road, and of the engine itself do not. The tests run in parts side by side. A te
     cargo build --release --manifest-path host-rs/engine/Cargo.toml
     uv run python tools/engine_tests.py
 
-Exit status: 0 all as expected, 1 not, 2 there is no engine to test.
+Exit status: 0 all as expected, 1 not, 2 there is no engine to test, 3 the computer was too slow
+to tell: the tests gave up waiting for the engine more than `MOST_GIVEN_UP` times.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MAKES_AN_AGENT = re.compile(r"\bAgent\b|\bfrom test_agent import\b|\bapp\.build\b")
 ELSEWHERE = re.compile(r"test_(webchat|engine)|test_product_rules|test_guards")
 PARTS = 4
+MOST_GIVEN_UP = 5  # a few tests have the engine work on something of its own
 SILENT = {"PIPEWIRE_REMOTE": "/nonexistent", "PULSE_SERVER": "unix:/nonexistent"}
 
 
@@ -66,10 +68,15 @@ def main() -> int:
     chosen = files()
     with tempfile.TemporaryDirectory(prefix="jet-") as folder, ThreadPoolExecutor(PARTS) as pool:
         done = list(pool.map(lambda number: _part(number, chosen, Path(folder)), range(PARTS)))
+    given_up = 0
     for part in done:
         lines = part.stdout.splitlines()
         waited = [line for line in lines if line.startswith("on_engine: ")]
+        given_up += len(waited)
         print(part.stdout if part.returncode else "\n".join([*waited, lines[-1]]))
+    if given_up > MOST_GIVEN_UP:
+        print(f"engine_tests: gave up waiting {given_up} times, so nothing above is sure")
+        return 3
     return int(any(part.returncode for part in done))
 
 

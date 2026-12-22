@@ -18,7 +18,6 @@ import os
 import queue
 import re
 import struct
-import sys
 import termios
 import threading
 import time
@@ -31,7 +30,6 @@ from webchat_engine import PROGRAM
 
 import jarvis.agent
 import jarvis_host.engineprogram
-from jarvis.agent.steps import AgentSteps
 from jarvis.model import ModelCancelledError
 from jarvis_host.engineagent import EngineAgent
 from jarvis_host.engineprogram import NAME, Line
@@ -39,7 +37,6 @@ from jarvis_host.engineprogram import NAME, Line
 if TYPE_CHECKING:
     import socket
     from collections.abc import Callable, Iterator
-    from types import FrameType
 
     from jarvis.agent import Hooks, TurnState
     from jarvis.model import Delta
@@ -74,9 +71,12 @@ class Said:
         self._put = itertools.count(1)
         self.came = self.taken = 0
         self.waits = False
+        self.heard_by = 0  # the thread that hears the engine
 
     def put(self, message: object) -> None:
         """Count it before anybody can take it."""
+        if threading.current_thread().name == NAME:
+            self.heard_by = threading.get_native_id()
         self.came = next(self._put)
         self._queue.put(message)
 
@@ -109,15 +109,8 @@ def _threads(line: Line) -> list[tuple[str, ...]]:
 
 def _listens(line: Line) -> bool:
     """Whether the thread that hears this engine waits for its next line."""
-    frames = sys._current_frames()  # ruff: ignore[private-member-access] - what each thread does now
-    for thread in threading.enumerate():
-        frame: FrameType | None = frames.get(thread.ident or 0)
-        while thread.name == NAME and frame is not None:
-            if frame.f_code.co_name == "_listen" and frame.f_locals.get("line") is line:
-                call = Path(f"/proc/self/task/{thread.native_id}/syscall")
-                return call.read_text(encoding="utf-8").split()[0] in READS
-            frame = frame.f_back
-    return False
+    call = Path(f"/proc/self/task/{cast('Said', line.said).heard_by}/syscall")
+    return call.read_text(encoding="utf-8").split()[0] in READS
 
 
 def _under_way(line: Line, before: list[tuple[str, ...]]) -> Iterator[str]:
@@ -246,7 +239,7 @@ class OnEngine(EngineAgent):
     def _converse(self, hooks: Hooks, turn: TurnState) -> str:
         self.now = hooks
         if self._webs:
-            return AgentSteps._converse(self, hooks, turn)  # ruff: ignore[private-member-access] - what the worker of Jarvis Web runs
+            return super(EngineAgent, self)._converse(hooks, turn)  # as the worker of Jarvis Web
         return super()._converse(hooks, turn)
 
     @override
