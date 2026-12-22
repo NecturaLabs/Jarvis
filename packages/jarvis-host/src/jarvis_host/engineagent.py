@@ -20,6 +20,8 @@ from jarvis.agent.claims import partial_reply
 from jarvis.agent.constants import (
     CALL_TOO_LONG,
     COLD_LOAD_S,
+    LOST,
+    LOST_AFTER,
     NO_ACTION,
     PRIME_S,
     STOPPED,
@@ -55,9 +57,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-LOST: Final = "I lost track of that request, so ask me again."
 LATE_S: Final = 5.0  # past a request's time, for the engine to end it by itself
-LOST_AFTER: Final = "Then I lost track of the rest."  # after an action: asking again repeats it
 
 
 class EngineAgent(EngineTold):
@@ -388,6 +388,7 @@ class EngineAgent(EngineTold):
         if outcome == "stopped" or finish.get("code") == "stopped" or hooks.cancelled():
             turn.stopped = True
             heard = str(kept.get("reply") or "") if kept.get("spoken") else ""
+            turn.wrote = turn.wrote or bool(heard)  # those words may repeat outside text too
             return heard or stopped_words(turn, hooks)
         return self._without_answer(finish, work)
 

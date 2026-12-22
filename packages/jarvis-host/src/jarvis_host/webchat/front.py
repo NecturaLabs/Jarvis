@@ -358,14 +358,16 @@ def prepare(site: Site) -> bool:
     Not without accounts, as in the local preview, nor with a clock of a test's own.
     """
     store, computers, usage = site.auth_store, site.computers(), site.usage_store()
+    artifacts = site.artifact_store()
     if (
         store is None
+        or artifacts.clock is not time.time
         or computers.clock is not devices.now
         or usage.clock is not time.time
         or usage.owner != store.is_owner
     ):
         return False
-    for made in (store, computers, usage, site.terms()):
+    for made in (store, computers, usage, artifacts, site.terms()):
         made.prepare()
     return True
 
@@ -385,6 +387,7 @@ def _accounts(site: Site) -> dict[str, object] | None:
         "consent": str(site.terms().file.absolute()),
         "devices": str(site.computers().file.absolute()),
         "usage": str(usage.file.absolute()),
+        "artifacts": str(site.artifact_store().file.absolute()),
         "shown": {
             "private": steps.private_values(),
             "receipt_label": verification.LABEL,

@@ -148,6 +148,11 @@ class Site:
         provider = self.auth or self.google
         return provider.store if provider else None
 
+    def shows(self, profile: str) -> bool:
+        """Say whether what an account shared is shown: only while one of its sign-ins may enter."""
+        store = self.auth_store
+        return store is None or store.approved(profile) or store.is_owner(profile)
+
     def terms(self) -> Consent:
         """Return the consent records, beside the site's other state when none were given."""
         return self.consent or Consent(self.root / "consent.sqlite3")
@@ -858,7 +863,7 @@ class Handler(HttpHandler):
 
     def _viewer_login(self, path: str, query: str) -> None:
         auth: OAuthProvider | None = self._site.google if "google" in path else self._site.auth
-        artifact_id = artifact_api.valid_viewer_artifact(self._site.artifact_store(), query)
+        artifact_id = artifact_api.valid_viewer_artifact(self._site, query)
         if auth is None or not artifact_id:
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
             return
@@ -869,7 +874,7 @@ class Handler(HttpHandler):
     def _viewer_logout(self) -> None:
         store = self._site.artifact_store()
         store.close_viewer(self._cookie(VIEWER_COOKIE))
-        artifact_id = artifact_api.valid_viewer_artifact(store, urlsplit(self.path).query)
+        artifact_id = artifact_api.valid_viewer_artifact(self._site, urlsplit(self.path).query)
         self._redirect(f"/a/{artifact_id}" if artifact_id else "/", self._set_cookie(VIEWER_COOKIE))
 
     def _gateway(self) -> None:

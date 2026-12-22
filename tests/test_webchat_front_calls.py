@@ -321,13 +321,11 @@ SENT: list[dict[str, object]] = [
     _call("plain"),
     _call("plain", stream=True, stream_options={"include_usage": False}),
     _call("plain", stream=False, stream_options={"include_usage": False}),
-    _call("plain", stream=1),
     _call("plain", stream=None),
     _call("plain", model="another", n=5, strata_prefix="mine", tools=[{"type": "function"}]),
-    *(_call("plain", max_tokens=most) for most in (1, 0, -5, 32767, 32768, 10**9, 10**30)),
-    *(_call("plain", max_tokens=most) for most in (5.0, "5", None, True, [5])),
+    *(_call("plain", max_tokens=most) for most in (1, 0, -5, 32767, 32768, 10**9, None)),
     *(_call("plain", max_completion_tokens=most) for most in (5, 10**9, None)),
-    *(_call("plain", reasoning_effort=effort) for effort in ("low", "medium", "high", "é", "", 5)),
+    *(_call("plain", reasoning_effort=effort) for effort in ("low", "medium", "high", "é", "")),
     _call("plain", reasoning_effort=None),
     {
         "messages": [
@@ -345,8 +343,35 @@ REFUSED: list[object] = [
     {"messages": None},
     {"messages": {"role": "user"}},
     {"messages": "words"},
+    *(_call("plain", stream=stream) for stream in (1, "no", [0], 0)),
+    *(_call("plain", max_tokens=most) for most in (5.0, "5", True, [5], 10**30)),
+    _call("plain", reasoning_effort=5),
+    _call("plain", name="\ud83d", stop="\ud83d"),
+    '{"messages": [{"role": "user", "content": "plain"}], "temperature": 1e999}',
+    '{"messages": [{"role": "user", "content": "plain"}], "tools": [{"a": -1e999}]}',
 ]
-HANDED_ON: list[object] = ["[]", "{", '{"messages": NaN}', '"words"', '{"a": 1} x']
+HANDED_ON: list[object] = [
+    "[]",
+    "{",
+    '{"messages": NaN}',
+    '{"messages": [{"role": "user", "content": "plain"}], "seed": NaN}',
+    '"words"',
+    '{"a": 1} x',
+]
+
+
+def test_an_answer_the_model_server_never_gives_is_not_free(pairs: tuple[Pair, Pair]) -> None:
+    for stream in (True, False):
+        for name in ("lost", "no JSON", "a list"):
+            if stream and name != "lost":
+                continue
+            step = ask(COMPLETIONS, _call(name, stream=stream))
+            said = _alike_on_both(pairs, name, step, handed_on=False)
+            assert " 502 " in said.splitlines()[0], name
+            assert "what?" not in said
+    python, rust = (_calls(pair) for pair in pairs)
+    assert rust == python
+    assert [prompt > 0 for _, _, prompt, *_ in cast("list[tuple[Any, ...]]", rust)] == [True] * 5
 
 
 def test_the_model_server_is_sent_the_same(pairs: tuple[Pair, Pair]) -> None:
@@ -359,10 +384,8 @@ def test_the_model_server_is_sent_the_same(pairs: tuple[Pair, Pair]) -> None:
     odd = _call("plain", reasoning_effort="x" * 65)
     _alike_on_both(pairs, "an effort that is none", ask(COMPLETIONS, odd), handed_on=True)
     said = json.dumps(_call("plain")).replace('"plain"', '"plain", "name": "\\ud83d"')
-    # The Python server ends the connection on half a letter, and the program passes it on.
-    python, rust = (pair.side.send(ask(COMPLETIONS, said)(pair.side)) for pair in pairs)
-    assert (python, rust[:12]) == (b"", b"HTTP/1.1 200")
-    assert pairs[1].strata.heard.pop()[2]["messages"][0]["name"] == "\ud83d"
+    halved = _alike_on_both(pairs, "half a letter", ask(COMPLETIONS, said), handed_on=False)
+    assert " 400 " in halved.splitlines()[0]
     twice = '{"n": 1, "messages": [], "messages": [{"role": "user", "content": "plain"}]}'
     _alike_on_both(pairs, "said twice", ask(COMPLETIONS, twice), handed_on=False)
     python, rust = (pair.strata.heard for pair in pairs)
@@ -412,7 +435,7 @@ def test_a_call_that_nests_too_deep_is_refused(pairs: tuple[Pair, Pair]) -> None
     for depth, status in ((100, 200), (200, 400), (1_000_000, 400)):
         deep = "[" * depth + "]" * depth
         said_before = '{"role": "user", "content": "[[["}, {"role": "user", "content": "plain"}'
-        words = f'{{"tools": {deep}, "messages": [{said_before}]}}'
+        words = f'{{"tools": [{{"a": {deep}}}], "messages": [{said_before}]}}'
         said = rust.send(ask(COMPLETIONS, words)(rust))
         assert said.startswith(f"HTTP/1.1 {status} ".encode()), depth
     assert not rust.handed_on
@@ -434,7 +457,7 @@ def test_many_small_values_take_no_more_memory_than_the_body(
     size = 8 * 1024 * 1024
     many = '{"":0},' * (size // 7)
     said = '{"role": "user", "content": "no usage"}'
-    call = f'{{"messages": [{said}], "tools": [{many} 0{ends}'
+    call = f'{{"messages": [{said}], "tools": [{many} {{}}{ends}'
     status = 200 if ends == "]}" else 400
     assert f" {status} ".encode() in rust.send(ask(COMPLETIONS, call)(rust))[:20]
     named = ",".join(f'"{number}":0' for number in range(size // 12))

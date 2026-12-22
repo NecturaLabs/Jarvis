@@ -36,6 +36,9 @@ if TYPE_CHECKING:
     from jarvis.operations import Registry
 
 
+GUIDES = {"coding-workspace", "frontend-design", "security-guidance"}
+
+
 @dataclass
 class Host:
     """The program, on a thread of this test, with the server's end of its line."""
@@ -196,6 +199,32 @@ def test_where_a_link_leads_is_asked_before_it_is_followed(
     assert opened == ([] if why else ["https://harbour.example/?q=boats"])
     if why:
         assert (result["reason"], why in result["text"]) == ("blocked", True)
+
+
+def test_a_guide_that_needs_the_engines_own_tools_is_still_named(
+    serve: Callable[..., Host],
+) -> None:
+    said = serve(describe=True).next("ready")
+    assert {name for name in GUIDES if f"\n  - read_skill {name}: " in said["prompt"]} == GUIDES
+    assert "UI + security: read_skill security-guidance AND" in said["prompt"]
+    functions = (tool["schema"]["function"] for tool in said["tools"])
+    (read,) = (f for f in functions if f["name"] == "read_skill")
+    offered = set(read["parameters"]["properties"]["name"]["enum"])
+    # Its text explains the file tools of the operations, and the engine has others.
+    assert offered >= GUIDES
+    assert "files" not in offered
+    assert "read_skill files" not in said["prompt"]
+
+
+@pytest.mark.parametrize("denied", ["read_file", "write_file"])
+def test_a_guide_is_not_named_when_its_tool_is_shut(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch, denied: str
+) -> None:
+    saved = config.Config(boundaries=config.BoundariesConfig(classes={denied: "deny"}))
+    monkeypatch.setattr(config, "load", lambda: saved)
+    said = serve(describe=True).next("ready")
+    assert "read_skill frontend-design" not in said["prompt"]
+    assert ("read_skill security-guidance" in said["prompt"]) is (denied == "write_file")
 
 
 def test_a_tool_the_profile_shuts_is_named_for_the_engine_too(

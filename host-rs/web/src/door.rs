@@ -339,9 +339,9 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
     let largest = api::largest_body(is_post, path).filter(|_| has_api);
     let is_file = !is_post && (path == STATUS || files.has(path));
     // Whoever changes something is told what a query means by the Python server.
-    if (largest.is_none() && !is_file)
-        || ((is_post || api::gateway::is_bare(path)) && path != target)
-    {
+    let is_form = is_post && api::is_form(path);
+    let is_bare = (is_post && !is_form) || api::gateway::is_bare(path);
+    if (largest.is_none() && !is_file) || (is_bare && path != target) {
         return Look::HandOn;
     }
     let head = read.windows(4).position(|bytes| bytes == b"\r\n\r\n");
@@ -393,7 +393,12 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
     let mut length = None;
     if is_post {
         let is_ours = from_page || all("origin") == [origin.as_bytes()];
-        length = largest.and_then(|largest| body_length(&all, largest));
+        length = if is_form {
+            let is_empty = all("content-length") == [b"0"] && all("transfer-encoding").is_empty();
+            is_empty.then_some(0)
+        } else {
+            largest.and_then(|largest| body_length(&all, largest))
+        };
         if length.is_none() || (!is_ours && !api::is_for_computers(path)) {
             return Look::HandOn;
         }

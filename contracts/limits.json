@@ -42,7 +42,21 @@
   "artifact": {
     "bytes": 262144,
     "slug_characters": 80,
-    "name_characters": 100
+    "name_characters": 100,
+    "title_characters": 120,
+    "people": 100
+  },
+  "report": {
+    "title_characters": 120,
+    "status_characters": 60,
+    "facts": 6,
+    "fact_characters": 200,
+    "sections": 24,
+    "heading_characters": 80,
+    "section_characters": 40000,
+    "sources": 60,
+    "source_characters": 600,
+    "all_bytes": 98304
   },
   "site": {
     "hours_default": 12,
@@ -125,26 +139,18 @@
     "bytes": 25165824,
     "last_id": 2147483647,
     "nesting": 128,
-    "fields": [
-      "messages",
-      "max_tokens",
-      "max_completion_tokens",
-      "reasoning_effort",
-      "reasoning_budget_tokens",
-      "chat_template_kwargs",
-      "tools",
-      "tool_choice",
-      "parallel_tool_calls",
-      "temperature",
-      "top_p",
-      "top_k",
-      "min_p",
-      "presence_penalty",
-      "frequency_penalty",
-      "seed",
-      "stop",
-      "stream"
-    ],
+    "fields": {
+      "messages": ["messages"],
+      "yes_no": ["stream", "parallel_tool_calls"],
+      "integer": ["max_tokens", "max_completion_tokens", "reasoning_budget_tokens", "top_k", "seed"],
+      "number": ["temperature", "top_p", "min_p", "presence_penalty", "frequency_penalty"],
+      "word": ["reasoning_effort"],
+      "words": ["stop"],
+      "choice": ["tool_choice"],
+      "object": ["chat_template_kwargs"],
+      "objects": ["tools"]
+    },
+    "pictures": ["png", "jpeg", "gif", "webp"],
     "template_fields": ["enable_thinking"],
     "message_fields": ["role", "content", "reasoning_content", "tool_calls", "tool_call_id", "name"]
   },

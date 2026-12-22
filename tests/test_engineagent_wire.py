@@ -19,6 +19,8 @@ from jarvis.agent import Hooks, Limits, Steer
 from jarvis.agent.constants import (
     CALL_TOO_LONG,
     CONTEXT_FULL,
+    LOST,
+    LOST_AFTER,
     NO_ACTION,
     TOO_LONG,
     TOO_LONG_ALONE,
@@ -34,7 +36,7 @@ from jarvis.todos import TodoList
 from jarvis.todos import operation as _plan_operation
 from jarvis_host import enginechoice
 from jarvis_host.app import no_action_operation
-from jarvis_host.engineagent import LOST, LOST_AFTER, EngineAgent
+from jarvis_host.engineagent import EngineAgent
 from jarvis_host.enginelink import NAME, PROTOCOL
 from jarvis_host.router import use_tools_operation
 

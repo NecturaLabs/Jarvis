@@ -11,8 +11,9 @@ import threading
 import time
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
+import first_audio
 import pytest
 from test_agent import stream_pieces
 from webchat_engine import PROGRAM, called, require_engine, said
@@ -20,7 +21,7 @@ from webchat_engine import PROGRAM, called, require_engine, said
 from jarvis import paths
 from jarvis.agent import Hooks, Limits, Steer
 from jarvis.agent.claims import model_failure
-from jarvis.agent.constants import NO_ACTION, STOPPED_REPLY, TOO_LONG
+from jarvis.agent.constants import LOST, NO_ACTION, STOPPED_REPLY, TOO_LONG
 from jarvis.audit import AuditLog
 from jarvis.config import EFFORTS, AgentConfig, Config
 from jarvis.longterm.store import MemoryStore
@@ -33,7 +34,7 @@ from jarvis.secretfile import ensure_api_key
 from jarvis_host import app, modes
 from jarvis_host.app import no_action_operation, strata_key_file
 from jarvis_host.cli import doctor, frontends
-from jarvis_host.engineagent import LOST, EngineAgent
+from jarvis_host.engineagent import EngineAgent
 from jarvis_host.personaprompt import WEB_VIA
 from jarvis_host.router import use_tools_operation
 
@@ -306,6 +307,30 @@ def test_a_stopped_request_says_what_it_did_and_leaves_the_engine_free() -> None
     assert agent.engine.pid == pid
 
 
+def test_a_reply_stopped_half_way_keeps_the_mark_of_outside_text_it_may_repeat() -> None:
+    heard: list[str] = []
+
+    class Talks(Model):
+        """Its third answer is stopped after one sentence, as a server's is."""
+
+        @override
+        def chat(self, messages: Any, tools: Any, **more: Any) -> dict[str, Any]:
+            if len(self.answers) > 1:
+                return super().chat(messages, tools, **more)
+            more["on_delta"](Delta("They are a band. They come from"))
+            return _never(more["cancelled"])
+
+    model = Talks([called("look"), said("Found it."), {}])
+    agent, _ = _agent(model, _op("look", lambda _args: Result("A band of Leeds.", Origin.WEB)))
+    agent.handle("find them", Hooks())
+
+    hooks = Hooks(speak=heard.append, cancelled=lambda: bool(heard))
+    assert agent.handle("who are they?", hooks) == "They are a band."
+
+    read, stopped = agent.memory.turns
+    assert (read.outside, stopped.outside) == ("web", "memory")  # also once `read` is forgotten
+
+
 def test_the_next_request_reads_what_a_tool_did_after_the_stop() -> None:
     stopped = threading.Event()
 
@@ -554,9 +579,9 @@ def _editor(engine: str, mode: Mode) -> Any:  # ruff: ignore[any-type] - either 
 
 
 def test_the_engine_answers_only_where_it_is_chosen() -> None:
-    assert not isinstance(app.build(_config()).agent, EngineAgent)
+    assert not isinstance(app.build(_config(engine="python")).agent, EngineAgent)
 
-    chosen = _config(engine="rust", engine_program=str(PROGRAM))
+    chosen = _config(engine_program=str(PROGRAM))
     assert isinstance(app.build(chosen).agent, EngineAgent)
     assert not isinstance(app.build(chosen, via=WEB_VIA).agent, EngineAgent)
 
@@ -564,7 +589,7 @@ def test_the_engine_answers_only_where_it_is_chosen() -> None:
 def test_an_engine_that_cannot_be_used_leaves_python_answering(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    missing = _config(engine="rust", engine_program=str(tmp_path / "none"))
+    missing = _config(engine_program=str(tmp_path / "none"))
 
     assert not isinstance(app.build(missing).agent, EngineAgent)
 
@@ -572,7 +597,7 @@ def test_an_engine_that_cannot_be_used_leaves_python_answering(
     _, [note] = doctor.agent_program_check(missing)
     assert note.startswith("note the Rust engine for your requests: ")
     assert note.endswith("so Python does this")
-    assert doctor.agent_program_check(_config()) == ([], [])
+    assert doctor.agent_program_check(_config(engine="python")) == ([], [])
 
 
 @pytest.mark.parametrize(
@@ -618,3 +643,14 @@ def test_a_long_chat_is_read_once_in_a_small_window() -> None:
     assert len(model.asked) == rounds
     for before, after in itertools.pairwise(model.asked):
         assert after[: len(before)] == before
+
+
+def test_the_first_sentence_is_timed_on_the_engine() -> None:
+    model = Model([said("High at noon. Low at six."), said("In spring. And in autumn.")])
+
+    samples = first_audio.measure(
+        cast("Any", model), Config(), ["the tide?", "when is it highest?"], 1, engine=PROGRAM
+    )
+
+    assert [(sample.failed, sample.sentences) for sample in samples] == [(None, 2), (None, 2)]
+    assert all(sample.first_s is not None and sample.first_s < 5 for sample in samples)

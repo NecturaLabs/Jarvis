@@ -84,6 +84,7 @@ pub struct Accounts {
     pub consent: PathBuf,
     pub devices: PathBuf,
     pub usage: PathBuf,
+    pub artifacts: PathBuf,
     /// Is there while the site serves its owners alone.
     pub maintenance: PathBuf,
     /// The terms of use in force, by their date.

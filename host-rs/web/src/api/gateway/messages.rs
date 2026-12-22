@@ -12,7 +12,8 @@ use crate::api::known::{Known, all};
 
 const CALL: Json = LIMITS.at("model_call");
 const FIELDS: [&str; 6] = CALL.at("message_fields").list();
-const PICTURE: &str = "data:image/";
+/// The pictures a model may be shown.
+const PICTURES: [&str; 4] = LIMITS.at("model_call").at("pictures").list();
 
 /// Writes the messages of `raw` to `sent`. False when they are none, or one holds what it may not.
 pub fn put_messages(sent: &mut String, raw: &RawValue) -> bool {
@@ -59,8 +60,15 @@ fn is_part(raw: &RawValue) -> Option<bool> {
         "image_url" => {
             let picture = part.get("image_url")?.get().as_bytes();
             let picture = Known::read(picture, &["url"]).ok()?;
-            is_one && !picture.more && words(picture.get("url")?)?.starts_with(PICTURE)
+            is_one && !picture.more && is_picture(&words(picture.get("url")?)?)
         }
         _ => false,
     })
+}
+
+fn is_picture(address: &str) -> bool {
+    let kind = address
+        .strip_prefix("data:image/")
+        .and_then(|rest| rest.split_once(";base64,"));
+    kind.is_some_and(|(kind, _)| PICTURES.contains(&kind))
 }
