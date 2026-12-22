@@ -149,7 +149,8 @@ async fn answer_here(
 /// Reads a body of `length` bytes into its first part, for `time` at most.
 async fn gather(body: &mut Replayed<'_, impl Body>, length: usize, time: Duration) -> Gathered {
     let end = Instant::now() + time;
-    let mut read = BytesMut::with_capacity(length);
+    // What a client says it will send takes no memory until it comes.
+    let mut read = BytesMut::new();
     let gathered = loop {
         if read.len() >= length {
             // More than was said is the client's mistake, for `pass_on` to refuse.
