@@ -1,38 +1,45 @@
 {
-  "tools": [
-    "no_action",
-    "calculate",
-    "time_now",
-    "weather",
-    "web_search",
-    "web_read",
-    "reddit_search",
-    "reddit_read",
-    "spotify_play",
-    "spotify_pause",
-    "spotify_resume",
-    "spotify_seek",
-    "spotify_next",
-    "spotify_previous",
-    "spotify_shuffle",
-    "spotify_repeat",
-    "spotify_queue",
-    "spotify_playlists",
-    "spotify_now_playing"
-  ],
-  "values": {
+  "tools": {
+    "no_action": {"reply": true},
+    "calculate": {"expression": true},
+    "time_now": {"zone": true},
+    "weather": {"place": true, "days": true, "hourly": true, "units": true},
+    "web_search": {"query": true, "count": true, "read": true},
+    "web_read": {"url": true, "find": true},
+    "reddit_search": {"query": true, "subreddit": true, "count": true},
+    "reddit_read": {"post_id": true},
     "spotify_play": {
-      "kind": ["track", "album", "artist", "playlist", "genre"]
+      "query": true,
+      "kind": ["track", "album", "artist", "playlist", "genre"],
+      "artist": true,
+      "mine": true
     },
-    "spotify_now_playing": {
-      "more": [false]
-    }
+    "spotify_pause": {},
+    "spotify_resume": {},
+    "spotify_seek": {"to_s": true, "by_s": true},
+    "spotify_next": {"count": true},
+    "spotify_previous": {"count": true},
+    "spotify_shuffle": {"on": true},
+    "spotify_repeat": {"mode": true},
+    "spotify_queue": {"query": true, "artist": true, "count": true, "random_order": true},
+    "spotify_playlists": {},
+    "spotify_now_playing": {}
+  },
+  "withheld": {
+    "spotify_play": {"kind": ["liked"]},
+    "spotify_resume": {"device": true},
+    "spotify_now_playing": {"more": true}
   },
   "descriptions": {
     "spotify_play": "Play music on Spotify. For music by an artist use kind artist with the artist name in query.",
+    "spotify_resume": "Resume Spotify playback.",
     "spotify_now_playing": "Show what is currently playing on Spotify."
   },
   "refusal": "People in a call cannot have that done.",
+  "failed": "That did not work right now. Say only that, and don't try it again in this request.",
+  "done": {
+    "spotify_queue": "What was found for that is in the queue. Don't queue it again in this request."
+  },
   "refused": [
     "todo_write",
     "remember",

@@ -40,10 +40,16 @@ answer and quits.
 10 seconds of an answer. Requests run one after another, within the account's limits.
 
 **What a caller can do** is a list of tool names in `contracts/`: answer, calculate, time, weather, web search and
-reading, and on Spotify playback, the queue, what plays now and the names of the playlists. Two of them do less than for
-the user: nobody can play the liked songs, or learn the device, the queue or the volume. Every other tool is missing from what the
-model sees **and** refused when a call names it, in the client and again in the server's Spotify route.
-A test takes the whole catalog and fails when a new tool is on neither side.
+reading, and on Spotify playback, the queue, what plays now, and the names and sizes of the playlists. Three of them do
+less than for the user: nobody can play the liked songs, move the music to another device, or learn the devices, the
+queue or the volume. Every other tool is missing from what the model sees **and** refused when a call names it, in the
+client and again in the server's Spotify route. Each argument of their tools is listed too, and one that is not is
+refused. A test takes the whole catalog and fails when a new tool or argument is on neither side.
+
+Callers may learn the time of the PC, which tells its time zone, and how many songs a playlist holds. They do not learn how
+the user's account stands: a limit and when it ends, a pause, a missing sign-in and Spotify's own errors all read "That
+did not work right now". Nor do they learn whether a song was in the queue before. The rules for every request hold for
+theirs, such as the one against doing the same twice.
 
 **What the model knows.** Its own guide and nothing of the owner: no notes, memories, `AGENTS.md`, folder or account names. The
 guide asks it to think about what an action does to the owner and to refuse harm. It is the second line. The list holds

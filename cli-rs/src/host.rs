@@ -177,7 +177,9 @@ fn not_for_callers() -> Value {
     )
 )]
 pub fn serve_callers(rt: &mut Runtime) -> Result<()> {
-    rt.given = Given::new(callers::definitions()).map_err(anyhow::Error::msg)?;
+    rt.given = Given::default()
+        .narrow(callers::schemas())
+        .map_err(anyhow::Error::msg)?;
     rt.host.for_callers = true;
     rt.host.gateway.serve_callers();
     Ok(())
@@ -442,6 +444,9 @@ impl Workspace for Client {
             .stage_attachment(original.extension, &original.bytes)
     }
     fn persist_output(&self, call: &str, text: &str) -> Option<PathBuf> {
+        if self.for_callers {
+            return None; // The model is told the file's path, and could say it.
+        }
         self.local.persist_tool_output(call, text)
     }
 }

@@ -29,6 +29,8 @@ from jarvis.config_testers import TierLimits
 from jarvis.contract import CALLERS
 from jarvis.efforts import Routing
 from jarvis.model import StrataModel
+from jarvis.operations import Result
+from jarvis.policy import Origin
 from jarvis.secretfile import write_private
 from jarvis.web.page import Page, PageReader
 from jarvis_host.spotify.api import SpotifyApi
@@ -49,11 +51,12 @@ from jarvis_host.webchat.profile import SpotifyLink, spotify_path
 from jarvis_host.webchat.server import Handler, Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.usage import Spent, UsageStore
-from jarvis_host.webchat.workspace_api import Answer
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Sequence
     from pathlib import Path
+
+    from jarvis_host.webchat.workspace_api import Answer
 
 
 ACCOUNT = "1300"
@@ -509,13 +512,16 @@ def test_callers_get_only_the_music_that_is_theirs(
 ) -> None:
     link = SpotifyLink("client", served.store)
     gateway = music.SpotifyGateway(served.site.computers(), served.site.root, link, served.origin)
+    file = spotify_path(served.site.root / "profiles" / served.profile)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("fixture", encoding="utf-8")
     ran: list[tuple[str, object]] = []
 
-    def run(_link: object, _root: object, op: str, args: object) -> Answer:
+    def run(_link: object, _root: object, op: str, args: object) -> Result:
         ran.append((op, args))
-        return Answer(HTTPStatus.OK, {"ok": True, "text": "Done.", "origin": "spotify"})
+        return Result("Done.", Origin.SPOTIFY)
 
-    monkeypatch.setattr(music, "_run_spotify_op", run)
+    monkeypatch.setattr(music, "_perform", run)
     headers = Message()
     headers["Authorization"] = f"Bearer {served.access}"
 
@@ -540,10 +546,107 @@ def test_callers_get_only_the_music_that_is_theirs(
         assert not runs("spotify_like", callers=unclear), unclear
     assert runs("spotify_play", {"kind": "playlist", "query": "focus"}, callers=True)
     assert not runs("spotify_play", {"kind": "liked"}, callers=True)
-    assert runs("spotify_now_playing", {"more": False}, callers=True)
-    for more in (True, 1, 0, "false", None):
+    for more in (True, False, 1, 0, "false", None):
         assert not runs("spotify_now_playing", {"more": more}, callers=True), more
+    # The refusal of a device that is unknown would name the others.
+    for device in ("Kitchen", "", None):
+        assert not runs("spotify_resume", {"device": device}, callers=True), device
+    assert runs("spotify_resume", {"device": "Kitchen"})
+    assert not runs("spotify_play", {"kind": "track", "query": "x", "Kind": "liked"}, callers=True)
+    assert not runs("spotify_play", {"kind": ["liked"]}, callers=True)
     assert not runs("spotify_pause", ["more"], callers=True)
+
+
+class CallersMusic:
+    """Asks the gateway for music, with Spotify's answers scripted."""
+
+    def __init__(self, served: Served, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        self.queue: Sequence[object] = ()
+        self.refused: httpx.Response | None = None
+        self.song = {"uri": "spotify:track:q", "name": "Next Song", "artists": [{"name": "A"}]}
+        self.file = spotify_path(served.site.root / "profiles" / served.profile)
+        link = SpotifyLink("client", served.store)
+        self._gateway = music.SpotifyGateway(
+            served.site.computers(), served.site.root, link, served.origin
+        )
+        self._headers = Message()
+        self._headers["Authorization"] = f"Bearer {served.access}"
+        write_private(
+            tmp_path / "token.json",
+            json.dumps({"access_token": "a", "refresh_token": "r", "expires_at": 1e11}),
+        )
+
+        def ops(*_: object) -> SpotifyOps:
+            client = httpx.Client(
+                base_url="https://spotify.example", transport=httpx.MockTransport(self._spotify)
+            )
+            tokens = TokenStore("client", tmp_path / "token.json")
+            return SpotifyOps(SpotifyApi(tokens, client), SpotifyConfig())
+
+        monkeypatch.setattr(music, "spotify_ops", ops)
+        # Each request is looked at by itself: no limit is kept from the one before.
+        monkeypatch.setattr(SpotifyLink, "held", lambda *_: None)
+
+    def sign_in(self) -> None:
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        self.file.write_text("fixture", encoding="utf-8")
+
+    def _spotify(self, request: httpx.Request) -> httpx.Response:
+        if self.refused is not None:
+            return self.refused
+        if request.url.path.endswith("/queue") and request.method == "GET":
+            return httpx.Response(200, json={"currently_playing": None, "queue": list(self.queue)})
+        if request.url.path.endswith("/search"):
+            return httpx.Response(200, json={"tracks": {"items": [self.song]}})
+        return httpx.Response(204)
+
+    def ask(self, op: str, args: object, *, callers: bool) -> tuple[object, object]:
+        body = json.dumps({"op": op, "args": args, "callers": callers}).encode()
+        said = self._gateway.serve_post(
+            self._headers, music.ACTION_ROUTE, lambda _: body, lambda _: "ok"
+        )
+        assert said.body is not None
+        return said.body.get("ok"), said.body.get("text")
+
+
+def test_callers_do_not_learn_what_was_in_the_users_queue(
+    served: Served, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    spotify = CallersMusic(served, monkeypatch, tmp_path)
+    spotify.sign_in()
+    wanted = {"query": "Next Song"}
+
+    def told(*, callers: bool) -> list[tuple[object, object]]:
+        answers = []
+        for waiting in ([], [spotify.song]):
+            spotify.queue = waiting
+            answers.append(spotify.ask("spotify_queue", wanted, callers=callers))
+        return answers
+
+    added, already = told(callers=False)
+    assert added != already
+    assert told(callers=True) == [(True, CALLERS["done"]["spotify_queue"])] * 2
+
+
+def test_callers_do_not_learn_how_the_users_spotify_stands(
+    served: Served, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    spotify = CallersMusic(served, monkeypatch, tmp_path)
+    failed = (False, CALLERS["failed"])
+    wanted = {"query": "Next Song"}
+    # Nobody signed in to Spotify.
+    assert spotify.ask("spotify_queue", wanted, callers=True) == failed
+    assert spotify.ask("spotify_queue", wanted, callers=False) != failed
+    spotify.sign_in()
+    for refused in (
+        httpx.Response(403, json={"error": {"status": 403, "message": "Premium required"}}),
+        httpx.Response(404, json={"error": {"status": 404, "reason": "NO_ACTIVE_DEVICE"}}),
+        httpx.Response(429, headers={"Retry-After": "600"}),
+        httpx.Response(504),
+    ):
+        spotify.refused = refused
+        assert spotify.ask("spotify_queue", wanted, callers=True) == failed, refused
+        assert spotify.ask("spotify_queue", wanted, callers=False) != failed, refused
 
 
 def test_a_testers_spotify_waits_as_spotify_asked_and_its_words_are_marked(

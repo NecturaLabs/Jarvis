@@ -34,10 +34,23 @@ def test_callers_change_nothing_but_what_plays() -> None:
     }
 
 
-def test_the_rules_for_single_values_are_about_values_the_tools_have() -> None:
-    for name, rules in CALLERS["values"].items():
-        assert name in CALLERS["tools"]
-        for field, allowed in rules.items():
-            known = TOOLS[name]["parameters"]["properties"][field]
-            assert set(allowed) < set(known.get("enum", [True, False])), (name, field)
-    assert set(CALLERS["descriptions"]) == set(CALLERS["values"])
+def test_every_argument_of_their_tools_is_decided() -> None:
+    # A new argument, or a new value of one with rules, fails here until somebody decides. Until
+    # then it is refused.
+    for name, rules in CALLERS["tools"].items():
+        fields = TOOLS[name]["parameters"]["properties"]
+        withheld = CALLERS["withheld"].get(name, {})
+        assert set(rules) | set(withheld) == set(fields), name
+        for field in fields:
+            theirs, kept = rules.get(field), withheld.get(field)
+            assert (theirs is True) + (kept is True) + isinstance(theirs, list) == 1, (name, field)
+            if isinstance(theirs, list):
+                assert sorted([*theirs, *kept]) == sorted(fields[field]["enum"]), (name, field)
+    assert set(CALLERS["withheld"]) <= set(CALLERS["tools"])
+
+
+def test_what_is_withheld_is_not_in_the_words_either() -> None:
+    assert set(CALLERS["descriptions"]) == set(CALLERS["withheld"])
+    words = " ".join(CALLERS["descriptions"].values()).lower()
+    assert not [word for word in ("liked", "device", "more", "volume") if word in words]
+    assert set(CALLERS["done"]) <= set(CALLERS["tools"])

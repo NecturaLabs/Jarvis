@@ -27,7 +27,7 @@ pub(crate) fn disabled() -> Failure {
     Failure::new("tool_disabled", "This tool is disabled.")
 }
 
-fn failure(error: Failure, name: &str, origin: &str, action: bool) -> Value {
+fn failure(error: Failure, name: &str, origin: &str, action: bool, for_callers: bool) -> Value {
     let uncertain = action && error.dispatched && (error.status == 0 || error.status >= 500);
     let reason = match (uncertain, error.status, error.code.as_str()) {
         (true, _, _) => "uncertain",
@@ -53,6 +53,7 @@ fn failure(error: Failure, name: &str, origin: &str, action: bool) -> Value {
                 "Remote conflict. Read the file again and reconcile changes."
             }
         }
+        _ if for_callers => callers::failure(&error),
         _ => &error.message,
     };
     json!({"ok":false,"text":text,"origin":origin,"reason":reason,"category":reason,
@@ -148,7 +149,7 @@ impl Gateway {
                 value["acted"] = json!(action && value["ok"] == true);
                 value
             }
-            Err(error) => failure(error, name, origin, action),
+            Err(error) => failure(error, name, origin, action, self.for_callers),
         }
     }
 
