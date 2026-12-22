@@ -8,6 +8,22 @@ const MIB: f64 = 1_048_576.0;
 /// The largest number that is one.
 const MOST: f64 = 9_223_372_036_854_775_808.0;
 
+/// Whether every number in it is shown as Python shows it: not a whole one above the largest, which
+/// is no other number here, and no zero with a sign.
+pub fn is_plain(measured: &Value) -> bool {
+    match measured {
+        Value::Number(number) => {
+            number.as_u64().is_none_or(|whole| whole <= 1 << 63)
+                && number
+                    .as_f64()
+                    .is_some_and(|number| number != 0.0 || number.is_sign_positive())
+        }
+        Value::Array(all) => all.iter().all(is_plain),
+        Value::Object(all) => all.values().all(is_plain),
+        _ => true,
+    }
+}
+
 fn number(value: Option<&Value>) -> Option<f64> {
     let number = value?.as_number()?.as_f64()?;
     (0.0..=MOST).contains(&number).then_some(number)

@@ -622,6 +622,10 @@ class _Answers(BaseHTTPRequestHandler):
         server = cast("_ModelServer", self.server)
         server.asked.append((self.path, self.headers.get("Authorization")))
         answer = server.answers.get(self.path)
+        if isinstance(answer, bytes):
+            self.wfile.write(answer)
+            self.close_connection = True
+            return
         body = json.dumps(answer).encode()
         self.send_response(404 if answer is None else 200)
         self.send_header("Content-Length", str(len(body)))
@@ -702,13 +706,89 @@ def test_no_request_is_sent_without_a_key(
     assert not model_server.asked
 
 
-def test_a_key_that_others_can_read_is_left_to_python(
-    environment: Path, model_server: _ModelServer, state: Path
+@pytest.mark.parametrize("wrong", ["open to others", "a link", "blank", "ends in a space"])
+def test_a_key_that_is_not_as_written_is_left_to_python(
+    environment: Path, model_server: _ModelServer, state: Path, wrong: str
 ) -> None:
-    (state / "strata.env").chmod(0o644)
+    keys = state / "strata.env"
+    if wrong == "open to others":
+        keys.chmod(0o644)
+    elif wrong == "a link":
+        keys.rename(state / "elsewhere")
+        keys.symlink_to(state / "elsewhere")
+    else:
+        write_private(keys, f'STRATA_API_KEY="{"  " if wrong == "blank" else "a-key "}"\n')
 
     assert _ask(environment, "status").returncode == 7
     assert not model_server.asked
+
+
+LOADED = b'{"data": [{"status": {"value": "loaded"}}]}'
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        b"HTTP/1.1 200 OK\r\n\r\n" + LOADED + b" " * (9 << 20),
+        b"HTTP/1.1 200 OK\r\n" + b"X: y\r\n" * 150 + b"\r\n" + LOADED,
+        b"HTTP/2.0 200 OK\r\n\r\n" + LOADED,
+        b"HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n" + LOADED,
+        b"HTTP/1.1 200 OK\r\n\r\nno JSON",
+    ],
+    ids=["long", "many headers", "another HTTP", "cut short", "no JSON"],
+)
+def test_an_unusual_answer_of_the_model_server_is_left_to_python(
+    environment: Path, model_server: _ModelServer, answer: bytes
+) -> None:
+    model_server.answers["/v1/models"] = answer
+
+    assert _ask(environment, "status").returncode == 7
+
+
+def test_the_key_goes_to_the_model_server_alone(
+    environment: Path, model_server: _ModelServer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No redirect is followed and no proxy is used."""
+    model_server.answers["/elsewhere"] = json.loads(LOADED)
+    with _ModelServer({}) as other:
+        proxy = f"http://127.0.0.1:{other.server_port}"
+        serving = threading.Thread(target=other.serve_forever, args=(0.01,))
+        serving.start()
+        proxies = dict.fromkeys(("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"), proxy)
+        assert "loaded" in _same(environment, capsys, "status", **proxies).stdout
+        for place in ("/elsewhere", f"{proxy}/elsewhere"):
+            model_server.answers["/v1/models"] = (
+                f"HTTP/1.1 302 Found\r\nLocation: {place}\r\nContent-Length: 0\r\n\r\n"
+            ).encode()
+            assert "unreachable" in _same(environment, capsys, "status").stdout
+        other.shutdown()
+        serving.join()
+
+    assert not other.asked
+    assert model_server.asked == [("/v1/models", "Bearer a-key")] * 6
+
+
+@pytest.mark.parametrize("path", ["/v1//", "//v1", "/a//v1"])
+def test_an_address_with_two_slashes_in_a_row_is_left_to_python(
+    environment: Path, model_server: _ModelServer, path: str
+) -> None:
+    (paths.config_dir() / "config.toml").write_text(
+        f'[model]\nbase_url = "http://127.0.0.1:{model_server.server_port}{path}"\n',
+        encoding="utf-8",
+    )
+
+    assert _ask(environment, "status").returncode == 7
+    assert not model_server.asked
+
+
+@pytest.mark.parametrize("odd", ["9223372036854775809", "-0", "-0.0"])
+def test_a_number_python_shows_in_its_own_way_is_left_to_it(
+    environment: Path, model_server: _ModelServer, odd: str
+) -> None:
+    metrics = f'{{"engine": {{"max_context": {odd}}}}}'
+    model_server.answers["/metrics"] = b"HTTP/1.1 200 OK\r\n\r\n" + metrics.encode()
+
+    assert _ask(environment, "status", "--performance").returncode == 7
 
 
 @pytest.mark.parametrize(
