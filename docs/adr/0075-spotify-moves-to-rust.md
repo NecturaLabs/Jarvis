@@ -21,9 +21,10 @@ alike two names are, down to small differences in a number.
 Chosen option: 1. The engine needs whole operations in the end, and with option 2 each of up to twenty requests of one
 operation would cross between the processes.
 
-- `host-rs/tools-spotify` is the library and `jarvis-tools` serves it. `[tools] spotify` is `python` or `rust`, with
-  `python` as the default. It holds for the owner and for the accounts of testers on the same server. The sandboxed
-  worker of Jarvis Web stays on Python, as with the web tools.
+- `host-rs/tools-spotify` is the library and `jarvis-tools` serves it. `[tools] spotify` is `rust` or `python`.
+  The default was `python` until the program had read a real account as Python did (2026-12-22). The setting holds
+  for the owner and for the accounts of testers on the same server. The sandboxed worker of Jarvis Web stays on
+  Python, as with the web tools.
 - An operation has two steps, as before: `prepare` finds what a request names, so that it is judged and audited, and
   `run` does exactly that.
 - **One login, two languages.** Both read and write the same file (mode 0600, replaced whole) and take the same lock on

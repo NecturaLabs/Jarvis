@@ -497,8 +497,8 @@ type _Side = Literal["python", "rust"]
 _SIDES: list[_Side] = ["python", "rust"]
 
 
-def test_python_is_the_default() -> None:
-    assert ToolsConfig().spotify == "python"
+def test_the_program_is_the_default() -> None:
+    assert ToolsConfig().spotify == "rust"
 
 
 @pytest.mark.parametrize("side", _SIDES)
