@@ -1,6 +1,9 @@
 //! Bound model input independently of the durable session.
 use super::{
-    summary::{MIN_PREFIX, fair_share, format_work_lines, result_limit, short_result, task_brief},
+    summary::{
+        MIN_PREFIX, action_lines, fair_share, format_work_lines, result_limit, short_result,
+        task_brief,
+    },
     *,
 };
 use crate::conversation::message_chars;
@@ -285,16 +288,12 @@ impl Window {
         rehydration: &str,
         limit: usize,
     ) {
-        let note = match self.summary.as_str() {
-            "" => notes::LEFT_OUT.to_owned(),
-            known if known.contains(notes::LEFT_OUT) => known.to_owned(),
-            known => format!("{known}\n\n{}", notes::LEFT_OUT),
-        };
         let newest = tail.iter().rposition(has_calls).unwrap_or(0);
         for end in (1..=newest)
             .filter(|&at| has_calls(&tail[at]))
             .collect::<Vec<_>>()
         {
+            let note = self.without(rt, &tail[..end], limit / 6);
             let notes = self.notes(rt, work, end, &note, rehydration);
             // Room for the next steps too, or every call would send another beginning.
             if end == newest || message_chars(&notes) + message_chars(&tail[end..]) <= limit * 3 / 4
@@ -302,6 +301,40 @@ impl Window {
                 return self.replace(tail, end, note, notes);
             }
         }
+    }
+
+    /// The summary so far, and that `left` is missing. Its actions are named in up to `room`
+    /// characters: the model would make one again, or say that it was never made.
+    fn without(&self, rt: &Runtime<impl Host>, left: &[Value], room: usize) -> String {
+        let (known, named) = self
+            .summary
+            .split_once(notes::LEFT_OUT)
+            .unwrap_or((&self.summary, ""));
+        let mut lines: Vec<String> = named
+            .lines()
+            .filter(|line| line.starts_with("- "))
+            .map(str::to_owned)
+            .collect();
+        lines.extend(action_lines(left, |name| {
+            name != "todo_write"
+                && (rt.given.acts(name)
+                    || matches!(rt.given.kind(name), "write_file" | "run_command"))
+        }));
+        let size = |lines: &[String]| lines.iter().map(|v| v.chars().count() + 1).sum::<usize>();
+        let mut cut = false;
+        while size(&lines) > room {
+            lines.remove(0);
+            cut = true;
+        }
+        if cut {
+            lines.insert(0, notes::MORE_ACTIONS.to_owned());
+        }
+        let mut parts = vec![known.trim_end(), notes::LEFT_OUT];
+        if !lines.is_empty() {
+            parts.push(notes::LEFT_ACTIONS);
+        }
+        parts.extend(lines.iter().map(String::as_str));
+        parts.join("\n").trim_start().to_owned()
     }
 
     #[allow(clippy::too_many_arguments)]

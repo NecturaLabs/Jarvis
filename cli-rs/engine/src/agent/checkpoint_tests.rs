@@ -914,33 +914,37 @@ fn a_password_is_masked_by_its_name_as_well() {
     assert_eq!(super::receipts::masked(&plain), plain);
 }
 
-/// Reads files, with a model whose summaries never have the headings they need.
-fn reads_without_a_summary(paths: impl Iterator<Item = usize>) -> (Rc<World>, Vec<Value>) {
-    let read = |n: usize| calls(&[("read_file", json!({"path":format!("{n}.md")}))]);
-    let (mut rt, world) = chat(
-        paths
-            .map(read)
-            .chain([say("High water is at noon.")])
-            .collect(),
-    );
+/// Works through `steps` with a model whose summaries never have the headings they need.
+fn work_without_a_summary(
+    steps: impl Iterator<Item = (&'static str, Value)>,
+    reply: &str,
+) -> (Rc<World>, Vec<Value>) {
+    let steps = steps.map(|step| calls(&[step]));
+    let (mut rt, world) = chat(steps.chain([say(reply)]).collect());
     rt.context = 16_384;
     rt.host.notes = Some(say("It went well."));
     let ran = Rc::new(std::cell::RefCell::new(vec![]));
     let runs = ran.clone();
-    rt.host.runs = Box::new(move |_, _, args| {
+    rt.host.runs = Box::new(move |_, name, args| {
         runs.borrow_mut().push(args.clone());
+        if name.starts_with("spotify") {
+            return json!({"ok":true,"started":true,"text":"High Water plays."});
+        }
         json!({"ok":true,"text":format!("{args} high water ").repeat(40)})
     });
     let go = AtomicBool::new(false);
-    let reply = rt.turn("Read the tides", &go, &mut person(|_| "once"));
-    assert_eq!(reply.unwrap(), "High water is at noon.");
+    let said = rt.turn("Read the tides and play them", &go, &mut person(|_| "once"));
+    assert_eq!(said.unwrap(), reply);
     let ran = ran.take();
     (world, ran)
+}
+fn read(n: usize) -> (&'static str, Value) {
+    ("read_file", json!({"path":format!("{n}.md")}))
 }
 
 #[test]
 fn work_that_cannot_be_summarized_leaves_its_oldest_steps_out_and_goes_on() {
-    let (world, ran) = reads_without_a_summary(0..200);
+    let (world, ran) = work_without_a_summary((0..200).map(read), "High water is at noon.");
     assert_eq!(ran.len(), 200);
     let asked = world.asked.borrow();
     let last = asked.last().unwrap()["messages"].to_string();
@@ -954,9 +958,30 @@ fn work_that_cannot_be_summarized_leaves_its_oldest_steps_out_and_goes_on() {
 }
 
 #[test]
+fn an_action_of_a_step_left_out_is_neither_made_again_nor_denied() {
+    let play = |album: &str| ("spotify_play", json!({"query":album,"kind":"album"}));
+    let load = ("use_tools", json!({"groups":["music"]}));
+    let first = [load, play("High Water"), play("Low Water")].into_iter();
+    let steps = first.chain((0..200).map(read)).chain([play("High Water")]);
+    let (world, ran) = work_without_a_summary(steps, "I played High Water, then Low Water.");
+    assert_eq!(ran.len(), 202, "the action ran once");
+    let asked = world.asked.borrow();
+    let told = |body: &Value| body["messages"][1]["content"].to_string();
+    let last = told(asked.last().unwrap());
+    // Each is named once, with its result, also after more steps were left out.
+    for album in ["High Water", "Low Water"] {
+        let call =
+            format!("call spotify_play({{\\\"kind\\\":\\\"album\\\",\\\"query\\\":\\\"{album}");
+        assert_eq!(last.matches(&call).count(), 1, "{last}");
+    }
+    assert_eq!(last.matches("result: High Water plays.").count(), 2);
+    assert!(!last.contains("read_file"));
+}
+
+#[test]
 fn a_look_up_whose_result_was_cut_may_be_made_once_more() {
-    let again = |n: usize| if n % 30 == 29 { 0 } else { n };
-    let (_, ran) = reads_without_a_summary((0..90).map(again));
+    let again = |n: usize| read(if n % 30 == 29 { 0 } else { n });
+    let (_, ran) = work_without_a_summary((0..90).map(again), "High water is at noon.");
     let first = ran.iter().filter(|args| args["path"] == "0.md");
     assert_eq!(first.count(), 2);
 }
