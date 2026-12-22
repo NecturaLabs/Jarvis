@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import os
 import sys
 import textwrap
 from typing import TYPE_CHECKING, Any
@@ -16,10 +17,14 @@ if TYPE_CHECKING:
     import pytest
 
 _HEAD = f"""#!{sys.executable} -IS
-import json, os, socket, sys, time
+import json, os, socket, sys, threading, time
 if sys.argv[1:] == ["--version"]:
     print(VERSION)
     sys.exit()
+def last_as_long_as_the_test():
+    while os.getppid() == TEST: time.sleep(0.2)
+    os._exit(1)
+threading.Thread(target=last_as_long_as_the_test, daemon=True).start()
 with open(LOG, "a") as log:
     log.write("started\\n")
 link = socket.socket(fileno=0)
@@ -47,6 +52,7 @@ class Scripted:
         self._log = folder / "said"
         self.path = folder / NAME
         head = _HEAD.replace("VERSION", repr(version)).replace("LOG", repr(str(self._log)))
+        head = head.replace("TEST", str(os.getpid()))
         self.path.write_text(head + textwrap.dedent(body), encoding="utf-8")
         self.path.chmod(0o700)
         self.link = ToolProgram(self.path)

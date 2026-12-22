@@ -6,6 +6,7 @@ with Spotify's own tests through `rust_spotify_plugin`.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -14,7 +15,7 @@ from scripted_program import scripts
 from test_spotify_ops import LOW_TIDE, FakeSpotify, build_api, build_ops, find_op, playing_state
 
 from jarvis.config import Config, SpotifyConfig, ToolsConfig
-from jarvis.operations import OperationError, UncertainOutcomeError
+from jarvis.operations import Operation, OperationError, UncertainOutcomeError
 from jarvis.policy import Origin
 from jarvis_host import app, espeak
 from jarvis_host.spotify import rustspotify
@@ -105,10 +106,13 @@ def test_an_operation_is_the_same_but_for_who_does_it(tmp_path: Path, program: M
     rust = _ops(fake, tmp_path, program(_CRASH)).operations()
     python = build_ops(fake, tmp_path).operations()
 
-    assert [(op.name, op.description, op.parameters) for op in rust] == [
-        (op.name, op.description, op.parameters) for op in python
-    ]
-    assert [op.prepare is None for op in rust] == [op.prepare is None for op in python]
+    for ours, theirs in zip(rust, python, strict=True):
+        # All that the policy goes by, and what the model and the owner are told.
+        for field in dataclasses.fields(Operation):
+            if field.name not in {"run", "prepare"} and not callable(getattr(theirs, field.name)):
+                assert getattr(ours, field.name) == getattr(theirs, field.name), field.name
+        assert (ours.prepare is None) == (theirs.prepare is None)
+    assert sum(op.side_effect for op in rust) == 13
 
 
 def test_what_the_program_is_told(tmp_path: Path, program: Make) -> None:

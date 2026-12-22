@@ -144,13 +144,16 @@ async fn run(
         "this program speaks protocol {PROTOCOL}: build it again"
     );
     let wire = connect(&certificates)?;
-    let (say, mut lines) = mpsc::unbounded_channel::<Value>();
+    let (say, mut lines) = mpsc::unbounded_channel::<Line>();
     tokio::spawn(async move {
-        while let Some(line) = lines.recv().await {
-            let mut line = line.to_string();
+        while let Some(Line { said, written }) = lines.recv().await {
+            let mut line = said.to_string();
             line.push('\n');
             if write.write_all(line.as_bytes()).await.is_err() {
                 return; // Python is gone, and the end of the input says so
+            }
+            if let Some(written) = written {
+                let _ = written.send(());
             }
         }
     });
@@ -159,7 +162,7 @@ async fn run(
         "version": PROTOCOL,
         "program": env!("CARGO_PKG_VERSION"),
     });
-    say.send(hello)?;
+    say.send(hello.into())?;
     let program = Arc::new(Program {
         web: Web::new(wire.clone(), networks),
         spotify: Spotify::new(wire, world),
@@ -196,10 +199,26 @@ async fn next(read: &mut BufReader<OwnedReadHalf>) -> anyhow::Result<Option<Said
         .map_err(|_| anyhow::anyhow!("unknown or malformed message"))
 }
 
+/// One message to Python.
+struct Line {
+    said: Value,
+    /// Told once it is in the socket, where Python finds it even if this program ends.
+    written: Option<oneshot::Sender<()>>,
+}
+
+impl From<Value> for Line {
+    fn from(said: Value) -> Self {
+        Self {
+            said,
+            written: None,
+        }
+    }
+}
+
 struct Program {
     web: Web,
     spotify: Spotify,
-    say: mpsc::UnboundedSender<Value>,
+    say: mpsc::UnboundedSender<Line>,
     turns: Semaphore,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     running: Mutex<HashMap<String, AbortHandle>>,
@@ -281,7 +300,7 @@ impl Program {
                     "id": id,
                     "result": result,
                 });
-                let _ = program.say.send(said);
+                let _ = program.say.send(said.into());
             }
         });
     }
@@ -336,7 +355,7 @@ impl Asks<'_> {
         lock(&self.program.asked).insert(self.id.to_owned(), answer);
         asked["request"] = self.request.into();
         asked["id"] = self.id.into();
-        self.program.say.send(asked).ok()?;
+        self.program.say.send(asked.into()).ok()?;
         waiting.await.ok()
     }
 }
@@ -351,7 +370,7 @@ impl Gate for Asks<'_> {
 }
 
 impl Caller for Asks<'_> {
-    fn sounds(&self, names: Vec<String>) -> Later<'_, Vec<String>> {
+    fn sounds(&self, names: Vec<String>) -> Later<'_, Vec<Option<String>>> {
         Box::pin(async move {
             let mut all = Vec::with_capacity(names.len());
             for some in names.chunks(NAMES_AT_ONCE) {
@@ -361,25 +380,30 @@ impl Caller for Asks<'_> {
                     .collect();
                 let asked = json!({"type": "sounds", "names": some});
                 let mut said = match self.ask(asked).await {
-                    Some(Back::Sounds(said)) => said,
+                    Some(Back::Sounds(said)) => said.into_iter().map(Some).collect(),
                     _ => Vec::new(),
                 };
-                // Without a sound a name counts by its spelling.
-                said.resize(some.len(), String::new());
+                said.resize(some.len(), None);
                 all.append(&mut said);
             }
             all
         })
     }
 
-    fn keep(&self, memory: &Memory) {
+    fn keep(&self, memory: &Memory) -> Later<'_, ()> {
         let said = json!({
             "type": "keep",
             "request": self.request,
             "id": self.id,
             "kept": memory,
         });
-        let _ = self.program.say.send(said);
+        let (written, wait) = oneshot::channel();
+        let line = Line {
+            said,
+            written: Some(written),
+        };
+        let _ = self.program.say.send(line);
+        Box::pin(async move { drop(wait.await) }) // without Python there is no one to tell
     }
 }
 
@@ -429,7 +453,7 @@ mod tests {
             session: "s".into(),
             setting: Value::Null,
         });
-        lines.recv().await.unwrap()["result"].take()
+        lines.recv().await.unwrap().said["result"].take()
     }
 
     /// Python holds a site to its pauses after the first, and not after the second.

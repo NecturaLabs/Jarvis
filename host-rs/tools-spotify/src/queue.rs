@@ -65,7 +65,8 @@ impl Call<'_> {
             if !queued.is_empty() && self.now().await >= deadline {
                 return Ok(part(&queued, count, "out_of_time", "no_retry"));
             }
-            // Before it is sent, so that a program that ends now does not make it unknown.
+            // The caller knows of it before it is sent: if this program then ends, the song is not
+            // queued a second time.
             self.remember(song).await;
             let request = Request::to("/me/player/queue").with("uri", text(song, "uri"));
             let sent = self.player_call(Method::POST, request).await;
@@ -144,7 +145,7 @@ impl Call<'_> {
         };
         let songs = identities(song).map(|id| (id, sent));
         self.kept.recent().extend(songs);
-        self.api.changed.notify_one();
+        self.keep().await;
     }
 
     async fn candidates(

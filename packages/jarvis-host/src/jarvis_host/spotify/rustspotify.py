@@ -150,7 +150,7 @@ class RustSpotifyOps(SpotifyOps):
         settings, now = self._settings, self._clock()
         return {
             "client_id": client_id,
-            "file": str(file),
+            "file": str(file.absolute()),  # the program has another working folder
             "device_name": settings.device_name,
             "close_match": settings.close_match,
             "loose_match": settings.loose_match,
@@ -159,7 +159,7 @@ class RustSpotifyOps(SpotifyOps):
             "library_refresh_s": settings.library_refresh_s,
             "playlist_changes": settings.playlist_changes,
             "before": {
-                "blocked": self._api.held(),
+                "blocked": self.api.held(),
                 "queued": [
                     (song, now - at, length) for song, (at, length) in list(self._recent.items())
                 ],
@@ -182,7 +182,7 @@ class RustSpotifyOps(SpotifyOps):
         """Hold later requests to what the program knows. It was told all that Python knew."""
         if kept["blocked"] is not None:
             seconds, quota = kept["blocked"]
-            self._api.hold(seconds, quota=quota)
+            self.api.hold(seconds, quota=quota)
         now = self._clock()
         self._recent = {song: (now - age, length) for song, age, length in kept["queued"]}
 

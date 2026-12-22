@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Final
 import httpx
 import pytest
 
+from jarvis import contract, wording
 from jarvis.operations import OperationError, UncertainOutcomeError
 from jarvis.policy import Origin
 from jarvis.secretfile import read_private, write_private
@@ -43,6 +44,15 @@ FAULTS: Final[dict[str, Exception]] = {
     "slow": httpx.ReadTimeout("slow"),
     "broken": httpx.RemoteProtocolError("cut off"),
 }
+
+
+def test_the_next_steps_are_the_ones_every_tool_gives() -> None:
+    said = contract.SPOTIFY["said"]["step"]
+
+    assert said["which"] == wording.ASK_WHICH
+    assert said["tell"] == wording.TELL_OWNER
+    assert said["no_retry"] == wording.NO_RETRY
+    assert said["go_on"] == wording.GO_ON
 
 
 def test_names_are_as_alike_as_the_cases_say() -> None:
@@ -151,7 +161,10 @@ def _sent(accounts: Service) -> list[dict[str, str]]:
 
 
 def _write(path: Path, file: object) -> None:
-    if file is not None:
+    if isinstance(file, list):  # a file that is not text, as its bytes
+        write_private(path, "")
+        path.write_bytes(bytes(file))
+    elif file is not None:
         write_private(path, file if isinstance(file, str) else json.dumps(file))
 
 

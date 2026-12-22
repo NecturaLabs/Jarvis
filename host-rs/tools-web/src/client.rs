@@ -297,7 +297,9 @@ impl Client {
             tried.push(address);
             let address = SocketAddr::new(address, place.port);
             match timeout(limit, self.wire.open(address, secure)).await {
-                Err(_) => return Err(Trouble::Slow),
+                // For a page the time is for all of its addresses together.
+                Err(_) if manner.reach != Reach::Service => return Err(Trouble::Slow),
+                Err(_) => last = Trouble::Slow,
                 Ok(Err(error)) if is_tls(&error).is_some() => return Err(no_connection(&error)),
                 Ok(Err(error)) => last = no_connection(&error),
                 Ok(Ok(opened)) => return handshake(opened, place, manner.silence).await,

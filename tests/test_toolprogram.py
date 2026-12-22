@@ -256,6 +256,24 @@ def test_a_program_that_stopped_reading_blocks_no_call(
     assert script.starts == 2  # each time a new one
 
 
+def test_closing_leaves_no_program_behind(
+    program: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(toolprogram, "SEND_S", 0.2)
+    script = program(f"""
+        with open({str(tmp_path / "pids")!r}, "a") as pids: pids.write(f"{{os.getpid()}} ")
+        while True: time.sleep(9)
+    """)
+    for _ in range(2):  # neither reads nor ends, so each is given up for the next
+        assert script.link.call("x", {"a": "x" * 250_000}, session="s", within=5.0) is None
+
+    script.link.close()
+
+    pids = (tmp_path / "pids").read_text(encoding="utf-8").split()
+    assert len(pids) == 2
+    assert not [pid for pid in pids if Path(f"/proc/{pid}").exists()]
+
+
 def test_a_line_longer_than_the_program_reads_is_not_sent(program: Make) -> None:
     script = program("while True: answer(hear(), ok=True)\n")
     address = U + "\N{SMILING FACE WITH OPEN MOUTH}" * 65_514  # which `check_url` takes

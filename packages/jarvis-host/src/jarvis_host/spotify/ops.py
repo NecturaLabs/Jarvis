@@ -425,7 +425,7 @@ class SpotifyOps:
         is neither fixed nor predictable. Tests pass a seeded one.
         """
         super().__init__()
-        self._api = api
+        self.api = api
         self._settings = settings
         self._preferred = settings.device_name
         self._rng = rng or random.SystemRandom()
@@ -464,7 +464,7 @@ class SpotifyOps:
             log.warning("Spotify login has expired; run `jarvisctl spotify-login`")
             return
         except SpotifyError as exc:
-            self._not_connected = isinstance(exc, SpotifyAuthError) and not self._api.has_login()
+            self._not_connected = isinstance(exc, SpotifyAuthError) and not self.api.has_login()
             log.warning("Spotify library refresh failed: %s", exc)
             return
         except Exception:  # a warm-up must never take Jarvis down
@@ -481,8 +481,8 @@ class SpotifyOps:
 
         A lost login is raised.
         """
-        self._api.ensure_login()
-        library = self._api.reload_library()
+        self.api.ensure_login()
+        library = self.api.reload_library()
         if library is None:
             return None
         try:
@@ -510,7 +510,7 @@ class SpotifyOps:
                 period = self._settings.library_refresh_s
                 if self._not_connected:
                     delay = REFRESH_RETRY_S
-                    while not self._api.has_login():
+                    while not self.api.has_login():
                         if stop.wait(REFRESH_RETRY_S):
                             return
                     continue
@@ -531,7 +531,7 @@ class SpotifyOps:
         A configured device that is not listed is not silently replaced by another one, unless
         that other one is the only player there is.
         """
-        devices = self._api.devices()
+        devices = self.api.devices()
         found = pick_device(devices, self._preferred)
         if (
             found is not None
@@ -556,13 +556,13 @@ class SpotifyOps:
         """
         device = self._listed_device()
         if device is None:
-            if self._preferred and self._api.devices():
+            if self._preferred and self.api.devices():
                 msg = say("device", "not_listed", name=repr(self._preferred), closed=CLOSED)
                 raise NoDeviceError(msg)
             raise NoDeviceError(CLOSED)
         if device.is_active:
             return device, False
-        self._api.transfer(device.id, play=play)
+        self.api.transfer(device.id, play=play)
         return device, play
 
     def _player_call(
@@ -575,10 +575,10 @@ class SpotifyOps:
     ) -> None:
         """Send a player command; with no active player, bring one up and send it again."""
         try:
-            self._api.request(method, path, params=params, json=json)
+            self.api.request(method, path, params=params, json=json)
         except NoDeviceError:
             device, _started = self._bring_up(play=False)
-            self._api.request(
+            self.api.request(
                 method, path, params={**(params or {}), "device_id": device.id}, json=json
             )
 
@@ -587,7 +587,7 @@ class SpotifyOps:
         if self._preferred:
             device, _started = self._bring_up(play=False)
             params = {"device_id": device.id}
-            self._api.request("PUT", "/me/player/play", params=params, json=body)
+            self.api.request("PUT", "/me/player/play", params=params, json=body)
         else:
             self._player_call("PUT", "/me/player/play", json=body)
 
@@ -600,9 +600,7 @@ class SpotifyOps:
         """
         scored = [
             _Hit(k, item, likeness(query, str(item.get("name", ""))))
-            for k, items in self._api.library(
-                max_age_s=2 * self._settings.library_refresh_s
-            ).items()
+            for k, items in self.api.library(max_age_s=2 * self._settings.library_refresh_s).items()
             for item in items
             if item.get("uri")
         ]
@@ -619,7 +617,7 @@ class SpotifyOps:
         """Return the owner's playlists, kept for a few minutes."""
         now = self._clock()
         if fresh or self._playlist_cache is None or now - self._playlist_at >= PLAYLIST_TTL_S:
-            self._playlist_cache = self._api.my_playlists()
+            self._playlist_cache = self.api.my_playlists()
             self._playlist_at = now
         return self._playlist_cache
 
@@ -666,8 +664,8 @@ class SpotifyOps:
         """Search one page; with an artist, filter by title and artist first, then plain text."""
         if artist and kind in {"track", "album"}:
             filtered = f'{kind}:"{unquoted(query)}" artist:"{unquoted(artist)}"'
-            return self._api.search(filtered, kind) or self._api.search(f"{query} {artist}", kind)
-        return self._api.search(query, kind)
+            return self.api.search(filtered, kind) or self.api.search(f"{query} {artist}", kind)
+        return self.api.search(query, kind)
 
     def _beats(self, mine: _Hit, best: _Hit | None, kind: str, query: str, artist: str) -> bool:
         """Whether the owner's item is close and beats the search's best hit outright."""
@@ -731,7 +729,7 @@ class SpotifyOps:
         for search, offset in plan[:WIDER_SEARCHES]:
             if search in ended or self._clock() >= deadline:
                 continue
-            page = self._api.search(search, kind, offset=offset)
+            page = self.api.search(search, kind, offset=offset)
             if not page:
                 ended.add(search)
                 continue
@@ -785,7 +783,7 @@ class SpotifyOps:
             return own
         if mine:
             return own if own is not None and own.score >= loose else None
-        hits = self._api.search(query, "playlist")
+        hits = self.api.search(query, "playlist")
         public = self._best_hit(hits, query, "playlist", "")
         if public is not None and public.score >= close:
             return public
@@ -803,10 +801,10 @@ class SpotifyOps:
         One play takes `SAVED_PAGE` songs. A bigger library is read from its newest page and
         `LIKED_PAGES` - 1 more at random places in it, and the songs are picked from all of them.
         """
-        tracks, total = self._api.saved_tracks()
+        tracks, total = self.api.saved_tracks()
         pages = range(SAVED_PAGE, total, SAVED_PAGE)
         for offset in self._rng.sample(pages, min(LIKED_PAGES - 1, len(pages))):
-            tracks += self._api.saved_tracks(offset)[0]
+            tracks += self.api.saved_tracks(offset)[0]
         uris = list(dict.fromkeys(str(t["uri"]) for t in tracks))
         if not uris:
             return Result(wording.line(wording.FAILED, say("play", "no_saved")), ok=False)
@@ -912,7 +910,7 @@ class SpotifyOps:
         An artist Spotify (or the owner's library, for a misheard name) does not recognise is
         searched as plain text, with no URI to filter by.
         """
-        artists = self._api.search(name, "artist")
+        artists = self.api.search(name, "artist")
         close = self._settings.close_match
         named = best_match(name, artists[:1], close) or best_match(name, artists, close)
         if named is None:
@@ -939,7 +937,7 @@ class SpotifyOps:
         for _page in range(self._settings.search_pages):
             if self._clock() >= deadline:
                 break
-            page = self._api.search_page(search, "track", offset=offset)
+            page = self.api.search_page(search, "track", offset=offset)
             offset += page.returned
             if not page.returned:
                 break
@@ -1000,7 +998,7 @@ class SpotifyOps:
         live: set[str] = set()
         read = True
         try:
-            for item in self._api.queue():
+            for item in self.api.queue():
                 live.update(_identities(item))
         except NoDeviceError:
             pass
@@ -1130,10 +1128,10 @@ class SpotifyOps:
         result = self._playing_now(more=bool(args.get("more")))
         if not args.get("more"):
             return result
-        queued = [_names(item) for item in self._api.queued()[:_UP_NEXT]]
+        queued = [_names(item) for item in self.api.queued()[:_UP_NEXT]]
         devices = [
             say("player", "active", name=device.name) if device.is_active else device.name
-            for device in self._api.devices()
+            for device in self.api.devices()
         ]
         extra = say(
             "player",
@@ -1145,7 +1143,7 @@ class SpotifyOps:
 
     def _playing_now(self, *, more: bool = False) -> Result:
         """Describe what is playing; the device, volume and shuffle only when `more` asks."""
-        state = self._api.player()
+        state = self.api.player()
         current = _current(state)
         if state is None or current.kind == "nothing":
             return _say(NOTHING_PLAYING)
@@ -1188,7 +1186,7 @@ class SpotifyOps:
         Raises:
             OperationError: nothing, an ad, an episode or something unreadable is playing.
         """
-        current = _current(self._api.player())
+        current = _current(self.api.player())
         refusals = {
             "nothing": _NOT_PLAYING,
             "ad": say("library", "ad"),
@@ -1208,7 +1206,7 @@ class SpotifyOps:
         """
         if ("to_s" in args) == ("by_s" in args):
             raise OperationError(say("player", "seek_one"))
-        state = self._api.player()
+        state = self.api.player()
         if not state or not obj(state.get("item")):
             raise OperationError(_NOT_PLAYING)
         progress = int(state.get("progress_ms") or 0)
@@ -1239,7 +1237,7 @@ class SpotifyOps:
         said = str(args.get("device") or "").strip()
         if not said:
             return args
-        devices = self._api.devices()
+        devices = self.api.devices()
         found = _named(said, devices, lambda device: device.name)
         if isinstance(found, list):
             msg = _which([device.name for device in found])
@@ -1253,7 +1251,7 @@ class SpotifyOps:
     def _resume_on(self, args: dict[str, Any]) -> Result:
         """Move playback to the device `_prepare_resume` bound and play there."""
         plan = args if "device_id" in args else self._prepare_resume(args)
-        self._api.transfer(str(plan["device_id"]), play=True)
+        self.api.transfer(str(plan["device_id"]), play=True)
         text = say("device", "playing_on", name=spoken_name(plan["device_name"]))
         return Result(text, Origin.SPOTIFY, spoken=text)
 
@@ -1275,12 +1273,12 @@ class SpotifyOps:
         said = str(args.get("playlist") or "").strip()
         if not said:
             raise OperationError(say("library", "no_playlist"))
-        if self._api.granted(*PLAYLIST_CHANGE_SCOPES) is False:
+        if self.api.granted(*PLAYLIST_CHANGE_SCOPES) is False:
             raise OperationError(say("library", "old_login", step=LOGIN_AGAIN))
-        me = self._api.my_id()
+        me = self.api.my_id()
         mine = [
             p
-            for p in self._api.my_playlists()
+            for p in self.api.my_playlists()
             if (p.get("collaborative") is True or obj(p.get("owner")).get("id") == me)
             and isinstance(p.get("id"), str)
             and _PLAYLIST_ID.fullmatch(p["id"])  # it goes into the request's path
@@ -1318,12 +1316,12 @@ class SpotifyOps:
         plan = args if args.get("uri") else self._prepare_library(args)
         song = spoken_name(plan["name"])
         if plan["change"] == "unlike":
-            self._api.request("DELETE", "/me/library", params={"uris": plan["uri"]})
+            self.api.request("DELETE", "/me/library", params={"uris": plan["uri"]})
             text = say("library", "removed", name=song)
             spoken = say("library", "removed_spoken", name=song)
         else:
             self._refuse_playlist_change()
-            self._api.request(
+            self.api.request(
                 "POST", f"/playlists/{plan['playlist_id']}/items", json={"uris": [plan["uri"]]}
             )
             playlist = spoken_name(plan["playlist_name"])
@@ -1333,7 +1331,7 @@ class SpotifyOps:
     def like(self, args: dict[str, Any]) -> Result:
         """Save a track to the owner's library: the one `prepare` bound, else the one playing."""
         song = args if args.get("uri") else self._playing_song()
-        self._api.request("PUT", "/me/library", params={"uris": song["uri"]})
+        self.api.request("PUT", "/me/library", params={"uris": song["uri"]})
         return Result(
             say("library", "saved", name=song["name"]),
             Origin.SPOTIFY,
@@ -1349,7 +1347,7 @@ class SpotifyOps:
             SpotifyError: Spotify refused, and `refusal_check` (pause) did not explain it.
         """
         try:
-            self._api.request(method, path, params=dict(params) or None)
+            self.api.request(method, path, params=dict(params) or None)
         except NoDeviceError:
             return _nothing_playing()
         except SpotifyError as exc:
@@ -1363,7 +1361,7 @@ class SpotifyOps:
 
         Spotify refuses a pause while paused and a play while playing with a bare 403.
         """
-        state = self._api.player()
+        state = self.api.player()
         playing = bool(state and state.get("is_playing"))
         if command == "pause" and not playing:
             return _say(say("player", "already_paused")) if state else _nothing_playing()
@@ -1387,11 +1385,11 @@ class SpotifyOps:
         if args.get("device") or args.get("device_id"):
             return self._resume_on(args)
         try:
-            self._api.request("PUT", "/me/player/play")
+            self.api.request("PUT", "/me/player/play")
         except NoDeviceError:
             device, started = self._bring_up(play=True)
             if not started:
-                self._api.request("PUT", "/me/player/play", params={"device_id": device.id})
+                self.api.request("PUT", "/me/player/play", params={"device_id": device.id})
         except SpotifyError as exc:
             if exc.status != HTTPStatus.FORBIDDEN:
                 raise
@@ -1409,7 +1407,7 @@ class SpotifyOps:
     def _read_current(self) -> _Current | None:
         """Return what the player is on, or None when Spotify cannot be read right now."""
         try:
-            return _current(self._api.player())
+            return _current(self.api.player())
         except SpotifyError, UncertainOutcomeError:
             return None
 
@@ -1424,7 +1422,7 @@ class SpotifyOps:
         read = False
         for _ in range(PLAY_POLLS):
             try:
-                state = self._api.player()
+                state = self.api.player()
             except SpotifyError, UncertainOutcomeError:
                 state = None
             item = obj(state.get("item")) if state else {}
@@ -1471,7 +1469,7 @@ class SpotifyOps:
         before = self._read_current()
         for skipped in range(count):
             try:
-                self._api.request("POST", path)
+                self.api.request("POST", path)
             except NoDeviceError:
                 if not skipped:
                     return _nothing_playing()
@@ -1560,7 +1558,7 @@ class SpotifyOps:
             OperationError: nothing is playing, the device cannot be turned up from here, or it
                 does not say what its volume is.
         """
-        state = self._api.player()
+        state = self.api.player()
         if not state:
             raise OperationError(_NOT_PLAYING)
         device = obj(state.get("device"))

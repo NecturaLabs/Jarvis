@@ -50,7 +50,6 @@ weather whole, every request of web search, page reading and Reddit, and everyth
 | `tools-web/src/page.rs` | One page or picture, a checked redirect at a time, and cookies |
 | `tools-web/src/search.rs`, `archive.rs` | SearXNG, and Reddit's archive with its pauses |
 | `tools-web/src/weather.rs`, `forecast.rs`, `places.rs`, `tools.rs` | Weather, clocks and regions, and their sentences |
-
 | `tools-spotify/src/lib.rs` | `Spotify::call`, one step of one operation, and what an account's calls share |
 | `tools-spotify/src/ops.rs`, `play.rs`, `queue.rs`, `player.rs`, `library.rs` | The operations |
 | `tools-spotify/src/find.rs`, `names.rs`, `heard.rs` | What a request names, and how alike two names are by spelling and by sound |
@@ -80,7 +79,7 @@ uv run pytest tests/test_spotify_program.py
 ~~~
 
 The `-p` commands run the web server's own tests with `jarvis-web` in front, and the web tools' and Spotify's with
-`jarvis-tools` at work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
+`jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
 moments. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
 (`tests/test_spotify_cases.py`), and `contracts/cases/web_*.json` holds what both languages must do with addresses,
 redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py` run it.

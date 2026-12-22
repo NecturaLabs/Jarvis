@@ -192,12 +192,13 @@ impl Call<'_> {
         let (limits, query) = (&FACTS.limits, wanted.query);
         let deadline = self.now().await + limits.widen_s;
         let (page, searches) = (limits.search_page, limits.wider_searches);
-        let plan: Vec<(String, u64)> = if !wanted.artist.is_empty() && is_song(kind) {
+        let mut plan: Vec<(String, u64)> = if !wanted.artist.is_empty() && is_song(kind) {
             let both = format!("{query} {}", wanted.artist);
             vec![(both, 0), (query.into(), 0), (query.into(), page)]
         } else {
             (1..=searches).map(|n| (query.into(), page * n)).collect()
         };
+        plan.truncate(usize::try_from(searches).unwrap_or(usize::MAX));
         let mut found = hits;
         let mut best = self.best_hit(&found, kind, wanted).await;
         let mut ended: Vec<String> = Vec::new();

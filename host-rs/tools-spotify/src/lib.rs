@@ -56,10 +56,12 @@ pub struct Given {
 
 /// Who a call is made for. It can be asked back while the call runs.
 pub trait Caller: Send + Sync {
-    /// Says how names sound, as phonemes, in their order. "" is a name that has no sound.
-    fn sounds(&self, names: Vec<String>) -> Later<'_, Vec<String>>;
-    /// Takes what holds later requests back, in case this program ends before the call does.
-    fn keep(&self, memory: &Memory);
+    /// Says how names sound, as phonemes, in their order. "" is a name that has no sound, and `None`
+    /// one whose sound could not be worked out this time.
+    fn sounds(&self, names: Vec<String>) -> Later<'_, Vec<Option<String>>>;
+    /// Takes what holds later requests back. When it is done the caller has it, even if this program
+    /// ends at once.
+    fn keep(&self, memory: &Memory) -> Later<'_, ()>;
 }
 
 /// What holds requests back, in seconds from now.
@@ -188,11 +190,11 @@ impl Spotify {
             tokio::select! {
                 biased;
                 ended = &mut work => break ended.unwrap_or_else(Ended::Failed),
-                () = account.api.changed.notified() => caller.keep(&account.remembers().await),
+                () = account.api.changed.notified() => call.keep().await,
             }
         };
         let mut said = serde_json::to_value(ended).map_err(|_| Unknown)?;
-        said["kept"] = json!(account.remembers().await);
+        said["kept"] = json!(call.remembers().await);
         Ok(said)
     }
 }
@@ -238,6 +240,14 @@ impl Account {
             }
         }
     }
+}
+
+impl Call<'_> {
+    /// Tells the caller what holds later requests back, and waits until it has it.
+    async fn keep(&self) {
+        let memory = self.remembers().await;
+        self.caller.keep(&memory).await;
+    }
 
     async fn remembers(&self) -> Memory {
         let now = self.api.world.now().await;
@@ -252,9 +262,7 @@ impl Account {
                 .collect(),
         }
     }
-}
 
-impl Call<'_> {
     async fn prepare(&self, name: &str, args: &Item) -> Done<Item> {
         match name {
             "spotify_play" => self.prepare_play(args).await,

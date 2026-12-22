@@ -274,7 +274,7 @@ admitting another batch, so several calls in one message still respect the reque
 to the server. It checks whose request may change a playlist, says how names sound, and keeps Spotify's limits and what
 was queued lately, so both hold when the program ends.
 
-**Must not.** Do a command again that the program had. Give a playlist change to the program before the check.
+**Must not.** Send again a command that the program had. Give a playlist change to the program before the check.
 
 ### `spotify/errors.py`
 

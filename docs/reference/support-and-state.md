@@ -324,10 +324,10 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 - the units and the config that become systemd lines: `services.py`, `config.py`;
 - the system prompt: `prompts/core.md`;
 - the web tools: `web/`, above all `web/guard.py`, `web/page.py`, `web/proxy.py`, `web/browser.py` and
-  `web/browserops.py`;
-- the program that can take the place of the web tools at the network and of `spotify/`: `host-rs/tools-web/`,
-  `host-rs/tools-spotify/` and `host-rs/tools/` with `toolprogram.py`; which build of it may run, `hostprogram.py` and `host-rs/program/`; and
-  downloads, `media/`;
+  `web/browserops.py`, and downloads, `media/`;
+- the Rust program `jarvis-tools`, which can make the web tools' requests and run the Spotify operations:
+  `host-rs/tools-web/`, `host-rs/tools-spotify/` and `host-rs/tools/` with `toolprogram.py`; which build of it may run,
+  `hostprogram.py` and `host-rs/program/`;
 - the PC-operation tools: `pc/`, above all `pc/files.py`, `pc/processes.py` and `pc/shell.py`;
 - pictures: `pictures.py`, decoding picture bytes anyone may have made, and `chat/clipboard.py`,
   which starts `wl-paste`.

@@ -10,7 +10,7 @@ use jarvis_tools_web::{
     client::{Client, text_of},
     service, text,
 };
-use jiff::{Timestamp, fmt::rfc2822};
+use jiff::{Timestamp, fmt::rfc2822, tz::TimeZone};
 use serde_json::{Map, Value};
 use tokio::sync::Notify;
 
@@ -497,11 +497,24 @@ fn retry_after(header: &str, now: f64) -> Option<f64> {
     if let Some(wait) = python_float(header) {
         return (wait.is_finite() && wait >= 0.0).then_some(wait);
     }
-    let date = rfc2822::parse(header.trim()).map(|date| date.timestamp());
-    Some(match date {
-        Ok(date) => (seconds_of(date) - now).max(0.0),
-        Err(_) => FACTS.limits.default_retry_after_s,
-    })
+    Some(
+        date(header.trim()).map_or(FACTS.limits.default_retry_after_s, |date| {
+            (seconds_of(date) - now).max(0.0)
+        }),
+    )
+}
+
+/// A date in one of the three forms that HTTP has had.
+fn date(text: &str) -> Option<Timestamp> {
+    let old = |form| {
+        let date = jiff::civil::DateTime::strptime(form, text).ok()?;
+        TimeZone::UTC.to_timestamp(date).ok()
+    };
+    rfc2822::parse(text)
+        .map(|date| date.timestamp())
+        .ok()
+        .or_else(|| old("%A, %d-%b-%y %H:%M:%S GMT"))
+        .or_else(|| old("%a %b %e %H:%M:%S %Y"))
 }
 
 #[expect(clippy::cast_precision_loss, reason = "seconds since 1970 fit")]
@@ -509,9 +522,19 @@ fn seconds_of(date: Timestamp) -> f64 {
     date.as_second() as f64
 }
 
-/// `float(text)`: spaces around it, and `inf` or `nan` in any case.
+/// `float(text)`: spaces around it, a `_` between two digits, and `inf` or `nan` in any case.
 fn python_float(text: &str) -> Option<f64> {
-    text.trim_matches(text::is_space).parse().ok()
+    let text = text.trim_matches(text::is_space);
+    let digit = |part: Option<char>| part.is_some_and(|c| c.is_ascii_digit());
+    let parts: Vec<&str> = text.split('_').collect();
+    let between = parts
+        .windows(2)
+        .all(|two| digit(two[0].chars().next_back()) && digit(two[1].chars().next()));
+    if between {
+        parts.concat().parse().ok()
+    } else {
+        None
+    }
 }
 
 /// Spotify's reason, a bare code, and its message, which is its own text.

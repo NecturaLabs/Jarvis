@@ -19,6 +19,7 @@ from jarvis.policy import Origin
 from jarvis.secretfile import write_private_json
 from jarvis_host.cli.run import started_fields
 from jarvis_host.spotify.auth import SCOPES, scopes
+from jarvis_host.spotify.errors import NoDeviceError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -161,6 +162,21 @@ def test_a_long_name_said_in_full_wins_over_its_near_twin_in_any_order(
     _run(find_op(build_ops(fake, tmp_path), "spotify_resume"), {"device": said})
 
     assert fake.transfers == [{"device_ids": [picked], "play": True}]
+
+
+@pytest.mark.parametrize(
+    "name", ["pc\xa0two", "it's", "a\\b", 'say "it\'s"', "\u200bpc\n\t\U000e0001"]
+)
+def test_a_device_of_the_settings_that_is_not_there_is_named_as_it_is(
+    tmp_path: Path, name: str
+) -> None:
+    fake = FakeSpotify(search={"track": [LOW_TIDE]}, devices=[dict(KITCHEN), dict(BEDROOM_1)])
+    ops = build_ops(fake, tmp_path, config=SpotifyConfig(device_name=name))
+
+    with pytest.raises(NoDeviceError) as caught:
+        _run(find_op(ops, "spotify_play"), {"query": "low tide", "kind": "track"})
+
+    assert repr(name) in str(caught.value)
 
 
 def test_two_devices_with_the_same_name_are_not_a_question(tmp_path: Path) -> None:

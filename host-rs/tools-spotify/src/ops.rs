@@ -249,12 +249,23 @@ impl Call<'_> {
 
 /// `repr(text)` of a name from the settings.
 fn quoted(text: &str) -> String {
-    let text = text.replace('\\', "\\\\");
-    if text.contains('\'') && !text.contains('"') {
-        format!("\"{text}\"")
-    } else {
-        format!("'{}'", text.replace('\'', "\\'"))
+    let double = text.contains('\'') && !text.contains('"');
+    let mut shown = String::new();
+    for c in text.chars() {
+        match (c, u32::from(c)) {
+            ('\'', _) if !double => shown.push_str("\\'"),
+            ('\\', _) => shown.push_str("\\\\"),
+            ('\n', _) => shown.push_str("\\n"),
+            ('\r', _) => shown.push_str("\\r"),
+            ('\t', _) => shown.push_str("\\t"),
+            (c, _) if names::is_printable(c) => shown.push(c),
+            (_, code @ ..=0xff) => shown += &format!("\\x{code:02x}"),
+            (_, code @ ..=0xffff) => shown += &format!("\\u{code:04x}"),
+            (_, code) => shown += &format!("\\U{code:08x}"),
+        }
     }
+    let mark = if double { '"' } else { '\'' };
+    format!("{mark}{shown}{mark}")
 }
 
 /// `text` as an argument of the call that runs, beside what was asked.

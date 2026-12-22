@@ -121,6 +121,8 @@ class SpotifyLink:
     client_id: str
     store: AuthStore
     tools: ToolsConfig = field(default_factory=ToolsConfig)  # who reaches Spotify with these logins
+    # Until when (`time.monotonic`) Spotify takes no request of a profile, and if its quota is why.
+    limits: dict[Path, tuple[float, bool]] = field(default_factory=dict)
 
     def begin(self, root: Path, callback: str, session: str) -> tuple[str, str]:
         """Build the Spotify consent URL for this profile."""

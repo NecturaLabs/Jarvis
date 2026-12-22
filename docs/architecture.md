@@ -114,7 +114,7 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `spotify/ops.py`, `rustspotify.py` | `SpotifyOps`: the `spotify_*` operations. | Call Spotify but through `api.py`. |
+| `spotify/ops.py`, `rustspotify.py` | `SpotifyOps`, the `spotify_*` operations. | Call Spotify but by `api.py` or Rust. |
 | `spotify/api.py` | The Web API client: retries, limits. | Replay a request of unknown outcome. |
 | `spotify/auth.py` | The PKCE login on loopback and `TokenStore`. | Use a client secret; listen beyond `127.0.0.1`. |
 | `spotify/errors.py` | `SpotifyError` and friends, their words' origin. | Mark Spotify's text trusted. |

@@ -68,8 +68,12 @@ impl Folder {
         if file.is_null() {
             return;
         }
-        let text = file.as_str().map_or_else(|| file.to_string(), Into::into);
-        fs::write(self.login().file, text).unwrap();
+        let bytes = match file {
+            Value::Array(bytes) => serde_json::from_value(bytes.clone().into()).unwrap(),
+            Value::String(text) => text.clone().into_bytes(),
+            record => record.to_string().into_bytes(),
+        };
+        fs::write(self.login().file, bytes).unwrap();
         fs::set_permissions(self.login().file, fs::Permissions::from_mode(0o600)).unwrap();
     }
 

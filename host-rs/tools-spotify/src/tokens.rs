@@ -269,7 +269,6 @@ fn is_fresh(record: &Record, now: f64) -> bool {
 
 fn load(file: &Path) -> Done<Record> {
     let text = match read_private(file) {
-        Err(error) if error.kind() == io::ErrorKind::InvalidData => return Err(auth("damaged")),
         Err(_) => return Err(auth("unreadable")),
         Ok(None) => return Err(auth("missing")),
         Ok(Some(text)) => text,

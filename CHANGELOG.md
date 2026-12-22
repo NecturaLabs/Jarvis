@@ -1214,6 +1214,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- When Spotify limits an account connected to your server, that account's later requests are refused until the limit
+  ends, without asking Spotify. Before, each one asked again. An error in Spotify's own words is now marked as such.
 - A week's forecast for which the weather service has no days now says so, instead of failing without a reason.
 - A new conversation starts without the cookies that sites set in the one before.
 - A page that sends Jarvis on to a broken address (`//[`) is reported as unreadable, instead of failing without a

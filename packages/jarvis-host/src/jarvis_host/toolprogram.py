@@ -91,6 +91,7 @@ class ToolProgram:
         # conversation is collected, which can be in the thread that holds this already.
         self._lock = threading.RLock()
         self._running: _Running | None = None
+        self._alive: set[_Running] = set()  # started and not seen to end, those given up too
         self._crashes: list[float] = []
         self._given_up: tuple[int, ...] | None = None  # the file that is not used, as it was
         self._ids = itertools.count(1)
@@ -173,13 +174,18 @@ class ToolProgram:
             self._tell(running, type="forget", session=session)
 
     def close(self) -> None:
-        """End the program. A later call starts it again."""
+        """End the program, and any that was given up and has not ended. A later call starts it."""
         with self._lock:
             running, self._running = self._running, None
+            alive = list(self._alive)
         if running is not None:
             running.ended = True
             hang_up(running.link)
-            end(running.process, LAST_S)
+        until = time.monotonic() + LAST_S
+        for one in alive:
+            end(one.process, max(until - time.monotonic(), 0.0))
+        with self._lock:
+            self._alive.difference_update(alive)
 
     def _send(
         self, line: bytes, ident: str, answers: queue.SimpleQueue[dict[str, Any] | None]
@@ -245,6 +251,7 @@ class ToolProgram:
         limit = struct.pack("ll", int(whole), int(part * 1_000_000))
         link.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, limit)
         running = _Running(process, link)
+        self._alive.add(running)
         threading.Thread(
             target=self._listen, args=(running, reader), name=NAME, daemon=True
         ).start()
@@ -278,6 +285,8 @@ class ToolProgram:
                 answers.put(None)
         if crashed:
             LOG.error("The tool program ended by itself (exit %s).", end(running.process, LAST_S))
+            with self._lock:
+                self._alive.discard(running)
 
 
 def _reply(

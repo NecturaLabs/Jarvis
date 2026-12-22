@@ -27,7 +27,11 @@ from jarvis.config import Config, ModelConfig, SpotifyConfig, ToolsConfig
 from jarvis.config_testers import TierLimits
 from jarvis.efforts import Routing
 from jarvis.model import StrataModel
+from jarvis.secretfile import write_private
 from jarvis.web.page import Page, PageReader
+from jarvis_host.spotify.api import SpotifyApi
+from jarvis_host.spotify.auth import TokenStore
+from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.spotify.rustspotify import spotify_ops
 from jarvis_host.web.arctic import ArcticShift, Comment, Post, RedditBusyError
 from jarvis_host.web.searxng import Hit, Searched, Searxng
@@ -47,7 +51,6 @@ if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
-    from jarvis_host.spotify.ops import SpotifyOps
     from jarvis_host.webchat.workspace_api import Answer
 
 ACCOUNT = "1300"
@@ -461,6 +464,52 @@ def test_testers_spotify_goes_the_way_the_owners_settings_say(
 
     assert said.status == 400
     assert asked == [(file, tools)]
+
+
+def test_a_testers_spotify_waits_as_spotify_asked_and_its_words_are_marked(
+    served: Served, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    link = SpotifyLink("client", served.store)
+    gateway = music.SpotifyGateway(served.site.computers(), served.site.root, link, served.origin)
+    file = spotify_path(served.site.root / "profiles" / served.profile)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("fixture", encoding="utf-8")
+    write_private(
+        tmp_path / "token.json",
+        json.dumps({"access_token": "a", "refresh_token": "r", "expires_at": 1e11}),
+    )
+    answers = [
+        httpx.Response(403, json={"error": {"status": 403, "message": "Premium required"}}),
+        httpx.Response(429, headers={"Retry-After": "600"}),
+    ]
+
+    def ops(*_: object) -> SpotifyOps:
+        # A new one for each request, as the gateway makes them.
+        client = httpx.Client(
+            base_url="https://spotify.example",
+            transport=httpx.MockTransport(lambda _: answers.pop(0)),
+        )
+        tokens = TokenStore("client", tmp_path / "token.json")
+        return SpotifyOps(SpotifyApi(tokens, client), SpotifyConfig())
+
+    monkeypatch.setattr(music, "spotify_ops", ops)
+    headers = Message()
+    headers["Authorization"] = f"Bearer {served.access}"
+
+    def ask() -> dict[str, Any]:
+        body = b'{"op":"spotify_now_playing","args":{}}'
+        said = gateway.serve_post(headers, music.ACTION_ROUTE, lambda _: body, lambda _: "ok")
+        assert said.body is not None
+        return said.body
+
+    refused, limited, held = ask(), ask(), ask()
+
+    assert (refused["ok"], refused["origin"]) == (False, "spotify")
+    assert "Premium required" in refused["text"]
+    assert limited["origin"] == held["origin"] == "tool_status"
+    assert "again in 10 minutes" in limited["text"]
+    assert "again in 10 minutes" in held["text"]
+    assert not answers  # nothing was sent while Spotify allowed nothing
 
 
 def test_cli_backend_research(served: Served, monkeypatch: pytest.MonkeyPatch) -> None:

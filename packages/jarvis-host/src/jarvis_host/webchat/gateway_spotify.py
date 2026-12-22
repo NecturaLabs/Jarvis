@@ -11,14 +11,15 @@ import hashlib
 import hmac
 import json
 import secrets
+import time
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis.config import SpotifyConfig
 from jarvis.operations import ArgumentError, OperationError, UncertainOutcomeError, validate_args
+from jarvis.policy import Origin
 from jarvis_host.spotify.auth import authorize_callback, make_pkce
-from jarvis_host.spotify.errors import SpotifyAuthError, SpotifyError
 from jarvis_host.spotify.rustspotify import save_callback, spotify_ops
 from jarvis_host.webchat import gateway_workspace, workspace_api
 from jarvis_host.webchat.auth import FLOW_AGE, MAX_OAUTH_CODE, TOKEN, AuthError
@@ -124,6 +125,9 @@ def _run_spotify_op(
     if not link.linked(root):
         return workspace_api.Answer.error(HTTPStatus.PRECONDITION_REQUIRED, _UNLINKED_MSG)
     ops = spotify_ops(link.client_id, spotify_path(root), SpotifyConfig(), link.tools)
+    until, quota = link.limits.get(root, (0.0, False))
+    if (left := until - time.monotonic()) > 0:
+        ops.api.hold(left, quota=quota)
     by_name = {op.name: op for op in ops.operations()}
     op = by_name.get(op_name)
     if op is None:
@@ -138,10 +142,14 @@ def _run_spotify_op(
         if op.prepare is not None:
             validated = op.prepare(dict(validated))
         result = op.run(validated)
-    except (OperationError, UncertainOutcomeError, SpotifyAuthError, SpotifyError) as exc:
+    except (OperationError, UncertainOutcomeError) as exc:
+        origin = exc.origin if isinstance(exc, OperationError) else Origin.TOOL_STATUS
         return workspace_api.Answer(
-            HTTPStatus.OK, {"ok": False, "text": str(exc), "origin": "tool_status"}
+            HTTPStatus.OK, {"ok": False, "text": str(exc), "origin": origin.value}
         )
+    finally:
+        if (held := ops.api.held()) is not None:
+            link.limits[root] = (time.monotonic() + held[0], held[1])
     return workspace_api.Answer(
         HTTPStatus.OK,
         {"ok": result.ok, "text": result.text, "origin": result.origin.value},

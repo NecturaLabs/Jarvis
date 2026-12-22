@@ -1,5 +1,7 @@
 //! What the operations need of the computer: time, sleep and chance. A test answers for them.
 
+use std::collections::HashMap;
+
 use jarvis_tools_web::wire::Later;
 
 pub trait World: Send + Sync {
@@ -40,8 +42,15 @@ impl World for Computer {
     }
 
     fn sample(&self, below: usize, count: usize) -> Later<'_, Vec<usize>> {
-        let mut left: Vec<usize> = (0..below).collect();
-        let drawn = (0..count.min(below)).map(|_| left.swap_remove(random_below(left.len())));
+        // As if all numbers lay in a row and each draw swapped one to the front. Only those that moved
+        // are kept: `below` is the length of a library, as Spotify says it.
+        let mut moved: HashMap<usize, usize> = HashMap::new();
+        let drawn = (0..count.min(below)).map(|front| {
+            let at = front + random_below(below - front);
+            let drawn = moved.get(&at).copied().unwrap_or(at);
+            moved.insert(at, moved.get(&front).copied().unwrap_or(front));
+            drawn
+        });
         let drawn = drawn.collect();
         Box::pin(async move { drawn })
     }
@@ -72,5 +81,19 @@ mod tests {
         assert_eq!(all, [0, 1, 2, 3, 4]);
         assert_eq!(computer.sample(1000, 3).await.len(), 3);
         assert!(computer.sample(0, 3).await.is_empty());
+        let few = computer.sample(usize::MAX, 3).await; // no list of them all is made
+        assert_eq!(few.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn every_number_can_come_first_or_last() {
+        let computer = Computer::default();
+        let (mut first, mut last) = ([false; 4], [false; 4]);
+        for _ in 0..400 {
+            let all = computer.sample(4, 4).await;
+            first[all[0]] = true;
+            last[all[3]] = true;
+        }
+        assert_eq!((first, last), ([true; 4], [true; 4]));
     }
 }
