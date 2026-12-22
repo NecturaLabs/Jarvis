@@ -269,6 +269,9 @@ def channel_prompt_fill(
         "runtime_host": "You run on the Jarvis server" if web else "You run on this computer",
         "about_rule": WEB_ABOUT_RULE if web else DESKTOP_ABOUT_RULE,
         "undo_rule": undo_rule(web=web, offered=offered),
+        "site_check": ", test with browser_preview"
+        if offered is None or "browser_preview" in offered
+        else "",
         "shared_channels": SHARED_CHANNELS_RULE if shared_channels else "",
         "sing_rule": "" if web else DESKTOP_SING_RULE,
     }

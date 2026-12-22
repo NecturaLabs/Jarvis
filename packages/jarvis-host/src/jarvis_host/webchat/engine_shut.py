@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Final
 
-from jarvis.filedefaults import deny_pattern
+from jarvis.filedefaults import deny_pattern, one_form
 from jarvis_host.webchat.shell import WORKSPACE
 from jarvis_host.webchat.workspaces import TMP_DIR, WorkspaceError
 
@@ -110,18 +110,18 @@ class _Masks:
 
     def __post_init__(self) -> None:
         """Read each pattern once."""
-        if names := [fnmatch.translate(name.casefold()) for name in self.rules.names]:
+        if names := [fnmatch.translate(one_form(name).casefold()) for name in self.rules.names]:
             self._names = re.compile("|".join(names))
         self._paths = [
-            (len(PurePosixPath(path).parts), re.compile(fnmatch.translate(path)))
+            (len(PurePosixPath(path).parts), re.compile(fnmatch.translate(one_form(path))))
             for path in self.rules.paths
         ]
 
     def shut(self, path: PurePosixPath) -> bool:
         """Whether a path is what the setting names. The folders above it are not."""
-        if self._names is not None and self._names.match(path.name.casefold()):
+        if self._names is not None and self._names.match(one_form(path.name).casefold()):
             return True
-        parts = ("/", WORKSPACE.strip("/"), *path.parts)
+        parts = ("/", WORKSPACE.strip("/"), *map(one_form, path.parts))
         return any(
             depth <= len(parts) and rule.match(str(PurePosixPath(*parts[:depth])))
             for depth, rule in self._paths
