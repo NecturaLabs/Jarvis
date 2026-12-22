@@ -1,11 +1,9 @@
 """Command-line entry point for `jarvisctl`."""
 
 from jarvis_host.cli.common import AZURE_PYTHON as AZURE_PYTHON
-from jarvis_host.cli.common import QUIET_LIBRARIES as QUIET_LIBRARIES
 from jarvis_host.cli.common import VAD_MODEL as VAD_MODEL
 from jarvis_host.cli.common import WAKE_DIR as WAKE_DIR
 from jarvis_host.cli.common import WAKE_SUFFIX as WAKE_SUFFIX
-from jarvis_host.cli.common import setup_logging as setup_logging
 from jarvis_host.cli.common import wake_files as wake_files
 from jarvis_host.cli.data import cmd_archive as cmd_archive
 from jarvis_host.cli.data import cmd_forget as cmd_forget
@@ -79,3 +77,5 @@ from jarvis_host.cli.units import RestartError as RestartError
 from jarvis_host.cli.units import StrataUnits as StrataUnits
 from jarvis_host.cli.webchat_cmd import cmd_migrate_paths as cmd_migrate_paths
 from jarvis_host.cli.webchat_cmd import cmd_webchat as cmd_webchat
+from jarvis_host.logsetup import QUIET_LIBRARIES as QUIET_LIBRARIES
+from jarvis_host.logsetup import setup_logging as setup_logging

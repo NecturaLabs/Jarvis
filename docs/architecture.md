@@ -151,10 +151,10 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `toolswitch.py` | Each tool's on/off setting for `jarvisctl tools` and the chat. | Switch off how Jarvis answers. |
 | `cli/entry.py`, `cli/common.py`, `cli/units.py`, `cli/webchat_cmd.py`, `cli/parser.py`, `cli/setup.py`, `cli/doctor.py`, `cli/lifecycle.py`, `cli/settings.py`, `cli/status.py`, `cli/performance.py`, `cli/frontends.py`, `cli/run.py`, `cli/speech.py`, `cli/say.py`, `cli/data.py`, `cli/uninstall.py` | `jarvis` and the voice service's wiring. | Logic tests need elsewhere. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
-| `logview.py`, `logfiles.py` | The live journal view; the JSON log files, 3 days. | Read the journal; run a timer. |
+| `logsetup.py`, `logview.py`, `logfiles.py` | Log setup; the journal view; JSON logs, 3 days. | Read the journal; run a timer. |
 | `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |
-| `services.py` | The Strata profile and the two user units, written. | Write a control character or relative path into a unit. |
-| `install.sh` and `tools/get_models.py` | The installer and the verified model downloader. | Run a package manager; replace a user's model. |
+| `services.py` | The Strata profile and two user units, written. | Write a control character or relative path into a unit. |
+| `install.sh` and `tools/get_models.py` | The installer and verified model downloader. | Run a package manager; replace a user's model. |
 | `update.py`, `installed.py` | `jarvisctl update`: fast-forward, check, roll back; the record. | Cut a request; overwrite edits; start stopped services. |
 | `strataupdate.py` | Keeping local Strata current with its own commands (ADR 0032). | Touch a remote Strata or remove the engine in use. |
 | `strataguard.py` | `Keeper`: restarts a failed local model server, backing off. | Run `systemctl` itself; decide whether the model fits. |

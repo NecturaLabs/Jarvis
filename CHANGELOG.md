@@ -169,6 +169,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Jarvis Web starts on each message sooner: the process that answers it no longer loads the
+  speech or number libraries.
 - In Jarvis Web, commands keep network access after Jarvis reads files, command output or web
   pages. Only a connection to a host that a web page or other outside text named, and you did not, is
   refused. Jarvis names that host, and you can ask for it in your next message.

@@ -1,12 +1,10 @@
-"""What the `jarvis` commands share: the config, logging, the model server's client, model files."""
+"""What the `jarvis` commands share: the config, the model server's client, model files."""
 
-import logging
-import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
-from jarvis import config, logfiles, paths
+from jarvis import config
 from jarvis.model import ModelStatus
 from jarvis_host import services
 from jarvis_host.app import strata_model
@@ -14,10 +12,7 @@ from jarvis_host.app import strata_model
 if TYPE_CHECKING:
     from jarvis.model import StrataModel
 
-log = logging.getLogger(__name__)
 
-
-MIB = 1 << 20
 WAKE_DIR = "wake"
 WAKE_SUFFIX = ".onnx"
 VAD_MODEL = "vad/silero_vad.onnx"
@@ -39,56 +34,6 @@ def wake_files(cfg: config.Config) -> list[Path]:
     """Return the model file of each wake word `audio.wake_words` turns on."""
     folder = cfg.data_dir / WAKE_DIR
     return [folder / f"{name}{WAKE_SUFFIX}" for name in cfg.audio.wake_words]
-
-
-# Libraries that log routine work at INFO: a line for every HTTP request (each model call and
-# readiness check) and for every wake-word model load. Their warnings and errors still show.
-QUIET_LIBRARIES = ("httpx", "livekit")
-
-
-def _log_settings() -> logfiles.LoggingConfig:
-    """Return the config's `[logging]`; the defaults when the config cannot be read."""
-    try:
-        return config.load().logging
-    except config.ConfigError:
-        return logfiles.LoggingConfig()
-
-
-def setup_logging(
-    process: str = "", *, stderr: Literal["level", "warnings", "none"] = "level"
-) -> None:
-    """Log to standard error (the journal for the services) and, for `process`, to the log files.
-
-    The level is the config's `logging.level`, or `JARVIS_LOG_LEVEL`; INFO by default. Measurements
-    and timings are DEBUG. With a `process` name (`run`, `chat`, `acp`, `ask`), every record at that
-    level also goes to a JSON line in `<state>/logs/<local date>/` (`jarvis.logfiles`), labelled
-    with the request it was made in. `stderr` says what reaches standard error: the records at the
-    level, only the warnings (`jarvis ask` keeps its terminal quiet) or none (the chat window draws
-    on the terminal).
-    """
-    settings = _log_settings()
-    name = os.environ.get("JARVIS_LOG_LEVEL", "").strip().upper()
-    named = logging.getLevelNamesMapping()
-    level = named.get(name) or named[settings.level.upper()]
-    if stderr != "none":
-        logging.basicConfig(format="%(levelname)s %(name)s: %(message)s")
-        if stderr == "warnings":
-            for handler in logging.getLogger().handlers:
-                if type(handler) is logging.StreamHandler:
-                    handler.setLevel(max(level, logging.WARNING))
-    logging.getLogger().setLevel(level)
-    if name and name not in named:
-        log.warning("JARVIS_LOG_LEVEL=%s is not a log level; logging at the configured level", name)
-    for library in QUIET_LIBRARIES:
-        logging.getLogger(library).setLevel(logging.WARNING)
-    if process:
-        logfiles.install(
-            paths.logs_dir(),
-            process,
-            level=level,
-            max_bytes=settings.max_file_mb * MIB,
-            keep_days=settings.keep_days,
-        )
 
 
 def load_config() -> config.Config:
