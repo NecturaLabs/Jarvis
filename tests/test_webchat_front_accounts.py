@@ -491,9 +491,10 @@ def test_one_sign_in_too_many_ends_the_one_unused_longest(sides: tuple[Side, Sid
         names = [f"browser {number}" for number in range(12)]
         for name in names:
             _sign_in(side, name)
+        now = int(time.time())  # once: a second that passed between two would make them equal
         for number, name in enumerate(names):
             key = hashlib.sha256(side.kept[name].encode()).hexdigest()
-            expires = int(time.time()) + 1000 - (number or -50)  # the first is in use
+            expires = now + 1000 - (number or -50)  # the first is in use
             _sessions(side, "UPDATE email_session SET expires = ? WHERE token = ?", expires, key)
         _sign_in(side, "one more")
         names.append("one more")
