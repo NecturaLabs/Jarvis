@@ -1,6 +1,6 @@
 use super::*;
 use crate::{host::tests::profile, scripted, sessions};
-use std::{net::TcpListener, sync::Mutex};
+use std::net::TcpListener;
 
 /// A signed-in client whose server is this script.
 fn call(answers: Vec<Value>) -> (tempfile::TempDir, Runtime, thread::JoinHandle<Vec<Value>>) {
@@ -336,28 +336,22 @@ fn listening_begins_again_after_a_failure_and_tells_each_reason_once() {
     let state = Call::default();
     let (tx, _requests) = mpsc::channel();
     let (screen, shown) = mpsc::channel();
-    let tries = Mutex::new(0);
     let began = Instant::now();
-    thread::scope(|scope| {
-        scope.spawn(|| {
-            // The wait between two tries ends with the mode.
-            while *tries.lock().unwrap() == 0 {
-                thread::sleep(Duration::from_millis(5));
-            }
+    let told = thread::scope(|scope| {
+        let state = &state;
+        let told = scope.spawn(move || {
+            // The wait between two tries ends with the mode, here once the reason was told.
+            let first = shown.recv_timeout(AGAIN / 2);
             state.end();
+            first.into_iter().chain(shown).collect::<Vec<_>>()
         });
-        let once = |_: &mut dyn FnMut(Value)| {
-            *tries.lock().unwrap() += 1;
-            Err("Could not connect.".to_owned())
-        };
-        listen(&state, once, &tx, &screen);
+        let once = |_: &mut dyn FnMut(Value)| Err("Could not connect.".to_owned());
+        listen(state, once, &tx, &screen);
+        drop(screen);
+        told.join().unwrap()
     });
     assert!(began.elapsed() < AGAIN, "it ends at once");
-    drop(screen);
-    assert_eq!(
-        shown.iter().collect::<Vec<_>>(),
-        [notice("Could not connect. Trying again.")]
-    );
+    assert_eq!(told, [notice("Could not connect. Trying again.")]);
 }
 
 #[test]
@@ -413,11 +407,13 @@ fn signing_out_ends_the_call() {
 }
 
 /// Whether someone holds the lock, as the voice service asks.
+#[cfg(target_os = "linux")]
 fn runs(folder: &std::path::Path) -> bool {
     let file = std::fs::File::open(folder.join(callers::running())).unwrap();
     file.try_lock().is_err()
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn the_voice_service_can_tell_that_the_mode_runs() {
     use std::os::unix::fs::{PermissionsExt, symlink};
