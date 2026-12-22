@@ -37,9 +37,9 @@ Paths are relative to either Python package.
   ([ADR 0068](adr/0068-one-contract-folder.md)).
 - The terminal client is `cli-rs/`, a separate Rust program ([its README](../cli-rs/README.md),
   [ADR 0065](adr/0065-native-client.md)). Its agent is the crate [`cli-rs/engine/`](../cli-rs/engine/README.md).
+  Nothing here is part of either.
 - Rust programs of the host are in [`host-rs/`](../host-rs/README.md). `jarvis-web` can hold Jarvis Web's
   address in front of the Python server ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)).
-  Nothing here is part of either.
 - `client/` holds the web chat's document tools: `document_tools.py`, `documents.py`, `document_create.py`,
   `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists the web lookups a gateway accepts.
 - `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and

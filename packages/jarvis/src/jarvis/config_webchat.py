@@ -8,7 +8,11 @@ from pydantic import AfterValidator, BaseModel, ConfigDict
 
 def _whole_path(value: str) -> str:
     cleaned = value.strip()
-    if cleaned and ("\0" in cleaned or not Path(cleaned).expanduser().is_absolute()):
+    try:
+        whole = "\0" not in cleaned and Path(cleaned).expanduser().is_absolute()
+    except RuntimeError:  # `~` and the name of no user
+        whole = False
+    if cleaned and not whole:
         msg = "webchat.program must be a whole path"  # it is started from another folder
         raise ValueError(msg)
     return cleaned

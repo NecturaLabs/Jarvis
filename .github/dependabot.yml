@@ -24,7 +24,7 @@ updates:
     groups:
       actions-minor-and-patch:
         update-types: [minor, patch]
-  # The host's Rust programs: one of them holds a network address.
+  # The host's Rust program `jarvis-web` holds a network address.
   - package-ecosystem: cargo
     directory: /host-rs
     labels: [dependencies]

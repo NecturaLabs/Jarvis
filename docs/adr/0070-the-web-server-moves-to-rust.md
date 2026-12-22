@@ -6,8 +6,8 @@
 
 ## Context and problem statement
 
-Jarvis Web's server is about 21,500 lines of Python: sign-in, accounts, limits, chats, files, sites
-and the gateway for the terminal client. It moves to Rust, where it can share code with that client.
+Jarvis Web's server is about 21,500 lines of Python without its worker: sign-in, accounts,
+limits, chats, files, sites and the gateway for the terminal client. It moves to Rust, where it can share code with that client.
 Testers sign in through it every day, so it cannot move in one step, and each step needs a quick way back.
 
 ## Considered options
@@ -20,7 +20,8 @@ Testers sign in through it every day, so it cannot move in one step, and each st
 
 ## Decision outcome
 
-Chosen option: 1. The service and its command stay as they are, and one setting goes back. Option 2
+Chosen option: 1. The program takes over one group of addresses at a time. The service and its
+command stay as they are, and one setting goes back. Option 2
 would change the installed service now, and can follow once little Python is left. Option 3 has no way
 to compare the two halves in use. Option 4 adds a program to install and configure and moves nothing.
 
@@ -31,8 +32,9 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   `jarvis-web` with an empty environment and one private socket pair as its standard
   input. The socket pair has no name, so nothing else can connect to it.
 - The Python server opens the listening sockets and passes them over the pair, with what the program
-  must know: the site's origins, the page's files and their types, and the header values. The
-  program holds no second copy of these.
+  must know: the site's origins, the page's files and their types, and the policy and `Alt-Svc`
+  headers. The program holds no second copy of these. It writes the fixed headers itself, and a test
+  compares its replies with the Python server's.
 - The program answers a plain `GET` of the page's files and `/api/status` when the request is whole
   and from a host of the site. Over HTTP/1.1 it passes on every other request byte for byte, so the
   Python server's answer to a strange one cannot change. HTTP/2 and HTTP/3 requests become
@@ -61,8 +63,8 @@ sits behind a tunnel that speaks HTTP/1.1, so only a direct HTTPS setup uses it.
 - **Bad:** two processes until the move ends, and a relayed request passes through one more. Measured
   on the maintainer's PC, that adds about 5 µs to a round trip on an open connection.
 - **Bad:** the program must be built or installed beside the Python environment.
-- Over HTTP/2 and HTTP/3, a malformed request now ends its stream with a protocol error, as the
-  standards ask. The Python server answered some with 400 and closed the whole connection for others.
+- Over HTTP/2 and HTTP/3, some malformed requests that the Python server answered with 400, or by
+  closing the whole connection, now end only their own stream with a protocol error, as the standards ask.
 - When an HTTP/3 client cancels a reply, `h3` tells the program only when it next writes. If that client
   also grants no more data, the Python server's thread waits up to 60 seconds longer than before.
 

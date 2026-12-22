@@ -156,11 +156,14 @@ fn look(hello: &Hello, files: &Files, read: &[u8]) -> Look {
     if path != STATUS && !files.has(path) {
         return Look::HandOn;
     }
-    // A space at the end of a line is part of a value to the Python server, and not to the parser.
-    if read
-        .windows(2)
-        .any(|bytes| matches!(bytes, b" \r" | b"\t\r"))
-    {
+    // The parser drops a space at the end of a line, which the Python server takes for part of the
+    // value, and it lets a line end in a bare line feed.
+    let is_odd = |bytes: &[u8]| match bytes {
+        [b' ' | b'\t', b'\r'] => true,
+        [before, b'\n'] => *before != b'\r',
+        _ => false,
+    };
+    if read.windows(2).any(is_odd) {
         return Look::HandOn;
     }
     if !read.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
@@ -249,6 +252,8 @@ mod tests {
             "GET / HTTP/1.1\r\nHost: chat.test\r\nHost: chat.test\r\n\r\n",
             "GET / HTTP/1.1\r\nHost: chat.test\r\nExpect: 100-continue\r\n\r\n",
             "GET / HTTP/1.1\r\nHost: chat.test \r\n\r\n",
+            "GET / HTTP/1.1\r\nHost: chat.test \n\r\n\r\n",
+            "GET / HTTP/1.1\r\nHost: chat.test\nX-A: 1\r\n\r\n",
             "GET / HTTP/1.1\r\nHost: chat.test\r\nOrigin: https://page.test\t\r\n\r\n",
             "GET / HTTP/1.1\r\nHost: chat.test\r\n folded: 1\r\n\r\n",
         ] {

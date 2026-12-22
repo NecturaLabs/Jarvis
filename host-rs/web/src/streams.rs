@@ -373,6 +373,25 @@ mod tests {
         }
     }
 
+    /// A client that sends a piece every so often, without end.
+    struct Endless(Duration);
+
+    impl Body for Endless {
+        async fn next(&mut self) -> io::Result<Option<Bytes>> {
+            tokio::time::sleep(self.0).await;
+            Ok(Some(Bytes::from_static(&[0; 100])))
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_rest_of_a_body_is_dropped_up_to_a_size_and_a_pause() {
+        let began = tokio::time::Instant::now();
+        drain(Endless(Duration::from_secs(1)), 1000).await;
+        assert_eq!(began.elapsed().as_secs(), 11);
+        drain(Endless(PAUSE * 2), 1000).await;
+        assert_eq!(began.elapsed().as_secs(), 11 + PAUSE.as_secs());
+    }
+
     #[tokio::test]
     async fn a_reply_head_past_the_limit_or_cut_off_errs() {
         let long = [b'a'; LARGEST_HEAD + 1];

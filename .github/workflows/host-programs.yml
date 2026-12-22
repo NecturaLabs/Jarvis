@@ -19,6 +19,7 @@ on:
     paths:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
+      - "packages/jarvis/src/jarvis/config_webchat.py"
       - "tests/front_*.py"
       - "tests/test_webchat_front.py"
       - "tests/test_webchat_http3.py"
@@ -28,6 +29,7 @@ on:
     paths:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
+      - "packages/jarvis/src/jarvis/config_webchat.py"
       - "tests/front_*.py"
       - "tests/test_webchat_front.py"
       - "tests/test_webchat_http3.py"

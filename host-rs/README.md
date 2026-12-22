@@ -36,5 +36,5 @@ cd .. && uv run pytest tests/test_webchat_front.py tests/test_webchat_http3.py
 uv run pytest -p front_plugin tests/test_webchat_service.py
 ~~~
 
-The last command runs the web server's own tests with the program in front. The `Host programs` workflow
+The last command runs one of the web server's own test files with the program in front. The `Host programs` workflow
 (`.github/workflows/host-programs.yml`) does this for every test file that starts a server.
