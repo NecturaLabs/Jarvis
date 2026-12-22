@@ -1308,7 +1308,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - When the Rust engine's program goes missing or no longer fits while Jarvis Web runs, the Python worker answers, as it does
   when that is so at the start. The engine answers again once its program is back.
 - When Jarvis Web forgot some of the memories you chose and then failed on one, the audit log named none of them. It
-  now names those that are gone, and one that got no answer as `unknown`.
+  now names those that are gone, and says so when one got no answer (`memory_forget_unknown`).
 - The audit log of Jarvis Web takes only the Rust engine's own decisions from it, not any event the engine names.
 - A Word or Excel file with tags nested thousands deep no longer ends the terminal client; it is refused like any other
   damaged file.

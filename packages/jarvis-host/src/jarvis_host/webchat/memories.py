@@ -133,8 +133,8 @@ def held_items(raw: object) -> list[Held]:
 def forget(store: MemoryStore, root: Path, items: list[Held]) -> dict[str, object]:
     """Forget each memory still as it was listed; return which went and which were kept.
 
-    The forgotten numbers go to the profile's audit log, never their words. One that got no answer
-    is there as `unknown`.
+    The forgotten numbers go to the profile's audit log, never their words. For one that got
+    no answer it says so.
 
     Raises:
         StoreError: the file cannot be used, or a copy from before could not be deleted.
@@ -142,7 +142,7 @@ def forget(store: MemoryStore, root: Path, items: list[Held]) -> dict[str, objec
     """
     gone: list[int] = []
     kept: list[int] = []
-    unknown: dict[str, list[int]] = {}
+    log = AuditLog(_state(root) / "audit.jsonl", tags={"via": "web"})
     try:
         for item in items:
             try:
@@ -152,14 +152,13 @@ def forget(store: MemoryStore, root: Path, items: list[Held]) -> dict[str, objec
             except ChangedError:
                 kept.append(item.id)
             except UnknownError:
-                unknown = {"unknown": [item.id]}
+                log.record("memory_forget_unknown", source="web", ids=[item.id])
                 raise
             else:
                 gone.append(item.id)
     finally:  # also when a later one fails
-        if gone or unknown:
-            log = AuditLog(_state(root) / "audit.jsonl", tags={"via": "web"})
-            log.record("memory_forgotten", source="web", ids=gone, **unknown)
+        if gone:
+            log.record("memory_forgotten", source="web", ids=gone)
     if gone and (left := store.drop_copy()):  # not all of it is gone, and the page says so
         raise StoreError(left)
     return {"forgotten": gone, "changed": kept, "count": store.count()}

@@ -261,9 +261,11 @@ def test_the_memories_page_asks_the_store_the_setting_names(
     assert memories.memory_store(tmp_path, ToolsConfig()).count() == 1
 
 
-@pytest.mark.parametrize(("fault", "unknown"), [(StoreError, []), (UnknownError, [2])])
+@pytest.mark.parametrize(
+    ("fault", "unknown"), [(StoreError, []), (UnknownError, [("memory_forget_unknown", [2])])]
+)
 def test_what_is_forgotten_before_one_fails_is_in_the_audit_log(
-    tmp_path: Path, fault: type[StoreError], unknown: list[int]
+    tmp_path: Path, fault: type[StoreError], unknown: list[tuple[str, list[int]]]
 ) -> None:
     class Fails(MemoryStore):
         @override
@@ -280,6 +282,6 @@ def test_what_is_forgotten_before_one_fails_is_in_the_audit_log(
     items = [memories.Held(memory.id, memory.stamp) for memory in kept if memory is not None]
     with pytest.raises(StoreError):
         memories.forget(store, tmp_path, items)
-    (line,) = log.read_text(encoding="utf-8").splitlines()
-    said = json.loads(line)
-    assert (said["ids"], said.get("unknown", [])) == ([1], unknown)
+    said = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    events = [(event["event"], event["ids"]) for event in said]
+    assert events == [*unknown, ("memory_forgotten", [1])]
