@@ -8,7 +8,7 @@ import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
 from typing import TYPE_CHECKING, cast, override
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from jarvis_host.webchat.auth import (
     SESSION_COOKIE,
@@ -211,7 +211,16 @@ class HttpHandler(BaseHTTPRequestHandler):
             write_in_pieces(self.wfile, payload)
             self.wfile.flush()
             return
-        disposition = f'attachment; filename="{answer.name}"'
+        try:
+            self._file(answer)
+        finally:
+            if answer.done:
+                answer.done()
+
+    def _file(self, answer: Answer) -> None:
+        """Send a file under its own name, whatever script that is written in."""
+        plain = answer.name.encode("ascii", "replace").decode().replace("?", "_")
+        disposition = f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(answer.name)}"
         size = len(answer.data) if answer.pieces is None else answer.size
         extra = (("Content-Disposition", disposition), *answer.extra)
         self._headers(answer.status, answer.mime, size, extra=extra)

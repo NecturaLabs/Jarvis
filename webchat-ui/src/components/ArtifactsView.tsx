@@ -851,7 +851,7 @@ export function ArtifactsView({
                         href={shareFullUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex h-8 pointer-coarse:min-h-11 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 font-medium text-foreground hover:bg-hover"
+                        className="inline-flex h-8 pointer-coarse:min-h-11 items-center gap-1 rounded-lg bg-hover px-2.5 font-medium text-foreground hover:bg-active"
                       >
                         <ExternalLink className="size-3.5" aria-hidden="true" />
                         <span>Open</span>

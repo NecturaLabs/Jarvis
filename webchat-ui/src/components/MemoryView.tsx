@@ -244,7 +244,7 @@ export function MemoryView({
             </section>
           ) : nothingKept ? (
             <EmptyState art={<MemoryArt />} title="No memories yet">
-              Tell Jarvis something worth keeping, and it comes back to it when it helps. You can read and forget all of it here.
+              Tell Jarvis something worth keeping and it will use it when it helps. You can read or forget any memory here.
             </EmptyState>
           ) : settled && shownNotes.length === 0 ? (
             <div className="flex flex-col items-center gap-3 px-5 py-12 text-center text-sm text-muted-foreground">

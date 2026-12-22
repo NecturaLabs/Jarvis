@@ -77,7 +77,7 @@ export function GateView({
           <h1 className="font-display text-[1.75rem] font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
             {offline ? "You’re offline" : title}
           </h1>
-          <p className="max-w-[40ch] text-[0.9375rem] leading-relaxed text-muted-foreground sm:text-[0.975rem]">{offline ? "Check your internet connection and try again." : unavailable ? "Check your connection or try again in a moment." : copy}</p>
+          <p className="max-w-[40ch] text-balance text-[0.9375rem] leading-relaxed text-muted-foreground sm:text-[0.975rem]">{offline ? "Check your internet connection and try again." : unavailable ? "Check your connection or try again in a moment." : copy}</p>
 
           {/* Said only when it matters to someone about to sign in: Jarvis cannot be reached, is starting or cannot answer. */}
           {(mode === "signin" || mode === "terms") && (statusState === "down" || statusState === "partial") ? (

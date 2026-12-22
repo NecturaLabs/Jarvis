@@ -20,6 +20,7 @@ from jarvis.client.creds import Credentials
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import ModelStatus, StrataModel
+from jarvis_host.webchat import workspace_api
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import DeviceStore, Tokens
@@ -566,6 +567,21 @@ def test_a_file_changed_before_it_is_sent_is_not_sent(tmp_path: Path) -> None:
         list(found.pieces())
 
 
+def test_a_zip_leaves_out_a_name_that_is_no_text(tmp_path: Path) -> None:
+    (tmp_path / "notes.txt").write_bytes(b"ok")
+    (tmp_path / os.fsdecode(b"old\xff.txt")).write_bytes(b"from an old archive")
+    data = b"".join(zip_download(tmp_path).pieces())
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        assert archive.namelist() == ["notes.txt"]
+
+
+def test_a_zip_of_empty_files_counts_what_it_sends(tmp_path: Path) -> None:
+    for number in range(50):
+        (tmp_path / f"{number:0100}.txt").touch()
+    found = zip_download(tmp_path)
+    assert found.size >= len(b"".join(found.pieces()))
+
+
 def test_a_file_dated_outside_the_years_a_zip_can_name_still_downloads(tmp_path: Path) -> None:
     for name, changed in (("old.txt", -1_000_000_000), ("new.txt", 6_000_000_000)):
         (tmp_path / name).write_text(name)
@@ -583,19 +599,42 @@ def test_a_download_is_held_to_what_is_left_of_the_hour_before_it_starts(
     (root / "notes.txt").write_bytes(b"x" * 200)
     usage = ws_server.site.usage_store()
     limit = usage.limits.download_bytes_per_hour
-    usage.charge_transfer(ws_server.tester_a_profile, "download", limit - 300)
+    usage.charge_transfer(ws_server.tester_a_profile, "download", limit - 500)
     used = usage.usage(ws_server.tester_a_profile).download.used
     route = "/gateway/v1/workspace/download"
     with ws_server.cli(ws_server.tester_a_token) as client:
         ask = {"format": "zip", "check": "1"}
-        assert client.get(route, params=ask).json() == {"files": 1, "bytes": 200}
+        size = 200 + 2 * len("notes.txt") + 150  # the archive's own bytes count too
+        assert client.get(route, params=ask).json() == {"files": 1, "bytes": size}
         assert usage.usage(ws_server.tester_a_profile).download.used == used
         assert client.get(route, params={"format": "zip"}).status_code == 200
-        assert usage.usage(ws_server.tester_a_profile).download.used == used + 200
+        assert usage.usage(ws_server.tester_a_profile).download.used == used + size
         for params in (ask, {"format": "zip"}):
             refused = client.get(route, params=params)
             assert refused.status_code == 429
             assert "hourly download limit" in refused.json()["error"]
+
+
+def test_an_account_sends_one_large_download_at_a_time(
+    ws_server: WorkspaceServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(workspace_api, "LARGE_FILES", 1)
+    root = ws_server.workspaces.mount(ws_server.owner_profile)
+    for name in ("a.txt", "b.txt"):
+        (root / name).write_bytes(b"x")
+    chat = ws_server.site.chat
+    first = workspace_api.download(chat, ws_server.owner_profile, "format=zip")
+    assert first.done is not None
+    for query in ("format=zip", "format=zip&check=1"):
+        waits = workspace_api.download(chat, ws_server.owner_profile, query)
+        assert waits.status == 429
+    small = workspace_api.download(chat, ws_server.owner_profile, "path=a.txt")
+    assert small.status == 200
+    first.done()
+    for _ in range(2):  # over HTTP the place is given back by itself
+        with ws_server.cli(ws_server.owner_token) as client:
+            reply = client.get("/gateway/v1/workspace/download", params={"format": "zip"})
+            assert reply.status_code == 200
 
 
 @pytest.mark.parametrize("rel", ["../work-other/file", "sub/../../work-other/file", "sub/../file"])

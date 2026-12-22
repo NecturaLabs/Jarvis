@@ -288,7 +288,7 @@ class MemoryOps:
             raise OperationRefusedError(msg) from exc
         except FullError as exc:
             hint = (
-                f"Tell the {self._person} they can remove old ones in the Memory tab."
+                f"Tell the {self._person} they can remove old ones on the Memories page."
                 if self._web
                 else "Tell the owner; `jarvis memory --unused 180` lists what was not used for a "
                 "while."

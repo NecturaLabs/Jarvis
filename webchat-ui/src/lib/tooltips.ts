@@ -19,7 +19,7 @@ function repeatsItself(target: HTMLElement, title: string): boolean {
   return ![target, ...target.querySelectorAll("*")].some((el) => el.clientWidth > 0 && cut(el));
 }
 
-/** Show each `title` in one styled label. The attribute is put aside while its element is pointed at. */
+/** Show each `title` in one styled label. The attribute is empty while its element is pointed at. */
 export function installTooltips(doc: Document = document): void {
   const tip = doc.createElement("div");
   tip.className = "tooltip";
@@ -38,8 +38,8 @@ export function installTooltips(doc: Document = document): void {
       tip.hidePopover();
       hiddenAt = performance.now();
     }
-    // React may have written a newer title meanwhile: that one stays.
-    if (target && !target.hasAttribute("title")) target.setAttribute("title", title);
+    // React may have written a newer title or taken it away meanwhile: that stays.
+    if (target?.getAttribute("title") === "") target.setAttribute("title", title);
     if (named) target?.removeAttribute("aria-label");
     named = false;
     target = null;
@@ -73,7 +73,7 @@ export function installTooltips(doc: Document = document): void {
     // An icon that only its title names keeps that name while the title is aside.
     named = !next.textContent?.trim() && !next.matches("[aria-label], [aria-labelledby], [alt]");
     if (named) next.setAttribute("aria-label", title);
-    next.removeAttribute("title");
+    next.setAttribute("title", ""); // empty, the browser shows none of its own
     timer = window.setTimeout(show, performance.now() - hiddenAt < WARM_MS ? 0 : WAIT_MS);
   };
 

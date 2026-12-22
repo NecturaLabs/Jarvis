@@ -7,7 +7,9 @@ traversal and never follows a symlink. Each function returns an `Answer` the ser
 
 import base64
 import binascii
+import functools
 import math
+import threading
 import time
 import unicodedata
 from dataclasses import dataclass
@@ -18,6 +20,7 @@ from urllib.parse import parse_qs
 from jarvis.artifacts import MAX_ARTIFACT_BYTES
 from jarvis_host.webchat.chat import ChatBusyError
 from jarvis_host.webchat.workspaces import (
+    MAX_DOWNLOAD_BYTES,
     MAX_EDIT_BYTES,
     MAX_PREVIEW_BYTES,
     MAX_UPLOAD_BYTES,
@@ -48,6 +51,7 @@ if TYPE_CHECKING:
 UNAVAILABLE = "Workspace files are unavailable here."
 BUSY = "Wait for the current chat or file change to finish."
 NOT_MOUNTED = "This workspace is unavailable."
+LARGE_FILES = 1000  # a download of more, or over `MAX_DOWNLOAD_BYTES`, waits for its turn
 _TOO_LARGE_UPLOAD = f"This file is too large ({MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit)."
 
 
@@ -99,6 +103,7 @@ class Answer:
     extra: tuple[tuple[str, str], ...] = ()
     pieces: Iterator[bytes] | None = None  # a body written as it is read, in place of `data`
     size: int | None = None  # how long `pieces` is, when that is known
+    done: Callable[[], None] | None = None  # called once the answer was sent, whole or not
 
     @classmethod
     def error(
@@ -359,14 +364,64 @@ def download(
         found = zip_download(mount, rel) if fmt == "zip" else open_download(mount, rel)
     except (WorkspaceTooLargeError, WorkspaceError, ValueError, OSError) as error:
         return _failed(error, _DOWNLOAD_ERRORS)
-    asking = check == "1"
-    refused = meter.charge(profile, "download", found.size, count=not asking) if meter else None
+    return _offer(found, profile, meter, zipped=fmt == "zip", asking=check == "1")
+
+
+def _offer(
+    found: Download, profile: str, meter: Meter | None, *, zipped: bool, asking: bool
+) -> Answer:
+    """Charge a download and send it, or say why not; `asking` holds and charges nothing."""
+    large = found.size > MAX_DOWNLOAD_BYTES or found.files > LARGE_FILES
+    if large and not _LARGE.take(profile):
+        return Answer.error(
+            HTTPStatus.TOO_MANY_REQUESTS, "Another large download is running. Try again after it."
+        )
+    refused, kept = None, False
+    try:
+        if meter:
+            refused = meter.charge(profile, "download", found.size, count=not asking)
+        kept = not asking and refused is None
+    finally:
+        if large and not kept:
+            _LARGE.free(profile)
     if asking:
         return refused or Answer(HTTPStatus.OK, {"files": found.files, "bytes": found.size})
-    return refused or _sent(found, zipped=fmt == "zip")
+    done = functools.partial(_LARGE.free, profile) if large else None
+    return refused or _sent(found, zipped=zipped, done=done)
 
 
-def _sent(found: Download, *, zipped: bool) -> Answer:
+class _LargeDownloads:
+    """The large downloads being sent, one an account and a few in all.
+
+    A slow reader keeps its connection for as long as it reads.
+    """
+
+    MOST = 4
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._profiles: set[str] = set()
+
+    def take(self, profile: str) -> bool:
+        """Hold a place for the account; False when it has one or none is left."""
+        with self._lock:
+            if profile in self._profiles or len(self._profiles) >= self.MOST:
+                return False
+            self._profiles.add(profile)
+            return True
+
+    def free(self, profile: str) -> None:
+        """Give the account's place back."""
+        with self._lock:
+            self._profiles.discard(profile)
+
+
+_LARGE = _LargeDownloads()
+# Another site's page can point a signed-in browser here, and spend the hour's allowance.
+ELSEWHERE = Answer.error(HTTPStatus.FORBIDDEN, "Start this download from Jarvis.")
+
+
+def _sent(found: Download, *, zipped: bool, done: Callable[[], None] | None) -> Answer:
     """Answer with a download's own bytes, under a name every system takes."""
     safe = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in found.name).strip("._")
     return Answer(
@@ -375,6 +430,7 @@ def _sent(found: Download, *, zipped: bool) -> Answer:
         name=safe or ("workspace.zip" if zipped else "file"),
         pieces=found.pieces(),
         size=None if zipped else found.size,
+        done=done,
     )
 
 

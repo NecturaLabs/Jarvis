@@ -197,7 +197,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   change appears beside that site.
 - Web says above the message box when the five-hour or weekly limit is used up, or the account is paused, before you send.
 - The owner's **Usage** page in Web is one table: each person's use of both limits, files moved this hour and tier, with
-  **Reset usage** and **Pause access** in a menu. It no longer lists people's computers.
+  **Reset usage** and **Pause access** in a menu. It no longer lists people's computers or signs them out.
 - Web's **Files** lines up with the other pages until you open a file, and its download button says what it downloads.
   Empty **Sites** and **Memories** pages say what belongs there.
 - Web shows what a button does in a small label of its own instead of the browser's, and the **+** in the message box is
@@ -710,7 +710,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - The web chat's **Profile settings > Usage** shows your own use of the five-hour and weekly limits,
   and owners get an **Accounts** list under **Whitelist & users** to change an account's tier, reset its
-  use, pause it or sign out its computers, each change recorded. A paused account's web chat is refused
+  use or pause it, each change recorded. A paused account's web chat is refused
   too. `python -m jarvis.webchat --usage` prints every account's use and Strata's cache hit rate.
 
 - The web chat has a gateway for testers' computers (ADR 0061): `/gateway/v1/chat/completions`,
@@ -1091,8 +1091,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
-- **Download all** in Web's Files works for a workspace of any size. It used to stop at 50 MB or 1,000 files. The ZIP is
-  written as it downloads, and only your hourly download limit holds it back.
+- **Download all** in Web's Files takes up to 100,000 files and 10 GB. It used to stop at 50 MB or 1,000 files. The ZIP is
+  written as it downloads, within your hourly download limit. A file with a Hebrew or other non-Latin name downloads too.
+- Large downloads finish over the web gateway's own HTTPS listener. HTTP/2 used to drop them, and one cut short could
+  look complete.
 - Reloading a page in Web shows that page's outline while it loads. Every page used to start as a chat and then change.
 - Menus and the context panel in Web open in place, without a jump on the first frame.
 - After you interrupt Jarvis, your next request no longer waits for the voice to finish a sentence that was dropped.
@@ -1689,7 +1691,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   Bun into `src/jarvis/webchat/ui/`) with a neutral monochrome palette, centered zero-shift topbar tabs,
   dedicated mobile navigation and bottom sheets, interactive code/table/callout/checklist reply cards,
   configurable streamed or block-by-block reply delivery (`/display`), skeleton loading states, an
-  anchored context-window popover, a dedicated **Connections** dialog for sign-in linking and Spotify,
+  anchored context-window popover, sign-in linking and Spotify in Settings,
   and curated top-2 female / top-2 male voice picker cards with previews.
 - Owner-only **Whitelist** management in browser chat (`/api/access`, `/api/access/allow`,
   `/api/access/revoke`, and the **Whitelist** page) to approve or revoke Google emails and

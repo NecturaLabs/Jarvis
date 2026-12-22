@@ -1883,7 +1883,9 @@ export function App() {
       window.location.assign("/");
     } catch (err) {
       if (!(err instanceof SessionEndedError)) {
-        setConnectionsStatus({ text: failureText(err, "Could not sign out."), tone: "error" });
+        const text = failureText(err, "Could not sign out.");
+        setConnectionsStatus({ text, tone: "error" });
+        setErrorText(text); // for /logout, typed in a chat
       }
     }
   }, [api]);

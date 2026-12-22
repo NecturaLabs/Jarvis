@@ -486,7 +486,9 @@ class Handler(HttpHandler):
             "/api/diagnostics": lambda: self._json(self._diagnostics(account)),
             "/api/chats": lambda: self._json(run_control.chat_list(self._site.chat, history)),
             "/api/download": lambda: self._workspace(
-                workspace_api.download(
+                workspace_api.ELSEWHERE
+                if self.headers.get("Sec-Fetch-Site") == "cross-site"
+                else workspace_api.download(
                     self._site.chat,
                     account,
                     query,

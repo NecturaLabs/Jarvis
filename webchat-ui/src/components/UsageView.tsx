@@ -228,7 +228,7 @@ function AccountItem({ row, busy, act, now }: { row: AccountRow; busy: boolean; 
           <p className="usage-meta">
             {usage.paused ? <strong className="font-semibold text-warn">Paused</strong>
               : saved ? <span role="status" className="text-ok">Usage reset</span>
-                : [row.owner ? "You" : "", row.last_active ? `Active ${seenWords(row.last_active, now)}` : "Not active yet"].filter(Boolean).join(" · ")}
+                : keepUnits([row.owner ? "You" : "", row.last_active ? `Active ${seenWords(row.last_active, now)}` : "Not active yet"].filter(Boolean).join(" · "))}
           </p>
         </div>
       </div>

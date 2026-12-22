@@ -48,7 +48,8 @@ export function WorkspaceActionDialog({
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent
         showClose={false}
-        focusContainerOnOpen={false}
+        // A choice is not ringed before it is reached: with one, focus starts on the dialog itself.
+        focusContainerOnOpen={Boolean(children)}
         className="overflow-y-auto sm:max-w-md"
       >
         <DialogHeader className="pr-0">

@@ -35,7 +35,9 @@ MAX_UPLOAD_BYTES = MAX_DOWNLOAD_BYTES
 MAX_ZIP_FILES = 100_000
 READ_PIECE = 256 * 1024
 _ZIP_TIMES = ((1980, 1, 1, 0, 0, 0), (2107, 12, 31, 23, 59, 58))
-_ZIP64_FROM = 1 << 31  # a file this size may not fit a plain zip entry
+_ZIP64_FROM = 1 << 30  # a file this size may not fit a plain zip entry
+_ZIP_ENTRY_BYTES = 150  # what an entry adds to a zip beside its content and its name, twice
+_MAX_ZIP_NAMES = 16 * 1024 * 1024  # bytes of names in one zip: they are held until its end
 MAX_REL_PATH = 512
 MAX_PATH_DEPTH = 16
 MAX_NAME_BYTES = 255
@@ -761,6 +763,15 @@ def _read_pieces(fd: int, size: int) -> Iterator[bytes]:
         yield piece
 
 
+def _zip_name(name: str) -> bool:
+    """Tell whether a zip can hold this file name and every system can unpack it."""
+    try:
+        name.encode()
+    except UnicodeEncodeError:  # bytes that are no UTF-8, as an old archive leaves behind
+        return False
+    return "\\" not in name and ":" not in name
+
+
 def _list_zip(
     dir_fd: int, parts: tuple[str, ...], found: list[tuple[tuple[str, ...], int]], *, is_root: bool
 ) -> None:
@@ -776,7 +787,7 @@ def _list_zip(
     for entry in entries:
         # The sandbox can create POSIX names that become paths or alternate data
         # streams on Windows. Keep those and internal folders out of the archive.
-        if (is_root and entry.name in _SYSTEM_DIRS) or "\\" in entry.name or ":" in entry.name:
+        if (is_root and entry.name in _SYSTEM_DIRS) or not _zip_name(entry.name):
             continue
         try:
             info = entry.stat(follow_symlinks=False)
@@ -863,8 +874,8 @@ def zip_download(root: Path, rel: str = "") -> Download:
     The files are listed first, so what the archive will hold is known before a byte is sent.
 
     Raises:
-        WorkspaceTooLargeError: more files than one archive takes, or files that say they are
-            larger than the workspace.
+        WorkspaceTooLargeError: more files or names than one archive takes, or files that say
+            they are larger than the workspace.
     """
     base = _clean_parts(root, rel)
     found: list[tuple[tuple[str, ...], int]] = []
@@ -873,9 +884,11 @@ def zip_download(root: Path, rel: str = "") -> Download:
         _list_zip(dir_fd, (), found, is_root=not base)
     finally:
         os.close(dir_fd)
-    total = sum(size for _, size in found)
-    if total > WORKSPACE_BYTES:
+    content = sum(size for _, size in found)
+    names = sum(len("/".join(parts).encode()) for parts, _ in found)
+    if content > WORKSPACE_BYTES or names > _MAX_ZIP_NAMES:
         raise WorkspaceTooLargeError
+    total = content + 2 * names + _ZIP_ENTRY_BYTES * len(found)
     name = f"{base[-1]}.zip" if base else "workspace.zip"
     return Download(name, total, len(found), lambda: _zip_pieces(root, base, found))
 

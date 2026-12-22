@@ -5,6 +5,7 @@ import { SettingsDialog, type SettingsTab } from "../src/components/SettingsDial
 import { DEFAULT_PREFS } from "../src/lib/preferences";
 import { DeviceApprovalDialog, DevicesSection } from "../src/components/DevicesView";
 import { UsageView } from "../src/components/UsageView";
+import { installTooltips } from "../src/lib/tooltips";
 
 
 const node = document.getElementById("root")!;
@@ -126,6 +127,43 @@ const tests = {
     button(/^Pause access$/, dialog())!.click();
     await wait(alert, "failed action did not announce an error");
     assert(alert()!.closest("li")?.textContent?.includes("Fixture account"), "error was not beside affected row");
+  },
+  async phoneSettings() {
+    function Fixture() {
+      const [tab, setTab] = useState<SettingsTab | null>("account");
+      return <SettingsDialog tab={tab} tabs={["account", "appearance"]} onTab={setTab} onClose={() => setTab(null)} onDirtyChange={noop} fromMenu
+        prefs={DEFAULT_PREFS} onPrefs={noop} personality={{ data: sample, error: "", onRetry: noop, onSave: async () => {} }}
+        account={{ profile: { name: "Fixture", avatar: "", owner: false, local: false, sandbox: false }, loading: false, linkingProvider: null, spotifyEnabled: false,
+          spotifyLinked: false, statusText: "", statusTone: "", disconnecting: false, onLinkProvider: noop, onDisconnectSpotify: noop }}
+        diagnostics={{ data: null, errorText: "", contextState: null }} />;
+    }
+    root.render(<Fixture />);
+    const seen = (selector: string) => Boolean(document.querySelector<HTMLElement>(selector)?.offsetParent);
+    await wait(() => seen(".settings-tabs"), "the list of sections did not open first");
+    assert(!seen(".settings-panel"), "a section shows under the list");
+    Array.from(document.querySelectorAll<HTMLElement>('[role="tab"]')).find((el) => el.textContent === "Appearance")!.click();
+    await wait(() => seen(".settings-panel") && !seen(".settings-tabs"), "the section did not take the list's place");
+    assert(document.querySelector(".settings-panel")!.contains(document.activeElement), "the focus stayed behind");
+    button(/^Settings$/)!.click();
+    await wait(() => seen(".settings-tabs"), "there is no way back to the list");
+  },
+  async tooltip() {
+    installTooltips();
+    root.render(<><button title="Attach image (Ctrl+U)">+</button><button id="mute" title="Mute"><svg /></button></>);
+    await wait(() => document.querySelector("#mute"), "no buttons");
+    const [attach, mute] = Array.from(document.querySelectorAll<HTMLElement>("button"));
+    const point = (el: Element) => el.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
+    const tip = () => document.querySelector<HTMLElement>(".tooltip:popover-open");
+    point(attach);
+    await wait(tip, "no tooltip");
+    assert(tip()!.textContent === "Attach imageCtrl+U" && attach.title === "", "the browser's own tooltip shows too");
+    point(mute);
+    assert(attach.title === "Attach image (Ctrl+U)", "the title did not come back");
+    assert(mute.getAttribute("aria-label") === "Mute", "the button lost its name");
+    mute.removeAttribute("title"); // as React does when there is nothing to say any more
+    point(document.body);
+    assert(!mute.hasAttribute("title") && !mute.hasAttribute("aria-label"), "an old title came back");
+    assert(!tip(), "the tooltip stayed");
   },
   async device() {
     root.render(<DevicesSection />);

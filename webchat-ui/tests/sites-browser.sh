@@ -36,7 +36,7 @@ run_cases() {
     browser eval 'window.exercise()' | grep 'passed'
   done
 }
-run_cases consent profile reviewPending device pause usage
+run_cases consent profile reviewPending device pause usage phoneSettings tooltip
 # A plain script has no module address: the page only reads it for the wake-word worker, unused here.
 bun build tests/page.browser.tsx --outfile "${root}/site.js" --target browser --format=iife \
   --define import.meta.env="{}" --define import.meta.url='"file:///"'

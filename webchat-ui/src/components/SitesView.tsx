@@ -163,7 +163,8 @@ export function SiteRow({ item, open, busy, error, notice, onToggle, onSave, onR
   const shared = item.visibility === "public";
   const url = origin() + item.url;
   React.useEffect(() => { if (copied === "failed") link.current?.select(); }, [copied]);
-  const when = item.expires_at ? dateFmt.format(item.expires_at * 1000) : "";
+  // The day word sits mid-sentence here ("until yesterday 6:45 AM").
+  const when = item.expires_at ? dateFmt.format(item.expires_at * 1000).replace(/^Yesterday\b/, "yesterday") : "";
   const status = item.live ? (when ? `Online until ${when}` : "Online") : item.expired ? (when ? `Offline since ${when}` : "Offline") : "Needs an update from Files";
   const duration = (
     <select aria-label="Time online" value={hours} onChange={e => setHours(Number(e.target.value))} className="setting-select">
@@ -177,7 +178,9 @@ export function SiteRow({ item, open, busy, error, notice, onToggle, onSave, onR
         <h2 dir="auto" className="site-title">{item.title}</h2>
         <p className="setting-about">
           <span className="site-state" data-live={item.live || undefined}>{keepUnits(status)}</span>
-          {"\u00a0· "}{shared ? "Public" : "Private"}{"\u00a0· "}<span className="whitespace-nowrap">{`${item.views_today.toLocaleString()} ${item.views_today === 1 ? "visit" : "visits"} today`}</span>
+          {/* On the narrowest screens the rest takes its own line, so none ends in a separator. */}
+          <span className="max-[22.5rem]:hidden">{"\u00a0· "}</span>
+          <span className="whitespace-nowrap max-[22.5rem]:block">{`${shared ? "Public" : "Private"}\u00a0· ${item.views_today.toLocaleString()} ${item.views_today === 1 ? "visit" : "visits"} today`}</span>
         </p>
         {item.live ? <a href={url} target="_blank" rel="noopener noreferrer" dir="ltr" className="site-link">{shortUrl(url)}</a> : null}
       </div>

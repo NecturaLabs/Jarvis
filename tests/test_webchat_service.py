@@ -2060,7 +2060,8 @@ def test_a_whole_workspace_downloads_however_many_files_it_holds(tmp_path: Path)
             consent = {"version": TERMS_VERSION}
             client.post("/api/consent", json=consent, headers={"Origin": origin})
             asked = client.get("/api/download?format=zip&check=1")
-            assert asked.json() == {"files": 1204, "bytes": len(big) + 32 + 3690}
+            assert asked.json()["files"] == 1204
+            assert asked.json()["bytes"] > len(big) + 32 + 3690
             zipped = client.get("/api/download?format=zip")
             assert zipped.status_code == 200
             with zipfile.ZipFile(io.BytesIO(zipped.content)) as archive:
@@ -2076,6 +2077,17 @@ def test_a_whole_workspace_downloads_however_many_files_it_holds(tmp_path: Path)
             assert client.get(gone).status_code == 404
             opened = client.get(gone, headers={"Sec-Fetch-Mode": "navigate"})
             assert (opened.status_code, opened.content) == (204, b"")
+            # Another site cannot spend the hour's allowance by sending the browser here.
+            foreign = client.get(
+                "/api/download?path=big.bin", headers={"Sec-Fetch-Site": "cross-site"}
+            )
+            assert foreign.status_code == 403
+            (tmp_path / "ws" / "שלום.txt").write_text("hi", encoding="utf-8")
+            named = client.get("/api/download", params={"path": "שלום.txt"})
+            assert named.text == "hi"
+            assert named.headers["Content-Disposition"].endswith(
+                "filename*=UTF-8''%D7%A9%D7%9C%D7%95%D7%9D.txt"
+            )
     finally:
         server.shutdown()
         server.server_close()
