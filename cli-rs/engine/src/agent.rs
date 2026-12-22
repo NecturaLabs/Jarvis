@@ -1,5 +1,7 @@
 //! One request at a time: how it starts, and what it leaves when it ends, stops or fails.
 mod arguments;
+mod begin;
+mod checkpoint;
 mod dispatch;
 mod intent;
 mod prompt;
@@ -21,22 +23,26 @@ use crate::{
     inert, redacted, test_summary, tools,
 };
 use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use arguments::{invalid_reason, validate};
+use begin::Begin;
+use checkpoint::{acts, interrupted, pending};
 use dispatch::page_address;
 pub use receipts::display_outcome;
 use receipts::{denial, local_receipt, public_receipt, tool_event, tool_receipt};
 use replies::{
-    ANSWER_RECORDED, TYPED_COMMAND, explicit_answer, guessed, measured_completion, picture_message,
-    second_try, typed_call,
+    ANSWER_RECORDED, Draft, TYPED_COMMAND, explicit_answer, guessed, measured_completion,
+    picture_message, second_try, typed_call,
 };
 use state::Turn;
+use steps::Limits;
 use summary::{cut, has_calls};
 use window::Window;
 
@@ -57,14 +63,33 @@ impl std::fmt::Display for Cancelled {
 impl std::error::Error for Cancelled {}
 
 /// A request in progress. It outlives `generate`, so one that stops or fails is still kept.
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 struct Progress {
     state: Turn,
     messages: Vec<Value>, // the instructions, the request, then its work
     request: String,
-    asked: bool,                 // the model was called for it
-    recorded: bool,              // `record` was reached, whether or not saving worked
+    /// The request as the model reads it.
+    prompt: String,
+    /// Only what the user wrote.
+    intent_words: String,
+    asked: bool, // the model was called for it
+    #[serde(skip)]
+    recorded: bool, // `record` was reached, whether or not saving worked
+    #[serde(skip)]
     ran: Option<(Value, Value)>, // a command the user typed, and its result
+    /// An answer that the length limit cut, so far.
+    continuation: String,
+    continuations: u8,
+    step: usize,
+    calls: usize,
+    corrections: u8,
+    blanks: u8,
+    cuts: u8,
+    /// Where a rejected answer and its correction begin, until a call or an answer follows.
+    rejected: Option<usize>,
+    guard: claims::Guard,
+    /// The action in progress. Its result is unknown if the process ends now.
+    running: Option<String>,
 }
 const WORK_BEGINS: usize = 2;
 /// One chat and the request in it.
@@ -85,6 +110,12 @@ pub struct Runtime<H> {
     pub checks: Vec<Value>,
     pub context: usize,
     pub selected: Option<String>,
+    /// When this process took the request up.
+    started: Instant,
+    /// Part of an answer is on the screen.
+    drafted: bool,
+    /// How long the request ran before a restart.
+    before: Duration,
 }
 impl<H: Host> Runtime<H> {
     pub fn new(host: H, abilities: Abilities, mode: &str, effort: &str) -> Self {
@@ -103,6 +134,9 @@ impl<H: Host> Runtime<H> {
             given_back: false,
             context: 49152,
             selected: None,
+            started: Instant::now(),
+            before: Duration::ZERO,
+            drafted: false,
         }
     }
     pub fn active(&self) -> bool {
@@ -284,30 +318,23 @@ impl<H: Host> Runtime<H> {
         ui: &mut dyn Interaction,
     ) -> Result<String> {
         self.begin_turn(typed);
-        let progress = Progress::default();
-        self.answer(progress, input, typed, references, submission, cancel, ui)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn answer(
-        &mut self,
-        mut progress: Progress,
-        input: &str,
-        typed: &str,
-        references: &[String],
-        submission: Submission,
-        cancel: &AtomicBool,
-        ui: &mut dyn Interaction,
-    ) -> Result<String> {
-        let result = self.generate(
-            &mut progress,
+        let begin = Begin::New {
             input,
             typed,
             references,
             submission,
-            cancel,
-            ui,
-        );
+        };
+        self.answer(Progress::default(), begin, cancel, ui)
+    }
+
+    fn answer(
+        &mut self,
+        mut progress: Progress,
+        begin: Begin<'_>,
+        cancel: &AtomicBool,
+        ui: &mut dyn Interaction,
+    ) -> Result<String> {
+        let result = self.generate(&mut progress, begin, cancel, ui);
         if result.is_err()
             && let Err(error) = self.keep_unfinished(progress, cancel.load(Ordering::Acquire), ui)
         {
@@ -333,6 +360,8 @@ impl<H: Host> Runtime<H> {
         self.checks.clear();
         self.outcome = "failed".into();
         self.given_back = false;
+        self.before = Duration::ZERO;
+        self.drafted = false;
         self.host.begin_turn();
         self.host.user_words(typed);
     }
@@ -400,7 +429,13 @@ impl<H: Host> Runtime<H> {
             ran: Some((args, result)),
             ..Progress::default()
         };
-        let reply = self.answer(progress, text, text, &[], Default::default(), cancel, ui)?;
+        let begin = Begin::New {
+            input: text,
+            typed: text,
+            references: &[],
+            submission: Submission::default(),
+        };
+        let reply = self.answer(progress, begin, cancel, ui)?;
         Ok((reply, false))
     }
     /// Summarize older turns before or during a request. Either way the request goes on.
@@ -430,6 +465,8 @@ impl<H: Host> Runtime<H> {
 /// Characters of one command's output the model reads. More would crowd out its other work.
 pub const COMMAND_CHARS: usize = 12000;
 
+#[cfg(test)]
+mod checkpoint_tests;
 #[cfg(test)]
 mod fake;
 #[cfg(test)]

@@ -16,6 +16,8 @@ pub struct World {
     pub asked: RefCell<Vec<Value>>,
     pub ran: RefCell<Vec<(String, Value)>>,
     pub saved: RefCell<Vec<Value>>,
+    /// Each checkpoint, with how many replies and tool calls came before it.
+    pub kept: RefCell<Vec<(usize, usize, Value)>>,
 }
 type Script = VecDeque<Result<Value, ModelError>>;
 /// Called with each tool call, for its result.
@@ -254,6 +256,11 @@ impl Store for Fake {
         let last = self.conv.turns().last().cloned();
         self.world.saved.borrow_mut().extend(last);
         Ok(())
+    }
+    fn checkpoint(&mut self, state: Value) {
+        let world = &self.world;
+        let before = (world.asked.borrow().len(), world.ran.borrow().len());
+        world.kept.borrow_mut().push((before.0, before.1, state));
     }
     fn compact_lease(&self) -> Result<Box<dyn Any>> {
         Ok(Box::new(()))

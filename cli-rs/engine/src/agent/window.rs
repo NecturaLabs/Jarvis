@@ -19,7 +19,7 @@ fn newest_step(work: &[Value]) -> usize {
     work.iter().rposition(has_calls).unwrap_or(work.len())
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct Window {
     pub(super) through: usize,
     attempted: usize,
@@ -48,6 +48,11 @@ pub(super) struct Window {
 }
 
 impl Window {
+    /// Whether its places exist in this work. A checkpoint comes from outside.
+    pub(super) fn valid(&self, work: &[Value]) -> bool {
+        self.through <= work.len() && self.steers.iter().all(|&at| at < work.len())
+    }
+
     fn ratio(&self) -> f64 {
         self.ratio.unwrap_or(1.0)
     }

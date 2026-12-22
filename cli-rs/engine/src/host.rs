@@ -144,6 +144,8 @@ pub trait Store {
     /// Save the turn just added, with what was attached to it. If nothing was written, the turn is
     /// taken out again.
     fn save_turn(&mut self, media: &[Original]) -> Result<()>;
+    /// The running request, for another process to take up. Only with `Abilities::checkpoints`.
+    fn checkpoint(&mut self, _state: Value) {}
     /// Held while a chat is summarized, so only one program does it.
     fn compact_lease(&self) -> Result<Box<dyn Any>>;
     /// Whether summarizing exactly this was not tried before.

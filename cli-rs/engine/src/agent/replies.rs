@@ -8,11 +8,14 @@ pub(super) const TYPED_COMMAND: &str = "(The user ran this command themselves an
 
 // The protocol can append a call even after several sentences. Report activity
 // without giving the display any of the model's provisional content.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn measured_completion(
     host: &impl Host,
     body: Value,
     cancel: &AtomicBool,
     timeout: Duration,
+    shows: &Abilities,
+    draft: &mut Draft<'_>,
     ui: &mut dyn Interaction,
 ) -> Result<(Value, Option<f64>), ModelError> {
     let mut first = None;
@@ -20,7 +23,10 @@ pub(super) fn measured_completion(
     let mut chars = 0;
     let mut activity = 0usize;
     let mut next = host.instant();
-    ui.emit(json!({"type":"progress","phase":"generating"}));
+    let began = next;
+    if shows.progress {
+        ui.emit(json!({"type":"progress","phase":"generating"}));
+    }
     let response = host.complete(
         body,
         cancel,
@@ -29,6 +35,14 @@ pub(super) fn measured_completion(
             if let Some(text) = delta["content"].as_str().filter(|s| !s.is_empty()) {
                 span = now.duration_since(*first.get_or_insert(now));
                 chars += text.chars().count();
+                if shows.drafts
+                    && let Some((from, text)) = draft.add(text, now.duration_since(began))
+                {
+                    ui.emit(json!({"type":"draft","from":from,"text":text}));
+                }
+            }
+            if !shows.progress {
+                return;
             }
             let count = |value:&Value| value.as_str().map_or(0, |s| s.chars().count());
             activity += count(&delta["content"]) + count(&delta["reasoning_content"]);
@@ -106,4 +120,49 @@ pub(super) fn explicit_answer(args: &Value, calls: usize) -> Option<&str> {
     args["reply"]
         .as_str()
         .filter(|s| calls == 1 && !s.trim().is_empty())
+}
+
+/// How often a longer draft is checked again while it grows.
+const DRAFT_PAUSE: Duration = Duration::from_millis(40);
+
+/// Shows an answer while it is written: only what the claim checks let through so far.
+pub(super) struct Draft<'a> {
+    guard: &'a claims::Guard,
+    /// Its earlier parts, when the length limit cut it.
+    text: String,
+    shown: String,
+    next: Duration,
+}
+impl<'a> Draft<'a> {
+    pub(super) fn new(guard: &'a claims::Guard, earlier: &str) -> Self {
+        Self {
+            guard,
+            text: earlier.to_owned(),
+            shown: String::new(),
+            next: Duration::ZERO,
+        }
+    }
+    pub(super) fn shown(&self) -> bool {
+        !self.shown.is_empty()
+    }
+    /// The change to show after another part of the reply: from which character on, and the text.
+    pub(super) fn add(&mut self, part: &str, at: Duration) -> Option<(usize, String)> {
+        self.text.push_str(part);
+        if part.is_empty() || at < self.next {
+            return None;
+        }
+        self.next = at + DRAFT_PAUSE;
+        let words = self.guard.preview(&self.text)?;
+        let same = words
+            .chars()
+            .zip(self.shown.chars())
+            .take_while(|(a, b)| a == b)
+            .count();
+        if same == words.chars().count() && same == self.shown.chars().count() {
+            return None;
+        }
+        let change = words.chars().skip(same).collect();
+        self.shown = words;
+        Some((same, change))
+    }
 }

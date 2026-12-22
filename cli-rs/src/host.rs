@@ -483,8 +483,9 @@ pub mod tests {
     }
     const SERVER: &str = "http://127.0.0.1:1";
 
+    type End = fn(&Path, &Path);
     /// What can end the access to a chat while a question is open.
-    const ENDS: [(&str, fn(&Path, &Path)); 4] = [
+    const ENDS: [(&str, End); 4] = [
         ("signed out", |state, _| {
             fs::remove_file(state.join("tester-auth.json")).unwrap();
         }),

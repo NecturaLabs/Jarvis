@@ -1,7 +1,7 @@
 //! How often a failing search may be tried again.
 
 /// Counts consecutive failures in one user request, including searches made by page reads.
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct SearchLimits {
     web: u8,
     reddit: u8,

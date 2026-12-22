@@ -1,9 +1,10 @@
 //! What one request has done so far, and what it may still do.
 use super::*;
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct Turn {
     pub(super) window: Window,
+    #[serde(skip)]
     pub(super) media: Vec<Original>,
     pub(super) actions: Vec<String>,
     pub(super) loaded: Vec<String>,

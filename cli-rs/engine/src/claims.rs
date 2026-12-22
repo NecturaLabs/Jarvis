@@ -19,7 +19,7 @@ use deeds::claimed_deeds;
 pub use spoken::spoken;
 use spoken::visible;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Guard {
     worked: bool,
     wins: usize,

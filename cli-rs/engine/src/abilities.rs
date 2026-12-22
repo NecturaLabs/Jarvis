@@ -33,6 +33,10 @@ pub struct Abilities {
     pub progress: bool,
     /// Tell when a call starts, and keep a list of the calls with the saved turn.
     pub activity: bool,
+    /// Show the answer while it is written. Each part replaces what was shown from a position on.
+    pub drafts: bool,
+    /// Hand out the request's state at each step (`Store::checkpoint`).
+    pub checkpoints: bool,
     /// What a saved turn calls the text from outside that it read: one lowercase word.
     pub outside: String,
 }
