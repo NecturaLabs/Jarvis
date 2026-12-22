@@ -181,6 +181,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   for changes, a command runs with a read-only workspace. A check that cannot finish holds nothing back,
   but never releases or shares a site. Naming a project no longer keeps commands from writing outside it,
   unless you say nothing else may change.
+- Jarvis Web understands "run no commands" and "change no files" in any wording or language. Fixed
+  phrases such as "just answer" no longer switch anything off.
 - In Web, **Artifacts** is laid out like the rest of **Files**: one list with columns, search, sorting and
   a filter by type, and a **Public** or **Shared** label on artifacts other people can open. The forms for
   creating and sharing look like those on **Sites**.

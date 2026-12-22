@@ -2394,6 +2394,105 @@ def test_streamed_echoes_do_not_repeat_verified_step_status() -> None:
     assert drafts == ["The command exited with status 1."]
 
 
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Fix the title, but keep your hands off the terminal.",
+        "Corrige el título sin ejecutar nada.",
+        "Corrige le titre sans lancer de commande.",
+        "תקן את הכותרת בלי להריץ כלום.",
+        "タイトルを直して。コマンドは実行しないで。",
+    ],
+)
+@pytest.mark.parametrize("limit", ["no_commands", "no_changes"])
+def test_a_limit_the_check_reads_holds_in_any_wording(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, words: str, limit: str
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    runs: list[dict[str, Any]] = []
+
+    def run(args: dict[str, Any]) -> Result:
+        runs.append(args)
+        return Result("Exit status 0.\nOK", Origin.SHELL, exit_code=0)
+
+    monkeypatch.setattr(
+        worker,
+        "operation",
+        lambda: Operation(
+            "run_command", "test", {"properties": {"command": {"type": "string"}}}, run
+        ),
+    )
+    votes: list[dict[str, Any]] = []
+    payloads: list[dict[str, Any]] = []
+    model = _model(
+        payloads,
+        ("write_file", {"path": "title.txt", "content": "new"}),
+        ("run_command", {"command": "cat title.txt"}),
+        scope_reply=lambda: _project_vote({"label": "CHANGE", limit: True}),
+        decisions=votes,
+    )
+    reply = worker.answer(model, [], words, lambda _: None, workspace_shell=True)
+    no_commands = limit == "no_commands"
+    assert (tmp_path / "title.txt").exists() is no_commands
+    assert runs == ([] if no_commands else [{"command": "cat title.txt", "read_only": True}])
+    assert ("You asked for no commands" in reply) is no_commands
+    assert all("run_command" in _tools(p) for p in payloads)
+    (vote,) = votes  # the user's words reach the check as they are, and only the check reads them
+    assert json.loads(vote["messages"][-1]["content"]) == {"request": words}
+    assert limit in vote["tools"][0]["function"]["parameters"]["properties"]
+    assert limit in vote["messages"][0]["content"]
+
+
+def test_a_limit_survives_a_verdict_that_is_otherwise_dropped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    runs: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        worker,
+        "operation",
+        lambda: Operation(
+            "run_command",
+            "test",
+            {"properties": {"command": {"type": "string"}}},
+            lambda args: runs.append(args) or Result("Exit status 0."),
+        ),
+    )
+    model = _model(
+        [],
+        ("run_command", {"command": "ls"}),
+        scope_reply=lambda: _project_vote(
+            {"label": "CHANGE", "project": "/other/place", "no_commands": True}
+        ),
+    )
+    words = "Fix /other/place and leave the terminal alone."
+    worker.answer(model, [], words, lambda _: None, workspace_shell=True)
+    assert runs == []
+
+
+@pytest.mark.parametrize("words", ["Save a draft of the page.", "שמור טיוטה, עוד לא לפרסם."])
+def test_a_draft_is_never_released_as_a_site(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, words: str
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    site_id = "a" * 32
+    model = _model(
+        [],
+        ("site_manage", {"action": "resume", "id": site_id}),
+        scope_reply=lambda: _project_vote({"label": "CHANGE", "site": "none"}),
+    )
+    output: dict[str, object] = {}
+    worker.answer(
+        model,
+        [],
+        words,
+        lambda _: None,
+        remembered=output,
+        sites=[{"id": site_id, "title": "Garden", "path": "garden", "revision": 1}],
+    )
+    assert "site_change" not in output
+
+
 def test_a_command_the_user_did_not_ask_for_runs_without_write_access(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

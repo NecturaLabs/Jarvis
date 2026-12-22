@@ -133,7 +133,6 @@ class SiteTools:
         if (
             request.cancelled()
             or scope not in {"CHANGE", "FILES", "SHELL"}
-            or proof.read_only()
             or not (intent == action or (intent == "public" and action == "build"))
         ):
             raise OperationRefusedError("The requested task does not include this Sites change.")

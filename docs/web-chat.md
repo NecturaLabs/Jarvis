@@ -318,7 +318,8 @@ Every Web chat has one workspace and one set of tools, including older conversat
 The effort you choose applies throughout the chat. Ask for a review to leave files
 alone, or request an implementation to include related edits, tests and rebuilds.
 Running an existing script allows its workspace outputs. Request separate edits if
-you need those too. Explicit limits such as “no workspace writes” still apply.
+you need those too. Tell Jarvis in any words or language to run no commands or change no files, and
+those limits hold. The check that reads your request reads them too.
 The worker checks what you requested. Material it reads cannot grant permission.
 
 Commands run for up to 300 seconds by default (`--command-seconds`, 1 to 3600).

@@ -49,39 +49,8 @@ if TYPE_CHECKING:
     from jarvis_host.pc.files import Boundary
 
 
-_EXPLICIT_READ_ONLY = re.compile(
-    r"\b(?:review only|plan only|just answer|"
-    r"(?:(?<!\S)(?:mounted|workspace|mode|strictly|stay|remain|use)\s+|(?<!\w)(?<!\w ))"
-    r"read[\s\-\u2010\u2011\u2013]+only(?=\s*(?:[.,!;:]|$|workspace|mode))|"
-    r"(?:no|without)\s+(?:any\s+)?(?:workspace\s+)?writes?|"
-    r"(?:do\s+not|don['\u2019]t|must\s+not|never)\s+(?:allow\s+)?"
-    r"(?:any\s+)?(?:workspace\s+)?writ(?:e|es|ing)|"
-    r"(?:do\s+not|don['\u2019]t)\s+(?:modify|change|edit)\s+"
-    r"(?:any\s+)?(?:workspace\s+)?files)\b"
-    r"|לסקירה בלבד|לקריאה\s+בלבד(?=\s*(?:[.,!;:]|$))|ללא\s+כתיבה|בלי\s+כתיבה|אל\s+תכתוב",
-    re.IGNORECASE,
-)
-
-
-_DRAFT_ONLY = re.compile(
-    r"\b(?:(?:draft|code)[ -]only|(?:do not|don['\u2019]t|never) (?:host|publish|deploy|share)|"
-    r"no (?:publishing|deployment|hosting))\b|טיוטה בלבד|אל תפרסם",
-    re.IGNORECASE,
-)
-
-
-_NO_SHELL = re.compile(
-    r"\b(?:review only|plan only|just answer|no (?:shell|commands?)|"
-    r"(?:without|never|do not|don['\u2019]t) (?:run(?:ning)?|execut(?:e|ing)|use|call) "
-    r"(?:any\s+)?(?:anything|this|that|commands?|bash|tools?))\b"
-    r"|\b(?:never|do not|don['\u2019]t)\s+(?:run|execute)\s+`"
-    r"|אל תריץ|בלי פקודות",
-    re.IGNORECASE,
-)
-
-
 def instruction_text(words: str) -> str:
-    """Leave quotations out of explicit restrictions and sharing evidence."""
+    """Leave quotations out of sharing evidence."""
     words = re.sub(r"(?<!\w)'[^'\n]*'(?!\w)", " ", words)
     return re.sub(r'“[^”]*”|"[^"]*"|\u2018[^\u2019]*\u2019', " ", words)
 
@@ -736,16 +705,6 @@ class Proof:
             )
         return replace(op, run=partial(self._call, op), concurrent=False)
 
-    def _limits(self, request: Request) -> str:
-        return instruction_text(self.task.get("constraints", "") + "\n" + request.words)
-
-    def read_only(self) -> bool:
-        """Explicit user restrictions also apply to hosted releases."""
-        words = instruction_text(
-            self.task.get("constraints", "") + "\n" + self.task.get("words", "")
-        )
-        return bool(_EXPLICIT_READ_ONLY.search(words) or _DRAFT_ONLY.search(words))
-
     def _continued_project(self) -> str:
         # The stored name was resolved against the earlier user turn. The immediately
         # preceding instruction can refer to it without repeating that name.
@@ -823,12 +782,11 @@ class Proof:
         if request is None:
             raise OperationRefusedError("There is no current request.")
         scope = self.change_check(request) if self.change_check else "CHANGE"
-        explicit_read_only = _EXPLICIT_READ_ONLY.search(self._limits(request))
         if name == "run_command":
             return self._checked_command(request, scope, args)
         destination = "output" if name in DOCUMENTS else "path"
         target = self.edits.root / str(args.get(destination, ""))
-        scope_allows_write = not explicit_read_only and (
+        scope_allows_write = self.task.get("no_changes") != "yes" and (
             scope in _CHANGES - {"SHELL"} or (scope == "SHELL" and name == "workspace_download")
         )
         inside = target.is_relative_to(self.edits.root) and ".." not in target.parts
@@ -856,7 +814,7 @@ class Proof:
     def _checked_command(
         self, request: Request, scope: str, args: dict[str, Any]
     ) -> dict[str, Any]:
-        if not _NO_SHELL.search(self._limits(request)):
+        if self.task.get("no_commands") != "yes":
             return self._command_mode(request, scope, args)
         self._add("run_command", args, None, "blocked").actual = "scope"
         self._save()
@@ -869,11 +827,7 @@ class Proof:
 
     def _command_mode(self, request: Request, scope: str, args: dict[str, Any]) -> dict[str, Any]:
         checked = dict(args)
-        if (
-            scope not in _CHANGES
-            or _EXPLICIT_READ_ONLY.search(self._limits(request))
-            or self.record.reviews
-        ):
+        if scope not in _CHANGES or self.task.get("no_changes") == "yes" or self.record.reviews:
             checked["read_only"] = True
         # A build, a package manager and Git also write outside the folder they run in (a root
         # lockfile, `.git`, caches), so naming a project does not confine them. Asking for it does.

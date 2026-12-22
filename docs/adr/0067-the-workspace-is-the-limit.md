@@ -11,7 +11,8 @@ HTTPS only, and limits on memory, processes, time, disk and usage. On top of tha
 the user could do inside the sandbox. After it read `package.json`, `npm install` had no network for the
 rest of the request. File tools refused `password-reset.tsx` and `.env`, although a command could open both.
 Git and SQLite were missing. Before a change the model checks what the user asked for, and a check that
-said no, or did not finish, refused commands and hid Bash until the user reworded the request.
+said no, or did not finish, refused commands and hid Bash until the user reworded the request. Lists of
+fixed phrases ("just answer", "read-only") did the same, which the product rules forbid.
 
 The owner decided on 2026-12-22 that Jarvis Web should do everything the terminal client can, limited
 only by each account's isolated environment.
@@ -53,6 +54,9 @@ around most of them. A setting would leave the default as it was. Permission mod
   project only when the user says nothing else may change (`only_project`): a root lockfile, `.git` and
   package caches lie outside the folder a command runs in. A project name the check made up is ignored. It
   used to drop the whole request.
+- **No phrase lists.** The user's own limits come from the same check: `no_commands` refuses commands,
+  `no_changes` keeps the workspace read-only, both in any wording or language. A draft is a verdict
+  without a site action, which nothing can release.
 
 **What stays.** An account sees only its own workspace. Host, LAN and loopback addresses, other accounts
 and the model key stay out of reach. Commands heard in PC audio or run from a schedule are refused. Text
@@ -68,6 +72,10 @@ from outside still cannot make a site public, act on Spotify, or save a memory o
   account's own. The host and other accounts are not reachable this way.
 - **Bad, accepted:** when the check cannot finish, a question can end in a file the user did not ask for.
   It stays in the workspace, where the user can delete it.
+- **Bad, accepted:** when the check cannot finish, code does not enforce a limit such as "run no
+  commands". The model still reads the user's words and is told to respect them.
+- **Bad, unmeasured:** how well the model reads these limits and the changed prompt. The tool benchmark
+  needs the live model and has not been run for this change.
 - **Bad, a gap:** text inside a picture is not kept, so a command copied from one is not recognized. The
   comparison holds the newest 200,000 characters a request read, so a page read before that is not compared.
   A file that a command or `workspace_download` brought in from the internet counts as the user's own.
