@@ -748,8 +748,12 @@ fn mixed_results_and_stream_rate_follow_the_saved_turn_only() -> Result<()> {
         });
         loop {
             let event = chat.events.recv_timeout(Duration::from_secs(4))?;
-            let delta =
-                event["type"] == "progress" && event["observed"] == true && !events.is_empty();
+            // The tool calls stream progress too. The rate is measured in the reply after them.
+            let done = events
+                .iter()
+                .filter(|e: &&Value| e["type"] == "tool")
+                .count();
+            let delta = event["type"] == "progress" && event["observed"] == true && done == 2;
             events.push(event);
             if delta {
                 seen.send(())?;
