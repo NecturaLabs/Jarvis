@@ -21,7 +21,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Final, Protocol
 from uuid import uuid4
 
 from jarvis import contract
@@ -51,7 +51,8 @@ COMPLETIONS = "/gateway/v1/chat/completions"
 USAGE = "/gateway/v1/usage"
 TEXTS: dict[str, str] = contract.TEXTS["gateway"]
 GATEWAY_ROUTES = frozenset({MODELS, COMPLETIONS, USAGE, *WEB_ROUTES})
-MAX_CALL_BODY: int = contract.LIMITS["model_call"]["bytes"]  # a conversation with its pictures
+_CALL: Final = contract.LIMITS["model_call"]
+MAX_CALL_BODY: int = _CALL["bytes"]  # a conversation with its pictures
 BODY_S = 60.0  # the whole body arrives within this
 WRITE_S = 30.0
 BUSY_RETRY_S = 2
@@ -218,27 +219,45 @@ def error(message: str, kind: str, **more: object) -> dict[str, object]:
     return {"error": {"message": message, "type": kind, **more}}
 
 
-def _holds_all(message: object) -> bool:
-    """Whether a message holds all that it shows.
+def _messages(raw: object) -> list[dict[str, Any]] | None:
+    """The messages of a call made anew from what each may hold, or None when one holds more.
 
-    Strata opens a path or an address in a message by itself, on the owner's PC and network. So a
-    picture is here as its own bytes, and what is neither text nor a picture does not pass.
+    The model server may open a path or an address in a message by itself, on the owner's PC and
+    network. So a picture is here as its own bytes, and nothing unknown goes on.
     """
-    if not isinstance(message, dict):
-        return False
-    content = message.get("content")
-    if not isinstance(content, list):
-        return content is None or isinstance(content, str)
-    return all(isinstance(part, dict) and _holds_itself(part) for part in content)
+    if not isinstance(raw, list) or not raw:
+        return None
+    messages = [known for message in raw if (known := _message(message)) is not None]
+    return messages if len(messages) == len(raw) else None
 
 
-def _holds_itself(part: dict[str, Any]) -> bool:
-    kind = part.get("type", "text")
-    if "image_url" not in part:
-        return kind == "text"
-    picture = part["image_url"]
-    url = picture.get("url") if isinstance(picture, dict) else None
-    return kind == "image_url" and isinstance(url, str) and url.startswith("data:image/")
+def _message(raw: object) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    message = {name: raw[name] for name in _CALL["message_fields"] if name in raw}
+    for name, value in message.items():
+        parts = {"content": _is_part, "tool_calls": _is_object}.get(name)
+        if isinstance(value, list) and parts is not None:
+            if not all(map(parts, value)):
+                return None
+        elif not (value is None or (isinstance(value, str) and name != "tool_calls")):
+            return None
+    return message
+
+
+def _is_object(value: object) -> bool:
+    return isinstance(value, dict)
+
+
+def _is_part(part: object) -> bool:
+    """Whether it is a text, or a picture that is here itself."""
+    match part:
+        case {"type": "text", "text": str(), **more}:
+            return not more
+        case {"type": "image_url", "image_url": {"url": str(url), **beside}, **more}:
+            return url.startswith("data:image/") and not beside and not more
+        case _:
+            return False
 
 
 def _counted_guess(body: dict[str, Any], pieces: int) -> Spent:
@@ -362,16 +381,19 @@ class Gateway:
     def prepared(self, body: dict[str, Any]) -> dict[str, Any] | None:
         """The call as it goes to Strata: the owner's model, nothing set of Strata, a capped reply.
 
-        None when it is no chat completion at all, or names a file or an address to open.
+        None when it is no chat completion at all, or holds what the model server might open.
         """
-        messages = body.get("messages")
-        if not isinstance(messages, list) or not messages or not all(map(_holds_all, messages)):
+        messages = _messages(body.get("messages"))
+        if messages is None:
             return None
-        sent = {
-            key: value
-            for key, value in body.items()
-            if key != "n" and not key.startswith("strata_")
-        }
+        sent = {name: body[name] for name in _CALL["fields"] if name in body}
+        sent["messages"] = messages
+        if (chosen := sent.get("chat_template_kwargs")) is not None:
+            known = chosen if isinstance(chosen, dict) else {}
+            fields = _CALL["template_fields"]
+            sent["chat_template_kwargs"] = {
+                name: known[name] for name in fields if isinstance(known.get(name), bool)
+            }
         model = self.chat.model
         sent["model"] = model.config.model
         if isinstance(effort := sent.get("reasoning_effort"), str):
@@ -385,14 +407,12 @@ class Gateway:
                 sent[key] = cap
         if sent.get("stream") is True:
             sent["stream_options"] = {"include_usage": True}
-        else:
-            sent.pop("stream_options", None)
         return sent
 
     def _complete(self, exchange: CompletionExchange, computer: Computer, used: Usage) -> None:
         try:
             body = self.prepared(exchange.read_json())
-        except ValueError, TimeoutError:
+        except ValueError, TimeoutError, RecursionError:
             body = None
         if body is None:
             exchange.answer(HTTPStatus.BAD_REQUEST, error(TEXTS["no_call"], "invalid_request"))

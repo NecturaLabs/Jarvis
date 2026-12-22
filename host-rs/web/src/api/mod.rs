@@ -6,6 +6,7 @@
 mod chats;
 mod files;
 pub mod gateway;
+mod known;
 mod oauth;
 mod own;
 mod owner;
@@ -48,8 +49,9 @@ use crate::{
     told::SignIn,
     workspace::{LARGEST_PREVIEW, download::Walks},
 };
+use known::Known;
 use oauth::{Exchange, Google};
-use room::{Patience, Place, Room};
+use room::{Patience, Place, Rooms};
 
 /// What every request may send.
 pub const LARGEST_BODY: usize = jarvis_contracts::LIMITS.at("json_body").at("bytes").whole();
@@ -374,7 +376,7 @@ pub struct Api {
     /// Where model calls go. Without it the Python server answers them.
     model: Option<gateway::model::Model>,
     under_way: Semaphore,
-    room: Arc<Room>,
+    room: Rooms,
     /// Threads that send downloads.
     downloads: Arc<Semaphore>,
     walks: Walks,
@@ -423,7 +425,7 @@ impl Api {
             link,
             model: accounts.model.map(TryInto::try_into).transpose()?,
             under_way: Semaphore::new(most),
-            room: Arc::default(),
+            room: Rooms::default(),
             downloads: Arc::new(Semaphore::new(most)),
             walks: Walks::default(),
             has_workspaces: AtomicBool::new(false),
@@ -431,20 +433,19 @@ impl Api {
     }
 
     /// Room for a body this large, or any of a computer: only for someone who may use the site now.
-    /// Otherwise the Python server says what is wrong. Without room there is an answer for the
-    /// account, and the body is read by neither.
+    /// Otherwise the Python server says what is wrong. Without room this is the account, and the
+    /// body is read by neither.
     pub async fn takes(
         self: &Arc<Self>,
         wanted: &Wanted,
         length: usize,
-    ) -> Result<Place, Option<Box<(Said, String)>>> {
+    ) -> Result<Place, Option<String>> {
         let is_from_computer = gateway::is_of_it(&wanted.path);
         let is_small = length <= LARGEST_BODY;
         if length == 0 || is_small && !is_from_computer {
             return Ok(Place::default());
         }
         let (api, wanted) = (Arc::clone(self), wanted.clone());
-        let path = wanted.path.clone();
         let admitted = spawn_blocking(move || {
             let call = wanted.call.as_ref()?;
             let account = if is_from_computer {
@@ -457,17 +458,22 @@ impl Api {
                 }
                 user.profile
             };
+            let room = if gateway::is_call(&wanted.path) {
+                &api.room.calls
+            } else {
+                &api.room.files
+            };
             let place = if is_small {
                 Some(Place::default())
             } else {
-                api.room.take(account.clone(), length)
+                room.enter(account.clone())
             };
             Some((place, account))
         });
         match admitted.await.ok().flatten() {
             None => Err(None),
             Some((Some(place), _)) => Ok(place),
-            Some((None, account)) => Err(Some(Box::new((gateway::no_room(&path), account)))),
+            Some((None, account)) => Err(Some(account)),
         }
     }
 
@@ -512,7 +518,14 @@ impl Api {
         let route = route(call.length.is_some(), &wanted.path).ok_or(Halt::HandOn)?;
         let body = match call.length {
             // What is not a plain object is for the Python server to refuse.
-            Some(_) => serde_json::from_slice(body).map_err(|_| Halt::HandOn)?,
+            Some(_) if body.len() <= LARGEST_BODY => {
+                serde_json::from_slice(body).map_err(|_| Halt::HandOn)?
+            }
+            // As values many small ones would take many times their bytes, in Python as well.
+            Some(_) => match Known::read(body, &files::FIELDS).and_then(Known::plain) {
+                Ok(body) => body,
+                Err(_) => return Ok(unreadable(&wanted.path)),
+            },
             None => Map::new(),
         };
         let asked = Asked {
