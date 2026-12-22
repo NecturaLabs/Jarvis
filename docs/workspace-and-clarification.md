@@ -126,7 +126,7 @@ on complex tasks because a small summary can still lose critical decisions.
    replacement passes validation. If summarization fails or the same oversized
    result refills the window, bound retries, retrieve a smaller excerpt and
    stop with a brief explanation if safe continuation is impossible.
-6. **Measure the result in Diagnostics.** Distinguish a trim, a successful
+6. **Measure the result.** Distinguish a trim, a successful
    summary and a failed attempt. Record the trigger, before and after counts,
    next-call input, summary cost and elapsed time. Mark estimates clearly.
    Keep summary text private.

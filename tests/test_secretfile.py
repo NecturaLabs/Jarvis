@@ -3,7 +3,7 @@
 import errno
 import os
 import stat
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
@@ -16,9 +16,6 @@ from jarvis.secretfile import (
     write_private,
     write_private_json,
 )
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def test_a_written_secret_is_private_in_a_private_folder(tmp_path: Path) -> None:
@@ -71,6 +68,18 @@ def test_a_secret_that_is_not_text_is_an_error_of_the_documented_kind(tmp_path: 
 
     with pytest.raises(OSError, match="not text"):
         read_private(path)
+
+
+def test_a_folder_in_a_secrets_place_is_refused_and_leaves_nothing_open(tmp_path: Path) -> None:
+    folder = tmp_path / "token"
+    folder.mkdir(mode=0o700)
+    before = len(list(Path("/proc/self/fd").iterdir()))
+
+    for _ in range(5):
+        with pytest.raises(PermissionError, match="regular file"):
+            read_private(folder)
+
+    assert len(list(Path("/proc/self/fd").iterdir())) == before
 
 
 def test_a_missing_secret_reads_as_none(tmp_path: Path) -> None:

@@ -142,10 +142,10 @@ for everyone. Both commands reset all four counters immediately.
 ### Signed-in devices
 
 **Settings → Account** lists the account's signed-in browsers and computers under **Devices**. The browser
-showing the list comes first, marked **(Current Device)**. Each of the others has **Sign out**, which ends that
-session, its waiting messages and its running reply. A browser is listed by its name and system ("Firefox on
-Linux"), read from its user agent when the page loads. Only those two words and the time it was last used are
-kept, in access.sqlite3, until the session ends.
+showing the list comes first, marked **(Current Device)**. Every other entry has **Sign out**. Signing out a
+browser also deletes its waiting messages and stops its running reply. A browser is listed by its name and system
+("Firefox on Linux"), read from its user agent when the page loads. The full user agent is not kept. The two names
+and the time the browser was last used are stored in `access.sqlite3` until the session ends.
 
 ### Computers signed in with `jarvis login`
 
@@ -897,8 +897,7 @@ reserve room for the answer. It keeps the current request, corrections, file ref
 and recent tool exchanges. It budgets the recent exchanges against a 30% target.
 Required instructions, conversation history and the latest exchange can exceed it.
 If the summary fails, the worker keeps the existing context while it fits and
-trims only as needed. Diagnostics shows the latest compaction in the open chat,
-including estimates and the next measured input when available.
+trims only as needed.
 
 When a long run clears old tool outputs to make room, Jarvis saves them in the workspace's
 `.tmp/tool-results/` folder (exposed read-only to `read_file` at `/tmp/tool-results/` via
@@ -1045,9 +1044,9 @@ motion, wider line spacing in replies and always-underlined links. **Settings �
 appear (**Streamed** word by word or **Blocks** a section at a time, also `/display`), what speaking during
 a reply does (**Steer** joins the reply, the default, or **Queue** waits for it), **Time Format** for the times on the
 page (`4:54 PM` by default, or `16:54`) and opt-in notifications for replies that finish in a background tab.
-Both sections are saved to the account with `POST /api/preferences` and come back with `/api/me`, so every browser
-shows the same choices. Another open page takes a change on when you return to it. A change made while the server is
-away is sent once it answers. Each browser still asks for its own permission to notify, and hands-free listening
+Both sections are saved to the account with `POST /api/preferences` and come back with `/api/me` and the
+status check, so every browser shows the same choices and an open page picks up a change within about 15 seconds.
+A change made while the server cannot be reached is sent once it answers. Each browser still asks for its own permission to notify, and hands-free listening
 stays with the browser it was turned on in. While a prompt runs, the
 browser tab title and favicon update to show progress and mark unread replies. The message field follows the direction of your text.
 When a draft wraps, it fills the width above the buttons. Select the name and effort level below a wrapped draft, such as **Jarvis High**, to open **Chat options**. The **+** button on the left attaches
@@ -1071,11 +1070,13 @@ The browser UI source lives in `webchat-ui/` (React, TypeScript, Tailwind CSS, V
 with Bun) and builds into `packages/jarvis-host/src/jarvis_host/webchat/ui/` via `bun run --cwd webchat-ui build`.
 
 **Settings → Diagnostics** opens with **Core**, the services behind Jarvis Web: the page itself, the AI model, web
-search, speech to text, spoken replies and the wake word. Each is **Available**, **Starting**, **On backup** (speech to
-text runs on this PC because the speech server is off) or **Unavailable**. The search and speech servers are asked for
-their health at most every 15 seconds, which searches and transcribes nothing. Below are the PC's processor,
-memory, graphics card and video memory as bars (blue, amber from 70% and red from 90%), how full the open chat's
-context is, the version and what is recorded. The page and its API name no model, address, path, key or other profile.
+search, speech to text, spoken replies and the wake word. Each is **Available** (green), **Degraded**
+(yellow) or **Unavailable** (red). The model is degraded while it loads or requests wait in line for it, and speech
+to text while the speech server is off and this PC does its work. Jarvis checks the search and speech servers at
+most every 15 seconds, without searching or transcribing anything. Below it, **Server hardware** shows as bars how busy the PC's processor
+and graphics card are and how much memory and video memory are in use (blue, amber from 70%, red from 90%). Then come
+the version, the terms of use and what is recorded. The page and its API name no
+AI or speech model, address, path, key or other profile.
 
 ## Rename or edit a workspace file
 

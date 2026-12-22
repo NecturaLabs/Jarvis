@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { DEFAULT_PREFS } from "../src/lib/preferences";
-import { accountPrefs, changedPrefs, stillUnsaved } from "../src/lib/preferenceSync";
+import { accountPrefs, changedPrefs, noteChange, readNote, sendUnsaved, stillUnsaved, writeNote } from "../src/lib/preferenceSync";
 
 const local = { ...DEFAULT_PREFS, theme: "dark" as const, textSize: "lg" as const, handsFree: true };
 
@@ -46,5 +46,37 @@ describe("settings follow the account", () => {
 
   test("a setting changed again while it was being saved is still sent", () => {
     expect(stillUnsaved({ theme: "light", textSize: "lg" }, { theme: "dark", textSize: "lg" })).toEqual({ theme: "light" });
+  });
+});
+
+describe("sending a change to the account", () => {
+  beforeEach(() => writeNote({ subject: "me", unsaved: {} }));
+
+  test("a save that fails stays noted and goes out the next time", async () => {
+    noteChange("me", { theme: "dark" });
+    await expect(sendUnsaved(() => "me", async () => { throw Error("offline"); })).rejects.toThrow("offline");
+    expect(readNote()?.unsaved).toEqual({ theme: "dark" });
+    const sent: unknown[] = [];
+    await sendUnsaved(() => "me", async (body) => sent.push(body));
+    expect(sent).toEqual([{ subject: "me", preferences: { theme: "dark" } }]);
+    expect(readNote()?.unsaved).toEqual({});
+  });
+
+  test("a change made during a save is sent after it", async () => {
+    noteChange("me", { theme: "dark" });
+    const sent: unknown[] = [];
+    await sendUnsaved(() => "me", async ({ preferences }) => {
+      if (sent.push(preferences) === 1) noteChange("me", { theme: "light" });
+    });
+    expect(sent).toEqual([{ theme: "dark" }, { theme: "light" }]);
+  });
+
+  test("nothing goes out for an account that is no longer signed in here", async () => {
+    noteChange("me", { theme: "dark" });
+    const sent: unknown[] = [];
+    await sendUnsaved(() => "them", async (body) => sent.push(body));
+    expect(sent).toEqual([]);
+    noteChange("them", { textSize: "lg" });
+    expect(readNote()).toEqual({ subject: "them", unsaved: { textSize: "lg" } });
   });
 });

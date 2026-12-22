@@ -70,6 +70,15 @@ def write_private(path: Path, data: str) -> None:
     write_atomic(path, data, 0o600)
 
 
+def _check_private(path: Path, status: os.stat_result) -> None:
+    if not stat.S_ISREG(status.st_mode) or not is_owner_uid(status.st_uid):
+        msg = f"{path} must be a regular file of your own"
+        raise PermissionError(msg)
+    if HAS_POSIX_PERMS and status.st_mode & 0o077:
+        msg = f"{path} must be private (chmod 600)"
+        raise PermissionError(msg)
+
+
 def read_private(path: Path) -> str | None:
     """Return the file's text, or None when it does not exist.
 
@@ -90,14 +99,12 @@ def read_private(path: Path) -> str | None:
             raise
         msg = f"{path} must not be a symbolic link"
         raise PermissionError(msg) from exc
+    try:  # before `fdopen`, which refuses a folder and leaves its descriptor open
+        _check_private(path, os.fstat(fd))
+    except OSError:
+        os.close(fd)
+        raise
     with os.fdopen(fd, "r", encoding="utf-8") as handle:
-        status = os.fstat(handle.fileno())
-        if not stat.S_ISREG(status.st_mode) or not is_owner_uid(status.st_uid):
-            msg = f"{path} must be a regular file of your own"
-            raise PermissionError(msg)
-        if HAS_POSIX_PERMS and status.st_mode & 0o077:
-            msg = f"{path} must be private (chmod 600)"
-            raise PermissionError(msg)
         try:
             return handle.read()
         except UnicodeDecodeError as exc:

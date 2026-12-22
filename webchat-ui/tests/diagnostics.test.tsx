@@ -4,8 +4,7 @@ import { DiagnosticsSettings, loadOf } from "../src/components/DiagnosticsSettin
 import type { DiagnosticsData } from "../src/types";
 
 const data: DiagnosticsData = {
-  services: [{ id: "web", state: "available" }, { id: "model", state: "starting" }, { id: "hearing", state: "backup" }],
-  context: 1000,
+  services: [{ id: "web", state: "available" }, { id: "model", state: "unavailable" }, { id: "hearing", state: "degraded" }],
   hardware: {
     cpu: { name: "Fixture CPU", percent: 12, cores: 8 },
     ram: { used: 3 * 1024 ** 3, total: 4 * 1024 ** 3 },
@@ -15,16 +14,15 @@ const data: DiagnosticsData = {
   terms: "1",
   version: "1.0.0",
 };
-const page = (context: number | null = null) => renderToStaticMarkup(<DiagnosticsSettings data={data} errorText=""
-  contextState={context === null ? null : { used: context, window: 1000, turns: 1 }} />);
+const page = () => renderToStaticMarkup(<DiagnosticsSettings data={data} errorText="" />);
 
 describe("Diagnostics", () => {
   test("each service says its state in words", () => {
-    expect(page().replace(/<[^>]+>/g, "|")).toMatch(/Jarvis Web\|.*Available\|.*AI model\|.*Starting\|.*Speech to text\|.*On backup/);
+    expect(page().replace(/<[^>]+>/g, "|")).toMatch(/Jarvis Web\|.*Available\|.*AI model\|.*Unavailable\|.*Speech to text\|.*Degraded/);
   });
 
   test("when Jarvis stops answering, the last reading is not shown as current", () => {
-    const markup = renderToStaticMarkup(<DiagnosticsSettings data={data} errorText="Could not load." contextState={null} />);
+    const markup = renderToStaticMarkup(<DiagnosticsSettings data={data} errorText="Could not load." />);
     expect([...markup.matchAll(/data-state="(\w+)"/g)].map(([, state]) => state)).toEqual(["unavailable", "unknown", "unknown"]);
   });
 
@@ -36,12 +34,6 @@ describe("Diagnostics", () => {
 
   test("a part that was not measured says so and has no bar", () => {
     expect(page()).toContain("Not measured");
-  });
-
-  test("the chat's context is not coloured as a load", () => {
-    const markup = page(950);
-    expect(markup).toContain("950 of 1,000");
-    expect(markup.match(/data-load=/g)).toHaveLength(3);
   });
 
   test("leaves the workspace's size out", () => {

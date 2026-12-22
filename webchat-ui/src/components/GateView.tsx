@@ -60,7 +60,8 @@ export function GateView({
 
   return (
     <div className="grid h-dvh grid-rows-[auto_minmax(0,1fr)] bg-background text-foreground">
-      <header className="flex min-h-12 items-center justify-end gap-3 px-3 pt-[max(0.35rem,env(safe-area-inset-top))] pb-1.5 sm:min-h-14 sm:px-5 sm:py-2">
+      <header className="flex min-h-12 items-center gap-3 px-3 pt-[max(0.35rem,env(safe-area-inset-top))] pb-1.5 sm:min-h-14 sm:px-5 sm:py-2">
+        <span className="wordmark me-auto ps-1.5" translate="no">Jarvis</span>
         {isLocal ? <Badge variant="accent">Local preview</Badge> : null}
         <Button variant="ghost" size="icon" onClick={onOpenAppearance} aria-label="Appearance" title="Appearance" className="hit-expand">
           <Contrast className="size-4" aria-hidden="true" />
@@ -73,7 +74,6 @@ export function GateView({
         className="flex min-h-0 flex-col overflow-y-auto overscroll-contain border-border bg-surface pb-[env(safe-area-inset-bottom)] sm:mx-2.5 sm:mb-2.5 sm:rounded-2xl sm:border"
       >
         <section className="gate-stage m-auto flex w-full max-w-[33rem] flex-col items-center gap-3 px-5 py-6 text-center sm:gap-3.5 sm:py-10">
-          <img src="/mark.svg" alt="" width={48} height={48} className="gate-mark block shrink-0 sm:size-14" />
           <h1 className="font-display text-[1.75rem] font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
             {offline ? "You’re offline" : title}
           </h1>

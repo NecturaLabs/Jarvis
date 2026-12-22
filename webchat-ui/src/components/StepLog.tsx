@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Copy } from "lucide-react";
+import { Check, ChevronRight, Copy, LoaderCircle } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 import { isActivityNote, STEP_RESULT, stepName } from "@/lib/operationActivity";
 import { formatDuration, languageDir, replyLabels, type ReplyLanguage } from "@/lib/replyLanguage";
@@ -9,17 +9,6 @@ import { cn } from "@/lib/utils";
 import type { StepItem } from "@/types";
 
 const PEEK_LINES = 2;
-
-/** Jarvis's mark without its tile: the ring, its centre and the orbiting dot. */
-export function JarvisMark({ className, live = false }: { className?: string; live?: boolean }) {
-  return (
-    <svg aria-hidden="true" viewBox="12 12 28 28" fill="none" className={cn("step-mark", live && "step-mark-live", className)}>
-      <circle cx="26" cy="26" r="11.75" stroke="currentColor" strokeWidth="2.6" />
-      <circle cx="26" cy="26" r="3.9" fill="currentColor" />
-      <circle className="step-mark-orbit" cx="34.3" cy="17.7" r="3.4" fill="currentColor" />
-    </svg>
-  );
-}
 
 function lines(text: string): string[] {
   return text.replace(/\n+$/u, "").split("\n");
@@ -218,7 +207,7 @@ export function ThinkingStatus({ lang = "en" }: { lang?: ReplyLanguage }) {
   const seconds = Math.floor((now - began) / 1000);
   return (
     <div role="status" className="step-status" dir={languageDir(lang)}>
-      <JarvisMark className="step-glyph" live />
+      <LoaderCircle className="step-glyph step-spinner" aria-hidden="true" />
       <span lang={lang}>{replyLabels(lang).thinking}</span>
       {/* The time ticks every second: kept out of the status, so it is not read out each time. */}
       <span className="step-status-time" lang={lang} aria-hidden="true">{formatDuration(seconds, lang)}</span>
@@ -271,7 +260,7 @@ export function RunStatus({ live, stepRunning, lang = "en", calls = 0, phase, re
   const localized = thinking && !live.compacting && live.queuedPlace === null;
   return (
     <div className="step-status min-w-0 flex-1 px-1" dir="ltr">
-      <JarvisMark className="step-glyph shrink-0" live={!reduceMotion} />
+      <LoaderCircle className={cn("step-glyph shrink-0", !reduceMotion && "step-spinner")} aria-hidden="true" />
       <span role="status" className="min-w-0 text-sm font-medium" dir="auto" lang={localized ? lang : "en"}>{label}</span>
       <span className="inline-flex shrink-0 items-center gap-2 text-xs tabular-nums">
         <span aria-hidden="true">{elapsedWords(worked)}</span>

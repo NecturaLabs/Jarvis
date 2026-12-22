@@ -289,9 +289,8 @@ export interface ProfileSettingsData {
 export interface DiagnosticsData {
   services: {
     id: "web" | "model" | "search" | "hearing" | "voice" | "wake";
-    state: "available" | "starting" | "backup" | "unavailable";
+    state: "available" | "degraded" | "unavailable";
   }[];
-  context?: number | null;
   hardware?: {
     cpu?: { name?: string; percent?: number; temp_c?: number; cores?: number; threads?: number };
     ram?: { used?: number; total?: number };

@@ -1,15 +1,13 @@
 import * as React from "react";
-import { Check, CircleHelp, CircleX, LoaderCircle, TriangleAlert } from "lucide-react";
+import { Check, CircleHelp, CircleX, TriangleAlert } from "lucide-react";
 import { DiagnosticsSkeleton } from "@/components/ui/skeleton";
-import { NBSP, formatGiB, numberFormat } from "@/lib/api";
-import { cn, keepUnits } from "@/lib/utils";
-import type { ContextState, DiagnosticsData } from "@/types";
+import { NBSP, formatGiB } from "@/lib/api";
+import { cn } from "@/lib/utils";
+import type { DiagnosticsData } from "@/types";
 
 export interface DiagnosticsProps {
   data: DiagnosticsData | null;
   errorText: string;
-  contextState: ContextState | null;
-  compaction?: string;
 }
 
 function Fact({ label, value, bad, sub }: {
@@ -32,22 +30,20 @@ function Fact({ label, value, bad, sub }: {
 /** How hard a part of the machine works, in the three steps its bar is coloured by. */
 export const loadOf = (percent: number) => (percent >= 90 ? "high" : percent >= 70 ? "mid" : "low");
 
-/** Something that fills up: its share at a glance, and what it is out of beneath. Only a machine's bar takes a load's colour. */
-function Meter({ label, percent, value, about, machine }: {
+/** A part of the machine: how busy or full it is at a glance, and what it is beneath. */
+function Meter({ label, percent, about }: {
   label: string;
   /** Null when it could not be read; the bar is then left out. */
   percent: number | null;
-  value?: string;
   about?: string;
-  machine?: boolean;
 }) {
   const share = percent === null ? null : Math.min(100, Math.max(0, percent));
   return (
     <div className="meter">
       <dt>{label}</dt>
-      <dd>{value ?? (share === null ? "Not measured" : `${Math.round(share)}%`)}</dd>
+      <dd>{share === null ? "Not measured" : `${Math.round(share)}%`}</dd>
       {share === null ? null : (
-        <dd className="usage-track" aria-hidden="true"><span data-load={machine ? loadOf(share) : undefined} style={{ width: `${share}%` }} /></dd>
+        <dd className="usage-track" aria-hidden="true"><span data-load={loadOf(share)} style={{ width: `${share}%` }} /></dd>
       )}
       {about ? <dd className="setting-about">{about}</dd> : null}
     </div>
@@ -75,8 +71,7 @@ const SERVICES: Record<DiagnosticsData["services"][number]["id"], string> = {
 };
 const STATES = {
   available: { word: "Available", Icon: Check },
-  starting: { word: "Starting", Icon: LoaderCircle },
-  backup: { word: "On backup", Icon: TriangleAlert },
+  degraded: { word: "Degraded", Icon: TriangleAlert },
   unavailable: { word: "Unavailable", Icon: CircleX },
   unknown: { word: "Unknown", Icon: CircleHelp },
 };
@@ -107,37 +102,28 @@ const joined = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(
 function Hardware({ cpu, ram, gpu }: NonNullable<DiagnosticsData["hardware"]>) {
   return (
     <section className="meters">
-      <h4 className="setting-group">Hardware</h4>
+      <h4 className="setting-group">Server hardware</h4>
       <dl>
-        {cpu ? <Meter machine label="CPU" percent={percentOf(cpu)}
+        {cpu ? <Meter label="CPU" percent={percentOf(cpu)}
           about={joined(cpu.name, cpu.cores ? `${cpu.cores}${NBSP}cores` : "", heat(cpu))} /> : null}
-        {ram?.total ? <Meter machine label="RAM" percent={shareOf(ram.used, ram.total)} about={memory(ram.used, ram.total)} /> : null}
-        {gpu ? <Meter machine label="GPU" percent={percentOf(gpu)} about={joined(gpu.name, heat(gpu))} /> : null}
-        {gpu?.vram_total ? <Meter machine label="VRAM" percent={shareOf(gpu.vram_used, gpu.vram_total)} about={memory(gpu.vram_used, gpu.vram_total)} /> : null}
+        {ram?.total ? <Meter label="RAM" percent={shareOf(ram.used, ram.total)} about={memory(ram.used, ram.total)} /> : null}
+        {gpu ? <Meter label="GPU" percent={percentOf(gpu)} about={joined(gpu.name, heat(gpu))} /> : null}
+        {gpu?.vram_total ? <Meter label="VRAM" percent={shareOf(gpu.vram_used, gpu.vram_total)} about={memory(gpu.vram_used, gpu.vram_total)} /> : null}
       </dl>
     </section>
   );
 }
 
-export function DiagnosticsSettings({ data, errorText, contextState, compaction }: DiagnosticsProps) {
+export function DiagnosticsSettings({ data, errorText }: DiagnosticsProps) {
   if (!data) return errorText ? <p role="alert" className="text-sm text-error-text">{errorText}</p> : <DiagnosticsSkeleton />;
-  const { context, services, hardware, recorded } = data;
-  const used = contextState?.window ? contextState.used : null;
+  const { services, hardware, recorded } = data;
   return (
     <div className="settings-groups">
       <Core services={services} stale={Boolean(errorText)} />
       {hardware ? <Hardware {...hardware} /> : null}
-      {context && used !== null ? (
-        <section>
-          <h4 className="setting-group">This chat</h4>
-          <dl className="m-0"><Meter label="Context" percent={(used / context) * 100}
-            value={`${contextState?.estimated && used > 0 ? "About " : ""}${numberFormat.format(used)} of ${numberFormat.format(context)}${NBSP}tokens`}
-            about={compaction ? keepUnits(`Last compaction: ${compaction}`) : undefined} /></dl>
-        </section>
-      ) : null}
       <Facts title="About">
         <Fact label="Jarvis version" value={data.version} />
-        <Fact label="Terms of use" value={`${data.terms}, accepted`} />
+        <Fact label="Terms of use" value={`Version ${data.terms}, accepted`} />
         <Fact label="Recorded" value={listed(["messages", recorded.images && "attached images", "replies", "steps", recorded.speech && "voice recordings", recorded.speech && "spoken replies"])} />
       </Facts>
     </div>

@@ -469,8 +469,14 @@ class AuthStore(BrowserSessions):
                     "UPDATE email_account SET last_seen_at = ? WHERE principal = ?",
                     (now, row[0]),
                 )
-            if row and row[6] is not None and now - int(row[6]) >= LAST_SEEN_INTERVAL:
-                db.execute("UPDATE session_browser SET seen = ? WHERE token = ?", (now, key))
+            if row and now - int(row[6] or 0) >= LAST_SEEN_INTERVAL:
+                # A session from before browsers were named gets its name when its page next loads.
+                db.execute(
+                    "INSERT INTO session_browser VALUES (?, '', '', ?) "
+                    "ON CONFLICT(token) DO UPDATE SET seen = excluded.seen",
+                    (key, now),
+                )
+                db.execute("DELETE FROM email_session WHERE expires <= ?", (now,))
         return (
             Identity(row[0], row[1], row[2], bool(row[3]), linked_profile=row[4]) if row else None
         )

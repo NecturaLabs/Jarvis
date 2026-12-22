@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
     from jarvis_host.webchat.chat import ChatService
 
-type State = Literal["available", "starting", "backup", "unavailable"]
+type State = Literal["available", "degraded", "unavailable"]
 CHECK_EVERY_S: Final = 15.0
 
 
@@ -34,10 +34,10 @@ class ServiceMonitor:
         """Return each service this site has with its state, in the order the page lists them."""
         model = chat.model_status()
         states: dict[str, State] = {"web": "available", "model": "unavailable"}
-        if model.reachable and model.state == "loading":
-            states["model"] = "starting"
-        elif model.reachable and model.state not in {"failed", "unloaded"}:
-            states["model"] = "available"
+        if model.reachable and model.state not in {"failed", "unloaded"}:
+            # Everyone shares the model: a line for it means slower replies, as does its loading.
+            slow = model.state == "loading" or chat.line("")["waiting"]
+            states["model"] = "degraded" if slow else "available"
         states |= self._elsewhere(chat)
         if speech := chat.speech:
             states["voice"] = "available" if speech.can_speak() else "unavailable"

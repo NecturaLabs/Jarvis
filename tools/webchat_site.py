@@ -23,6 +23,7 @@ UI = Path(__file__).resolve().parents[1] / "packages/jarvis-host/src/jarvis_host
 FONT_ASSETS = (
     "schibsted-grotesk-latin.woff2",
     "schibsted-grotesk-latin-ext.woff2",
+    "young-serif-jarvis.woff2",
     "ibm-plex-sans-latin.woff2",
     "ibm-plex-sans-latin-ext.woff2",
     "ibm-plex-sans-hebrew-400.woff2",

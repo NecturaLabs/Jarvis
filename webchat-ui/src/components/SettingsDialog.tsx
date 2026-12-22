@@ -200,7 +200,7 @@ function ConnectionRow({ name, about, connected, children }: {
     <div className="setting-row">
       <div className="min-w-0">
         <p className="setting-name">
-          {name}{connected ? <> <span className="state" data-state="available"><Check aria-hidden="true" />Connected</span></> : null}
+          {name}{connected ? <> <span className="state"><Check aria-hidden="true" />Connected</span></> : null}
         </p>
         <p className="setting-about">{about}</p>
       </div>

@@ -453,7 +453,7 @@ def test_diagnostics_show_each_service_but_no_model_name_or_path(site: tuple[Ser
         ("voice", "available"),
         ("wake", "unavailable"),
     ]
-    assert set(report) == {"version", "services", "context", "recorded", "hardware", "terms"}
+    assert set(report) == {"version", "services", "recorded", "hardware", "terms"}
     assert "fixture-model" not in body.decode()
     assert report["recorded"] == {"transcripts": True, "speech": True, "images": False}
     assert str(server.site.root) not in body.decode()
@@ -582,6 +582,7 @@ def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
         ("google-signin", "png"),
         ("schibsted-grotesk-latin", "woff2"),
         ("schibsted-grotesk-latin-ext", "woff2"),
+        ("young-serif-jarvis", "woff2"),
         ("ibm-plex-sans-latin", "woff2"),
         ("ibm-plex-sans-latin-ext", "woff2"),
         ("ibm-plex-sans-hebrew-400", "woff2"),
@@ -609,12 +610,14 @@ def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
             "theme",
             "ibm-plex-sans-latin",
             "schibsted-grotesk-latin",
+            "young-serif-jarvis",
         }:
             assert f'"/{hashed_name}"' in terms_html
     chat_css = next(tmp_path.glob("chat.*.css")).read_text()
     for font_prefix in (
         "schibsted-grotesk-latin",
         "schibsted-grotesk-latin-ext",
+        "young-serif-jarvis",
         "ibm-plex-sans-latin",
         "ibm-plex-sans-latin-ext",
         "ibm-plex-sans-hebrew-400",
@@ -1315,7 +1318,6 @@ def test_send_reports_tps_and_context_window_in_done_and_me(tmp_path: Path) -> N
             assert replay["timings"] == saved["timings"]
             assert done["context"] == {"used": 150, "window": 32768, "turns": 1}
             diag = client.get("/api/diagnostics").json()
-            assert diag["context"] == 32768
             assert set(diag["hardware"]) == {"cpu", "ram", "gpu"}
             assert "name" in diag["hardware"]["cpu"]
             assert "total" in diag["hardware"]["ram"]
@@ -2955,9 +2957,9 @@ def test_profile_change_accepts_4000_char_personality_and_keeps_jarvis_name(
 
 @pytest.mark.parametrize(
     ("answers", "here", "state"),
-    [(True, False, "available"), (False, True, "backup"), (False, False, "unavailable")],
+    [(True, False, "available"), (False, True, "degraded"), (False, False, "unavailable")],
 )
-def test_speech_to_text_says_when_it_runs_on_the_backup(
+def test_speech_to_text_is_degraded_without_its_server(
     monkeypatch: pytest.MonkeyPatch, *, answers: bool, here: bool, state: str
 ) -> None:
     monkeypatch.setattr(SpeechServer, "answers", lambda _self: answers)
@@ -2970,7 +2972,7 @@ def test_speech_to_text_says_when_it_runs_on_the_backup(
     ("status", "state"),
     [
         (ModelStatus(reachable=True, latency_ms=1, state="loaded"), "available"),
-        (ModelStatus(reachable=True, latency_ms=1, state="loading"), "starting"),
+        (ModelStatus(reachable=True, latency_ms=1, state="loading"), "degraded"),
         (ModelStatus(reachable=True, latency_ms=1, state="unloaded"), "unavailable"),
         (ModelStatus(reachable=True, latency_ms=1, state="failed"), "unavailable"),
         (ModelStatus(reachable=False, latency_ms=1), "unavailable"),
@@ -2982,6 +2984,14 @@ def test_the_model_service_follows_the_model(
     chat = ChatService(_model())
     monkeypatch.setattr(ChatService, "model_status", lambda _self: status)
     assert ServiceMonitor().report(chat)[1] == {"id": "model", "state": state}
+
+
+def test_a_line_for_the_model_is_degraded_performance(monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded = ModelStatus(reachable=True, latency_ms=1, state="loaded")
+    monkeypatch.setattr(ChatService, "model_status", lambda _self: loaded)
+    monkeypatch.setattr(ChatService, "line", lambda _self, _profile: {"waiting": 2})
+    report = ServiceMonitor().report(ChatService(_model()))
+    assert report[1] == {"id": "model", "state": "degraded"}
 
 
 def test_services_elsewhere_are_asked_once_in_a_while(monkeypatch: pytest.MonkeyPatch) -> None:

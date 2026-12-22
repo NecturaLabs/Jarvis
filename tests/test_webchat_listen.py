@@ -945,6 +945,7 @@ def test_wake_client_filters_silence_and_resumes_after_transcription(
     errors: list[str] = []
     ready = threading.Event()
     frames: list[bytes] = []
+    frames_at_wake: list[int] = []
     model = tmp_path / "vad.onnx"
     model.write_bytes(b"fixture")
     monkeypatch.setattr(vad, "SILERO_VAD_SHA256", hashlib.sha256(model.read_bytes()).hexdigest())
@@ -978,6 +979,8 @@ def test_wake_client_filters_silence_and_resumes_after_transcription(
 
     def heard(phrase: str) -> None:
         assert phrase == "hey jarvis"
+        # Counted now: once the turn ends, a frame still on its way is listened to again.
+        frames_at_wake.append(len(frames))
         feed[0](LOUD.tobytes() * 25 + QUIET.tobytes() * 18)
 
     def done(text: str) -> None:
@@ -1001,7 +1004,7 @@ def test_wake_client_filters_silence_and_resumes_after_transcription(
     assert states[:3] == ["listening", "hearing", "listening"]
     assert states[-1] == "off"
     assert final == ["play some jazz"]
-    assert len(frames) == 1
+    assert frames_at_wake == [1]
     assert inference.run.call_count == 52
     assert not client.running
 

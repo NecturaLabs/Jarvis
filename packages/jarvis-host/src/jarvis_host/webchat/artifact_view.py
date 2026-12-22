@@ -160,8 +160,8 @@ def _page_shell(title: str, body: str, *, header_right: str = "") -> bytes:
         "<body>\n"
         '  <div class="doc-shell">\n'
         '    <header class="doc-bar">\n'
-        '      <span class="brand"><img src="/mark.svg" alt="" width="28" height="28">'
-        '<span translate="no">Jarvis Artifact</span></span>\n'
+        '      <span class="brand"><span class="wordmark" translate="no">Jarvis</span>'
+        "Artifact</span>\n"
         f"      {header_right}\n"
         "    </header>\n"
         '    <main class="document" tabindex="-1">\n'

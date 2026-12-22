@@ -55,7 +55,7 @@ function ProfileFixture() {
       personality={{ data, error: "", onRetry: noop, onSave: async (payload) => setData((prev) => ({ ...prev, ...payload })) }}
       account={{ profile: { name: "Fixture", avatar: "", owner: false, local: false, sandbox: false }, loading: false, linkingProvider: null, spotifyEnabled: false, spotifyLinked: false, statusText: "",
         statusTone: "", disconnecting: false, onLinkProvider: noop, onDisconnectSpotify: noop }}
-      diagnostics={{ data: null, errorText: "", contextState: null }} />
+      diagnostics={{ data: null, errorText: "" }} />
   </>;
 }
 
@@ -135,7 +135,7 @@ const tests = {
         prefs={DEFAULT_PREFS} onPrefs={noop} personality={{ data: sample, error: "", onRetry: noop, onSave: async () => {} }}
         account={{ profile: { name: "Fixture", avatar: "", owner: false, local: false, sandbox: false }, loading: false, linkingProvider: null, spotifyEnabled: false,
           spotifyLinked: false, statusText: "", statusTone: "", disconnecting: false, onLinkProvider: noop, onDisconnectSpotify: noop }}
-        diagnostics={{ data: null, errorText: "", contextState: null }} />;
+        diagnostics={{ data: null, errorText: "" }} />;
     }
     root.render(<Fixture />);
     const seen = (selector: string) => Boolean(document.querySelector<HTMLElement>(selector)?.offsetParent);

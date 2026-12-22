@@ -134,12 +134,15 @@ class Caller:
 
 
 def end_session(caller: Caller) -> None:
-    """Sign one browser out: its waiting messages and its running reply end with it."""
+    """Sign one browser out: its waiting messages and its running reply end with it.
+
+    The session closes first, so nothing it sends meanwhile outlives the sign-out.
+    """
+    if store := caller.site.auth_store:
+        store.close_key(caller.session)
     chat = caller.site.chat
     chat.queues.drop_session(caller.folder, caller.session)
     chat.stop_session(caller.profile, caller.session)
-    if store := caller.site.auth_store:
-        store.close_key(caller.session)
 
 
 def _revoke(caller: Caller, device: object) -> Reply:

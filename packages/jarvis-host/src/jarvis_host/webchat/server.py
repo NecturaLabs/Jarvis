@@ -312,7 +312,6 @@ class Handler(HttpHandler):
         return {
             "version": __version__,
             "services": self._site.services.report(chat),
-            "context": chat.model_status().context,
             "recorded": {
                 "transcripts": True,
                 "speech": chat.speech is not None,
@@ -469,7 +468,11 @@ class Handler(HttpHandler):
     def _read_for(self, user: Identity, path: str, query: str) -> None:
         account = self._profile(user)
         if path == "/api/usage" and query == "status=1":
-            extra: dict[str, object] = {"status": self._status(), "subject": self._subject(user)}
+            extra: dict[str, object] = {
+                "status": self._status(),
+                "subject": self._subject(user),
+                "preferences": webprefs.read(self._history(account).file.parent),
+            }
             self._json(*accounts.usage_page(self._site.usage_store(), account, extra))
             return
         if path in accounts.READS:
@@ -1058,7 +1061,7 @@ class Handler(HttpHandler):
             "/api/access/revoke": lambda: self._revoke_access(user, body),
             "/api/speak": lambda: self._speak(profile, body),
             webprefs.ROUTE: lambda: self._json(
-                *webprefs.reply(self._history(profile).file.parent, body)
+                *webprefs.reply(self._history(profile).file.parent, body, self._subject(user))
             ),
             "/api/run/follow": lambda: self._follow_run(profile, body),
             "/api/chats/rename": lambda: self._json(*rename_chat(self._history(profile), body)),

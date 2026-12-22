@@ -58,3 +58,26 @@ export function accountPrefs(
   const unsaved = others || !note ? {} : note.unsaved;
   return { prefs: { ...fresh, handsFree: !others && local.handsFree, ...saved, ...unsaved }, unsaved };
 }
+
+/** Note a change this account made, to be sent. What an earlier account here left unsent is dropped. */
+export function noteChange(subject: string, changed: AccountPrefs): void {
+  const note = readNote();
+  writeNote({ subject, unsaved: { ...(note?.subject === subject ? note.unsaved : {}), ...changed } });
+}
+
+/**
+ * Send what the account has not got yet, until nothing is left. `account` is asked before each send:
+ * null, or another one, ends it. A send that fails throws, and what it carried stays noted.
+ */
+export async function sendUnsaved(
+  account: () => string | null,
+  post: (body: { subject: string; preferences: AccountPrefs }) => Promise<unknown>,
+): Promise<void> {
+  for (;;) {
+    const note = readNote();
+    if (!note || note.subject !== account() || Object.keys(note.unsaved).length === 0) return;
+    await post({ subject: note.subject, preferences: note.unsaved });
+    const now = readNote();
+    if (now?.subject === note.subject) writeNote({ ...now, unsaved: stillUnsaved(now.unsaved, note.unsaved) });
+  }
+}

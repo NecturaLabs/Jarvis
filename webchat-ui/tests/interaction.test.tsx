@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { StepLog } from "../src/components/StepLog";
-import { compactionFacts, compactionNote } from "../src/lib/operationActivity";
+import { compactionNote } from "../src/lib/operationActivity";
 import { readQueue, sameQueue, sendNowAnswer } from "../src/lib/queueView";
 import * as runState from "../src/lib/runState";
 
@@ -43,8 +43,8 @@ test("Web activity uses the existing mark and successful reads use the existing 
   const { RunStatus } = await import("../src/components/StepLog");
   const html = renderToStaticMarkup(<RunStatus live={{ startedAt: Date.now(), queuedPlace: null, modelBusySince: null }}
     stepRunning={false} calls={3} reduceMotion />);
-  expect(html).toContain("step-mark");
-  expect(html).not.toContain("step-mark-live");
+  expect(html).toContain("step-glyph");
+  expect(html).not.toContain("step-spinner");
   expect(html).toContain("3 steps");
   const read = { action: "read", label: "Reading file", status: "done" as const };
   const group = renderToStaticMarkup(<StepLog steps={[read, read]} />);
@@ -84,9 +84,7 @@ test("the empty idle box has no action and an attachment keeps Send enabled", as
   }
 });
 
-test("compaction diagnostics distinguish failure and omit private summary text", () => {
+test("a failed compaction says so", () => {
   const event = { type: "compacted", failed: true, before: 5000, after: 5000, elapsed_ms: 1200, summary: "private" } as const;
-  expect(compactionFacts(event)).toBe("Summary failed, about 5,000 to 5,000 tokens, 1.2 s");
   expect(compactionNote(5000, 5000, event).label).toContain("failed");
-  expect(compactionFacts({ trimmed: true })).toBe("Trim");
 });

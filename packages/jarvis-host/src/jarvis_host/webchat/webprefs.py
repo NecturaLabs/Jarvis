@@ -64,8 +64,13 @@ def change(root: Path, chosen: object) -> dict[str, object]:
     return kept
 
 
-def reply(root: Path, body: dict[str, object]) -> Reply:
-    """Answer the page's change to the account's settings."""
+def reply(root: Path, body: dict[str, object], subject: str | None) -> Reply:
+    """Answer the page's change to the settings of the account it showed, `subject`.
+
+    A page left open while another account signed in still shows the first one's settings.
+    """
+    if body.get("subject") != subject:
+        return {"error": "Another account is signed in now. Reload the page."}, 409
     try:
         return {"preferences": change(root, body.get("preferences"))}, 200
     except ValueError:

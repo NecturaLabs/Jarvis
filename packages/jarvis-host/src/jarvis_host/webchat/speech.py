@@ -792,15 +792,15 @@ class Speech:
             or _voice_files(self.cfg)
         )
 
-    def hearing(self) -> Literal["available", "backup", "unavailable"]:
-        """Whether speech becomes text now; "backup" is this PC while the speech server is off."""
+    def hearing(self) -> Literal["available", "degraded", "unavailable"]:
+        """Whether speech becomes text now; "degraded" is here, while the speech server is off."""
         here = self.transcribe is not None or shutil.which("voxtype") is not None
         if self.cfg.audio.speech_server:
             from jarvis_host.audio.speechserver import SpeechServer  # ruff: ignore[import-outside-top-level] - the audio stack, loaded only when speech is used
 
             if SpeechServer(self.cfg.audio.speech_server).answers():
                 return "available"
-            return "backup" if here else "unavailable"
+            return "degraded" if here else "unavailable"
         return "available" if here else "unavailable"
 
 

@@ -1,9 +1,10 @@
 """Each account's Usage page and the owner's Accounts page (ADR 0061)."""
 
 import hashlib
+import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -19,6 +20,7 @@ from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Ide
 from jarvis_host.webchat.browsers import browser_of
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import DeviceStore, Tokens
+from jarvis_host.webchat.queue import Queues
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.usage import PAUSED, Spent, UsageStore
@@ -346,16 +348,38 @@ def test_signing_out_another_browser_ends_only_that_session(running: Running) ->
         assert page.get("/api/chats").status_code == 200
 
 
+def test_a_browser_is_signed_out_before_its_messages_are_dropped(
+    running: Running, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Closed last, it could queue a message after the drop, and that would still be sent."""
+    phone = _second_browser(running, TESTER)
+    still_in: list[int] = []
+
+    def drop(*_args: object) -> None:
+        with running.page(phone) as other:
+            still_in.append(other.get("/api/chats").status_code)
+
+    monkeypatch.setattr(Queues, "drop_session", drop)
+    with running.page(running.tester_cookie) as page:
+        devices = page.get("/api/devices").json()["devices"]
+        chosen = next(d["id"] for d in devices if d["kind"] == "browser" and not d["current"])
+        assert page.post("/api/devices/revoke", json={"id": chosen}).status_code == 200
+    assert still_in == [401]
+
+
 @pytest.mark.usefixtures("ready")
 def test_web_settings_follow_the_account_and_no_one_else(running: Running) -> None:
     second = _second_browser(running, TESTER)
     with running.page(running.tester_cookie) as page:
-        assert page.get("/api/me").json()["preferences"] == {}
-        page.post("/api/preferences", json={"preferences": {"theme": "dark"}})
-        page.post("/api/preferences", json={"preferences": {"timeFormat": "24h"}})
+        me = page.get("/api/me").json()
+        assert me["preferences"] == {}
+        for change in ({"theme": "dark"}, {"timeFormat": "24h"}):
+            sent = {"subject": me["subject"], "preferences": change}
+            assert page.post("/api/preferences", json=sent).status_code == 200
     chosen = {"theme": "dark", "timeFormat": "24h"}
     with running.page(second) as page:
         assert page.get("/api/me").json()["preferences"] == chosen
+        assert page.get("/api/usage?status=1").json()["preferences"] == chosen
     with running.page(running.owner_cookie) as page:
         assert page.get("/api/me").json()["preferences"] == {}
 
@@ -374,8 +398,19 @@ def test_web_settings_follow_the_account_and_no_one_else(running: Running) -> No
 )
 def test_web_settings_refuse_what_is_not_a_setting(running: Running, wrong: object) -> None:
     with running.page(running.tester_cookie) as page:
-        refused = page.post("/api/preferences", json={"preferences": wrong})
+        subject = page.get("/api/me").json()["subject"]
+        refused = page.post("/api/preferences", json={"subject": subject, "preferences": wrong})
         assert refused.status_code == 400
+        assert page.get("/api/me").json()["preferences"] == {}
+
+
+@pytest.mark.usefixtures("ready")
+def test_a_page_left_open_cannot_save_into_the_account_signed_in_since(running: Running) -> None:
+    with running.page(running.tester_cookie) as page:
+        shown = page.get("/api/me").json()["subject"]
+    with running.page(running.owner_cookie) as page:
+        stale = {"subject": shown, "preferences": {"theme": "dark"}}
+        assert page.post("/api/preferences", json=stale).status_code == 409
         assert page.get("/api/me").json()["preferences"] == {}
 
 
@@ -384,3 +419,18 @@ def test_a_session_from_before_browsers_were_named_is_listed(running: Running) -
         (browser, _computer) = page.get("/api/devices").json()["devices"]
     assert (browser["name"], browser["current"]) == ("", True)
     assert abs(browser["seen"] - time.time()) < 60
+
+
+def test_a_session_that_ran_out_is_forgotten_while_others_go_on(
+    running: Running, tmp_path: Path
+) -> None:
+    phone = _second_browser(running, TESTER)
+    key = hashlib.sha256(phone.encode()).hexdigest()
+    with closing(sqlite3.connect(tmp_path / "access.sqlite3")) as db, db:
+        db.execute("UPDATE email_session SET expires = 1 WHERE token = ?", (key,))
+        db.execute("UPDATE session_browser SET seen = 0")
+    with running.page(running.tester_cookie) as page:
+        assert page.get("/api/chats").status_code == 200
+    with closing(sqlite3.connect(tmp_path / "access.sqlite3")) as db, db:
+        left = db.execute("SELECT COUNT(*) FROM email_session WHERE token = ?", (key,)).fetchone()
+    assert left == (0,)

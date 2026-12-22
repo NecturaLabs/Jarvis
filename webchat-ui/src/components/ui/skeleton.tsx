@@ -190,8 +190,8 @@ export function AppBootSkeleton({ sidebarHidden = false }: { sidebarHidden?: boo
     <div aria-busy="true" aria-label="Loading Jarvis Chat" data-alone={sidebarHidden || undefined}
       className="grid h-dvh grid-cols-[minmax(0,1fr)] bg-background text-foreground lg:grid-cols-[15.75rem_minmax(0,1fr)] lg:data-alone:grid-cols-[minmax(0,1fr)]">
       <aside className={cn("hidden min-h-0 flex-col gap-2.5 overflow-hidden px-3 py-3 lg:flex", sidebarHidden && "lg:hidden")}>
-        <div className="flex min-h-10 shrink-0 items-center gap-2 px-1 font-display text-[0.98rem] font-semibold tracking-[-0.02em]">
-          <img src="/mark.svg" alt="" width={24} height={24} /><span translate="no">Jarvis</span>
+        <div className="flex min-h-10 shrink-0 items-center gap-2 px-1">
+          <span className="wordmark" translate="no">Jarvis</span>
         </div>
         <Skeleton className="h-9.5 shrink-0 rounded-xl" />
         <div className="skeleton-fade grid gap-px">
