@@ -323,7 +323,7 @@ impl<H: Host> Runtime<H> {
         let read = std::mem::take(&mut progress.state.outside);
         progress.state.outside = asked.references.to_vec();
         progress.state.overheard = asked.overheard.is_some();
-        progress.state.window.heard = progress.state.overheard;
+        progress.state.window.heard = Heard::of(progress.state.overheard, self.heard_parts);
         progress.state.heard = asked.overheard.unwrap_or_default().to_vec();
         for steer in &steers {
             self.count(&mut progress, steer);

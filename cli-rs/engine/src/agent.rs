@@ -53,7 +53,7 @@ use replies::{
 use speech::Speech;
 use state::Turn;
 use steps::{Answered, Limits, More, Silence};
-use summary::{cut, has_calls};
+use summary::{Heard, cut, has_calls};
 use window::Window;
 
 pub struct ContextEstimate {
@@ -157,6 +157,8 @@ pub struct Runtime<H> {
     pub proof: Value,
     pub context: usize,
     pub selected: Option<String>,
+    /// Some of the request was heard in what the computer plays, each part marked by `overheard`.
+    pub heard_parts: bool,
     /// When this process took the request up.
     started: Instant,
     /// When the last answer of the model was asked for.
@@ -190,6 +192,7 @@ impl<H: Host> Runtime<H> {
             proof: Value::Null,
             context: 49152,
             selected: None,
+            heard_parts: false,
             started: Instant::now(),
             step_began: Instant::now(),
             before: Duration::ZERO,
