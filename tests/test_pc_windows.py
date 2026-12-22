@@ -45,6 +45,7 @@ class FakeDesktop:
     obeys: bool = True
     ran: list[str] = field(default_factory=list[str])
     readable: bool = True
+    screens_readable: bool = True
 
     def windows(self) -> list[Win]:
         if not self.readable:
@@ -52,6 +53,8 @@ class FakeDesktop:
         return list(self.open)
 
     def monitors(self) -> list[Monitor]:
+        if not self.screens_readable:
+            raise OperationError("the screens could not be read.")
         return [Monitor(0, "DP-1", 0, 0, 2560, 1440, True, self.showing, "")]
 
     def run(self, lua: str) -> bool:
@@ -923,6 +926,26 @@ def test_a_listing_forgets_the_windows_a_call_opened_that_are_gone() -> None:
         seen(ops)
 
     assert not spawns.opened_window(gone)
+
+
+def test_a_window_a_call_opened_is_forgotten_though_the_screens_cannot_be_read() -> None:
+    spawns = _no_process_clock()
+    calls = replace(make_window("0xa1", "kitty", "2"), stable="")  # Hyprland gave it no stable id
+    spawns.add(calls.identity, since=0)
+    desktop = FakeDesktop(screens_readable=False)  # the call's window was closed
+    ops = _caller_ops(desktop, spawns)
+
+    with request_scope(foreign=False), pytest.raises(OperationError, match="screens"):
+        ops.list_windows({})
+
+    assert not spawns.opened_window(calls.identity)
+    # The owner's own window at the same address, of the same program, is not the call's to close.
+    desktop.open, desktop.screens_readable = [calls], True
+    with request_scope(foreign=True, delegated=True):
+        seen(ops)
+        with pytest.raises(OperationRefusedError, match="opened from PC audio"):
+            ops.close(ops.bind_close({"window": 1}))
+    assert desktop.open == [calls]
 
 
 def test_act_refuses_a_call_a_window_it_did_not_open_even_with_the_args_already_bound() -> None:

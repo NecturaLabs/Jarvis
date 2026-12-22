@@ -23,7 +23,7 @@ from jarvis.agent.content import ON_THE_PC_VALUES
 from jarvis.agent.hooks import CallShown, Progress
 from jarvis.agent.longrun import heard_again, heard_row, take_in
 from jarvis.failures import with_digests
-from jarvis.jsonutil import obj, objs
+from jarvis.jsonutil import obj, objs, read_json
 from jarvis.logfiles import carrying
 from jarvis.memory import PRIVATE_ORIGINS, origin_name
 from jarvis.model import ModelCancelledError, ModelError
@@ -268,7 +268,7 @@ class EngineLines:
         """
         self.tick()
         try:
-            message = json.loads(line)
+            message = read_json(line)
         except ValueError as exc:
             raise WorkspaceError from exc
         if not isinstance(message, dict):
@@ -832,8 +832,8 @@ def _key(message: Mapping[str, object]) -> str:
 
 def _arguments(function: Mapping[str, object]) -> dict[str, Any]:
     try:
-        return obj(json.loads(str(function.get("arguments") or "{}")))
-    except ValueError, RecursionError:
+        return obj(read_json(str(function.get("arguments") or "{}").encode()))
+    except ValueError:
         return {}
 
 

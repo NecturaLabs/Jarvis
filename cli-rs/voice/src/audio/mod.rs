@@ -1,5 +1,5 @@
 //! Device lifetimes are independent of gateway latency. Nothing records to disk.
-use crate::{Frame, set};
+use crate::{Frame, Sound, set};
 use std::{
     env,
     sync::{
@@ -16,6 +16,9 @@ mod platform;
 #[cfg(not(any(target_os = "macos", windows)))]
 #[path = "helper.rs"]
 mod platform;
+
+#[cfg(not(any(target_os = "macos", windows)))]
+mod apps;
 
 #[cfg(any(target_os = "macos", windows, test))]
 mod convert;
@@ -41,6 +44,7 @@ pub(crate) fn check_input() -> Result<(), String> {
 pub(crate) type Frames = Receiver<Frame>;
 
 pub(crate) fn capture<T: Default>(
+    sound: Sound<'_>,
     stop: &AtomicBool,
     cancel: &AtomicBool,
     run: impl FnOnce(&Frames) -> Result<T, String>,
@@ -51,8 +55,13 @@ pub(crate) fn capture<T: Default>(
     }
     // At most 8.2 s, covering connection setup without unbounded recording.
     let (tx, frames) = mpsc::sync_channel(256);
-    let device = platform::record(tx)?;
-    with_device(device, stop, cancel, || run(&frames))
+    match sound {
+        Sound::Microphone => with_device(platform::record(tx)?, stop, cancel, || run(&frames)),
+        #[cfg(not(any(target_os = "macos", windows)))]
+        Sound::Apps(names) => with_device(apps::record(names, tx)?, stop, cancel, || run(&frames)),
+        #[cfg(any(target_os = "macos", windows))]
+        Sound::Apps(_) => Err("Hearing an app needs Linux with PipeWire.".into()),
+    }
 }
 
 fn with_device<T>(
@@ -91,6 +100,16 @@ impl Wav {
             + Duration::from_secs_f64(
                 self.pcm.len() as f64 / (2. * f64::from(self.channels) * f64::from(self.rate)),
             )
+    }
+
+    /// With silence before and after. A screen share starts recording a sound a little after it
+    /// began and stops a little early (ADR 0078).
+    fn padded(mut self, silence: Duration) -> Self {
+        let frames = silence.as_millis() as usize * self.rate as usize / 1000;
+        let bytes = frames * 2 * usize::from(self.channels);
+        self.pcm.splice(..0, vec![0; bytes]);
+        self.pcm.resize(self.pcm.len() + bytes, 0);
+        self
     }
 
     fn parse(raw: &[u8]) -> Result<Self, String> {
@@ -145,8 +164,8 @@ impl Wav {
     }
 }
 
-pub(crate) fn play(wav: Vec<u8>, cancel: &AtomicBool) -> Result<(), String> {
-    let wav = Wav::parse(&wav)?;
+pub(crate) fn play(wav: Vec<u8>, silence: Duration, cancel: &AtomicBool) -> Result<(), String> {
+    let wav = Wav::parse(&wav)?.padded(silence);
     if set(cancel) || muted() {
         return Ok(());
     }
@@ -199,6 +218,16 @@ mod tests {
         }
         assert!(Wav::parse(&fixture(&[])).is_err());
         assert!(Wav::parse(&fixture(&[0])).is_err());
+    }
+
+    #[test]
+    fn silence_goes_around_a_sound_and_leaves_it_whole() {
+        let raw = fixture(&[1, 2, 3, 4]);
+        let wav = Wav::parse(&raw).unwrap().padded(Duration::from_millis(2));
+        let silence = [0; 64];
+        assert_eq!(wav.pcm, [&silence[..], &[1, 2, 3, 4], &silence].concat());
+        let wav = Wav::parse(&raw).unwrap().padded(Duration::ZERO);
+        assert_eq!(wav.pcm, [1, 2, 3, 4]);
     }
 
     #[test]

@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 RUN = "ab" * 16
 # Says the lines of its plan, waits where it says "wait", and keeps what it was told.
 ENGINE = """
-import json, pathlib, sys
+import json, pathlib, sys, time
 plan, heard = json.loads(pathlib.Path(sys.argv[1]).read_text()), open(sys.argv[2], "w")
 def read():
     line = sys.stdin.readline()
@@ -61,6 +61,9 @@ for step in plan:
             pass
     elif "raw" in step:
         print(step["raw"], flush=True)
+    elif "beats" in step:
+        while not time.sleep(0.05):
+            print(json.dumps({"request": run, "type": "alive"}), flush=True)
     elif "mark" in step:
         pathlib.Path(sys.argv[2]).with_name("mark").touch()
     else:
@@ -87,6 +90,9 @@ for line in sys.stdin:
             sys.exit(1)
         if call["args"].get("rave"):
             print("no line of ours", flush=True)
+            continue
+        if deep := call["args"].get("nest"):
+            print("[" * deep, flush=True)
             continue
         if call["args"].get("scope"):
             say({"scope": 1})
@@ -211,6 +217,44 @@ def test_a_line_that_is_not_the_engines_ends_the_request(
     assert line.turn.memory is None
 
 
+def test_a_line_nested_too_deep_to_read_ends_the_request(line: Line) -> None:
+    with pytest.raises(WorkspaceError):
+        line.ask({"raw": "[" * 200_000}, DONE)
+
+
+def test_an_engine_that_only_says_it_is_there_ends_with_the_requests_time(
+    line: Line, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Limits, "worker_s", lambda _self: 0.5)
+    monkeypatch.setattr(engine, "END_S", 0.1)
+    with pytest.raises(ModelError, match="stopped before finishing"):
+        line.ask({"beats": 1})
+
+
+def test_half_a_character_ends_no_request(line: Line) -> None:
+    """A cut emoji cannot be written as UTF-8, wherever it comes from."""
+    half = "Noon \ud83d."
+    calls = called("tide_table", at=half)
+    arguments = calls["tool_calls"][0]["function"]["arguments"]
+    assert "\\ud83d" in arguments  # written out, as a model does: it only breaks when read
+    reply = line.ask(
+        {"type": "model_call", "id": "q1", "body": {"stream": True}},
+        {"wait": "model_result"},
+        {"type": "model_call", "id": "q2", "body": {"stream": True}},
+        {"wait": "model_result"},
+        {"type": "event", "event": {"type": "call", "id": "call_tide_table"}},
+        {"type": "tool_call", "id": half, "call": half, "name": "tide_table", "args": {"at": half}},
+        {"wait": "tool_result"},
+        {**DONE, "reply": half},
+        model=ListModel([said(half), calls]),
+        words=half,
+    )
+    assert reply == "Noon \N{REPLACEMENT CHARACTER}."
+    for kind in ("start", "model_result", "tool_result"):
+        assert "\N{REPLACEMENT CHARACTER}" in json.dumps(line.told(kind), ensure_ascii=False)
+    assert "\N{REPLACEMENT CHARACTER}" in json.dumps(line.steps, ensure_ascii=False)
+
+
 def test_an_engine_that_ends_or_falls_silent_leaves_no_reply(line: Line) -> None:
     with pytest.raises(ModelError, match="stopped before finishing"):
         line.ask({"type": "alive"})
@@ -287,6 +331,16 @@ def test_tools_that_end_early_leave_an_unknown_result(line: Line, args: dict[str
     )
     (ended,) = (m["result"] for m in line.told("tool_result"))
     assert (ended["ok"], ended["uncertain"], ended["origin"]) == (False, True, "own")
+
+
+def test_tools_that_say_what_nobody_can_read_leave_an_unknown_result(line: Line) -> None:
+    line.ask(
+        {"type": "tool_call", "id": "q1", "name": "tide_table", "args": {"nest": 100_000}},
+        {"wait": "tool_result"},
+        DONE,
+    )
+    (ended,) = (m["result"] for m in line.told("tool_result"))
+    assert (ended["ok"], ended["uncertain"]) == (False, True)
 
 
 def test_an_edit_or_command_waits_for_the_servers_yes(line: Line) -> None:
