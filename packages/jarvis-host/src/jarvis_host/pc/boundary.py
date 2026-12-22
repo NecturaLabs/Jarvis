@@ -72,12 +72,18 @@ CREDENTIAL_NAMES = (
 )
 # Data files that hold logins by their usual names. A page or a script may well be called that, so
 # only what is served to others is measured against these.
-_DATA = ("cfg", "conf", "csv", "db", "ini", "json", "sqlite", "toml", "txt", "yaml", "yml")
-_LOGINS = ("secret", "secrets", "password", "passwords", "credentials", "*[-_]credentials")
+_DATA = ("cfg", "conf", "csv", "db", "env", "ini", "json", "sqlite", "toml", "txt", "yaml", "yml")
+_LOGINS = ("secret", "secrets", "password", "passwords", "credential", "credentials")
 _CREDENTIAL_DATA = (
-    *(f"{name}.{ending}" for name in _LOGINS for ending in _DATA),
-    "*service[-_]account*.json",
-    "*serviceaccount*.json",
+    # `secrets.yaml`, `app-secrets.json` and `secrets.local.yaml`, not `password-reset.json`.
+    *(
+        f"{before}{name}{between}{ending}"
+        for name in (*_LOGINS, "service[-_]account", "serviceaccount")
+        for before in ("", "*[-_.]")
+        for between in (".", ".*.")
+        for ending in _DATA
+    ),
+    "*.tfstate",
 )
 # Names never read, listed or written, wherever they are. The patterns below also match ordinary
 # project files (`password-reset.tsx`), which open where `Boundary.opens_every_name` is set.

@@ -114,8 +114,11 @@ def test_a_preview_serves_ordinary_names_and_never_a_credential_file(tmp_path: P
     boundary = _boundary(tmp_path)
     site = tmp_path / "workspace" / "site"
     served = ["password-reset.html", "secrets.js", "cookies/index.html", "credentials.html"]
+    served += ["password-reset.json", "passwordless.json", "secretary.txt"]
     kept = [*CREDENTIALS, ".git/config", "client_secret_1.json", "credentials.json", "tls.key"]
     kept += ["secrets.yaml", "Passwords.csv", "google-credentials.json", "my-service-account.json"]
+    kept += ["app-secrets.json", "db_passwords.csv", "service-account.yaml", "secrets.local.yaml"]
+    kept += ["google_client_secret.json", "secrets.env", "terraform.tfstate"]
     for name in ["index.html", *served, *kept]:
         (site / name).parent.mkdir(parents=True, exist_ok=True)
         (site / name).write_text(name)

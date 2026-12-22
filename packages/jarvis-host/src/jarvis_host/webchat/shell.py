@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,11 +24,12 @@ from jarvis.policy import Origin
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
 from jarvis_host.web.proxy import EgressProxy
 from jarvis_host.webchat import seccomp
+from jarvis_host.webchat.outside_host import only_outside_text_names
 from jarvis_host.webchat.usrview import no_hardware
 from jarvis_host.webchat.workspaces import open_tmp, project_fd
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
     from typing import Any
 
 WORKSPACE = "/workspace"
@@ -201,7 +203,7 @@ def capabilities() -> str:
         "Git works over HTTPS, not SSH. Check programs with command -v. "
         "The /tmp folder persists across writable commands. "
         "Public HTTP/HTTPS through the preset proxy. "
-        "A command to an address that only outside text gave runs offline. "
+        "A host that only outside text named is refused. "
         "Respect read-only limits. No background servers."
     )
 
@@ -351,12 +353,20 @@ def _command_line(
     ]
 
 
-def _make_proxy(sock_path: Path) -> EgressProxy:
+SHUT = (
+    "The connection to {} was refused: only a web page or other outside text named it, not the "
+    "user. The command's other connections stayed open. If the task needs this host, say so. The "
+    "user can ask for it in their next message."
+)
+
+
+def _make_proxy(sock_path: Path, refuse: Callable[[str], str]) -> EgressProxy:
     """Build the per-command public-only Unix-socket egress proxy."""
     return EgressProxy(
         unix_socket=sock_path,
         max_bytes=MAX_EGRESS_BYTES,
         max_connections=MAX_EGRESS_CONNECTIONS,
+        refuse=refuse,
     )
 
 
@@ -375,14 +385,12 @@ def _filter_fd() -> int:
 
 def _run(args: dict[str, Any]) -> Result:
     request = current_request()
-    # Outside text refuses no command here: `Proof` runs one it supplied without the network.
+    # Outside text refuses no command here. A host only it named stays shut (`_run_in`).
     refuse_unless_owner(request, "run a Bash command", allow_overlap=False)
     if not os.path.ismount(WORKSPACE):
         msg = "This profile's workspace is unavailable."
         raise OperationError(msg, category="blocked")
     if args.get("read_only"):
-        if args.get("local_only"):
-            return _run_in(str(args["command"]), request, None, local_only=True)
         return _run_in(str(args["command"]), request, None)
     try:
         tmp_fd = open_tmp(Path(WORKSPACE))
@@ -401,28 +409,18 @@ def _run(args: dict[str, Any]) -> Result:
                     ) from None
                 stack.callback(os.close, fd)
                 project = (fd, rel)
-            if project is None:
-                return _run_in(
-                    str(args["command"]), request, tmp_fd, local_only=bool(args.get("local_only"))
-                )
-            return _run_in(
-                str(args["command"]),
-                request,
-                tmp_fd,
-                local_only=bool(args.get("local_only")),
-                project=project,
-            )
+            return _run_in(str(args["command"]), request, tmp_fd, project=project)
     finally:
         os.close(tmp_fd)
 
 
 @contextlib.contextmanager
-def _egress() -> Generator[tuple[Path, Path, Path]]:
+def _egress(refuse: Callable[[str], str]) -> Generator[tuple[Path, Path, Path]]:
     directory = _egress_tempdir()
     sock_path, auth_path, bridge_path = (
         directory / name for name in ("p.sock", "auth", "bridge.py")
     )
-    proxy = _make_proxy(sock_path)
+    proxy = _make_proxy(sock_path, refuse)
     try:
         proxy.start()
         _write_private(auth_path, proxy.credential + "\n", 0o600)
@@ -438,15 +436,22 @@ def _run_in(
     request: Request | None,
     tmp_fd: int | None,
     *,
-    local_only: bool = False,
     project: tuple[int, str] | None = None,
 ) -> Result:
-    """Run Bash with the profile mount; local-only calls get no proxy or credentials.
+    """Run Bash with the profile mount and a proxy of its own.
 
     Raises:
         OperationError: the request ended before starting Bash.
     """
-    with contextlib.nullcontext(None) if local_only else _egress() as egress:
+    shut: set[str] = set()
+
+    def refuse(host: str) -> str:
+        if request is None or not only_outside_text_names(host, request):
+            return ""
+        shut.add(host)
+        return "Only outside text named this host, not the user."
+
+    with _egress(refuse) as egress:
         filter_fd = _filter_fd()
         try:
             line = _command_line(
@@ -465,9 +470,10 @@ def _run_in(
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
             ) as process:
-                return _output(process, request)
+                result = _output(process, request)
         finally:
             os.close(filter_fd)
+    return replace(result, note=SHUT.format(", ".join(sorted(shut)))) if shut else result
 
 
 def _exit_category(code: int) -> str:

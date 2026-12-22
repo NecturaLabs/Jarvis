@@ -327,6 +327,7 @@ class EgressProxy:
         local_port: int | None = None,
         local_header: tuple[str, str] | None = None,
         unix_socket: Path | None = None,
+        refuse: Callable[[str], str] = lambda _host: "",
     ) -> None:
         """Resolve with `resolve` and connect with `connect` (both real by default; for tests).
 
@@ -334,11 +335,13 @@ class EgressProxy:
         that port, in place of any the browser sent: the preview's server answers only those.
         With `unix_socket`, the proxy listens on that private `0600` Unix domain socket instead
         of a TCP port so an `--unshare-net` sandbox can reach it through a bind mount.
+        `refuse` is asked about each host before it is looked up, and returns why it stays shut.
         """
         super().__init__()
         self._local_port = local_port
         self._local_header = local_header
         self._unix_socket = unix_socket
+        self._refuse = refuse
         self._resolve = resolve
         self._connect = connect
         self._budget = _Budget(max_bytes)
@@ -569,8 +572,10 @@ class EgressProxy:
 
         Raises:
             BlockedDestinationError: the host or port is not allowed.
-            RefusedError: no address answered.
+            RefusedError: `refuse` gave a reason, or no address answered.
         """
+        if reason := self._refuse(host):
+            raise RefusedError(reason)
         try:
             addresses = self._allowed(host, port)
         except BlockedDestinationError:

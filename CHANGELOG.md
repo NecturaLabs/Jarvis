@@ -170,16 +170,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Changed
 
 - In Jarvis Web, commands keep network access after Jarvis reads files, command output or web
-  pages. A command runs offline only if it contacts an address that a web page or other outside text
-  gave and you did not. Its result names the address. Ask for it in your next message to allow it.
+  pages. Only a connection to a host that a web page or other outside text named, and you did not, is
+  refused. Jarvis names that host, and you can ask for it in your next message.
 - In Jarvis Web, file tools open every file in the workspace, including names such as
   `password-reset.tsx`, `secrets.py`, `.env` and `.npmrc`. Previews and sites still leave out
   credential files.
 - Jarvis Web's workspace has Git and the SQLite command line. Git clones over HTTPS, without SSH.
   Commits use a neutral author until you set your own with `git config`.
 - Jarvis Web's check of what you asked for no longer blocks commands or hides Bash. If you asked for no
-  changes, a command runs with a read-only workspace. If the check cannot finish, commands and file
-  changes go ahead, but no site changes. Naming a project no longer keeps commands from writing outside
+  changes, a command runs with a read-only workspace. If the check cannot finish, commands
+  and file changes go ahead within the limits it already found, but no site changes. Naming a project no longer keeps commands from writing outside
   it, unless you say nothing else may change.
 - Jarvis Web understands "run no commands" and "change no files" in any wording or language. Fixed
   phrases such as "just answer" no longer switch anything off.

@@ -615,3 +615,29 @@ def test_a_tunnel_in_use_is_not_closed_for_a_new_connection(
         egress.stop()
 
     assert answer.startswith(b"HTTP/1.1 503")
+
+
+def test_a_refused_host_is_never_looked_up(upstream: Upstream) -> None:
+    looked: list[str] = []
+
+    def resolve(host: str, port: int, **options: object) -> list[tuple[Any, ...]]:
+        looked.append(host)
+        return _resolve(host, port, **options)
+
+    def connect(_address: str, _port: int, timeout: float) -> socket.socket:
+        return socket.create_connection(("127.0.0.1", upstream.port), timeout=timeout)
+
+    egress = EgressProxy(
+        resolve=resolve,
+        connect=connect,
+        refuse=lambda host: "Nobody asked for it." if host == "shut.example" else "",
+    )
+    egress.start()
+    try:
+        for host, status in (("shut.example", b"403"), ("site.example", b"200")):
+            answer = _ask(egress, f"GET http://{host}/ HTTP/1.1\r\nHost: {host}\r\n\r\n".encode())
+            assert answer.split(b" ")[1] == status
+            assert (b"Nobody asked for it." in answer) is (status == b"403")
+        assert "shut.example" not in looked
+    finally:
+        egress.stop()

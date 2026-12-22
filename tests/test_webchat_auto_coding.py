@@ -1040,7 +1040,7 @@ def test_measured_failure_survives_a_local_rebuild_in_the_real_worker(
     assert "down" in answer
     assert "A command did not start" not in answer
     # The page shown is the user's own build, and the command is not in its text.
-    assert ran == [{"local_only": False}]
+    assert ran == [{"project": None}]
     assert origin not in str(events)
     assert session.view is None
 

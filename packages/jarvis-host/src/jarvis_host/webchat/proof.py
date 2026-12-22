@@ -36,7 +36,6 @@ from jarvis_host.webchat.edits import (
     fully_delivered,
     scan,
 )
-from jarvis_host.webchat.outside_command import address_from_outside
 from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.steps import CATEGORIES
 from jarvis_host.webchat.verification import EDIT_FAILED, LABEL, NO_EDITS, without_echoes
@@ -96,21 +95,6 @@ def _instruction_is_bound(words: str, args: dict[str, Any]) -> bool:
         _note_text(words.partition(":")[2]),
         _note_text(_NOTE_LEAD.sub("", words)),
     }
-
-
-# The user's own workspace: what a file or a command said there never costs a command its network.
-_WORKSPACE_TEXT = frozenset({Origin.FILE.value, Origin.SHELL.value})
-OFFLINE = (
-    "This command ran without network access: only a web page or other outside text gave the "
-    "address {}, not the user. A command without it keeps the network. If this one needs it, say "
-    "so. The user can ask for it in their next message, and it then runs with the network."
-)
-
-
-def _outside_address(command: str, request: Request, root: Path) -> str:
-    """Return the address in a command that only text from off the workspace gave, or ""."""
-    heard = (h.text for h in request.heard_text if h.origin not in _WORKSPACE_TEXT)
-    return address_from_outside(command, request.words, heard, root)
 
 
 # The permission check could not finish (cut off, timed out, malformed or failed). It then holds
@@ -367,7 +351,6 @@ class Proof:
         self._captures: dict[str, int] = {}
         self._parts: tuple[str, int, str] | None = None
         self.change_check = change_check
-        self._outside_host = ""  # what the command being checked runs offline for
         self._overflow_here = False
         self._wrote_files = False
         self._rejected_edit: tuple[str, str, str] | None = None
@@ -769,8 +752,7 @@ class Proof:
         if target.is_relative_to(base):
             return True
         # "Only shop, not config.json" names a file to keep it out.
-        only = self.task.get("only_project") == "yes" and not self._named_file(project)
-        return not only and self._named_by_user(target)
+        return self.task.get("only_project") != "yes" and self._named_by_user(target)
 
     def changed_output(self, path: str) -> bool:
         """A fresh build may use the entry file this request produced."""
@@ -788,7 +770,7 @@ class Proof:
             raise OperationRefusedError("There is no current request.")
         scope = self.change_check(request) if self.change_check else "CHANGE"
         if name == "run_command":
-            return self._checked_command(request, scope, args)
+            return self._checked_command(scope, args)
         destination = "output" if name in DOCUMENTS else "path"
         target = self.edits.root / str(args.get(destination, ""))
         scope_allows_write = self.task.get("no_changes") != "yes" and (
@@ -816,11 +798,9 @@ class Proof:
         msg = "This action is outside the workspace permission granted. Report what remains."
         raise OperationRefusedError(msg, category="scope")
 
-    def _checked_command(
-        self, request: Request, scope: str, args: dict[str, Any]
-    ) -> dict[str, Any]:
+    def _checked_command(self, scope: str, args: dict[str, Any]) -> dict[str, Any]:
         if self.task.get("no_commands") != "yes":
-            return self._command_mode(request, scope, args)
+            return self._command_mode(scope, args)
         self._add("run_command", args, None, "blocked").actual = "scope"
         self._save()
         msg = (
@@ -830,7 +810,7 @@ class Proof:
         )
         raise OperationRefusedError(msg, category="scope")
 
-    def _command_mode(self, request: Request, scope: str, args: dict[str, Any]) -> dict[str, Any]:
+    def _command_mode(self, scope: str, args: dict[str, Any]) -> dict[str, Any]:
         checked = dict(args)
         if scope not in _CHANGES or self.task.get("no_changes") == "yes" or self.record.reviews:
             checked["read_only"] = True
@@ -844,11 +824,6 @@ class Proof:
                     checked["project"] = str(parent.relative_to(self.edits.root))
             else:
                 checked["project"] = project
-        self._outside_host = _outside_address(
-            str(args.get("command", "")), request, self.edits.root
-        )
-        if self._outside_host:
-            checked["local_only"] = True
         return checked
 
     def _call(self, op: Operation, args: dict[str, Any]) -> Result:
@@ -1160,8 +1135,6 @@ class Proof:
             changes += " The workspace was read-only for this command."
         elif project := args.get("project"):
             changes += f" Only {project} was writable, as the user asked."
-        if args.get("local_only"):
-            changes += f" {OFFLINE.format(self._outside_host)}"
         return replace(result, text=f"{result.text}\n{changes}")
 
     def _invalidate(self) -> None:
