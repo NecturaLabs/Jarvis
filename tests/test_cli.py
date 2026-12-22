@@ -1921,6 +1921,7 @@ def test_the_update_health_step_starts_each_modes_expert_profile(
         return cli_doctor._coding_checks(cfg), []  # the part under test
 
     monkeypatch.setattr(cli_doctor, "essential_checks", coding_checks)
+    monkeypatch.chdir(home)  # a checkout without Rust programs
     monkeypatch.setattr(sys, "argv", ["jarvis", "health"])
 
     assert cli.finish_update() == 0

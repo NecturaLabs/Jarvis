@@ -6,8 +6,9 @@ This workspace is Linux only.
 Each program says with `--version` which protocol it speaks and the digest of the sources it was built from.
 Python uses a program of its checkout only while the checkout has the same sources
 ([ADR 0070](../docs/adr/0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)), so
-build again after every change. A new crate goes on the list in `host-rs/program/src/build.rs` and the one in
-`hostprogram.py`. The programs share `program/`: their build scripts use the first of these files, and
+build again after every change. A new crate or program goes on the list in `contracts/programs.json`, and a new
+crate also under `paths` in `.github/workflows/publish-host-programs.yml` when it lies outside `host-rs/`. That workflow
+publishes the programs for installs without Cargo ([ADR 0077](../docs/adr/0077-builds-of-the-rust-programs.md)). The programs share `program/`: their build scripts use `host-rs/program/src/build.rs`, and
 `host-rs/program/src/lib.rs` has the version line and a panic message that says only where.
 
 ## `web`: `jarvis-web`

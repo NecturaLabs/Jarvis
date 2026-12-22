@@ -853,6 +853,7 @@ def test_the_update_health_step_writes_only_the_files_of_its_role(
     else:
         settings["run_config"] = engine_run_config(home)
     config.save(config.Config(strata=config.StrataConfig.model_validate(settings)))
+    monkeypatch.chdir(home)  # a checkout without Rust programs
     monkeypatch.setattr(sys, "argv", ["jarvis", "health"])
     monkeypatch.setattr(cli_doctor, "essential_checks", _no_checks)
     cli.finish_update()
