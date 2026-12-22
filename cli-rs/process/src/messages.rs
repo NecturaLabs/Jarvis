@@ -1,0 +1,214 @@
+//! What the other program may send. An unknown type or field is an error.
+use jarvis_engine::{Abilities, Settings};
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use std::{collections::HashMap, time::Duration};
+
+pub const VERSION: u64 = 1;
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Message {
+    Hello {
+        versions: Vec<u64>,
+    },
+    Start(Box<Start>),
+    /// A part of the model's reply, as it arrives.
+    ModelDelta {
+        request: String,
+        id: String,
+        delta: Value,
+    },
+    ModelResult {
+        request: String,
+        id: String,
+        response: Value,
+    },
+    ModelError {
+        request: String,
+        id: String,
+        text: String,
+        #[serde(default)]
+        code: String,
+        /// The same call can be made again.
+        #[serde(default)]
+        passing: bool,
+        #[serde(default)]
+        busy: bool,
+    },
+    ToolResult {
+        request: String,
+        id: String,
+        result: Map<String, Value>,
+    },
+    /// The results of a search that could be opened.
+    Pages {
+        request: String,
+        id: String,
+        pages: Vec<Page>,
+    },
+    Approval {
+        request: String,
+        id: String,
+        /// The one from the question. An answer never counts for another action.
+        hash: String,
+        answer: String,
+    },
+    Steer {
+        request: String,
+        id: String,
+        text: String,
+    },
+    Stop {
+        request: String,
+    },
+    /// The sign-in or the access ended. Nothing more may run.
+    Revoked {
+        request: String,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Page {
+    pub url: String,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    /// In this process, in the folder it was started with.
+    Here,
+    /// By the program on the other side.
+    There,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Offer {
+    pub name: String,
+    pub runs: Side,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Part {
+    pub text: String,
+    /// `user`, or where the text comes from: one lowercase word.
+    pub origin: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Texts {
+    pub user: String,
+    pub project: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Notes {
+    pub everywhere: Vec<String>,
+    pub project: Vec<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Chat {
+    pub data: Map<String, Value>,
+    pub meta: Map<String, Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Resume {
+    pub checkpoint: Value,
+    /// Results that arrived after the checkpoint, by the `action` of their `tool_call`.
+    #[serde(default)]
+    pub finished: HashMap<String, Map<String, Value>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Start {
+    pub request: String,
+    pub session: String,
+    /// The request, each part with its origin.
+    pub parts: Vec<Part>,
+    /// Data URLs.
+    #[serde(default)]
+    pub pictures: Vec<String>,
+    /// The only tools of this request.
+    pub tools: Vec<Offer>,
+    pub mode: String,
+    pub effort: String,
+    /// Tokens the model reads at once.
+    pub window: usize,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub vision: bool,
+    #[serde(default)]
+    pub abilities: Abilities,
+    #[serde(default)]
+    pub limits: Limits,
+    #[serde(default)]
+    pub chat: Chat,
+    #[serde(default)]
+    pub instructions: Texts,
+    #[serde(default)]
+    pub notes: Notes,
+    /// Where the user is, such as `Europe/Paris`.
+    #[serde(default)]
+    pub timezone: Option<String>,
+    #[serde(default)]
+    pub resume: Option<Resume>,
+}
+
+/// `Settings` as a message carries it. What is missing keeps the engine's default.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Limits {
+    reply_tokens: Option<usize>,
+    thinking_tokens: Option<usize>,
+    thinking_raised_tokens: Option<usize>,
+    temperature: Option<f64>,
+    request_seconds: Option<u64>,
+    command_seconds: Option<i64>,
+    max_seconds: Option<u64>,
+    max_steps: Option<usize>,
+    max_tool_calls: Option<usize>,
+    compact_percent: Option<usize>,
+    memory_tokens: Option<usize>,
+    keep_work: Option<bool>,
+    day_clock: Option<bool>,
+    number_format: Option<String>,
+}
+impl Limits {
+    pub fn settings(self) -> Settings {
+        let base = Settings::default();
+        let seconds = |given: Option<u64>, base: Duration| {
+            given.map_or(base, |n| Duration::from_secs(n.clamp(1, 86400)))
+        };
+        Settings {
+            reply_tokens: self.reply_tokens.unwrap_or(base.reply_tokens),
+            thinking_tokens: self.thinking_tokens.unwrap_or(base.thinking_tokens),
+            thinking_raised_tokens: self
+                .thinking_raised_tokens
+                .unwrap_or(base.thinking_raised_tokens),
+            temperature: self.temperature.filter(|n| (0.0..=2.0).contains(n)),
+            request_timeout: seconds(self.request_seconds, base.request_timeout),
+            command_seconds: self.command_seconds.unwrap_or(base.command_seconds),
+            max_time: seconds(self.max_seconds, base.max_time),
+            max_steps: self.max_steps.unwrap_or(base.max_steps),
+            max_tool_calls: self.max_tool_calls.unwrap_or(base.max_tool_calls),
+            compact_percent: self.compact_percent.unwrap_or(base.compact_percent),
+            memory_tokens: self.memory_tokens.or(base.memory_tokens),
+            keep_work: self.keep_work.unwrap_or(base.keep_work),
+            day_clock: self.day_clock.unwrap_or(base.day_clock),
+            number_format: self.number_format.unwrap_or(base.number_format),
+            ..base
+        }
+    }
+}

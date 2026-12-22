@@ -27,6 +27,18 @@ fn same(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
+/// Saved notes as the model reads them.
+pub fn note_block(scope: &str, notes: &[String]) -> String {
+    if notes.is_empty() {
+        return String::new();
+    }
+    let lines: String = notes
+        .iter()
+        .map(|note| format!("\n- {}", inert(note)))
+        .collect();
+    format!("\n\n<jarvis-memory scope=\"{scope}\">{lines}\n</jarvis-memory>")
+}
+
 impl Local {
     fn notes(&self, everywhere: bool) -> std::io::Result<Vec<String>> {
         let path = self
@@ -48,14 +60,10 @@ impl Local {
             if !everywhere && !self.trusted() {
                 continue;
             }
-            let notes = self.notes(everywhere).unwrap_or_default();
-            if !notes.is_empty() {
-                out.push_str(&format!("\n\n<jarvis-memory scope=\"{scope}\">"));
-                for note in notes {
-                    out.push_str(&format!("\n- {}", inert(&note)));
-                }
-                out.push_str("\n</jarvis-memory>");
-            }
+            out.push_str(&note_block(
+                scope,
+                &self.notes(everywhere).unwrap_or_default(),
+            ));
         }
         out
     }

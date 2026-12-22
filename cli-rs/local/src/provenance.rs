@@ -109,12 +109,16 @@ impl Local {
 
 impl Local {
     pub fn from_outside(&self, value: &str, outside: &[String]) -> bool {
-        let parts = pieces(value, &self.turn.owner);
-        outside.iter().any(|text| {
-            let data = plain(text);
-            parts.iter().any(|part| data.contains(part))
-        })
+        from_outside(value, &self.turn.owner, outside)
     }
+}
+/// Whether this value appears in the outside text and not in the user's own words.
+pub fn from_outside(value: &str, owner: &str, outside: &[String]) -> bool {
+    let parts = pieces(value, owner);
+    outside.iter().any(|text| {
+        let data = plain(text);
+        parts.iter().any(|part| data.contains(part))
+    })
 }
 
 #[cfg(test)]

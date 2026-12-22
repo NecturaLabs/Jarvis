@@ -1,7 +1,8 @@
 //! What a request may do besides its tools, and what the program around the engine can show.
 
 /// Everything is off by default. A program switches on what it supports.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Abilities {
     /// What the instructions call this kind of chat. Nothing is decided by it.
     pub channel: String,

@@ -19,7 +19,7 @@ mod text;
 pub mod tools;
 
 pub use abilities::Abilities;
-pub use conversation::Conversation;
+pub use conversation::{Conversation, now};
 pub use host::{
     Call, Clock, Host, Interaction, Model, ModelError, Original, Store, Submission, Tools,
     Workspace,

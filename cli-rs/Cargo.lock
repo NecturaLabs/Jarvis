@@ -1273,6 +1273,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-engine-process"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jarvis-engine",
+ "jarvis-local",
+ "jiff 1.1.1",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "jarvis-gateway"
 version = "0.1.0"
 dependencies = [

@@ -19,6 +19,8 @@ mod trust;
 pub use args::TOOLS;
 pub use instructions::SYSTEM;
 pub use jarvis_secrets::credential_input;
+pub use notes::note_block;
+pub use provenance::from_outside;
 pub use trust::{
     canonical as project_path, display_folder, is_trusted, trust, trusted_paths, untrust,
 };

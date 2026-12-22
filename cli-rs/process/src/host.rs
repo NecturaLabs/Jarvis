@@ -1,0 +1,532 @@
+//! What the engine works with here: the program on the other side, and the tools of this process.
+use crate::{
+    Place,
+    link::Link,
+    messages::{Message, Notes, Start, Texts},
+    request,
+};
+use anyhow::Result;
+use jarvis_engine::{
+    Call, Clock, Conversation, Host, Interaction, Model, ModelError, Original, SearchLimits,
+    Settings, Store, Tools, Workspace, tools,
+};
+use jarvis_local::Local;
+use serde_json::{Map, Value, json};
+use std::{
+    any::Any,
+    cell::RefCell,
+    collections::{BTreeSet, HashSet},
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+/// The other side may take this much longer than the time a model call has.
+const SLACK: Duration = Duration::from_secs(5);
+/// How long a tool on the other side has to say how it ended after a stop.
+const SETTLE: Duration = Duration::from_secs(2);
+
+/// Why the other side could not get an answer from the model.
+#[derive(Debug)]
+pub struct Refused {
+    pub code: String,
+    pub text: String,
+}
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+impl std::error::Error for Refused {}
+
+pub struct Program {
+    pub conv: Conversation,
+    link: Arc<Link>,
+    /// None where every tool runs on the other side.
+    local: Option<Local>,
+    here: BTreeSet<String>,
+    offered: BTreeSet<String>,
+    settings: Settings,
+    /// Everything the user wrote in this request.
+    owner: String,
+    instructions: Texts,
+    notes: Notes,
+    timezone: jiff::tz::TimeZone,
+    /// The action that the last checkpoint names as running.
+    action: Option<String>,
+    /// How much of the outside text the other side has been told.
+    told: usize,
+    summarized: RefCell<HashSet<String>>,
+}
+
+impl Program {
+    pub fn new(
+        mut start: Start,
+        here: BTreeSet<String>,
+        conv: Conversation,
+        place: Option<&Place>,
+        unattended: bool,
+        link: Arc<Link>,
+    ) -> Result<Self> {
+        let local = place
+            .filter(|_| !here.is_empty())
+            .map(|place| request::local(&start, place, unattended))
+            .transpose()?;
+        let offered: BTreeSet<_> = start.tools.iter().map(|tool| tool.name.clone()).collect();
+        let mut settings = std::mem::take(&mut start.limits).settings();
+        settings.denied = tools::CATALOG["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|tool| tool["schema"]["function"]["name"].as_str())
+            .filter(|name| !offered.contains(*name))
+            .map(str::to_owned)
+            .collect();
+        let timezone = match &start.timezone {
+            Some(name) => jiff::tz::TimeZone::get(name)?,
+            None => jiff::tz::TimeZone::system(),
+        };
+        Ok(Self {
+            conv,
+            link,
+            local,
+            here,
+            offered,
+            settings,
+            owner: String::new(),
+            instructions: start.instructions,
+            notes: start.notes,
+            timezone,
+            action: None,
+            told: 0,
+            summarized: RefCell::default(),
+        })
+    }
+
+    /// Have the other side run a tool. Without an answer nobody knows what became of it.
+    fn there(&self, call: &Call<'_>) -> Value {
+        if self.link.cancel.load(Ordering::Acquire) {
+            return json!({"ok":false,"started":false,"reason":"cancelled",
+                "text":"Stopped before it began."});
+        }
+        let ask = json!({"action":self.action,"name":call.name,"args":call.args,
+            "outside":call.outside,"reviewed":call.reviewed,"automatic":call.automatic});
+        let answer = self.link.ask("tool_call", ask, None, SETTLE, |message| {
+            let Message::ToolResult { result, .. } = message else {
+                return None;
+            };
+            Some(result)
+        });
+        answer.map_or_else(
+            || {
+                json!({"ok":false,"started":true,"uncertain":true,"reason":"cancelled",
+                    "text":"Stopped. Its result is unknown."})
+            },
+            received,
+        )
+    }
+}
+
+/// A result from the other side, without what the engine believes only of its own tools.
+pub fn received(mut result: Map<String, Value>) -> Value {
+    for key in ["tool_outcome", "model_text", "own_words"] {
+        result.remove(key);
+    }
+    if !result.get("ok").is_some_and(Value::is_boolean)
+        || !result.get("text").is_some_and(Value::is_string)
+    {
+        return json!({"ok":false,"started":true,"uncertain":true,"reason":"invalid_result",
+            "text":"The result could not be read."});
+    }
+    Value::Object(result)
+}
+
+impl Host for Program {
+    fn settings(&self) -> Settings {
+        self.settings.clone()
+    }
+    fn active(&self) -> bool {
+        self.link.active()
+    }
+}
+
+impl Model for Program {
+    fn complete(
+        &self,
+        body: Value,
+        _cancel: &AtomicBool,
+        delta: &mut dyn FnMut(Value),
+        timeout: Duration,
+    ) -> Result<Value, ModelError> {
+        let ask = json!({"body":body,"timeout_ms":timeout.as_millis() as u64});
+        let answer = self.link.ask(
+            "model_call",
+            ask,
+            Some(timeout + SLACK),
+            Duration::ZERO,
+            |message| match message {
+                Message::ModelDelta { delta: part, .. } => {
+                    delta(part);
+                    None
+                }
+                Message::ModelResult { response, .. } => {
+                    Some(if response["choices"][0]["message"].is_object() {
+                        Ok(response)
+                    } else {
+                        Err(lost(
+                            "invalid_response",
+                            "The model's reply could not be read.",
+                        ))
+                    })
+                }
+                Message::ModelError {
+                    text,
+                    code,
+                    passing,
+                    busy,
+                    ..
+                } => Some(Err(ModelError {
+                    passing: passing.then_some(if busy {
+                        "the model is busy"
+                    } else {
+                        "the connection was lost"
+                    }),
+                    busy,
+                    error: Refused { code, text }.into(),
+                })),
+                _ => None,
+            },
+        );
+        answer.unwrap_or_else(|| Err(lost("no_answer", "The model did not answer in time.")))
+    }
+}
+fn lost(code: &str, text: &str) -> ModelError {
+    let (code, text) = (code.to_owned(), text.to_owned());
+    ModelError {
+        passing: None,
+        busy: false,
+        error: Refused { code, text }.into(),
+    }
+}
+
+impl Tools for Program {
+    /// The other side offers only what it can run.
+    fn available(&self, name: &str) -> bool {
+        self.offered.contains(name)
+    }
+    fn execute(
+        &mut self,
+        call: Call<'_>,
+        cancel: &AtomicBool,
+        approve: &mut dyn FnMut(Value) -> String,
+    ) -> Result<Value> {
+        let local = self
+            .local
+            .as_mut()
+            .filter(|_| self.here.contains(call.name));
+        let Some(local) = local else {
+            // Text from outside only grows during a request, so each piece crosses once.
+            let outside = call.outside.get(self.told..).unwrap_or(call.outside);
+            self.told = call.outside.len();
+            return Ok(self.there(&Call { outside, ..call }));
+        };
+        let (name, args, outside) = (call.name, call.args, call.outside);
+        let link = &self.link;
+        // A yes counts only while the request may still go on.
+        let approve = &mut |request| {
+            let answer = approve(request);
+            if link.active() && !cancel.load(Ordering::Acquire) {
+                answer
+            } else {
+                "deny".into()
+            }
+        };
+        let result = if call.reviewed {
+            local.execute_reviewed(name, args, outside, cancel, approve)
+        } else {
+            local.execute(name, args, outside, cancel, approve)
+        };
+        // The tools here keep their own record. The other side gets the same one.
+        self.audit(&result["tool_outcome"])?;
+        Ok(result)
+    }
+    fn built(&mut self, output: &str) {
+        self.link
+            .tell("event", json!({"event":{"type":"built","path":output}}));
+    }
+    fn read_page(
+        &mut self,
+        args: &Value,
+        _cancel: &AtomicBool,
+        searches: &mut SearchLimits,
+    ) -> Value {
+        let result = self.there(&Call {
+            name: "web_read",
+            args,
+            outside: &[],
+            reviewed: false,
+            automatic: false,
+        });
+        for _ in 0..result["searches"].as_u64().unwrap_or(0).min(3) {
+            searches.record("web_search", result["ok"] == true);
+        }
+        result
+    }
+    fn read_results(
+        &self,
+        found: &str,
+        query: &str,
+        count: usize,
+        _cancel: &AtomicBool,
+    ) -> Vec<(String, String)> {
+        let ask = json!({"found":found,"query":query,"count":count});
+        let pages = self
+            .link
+            .ask("read_results", ask, None, Duration::ZERO, |message| {
+                let Message::Pages { pages, .. } = message else {
+                    return None;
+                };
+                Some(pages)
+            });
+        let pages = pages.unwrap_or_default().into_iter().take(count);
+        pages.map(|page| (page.url, page.text)).collect()
+    }
+}
+
+impl Workspace for Program {
+    fn access(&self) -> bool {
+        self.local.is_some()
+            || jarvis_local::TOOLS
+                .iter()
+                .any(|name| self.offers_files(name))
+    }
+    fn allowed(&self) -> bool {
+        self.local.as_ref().is_none_or(Local::allowed)
+    }
+    fn set_mode(&mut self, mode: &str) {
+        if let Some(local) = &mut self.local {
+            local.set_mode(mode);
+        }
+    }
+    fn begin_turn(&mut self) {
+        self.owner.clear();
+        self.told = 0;
+        if let Some(local) = &mut self.local {
+            local.begin_turn();
+        }
+    }
+    fn user_words(&mut self, words: &str) {
+        self.owner.push('\n');
+        self.owner.push_str(words);
+        if let Some(local) = &mut self.local {
+            local.user_words(words);
+        }
+    }
+    fn begin_message(&mut self) {
+        if let Some(local) = &mut self.local {
+            local.begin_message();
+        }
+    }
+    fn set_timeout(&mut self, command: Duration) {
+        if let Some(local) = &mut self.local {
+            local.set_timeout(command);
+        }
+    }
+    fn revisit_inspections(&mut self) {
+        if let Some(local) = &mut self.local {
+            local.revisit_inspections();
+        }
+    }
+    fn finish_turn(&mut self, interrupted: bool) -> Result<()> {
+        self.local.as_mut().map_or(Ok(()), |local| {
+            local.finish_turn(interrupted).map_err(anyhow::Error::msg)
+        })
+    }
+    fn edit_denied(&self) -> bool {
+        self.local.as_ref().is_some_and(Local::edit_denied)
+    }
+    fn commands_blocked(&self) -> bool {
+        self.local.as_ref().is_some_and(Local::commands_blocked)
+    }
+    fn unrestricted(&self, _name: &str) -> bool {
+        false
+    }
+    fn automatic_file_command(&self, args: &Value) -> bool {
+        self.local
+            .as_ref()
+            .is_some_and(|local| local.automatic_file_command(args))
+    }
+    fn named_outside(&self, value: &str, outside: &[String]) -> bool {
+        jarvis_local::from_outside(value, &self.owner, outside)
+    }
+    fn document_allowed(&self, args: &Value, outside: &[String]) -> bool {
+        fn named(value: &Value, check: &dyn Fn(&str) -> bool) -> bool {
+            match value {
+                Value::String(text) => check(text),
+                Value::Array(rows) => rows.iter().any(|row| named(row, check)),
+                Value::Object(map) => map.values().any(|field| named(field, check)),
+                _ => false,
+            }
+        }
+        match &self.local {
+            Some(local) => local.document_allowed(args, outside),
+            None => !named(args, &|text| self.named_outside(text, outside)),
+        }
+    }
+    fn starts_project(&self, path: &str) -> bool {
+        self.local
+            .as_ref()
+            .is_some_and(|local| local.starts_project(path))
+    }
+    fn revision_key(&self, path: &str) -> Option<String> {
+        match &self.local {
+            Some(local) => local.revision_key(path),
+            None => Some(path.to_owned()),
+        }
+    }
+    fn shown_args(&self, args: &Value) -> Value {
+        self.local
+            .as_ref()
+            .map_or_else(|| args.clone(), |local| local.shown_args(args))
+    }
+    fn recovery(&self) -> Value {
+        self.local.as_ref().map_or(Value::Null, Local::recovery)
+    }
+    fn interrupted_changes(&self) -> String {
+        self.local
+            .as_ref()
+            .map_or_else(String::new, Local::interrupted_changes)
+    }
+    /// Only what the other side sent. Nothing in the folder counts as an instruction.
+    fn preferences(&self) -> Value {
+        let inert = |text: &str| text.trim().replace('<', "&lt;").replace('>', "&gt;");
+        json!({"user":inert(&self.instructions.user),"project":inert(&self.instructions.project)})
+    }
+    fn saved_notes(&self) -> String {
+        jarvis_local::note_block("everywhere", &self.notes.everywhere)
+            + &jarvis_local::note_block("this project", &self.notes.project)
+    }
+    fn remember(&mut self, args: &Value, seen: &[String]) -> Value {
+        self.there(&Call {
+            name: "remember",
+            args,
+            outside: seen,
+            reviewed: false,
+            automatic: false,
+        })
+    }
+    fn has_scratch(&self) -> bool {
+        self.local
+            .as_ref()
+            .is_some_and(|local| local.scratch_dir().is_some())
+    }
+    fn stage_attachment(&self, original: &Original) -> Option<String> {
+        self.local
+            .as_ref()?
+            .stage_attachment(original.extension, &original.bytes)
+    }
+    fn persist_output(&self, call: &str, text: &str) -> Option<PathBuf> {
+        self.local.as_ref()?.persist_tool_output(call, text)
+    }
+}
+impl Program {
+    fn offers_files(&self, name: &str) -> bool {
+        name != "calculate" && self.offered.contains(name)
+    }
+}
+
+/// The other side keeps the chat. It gets every change with `finish`.
+impl Store for Program {
+    fn conversation(&self) -> &Conversation {
+        &self.conv
+    }
+    fn conversation_mut(&mut self) -> &mut Conversation {
+        &mut self.conv
+    }
+    fn retained(&self) -> bool {
+        true
+    }
+    fn verify_revision(&self) -> Result<()> {
+        Ok(())
+    }
+    fn save(&mut self) -> Result<()> {
+        Ok(())
+    }
+    fn save_turn(&mut self, _media: &[Original]) -> Result<()> {
+        Ok(())
+    }
+    fn checkpoint(&mut self, state: Value) {
+        self.action = state["progress"]["running"].as_str().map(str::to_owned);
+        self.link.tell("checkpoint", json!({"state":state}));
+    }
+    fn compact_lease(&self) -> Result<Box<dyn Any>> {
+        Ok(Box::new(()))
+    }
+    fn check_compaction_claim(&self, input: &str) -> Result<bool> {
+        Ok(!self.summarized.borrow().contains(input))
+    }
+    fn record_compaction_attempt(&self, input: &str) -> Result<()> {
+        self.summarized.borrow_mut().insert(input.to_owned());
+        Ok(())
+    }
+    fn backup_for_compaction(&self) -> Result<()> {
+        Ok(())
+    }
+    fn audit(&self, event: &Value) -> Result<()> {
+        self.link.tell("audit", json!({"event":event}));
+        Ok(())
+    }
+}
+
+impl Clock for Program {
+    fn today(&self) -> String {
+        jiff::Timestamp::now()
+            .to_zoned_datetime(self.timezone.clone())
+            .strftime("%A, %Y-%m-%d")
+            .to_string()
+    }
+}
+
+/// The person, as far as the other side shows and asks.
+pub struct Page(pub Arc<Link>);
+impl Interaction for Page {
+    fn emit(&mut self, event: Value) {
+        self.0.tell("event", json!({"event":event}));
+    }
+    fn approve(&mut self, request: Value) -> String {
+        let hash = jarvis_engine::conversation::digest(&canonical(&request));
+        let wanted = hash.clone();
+        let ask = json!({"hash":hash,"action":request});
+        let answer = self.0.ask("approve", ask, None, Duration::ZERO, |message| {
+            let Message::Approval { hash, answer, .. } = message else {
+                return None;
+            };
+            // An answer for something else counts as a no.
+            Some(if hash == wanted {
+                answer
+            } else {
+                String::new()
+            })
+        });
+        answer
+            .filter(|answer| {
+                request["choices"]
+                    .as_array()
+                    .is_some_and(|choices| choices.iter().any(|c| c == answer))
+            })
+            .unwrap_or_else(|| "deny".into())
+    }
+    fn steer(&mut self) -> Vec<String> {
+        self.0.steers()
+    }
+}
+
+/// Keys in order and no spaces, so the other side can work out the same hash.
+fn canonical(value: &Value) -> String {
+    let mut value = value.clone();
+    value.sort_all_objects();
+    value.to_string()
+}
