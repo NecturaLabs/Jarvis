@@ -41,8 +41,8 @@ Paths are relative to either Python package.
 - `client/` has the document tools: `document_tools.py`, `documents.py`, `document_create.py`,
   `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists a gateway's web lookups.
 - `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and
-  `gateway_voice.py` serve devices. `wake_listen.py` detects wake words (ADR 0062). With `jarvis-web`
-  running, `front_speech.py` gives it the models for the devices' voice (ADR 0070).
+  `gateway_voice.py` serve devices. `wake_listen.py` detects wake words (ADR 0062).
+  `front_speech.py` serves `jarvis-web`.
 
 ### Voice pipeline
 
