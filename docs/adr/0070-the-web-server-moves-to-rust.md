@@ -75,19 +75,22 @@ This holds for every program Python starts: `jarvis-web`, `jarvis-tools` and lat
 
 A protocol number changes only with the messages. After a `git pull` without a build, a program from before could
 still have answered with an old address check. So a program now carries a SHA-256 digest of what it was built from:
-the sources, manifests and lock file in `host-rs/`, and the shared contracts. `--version` prints it. Python works out
+the crates, manifests and lock file in `host-rs/`, and the shared contracts. `--version` prints it. Python works out
 the same digest from the checkout the program lies in, in under a millisecond, and starts the program only when the
 two are equal. Otherwise Python does the work and says why once. A program that lies in no checkout is judged by its
 protocol number alone.
 
 - `jarvisctl update --apply` builds the programs with Cargo after the services run again, so a build of some minutes
-  stops nothing. The tools' program is used from the next call on, the web server's from its next start. An update
-  installs nothing for this and does not fail because of it.
-- `jarvisctl doctor` notes that there is no program, and fails for one that is there and cannot be used.
-- **Bad:** an edited comment in `host-rs/` also asks for a new build. Tests, examples, `README.md` files and
+  stops nothing. The updated version does it, since its code knows what the programs are built from now. The tools'
+  program is used from the next call on, the web server's from its next start. An update installs nothing for this
+  and does not fail because of it. The audit log has the result as `host-programs`.
+- `jarvisctl doctor` checks the programs the settings choose. It notes a missing one, and fails for one that is
+  there and cannot be used.
+- **Bad:** even an edited comment in a crate needs a new build. Tests, examples, `README.md` files and
   `contracts/cases/` are left out of the digest.
 
 The rule is in `host-rs/program/src/build.rs` and `hostprogram.py`, and `contracts/cases/sources.json` holds both to it.
+Both list the crates by name, and `tests/test_hostprogram.py` fails when one is missing.
 
 ## Related
 

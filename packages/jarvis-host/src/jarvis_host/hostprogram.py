@@ -24,7 +24,17 @@ BUILT = CHECKOUT / "host-rs" / "target" / "release"
 NAMES: Final = ("jarvis-tools", "jarvis-web")  # what `host-rs/` builds
 # What they are built from, seen from the checkout, and the names below that are left out. They are
 # `HOST` and `LEFT_OUT` in host-rs/program/src/build.rs.
-SOURCES: Final = ("host-rs", "cli-rs/Cargo.toml", "cli-rs/contracts", "contracts")
+SOURCES: Final = (
+    "host-rs/Cargo.lock",
+    "host-rs/Cargo.toml",
+    "host-rs/program",
+    "host-rs/tools",
+    "host-rs/tools-web",
+    "host-rs/web",
+    "cli-rs/Cargo.toml",
+    "cli-rs/contracts",
+    "contracts",
+)
 _LEFT_OUT: Final = frozenset({"README.md", "cases", "dist", "examples", "target", "tests"})
 START_S = 10.0  # for a program to say that it is ready, or which version it is
 END_S = 5.0  # for a program to end once its socket is closed
@@ -39,9 +49,9 @@ def problem(path: Path, name: str, protocol: int) -> str:
         return f"{path} does not run"
     if said[:1] != [name] or said[2:4] != ["protocol", str(protocol)]:
         return f"{path} was built from another version of Jarvis"
-    checkout = checkout_of(path)
-    if checkout is not None and not _is_current(said, checkout):
-        return f"{path} was built from other sources than {checkout} has now"
+    for checkout in checkouts_of(path):
+        if not _is_current(said, checkout):
+            return f"{path} was built from other sources than {checkout} has now"
     return ""
 
 
@@ -51,10 +61,19 @@ def outdated(checkout: Path) -> list[str]:
     return [name for name in NAMES if not _is_current(_version(built / name), checkout)]
 
 
-def checkout_of(path: Path) -> Path | None:
-    """Return the checkout of Jarvis the program at `path` lies in, if it lies in one."""
-    folders = path.resolve().parents
-    return next((one for one in folders if (one / "host-rs" / "Cargo.toml").is_file()), None)
+def checkouts_of(path: Path) -> list[Path]:
+    """Return the checkouts of Jarvis the program at `path` lies in.
+
+    Mostly there is one or none. A link, such as a build folder moved to another disk, can lead from
+    one into another or out of all of them, and hides neither side.
+    """
+    found: list[Path] = []
+    for way in (path.absolute(), path.resolve()):
+        lies_in = (one for one in way.parents if (one / "host-rs" / "Cargo.toml").is_file())
+        checkout = next(lies_in, None)
+        if checkout is not None and checkout not in found:
+            found.append(checkout)
+    return found
 
 
 def digest(checkout: Path, roots: tuple[str, ...] = SOURCES) -> str:

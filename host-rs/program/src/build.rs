@@ -9,9 +9,15 @@ use std::{
 use sha2::{Digest as _, Sha256};
 
 /// What the programs of `host-rs/` are built from, seen from the checkout. As `SOURCES` in
-/// `jarvis_host/hostprogram.py`.
-pub const HOST: [&str; 4] = [
-    "host-rs",
+/// `jarvis_host/hostprogram.py`. The workspace is named by its members, because Cargo watches a whole
+/// folder or none of it, and this one also holds the build.
+pub const HOST: [&str; 9] = [
+    "host-rs/Cargo.lock",
+    "host-rs/Cargo.toml",
+    "host-rs/program",
+    "host-rs/tools",
+    "host-rs/tools-web",
+    "host-rs/web",
     "cli-rs/Cargo.toml",
     "cli-rs/contracts",
     "contracts",
@@ -78,12 +84,8 @@ pub fn name_sources(checkout: &Path, roots: &[&str]) -> io::Result<()> {
     for path in sources.files.values() {
         println!("cargo::rerun-if-changed={}", path.display());
     }
-    // Cargo looks at all that is in a folder, so one that also holds the build itself is left out.
-    // A new folder there is a new member, which `Cargo.toml` names.
     for folder in &sources.folders {
-        if !folder.join("target").exists() && !folder.join("Cargo.lock").exists() {
-            println!("cargo::rerun-if-changed={}", folder.display());
-        }
+        println!("cargo::rerun-if-changed={}", folder.display());
     }
     println!("cargo::rustc-env=JARVIS_SOURCES={}", sources.digest()?);
     Ok(())

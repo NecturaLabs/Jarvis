@@ -1,7 +1,7 @@
 name: Rust advisories
 
-# The crates in cli-rs/Cargo.lock and host-rs/Cargo.lock, when one of them changes and once a week,
-# as advisories.yml does for Python. A change that touches neither does not wait for it.
+# Checks the crates in cli-rs/Cargo.lock and host-rs/Cargo.lock when one of them changes and once a
+# week, as advisories.yml does for Python. A change that touches neither does not wait for it.
 on:
   schedule:
     - cron: "37 6 * * 1"

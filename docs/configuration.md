@@ -211,9 +211,9 @@ files. If the old environment cannot be synced, rollback still tries to start ea
 and reports both failures. If another program edits the checkout during an update, rollback can stop
 and report the previous commit for manual recovery.
 
-After that, `--apply` builds the Rust programs in `host-rs/` when they are missing or older than their sources, if
-[Cargo](https://doc.rust-lang.org/cargo/) is installed. This can take some minutes, and Python does their work
-meanwhile. It goes on doing so without Cargo or when the build fails: neither fails the update.
+After that, `--apply` builds the Rust programs in `host-rs/` when they are missing or their sources changed, if
+[Cargo](https://doc.rust-lang.org/cargo/) is installed. This can take some minutes. Python does their work until
+then, and also without Cargo or after a failed build. Neither fails the update.
 
 The timer checks daily with up to two hours of randomized delay. Update attempts go to the local
 audit log, with errors and applied revisions also in the timer's systemd journal. `jarvisctl doctor`
@@ -1362,8 +1362,8 @@ the hidden files under home stay shut unless you open them.
 ## `[tools]`: tools run by the Rust program
 
 Jarvis reads this section when it starts ([ADR 0072](adr/0072-the-web-tools-move-to-rust.md)). To build the program,
-run `cargo build --release --locked --manifest-path host-rs/Cargo.toml` in the checkout. `jarvisctl update --apply`
-does that too. After a change to its sources it is used again only once it has been built from them.
+run `cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target` in the
+checkout. `jarvisctl update --apply` does that too. After its sources change, it is not used until it is built again.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|

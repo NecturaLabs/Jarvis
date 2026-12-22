@@ -606,11 +606,31 @@ def _apply(
     return 0
 
 
-def _build_host_programs(root: Path, *, quiet: bool) -> None:
+def _programs_step(root: Path, *, quiet: bool) -> None:
+    """Have the updated Jarvis build its Rust programs (`build_host_programs`).
+
+    Only its own code knows what they are built from now. The services run again by this time, and
+    Python does the programs' work until they are built, so nothing here fails an update.
+    """
+    python = str(root / ".venv" / "bin" / "python")
+    phase = ("programs", *(("--quiet",) if quiet else ()))
+    try:
+        done = _run(
+            (python, "-c", _WORKER, *phase), cwd=root, timeout=BUILD_S + HEALTH_S, show=True
+        )
+        why = "the updated Jarvis could not check them" if done.returncode else ""
+    except KeyboardInterrupt:  # which the step got as well, and says
+        return
+    except _ERROR as exc:
+        why = str(exc)
+    if why:
+        print(f"jarvis: the Rust programs are not built ({why})", file=sys.stderr)
+
+
+def build_host_programs(root: Path, launch: Launch, *, quiet: bool) -> None:
     """Build the Rust programs of `root` that are not built from the sources it has now.
 
-    They are built once the services run again, and Python does their work until then. That is also
-    what happens without Cargo or when the build fails, so nothing here fails an update.
+    Without Cargo, or when the build fails, it says that Python goes on doing their work.
     """
     if not (root / "host-rs" / "Cargo.toml").is_file() or not hostprogram.outdated(root):
         return
@@ -625,6 +645,7 @@ def _build_host_programs(root: Path, *, quiet: bool) -> None:
     print("jarvis: building the Rust programs with cargo, which can take some minutes", flush=True)
     folder = root / "host-rs"
     build = ("build", "--release", "--locked", "--manifest-path", str(folder / "Cargo.toml"))
+    token = _LAUNCH.set(launch)
     try:
         # The target folder is named because the settings of Cargo can move it.
         _checked(
@@ -637,13 +658,18 @@ def _build_host_programs(root: Path, *, quiet: bool) -> None:
         why = f"cargo built no current {' and '.join(left)}" if left else ""
     except (*_ERROR, KeyboardInterrupt) as exc:
         why = str(exc) or "interrupted"
+    finally:
+        _LAUNCH.reset(token)
+    audit = AuditLog(paths.audit_file())
     if why:
         print(
             f"jarvis: the Rust programs are not built ({why}). Python does their work.",
             file=sys.stderr,
         )
+        audit.record("host-programs", result="not built", error=why[:200])
         return
     print("jarvis: built the Rust programs. Jarvis Web takes its own when it starts again.")
+    audit.record("host-programs", result="built")
 
 
 def _strata_step(cfg: config.Config, audit: AuditLog, args: Namespace) -> None:
@@ -881,7 +907,7 @@ def _command(args: Namespace, audit: AuditLog, before_apply: BeforeApply | None)
     _strata_step(cfg, audit, args)
     code = _jarvis_step(cfg, audit, args)
     if args.apply and not code:  # also with nothing to pull: after a pull by hand or a failed build
-        _build_host_programs(_root(), quiet=args.quiet)
+        _programs_step(_root(), quiet=args.quiet)
     return code
 
 

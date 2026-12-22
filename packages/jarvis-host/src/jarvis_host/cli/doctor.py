@@ -747,10 +747,13 @@ def _program_check(what: str, path: Path, why: str) -> _Checks:
         return [], [f"note {what}: {why}, so Python does this"]
     if not why:
         return [(True, what, "")], []
-    checkout = hostprogram.checkout_of(path)
-    manifest = (checkout or hostprogram.CHECKOUT) / "host-rs" / "Cargo.toml"
-    fix = f"run cargo build --release --locked --manifest-path {manifest}"
-    if checkout is None:
+    checkouts = hostprogram.checkouts_of(path)
+    folder = (*checkouts, hostprogram.CHECKOUT)[0] / "host-rs"
+    fix = (
+        f"run cargo build --release --locked --manifest-path {folder / 'Cargo.toml'} "
+        f"--target-dir {folder / 'target'}"
+    )
+    if not checkouts:
         fix += f" and put the new program at {path}"
     return [(False, f"{what}: {why}, so Python does this", fix)], []
 
@@ -945,7 +948,7 @@ def _write_service_files(cfg: config.Config) -> None:
 
 
 def finish_update() -> int:
-    """Run the health work in the checkout's newly synced environment."""
+    """Run one phase of an update in the checkout's newly synced environment."""
     cfg = load_config()
     if sys.argv[1] == "ready":
         if "strata" in sys.argv[2:]:
@@ -959,6 +962,9 @@ def finish_update() -> int:
                 print("jarvis: voice service did not open its control socket", file=sys.stderr)
                 return 1
         _write_migrated(cfg)
+        return 0
+    if sys.argv[1] == "programs":
+        update.build_host_programs(Path.cwd(), launch_for_update, quiet="--quiet" in sys.argv[2:])
         return 0
     if sys.argv[1] != "health":
         return 2

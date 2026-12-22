@@ -255,7 +255,8 @@ proxy you set up can read the request; check how those services log and retain d
 loopback connection travels through SSH. Direct HTTP requires explicit opt-in and relies on your
 network for confidentiality.
 
-Installation downloads code from GitHub and locked packages from PyPI. `tools/get_models.py` (run by the installer) fetches
+Installation downloads code from GitHub and locked packages from PyPI. With Cargo installed, `jarvisctl update
+--apply` also gets the locked crates of the Rust programs from crates.io. `tools/get_models.py` (run by the installer) fetches
 the pinned GitHub model assets. `jarvisctl update` contacts the configured Git remote and applying an
 update may download locked packages. The daily timer does this after you opt in. These operations
 send their normal download requests and do not upload your Jarvis settings, audit log, audio or

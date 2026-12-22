@@ -148,12 +148,13 @@ struct Read {
 }
 
 async fn read_twice(site: Site, roots: RootCertStore) -> Read {
-    read_twice_after(site, roots, Duration::ZERO).await
+    let session = Session::default();
+    read_two(site, roots, Duration::ZERO, [&session, &session]).await
 }
 
-/// Reads two pages of one site with `rest` between them, and returns the second answer and all that
-/// was asked.
-async fn read_twice_after(site: Site, roots: RootCertStore, rest: Duration) -> Read {
+/// Reads two pages of one site with `rest` between them, each in its conversation, and returns the
+/// second answer and all that was asked.
+async fn read_two(site: Site, roots: RootCertStore, rest: Duration, by: [&Session; 2]) -> Read {
     let (asked, opened) = (Arc::default(), Arc::<AtomicUsize>::default());
     let net = Net {
         system: System::new(roots).unwrap(),
@@ -167,15 +168,14 @@ async fn read_twice_after(site: Site, roots: RootCertStore, rest: Duration) -> R
         std::fs::write(networks.join(name), "").unwrap();
     }
     let web = Web::new(Arc::new(net), networks);
-    let session = Session::default();
     let mut said = Value::Null;
-    for path in ["one", "two"] {
+    for (path, session) in ["one", "two"].into_iter().zip(by) {
         if path == "two" {
             tokio::time::sleep(rest).await;
         }
         let args = json!({"url": format!("https://site.example/{path}"), "limit": 1000});
         said = web
-            .call(&session, "fetch", args, &Value::Null, &Any)
+            .call(session, "fetch", args, &Value::Null, &Any)
             .await
             .unwrap();
     }
@@ -221,7 +221,9 @@ async fn a_connection_that_rested_answers_the_next_request() {
             let (mut server, roots) = certified("site.example", |_| {});
             server.alpn_protocols = vec![protocol.to_vec()];
             let site = Site::Speaks(server.into(), Challenge::No);
-            let read = read_twice_after(site, roots, Duration::from_secs(rest)).await;
+            let session = Session::default();
+            let rested = Duration::from_secs(rest);
+            let read = read_two(site, roots, rested, [&session, &session]).await;
             assert_eq!(text(&read), "hello", "after {rest} s: {}", read.said);
             assert_eq!(read.connections, 1, "after {rest} s");
         }
@@ -240,6 +242,24 @@ async fn a_site_that_refuses_http_2_is_remembered_as_one() {
         "HTTP/1.1 /two",
     ];
     assert_eq!(read.asked, asked);
+}
+
+/// Testers' research goes through the same program as the owner's.
+#[tokio::test]
+async fn a_conversation_cannot_tell_which_sites_another_has_read() {
+    let (mut server, roots) = certified("site.example", |_| {});
+    server.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    let site = Site::Speaks(server.into(), Challenge::Http2);
+    let by = [&Session::default(), &Session::default()];
+    let read = read_two(site, roots, Duration::ZERO, by).await;
+    let asked = [
+        "HTTP/2.0 https://site.example/one",
+        "HTTP/1.1 /one",
+        "HTTP/2.0 https://site.example/two",
+        "HTTP/1.1 /two",
+    ];
+    assert_eq!(read.asked, asked);
+    assert_eq!(read.connections, 4);
 }
 
 async fn assert_not_trusted(server: ServerConfig, roots: RootCertStore) {

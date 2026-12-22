@@ -11,7 +11,8 @@ The build plan and its decisions are in `docs/plan.md`; read it before changing 
 - Install the environment: `uv sync`
 - For CI-equivalent checks, `tools/check.sh` runs everything CI runs (lint, tests without `local`,
   `reuse lint`, the licence, docs and advisories checks). Exit 1 is a failure. Exit 3 means a check
-  could not run because `actionlint` is missing or PyPI is unreachable. Report the skipped check.
+  could not run: `actionlint`, `bun` or `cargo-deny` is missing, or PyPI or GitHub is unreachable. Report the
+  skipped check.
 - Agents run only affected tests plus `uv run .lint/check.sh` (owner, 2026-11-26). Pass the changed
   paths to `uv run python tools/affected_tests.py <paths>`, then run the listed files with
   `uv run pytest -q -m "not local" <test files>`. Skip pytest when the list is empty.

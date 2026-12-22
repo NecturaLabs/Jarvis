@@ -1,6 +1,7 @@
 """Which build of a Rust program is used (ADR 0070, ADR 0072)."""
 
 import json
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -15,10 +16,17 @@ ROOT = Path(__file__).parents[1]
 def checkout(tmp_path: Path) -> Path:
     """Return a checkout with a few sources and no program."""
     folder = tmp_path / "checkout"
-    for name in ("host-rs/Cargo.toml", "host-rs/tools/src/lib.rs", "contracts/a.json"):
+    for name in (
+        "Cargo.lock",
+        "Cargo.toml",
+        "program/a",
+        "tools/src/lib.rs",
+        "tools-web/a",
+        "web/a",
+    ):
+        _write(folder / "host-rs" / name, name)
+    for name in ("cli-rs/Cargo.toml", "cli-rs/contracts/src/lib.rs", "contracts/a.json"):
         _write(folder / name, name)
-    _write(folder / "cli-rs/Cargo.toml", "")
-    _write(folder / "cli-rs/contracts/src/lib.rs", "")
     return folder
 
 
@@ -75,11 +83,35 @@ def test_a_program_of_the_checkout_is_used_only_while_its_sources_are_the_same(
     assert "built from other sources than" in hostprogram.problem(path, NAME, 1)
 
 
+def test_every_crate_a_program_is_made_of_is_among_the_sources() -> None:
+    host = ROOT / "host-rs"
+    members = tomllib.loads((host / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
+    left = [host / member for member in members["members"]]
+    seen: set[Path] = set()
+    while left:
+        crate = left.pop().resolve()
+        if crate not in seen:
+            seen.add(crate)
+            manifest = tomllib.loads((crate / "Cargo.toml").read_text(encoding="utf-8"))
+            left += [
+                crate / made["path"]
+                for kind in ("dependencies", "build-dependencies")
+                for made in manifest.get(kind, {}).values()
+                if isinstance(made, dict) and "path" in made
+            ]
+    assert {str(crate.relative_to(ROOT)) for crate in seen} <= set(hostprogram.SOURCES)
+
+
 def test_what_no_program_is_built_from_changes_nothing(checkout: Path) -> None:
     path = _built(checkout, hostprogram.digest(checkout))
-    for name in ("host-rs/README.md", "host-rs/tools/tests/a.rs", "contracts/cases/a.json"):
+    for name in (
+        "host-rs/README.md",
+        "host-rs/deny.toml",
+        "host-rs/tools/tests/a.rs",
+        "contracts/cases/a.json",
+        "cli-rs/src/main.rs",
+    ):
         _write(checkout / name, "new")
-    _write(checkout / "cli-rs/src/main.rs", "new")
     assert not hostprogram.problem(path, NAME, 1)
 
 
@@ -87,12 +119,22 @@ def test_a_program_that_names_no_sources_is_an_old_one(checkout: Path) -> None:
     assert "other sources" in hostprogram.problem(_built(checkout, ""), NAME, 1)
 
 
-def test_a_program_outside_a_checkout_is_judged_by_the_protocol_alone(
-    checkout: Path, tmp_path: Path
-) -> None:
+def test_a_program_outside_a_checkout_is_judged_by_the_protocol_alone(tmp_path: Path) -> None:
     path = _program(tmp_path / "bin" / NAME, "0" * 64)
     assert not hostprogram.problem(path, NAME, 1)
     assert "another version" in hostprogram.problem(path, NAME, 2)
-    link = tmp_path / "bin" / "linked"
+
+
+def test_a_link_hides_no_checkout_on_either_side(checkout: Path, tmp_path: Path) -> None:
+    link = tmp_path / "bin" / NAME
+    link.parent.mkdir()
     link.symlink_to(_built(checkout, "0" * 64))
     assert "other sources" in hostprogram.problem(link, NAME, 1)
+
+    moved = tmp_path / "elsewhere"
+    (checkout / "host-rs/target").rename(moved)
+    (checkout / "host-rs/target").symlink_to(moved)
+    path = checkout / "host-rs/target/release" / NAME
+    assert "other sources" in hostprogram.problem(path, NAME, 1)
+    _built(checkout, hostprogram.digest(checkout))
+    assert not hostprogram.problem(path, NAME, 1)

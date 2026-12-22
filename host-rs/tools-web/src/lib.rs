@@ -30,15 +30,17 @@ use serde_json::{Value, json};
 
 use crate::{
     archive::{Archive, Before},
-    client::Client,
+    client::{Client, Kept},
     page::{Ask, Cookies, Gate},
     tools::{FoundHome, Setting},
     wire::Wire,
 };
 
-/// What one conversation's tools remember between calls: cookies, Reddit's archive, the home.
+/// What one conversation's tools remember between calls: connections, cookies, Reddit's archive, the
+/// home.
 #[derive(Default)]
 pub struct Session {
+    kept: Kept,
     cookies: Cookies,
     archive: Archive,
     home: FoundHome,
@@ -105,7 +107,7 @@ impl Web {
         setting: &Value,
         gate: &dyn Gate,
     ) -> Result<Value, Unknown> {
-        let client = &self.client;
+        let client = &self.client.keeping(&session.kept);
         match name {
             "time_now" | "weather" => {
                 let setting: Setting = read(setting.clone())?;

@@ -6,8 +6,9 @@ This workspace is Linux only.
 Each program says with `--version` which protocol it speaks and the digest of the sources it was built from.
 Python uses a program of its checkout only while the checkout has the same sources
 ([ADR 0070](../docs/adr/0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)), so
-build again after every change. `program/` holds this for all of them: `host-rs/program/src/build.rs` for their
-build scripts, and `host-rs/program/src/lib.rs` for the version line and a panic message that says only where.
+build again after every change. A new crate goes on the list in `host-rs/program/src/build.rs` and the one in
+`hostprogram.py`. The programs share `program/`: their build scripts use the first of these files, and
+`host-rs/program/src/lib.rs` has the version line and a panic message that says only where.
 
 ## `web`: `jarvis-web`
 
@@ -68,7 +69,8 @@ uv run pytest -p rust_web_plugin tests/test_web.py tests/test_web_ops.py tests/t
 ~~~
 
 The two `-p` commands run the web server's own tests with `jarvis-web` in front, and the web tools' with
-`jarvis-tools` at the network. `contracts/cases/sources.json` holds the digest to one rule. `contracts/cases/web_*.json` holds what both languages must do with addresses,
-redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py` run it. The `Host programs` workflow
+`jarvis-tools` at the network. `contracts/cases/web_*.json` holds what both languages must do with addresses,
+redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py` run it.
+`contracts/cases/sources.json` holds the digest to one rule in both. The `Host programs` workflow
 (`.github/workflows/host-programs.yml`) runs both, the first on every test file that starts a server. The `Rust
 advisories` workflow looks up known vulnerabilities in the locked crates, as `tools/check.sh` does with `cargo-deny`.

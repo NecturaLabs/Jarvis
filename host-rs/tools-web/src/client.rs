@@ -7,7 +7,7 @@ use std::{
     error::Error as _,
     io,
     net::{IpAddr, SocketAddr},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
@@ -96,12 +96,20 @@ struct Connection {
     since: Instant,
 }
 
+#[derive(Clone)]
 pub struct Client {
     wire: Arc<dyn Wire>,
-    networks: PathBuf,
+    networks: Arc<Path>,
+    kept: Kept,
+}
+
+/// What a client keeps from one request to the next. Two conversations that shared it could tell
+/// from the time an answer takes which sites the other had read.
+#[derive(Clone, Default)]
+pub struct Kept {
     idle: Arc<Mutex<Vec<Connection>>>,
     /// Sites that refuse a request over HTTP/2 and answer it over HTTP/1.1, the newest last.
-    plain: Mutex<VecDeque<String>>,
+    plain: Arc<Mutex<VecDeque<String>>>,
 }
 
 /// The start of an answer. Its body is read with `chunk`.
@@ -119,9 +127,17 @@ impl Client {
     pub fn new(wire: Arc<dyn Wire>, networks: impl Into<PathBuf>) -> Self {
         Self {
             wire,
-            networks: networks.into(),
-            idle: Arc::default(),
-            plain: Mutex::default(),
+            networks: networks.into().into(),
+            kept: Kept::default(),
+        }
+    }
+
+    /// The same client with the connections of `kept` alone.
+    #[must_use]
+    pub fn keeping(&self, kept: &Kept) -> Self {
+        Self {
+            kept: kept.clone(),
+            ..self.clone()
         }
     }
 
@@ -132,7 +148,7 @@ impl Client {
         headers: &HeaderMap,
         manner: Manner,
     ) -> Result<Answer, Trouble> {
-        let plain = !target.secure || lock(&self.plain).contains(&target.host);
+        let plain = !target.secure || lock(&self.kept.plain).contains(&target.host);
         let answer = self.ask(target, headers, manner, !plain).await?;
         if plain || answer.status != StatusCode::FORBIDDEN {
             return Ok(answer);
@@ -142,7 +158,7 @@ impl Client {
         drop(answer);
         let answer = self.ask(target, headers, manner, false).await?;
         if answer.status != StatusCode::FORBIDDEN {
-            let mut plain = lock(&self.plain);
+            let mut plain = lock(&self.kept.plain);
             plain.retain(|host| *host != target.host);
             plain.push_back(target.host.clone());
             if plain.len() > FACTS.limits.plain_hosts {
@@ -180,7 +196,7 @@ impl Client {
     }
 
     fn kept(&self, place: &Place) -> Option<Connection> {
-        let mut idle = lock(&self.idle);
+        let mut idle = lock(&self.kept.idle);
         idle.retain(|kept| {
             kept.since.elapsed() < KEPT_FOR
                 && match &kept.sender {
@@ -275,7 +291,7 @@ impl Client {
                 owed: connection.owed.clone(),
                 since: Instant::now(),
             };
-            keep(&self.idle, again);
+            keep(&self.kept.idle, again);
             None
         } else {
             Some(connection)
@@ -286,7 +302,7 @@ impl Client {
             body,
             connection: kept,
             owed,
-            idle: self.idle.clone(),
+            idle: self.kept.idle.clone(),
         })
     }
 }

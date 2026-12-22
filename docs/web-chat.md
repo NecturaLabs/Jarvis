@@ -41,11 +41,11 @@ server. Build it in the checkout, then set `server = "rust"` under `[webchat]` i
 [configuration](configuration.md#webchat-the-server-at-jarvis-webs-address) and start the server as before:
 
 ~~~sh
-cargo build --release --locked --manifest-path host-rs/Cargo.toml
+cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target
 ~~~
 
 `jarvisctl webchat serve` starts the program itself and ends it. The one built in the checkout is used only while
-it has the checkout's sources ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)):
+it matches the checkout's sources ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)):
 `jarvisctl update --apply` builds it again, and after a `git pull` you run the command above and restart the
 server. `jarvisctl doctor` says whether the program can be used. If the program crashes it starts again, and connections made
 meanwhile wait. After five crashes in a minute, or without a usable program, the Python server

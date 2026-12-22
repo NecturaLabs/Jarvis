@@ -17,9 +17,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A Rust program, `jarvis-web`, can hold Jarvis Web's address. It serves the page's files and the public
   status and hands the rest to the Python server. It is off by default: build it and set
   `server = "rust"` under `[webchat]`.
-- `jarvisctl update --apply` builds both Rust programs when Cargo is installed. A program that is older than its
-  sources is not used: Python does its work and says why. `jarvisctl doctor` notes a missing program and
-  fails for one that cannot be used.
+- `jarvisctl update --apply` builds both Rust programs when Cargo is installed. A program built from other sources
+  than the checkout has now is not used: Python does its work and the log says why. When your settings choose a
+  program, `jarvisctl doctor` notes that it is missing and fails when it cannot be used.
 - The interactive CLI shows each tool call with its command, file or address and
   the start of the result. Edits show the changed lines. Ctrl+O shows the rest. Words
   Jarvis writes between calls now appear, and the task list stays under the
