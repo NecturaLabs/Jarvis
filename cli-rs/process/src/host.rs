@@ -157,6 +157,16 @@ type Reach = jarvis_local::confined::Reach;
 #[cfg(not(target_os = "linux"))]
 type Reach = ();
 
+impl Program {
+    /// Logs how a call ended. A name that no tool has is the model's own word and stays out.
+    fn log(&self, receipt: &Value) {
+        let name = receipt["op"].as_str().unwrap_or_default();
+        let known = self.offered.contains(name) || jarvis_engine::tools::lookup(name).is_some();
+        let name = if known { name } else { "unknown" };
+        self.link.log.tool(name, receipt, self.link.cut_off());
+    }
+}
+
 /// Whether the other side lets this edit or command begin here. An error is its result instead.
 fn checked(link: &Link, name: &str, args: &Value) -> Result<Reach, Value> {
     let ask = json!({"name":name,"args":args});
@@ -267,6 +277,7 @@ impl Model for Program {
         if !Link::fits("model_call", &ask) {
             return Err(lost("too_large", "The request is too long for the model."));
         }
+        let (began, mut first) = (Instant::now(), None);
         let answer = self.link.ask(
             "model_call",
             ask,
@@ -275,6 +286,7 @@ impl Model for Program {
             yields,
             |message| match message {
                 Message::ModelDelta { delta: part, .. } => {
+                    first.get_or_insert_with(Instant::now);
                     delta(part);
                     None
                 }
@@ -307,11 +319,17 @@ impl Model for Program {
                 _ => None,
             },
         );
-        answer.unwrap_or_else(|| {
+        let answer = answer.unwrap_or_else(|| {
             let mut error = lost("no_answer", "The model did not answer in time.");
             error.steered = yields && self.link.steering();
             Err(error)
-        })
+        });
+        // Withdrawn for what the user added, which is no fault.
+        let steered = answer.as_ref().is_err_and(|error| error.steered);
+        let cut_off = self.link.cut_off();
+        let cut_off = cut_off.or(steered.then_some(jarvis_log::Outcome::Stopped));
+        self.link.log.model(began, first, cut_off, &answer);
+        answer
     }
 }
 fn lost(code: &str, text: &str) -> ModelError {
@@ -405,6 +423,7 @@ impl Tools for Program {
         // The tools here keep their own record. The other side gets the same one.
         let record = &result["tool_outcome"];
         if record["started"] == true {
+            self.log(record);
             self.link.record(record);
         } else {
             self.audit(record)?;
@@ -675,6 +694,7 @@ impl Store for Program {
         Ok(())
     }
     fn audit(&self, event: &Value) -> Result<()> {
+        self.log(event);
         self.link.tell("audit", json!({"event":event}));
         Ok(())
     }
@@ -706,6 +726,7 @@ impl Interaction for Page {
         let hash = jarvis_engine::conversation::digest(&canonical(&request));
         let wanted = hash.clone();
         let ask = json!({"hash":hash,"call":self.link.call(),"action":request});
+        let began = Instant::now();
         let answer = self
             .link
             .ask("approve", ask, None, Duration::ZERO, false, |message| {
@@ -719,6 +740,7 @@ impl Interaction for Page {
                     String::new()
                 })
             });
+        self.link.log.asked(began.elapsed());
         let offered = |answer: &String| {
             let mut choices = request["choices"].as_array().into_iter().flatten();
             answer != "deny" && choices.any(|choice| choice == answer)

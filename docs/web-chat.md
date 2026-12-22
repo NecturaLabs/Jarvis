@@ -649,6 +649,10 @@ profile or a restart. Signing out drops what that browser session queued, the wo
 read, and messages kept over a restart, which records no session; revoking a profile deletes its
 queue file. A page following a chat whose queue is about to send waits up to five seconds for that
 run. Deleting a chat deletes its queue. A queued command has `kind: "compact"`.
+
+An `error` event has a `reference`, the first eight characters of the request's ID, which the page
+shows behind the message. `jarvisctl logs --request <reference>` shows what every program did for
+that request, without its words.
 Entries without a kind are messages, including text beginning with a slash.
 Set `identified: true` on a steer to receive its ID and a `steers` event.
 A chat detail response lists unread steers. The same edit, remove and send routes

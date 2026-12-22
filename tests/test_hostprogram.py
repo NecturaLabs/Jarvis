@@ -32,6 +32,7 @@ def checkout(tmp_path: Path) -> Path:
         "cli-rs/contracts/src/lib.rs",
         "cli-rs/engine/a",
         "cli-rs/local/a",
+        "cli-rs/log/src/lib.rs",
         "cli-rs/process/a",
         "cli-rs/secrets/a",
         "contracts/a.json",
@@ -85,6 +86,7 @@ def test_the_sources_are_the_ones_the_build_names() -> None:
         ("host-rs/tools/src/lib.rs", None),
         ("contracts/a.json", "changed"),
         ("cli-rs/contracts/src/lib.rs", "changed"),
+        ("cli-rs/log/src/lib.rs", "changed"),
         ("cli-rs/Cargo.toml", None),
     ],
 )

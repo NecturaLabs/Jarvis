@@ -134,7 +134,7 @@ class PowerOps:
             if "already" in ran.output or "exists" in ran.output:
                 msg = "a power change is waiting already. Call it off first."
             else:
-                log.warning("the power change could not be set: %s %s", ran.status, ran.output)
+                log.warning("the power change could not be set: exit %s", ran.status)
                 msg = "the power change could not be set. Tell the owner in a few words."
             raise OperationError(msg)
         return Result(

@@ -11,7 +11,7 @@ import pytest
 from pydantic import ValidationError
 from strata_fixture import engine_run_config, inkling_run_config, install_engine
 
-from jarvis import paths
+from jarvis import logline, paths
 from jarvis.config import AudioConfig, Config, ConfigError, StrataConfig
 from jarvis.pictures import PICTURE_TOKENS
 from jarvis_host import modes, services
@@ -1213,6 +1213,7 @@ def test_a_model_log_that_is_a_link_does_not_stop_setup(
 
     assert path.is_file()
     assert "could not be made private" in caplog.text
+    assert not any(str(tmp_path) in logline.message(record) for record in caplog.records)
     assert stat.S_IMODE(elsewhere.stat().st_mode) == 0o644
 
 

@@ -159,6 +159,10 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False
 
+    @override
+    def handle_error(self, request: object, client_address: object) -> None:
+        """Say nothing: the standard report repeats what was sent, a login code included."""
+
 
 def login(  # ruff: ignore[too-many-parameters] - `http` and `clock` are test seams
     client_id: str,

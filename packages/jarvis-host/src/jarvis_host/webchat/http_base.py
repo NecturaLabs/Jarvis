@@ -5,12 +5,16 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
+import socket
+import sys
 import threading
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, cast, override
 from urllib.parse import quote, urlsplit
 
+from jarvis import logfiles
 from jarvis_host.webchat.auth import (
     SESSION_COOKIE,
     Identity,
@@ -20,6 +24,7 @@ from jarvis_host.webchat.auth import (
 from jarvis_host.webchat.browsers import COOKIE_AGE
 from jarvis_host.webchat.pagefiles import CSP
 from jarvis_host.webchat.store import Chats
+from jarvis_host.webchat.weblog import Exchange, TurnedAway
 from jarvis_host.webchat.workspaces import WorkspaceStaleError
 from jarvis_host.webchat.writes import write_in_pieces
 
@@ -27,8 +32,78 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.server import Server, Site
     from jarvis_host.webchat.workspace_api import Answer
 
+LOG = logging.getLogger(__name__)
+LOGGED = "logged"  # a note on an exception that the server need not log again
 # Only the browser's own microphone, asked for by this page; nothing else it could reach.
 PERMISSIONS = "microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
+
+
+class Handed(socket.socket):
+    """A connection the front program handed on, and the ID it logs the request under."""
+
+    request_id: str = ""
+
+
+class BoundedServer(ThreadingHTTPServer):
+    """A server with room for so many connections, whose failed ones go to the log."""
+
+    daemon_threads = True
+
+    def __init__(
+        self,
+        address: tuple[str, int],
+        handler: type[BaseHTTPRequestHandler],
+        connections: int,
+        *,
+        bind: bool = True,
+    ) -> None:
+        """Serve at most `connections` at once."""
+        self._connections = threading.BoundedSemaphore(connections)
+        self._turned_away = TurnedAway()
+        super().__init__(address, handler, bind_and_activate=bind)
+
+    @override
+    def process_request(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]
+    ) -> None:
+        """Reserve a connection slot before creating a handler thread."""
+        if not self._connections.acquire(blocking=False):
+            self._turned_away.one_more()
+            self.shutdown_request(request)
+            return
+        self._turned_away.rest()
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._connections.release()
+            raise
+
+    @override
+    def process_request_thread(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]
+    ) -> None:
+        """Release the slot when the handler exits."""
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._connections.release()
+
+    @override
+    def server_close(self) -> None:
+        """Close the listener, and log what is left to say."""
+        super().server_close()
+        self._turned_away.rest(at_the_end=True)
+
+    @override
+    def handle_error(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]
+    ) -> None:
+        """Log what no handler logged under its request, without the address it came from."""
+        error = sys.exception()
+        if LOGGED not in getattr(error, "__notes__", ()) and not isinstance(
+            error, ConnectionError | TimeoutError
+        ):
+            LOG.error("A web connection failed.", exc_info=error)
 
 
 class HttpHandler(BaseHTTPRequestHandler):
@@ -41,6 +116,7 @@ class HttpHandler(BaseHTTPRequestHandler):
     MIN_UPLOAD_RATE = 128 * 1024  # bytes a second: a slow phone line still sends 10 MB in time
     _chunked: bool = False
     _write_lock: threading.Lock | None = None
+    _exchange: Exchange | None = None
 
     @classmethod
     def upload_deadline(cls, length: int) -> float:
@@ -54,6 +130,46 @@ class HttpHandler(BaseHTTPRequestHandler):
     @override
     def log_message(self, format: str, *args: object) -> None:
         """Keep browser URLs and OAuth query strings out of service logs."""
+
+    @override
+    def handle_one_request(self) -> None:
+        """Handle a request under its own ID, and log how it ended."""
+        self._exchange = None
+        handed = getattr(self.connection, "request_id", "")  # the front's own, in its lines too
+        with logfiles.request_labels(channel="web", source="http", request=handed):
+            failure: BaseException | None = None
+            try:
+                super().handle_one_request()
+            except BaseException as exc:
+                failure = exc
+                if not isinstance(exc, ConnectionError | TimeoutError):
+                    LOG.exception("A web request failed.")  # here it has the request's ID
+                    exc.add_note(LOGGED)
+                raise
+            finally:
+                if self._exchange is not None:
+                    self._exchange.ended(failure)
+
+    @override
+    def log_error(self, format: str, *args: object) -> None:
+        """Keep that the client went quiet, the one thing the standard handler only says here."""
+        if self._exchange is not None and any(isinstance(arg, TimeoutError) for arg in args):
+            self._exchange.timed_out = True
+
+    @override
+    def parse_request(self) -> bool:
+        """Read the head of the request, which its log line begins with."""
+        whole = super().parse_request()
+        if whole:
+            self._exchange = Exchange(self.command, self.path, self.headers)
+        return whole
+
+    @override
+    def send_response_only(self, code: int, message: str | None = None) -> None:
+        """Begin the response, and keep its status for the log."""
+        if self._exchange is not None:
+            self._exchange.status = int(code)
+        super().send_response_only(code, message)
 
     @override
     def end_headers(self) -> None:
@@ -188,6 +304,8 @@ class HttpHandler(BaseHTTPRequestHandler):
         if store is None:
             return Identity("", "Local")
         user = store.session(self._cookie(SESSION_COOKIE))
+        if user is not None:
+            logfiles.label(account=user.profile)
         if (
             user is not None
             and (site.google if user.provider == "google" else site.auth) is not None

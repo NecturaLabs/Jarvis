@@ -13,6 +13,7 @@ import pytest
 from jarvis.config import ChatConfig, ModelConfig
 from jarvis.memory import STEERED
 from jarvis.model import StrataModel
+from jarvis_host import childlog
 from jarvis_host.media import watch
 from jarvis_host.webchat import worker
 from jarvis_host.webchat import worker as worker_module
@@ -484,13 +485,12 @@ def test_the_server_sends_the_window_its_model_server_serves(tmp_path: Path) -> 
         server.server_close()
 
 
-def test_the_worker_logs_to_the_profiles_own_files(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Its standard error goes nowhere: nine browser failures left no trace (2026-12-09).
-    set_up: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        worker, "setup_logging", lambda process, *, stderr: set_up.append((process, stderr))
-    )
-    monkeypatch.setattr(worker, "_serve_request", lambda: None)
+def test_the_worker_logs_to_the_server_that_started_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Its standard error went nowhere: nine browser failures left no trace (2026-12-09).
+    spoke: list[str] = []
+    monkeypatch.setattr(childlog, "speak", spoke.append)
+    monkeypatch.setattr(childlog, "log_crashes", lambda: spoke.append("crashes, too"))
+    monkeypatch.setattr(worker, "main", lambda: None)
     monkeypatch.setattr(watch, "RELAY", None)
-    worker.main()
-    assert set_up == [("web", "none")]
+    worker.run()
+    assert spoke == ["web-worker", "crashes, too"]

@@ -156,12 +156,12 @@ class WakeWord:
         self._model = WakeWordModel(sess_options=quiet_session_options())
         error: OSError | ValueError | None = None
         loaded = 0
-        for path in model_paths:
+        for number, path in enumerate(model_paths, 1):
             try:
                 self._model.load_model(path)
             except (OSError, ValueError) as exc:
                 log.warning(
-                    "wake word model %s cannot be used (%s); not listening for it", path, exc
+                    "wake word model %d cannot be used (%s); not listening for it", number, exc
                 )
                 error = exc
             else:
@@ -459,7 +459,7 @@ class AzureWake:
             text = line.decode(errors="replace").rstrip()
             if text:
                 self._errors.append(text[:300])
-                log.debug("azure wake helper: %s", text)
+                log.debug("the Azure wake helper wrote %d characters", len(text))
 
     def _why(self) -> str:
         self._err_reader.join(timeout=AZURE_CLOSE_S)

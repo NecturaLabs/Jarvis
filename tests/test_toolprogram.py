@@ -14,6 +14,7 @@ import httpx
 import pytest
 from scripted_program import VERSION, scripts
 
+from jarvis import logfiles, logline
 from jarvis.config import Config, ToolsConfig, WeatherConfig
 from jarvis.operations import OperationError
 from jarvis.web.page import READ_LIMIT_S, REFUSED_EARLIER, PageError, PageReader
@@ -103,10 +104,13 @@ def test_a_call_is_answered_and_the_program_starts_once(program: Make) -> None:
     )
 
     assert _ask(script.link, "one") == {"ok": True, "name": "one"}
-    assert _ask(script.link, "two", setting={"b": 2}) == {"ok": True, "name": "two"}
+    with logfiles.request_labels(channel="web", source="typed", request="0f3c5a7e"):
+        assert _ask(script.link, "two", setting={"b": 2}) == {"ok": True, "name": "two"}
     assert script.starts == 1
-    hello, _, second = script.told
+    hello, first, second = script.told
     assert hello["versions"] == [PROTOCOL]
+    assert hello["log_level"] in logline.LEVELS
+    assert (first["request"], second["request"]) == ("", "0f3c5a7e")  # for its log lines
     assert Path(hello["certificates"]).is_file()
     assert second["args"] == {"a": 1}
     assert (second["session"], second["setting"]) == ("s", {"b": 2})
@@ -664,6 +668,7 @@ def test_a_program_that_was_given_up_is_used_once_it_is_built_again(
 
     assert script.link.call("x", {}, session="s", within=5.0) == {"ok": True}
     assert len([said for said in caplog.messages if "is not used until" in said]) == 1
+    assert str(script.path) not in caplog.text
 
 
 def test_the_program_is_named_by_a_whole_path() -> None:

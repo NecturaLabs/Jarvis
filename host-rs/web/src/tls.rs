@@ -38,6 +38,7 @@ use crate::{
     link::Certificate,
     plain::{self, STALL},
     streams::{self, Answer, Body, Fault},
+    told::{self, Full, Via},
 };
 
 const STREAMS: u32 = 32;
@@ -129,7 +130,8 @@ pub async fn accept(listener: TcpListener, tls: Tls, door: Arc<Door>) {
                 return;
             };
             let Ok(_slot) = slots.try_acquire() else {
-                return; // full: the connection closes
+                told::full(Full::Http2);
+                return; // the connection closes
             };
             if client.get_ref().1.alpn_protocol() == Some(b"h2") {
                 let _ = http2(client, door).await;
@@ -164,7 +166,7 @@ async fn http2(client: TlsStream<TcpStream>, door: Arc<Door>) -> Result<(), h2::
                     respond,
                     stream: None,
                 };
-                let _ = streams::serve(&request, Http2Body(body), answer, &door).await;
+                let _ = streams::serve(&request, Http2Body(body), answer, &door, Via::Http2).await;
             });
             while requests.try_join_next().is_some() {}
         }
@@ -280,7 +282,8 @@ pub async fn accept_quic(endpoint: quinn::Endpoint, door: Arc<Door>) {
             continue;
         }
         let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
-            incoming.refuse(); // full: the client goes on over TCP
+            told::full(Full::Http3);
+            incoming.refuse(); // the client goes on over TCP
             continue;
         };
         let door = Arc::clone(&door);
@@ -318,12 +321,13 @@ async fn http3(
             let (send, receive) = stream.split();
             let mut answer = Http3Answer(send);
             let Ok(_slot) = slots.try_acquire() else {
+                told::full(Full::Http3Streams);
                 let full = ReplyHead::empty(http::StatusCode::SERVICE_UNAVAILABLE);
                 let _ = answer.head(full, true).await;
                 return;
             };
             let (request, ()) = request.into_parts();
-            let _ = streams::serve(&request, Http3Body(receive), answer, &door).await;
+            let _ = streams::serve(&request, Http3Body(receive), answer, &door, Via::Http3).await;
         });
         while requests.try_join_next().is_some() {}
     }

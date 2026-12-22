@@ -1,9 +1,12 @@
 """Structured diagnostic logs: JSON lines in dated folders, kept a few days (#126)."""
 
+import contextlib
+import dataclasses
 import json
 import logging
 import os
 import stat
+import string
 import threading
 import time
 from datetime import UTC, date, datetime
@@ -12,7 +15,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from test_agent import NO_HOOKS, Clock, ScriptedModel
 
-from jarvis import config, logfiles, paths
+from jarvis import config, logfiles, logread, paths
 from jarvis.agent import Agent
 from jarvis.audit import AuditLog
 from jarvis.config import Config
@@ -195,7 +198,20 @@ def test_extra_fields_become_keys_and_cannot_overwrite_the_core_ones(root: Path)
     assert entry["x_ts"] == "forged"
 
 
-def test_an_exception_is_kept_with_its_traceback(root: Path) -> None:
+def test_what_a_library_adds_is_not_kept(root: Path) -> None:
+    handler = handler_for(root)
+    handler.handle(
+        record("to %s", name="httpcore", args=("the plan",), address="https://a.test/plan")
+    )
+    handler.handle(record("to %s", name="root", args=("the plan",)))
+    handler.close()
+
+    entries = lines(written(root)[0])
+    assert [entry["msg"] for entry in entries] == ["to %s", "to %s"]
+    assert "plan" not in json.dumps(entries)
+
+
+def test_an_exception_is_kept_with_its_traceback_and_without_its_message(root: Path) -> None:
     handler = handler_for(root)
     handler.handle(record("failed", logging.ERROR, exc_info=failure("broken")))
     handler.close()
@@ -203,7 +219,9 @@ def test_an_exception_is_kept_with_its_traceback(root: Path) -> None:
     (entry,) = lines(written(root)[0])
     assert entry["level"] == "ERROR"
     assert "Traceback (most recent call last)" in entry["exc"]
-    assert "ValueError: broken" in entry["exc"]
+    assert entry["exc"].endswith("ValueError")
+    assert "in _boom" in entry["exc"]
+    assert "broken" not in entry["exc"]  # a message often repeats what was asked
 
 
 def test_secrets_are_masked_in_the_message_the_traceback_and_the_extras(root: Path) -> None:
@@ -473,7 +491,8 @@ def test_the_config_has_the_logging_settings_with_their_defaults() -> None:
 
     assert cfg.logging.level == "info"
     assert cfg.logging.max_file_mb == 10
-    assert cfg.logging.keep_days == 3
+    assert cfg.logging.keep_days == 7
+    assert cfg.logging.max_total_mb == 500
 
 
 @pytest.mark.parametrize(
@@ -634,7 +653,7 @@ def _sample(root: Path) -> str:
 def test_reading_the_files_returns_every_record_oldest_first_and_skips_garbage(root: Path) -> None:
     _sample(root)
 
-    found = logfiles.read(root)
+    found = logread.read(root)
 
     assert [e["msg"] for e in found] == ["old news", "heard it", "slow", "broke"]
 
@@ -642,11 +661,11 @@ def test_reading_the_files_returns_every_record_oldest_first_and_skips_garbage(r
 def test_reading_by_level_keeps_that_level_and_above(root: Path) -> None:
     _sample(root)
 
-    assert [e["msg"] for e in logfiles.read(root, logfiles.LogQuery(level=logging.WARNING))] == [
+    assert [e["msg"] for e in logread.read(root, logread.LogQuery(level=logging.WARNING))] == [
         "slow",
         "broke",
     ]
-    assert [e["msg"] for e in logfiles.read(root, logfiles.LogQuery(level=logging.ERROR))] == [
+    assert [e["msg"] for e in logread.read(root, logread.LogQuery(level=logging.ERROR))] == [
         "broke"
     ]
 
@@ -654,7 +673,7 @@ def test_reading_by_level_keeps_that_level_and_above(root: Path) -> None:
 def test_reading_by_request_keeps_only_that_request(root: Path) -> None:
     wanted = _sample(root)
 
-    found = logfiles.read(root, logfiles.LogQuery(request=wanted))
+    found = logread.read(root, logread.LogQuery(request=wanted))
 
     assert [e["msg"] for e in found] == ["heard it", "slow"]
 
@@ -663,7 +682,7 @@ def test_reading_since_keeps_only_newer_records(root: Path) -> None:
     _sample(root)
     now = datetime.fromtimestamp(at(1, 9, 0, 12)).astimezone()
 
-    found = logfiles.read(root, logfiles.LogQuery(since=logfiles.parse_since("10s")), now=now)
+    found = logread.read(root, logread.LogQuery(since=logread.parse_since("10s")), now=now)
 
     assert [e["msg"] for e in found] == ["slow", "broke"]
 
@@ -671,32 +690,30 @@ def test_reading_since_keeps_only_newer_records(root: Path) -> None:
 def test_reading_keeps_the_newest_limit_records(root: Path) -> None:
     _sample(root)
 
-    assert [e["msg"] for e in logfiles.read(root, logfiles.LogQuery(limit=2))] == ["slow", "broke"]
+    assert [e["msg"] for e in logread.read(root, logread.LogQuery(limit=2))] == ["slow", "broke"]
 
 
 def test_reading_a_folder_that_is_not_there_gives_nothing(tmp_path: Path) -> None:
-    assert logfiles.read(tmp_path / "none") == []
+    assert logread.read(tmp_path / "none") == []
 
 
 @pytest.mark.parametrize(
     ("text", "seconds"), [("30s", 30), ("2h", 7200), ("15m", 900), ("1d", 86400), (" 2H ", 7200)]
 )
 def test_since_takes_a_number_and_a_unit(text: str, seconds: int) -> None:
-    assert logfiles.parse_since(text).total_seconds() == seconds
+    assert logread.parse_since(text).total_seconds() == seconds
 
 
 @pytest.mark.parametrize("text", ["", "2", "h", "-1h", "2 weeks", "1.5h", "0h"])
 def test_since_refuses_what_is_not_a_span(text: str) -> None:
     with pytest.raises(ValueError, match="since"):
-        logfiles.parse_since(text)
+        logread.parse_since(text)
 
 
 def test_a_line_shows_when_who_and_what_happened(root: Path) -> None:
     _sample(root)
 
-    shown = [
-        logfiles.render(e) for e in logfiles.read(root, logfiles.LogQuery(level=logging.WARNING))
-    ]
+    shown = [logread.render(e) for e in logread.read(root, logread.LogQuery(level=logging.WARNING))]
 
     assert shown[0].startswith("2026-07-01 09:00:05 WARNING jarvis.agent")
     assert "slow" in shown[0]
@@ -734,6 +751,9 @@ def test_jarvis_logs_files_since_a_span_with_nothing_in_it_says_so(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     _sample(paths.logs_dir())
+
+    code, out = _logs_main("--limit", "1", capsys=capsys)  # a filter reads the files by itself
+    assert (code, len(out.splitlines())) == (0, 1)
 
     code, out = _logs_main("--files", "--since", "1m", capsys=capsys)
 
@@ -775,11 +795,207 @@ def test_jarvis_logs_refuses_a_bad_since(capsys: pytest.CaptureFixture[str]) -> 
     assert "--since takes a number and a unit" in capsys.readouterr().err
 
 
-def test_the_filters_need_files(capsys: pytest.CaptureFixture[str]) -> None:
-    code = main(["logs", "--since", "2h"])
+@pytest.mark.parametrize(
+    "option", [["--level", "error"], ["--since", "9999d"], ["--program", "run"], ["--limit", "0"]]
+)
+def test_a_filter_alone_reads_the_files(
+    option: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    _sample(paths.logs_dir())
 
-    assert code == 2
-    assert "add --files" in capsys.readouterr().err
+    code, out = _logs_main(*option, capsys=capsys)
+
+    assert code == 0
+    assert "broke" in out
+
+
+def _fill(root: Path, day: str, *names: str, size: int = 1000) -> None:
+    (root / day).mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (root / day / name).write_bytes(b"x" * size)
+
+
+def test_shrink_deletes_the_oldest_files_and_never_todays(root: Path) -> None:
+    _fill(root, "2026-06-29", "a.jsonl", "b.jsonl")
+    _fill(root, "2026-06-30", "c.jsonl", "strata.log")
+    _fill(root, "2026-07-01", "d.jsonl", "e.jsonl")
+
+    left = logfiles.shrink(root, 3500, date(2026, 7, 1))
+
+    assert left == 3000
+    assert [str(p.relative_to(root)) for p in sorted(root.rglob("*.*"))] == [
+        "2026-06-30/strata.log",
+        "2026-07-01/d.jsonl",
+        "2026-07-01/e.jsonl",
+    ]
+    assert not (root / "2026-06-29").exists()
+    assert logfiles.shrink(root, 100, date(2026, 7, 1)) == 2000
+
+
+def test_a_day_past_the_cap_takes_only_warnings_and_then_nothing(root: Path) -> None:
+    today = datetime.now().astimezone().date().isoformat()
+    _fill(root, today, "00-00-00-run.jsonl", size=1000)
+    kept: list[str] = []
+    for cap in (900, 400):
+        handler = logfiles.LogFiles(root, f"web{cap}", max_bytes=10_000, keep_days=7, max_total=cap)
+        handler.handle(record("routine"))
+        handler.handle(record("trouble", logging.ERROR))
+        handler.close()
+        kept += [e["msg"] for p in root.rglob(f"*web{cap}*") for e in lines(p)]
+
+    full = "Today's log files passed the size limit, so less is written"
+    assert kept == [full, "trouble", full]
+
+
+def test_one_account_cannot_push_the_others_out_of_a_day(root: Path) -> None:
+    handler = logfiles.LogFiles(root, "web", max_bytes=1 << 20, keep_days=7, max_total=40_000)
+
+    def say(account: str, count: int, level: int = logging.INFO) -> None:
+        with logfiles.request_labels(channel="web", source="http", account=account):
+            for _ in range(count):
+                handler.handle(record("a request", level))
+
+    for account in ("loud", ""):  # signed in, and not
+        say(account, 30)
+        say(account, 30, logging.WARNING)
+    say("quiet", 1)
+    with logfiles.request_labels(channel="voice", source="mic"):
+        handler.handle(record("spoken"))
+    handler.handle(record("of no request"))
+    handler.close()
+
+    entries = lines(written(root)[0])
+    share = 40_000 // logfiles.SHARE
+    for account in ("loud", None):
+        theirs = [e for e in entries if e.get("account") == account and "request" in e]
+        theirs = [e for e in theirs if e["channel"] == "web"]
+        size = sum(len(json.dumps(e)) + 1 for e in theirs)
+        assert share < size <= 2 * share
+        assert {e["level"] for e in theirs} == {"INFO", "WARNING"}
+    assert sum(e.get("event") == "logs.full" for e in entries) == 2
+    assert [e["msg"] for e in entries if e.get("account") == "quiet"] == ["a request"]
+    assert [e["msg"] for e in entries[-2:]] == ["spoken", "of no request"]
+
+
+def test_a_line_of_yesterday_gives_an_account_no_new_share(root: Path) -> None:
+    _fill(root, "2026-06-28", "00-00-00-run.jsonl", size=30_000)
+    handler = logfiles.LogFiles(root, "web", max_bytes=1000, keep_days=7, max_total=60_000)
+    with logfiles.request_labels(channel="web", source="http", account="loud"):
+        for number in range(400):  # it fills a file, and the next one begins with a line of before
+            day, hour = (1, 0) if number % 3 else (30, 23)
+            month = 7 if number % 3 else 6
+            stamp = datetime(2026, month, day, hour, 40).astimezone().timestamp()
+            handler.handle(record("a request", created=stamp))
+    handler.close()
+
+    size = sum(path.stat().st_size for path in root.glob("*/*-web.jsonl"))
+    assert size < 2 * 60_000 // logfiles.SHARE
+    assert (root / "2026-06-28").exists()
+
+
+def test_following_shows_what_is_there_and_then_each_new_record(root: Path) -> None:
+    handler = handler_for(root, "web")
+    handler.handle(record("before"))
+    steps = iter(["one", "two"])
+    seen: list[str] = []
+
+    def wait(_seconds: float) -> None:
+        if (text := next(steps, None)) is None:
+            raise KeyboardInterrupt
+        handler.handle(record(text))
+        handler.handle(record("noise", logging.DEBUG))
+
+    follow = logread.follow(root, logread.LogQuery(level=logging.INFO), wait=wait)
+    with contextlib.suppress(KeyboardInterrupt):
+        seen.extend(entry["msg"] for entry in follow)
+    handler.close()
+
+    assert seen == ["before", "one", "two"]
+
+
+def test_a_record_written_while_the_first_are_read_is_shown_once(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handler = handler_for(root, "web")
+    handler.handle(record("before"))
+    read = logread.read
+
+    def slowly(
+        root: Path, query: logread.LogQuery, *, until: dict[Path, int]
+    ) -> list[dict[str, Any]]:
+        handler.handle(record("meanwhile"))
+        handler_for(root, "run").handle(record("in a new file"))
+        return read(root, query, until=until)
+
+    def stop(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(logread, "read", slowly)
+    seen: list[str] = []
+    with contextlib.suppress(KeyboardInterrupt):
+        seen.extend(entry["msg"] for entry in logread.follow(root, wait=stop))
+    handler.close()
+
+    assert sorted(seen) == ["before", "in a new file", "meanwhile"]
+
+
+def test_a_record_half_written_when_following_begins_is_shown_once_whole(root: Path) -> None:
+    handler = handler_for(root, "web")
+    handler.handle(record("before"))
+    handler.close()
+    (path,) = written(root)
+    line = path.read_bytes().replace(b"before", b"half written")
+    with path.open("ab") as file:
+        file.write(line[:40])
+
+    def rest(_seconds: float) -> None:
+        if path.read_bytes().endswith(line):
+            raise KeyboardInterrupt
+        with path.open("ab") as file:
+            file.write(line[40:])
+
+    seen: list[str] = []
+    with contextlib.suppress(KeyboardInterrupt):
+        seen.extend(entry["msg"] for entry in logread.follow(root, wait=rest))
+
+    assert seen == ["before", "half written"]
+
+
+def test_a_request_is_found_by_the_start_of_its_id_and_by_account_and_program(root: Path) -> None:
+    handler = handler_for(root, "web")
+    made = "0123456789abcdef0123456789abcdef"
+    with logfiles.request_labels(channel="web", source="typed", request=made, account="local"):
+        handler.handle(record("theirs"))
+    handler.handle(record("nobody's"))
+    handler.close()
+
+    def found(**filters: str) -> list[str]:
+        query = dataclasses.replace(logread.LogQuery(), **filters)  # type: ignore[arg-type]
+        return [e["msg"] for e in logread.read(root, query)]
+
+    assert (
+        found(request=string.octdigits)
+        == found(request=made)
+        == found(account="local")
+        == ["theirs"]
+    )
+    assert found(request="89abcdef") == found(account="other") == found(process="run") == []
+    assert found(process="web") == ["theirs", "nobody's"]
+
+
+def test_a_request_inside_another_keeps_its_id_in_other_threads_too() -> None:
+    seen: list[dict[str, str]] = []
+    with logfiles.request_labels(
+        channel="web", source="typed", request="ABC", account="a"
+    ) as labels:
+        assert len(labels["request"]) == 8  # what is no id is replaced
+        with logfiles.request_labels(channel="ask", source="typed"):
+            assert logfiles.current()["request"] == labels["request"]
+            assert logfiles.current()["account"] == "a"
+        worker = threading.Thread(target=logfiles.carrying(lambda: seen.append(logfiles.current())))
+        worker.start()
+        worker.join()
+    assert seen == [labels]
 
 
 pytestmark = pytest.mark.usefixtures("host_namespace")

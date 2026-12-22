@@ -106,9 +106,9 @@ and each start of the voice service make `~/.config/jarvis` 0700 and the files J
 left. `jarvisctl doctor` fails with the `chmod` command to run when other users can still read any of them. Your
 own skills in `skills/` are yours: Jarvis never changes their modes.
 
-The service log (`jarvisctl logs`, the journal) is at INFO: what Jarvis heard, each wake word's score, what it
-decided and why, and any warnings. Beside it Jarvis writes the same records as JSON lines to log files with
-request labels, and keeps them for three days (`[logging]` below; `jarvisctl logs --files` reads them). The
+The service log (`jarvisctl logs`, the journal) is at INFO: each wake word's score, what Jarvis did and
+how long it took, and any warnings, never what was said. Beside it Jarvis writes the same records as JSON lines to log files with
+request labels, and keeps them for a week (`[logging]` below; `jarvisctl logs --files` reads them). The
 environment variable `JARVIS_LOG_LEVEL` sets another level for both, over `logging.level`. `DEBUG` adds each
 request's sound levels and timings, and the routine lines INFO leaves out (a wake word's second mention, a clean
 echo check, the closest missed wake word while Jarvis speaks). Set it for the service with
@@ -1412,20 +1412,30 @@ Each tier's limits, in tokens. A window left out (`unset`) has no limit.
 ## `[logging]`: the log files
 
 Jarvis writes what it logs, as one JSON object a line, to `~/.local/state/jarvis-host/logs/<YYYY-MM-DD>/<HH-MM-SS>-<command>.jsonl`
-(local date and time; folders 0700, files 0600), beside the journal, which stays as it was. One file for each
-run of `run` (the voice service), `chat`, `acp` or `ask`. A record has `ts` (local time, with its offset, to the
-millisecond), `level`, `logger`, `msg`, `process` (the command), `pid` and `thread`; inside a request also
-`request` (an id), `session` (the transcript's), `channel` (`voice`, `chat`, `acp`, `ask`) and `source` (`mic`,
-`pc`, `typed`, `job`); `exc` holds a traceback and any `extra=` field is its own key. Token-shaped secrets are
-masked as in the audit log. The audit log is unchanged: it is the security record, these files are for finding
-out why something happened. `jarvisctl logs --files` reads them: `--since 2h`, `--level warning`, `--request ID`,
-`--limit N`, and with `--agent` one line of JSON. [Privacy](privacy.md) says what they hold.
+(local date and time; folders 0700, files 0600), beside the journal. Each run of `run` (the voice service), `web`,
+`speech`, `acp` or `print` has its own files. The programs they start, such as `jarvis-web` and `jarvis-tools`,
+have their lines in the same files, under their own names
+([ADR 0074](adr/0074-one-log-format-for-every-program.md)).
+
+A record has `ts` (local time, with its offset, to the millisecond), `level`, `msg`, `process` (the program),
+`pid`, and mostly `logger` and `thread`. An `event` is a short name that stays the same, such as
+`web.request.ended`; `duration_ms`, `outcome` and `error` say how it went. Inside a request there are also `request`
+(an ID), `session` (the transcript's), `account` (in Jarvis Web, its opaque ID), `channel` (`voice`, `web`, `chat`,
+`acp`, `ask`) and `source` (`mic`, `pc`, `typed`, `job`). `exc` holds a traceback without the error's own message,
+which often repeats what was asked. The names are in `contracts/logs.json`. The audit log is
+the security record; these files are for finding out why something happened.
+
+`jarvisctl logs --files` reads them. `--request ID` shows everything one request did in every program, and the start of
+the ID is enough. `--since 2h`, `--level warning`, `--program jarvis-tools`, `--account ID` and `--limit N` narrow
+it, each also without `--files`. `--follow` goes on with new records until Ctrl+C. With `--agent` the answer is one
+line of JSON. [Privacy](privacy.md) says what the files hold.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
 | `level` | `"info"` | `"debug"`, `"info"`, `"warning"`, `"error"` | The least severe record the files (and the journal) keep. `JARVIS_LOG_LEVEL` overrides it. `jarvisctl restart` applies a change. |
 | `max_file_mb` | `10` | 1 to 1000 | A file is closed at this size and the next record starts a new one, named for its time, in the same folder. A new local date starts a new folder and file too. |
-| `keep_days` | `3` | 1 to 365 | How many date folders stay: today's and the ones before it. The older folders are deleted when a command starts logging and at each rollover, never on a timer. |
+| `keep_days` | `7` | 1 to 365 | How many date folders stay: today's and the ones before it. The older folders are deleted when a command starts logging and at each rollover, never on a timer. |
+| `max_total_mb` | `500` | 10 to 100000 | The most all log files may take. Past it the oldest are deleted, never today's. If today's alone pass it, they take only warnings and errors, and past twice the size nothing until the next day. In a day, the requests of one account may fill a twentieth of it, and as much again with warnings and errors. Those of no account, such as everybody's who is not signed in, share one twentieth in each program. |
 
 `jarvisctl forget --everything` deletes the log folder.
 

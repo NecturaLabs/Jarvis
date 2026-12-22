@@ -11,11 +11,15 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import logging
 import os
 import socket
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
+
+from jarvis.logline import LEVELS
+from jarvis_host.childlog import ChildLog
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -51,6 +55,7 @@ SOURCES: Final = (
     "cli-rs/contracts",
     "cli-rs/engine",
     "cli-rs/local",
+    "cli-rs/log",
     "cli-rs/process",
     "cli-rs/secrets",
     "contracts",
@@ -74,6 +79,14 @@ def problem(path: Path, name: str, protocol: int) -> str:
         if not _is_current(said, checkout):
             return f"{path} was built from other sources than {checkout} has now"
     return ""
+
+
+def nameless(why: str, path: Path) -> str:
+    """Return why the program at `path` cannot be used as the logs say it: without the paths."""
+    why = why.replace(str(path), "the set path")
+    for checkout in checkouts_of(path):
+        why = why.replace(str(checkout), "its checkout")
+    return why
 
 
 def outdated(checkout: Path) -> list[str]:
@@ -156,10 +169,31 @@ def _is_current(said: list[str], checkout: Path) -> bool:
 
 
 def start(path: Path, theirs: socket.socket) -> Process:
-    """Start the program at `path` with the socket `theirs`. Its errors go to this process's log."""
-    return subprocess.Popen(
-        [str(path)], stdin=theirs.fileno(), stdout=subprocess.DEVNULL, env={}, cwd="/"
-    )
+    """Start the program at `path` with the socket `theirs`. Its log lines join this process's.
+
+    A file that cannot be started raises `OSError`.
+    """
+    said = ChildLog(path.name, trusted=True)
+    try:
+        process = subprocess.Popen(
+            [str(path)],
+            stdin=theirs.fileno(),
+            stdout=subprocess.DEVNULL,
+            stderr=said.fileno(),
+            env={},
+            cwd="/",
+        )
+    except BaseException:
+        said.close()
+        raise
+    said.started(process.pid)
+    return process
+
+
+def log_level() -> str:
+    """Return the least severe level a program should log, as this process does."""
+    name = logging.getLevelName(logging.getLogger().getEffectiveLevel())
+    return name if name in LEVELS else "INFO"
 
 
 def hang_up(link: socket.socket) -> None:

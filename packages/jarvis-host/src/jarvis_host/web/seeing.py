@@ -12,6 +12,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from jarvis import logfiles
 from jarvis.operations import OperationError, Result
 from jarvis.pictures import MAX_SIDE, Picture, PictureError, prepare
 from jarvis.pictures import SUFFIXES as PICTURE_SUFFIXES
@@ -136,9 +137,8 @@ class Seeing:
         found = found[:MAX_SEEN_PICTURES]
         side = MAX_SIDE if len(found) <= FULL_SIZE_PICTURES else MANY_PICTURES_SIDE
         with ThreadPoolExecutor(max_workers=SEEN_TOGETHER) as pool:
-            got = list(
-                pool.map(lambda pair: self._see(pair[1], side, pair[0]), enumerate(found, 1))
-            )
+            see = logfiles.carrying(self._see)
+            got = list(pool.map(lambda pair: see(pair[1], side, pair[0]), enumerate(found, 1)))
         seen = [picture for picture in got if isinstance(picture, Picture)]
         if not seen:
             reasons = "; ".join(dict.fromkeys(str(why) for why in got))

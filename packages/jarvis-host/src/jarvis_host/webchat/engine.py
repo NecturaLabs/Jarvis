@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from jarvis import config
+from jarvis import config, logfiles
 from jarvis.audit import AuditLog
 from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError, ModelError
@@ -27,17 +27,19 @@ from jarvis.policy import Origin
 from jarvis.ratelimit import ActionRate
 from jarvis.transcript import PICTURES, Transcript, index_note
 from jarvis_host import hostprogram
+from jarvis_host.childlog import ChildLog
+from jarvis_host.hostprogram import log_level
 from jarvis_host.webchat import toolhost
-from jarvis_host.webchat.chat import state_folder, transcript_folder
 from jarvis_host.webchat.engine_chat import chat_data, marks
 from jarvis_host.webchat.engine_model import ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import CommandNetwork
 from jarvis_host.webchat.engine_sandbox import held, prepared
 from jarvis_host.webchat.engine_scope import RequestLimits
 from jarvis_host.webchat.engine_tools import FINISH_S, Described, HostTools, fingerprint, named
-from jarvis_host.webchat.engine_turn import LONGEST_LINE, EngineLines, Kept
+from jarvis_host.webchat.engine_turn import HERE, LONGEST_LINE, EngineLines, Kept
 from jarvis_host.webchat.memories import recalled
 from jarvis_host.webchat.proof import CHECKS, TRANSIENT, WRITERS
+from jarvis_host.webchat.runs import state_folder, transcript_folder
 from jarvis_host.webchat.sandbox import (
     WRITE_S,
     Sandbox,
@@ -86,17 +88,6 @@ NO_LIMIT_S: Final = 86_400.0  # the most the engine takes
 STOP_S: Final = 3.0  # the engine ends its commands and says what was done
 END_S: Final = 2.0
 SITES: Final = "site_manage"
-# What runs beside the workspace. Everything else the engine has is left out.
-HERE: Final = (
-    "calculate",
-    "list_files",
-    "read_file",
-    "run_command",
-    "search_files",
-    "write_file",
-    "no_action",
-    "todo_write",
-)
 
 
 def program(settings: WebchatConfig) -> Path:
@@ -265,6 +256,7 @@ class EngineSandbox:
         return {
             "type": "start",
             "request": run.id,
+            **({"log_request": known} if (known := logfiles.current().get("request")) else {}),
             "session": session or run.id,
             "parts": [{"text": text, "origin": "user"} for text in (words, *waiting)],
             "pictures": [toolhost.data_url(picture) for picture in run.pictures],
@@ -427,7 +419,8 @@ class _Run:
             self._records() as kept,
             prepared(self.sandbox.program, self.profile, workspace) as ready,
             CommandNetwork(ready.shared, request),
-            open_sandbox(ready.command, ready.keep) as process,
+            ChildLog(NAME, trusted=False, labels=logfiles.current()) as said,
+            open_sandbox(ready.command, said, ready.keep) as process,
         ):
             if process.stdin is None or process.stdout is None:
                 raise WorkspaceError
@@ -481,7 +474,7 @@ class _Run:
             began = time.monotonic()
             finished = False
             try:
-                self.write({"type": "hello", "versions": [PROTOCOL]})
+                self.write({"type": "hello", "versions": [PROTOCOL], "log_level": log_level()})
                 self._complete(start, tools, workspace, kept)
                 lines.receipts.acting = _acting(start)
                 self.write(start)

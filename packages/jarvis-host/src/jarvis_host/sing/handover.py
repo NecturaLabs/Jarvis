@@ -81,6 +81,8 @@ class SongRefusedError(Exception):
     request that is singing it knows to stop.
     """
 
+    wordless = True
+
     def __init__(self, message: str, *, stopped: bool = False) -> None:
         """Keep the reason and whether the owner stopped the song."""
         super().__init__(message)

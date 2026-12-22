@@ -11,7 +11,7 @@ use sha2::{Digest as _, Sha256};
 /// What the programs of `host-rs/` are built from, seen from the checkout. As `SOURCES` in
 /// `jarvis_host/hostprogram.py`. The workspace is named by its members, because Cargo watches a whole
 /// folder or none of it, and this one also holds the build.
-pub const HOST: [&str; 15] = [
+pub const HOST: [&str; 16] = [
     "host-rs/Cargo.lock",
     "host-rs/Cargo.toml",
     "host-rs/engine",
@@ -24,6 +24,7 @@ pub const HOST: [&str; 15] = [
     "cli-rs/contracts",
     "cli-rs/engine",
     "cli-rs/local",
+    "cli-rs/log",
     "cli-rs/process",
     "cli-rs/secrets",
     "contracts",

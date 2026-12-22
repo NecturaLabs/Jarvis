@@ -6,7 +6,9 @@
           1
         ]
       },
-      "optional": {}
+      "optional": {
+        "log_level": "INFO"
+      }
     },
     "start": {
       "required": {
@@ -61,6 +63,7 @@
         "window": 32768
       },
       "optional": {
+        "log_request": "0f3c5a7e9b1d2f4a",
         "compact": "the harbour",
         "pictures": [
           "data:image/png;base64,"

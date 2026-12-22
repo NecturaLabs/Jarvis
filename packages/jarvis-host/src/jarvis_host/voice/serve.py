@@ -5,9 +5,11 @@ import logging
 import time
 from typing import TYPE_CHECKING
 
+from jarvis import logfiles
+from jarvis.logline import event, ms_since
 from jarvis.policy import Origin
 from jarvis.shortcuts import Reach
-from jarvis_host import modes
+from jarvis_host import modes, stratalog
 from jarvis_host.audio import (
     AudioError,
     MicPausedError,
@@ -28,8 +30,10 @@ log = logging.getLogger(__name__)
 class VoiceServe(VoiceSteer):
     """Runs a request, then each one the owner spoke over it or followed it with."""
 
-    def _serve(self, request: Callable[[], None] | None) -> None:
+    def _serve(self, request: Callable[[], None] | None, source: str = "mic") -> None:
         """Run one request, then each one the owner starts by speaking over Jarvis or follows on.
+
+        `source` says in the logs where the first came from: the microphone, PC audio or a job.
 
         A failure is logged and apologised for, and the loop carries on; one that came from a
         lost microphone or speaker is not apologised for.
@@ -39,24 +43,45 @@ class VoiceServe(VoiceSteer):
             self._muted = False
             self._failed_cue = False  # armed by the request itself, if it is the owner's own
             self._note_activity()
-            try:
-                request()
-            except MicPausedError:
-                log.info("the request ended: Jarvis was paused")
-            except AudioError as exc:  # the microphone or speaker is gone: an apology helps nobody
-                log.warning("the request ended: %s", exc)
-            except Exception:
-                log.exception("the request failed")
-                if not self._cancelled():
-                    self._play_failed()  # the failed cue, then the apology
-                    self._try_say(SORRY_INTERNAL)
-            finally:
-                self.state = State.IDLE
-                self._note_activity()
-            request = self._next_request()
+            with logfiles.request_labels(channel="voice", source=source):
+                self._serve_one(request)
+            request, source = self._next_request(), "mic"
         self._end_clip("cut_off")  # a wake whose request was dropped
         self._close_recording()  # an activation whose request was dropped
         self._refresh_acknowledgements()  # a voice or name the request changed
+        stratalog.move_when_full()
+
+    def _serve_one(self, request: Callable[[], None]) -> None:
+        """Run one request to its end, whatever that is, and log it."""
+        began = time.perf_counter()
+        failure: Exception | None = None
+        try:
+            request()
+        except MicPausedError as exc:
+            failure = exc
+            log.info("the request ended: Jarvis was paused")
+        except AudioError as exc:  # the microphone or speaker is gone: an apology helps nobody
+            failure = exc
+            log.warning("the request ended: %s", exc)
+        except Exception as exc:
+            failure = exc
+            log.exception("the request failed")
+            if not self._cancelled():
+                self._play_failed()  # the failed cue, then the apology
+                self._try_say(SORRY_INTERNAL)
+        finally:
+            self.state = State.IDLE
+            self._note_activity()
+        paused = isinstance(failure, MicPausedError) or self._cancelled()
+        event(
+            log,
+            "voice.request.ended",
+            "A spoken request ended",
+            outcome="stopped" if paused else "failed" if failure is not None else "ok",
+            answered=self._answered,
+            error=failure,
+            duration_ms=ms_since(began),
+        )
 
     def _next_request(self) -> Callable[[], None] | None:
         """Return the request that follows the last one: spoken over it, or in the follow-up."""

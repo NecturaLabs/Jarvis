@@ -21,9 +21,12 @@ from datetime import datetime
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, Final
 
+from jarvis import logfiles
 from jarvis.agent.longrun import heard_row
 from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError
+from jarvis_host.childlog import ChildLog
+from jarvis_host.hostprogram import log_level
 from jarvis_host.webchat.engine_scope import ACTION_LIMIT
 from jarvis_host.webchat.sandbox import WRITE_S, ended, open_sandbox, write_within
 from jarvis_host.webchat.workspaces import WorkspaceError
@@ -37,6 +40,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+TOOLS: Final = "web-tools"  # its name in the logs
 START_S: Final = 60.0  # to start Python and read the profile's settings
 END_S: Final = 1.0
 DESCRIBED: Final = 64  # profiles whose tools and instructions are remembered
@@ -98,6 +102,7 @@ class HostTools:
         default_factory=queue.SimpleQueue
     )
     _process: Process | None = None
+    _log: ChildLog | None = None
     _ready: threading.Event = field(default_factory=threading.Event)
     _said: dict[str, Any] = field(default_factory=dict[str, Any])
     _asked: dict[str, tuple[str, str]] = field(default_factory=dict[str, tuple[str, str]])
@@ -127,14 +132,19 @@ class HostTools:
     def _started(self) -> None:
         if self._process is not None:
             return
-        process = self._process = open_sandbox(self.command())
+        command = self.command()
+        self._log = ChildLog(TOOLS, trusted=False, labels=logfiles.current())
+        process = self._process = open_sandbox(command, self._log)
         if process.stdin is None:
             raise WorkspaceError
         os.set_blocking(process.stdin.fileno(), False)
         threading.Thread(
-            target=self._read, args=(process,), name="jarvis-web-tools", daemon=True
+            target=logfiles.carrying(self._read),
+            args=(process,),
+            name="jarvis-web-tools",
+            daemon=True,
         ).start()
-        self.write(self.setup)
+        self.write({**self.setup, "log_level": log_level()})
 
     def write(self, message: Mapping[str, object]) -> None:
         """Send one message."""
@@ -244,6 +254,8 @@ class HostTools:
                 with contextlib.suppress(OSError):
                     process.stdin.close()
         ended(process, END_S)
+        if self._log is not None:
+            self._log.close()
 
     def _read(self, process: Process) -> None:
         output = process.stdout

@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod host;
 mod link;
+mod log;
 mod messages;
 mod request;
 
@@ -31,21 +32,43 @@ pub struct Place {
     pub confinement: Option<std::sync::Arc<Confinement>>,
 }
 
-fn place(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<Option<Place>, String> {
+/// Why the process does not start: `why` for the log, and `text` for whoever starts it, since that
+/// may name a file.
+struct Refused {
+    why: &'static str,
+    text: String,
+}
+
+impl Refused {
+    fn new(why: &'static str) -> impl Fn(std::io::Error) -> Self {
+        move |error| Self {
+            why,
+            text: error.to_string(),
+        }
+    }
+    fn usage() -> Self {
+        Self {
+            why: "wrong arguments",
+            text: USAGE.into(),
+        }
+    }
+}
+
+fn place(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<Option<Place>, Refused> {
     let (mut folder, mut state, mut commands) = (None, None, None);
     while let Some(name) = args.next() {
         let slot = match name.to_str() {
             Some("--folder") => &mut folder,
             Some("--state") => &mut state,
             Some("--commands") if cfg!(target_os = "linux") => &mut commands,
-            _ => return Err(USAGE.into()),
+            _ => return Err(Refused::usage()),
         };
-        *slot = Some(PathBuf::from(args.next().ok_or(USAGE)?));
+        *slot = Some(PathBuf::from(args.next().ok_or_else(Refused::usage)?));
     }
     let (folder, state) = match (folder, state) {
         (Some(folder), Some(state)) => (folder, state),
         (None, None) if commands.is_none() => return Ok(None),
-        _ => return Err(USAGE.into()),
+        _ => return Err(Refused::usage()),
     };
     // Before the sandbox is tried, so not even the trial is started by a program others can open.
     close(commands.is_none())?;
@@ -54,7 +77,7 @@ fn place(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<Option<Pl
         confinement: commands
             .map(|file| Confinement::load(&file, &folder, &state))
             .transpose()
-            .map_err(|error| error.to_string())?
+            .map_err(Refused::new("the sandbox for commands cannot be used"))?
             .map(Into::into),
         folder,
         state,
@@ -64,19 +87,24 @@ fn place(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<Option<Pl
 /// Keep other programs of the same user away from this line, which /proc would let them open.
 /// A command in a process list of its own never sees this program there.
 #[cfg(target_os = "linux")]
-fn close(beside_commands: bool) -> Result<(), String> {
+fn close(beside_commands: bool) -> Result<(), Refused> {
     use rustix::process::{DumpableBehavior, dumpable_behavior, set_dumpable_behavior};
-    let open =
-        dumpable_behavior().map_err(|error| error.to_string())? == DumpableBehavior::Dumpable;
+    let failed = |error: rustix::io::Errno| {
+        Refused::new("the process cannot be closed to other programs")(error.into())
+    };
+    let open = dumpable_behavior().map_err(failed)? == DumpableBehavior::Dumpable;
     if open && beside_commands {
         // A command left over from before can be quicker than anything done here. Linux closes a
         // program from its first moment if the user who runs it cannot read its file.
-        return Err("Install this program so that the user who runs it cannot read the file (mode 0711, another owner). Otherwise their other programs could write to its line.".into());
+        return Err(Refused {
+            why: "the user who runs this program can read its file",
+            text: "Install this program so that the user who runs it cannot read the file (mode 0711, another owner). Otherwise their other programs could write to its line.".into(),
+        });
     }
-    set_dumpable_behavior(DumpableBehavior::NotDumpable).map_err(|error| error.to_string())
+    set_dumpable_behavior(DumpableBehavior::NotDumpable).map_err(failed)
 }
 #[cfg(not(target_os = "linux"))]
-fn close(_beside_commands: bool) -> Result<(), String> {
+fn close(_beside_commands: bool) -> Result<(), Refused> {
     Ok(())
 }
 
@@ -128,16 +156,22 @@ pub fn run(sources: &str) -> ExitCode {
         Some("--bridge") => return bridge(args.skip(1).collect()),
         _ => {}
     }
+    // From here on the standard error is a log that another program reads.
+    jarvis_log::quiet_panics("jarvis-engine");
     let place = match place(args).and_then(|place| {
         close(false)?;
         if let Some(Place { folder, state, .. }) = &place {
             // Whoever starts the process with a folder lets it work there.
-            jarvis_local::trust(folder, state)?;
+            jarvis_local::trust(folder, state).map_err(|text| Refused {
+                why: "the folder cannot be used",
+                text,
+            })?;
         }
         Ok(place)
     }) {
         Ok(place) => place,
-        Err(text) => {
+        Err(Refused { why, text }) => {
+            let _ = jarvis_log::failed(why);
             eprintln!("{text}");
             return ExitCode::from(2);
         }
@@ -149,15 +183,16 @@ pub fn run(sources: &str) -> ExitCode {
             let link = link.clone();
             std::thread::spawn(move || signals.forever().for_each(|_| link.end()));
         }
-        Err(error) => {
-            eprintln!("The process cannot end its commands when it is stopped: {error}");
-            return ExitCode::FAILURE;
+        Err(_) => {
+            return jarvis_log::failed("it could not end its commands when it is stopped");
         }
     }
     loop {
         if let Some(Incoming::Start(start)) = link.next() {
             let request = start.request.clone();
+            link.log.begin(start.log_request.as_deref());
             let done = request::run(*start, place.as_ref(), &link);
+            link.log.end(&done);
             link.finish(&request, done);
         }
         if let Some(code) = link.ended() {

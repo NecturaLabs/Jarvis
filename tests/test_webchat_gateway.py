@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import logging
 import select
 import socket
 import threading
@@ -39,6 +40,7 @@ from jarvis_host.webchat import gateway_research, gateway_socket, listen
 from jarvis_host.webchat import gateway_spotify as music
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.chaterrors import ChatBusyError
 from jarvis_host.webchat.devices import DeviceStore, Tokens
 from jarvis_host.webchat.gateway import COMPLETIONS, MAX_CALL_BODY, MODELS, USAGE, Gateway
 from jarvis_host.webchat.gateway_research import ResearchGateway
@@ -330,6 +332,27 @@ def test_a_second_call_from_the_same_account_waits_its_turn(served: Served) -> N
     assert busy.json()["error"]["type"] == "busy"
     assert busy.headers["Jarvis-Dispatch"] == "not-started"
     assert gateway.prepared({"messages": "nope"}) is None
+
+
+def test_a_call_the_line_has_no_room_for_is_logged_as_refused(
+    served: Served, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def full(*_args: object) -> None:
+        raise ChatBusyError
+
+    monkeypatch.setattr(type(served.site.chat), "claim", full)
+    with caplog.at_level(logging.INFO), served.cli() as cli:
+        body = {"messages": [{"role": "user", "content": "hi"}]}
+        assert cli.post(COMPLETIONS, json=body).status_code == 503
+        assert wait_until(lambda: any(r.msg == "A web request ended" for r in caplog.records))
+    fields = [r.__dict__.get("fields") for r in caplog.records if r.msg.startswith("A computer's")]
+    assert [found and found["outcome"] for found in fields] == ["refused"]
+    routes = [
+        found["route"]
+        for r in caplog.records
+        if (found := r.__dict__.get("fields")) and "route" in found
+    ]
+    assert routes == [COMPLETIONS]
 
 
 def test_upstream_errors_say_nothing_of_the_owners_server(served: Served) -> None:

@@ -2,6 +2,7 @@
 
 import io
 import json
+import logging
 import os
 import time
 from typing import TYPE_CHECKING, Any
@@ -10,6 +11,7 @@ import pytest
 from PIL import Image
 from webchat_engine import ListModel, called, engine_sandbox, said, with_model
 
+from jarvis import logfiles
 from jarvis.model import ModelCancelledError
 from jarvis.pictures import Picture
 from jarvis_host.webchat.turn_memory import stopped_turn
@@ -213,6 +215,48 @@ def test_the_profiles_own_tools_run_beside_the_engine(
     assert last["content"].startswith("Which boat do I sail?")
     assert "Earlier chats by tag" in system["content"]
     assert "I sail a small boat" in system["content"]
+
+
+def test_what_the_engine_and_its_tools_do_is_logged_under_the_request_without_its_words(
+    place: tuple[EngineSandbox, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sandbox, profile = place
+    root, request = logging.getLogger(), "c3" * 16
+    files = logfiles.LogFiles(tmp_path / "logs", "web", max_bytes=1 << 24, keep_days=7)
+    files.setFormatter(logfiles.JsonFormatter("web"))
+    monkeypatch.setattr(root, "handlers", [files])
+    monkeypatch.setattr(root, "level", logging.INFO)
+    model = ListModel(
+        [
+            called("run_command", command="echo marzipan; exit 3"),
+            called("marzipan-maker"),
+            called("memory_save", text="The user bakes marzipan.", topics=["marzipan"]),
+            said("It is marzipan."),
+        ]
+    )
+    with logfiles.request_labels(channel="web", source="typed", request=request, account="p1"):
+        _ask(sandbox, profile, with_model(monkeypatch, model), "Try marzipan, and note it down.")
+    files.close()
+
+    text = "".join(file.read_text(encoding="utf-8") for file in (tmp_path / "logs").glob("*/*"))
+    assert "marzipan" not in text
+    lines = [json.loads(line) for line in text.splitlines()]
+    assert {(line["request"], line["account"]) for line in lines} == {(request, "p1")}
+    engine = [line for line in lines if line["process"] == "jarvis-engine"]
+    assert [
+        (line["event"], line.get("tool"), line["outcome"]) for line in engine if "outcome" in line
+    ] == [
+        ("model.call.ended", None, "ok"),
+        ("tool.call.ended", "run_command", "failed"),
+        ("model.call.ended", None, "ok"),
+        ("tool.call.refused", "unknown", "refused"),
+        ("model.call.ended", None, "ok"),
+        ("tool.call.ended", "memory_save", "ok"),
+        ("model.call.ended", None, "ok"),
+        ("engine.request.ended", None, "ok"),
+    ]
+    tools = [line for line in lines if line["process"] == "web-tools"]
+    assert ("tool.call.started", "memory_save") in {(x.get("event"), x.get("op")) for x in tools}
 
 
 @pytest.mark.parametrize(

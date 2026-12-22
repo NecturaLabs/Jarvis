@@ -11,9 +11,9 @@ are kept only as a length and a SHA-256, the way a file write is. An event older
 `privacy.keep_days` is deleted: the older logs lose it when the log is first used and each time
 it rotates, and a current log whose first event is that old is moved aside first, so a window
 following the log never sees it rewritten. Recording never fails the caller: an event that cannot
-be written goes to the service log instead, and so does one that waits more than `lock_wait_s`
-for the log's lock (another process holding it). A stuck writer so costs each event that wait
-once, never an endless one.
+be written is named in the service log without what was said, and so is one that waits more than
+`lock_wait_s` for the log's lock (another process holding it). A stuck writer so costs each event
+that wait once, never an endless one.
 """
 
 import contextlib
@@ -28,6 +28,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
+from jarvis import logfiles, steplog
 from jarvis.files import write_atomic_bytes
 from jarvis.jsonutil import obj
 from jarvis.posixutil import (
@@ -247,6 +248,9 @@ class AuditLog:
             **{name: redact_value(value) for name, value in fields.items()},
             **self._tags,
         }
+        if request := logfiles.current().get("request"):  # finds the request in the logs
+            entry["request_id"] = request
+        steplog.noted(event, fields)
         kept = digest_text(entry) if self._digest_words else entry
         with self._lock:
             watchers = list(self._watchers)
@@ -257,7 +261,11 @@ class AuditLog:
                 try:
                     self._append(self._path, line)
                 except OSError:
-                    log.exception("the audit log could not be written; event: %s", line.strip())
+                    # The names may be made up: of an operation by the model, or all by an engine.
+                    made_up = fields.get("by") == steplog.ENGINE
+                    op = "" if event == "tool_denied" else f" {fields.get('op', '')}".rstrip()
+                    what = "one of the engine's" if made_up else f"{event}{op}"
+                    log.exception("the audit log could not be written; event: %s", what)
         for watcher in watchers:
             try:
                 watcher(dict(entry))

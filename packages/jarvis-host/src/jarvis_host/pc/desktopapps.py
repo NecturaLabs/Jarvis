@@ -99,7 +99,7 @@ def _entry(path: Path, entry_id: str) -> tuple[str, AppConfig] | None:
     try:
         app = AppConfig(command=["uwsm-app", "--", entry_id], window=window)
     except ValueError as exc:
-        log.debug("desktop entry %s left out: %s", path, exc)
+        log.debug("a desktop entry was left out: %s", exc)
         return None
     return name[:80].lower(), app
 

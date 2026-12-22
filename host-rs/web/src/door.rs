@@ -12,6 +12,7 @@ use crate::{
     files::Files,
     head::LARGEST_HEAD,
     link::{Hello, Link},
+    told::Told,
 };
 
 const STATUS: &str = "/api/status";
@@ -80,8 +81,12 @@ impl Door {
     }
 
     /// Gives a request to the Python server: a socket to write it to and read the reply from.
-    pub async fn hand_on(&self) -> io::Result<UnixStream> {
-        self.link.hand_on().await
+    pub async fn hand_on(&self, told: &mut Told) -> io::Result<UnixStream> {
+        let handed = self.link.hand_on(&told.id).await;
+        if handed.is_err() {
+            told.failed("not-handed-on");
+        }
+        handed
     }
 
     /// Decides from the first bytes of an HTTP/1.1 request who answers it.
@@ -213,7 +218,7 @@ mod tests {
             "page": "https://page.test",
             "content_security_policy": "", "permissions_policy": "",
             "assets": {"/": ["/ui/index.html", "text/html"]},
-            "connections": 1, "largest_body": 1, "tls": null,
+            "connections": 1, "largest_body": 1, "tls": null, "log_level": "INFO",
         }))
         .unwrap();
         let files = Files::new(mem::take(&mut hello.assets));

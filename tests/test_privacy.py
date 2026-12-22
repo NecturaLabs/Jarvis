@@ -296,6 +296,7 @@ def test_a_file_that_cannot_be_deleted_is_logged_and_the_rest_still_expire(
     assert stuck.exists()
     assert not other.exists()
     assert "could not be deleted" in caplog.text
+    assert stuck.name not in caplog.text
 
 
 def test_a_link_in_a_kept_folder_is_not_followed(tmp_path: Path) -> None:

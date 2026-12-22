@@ -21,6 +21,7 @@ import numpy as np
 import pytest
 from waiting import settle, wait_until
 
+from jarvis import logline
 from jarvis_host import audio as audio_module
 from jarvis_host.audio import (
     FRAME,
@@ -2164,8 +2165,9 @@ def test_a_wake_word_model_that_cannot_be_used_is_left_out_and_the_rest_listen(
         wake = WakeWord(paths, 0.5)
 
     assert model.loaded == [Path("/models/hey_jarvis.onnx")]
-    assert "/models/yo_jarvis.onnx cannot be used (not a valid ONNX model)" in caplog.text
-    assert "/models/jarvis.onnx cannot be used" in caplog.text
+    assert "wake word model 1 cannot be used (not a valid ONNX model)" in caplog.text
+    assert "wake word model 3 cannot be used" in caplog.text
+    assert "/models" not in caplog.text
     assert wake.heard(np.zeros(FRAME, dtype=np.int16))
 
 
@@ -3024,7 +3026,9 @@ def test_a_file_that_cannot_be_locked_is_unmapped_and_named_with_the_limit(
 
 
 @pytest.mark.parametrize("kind", ["missing", "folder", "empty"])
-def test_only_a_file_with_data_is_pinned(tmp_path: Path, kind: str) -> None:
+def test_only_a_file_with_data_is_pinned(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, kind: str
+) -> None:
     target = tmp_path / "model.bin"
     if kind == "folder":
         target.mkdir()
@@ -3032,6 +3036,9 @@ def test_only_a_file_with_data_is_pinned(tmp_path: Path, kind: str) -> None:
         target.write_bytes(b"")
 
     assert audio_module.pin_into_memory(target) is None
+    (said,) = map(logline.message, caplog.records)
+    assert "audio.transcribe_pin" in said
+    assert target.name not in said  # which file it is, the settings say
 
 
 class _UnmappableLibc(_RefusingLibc):

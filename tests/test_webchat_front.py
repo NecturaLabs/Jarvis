@@ -2,6 +2,7 @@
 
 import errno
 import json
+import logging
 import os
 import re
 import signal
@@ -13,14 +14,17 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
 from front_program import needs_program, program
+from waiting import wait_until
 
+from jarvis import logfiles
 from jarvis.config import Config, ModelConfig
 from jarvis.config_webchat import WebchatConfig
 from jarvis.model import StrataModel
@@ -341,6 +345,69 @@ def test_no_program_started_meanwhile_gets_a_request(
 
 
 @needs_program
+def test_a_request_has_one_id_in_the_program_and_behind_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(caplog.handler, "formatter", logfiles.JsonFormatter("web"))
+
+    def told(name: str) -> list[dict[str, Any]]:
+        said = [json.loads(line) for line in caplog.text.splitlines()]
+        return [line for line in said if line.get("event") == name]
+
+    page = "ab" * 16
+    with (
+        caplog.at_level(logging.DEBUG),
+        _serving(tmp_path, rust=True) as running,
+    ):
+        port = running.server_address[1]
+        _exchange(port, _post("/api/consent"))
+        _exchange(port, _post("/api/consent", extra=f"Jarvis-Request: {page}\r\n"))
+        _get(port, "/mark.svg")
+        assert wait_until(lambda: len(told("front.request.ended")) == 3)
+
+    (started,) = told("program.started")
+    assert (started["process"], started["log_level"]) == ("jarvis-web", "DEBUG")
+    first, second, own = told("front.request.ended")
+    assert {line["outcome"] for line in (first, second, own)} == {"ok"}
+    behind, named = told("web.request.ended")
+    assert behind["request"] == first["request"]
+    assert "came_as" not in behind
+    assert (named["request"], named["came_as"]) == (page, second["request"])
+
+
+@needs_program
+@pytest.mark.parametrize(
+    ("reply", "error"),
+    [
+        (b"", "no-reply"),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc", "reply-cut"),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc", None),
+    ],
+)
+def test_a_reply_that_breaks_off_is_a_failure_in_the_programs_line(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    reply: bytes,
+    error: str | None,
+) -> None:
+    class Broken(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.wfile.write(reply)
+
+    monkeypatch.setattr(server, "Handler", Broken)
+    monkeypatch.setattr(caplog.handler, "formatter", logfiles.JsonFormatter("web"))
+    with caplog.at_level(logging.DEBUG), _serving(tmp_path, rust=True) as running:
+        assert _get(running.server_address[1], "/api/me") == reply  # as it came
+        assert wait_until(lambda: "front.request.ended" in caplog.text)
+
+    said = [json.loads(line) for line in caplog.text.splitlines()]
+    (ended,) = (line for line in said if line.get("event") == "front.request.ended")
+    level, outcome = ("WARNING", "failed") if error else ("DEBUG", "ok")
+    assert (ended["level"], ended["outcome"], ended.get("error")) == (level, outcome, error)
+
+
+@needs_program
 def test_a_stop_signal_alone_does_not_end_the_program(rust: FrontServer) -> None:
     # systemd sends it to both at once, and the Python server still has pages to tell.
     pid = rust.pid
@@ -418,7 +485,7 @@ def _script(path: Path, body: str) -> Path:
     ],
 )
 def test_without_a_usable_program_the_python_server_serves(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], body: str | None, why: str
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, body: str | None, why: str
 ) -> None:
     path = tmp_path / "jarvis-web"
     if body is not None:
@@ -429,9 +496,31 @@ def test_without_a_usable_program_the_python_server_serves(
     settings = WebchatConfig(server="rust", program=str(path))
     with entry.listener(0, _site(tmp_path), None, settings) as running:
         assert isinstance(running, Server)
-    said = capsys.readouterr().out
+    said = caplog.text
     assert "The Python server holds the address" in said
     assert why in said
+    assert str(tmp_path) not in said
+
+
+def test_the_logs_a_worker_once_wrote_itself_are_kept_as_long_as_others(tmp_path: Path) -> None:
+    (tmp_path / "disk").mkdir()
+    (tmp_path / "profiles").symlink_to(tmp_path / "disk")
+    logs = tmp_path / "disk" / "someone" / "state" / "jarvis" / "logs"
+    today = datetime.now().astimezone().date()
+    yesterday, old = ((today - timedelta(days)).isoformat() for days in (1, 8))
+    for day in (old, yesterday):
+        (logs / day).mkdir(parents=True)
+        (logs / day / "00-00-00-web.jsonl").write_text("{}\n", encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "2026-01-01").mkdir(parents=True)
+    linked = tmp_path / "disk" / "other" / "state" / "jarvis"
+    linked.mkdir(parents=True)
+    (linked / "logs").symlink_to(elsewhere)
+
+    entry.forget_worker_logs(tmp_path / "profiles", 7)
+
+    assert [day.name for day in logs.iterdir()] == [yesterday]
+    assert (elsewhere / "2026-01-01").exists()
 
 
 def test_the_program_is_named_by_its_whole_path_and_told_nothing_of_the_server(

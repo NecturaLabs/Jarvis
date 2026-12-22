@@ -32,15 +32,16 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from jarvis import config, contract
+from jarvis import config, contract, logfiles
 from jarvis.transcript import SESSION_ID, Transcript
 from jarvis_host import models, voices
 from jarvis_host.audioerror import HearingError
 from jarvis_host.speechproc import backend
 from jarvis_host.speechproc.turns import StoppedError
-from jarvis_host.webchat.chat import state_folder, transcript_folder
 from jarvis_host.webchat.coldstore import opus_from_wav, restore_recording
 from jarvis_host.webchat.profile import settings_path
+from jarvis_host.webchat.runs import state_folder, transcript_folder
+from jarvis_host.webchat.weblog import speech_timed
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
@@ -283,7 +284,8 @@ class Speech:
         pcm = read_wav(data)
         with self._claim(self._hearing_profiles, root.name):
             try:
-                words = self._models().hear(pcm)
+                with speech_timed("hear"):
+                    words = self._models().hear(pcm)
             except HearingError as exc:
                 raise SpeechError from exc
             return words, self.keep_pending(root, pcm, words)
@@ -556,7 +558,8 @@ class Speech:
         from jarvis_host.speakable import speakable  # ruff: ignore[import-outside-top-level]
 
         words = speakable(text)[:MAX_SPOKEN_CHARS]
-        return self._models().speak(words, setting, fallback=fallback, stopped=stopped)
+        with speech_timed("speak", chars=len(words)):
+            return self._models().speak(words, setting, fallback=fallback, stopped=stopped)
 
     def can_speak(self) -> bool:
         """Whether a voice is there to speak replies now, without loading one."""
@@ -932,7 +935,10 @@ class StreamSpeaker:
         self._cancelled = lambda: False
         self.text = final_text
         thread = threading.Thread(
-            target=self.finish, args=(final_text,), name="jarvis-webchat-keep-reply", daemon=True
+            target=logfiles.carrying(self.finish),
+            args=(final_text,),
+            name="jarvis-webchat-keep-reply",
+            daemon=True,
         )
         thread.start()
         return thread
@@ -1020,7 +1026,7 @@ class StreamSpeaker:
         self._first_sent = True
         if self._thread is None:
             self._thread = threading.Thread(
-                target=self._run, name="jarvis-webchat-stream-tts", daemon=True
+                target=logfiles.carrying(self._run), name="jarvis-webchat-stream-tts", daemon=True
             )
             self._thread.start()
         self._queue.put((self._answer, clean))

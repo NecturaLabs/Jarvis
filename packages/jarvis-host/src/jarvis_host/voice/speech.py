@@ -6,6 +6,7 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
+from jarvis import logfiles
 from jarvis.policy import Origin
 from jarvis.sentences import split_sentences
 from jarvis_host.activity import research_topic, spoken_working, working_label
@@ -259,7 +260,7 @@ class VoiceSpeech(VoiceWatch):
         try:
             self._say(text)
         except Exception:
-            log.exception("could not say %r", text)
+            log.exception("could not say a line of %d characters", len(text))
 
     def _cue(self, text: str) -> None:
         """Say a line while the agent works, then let the loop carry on thinking."""
@@ -301,7 +302,7 @@ class VoiceSpeech(VoiceWatch):
                 return None
         done = threading.Event()
         ladder = threading.Thread(
-            target=self._progress_ladder,
+            target=logfiles.carrying(self._progress_ladder),
             args=(done,),
             kwargs={"lines": self._progress_on, "thinking": thinking, "taken": taken},
             name="jarvis-working-line",

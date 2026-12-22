@@ -6,13 +6,16 @@ import os
 import signal
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from jarvis import config
-from jarvis_host import services
+from jarvis import config, logfiles
+from jarvis.logline import event, ms_since
+from jarvis_host import hostprogram, services, stratalog
 from jarvis_host.app import strata_model, switched_off
+from jarvis_host.logsetup import log_start, setup_logging
 from jarvis_host.webchat import engine, front
 from jarvis_host.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, OAuthProvider
 from jarvis_host.webchat.chat import ChatService
@@ -32,6 +35,8 @@ from jarvis_host.webchat.videos import VideoHost
 from jarvis_host.webchat.workspaces import Workspaces
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from jarvis.config_webchat import WebchatConfig
 
 LOG = logging.getLogger(__name__)
@@ -214,6 +219,28 @@ def print_usage(store: AuthStore, usage: UsageStore, now: float | None = None) -
     print(f"Strata cache hits in the last 24 h: {words}.")
 
 
+def forget_worker_logs(profiles: Path, keep_days: int) -> None:
+    """Delete the logs that the web's agents wrote in each profile, once they are too old.
+
+    Agents did so before ADR 0074. Their lines go to this server's files now, so nothing else would
+    ever delete the old ones, which may hold what was asked.
+    """
+    today = datetime.now().astimezone().date()
+    for logs in profiles.resolve().glob("*/state/jarvis/logs"):
+        if logs.resolve() == logs:  # a link a user's command made is not followed
+            logfiles.prune(logs, keep_days, today)
+
+
+def forgetting(keep_days: int) -> Callable[[Path], None]:
+    """Return what the regular sweep deletes below the profiles: what was kept too long."""
+
+    def forget(profiles: Path) -> None:
+        forget_unsent(profiles)
+        forget_worker_logs(profiles, keep_days)
+
+    return forget
+
+
 def _usage(args: argparse.Namespace, cfg: config.Config, store: AuthStore) -> UsageStore:
     """Each account's use of its tier; without sign-in the one person is the owner (preview)."""
     signed_in = bool(args.discord or args.google)
@@ -262,7 +289,11 @@ def listener(
                 else front.serve_http(path, port, site)
             )
         except front.FrontError as exc:
-            print(f"The Python server holds the address, not the Rust one: {exc}.", flush=True)
+            LOG.error(  # ruff: ignore[logging-error-instead-of-exception] - its words say it all
+                "The Python server holds the address, not the Rust one: %s",
+                exc,
+                extra={"event": "program.refused", "fields": {"program": front.NAME}},
+            )
     return TlsHttp3Server(port, site, *tls) if tls else Server(port, site)
 
 
@@ -270,8 +301,16 @@ def drain_on_term(site: Site, server: Listener) -> None:
     """On SIGTERM take no new request, set the running ones aside to resume, then stop."""
 
     def stop() -> None:
-        site.chat.drain(DRAIN_S)
+        began = time.perf_counter()
+        cut = site.chat.drain(DRAIN_S)
         server.shutdown()
+        event(
+            LOG,
+            "program.stopped",
+            "The web server stopped",
+            cut_runs=cut,
+            duration_ms=ms_since(began),
+        )
 
     def on_term(_signal: int, _frame: object) -> None:
         # The listener's loop runs on this thread: stopping it must be done from another.
@@ -288,7 +327,7 @@ def resume_cut_runs(site: Site, store: AuthStore, state_dir: Path) -> None:
         lambda profile: (lambda: store.approved(profile)) if site.auth_store is not None else None,
     )
     if resumed:
-        print(f"Resumed {resumed} run(s) a restart cut.", flush=True)
+        event(LOG, "web.runs.resumed", "Requests a restart cut go on", runs=resumed)
 
 
 def with_engine(
@@ -309,12 +348,18 @@ def with_engine(
     if settings.engine == "python" and not others and why:
         return sandbox  # with a usable engine, a request it began before a restart goes on
     if why:
+        why = hostprogram.nameless(why, path)
         LOG.error("The Rust engine does not answer: %s. The Python worker does.", why)
         return sandbox
     return EngineSandbox(sandbox, path, settings.engine, frozenset(others))
 
 
-def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: AuthStore) -> None:
+def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired together here
+    parser: argparse.ArgumentParser, args: argparse.Namespace, store: AuthStore
+) -> None:
+    began = time.perf_counter()
+    setup_logging("web")
+    stratalog.move_when_full()
     scheme = "https" if args.https or args.tls_cert or args.tls_key else "http"
     loopback = f"{scheme}://127.0.0.1:{args.port}"
     origin = args.origin or loopback
@@ -353,7 +398,8 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
     if not key:
         parser.error("The installed Jarvis configuration has no Strata key.")
     sweep(args.state_dir)  # pictures left waiting while the service was down
-    start_sweeper(args.state_dir / "profiles", threading.Event(), forget_unsent)
+    old = forgetting(cfg.logging.keep_days)
+    start_sweeper(args.state_dir / "profiles", threading.Event(), old)
     usage = _usage(args, cfg, store)
     site = Site(
         origin,
@@ -388,6 +434,7 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
                 site.chat.speech.warm()
             protocols = " (HTTP/3, HTTP/2, HTTP/1.1)" if tls_pair is not None else ""
             print(f"Jarvis Chat is listening at {site.origin}{protocols}", flush=True)
+            log_start(began)
             drain_on_term(site, server)
             resume_cut_runs(site, store, args.state_dir)
             server.serve_forever()

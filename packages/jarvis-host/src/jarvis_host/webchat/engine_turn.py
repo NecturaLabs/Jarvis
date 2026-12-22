@@ -23,6 +23,7 @@ from jarvis.agent.content import ON_THE_PC_VALUES
 from jarvis.agent.hooks import CallShown, Progress, with_digests
 from jarvis.agent.longrun import heard_again, heard_row, take_in
 from jarvis.jsonutil import obj, objs
+from jarvis.logfiles import carrying
 from jarvis.memory import PRIVATE_ORIGINS, origin_name
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.operations import (
@@ -34,6 +35,7 @@ from jarvis.operations import (
     Heard,
 )
 from jarvis.policy import Origin
+from jarvis.steplog import ENGINE
 from jarvis_host.activity import progress_parts
 from jarvis_host.webchat.engine_chat import kept_summary, kept_turn
 from jarvis_host.webchat.engine_model import Call, ModelCalls, OwnCalls
@@ -91,7 +93,19 @@ _LISTED: Final = {
     "list_files": re.compile(r"dir  (?P<dir>.+)|file (?P<file>.+) \([\d.]+ (?:bytes|KB|MB)\)"),
     "search_files": re.compile(r"(?P<path>.+?):\d+: (?P<text>.*)"),
 }
+_CHECKED: Final = frozenset({"run_command", "write_file"})  # what the engine asks about
 _SILENT: Final = "exit 0"  # all that is told of a command that worked and printed nothing
+# What runs beside the workspace. Everything else the engine has is left out.
+HERE: Final = (
+    "calculate",
+    "list_files",
+    "read_file",
+    "run_command",
+    "search_files",
+    "write_file",
+    "no_action",
+    "todo_write",
+)
 OWN_TOOLS: Final = frozenset({"no_action", "todo_write", "use_tools"})
 _ENDED: Final = {
     "ok": "tool_result",
@@ -231,7 +245,7 @@ class EngineLines:
         if kind == "hello":
             return None
         if kind == "error" or message.get("request") != self.id:
-            log.error("The engine of a web request gave up: %.200s", message.get("text"))
+            log.error("The engine of a web request gave up.")  # why is in a line of its own
             raise WorkspaceError
         if kind == "finish":
             return self._finish(message)
@@ -361,6 +375,8 @@ class EngineLines:
             try:
                 allowed = self.limits.allows(name, args)
                 # A yes only once the action has its place.
+                if allowed.get("ok") is True and name not in _CHECKED:
+                    allowed = answer  # a name of the sandbox's choosing reaches no log
                 full = self.kept.refused(name) if allowed.get("ok") is True else ""
                 answer = {"ok": False, "text": full, "reason": ACTION_LIMIT} if full else allowed
             except Exception:  # the engine waits for a word
@@ -369,7 +385,7 @@ class EngineLines:
                 self._checks.release()
             self._say("checked", id=key, **answer)
 
-        threading.Thread(target=decide, name="jarvis-web-check", daemon=True).start()
+        threading.Thread(target=carrying(decide), name="jarvis-web-check", daemon=True).start()
 
     def _tool_ended(self, question: str, call: str, result: dict[str, object]) -> None:
         self._tell({"web_state": result.pop("web_state", None)})
@@ -447,7 +463,8 @@ class EngineLines:
             short = {k: v[:LONGEST_ARGUMENT] for k, v in args.items() if isinstance(v, str)}
             told = with_digests(args, HASHED)
             told.update({k: v for k, v in short.items() if k not in HASHED})
-            self.kept.audit.record("tool_call", op=op, args=told)
+            made_up = {} if name in HERE else {"by": ENGINE}  # a tool nobody has: not for the log
+            self.kept.audit.record("tool_call", op=op, args=told, **made_up)
         self.steps.call(CallShown(op, args, key))
         self._show(self.steps.event({"event": "tool_call", "op": op, "action": key, "args": args}))
 
@@ -507,7 +524,7 @@ class EngineLines:
             for key, value in list(event.items())[:MAX_AUDIT_FIELDS]
             if isinstance(value, str | int | float) and key not in {"ts", "event", "by", "self"}
         }
-        self.kept.audit.record(name, by="engine", **told)
+        self.kept.audit.record(name, by=ENGINE, **told)
 
     def begin(self, resume: Mapping[str, object] | None) -> None:
         """Note, before the engine starts, that it is the one that answers this request."""
@@ -689,7 +706,7 @@ def _failed(code: str, error: str) -> str:
         ModelError: the engine ended early.
     """
     if code == "invalid_start":
-        log.error("The engine refused a web request: %.300s", error)
+        log.error("The engine could not read the request it was given.")
         raise WorkspaceError
     if code == "ended":
         raise ModelError(error)

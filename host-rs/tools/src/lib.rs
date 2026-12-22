@@ -16,9 +16,11 @@ use std::{
     os::unix::net::UnixStream as StdUnixStream,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Instant,
 };
 
 use anyhow::Context as _;
+use jarvis_program::log::{Event, Level, Outcome};
 use jarvis_tools_spotify::{Caller, Memory, Spotify, Step, world::World};
 use jarvis_tools_web::{
     Web,
@@ -32,7 +34,7 @@ use tokio::{
     net::{UnixStream, unix::OwnedReadHalf},
     signal::unix::{Signal, SignalKind, signal},
     sync::{Semaphore, mpsc, oneshot},
-    task::AbortHandle,
+    task::{AbortHandle, JoinError},
 };
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `jarvis_host/toolprogram.py`.
@@ -52,6 +54,8 @@ enum Said {
     Hello {
         versions: Vec<u32>,
         certificates: PathBuf,
+        /// The least severe lines to log, as Python logs.
+        log_level: String,
     },
     ToolCall {
         request: String,
@@ -135,13 +139,14 @@ async fn run(
     let Some(Said::Hello {
         versions,
         certificates,
+        log_level,
     }) = next(&mut read).await?
     else {
         anyhow::bail!("no hello");
     };
     anyhow::ensure!(
         versions.contains(&PROTOCOL),
-        "this program speaks protocol {PROTOCOL}: build it again"
+        "Jarvis speaks another protocol, so build this program again"
     );
     let wire = connect(&certificates)?;
     let (say, mut lines) = mpsc::unbounded_channel::<Line>();
@@ -163,6 +168,7 @@ async fn run(
         "program": env!("CARGO_PKG_VERSION"),
     });
     say.send(hello.into())?;
+    jarvis_program::ready(env!("CARGO_PKG_VERSION"), &log_level);
     let program = Arc::new(Program {
         web: Web::new(wire.clone(), networks),
         spotify: Spotify::new(wire, world),
@@ -283,6 +289,7 @@ impl Program {
 
     fn start(self: &Arc<Self>, call: Call) {
         let (request, id) = (call.request.clone(), call.id.clone());
+        let mut told = Told::new(&call.request, &call.name);
         let mut running = lock(&self.running);
         let program = self.clone();
         let work = tokio::spawn(async move { program.answer(call).await });
@@ -292,7 +299,9 @@ impl Program {
         tokio::spawn(async move {
             // An empty result: the call failed inside after it may have asked the network, so Python
             // counts it as one this program had. One that was cancelled is not waited for.
-            let result = work.await.unwrap_or_else(|_| json!({}));
+            let result = work.await;
+            told.ended(&result);
+            let result = result.unwrap_or_else(|_| json!({}));
             if lock(&program.running).remove(&id).is_some() {
                 let said = json!({
                     "type": "tool_result",
@@ -322,6 +331,7 @@ impl Program {
             let answered = self
                 .spotify
                 .call(session, &call.name, step, &args, setting, &asks);
+            let answered = jarvis_tools_spotify::log::within(&call.request, answered);
             return answered.await.unwrap_or(Value::Null);
         }
         let answered = self.web.call(
@@ -340,6 +350,55 @@ impl Program {
 struct Operation {
     step: Step,
     args: serde_json::Map<String, Value>,
+}
+
+/// A call, for its one line in the log: which tool, how it ended, and never what it was asked.
+struct Told {
+    request: String,
+    tool: String,
+    began: Instant,
+}
+
+impl Told {
+    fn new(request: &str, tool: &str) -> Self {
+        Self {
+            request: request.to_owned(),
+            tool: tool.to_owned(),
+            began: Instant::now(),
+        }
+    }
+
+    fn ended(&mut self, result: &Result<Value, JoinError>) {
+        let (level, outcome, error) = match result {
+            // Python answers it: this program lacks the tool or its data, or cannot read the call.
+            Ok(Value::Null) => (Level::Info, Outcome::Refused, "left-to-python"),
+            Ok(result) if result["ok"] == true => (Level::Info, Outcome::Ok, ""),
+            Ok(_) => (Level::Info, Outcome::Failed, ""),
+            Err(error) if error.is_cancelled() => (Level::Info, Outcome::Stopped, ""),
+            Err(_) => (Level::Error, Outcome::Failed, "panicked"),
+        };
+        let mut line = Event::new(level, "tools.call.ended", "The tool program did a call")
+            .request(&self.request)
+            .code("tool", &self.tool)
+            .outcome(outcome)
+            .took(self.began.elapsed());
+        if !error.is_empty() {
+            line = line.error(error);
+        }
+        if let Ok(result) = result {
+            // The status a site answered with, how much a search found, and that the archive is busy.
+            if let Some(status) = result["status"].as_u64() {
+                line = line.count("status", status);
+            }
+            if let Some(found) = result["found"].as_array() {
+                line = line.count("found", found.len() as u64);
+            }
+            if result["busy"] == true {
+                line = line.flag("busy", true);
+            }
+        }
+        line.write();
+    }
 }
 
 /// Asks Python back for one call.
@@ -446,7 +505,7 @@ mod tests {
             asked: Mutex::default(),
         });
         program.take(Said::ToolCall {
-            request: "r".into(),
+            request: "0f3c5a7e".into(),
             id: "1".into(),
             name: name.into(),
             args,
@@ -462,5 +521,45 @@ mod tests {
         let args = json!({"url": "http://public.example/", "limit": 10});
         assert_eq!(result_of("fetch", args).await, json!({}));
         assert_eq!(result_of("no such call", json!({})).await, Value::Null);
+    }
+
+    const SAYS: &str = "JARVIS_TEST_SAYS";
+
+    /// A child process does the calls, since what is logged goes to the whole process's output.
+    #[tokio::test]
+    async fn each_call_has_a_line_that_says_how_it_ended_and_not_what_it_asked() {
+        if std::env::var_os(SAYS).is_some() {
+            let args = json!({"url": "http://secret-plan.example/", "limit": 10});
+            result_of("fetch", args).await;
+            result_of("no such call", json!({"query": "secret-plan"})).await;
+            return;
+        }
+        let name = "tests::each_call_has_a_line_that_says_how_it_ended_and_not_what_it_asked";
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env(SAYS, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8(child.stderr).unwrap();
+        assert!(!said.contains("secret-plan"), "{said}");
+        let lines: Vec<Value> = said
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        let ended: Vec<_> = lines
+            .iter()
+            .filter(|line| line["event"] == "tools.call.ended")
+            .map(|line| {
+                let codes = ["request", "tool", "outcome", "error"];
+                codes.map(|name| line[name].as_str().unwrap_or_default())
+            })
+            .collect();
+        assert_eq!(
+            ended,
+            [
+                ["0f3c5a7e", "fetch", "failed", "panicked"],
+                ["0f3c5a7e", "not-a-code", "refused", "left-to-python"],
+            ]
+        );
     }
 }

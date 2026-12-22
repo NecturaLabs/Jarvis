@@ -14,9 +14,10 @@ from typing import TYPE_CHECKING
 from jarvis import config, paths, profiles
 from jarvis.audit import AuditLog
 from jarvis.files import write_atomic
+from jarvis.logline import event, ms_since
 from jarvis.operations import OperationError, OperationStoppedError, current_request
 from jarvis.secretfile import private_folder
-from jarvis_host import control, modes, mutes, privacy, strataguard, voices
+from jarvis_host import control, modes, mutes, privacy, strataguard, stratalog, voices
 from jarvis_host.activity import VOICE_VIA
 from jarvis_host.app import SetupError, build, echoes_hint
 from jarvis_host.cli.common import (
@@ -35,7 +36,7 @@ from jarvis_host.cli.units import (
     restart_if_running,
     systemctl,
 )
-from jarvis_host.logsetup import setup_logging
+from jarvis_host.logsetup import log_start, setup_logging
 from jarvis_host.media import download
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc.hearing import Listening, PcHearing
@@ -104,14 +105,14 @@ def wake_word(cfg: config.Config) -> WakeWord | FallbackWake:
     if cfg.audio.wake_engine == "azure":
         model, python = azure_files(cfg)
         if not cfg.audio.azure_keyword_model or not model.is_file():
-            log.warning("no Azure keyword model at %r; using LiveKit's wake word", str(model))
+            log.warning("there is no Azure keyword model; using LiveKit's wake word")
         else:
             try:
                 wake = AzureWake(azure_wake_command(python, model))
             except AudioError as exc:
                 log.warning("the Azure wake word could not start (%s); using LiveKit's", exc)
             else:
-                log.info("listening with the Azure keyword model %s", model.name)
+                log.info("listening with the Azure keyword model")
                 return FallbackWake(wake, livekit)
     return livekit()
 
@@ -317,7 +318,7 @@ def transcribers(
         primed = hint() if hinted else ""
         text = heard(samples, primed)
         if primed and echoes_hint(text, primed):
-            log.info("ignored a transcript that only repeats the vocabulary hint: %r", text)
+            log.info("ignored a transcript that only repeats the vocabulary hint")
             return ""
         return text
 
@@ -599,8 +600,8 @@ def _load_for_run() -> config.Config:
     for the watcher.
     """
     paths.restart_pending_file().unlink(missing_ok=True)
-    for place in privacy.narrow():
-        log.info("made %s private: it was open to other users", place)
+    for _place in privacy.narrow():
+        log.info("made a folder or file of Jarvis's private: it was open to other users")
     return _load_client()
 
 
@@ -731,9 +732,13 @@ def cmd_run(_args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
+    began = time.perf_counter()
+    stratalog.move_when_full()
+    log_start()
     try:
         return _run_voice_service()
     finally:
+        event(log, "program.stopped", "The voice service stopped", duration_ms=ms_since(began))
         os.close(lock)
 
 

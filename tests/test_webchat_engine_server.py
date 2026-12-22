@@ -349,6 +349,23 @@ def test_a_check_that_fails_is_a_no(line: Line, monkeypatch: pytest.MonkeyPatch)
     assert answer["ok"] is False
 
 
+def test_a_tool_the_engine_does_not_have_gets_a_no_and_no_place_in_the_window(
+    line: Line, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    counted: list[str] = []
+    monkeypatch.setattr(engine.RequestLimits, "allows", lambda *_: {"ok": True})
+    monkeypatch.setattr(engine.Kept, "refused", lambda _self, op: counted.append(op) or "")
+    line.ask(
+        {"type": "check", "id": "k1", "name": "launch_rocket", "args": {}},
+        {"wait": "checked"},
+        {"type": "check", "id": "k2", "name": "write_file", "args": {}},
+        {"wait": "checked"},
+        DONE,
+    )
+    assert [answer["ok"] for answer in line.told("checked")] == [False, True]
+    assert counted == ["write_file"]
+
+
 def test_an_action_that_cannot_be_counted_is_a_no(
     line: Line, monkeypatch: pytest.MonkeyPatch
 ) -> None:

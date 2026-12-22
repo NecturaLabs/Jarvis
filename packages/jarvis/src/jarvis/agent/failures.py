@@ -38,7 +38,7 @@ def failure(exc: Exception, op: Operation, args: dict[str, Any], *, web: bool) -
     """Return how to report what `op` raised; called while `exc` is handled.
 
     Only an `OperationError` carries text meant for the model, with the origin of its words.
-    Any other exception is a defect: its text stays in the service log.
+    Any other exception is a defect: the service log says which and where.
     """
     if isinstance(exc, UncertainOutcomeError):
         log.warning("%s may or may not have gone through: %s", op.name, exc)

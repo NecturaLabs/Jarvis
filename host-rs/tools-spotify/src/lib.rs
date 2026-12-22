@@ -10,7 +10,7 @@ pub mod failed;
 mod find;
 pub mod heard;
 mod library;
-mod log;
+pub mod log;
 pub mod names;
 mod net;
 mod ops;

@@ -915,7 +915,7 @@ def _private_log(log_file: Path) -> None:
         private_folder(log_file.parent)
         ensure_private_file(log_file)
     except OSError as exc:
-        log.warning("the model log %s could not be made private: %s", log_file, exc)
+        log.warning("the model log could not be made private: %s", exc)
 
 
 def strata_bin(config: Config) -> str:

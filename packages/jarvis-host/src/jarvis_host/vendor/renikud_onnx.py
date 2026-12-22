@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Maxim Melichov, Yakov Kolani, Morris Alper
 # SPDX-License-Identifier: MIT
 # Vendored from https://huggingface.co/notmax123/RenikudPlus (commit 679c56c)
-# Local change: accept optional `sess_options` for non-spinning CPUExecutionProvider.
+# Local changes: accept optional `sess_options` for non-spinning CPUExecutionProvider; the warning
+# about letters left in the output does not repeat them.
 """renikud_onnx — single-file wrapper for the RenikudPlus ONNX models.
 
 Usage: put this file next to your script, then `from renikud_onnx import G2P`.
@@ -703,10 +704,9 @@ def check_no_raw_hebrew(output: str, text: str, mode: str = "warn",
     leaked = HEBREW_LETTER_RE.findall(output)
     if not leaked:
         return output
-    sample = "".join(dict.fromkeys(leaked))[:20]
     msg = (
         f"[{where}] RAW HEBREW IN OUTPUT: {len(leaked)} Hebrew letter(s) "
-        f"({sample}) survived into what should be an IPA string — the tail of the "
+        f"survived into what should be an IPA string — the tail of the "
         f"input was never transcribed. input={len(text)} chars, "
         f"output={len(output)} chars."
     )

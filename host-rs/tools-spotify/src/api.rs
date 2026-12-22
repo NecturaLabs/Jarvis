@@ -167,7 +167,7 @@ impl Api {
                     continue;
                 }
                 Err(lost) => {
-                    log::unanswered(&method, request.path, &format!("{lost:?}"));
+                    log::unanswered(&method, request.path, lost);
                     return Err(not_answered(lost, read));
                 }
             };

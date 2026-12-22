@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import http.server
 import os
 import socket
 from errno import EBADF
@@ -209,12 +208,12 @@ def test_the_root_descriptor_closes_if_setting_up_the_server_fails(
             opened.append(fd)
         return fd
 
-    def fail(*_args: object) -> http.server.ThreadingHTTPServer:
+    def fail(*_args: object) -> object:
         msg = "test listener could not start"
         raise OSError(msg)
 
     monkeypatch.setattr(os, "open", remember)
-    monkeypatch.setattr(http.server, "ThreadingHTTPServer", fail)
+    monkeypatch.setattr(preview, "_Server", fail)
     try:
         with pytest.raises(OSError, match="test listener could not start"):
             served.start()

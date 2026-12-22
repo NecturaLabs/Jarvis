@@ -35,3 +35,5 @@ REPLIES: Final[dict[str, Any]] = _read("replies")
 WEB: Final[dict[str, Any]] = _read("web")
 # What the Spotify tools know and say, the same in Python and in Rust.
 SPOTIFY: Final[dict[str, Any]] = _read("spotify")
+# What a line of the logs holds, the same from every program (`jarvis.logline`).
+LOGS: Final[dict[str, Any]] = _read("logs")

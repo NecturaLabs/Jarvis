@@ -26,12 +26,14 @@ from jarvis.agent.constants import (
     REMOTE_MODEL_DOWN,
 )
 from jarvis.efforts import KNOWN, Routing
+from jarvis.logline import LEVELS, event
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis.pictures import Picture
 from jarvis.transcript import SESSION_ID
+from jarvis_host import childlog
 from jarvis_host.activity import progress_parts
 from jarvis_host.app import build, files_boundary
-from jarvis_host.logsetup import setup_logging
+from jarvis_host.logsetup import log_start, quiet_libraries
 from jarvis_host.media import watch
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.web.found import Found
@@ -64,10 +66,10 @@ if TYPE_CHECKING:
     from jarvis.operations import Request
     from jarvis_host.webchat.store import Message
 
-# Desktop integrations require the owner's display, audio server, accounts or service controller.
-# The browser also has no desktop picker, task list or reminder process.
 log = logging.getLogger(__name__)
 
+# Desktop integrations require the owner's display, audio server, accounts or service controller.
+# The browser also has no desktop picker, task list or reminder process.
 UNAVAILABLE = frozenset(
     {
         "ask_owner",
@@ -1080,7 +1082,13 @@ def web_config(  # ruff: ignore[too-many-parameters] - what one request sets ove
     chat_limits = workspace_limits(chat_limits, coding_limits)
     thinking = effort_limits(chat_limits, effort or "high")
     sized = _sized(window)
-    log.info("The tool program is not in this sandbox: Python does its work.")
+    event(
+        log,
+        "program.refused",
+        "The tool program is not in this sandbox, so Python does its work",
+        what="jarvis-tools",
+        reason="not-in-the-sandbox",
+    )
     return saved.model_copy(
         update={
             "coding": saved.coding.model_copy(
@@ -1389,13 +1397,33 @@ def _keep_newest(
     }
 
 
-def main() -> None:
-    """Read a request from the trusted server, stream drafts and return the final reply.
+def log_to_server(name: str) -> None:
+    """Log to the standard error, as lines of `name` that the server checks and keeps.
 
-    Its standard error goes nowhere, so what it logs goes to the profile's own log files
-    (`<state>/logs`, as `jarvisctl logs` reads them), labelled `web`.
+    It labels them with the request and writes them to its own log files (`childlog`).
     """
-    setup_logging("web", stderr="none")
+    began = time.perf_counter()
+    logging.getLogger().setLevel(logging.INFO)
+    childlog.speak(name)
+    childlog.log_crashes()
+    log_start(began, level=logging.DEBUG)  # one a message
+
+
+def log_at(level: object) -> None:
+    """Log from the server's own level on, which a request names."""
+    if level in LEVELS:
+        logging.getLogger().setLevel(str(level))
+    quiet_libraries()
+
+
+def run() -> None:
+    """Do `main` as a process of its own."""
+    log_to_server("web-worker")
+    main()
+
+
+def main() -> None:
+    """Read a request from the trusted server, stream drafts and return the final reply."""
     beating = start_heartbeat()
     try:
         _serve_request()
@@ -1407,6 +1435,7 @@ def _serve_request() -> None:
     """Run one request: the first input line, answered on the output, until its reply is done."""
     # The request is the first line; words typed while it runs follow, one line each.
     request = json.loads(sys.stdin.readline())
+    log_at(request.get("log_level"))
     videos = VideoRelay()
     watch.RELAY = videos.watch  # this process's watch_video: the server watches (`videos`)
     turns = ModelTurns()
@@ -1467,4 +1496,4 @@ def _serve_request() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    run()

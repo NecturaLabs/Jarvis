@@ -16,6 +16,8 @@ class SpeechServerError(AudioError):
 class ControlTimeoutError(AudioError):
     """A sound or media command was sent and did not answer in time: it may have taken effect."""
 
+    wordless = True
+
 
 class HearingError(AudioError):
     """A recording could not be turned into words, or nothing here can listen."""

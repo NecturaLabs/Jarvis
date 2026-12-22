@@ -18,8 +18,8 @@ from jarvis.model import ModelCancelledError
 from jarvis.operations import OperationRefusedError, handling
 from jarvis_host.pc.boundary import Boundary
 from jarvis_host.webchat import worker
-from jarvis_host.webchat.chat import state_folder
 from jarvis_host.webchat.proof import UNFINISHED, Proof
+from jarvis_host.webchat.runs import state_folder
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

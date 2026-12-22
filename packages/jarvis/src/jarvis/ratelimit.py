@@ -101,7 +101,9 @@ class ActionRate:
                     shared, now = self._shared(self._path, take=take and own)
                     allowed = shared and own
                 except OSError as exc:
-                    log.warning("the action count in %s could not be used: %s", self._path, exc)
+                    log.warning(
+                        "the action count in %s could not be used: %s", self._path.name, exc
+                    )
                     now = self._clock()  # after the wait, which may have run its whole length
             if allowed and take:
                 self._own.append(now)
@@ -167,7 +169,7 @@ class ActionRate:
     def _read(fd: int, path: Path) -> list[float] | None:
         """Return the times in the shared file, [] for none; None when it is damaged."""
         if os.fstat(fd).st_size > _MAX_BYTES:  # no count is that long, and it may not fit in memory
-            log.warning("the action count in %s was too large; it starts again", path)
+            log.warning("the action count in %s was too large; it starts again", path.name)
             return None
         raw = b""
         while len(raw) <= _MAX_BYTES and (chunk := os.read(fd, 65536)):
@@ -189,7 +191,7 @@ class ActionRate:
         except ValueError, OverflowError, RecursionError:
             times = None
         if times is None:
-            log.warning("the action count in %s was damaged; it starts again", path)
+            log.warning("the action count in %s was damaged; it starts again", path.name)
         return times
 
 

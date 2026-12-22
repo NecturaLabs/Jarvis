@@ -1,8 +1,8 @@
 //! The private socket to the Python server, a pair neither end has a name for.
 //!
 //! Each message is one packet. The first comes from the Python server: JSON (`Hello`), with the
-//! sockets to serve. This program says it is ready, then sends a packet with one socket for each
-//! request the Python server is to answer, or asks for the public status. When either end goes,
+//! sockets to serve. This program says it is ready, then sends a packet with one socket and an ID for
+//! each request the Python server is to answer, or asks for the public status. When either end goes,
 //! the other reads the end of the socket.
 
 use std::{
@@ -50,6 +50,8 @@ pub struct Hello {
     /// The most bytes a request may send over HTTP/2 or HTTP/3.
     pub largest_body: usize,
     pub tls: Option<Certificate>,
+    /// The least severe lines to log, as Python logs.
+    pub log_level: String,
 }
 
 #[derive(Deserialize)]
@@ -81,7 +83,7 @@ impl Link {
         rustix::net::sockopt::socket_type(&socket)
             .ok()
             .filter(|kind| *kind == rustix::net::SocketType::SEQPACKET)
-            .context("`jarvisctl webchat` starts this program, with a socket to it")?;
+            .context("jarvisctl starts this program, with a socket to it")?;
         let socket = StdUnixStream::from(socket);
         socket.set_nonblocking(true)?;
         let (ask, asked) = mpsc::channel(64);
@@ -94,8 +96,7 @@ impl Link {
         let spoken: Spoken = serde_json::from_slice(&said).context("unreadable first message")?;
         anyhow::ensure!(
             spoken.protocol == PROTOCOL,
-            "this program speaks protocol {PROTOCOL} and Jarvis {}: build it again",
-            spoken.protocol
+            "Jarvis speaks another protocol, so build this program again"
         );
         let hello = serde_json::from_slice(&said).context("unreadable first message")?;
         Ok((link, hello, sockets))
@@ -105,11 +106,13 @@ impl Link {
         self.send(READY, None).await
     }
 
-    /// Gives the Python server one end of a new socket, as if a client had connected to it.
-    pub async fn hand_on(&self) -> io::Result<UnixStream> {
+    /// Gives the Python server one end of a new socket, as if a client had connected to it, and the
+    /// ID the request has in the logs.
+    pub async fn hand_on(&self, id: &str) -> io::Result<UnixStream> {
         let (ours, theirs) = StdUnixStream::pair()?;
         ours.set_nonblocking(true)?;
-        self.send(REQUEST, Some(&theirs)).await?;
+        self.send(&[REQUEST, b" ", id.as_bytes()].concat(), Some(&theirs))
+            .await?;
         UnixStream::from_std(ours)
     }
 
