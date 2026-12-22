@@ -15,7 +15,6 @@ from jarvis.operations import OperationError, request_scope
 from jarvis_host import toolprogram
 from jarvis_host.pc import hyprland, rustdesktop
 from jarvis_host.pc.rustdesktop import RustWindows
-from jarvis_host.pc.spawned import CallerSpawns, WindowId
 from jarvis_host.pc.windows import Seen, WindowOps
 
 if TYPE_CHECKING:
@@ -46,7 +45,6 @@ FOUND = {
     "note": "Use them.",
     "rows": [ROW],
     "windows": [WINDOW],
-    "open": [["0xa1", "1a", "kitty", 7]],
 }
 
 
@@ -66,9 +64,7 @@ def _answers(monkeypatch: pytest.MonkeyPatch, **lists: list[dict[str, object]] |
 
 def test_the_programs_list_is_the_one_the_other_window_tools_take(program: Make) -> None:
     script = program(f"answer(hear(), done={FOUND!r})")
-    spawns = CallerSpawns()
-    spawns.add(WindowId("0xb1", "", "gone", 1), since=0)
-    ops = RustWindows(script.link, spawns=spawns)
+    ops = RustWindows(script.link)
 
     with request_scope(foreign=False) as request:
         result = ops.list_windows({"workspace": "2"})
@@ -77,26 +73,9 @@ def test_the_programs_list_is_the_one_the_other_window_tools_take(program: Make)
 
     assert (result.text, result.note) == (FOUND["text"], FOUND["note"])
     assert (window.address, window.app, window.focused) == ("0xa1", "kitty", True)
-    assert not spawns.opened_window(WindowId("0xb1", "", "gone", 1))  # it is no longer open
     (call,) = script.told[1:]
     assert (call["name"], call["args"]) == ("pc_windows", {"workspace": "2"})
     assert call["setting"] == {"socket": "/run/hypr/a/.socket.sock"}
-
-
-def test_a_window_a_call_opened_is_forgotten_though_the_program_cannot_read_the_screens(
-    program: Make,
-) -> None:
-    failed = {"kind": "operation", "text": "No screens.", "open": FOUND["open"]}
-    script = program(f"answer(hear(), failed={failed!r})")
-    spawns = CallerSpawns()
-    spawns.add(gone := WindowId("0xb1", "", "gone", 1), since=0)
-    spawns.add(still := WindowId("0xa1", "1a", "kitty", 7), since=0)
-
-    with request_scope(foreign=False), pytest.raises(OperationError, match=r"No screens\."):
-        RustWindows(script.link, spawns=spawns).list_windows({})
-
-    assert not spawns.opened_window(gone)
-    assert spawns.opened_window(still)
 
 
 def test_a_row_that_was_cut_is_not_taken_from_the_programs_list_either(program: Make) -> None:
@@ -143,14 +122,13 @@ UNFIT: list[dict[str, Any]] = [
     {},
     {"failed": {}},
     {"failed": {"kind": "odd", "text": "x"}},
-    {"failed": {"kind": "operation", "text": "x", "open": [["0xa1"]]}},
+    {"failed": {"kind": "operation"}},
     {"failed": "x"},
     {"done": None},
     {"done": []},
     {"done": {**FOUND, "rows": []}},
     {"done": {**FOUND, "windows": [{**WINDOW, "address": 7}]}},
     {"done": {**FOUND, "windows": [{"address": "0xa1"}]}},
-    {"done": {**FOUND, "open": [["0xa1", "1a", "kitty"]]}},
     {"done": {key: value for key, value in FOUND.items() if key != "note"}},
 ]
 
@@ -161,8 +139,7 @@ def test_python_lists_the_windows_when_the_programs_answer_has_another_form(
 ) -> None:
     script = program(f"answer(hear(), **{said!r})")
     monkeypatch.setattr(WindowOps, "look", lambda *_: Seen(**NONE))
-    spawns = CallerSpawns()
-    ops = RustWindows(script.link, spawns=spawns)
+    ops = RustWindows(script.link)
 
     with request_scope(foreign=False) as request:
         result = ops.list_windows({})

@@ -654,22 +654,13 @@ def test_a_request_heard_in_pc_audio_cannot_start_a_watch(tmp_path: Path) -> Non
 
     with (
         request_scope(foreign=True, said="watch this video"),
+        request_scope(foreign=True, delegated=True, said="watch this video"),
         pytest.raises(OperationRefusedError, match="only the owner"),
     ):
         _op(watcher).run({"source": URL})
 
     assert admitted == []
     assert programs.calls == []
-
-
-def test_pc_audio_under_the_owners_grant_may_start_a_watch(tmp_path: Path) -> None:
-    programs = _Programs(probe=_probe(30.0))
-    watcher, _ = _watcher(tmp_path, programs)
-
-    with request_scope(foreign=True, delegated=True, said="watch this video"):
-        result = _op(watcher).run({"source": URL})
-
-    assert '"Launch day"' in result.text
 
 
 def test_a_file_swapped_for_a_link_after_the_check_is_not_read(tmp_path: Path) -> None:

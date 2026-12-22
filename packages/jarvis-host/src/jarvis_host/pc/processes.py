@@ -42,7 +42,6 @@ from jarvis_host.pc import hyprland
 from jarvis_host.pc.crashrisk import marked_game, may_be_game
 from jarvis_host.pc.hyprland import HYPR_TIMEOUT_S
 from jarvis_host.pc.ownerrequest import LISTING_OR_REMEMBERED, refuse_unless_owner
-from jarvis_host.pc.spawned import SPAWNS, CallerSpawns
 from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT
 
 if TYPE_CHECKING:
@@ -354,14 +353,9 @@ class ProcessOps:
         timer: Callable[[], float] = time.monotonic,
         page_size: int | None = None,
         cpus: int | None = None,
-        spawns: CallerSpawns = SPAWNS,
     ) -> None:
-        """Read processes under `proc` as the owner `uid`; Jarvis's own PID is `self_pid`.
-
-        `spawns` is what requests heard in PC audio opened: all that such a request may stop.
-        """
+        """Read processes under `proc` as the owner `uid`; Jarvis's own PID is `self_pid`."""
         super().__init__()
-        self._spawns = spawns
         self._proc = proc
         self._uid = os.getuid() if uid is None else uid
         self._self = os.getpid() if self_pid is None else self_pid
@@ -844,7 +838,6 @@ class ProcessOps:
         return refuse_unless_owner(
             current_request(),
             "stop a process",
-            allow_delegated=True,
             allow_scheduled=True,
             allowed_outside=LISTING_OR_REMEMBERED,
         )
@@ -942,7 +935,6 @@ class ProcessOps:
         request = refuse_unless_owner(
             current_request(),
             "watch a process",
-            allow_delegated=True,
             allowed_outside=LISTING_OR_REMEMBERED,
         )
         program, start, _ = self._listed(request, pid, "watch")
@@ -1000,22 +992,10 @@ class ProcessOps:
         return 1
 
     def prepare(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Bind the PID to the program and start time `find_processes` listed in this request.
-
-        Raises:
-            OperationRefusedError: the request is not the owner's own, or one heard in PC audio
-                asks to stop a program it did not open.
-        """
+        """Bind the PID to the program and start time `find_processes` listed in this request."""
         pid = int(args["pid"])
         request = self._owner_request()
         program, start, window = self._listed(request, pid)
-        # By PID and start time: a PID the call's program had may be the owner's program now.
-        if request.foreign and not self._spawns.opened_process(pid, start):
-            msg = (
-                "a request heard in PC audio can stop only a program that was opened from PC "
-                "audio, and this one was not."
-            )
-            raise OperationRefusedError(msg)
         self._check(pid, program, start)
         return {
             "pid": pid,

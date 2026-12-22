@@ -43,7 +43,6 @@ from jarvis_host.pc import hyprland
 from jarvis_host.pc.apps import BACKGROUND, SPECIAL, WORKSPACES
 from jarvis_host.pc.crashrisk import marked_game, may_be_game
 from jarvis_host.pc.ownerrequest import LISTING_OR_REMEMBERED, not_owner_because
-from jarvis_host.pc.spawned import SPAWNS, CallerSpawns, WindowId
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -62,6 +61,16 @@ STABLE_ID = hyprland.STABLE_ID
 ACTIONS = ("focus", "move", "fullscreen_on", "fullscreen_off", "float_on", "float_off")
 UNREADABLE: Final = _SAID["unreadable"]
 FULLSCREEN_SAFE = frozenset({"focus", "fullscreen_off"})  # all that may be done to a fullscreen one
+
+
+@dataclass(frozen=True, slots=True)
+class WindowId:
+    """What tells one window apart from a later one: Hyprland uses an address again."""
+
+    address: str
+    stable: str  # Hyprland's stable id, "" when it gave none
+    klass: str
+    pid: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,11 +348,9 @@ class WindowOps:
         *,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
-        spawns: CallerSpawns = SPAWNS,
     ) -> None:
-        """Act through `desktop` (Hyprland by default); `spawns` is what PC audio opened."""
+        """Act through `desktop` (Hyprland by default)."""
         super().__init__()
-        self._spawns = spawns
         self.desktop: Desktop = desktop or HyprlandDesktop()
         self._clock = clock
         self._sleep = sleep
@@ -369,14 +376,9 @@ class WindowOps:
         return Result(seen.text, Origin.PROCESS, delivered=reached, note=seen.note)
 
     def look(self, args: dict[str, Any]) -> Seen:
-        """Read the windows, those of `workspace` if the call names one, and write their list.
-
-        What PC audio opened and is closed now is forgotten as soon as the windows are known, also
-        when the screens cannot be read.
-        """
+        """Read the windows, those of `workspace` if the call names one, and write their list."""
         wanted = args.get("workspace")
         windows = sorted(self.desktop.windows(), key=_order)
-        self._spawns.keep_only(w.identity for w in windows)
         target = SPECIAL if wanted == BACKGROUND else str(wanted)
         if wanted is not None:
             windows = [w for w in windows if w.workspace == target]
@@ -440,7 +442,6 @@ class WindowOps:
         not a refusal; the desktop's own error passes through when it cannot list its windows.
         """
         windows = self.desktop.windows()
-        self._spawns.keep_only(w.identity for w in windows)
         current = next((w for w in windows if w.address == window.address), None)
         if current is None or current.identity != window.identity:
             _deny(
@@ -454,22 +455,9 @@ class WindowOps:
     @staticmethod
     def _owner_request(action: str = "change a window") -> Request:
         request = current_request()
-        if request is None or not request.may_act_for_owner:
+        if request is None or not request.owner_asked:
             raise OperationRefusedError(wording.owner_only(action, not_owner_because(request)))
         return request
-
-    def _callers_own(self, request: Request, window: Win, verb: str) -> None:
-        """Refuse a request heard in PC audio a window that none of its requests opened.
-
-        Raises:
-            OperationRefusedError: the request is from PC audio and did not open `window`.
-        """
-        if request.foreign and not self._spawns.opened_window(window.identity):
-            msg = (
-                f"a request heard in PC audio can {verb} only a window that was opened from PC "
-                "audio, and this one was not."
-            )
-            raise OperationRefusedError(msg)
 
     def _spared(self, window: Win, windows: list[Win], action: str, target: str) -> None:
         """Refuse what could disturb a fullscreen window: see the module's docstring.
@@ -562,7 +550,6 @@ class WindowOps:
             raise OperationError(msg)
         target = self._target(action, workspace)
         window, windows = self.now(self.named(args))
-        self._callers_own(request, window, "change")
         if _spared_game(window) and _carried(action) and not _own_words(request):
             _deny(
                 f"The {window.app} window is fullscreen, and only the owner's own words just now "
@@ -662,7 +649,6 @@ class WindowOps:
             msg = "that window now names another window. List the windows again."
             raise OperationError(msg)
         request = self._owner_request()
-        self._callers_own(request, window, "change")
         if _spared_game(window) and _carried(action) and not _own_words(request):
             _deny(
                 f"The {window.app} window became fullscreen, and only the owner's own words just "
@@ -745,7 +731,6 @@ class WindowOps:
                 wording.owner_only("close a window", wording.read_outside(outside))
             )
         window, windows = self.now(self.named(args))
-        self._callers_own(request, window, "close")
         if _spared_game(window):
             _deny(
                 f"The {window.app} window is fullscreen, and a fullscreen program such as a game "

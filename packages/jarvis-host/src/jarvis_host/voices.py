@@ -312,8 +312,8 @@ def _owner_only(args: dict[str, Any]) -> dict[str, Any]:
     request = current_request()
     if (
         request is None
-        or not request.may_act_for_owner
-        or not (request.delegated or request.sandboxed or request.words.strip())
+        or not request.owner_asked
+        or not (request.sandboxed or request.words.strip())
         or request.scheduled
     ):
         because = ""

@@ -274,7 +274,7 @@ def _heads_up(watch: Watch) -> str:
 
 def _owner_only() -> None:
     """Refuse unless the owner's own request is being handled (not PC audio, not a job)."""
-    refuse_unless_owner(current_request(), "set a watch", allow_delegated=True)
+    refuse_unless_owner(current_request(), "set a watch")
 
 
 def _condition(text: str) -> str:

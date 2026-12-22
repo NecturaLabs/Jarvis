@@ -87,7 +87,8 @@ The voice service hears the microphone and nothing the PC plays. These went:
 
 - the listener, its recorders, its own wake word and the recordings of PC audio in the voice library;
 - `pc_audio_listen`, with the seconds of PC audio kept in memory;
-- the grant that gave callers the owner's tools. No setting or command gives them those;
+- the grant that gave callers the owner's tools, and the record of what they had opened. No setting or command gives
+  them those tools. A caller's request opens, changes and stops nothing;
 - `audio.listen_to_pc`, `audio.pc_audio_apps`, `audio.pc_audio_name`, `audio.pc_audio_recall_s` and
   `spotify.playlist_changes_by_others`. A config file that has them still loads, and the log says to remove them;
 - `jarvisctl pc-audio`, which now names `jarvis --pc-audio`.

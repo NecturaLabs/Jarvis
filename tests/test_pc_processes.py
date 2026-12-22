@@ -50,7 +50,6 @@ from jarvis_host.pc.processes import (
     WindowsUnreadableError,
     hyprland_windows,
 )
-from jarvis_host.pc.spawned import CallerSpawns, WindowId
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -1834,68 +1833,23 @@ def test_the_listing_hints_are_beside_the_data_not_in_it(proc: FakeProc) -> None
 # --- what a request heard in PC audio may stop, and what is spared (PCD-1, PCD-6, PCD-14) ---
 
 
-def _with_spawns(proc: FakeProc, spawns: CallerSpawns, stopper: FakeStopper) -> ProcessOps:
-    return ProcessOps(
-        proc=proc.root,
-        uid=OWNER,
-        self_pid=SELF,
-        windows=list,
-        stopper=stopper,
-        clock=lambda: NOW,
-        ticks_per_s=TICKS,
-        sleep=lambda _s: None,
-        page_size=PAGE,
-        cpus=1,
-        spawns=spawns,
-    )
-
-
-def test_a_call_may_not_stop_the_owners_program_that_got_the_pid_its_own_had(
-    proc: FakeProc,
-) -> None:
-    # The call opened a program as PID 4242 that has ended; the owner's own program has it now.
-    spawns = CallerSpawns(started=lambda _pid: 100, now=lambda: 0)
-    spawns.add(WindowId("0xaa", "aa", "orbit", 4242), since=0)
-    proc.add(4242, "bigsavegame", start=900_000)
+@pytest.mark.parametrize("delegated", [False, True])
+def test_a_call_stops_no_program(proc: FakeProc, *, delegated: bool) -> None:
+    proc.add(4242, "orbit", start=900_000)
     stopper = FakeStopper()
-    ops = _with_spawns(proc, spawns, stopper)
+    ops = _ops(proc, stopper=stopper)
+    with request_scope(foreign=False):
+        _find(ops, "orbit")
+        bound = _bind(ops, 4242)
 
-    with request_scope(foreign=True, delegated=True):
-        _find(ops, "bigsavegame")
-        with pytest.raises(OperationRefusedError, match="can stop only a program that was opened"):
+    with request_scope(foreign=True, delegated=delegated):
+        _find(ops, "orbit")
+        with pytest.raises(OperationRefusedError, match="heard in PC audio"):
             _bind(ops, 4242)
+        with pytest.raises(OperationRefusedError, match="heard in PC audio"):
+            ops.stop(bound)
 
     assert stopper.sent == []
-
-
-def test_a_call_may_stop_the_program_it_opened(proc: FakeProc) -> None:
-    proc.add(4242, "orbit", start=900_000)
-    spawns = CallerSpawns(started=lambda _pid: 900_000, now=lambda: 899_990)
-    spawns.add(WindowId("0xaa", "aa", "orbit", 4242), since=899_990)
-    stopper = FakeStopper()
-    ops = _with_spawns(proc, spawns, stopper)
-
-    with request_scope(foreign=True, delegated=True):
-        _find(ops, "orbit")
-        result = ops.stop(_bind(ops, 4242))
-
-    assert result.ok
-    assert stopper.sent == [(4242, signal.SIGTERM)]
-
-
-def test_a_program_running_before_the_call_opened_it_is_not_the_calls(proc: FakeProc) -> None:
-    # A single-instance program (a tray app) only showed a window: its process is the owner's.
-    proc.add(4242, "orbit", start=500_000)
-    spawns = CallerSpawns(started=lambda _pid: 500_000, now=lambda: 899_990)
-    spawns.add(WindowId("0xaa", "aa", "orbit", 4242), since=899_990)
-    ops = _with_spawns(proc, spawns, FakeStopper())
-
-    with request_scope(foreign=True, delegated=True):
-        _find(ops, "orbit")
-        with pytest.raises(OperationRefusedError, match="can stop only a program that was opened"):
-            _bind(ops, 4242)
-
-    assert spawns.opened_window(WindowId("0xaa", "aa", "orbit", 4242))  # its window is the call's
 
 
 @pytest.mark.parametrize(

@@ -217,7 +217,6 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `ScreenWatch._lock` (`pc/watch.py`) | The watches, the next number and whether a check runs. |
 | `ProcessOps._lock` (`pc/processes.py`) | The processes listed for the request. |
 | `WindowOps._lock` (`pc/windows.py`) | The windows listed for the request. |
-| `CallerSpawns._lock` (`pc/spawned.py`) | What requests heard in PC audio opened. |
 | `Ledger._lock` (`pc/workspace.py`) | Reading and writing the record of Jarvis's files. |
 
 `espeak.clauses` also runs under Piper's own phonemizer lock (`espeak.lock()`), which Jarvis does not make.

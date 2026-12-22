@@ -16,7 +16,6 @@ def _owner(*, scheduled: bool = False, noted: str = "", outside: set[str] | None
 def _refusal(
     request: Request | None,
     *,
-    allow_delegated: bool = False,
     allow_scheduled: bool = False,
     allowed_outside: frozenset[str] | None = None,
 ) -> str:
@@ -24,7 +23,6 @@ def _refusal(
         refuse_unless_owner(
             request,
             ACTION,
-            allow_delegated=allow_delegated,
             allow_scheduled=allow_scheduled,
             allowed_outside=allowed_outside,
         )
@@ -53,16 +51,10 @@ def test_a_request_heard_in_pc_audio_is_refused_and_says_so() -> None:
     assert not_owner_because(request) == wording.HEARD
 
 
-def test_a_delegated_request_passes_only_where_delegation_is_allowed() -> None:
-    request = Request(True, delegated=True)
-
-    assert refuse_unless_owner(request, ACTION, allow_delegated=True) is request
-    assert wording.HEARD in _refusal(request)
-    assert wording.HEARD in _refusal(request, allow_delegated=False)
-
-
-def test_a_foreign_request_without_a_grant_is_refused_even_where_delegation_is_allowed() -> None:
-    assert wording.HEARD in _refusal(Request(True), allow_delegated=True)
+def test_a_request_heard_in_pc_audio_is_refused_whatever_else_is_allowed() -> None:
+    for request in (Request(True), Request(True, delegated=True)):
+        assert wording.HEARD in _refusal(request)
+        assert wording.HEARD in _refusal(request, allow_scheduled=True)
 
 
 def test_a_scheduled_request_is_refused_unless_scheduled_ones_are_allowed() -> None:
@@ -78,7 +70,7 @@ def test_a_request_begun_by_an_unanswered_question_is_refused(noted: str) -> Non
     request = _owner(noted=noted)
 
     assert _refusal(request).startswith(f"only the owner's own request can {ACTION}.")
-    assert _refusal(request, allow_delegated=True, allow_scheduled=True)
+    assert _refusal(request, allow_scheduled=True)
     assert not not_owner_because(request)
 
 

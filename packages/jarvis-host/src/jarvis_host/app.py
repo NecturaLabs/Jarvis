@@ -272,7 +272,7 @@ class Forgetter:
 
     def _run(self, _args: dict[str, Any]) -> Result:
         request = current_request()
-        if request is None or not request.may_act_for_owner or request.scheduled:
+        if request is None or not request.owner_asked or request.scheduled:
             msg = "Only the owner's own request can clear the conversation."
             raise OperationError(msg)
         if self._agent is None:

@@ -207,8 +207,8 @@ class Request:
     `owner_asked` identifies a direct owner request. `delegated` marks a request heard in an
     audio source during an explicit owner grant, without changing who spoke. `pc_overlap` marks
     one kept as the owner's that came just after PC audio played (#86): a caller's echo the check
-    missed may be what asked, so what would pass the owner's words on refuses it. Tools that can
-    act for the owner check `may_act_for_owner`. `sources` holds the numbers someone gave the model,
+    missed may be what asked, so what would pass the owner's words on refuses it.
+    `sources` holds the numbers someone gave the model,
     so an operation can tell them from ones it made up (`calculate`, `numbersource`); `refused`
     is what an operation refused once in the request, and in which message (`refuse_once`).
     `sandboxed` marks a request heard in PC audio, while the sandbox is the profile in use
@@ -281,11 +281,6 @@ class Request:
         origin, a refusal) is noted on this request too.
         """
         return replace(self, sandboxed=True)
-
-    @property
-    def may_act_for_owner(self) -> bool:
-        """Whether tools can act for the owner, even on explicitly delegated audio."""
-        return self.owner_asked or self.delegated
 
     @property
     def message(self) -> int:

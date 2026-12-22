@@ -122,7 +122,7 @@ fn windows_are_listed_as_the_cases_say() {
         } else {
             let failed = &said["failed"];
             assert_eq!(failed["kind"], "operation");
-            json!({"failed": failed["text"], "open": failed["open"]})
+            json!({"failed": failed["text"]})
         };
         assert_eq!(said, case.answer, "{}", case.clients);
     }

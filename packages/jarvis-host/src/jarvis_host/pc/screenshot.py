@@ -5,8 +5,7 @@
 view never changes. A workspace on screen is taken as its monitor shows it; one that is not
 (or one a special workspace covers) is made from its windows, each captured on its own at full
 resolution and laid where it sits (no wallpaper or bar). Capturing only reads frames: no window
-is moved, resized or focused. Only the owner's own request takes one, or a request heard in PC
-audio while the owner's grant is on (`Request.may_act_for_owner`); without the grant it is refused.
+is moved, resized or focused. Only the owner's own request takes one.
 
 The picture is saved as a PNG where Omarchy saves screenshots, named as Omarchy names them, and
 copied to the clipboard (`wl-copy`); the chat also shows it. The model is told what was taken;
@@ -279,9 +278,7 @@ class ScreenshotOps:
         Raises:
             OperationError: the picture could not be taken, read or saved.
         """
-        refuse_unless_owner(
-            current_request(), "take a screenshot", allow_delegated=True, allow_scheduled=True
-        )
+        refuse_unless_owner(current_request(), "take a screenshot", allow_scheduled=True)
         try:
             data, what, names_program = self._take(args)
             _decoded(data)

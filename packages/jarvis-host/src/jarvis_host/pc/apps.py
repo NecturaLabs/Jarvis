@@ -39,7 +39,6 @@ from jarvis.policy import Origin
 from jarvis_host.pc import hyprland
 from jarvis_host.pc.crashrisk import marked_game, may_be_game
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
-from jarvis_host.pc.spawned import SPAWNS, CallerSpawns, WindowId
 from jarvis_host.pc.steamgames import GAME_LINK
 
 if TYPE_CHECKING:
@@ -85,13 +84,6 @@ class Placed:
     title: str
     fullscreen: bool = False
     game: bool = False  # Hyprland lists it as one (`crashrisk.marked_game`)
-    pid: int = 0
-    stable: str = ""  # Hyprland's stable id, "" when it gave none
-
-    @property
-    def identity(self) -> WindowId:
-        """What tells this window apart from a later one at the same address."""
-        return WindowId(self.address, self.stable, self.klass, self.pid)
 
 
 class Compositor(Protocol):
@@ -126,7 +118,6 @@ class HyprlandCompositor:
         placed: list[Placed] = []
         for client in clients:
             address, klass, title = client.get("address"), client.get("class"), client.get("title")
-            stable = client.get("stableId")
             full = [client.get(key) for key in ("fullscreen", "fullscreenClient")]
             # An odd field takes a harmless default: a fullscreen window is never missed.
             placed.append(
@@ -137,10 +128,6 @@ class HyprlandCompositor:
                     title if isinstance(title, str) else "",
                     fullscreen=any(isinstance(f, int) and f > 0 for f in full),
                     game=marked_game(client),
-                    pid=pid if isinstance(pid := client.get("pid"), int) else 0,
-                    stable=stable
-                    if isinstance(stable, str) and hyprland.STABLE_ID.fullmatch(stable)
-                    else "",
                 )
             )
         return placed
@@ -198,19 +185,19 @@ def _spare_fullscreen(
         raise OperationRefusedError(msg, origin=Origin.PROCESS, note=note)
 
 
-def _already_open(  # ruff: ignore[too-many-parameters] - the program, where, and two flags
-    name: str, place: str, already: list[Placed], origin: Origin, *, foreign: bool, named: bool
+def _already_open(
+    name: str, place: str, already: list[Placed], origin: Origin, *, named: bool
 ) -> Result:
     """Say where the open program is; offer to move it when it is not where the owner asked.
 
-    A second window could not be told from the first by class, so none is opened. A request
-    heard in PC audio cannot move the owner's window, so it is not offered the move, nor is one
-    that named no place (`named`): the program is open, which is all the owner asked.
+    A second window could not be told from the first by class, so none is opened. A request that
+    named no place (`named`) is not offered the move: the program is open, which is all the owner
+    asked.
     """
     workspace = SPECIAL if place == BACKGROUND else place
     text = f"{name} is already open {_where(_place_named(already[0].workspace))}."
     note = ""
-    if named and not foreign and all(w.workspace != workspace for w in already):
+    if named and all(w.workspace != workspace for w in already):
         note = f"If the owner wants it {_where(place)}, move it there with pc_window."
     return Result(f"{text[:-1]}; nothing was opened.", origin, spoken=text, note=note)
 
@@ -283,23 +270,17 @@ def _squeezed(text: str) -> str:
 class AppOps:
     """Builds `open_app` over the owner's `[apps]` list and the compositor."""
 
-    def __init__(  # ruff: ignore[too-many-parameters] - the readers, each replaceable in tests
+    def __init__(
         self,
         apps: Mapping[str, AppConfig],
         compositor: Compositor | None = None,
         *,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
-        spawns: CallerSpawns = SPAWNS,
         installed: Callable[[], Mapping[str, AppConfig]] | None = None,
     ) -> None:
-        """Open only what `apps` lists, through `compositor` (Hyprland by default).
-
-        What a request heard in PC audio opens is noted in `spawns`, so that the same call may
-        close it later and nothing else.
-        """
+        """Open only what `apps` lists, through `compositor` (Hyprland by default)."""
         super().__init__()
-        self._spawns = spawns
         self._apps = dict(apps)
         self._installed = installed
         self._found: dict[str, AppConfig] | None = None
@@ -388,9 +369,7 @@ class AppOps:
 
     @staticmethod
     def _allowed() -> Request:
-        return refuse_unless_owner(
-            current_request(), "open a program", allow_delegated=True, allow_scheduled=True
-        )
+        return refuse_unless_owner(current_request(), "open a program", allow_scheduled=True)
 
     def open_app(self, args: dict[str, Any]) -> Result:
         """Open the program on the place the owner chose, and say where it is once seen there.
@@ -408,12 +387,9 @@ class AppOps:
         already = [w for w in windows if mine(w)]
         workspace = SPECIAL if place == BACKGROUND else place
         if already:  # by class: a browser tab named after the program is not the program
-            return _already_open(
-                name, place, already, origin, foreign=request.foreign, named="where" in args
-            )
+            return _already_open(name, place, already, origin, named="where" in args)
         self._spare_games(windows, workspace, name)
         launch = hyprland.lua_string(f"[workspace {workspace} silent] {shlex.join(app.command)}")
-        since = self._spawns.moment()  # a program running before this is not the call's
         if not self._compositor.run(f"hl.exec_cmd({launch})"):
             msg = f"the desktop did not take the command, so {name} was not opened."
             raise OperationError(msg, origin=origin, note=wording.TELL_OWNER)
@@ -436,8 +412,6 @@ class AppOps:
                 f"not {_where(place)}",
             )
             return Result(text, origin, ok=False, acted=True)
-        if request.foreign:
-            self._note_spawned(mine, since)
         text = f"Opened {name} {_where(place)}."
         return Result(text, origin, spoken=text, note=STEAM_ONLY if _is_steam(app) else "")
 
@@ -448,15 +422,6 @@ class AppOps:
         for shown in sorted(self._compositor.showing()):
             outcome = f"{name} was not opened, as it could open there"
             _spare_fullscreen(windows, shown, outcome, in_sight=True)
-
-    def _note_spawned(self, mine: Callable[[Placed], bool], since: int) -> None:
-        """Note the program's windows as opened from PC audio, which may then change them.
-
-        Its process counts as opened only if it started at or after `since`.
-        """
-        for window in self._read():
-            if mine(window):
-                self._spawns.add(window.identity, since=since)
 
     def _wait(self, mine: Callable[[Placed], bool], cancelled: Callable[[], bool]) -> Placed | None:
         """Return the program's first window once it shows.

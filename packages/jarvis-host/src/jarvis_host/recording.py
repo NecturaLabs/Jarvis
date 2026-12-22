@@ -180,7 +180,6 @@ def _owner_only(args: dict[str, Any]) -> dict[str, Any]:
     refuse_unless_owner(
         current_request(),
         "start or stop a voice recording",
-        allow_delegated=True,
         allowed_outside=frozenset(),
     )
     return args
