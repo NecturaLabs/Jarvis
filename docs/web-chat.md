@@ -109,9 +109,12 @@ itself when Jarvis is back.
 Shared artifacts and sites stay online. `off` opens it again, and without either word the command says which it is.
 It works at once, needs no restart and stays on through one.
 
-New browser sessions expire 14 days after sign-in. Using Jarvis does not extend the
-session. Signing out ends it earlier; sessions issued before this change retain their
-original expiry.
+A browser stays signed in until Jarvis is unused there for 14 days. Every request that needs the sign-in starts the 14 days
+again, and an open page sends one all the time. The server counts them, not the browser: the cookie is set for 400 days, the
+longest a browser keeps one. A page in use gets the cookie again once a day. Only Safari and every browser on an iPhone keep a
+cookie from such a background request for a week, but the one from the sign-in in full, so they get it again only when a week or
+less of that may be left. There, from about 13 months after a sign-in on, a week without use may end it. Signing out, a revoked access or a
+thirteenth sign-in with the same login ends a session earlier; the thirteenth ends the one unused longest.
 
 An existing Cloudflare Tunnel connector on the tailnet can route the public hostname to a
 private Tailscale TCP Serve listener on the PC. Publish only the authenticated port.

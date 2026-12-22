@@ -86,12 +86,12 @@ impl Interaction for Late {
     fn approve(&mut self, _: Value) -> String {
         "once".into()
     }
-    fn steer(&mut self) -> Vec<String> {
+    fn steer(&mut self) -> Vec<Steer> {
         if self.2 || self.1.asked.borrow().len() < 2 {
             return vec![];
         }
         self.2 = true;
-        vec!["In feet".into()]
+        vec!["In feet".to_owned().into()]
     }
 }
 
@@ -174,6 +174,7 @@ fn a_written_part_is_never_given_up_for_a_look_up() {
         rt.host.script.borrow_mut().push_back(Err(ModelError {
             passing: None,
             busy: false,
+            steered: false,
             error,
         }));
     }
@@ -270,8 +271,8 @@ impl Interaction for Quote {
     fn approve(&mut self, _: Value) -> String {
         "once".into()
     }
-    fn steer(&mut self) -> Vec<String> {
-        self.0.take().into_iter().collect()
+    fn steer(&mut self) -> Vec<Steer> {
+        self.0.take().map(Steer::from).into_iter().collect()
     }
 }
 

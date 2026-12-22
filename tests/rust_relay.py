@@ -8,6 +8,8 @@ import contextlib
 import os
 import socket
 import threading
+import time
+from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -16,6 +18,7 @@ import httpx
 from jarvis_host.toolprogram import NAME, PROTOCOL, ToolProgram
 
 if TYPE_CHECKING:
+    import random
     from collections.abc import Callable, Iterator
     from pathlib import Path
 
@@ -47,13 +50,43 @@ class Network[C](Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class World:
+    """The time and the chance a test gives the program instead of the computer's."""
+
+    now: Callable[[], float]
+    sleep: Callable[[float], None]
+    rng: random.Random
+    wall: Callable[[], float] = time.time
+
+    def answer(self, what: str, asked: list[str]) -> str | None:
+        """Return what the program asked for, or None when it is not this world's to answer."""
+        match what:
+            case "now":
+                return repr(self.now())
+            case "wall":
+                return repr(self.wall())
+            case "sleep":
+                self.sleep(float(asked[0]))
+                return "slept"
+            case "sample":
+                below, count = map(int, asked)
+                return " ".join(map(str, self.rng.sample(range(below), count)))
+            case _:
+                return None
+
+
 class Relay[C]:
     """Serves `network` to one test build of the program."""
 
-    def __init__(self, network: Network[C], folder: Path) -> None:
-        """Listen for one build, with a script in `folder` that starts it."""
+    def __init__(self, network: Network[C], folder: Path, world: World | None = None) -> None:
+        """Listen for one build, with a script in `folder` that starts it.
+
+        Without a `world` the program goes by the computer's own clock.
+        """
         super().__init__()
         self._network = network
+        self._world = world
         self._server = socket.create_server(("127.0.0.1", 0))
         self._serving = threading.Thread(target=self._serve, daemon=True)
         self._serving.start()
@@ -62,9 +95,10 @@ class Relay[C]:
         for name in ("route", "fib_trie"):
             (networks / name).touch()
         start = folder / NAME
+        clock = "test" if world is not None else "computer"
         start.write_text(
             f'#!/bin/sh\n[ "$1" = --version ] && exec echo {NAME} test protocol {PROTOCOL}\n'
-            f"exec {RELAYED} {self._server.getsockname()[1]} {networks}\n",
+            f"exec {RELAYED} {self._server.getsockname()[1]} {networks} {clock}\n",
             encoding="utf-8",
         )
         start.chmod(0o700)
@@ -89,6 +123,9 @@ class Relay[C]:
     def _take(self, stream: socket.socket) -> None:
         with stream, contextlib.suppress(OSError):
             what, *asked = _until(stream, b"\n").decode().rstrip("\n").split(" ")
+            if self._world is not None and (said := self._world.answer(what, asked)) is not None:
+                stream.sendall(said.encode() + b"\n")
+                return
             if what == "resolve":
                 try:
                     found = self._network.resolve(asked[1], int(asked[0]))
@@ -114,6 +151,15 @@ def _until(stream: socket.socket, end: bytes) -> bytes:
         if not (byte := stream.recv(1)):
             raise ConnectionResetError
         read += byte
+    return read
+
+
+def _exactly(stream: socket.socket, size: int) -> bytes:
+    read = b""
+    while len(read) < size:
+        if not (some := stream.recv(size - len(read))):
+            raise ConnectionResetError
+        read += some
     return read
 
 
@@ -147,20 +193,26 @@ class Handled:
         scheme = "https" if name else "http"
         with contextlib.suppress(*_QUIET):
             while head := _until(stream, b"\r\n\r\n"):
-                first, *lines = head.decode("latin-1").strip().split("\r\n")
-                headers = [(line.split(": ", 1)[0], line.split(": ", 1)[1]) for line in lines]
-                host = dict(headers)["Host"]
-                method, path, _ = first.split(" ")
-                url = f"{scheme}://{host}{path}"
+                request = _request(head, stream, scheme)
+                url = str(request.url)
                 if offered == "http/1.1" and (refused := self._refused.pop(url, b"")):
                     stream.sendall(refused)
                     continue
-                request = httpx.Request(method, url, headers=headers)
                 response = self._client.send(request, stream=True)
                 written = _written(response)
                 if offered == "h2" and response.status_code == HTTPStatus.FORBIDDEN:
                     self._refused[url] = written
                 stream.sendall(written)
+
+
+def _request(head: bytes, stream: socket.socket, scheme: str) -> httpx.Request:
+    """Read the rest of a request that begins with `head`."""
+    first, *lines = head.decode("latin-1").strip().split("\r\n")
+    headers = [(line.split(": ", 1)[0], line.split(": ", 1)[1]) for line in lines]
+    size = next((int(value) for name, value in headers if name.lower() == "content-length"), 0)
+    method, path, _ = first.split(" ")
+    url = f"{scheme}://{dict(headers)['Host']}{path}"
+    return httpx.Request(method, url, headers=headers, content=_exactly(stream, size) or None)
 
 
 def _written(response: httpx.Response) -> bytes:

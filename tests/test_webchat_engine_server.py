@@ -19,7 +19,10 @@ from webchat_engine import Folders, ListModel, called, said, with_model
 
 from jarvis import config
 from jarvis.agent.constants import MAINTENANCE
+from jarvis.audit import AuditLog
 from jarvis.model import ModelCancelledError, ModelError
+from jarvis.ratelimit import ActionRate
+from jarvis.transcript import Transcript
 from jarvis_host.webchat import engine, engine_turn
 from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.engine_model import MAX_TOKENS
@@ -344,6 +347,34 @@ def test_a_check_that_fails_is_a_no(line: Line, monkeypatch: pytest.MonkeyPatch)
     )
     (answer,) = line.told("checked")
     assert answer["ok"] is False
+
+
+def test_an_action_that_cannot_be_counted_is_a_no(
+    line: Line, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: object) -> str:
+        raise MemoryError
+
+    monkeypatch.setattr(engine.Kept, "refused", broken)
+    line.ask(
+        {"type": "check", "id": "k1", "name": "run_command", "args": {"command": "ls"}},
+        {"wait": "checked"},
+        DONE,
+    )
+    (answer,) = line.told("checked")
+    assert answer["ok"] is False
+
+
+def test_a_check_that_ends_after_its_request_writes_nothing(tmp_path: Path) -> None:
+    kept = engine.Kept(
+        Transcript(tmp_path / "transcripts", "web"),
+        AuditLog(tmp_path / "audit.jsonl"),
+        "20261222-101500-aaaaaa",
+        ActionRate(tmp_path / "actions.json", limit=1, window_s=60),
+    )
+    kept.end()
+    assert kept.refused("write_file")
+    assert not (tmp_path / "actions.json").exists()
 
 
 @pytest.mark.parametrize(

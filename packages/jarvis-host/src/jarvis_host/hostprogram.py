@@ -1,4 +1,4 @@
-"""How this process starts Jarvis's own Rust programs, built in `host-rs/` (ADR 0070, 0072, 0073).
+"""How this process starts the Rust programs of `host-rs/` (ADR 0070, 0072, 0073, 0075).
 
 A program gets nothing of this process but one end of a private pair of sockets, as its standard
 input. When either end closes, the other reads its end, so neither outlives the other.
@@ -33,6 +33,7 @@ SOURCES: Final = (
     "host-rs/engine",
     "host-rs/program",
     "host-rs/tools",
+    "host-rs/tools-spotify",
     "host-rs/tools-web",
     "host-rs/web",
     "cli-rs/Cargo.toml",
@@ -157,10 +158,10 @@ def hang_up(link: socket.socket) -> None:
     link.close()
 
 
-def end(process: Process) -> int:
+def end(process: Process, within: float = END_S) -> int:
     """Wait for a program whose socket was closed to end, and end it when it does not."""
     try:
-        return process.wait(END_S)
+        return process.wait(within)
     except subprocess.TimeoutExpired:
         process.kill()
         return process.wait()

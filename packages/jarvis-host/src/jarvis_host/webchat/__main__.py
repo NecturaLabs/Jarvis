@@ -371,7 +371,7 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
         ),
         discord,
         loopback,
-        SpotifyLink(spotify, store) if spotify else None,
+        SpotifyLink(spotify, store, cfg.tools) if spotify else None,
         page=args.page or "",
         google=google,
         testers=cfg.testers,

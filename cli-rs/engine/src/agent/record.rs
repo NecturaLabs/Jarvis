@@ -53,8 +53,14 @@ impl<H: Host> Runtime<H> {
             request,
             asked,
             recorded,
+            speech,
+            guard,
             ..
         } = progress;
+        // It comes back from a checkpoint too, and only words that could be said belong here.
+        let said = Some(speech.so_far())
+            .filter(|said| self.abilities.speaks && guard.speakable(said))
+            .unwrap_or_default();
         let mut work = messages.get(WORK_BEGINS..).unwrap_or_default();
         if recorded || !self.active() {
             return Ok(());
@@ -64,7 +70,7 @@ impl<H: Host> Runtime<H> {
             return Ok(());
         }
         // Nothing came of a request that failed at once, and its words may be what was too long.
-        if work.is_empty() && !stopped {
+        if work.is_empty() && !stopped && said.is_empty() {
             return Ok(());
         }
         // A call whose result never came would make the saved work invalid.
@@ -87,16 +93,31 @@ impl<H: Host> Runtime<H> {
                 actions.push(format!("{name} (unconfirmed)"));
             }
         }
-        if stopped && work.is_empty() && actions.is_empty() && ui.takes_back() {
+        if stopped && work.is_empty() && actions.is_empty() && said.is_empty() && ui.takes_back() {
             self.given_back = true;
             return Ok(());
         }
         let (kind, reply) = if stopped {
-            ("stopped", "Stopped before it finished.")
+            let reply = if said.is_empty() {
+                "Stopped before it finished."
+            } else {
+                said
+            };
+            ("stopped", reply)
         } else {
-            ("failed", "Failed before it finished.")
+            let reply = if said.is_empty() {
+                "Failed before it finished."
+            } else {
+                said
+            };
+            ("failed", reply)
         };
-        let state = Turn { actions, ..state };
+        let spoken = !said.is_empty();
+        let state = Turn {
+            actions,
+            spoken,
+            ..state
+        };
         self.record(&request, reply, work, &state, Some(kind))
     }
     pub(super) fn record(
@@ -162,6 +183,9 @@ impl<H: Host> Runtime<H> {
                 .and_then(|v| v.last_mut())
         {
             last["unfinished"] = json!(kind);
+            if state.spoken {
+                last["spoken"] = json!(true);
+            }
         }
         if let Some(metrics) = &state.window.metrics
             && let Some(last) = self.host.conversation_mut().data["turns"]

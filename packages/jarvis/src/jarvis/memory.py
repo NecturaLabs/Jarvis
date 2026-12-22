@@ -30,6 +30,7 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+from jarvis.contract import TEXTS
 from jarvis.jsonutil import obj, objs
 from jarvis.policy import Origin
 from jarvis.secretfile import read_private
@@ -56,7 +57,7 @@ _ROLES = frozenset({"assistant", "tool", "user"})
 STEERED = "(The owner adds, while you work on this request:)"
 # ... and what starts a note of Jarvis's own that joined it: the owner's pick among options the
 # model wrote, or that a question went unanswered. Never the owner's typed words.
-NOTED = "(Jarvis's note, not the owner's words, while you work on this request:)"
+NOTED: str = TEXTS["request"]["note"]
 # ... and what starts words heard in PC audio that joined a request PC audio began: never the
 # owner's words, and outside data like the request they joined.
 HEARD_STEERED = "(More was heard in PC audio, while you work on this request:)"

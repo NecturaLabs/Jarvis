@@ -4,6 +4,7 @@ use std::{path::Path, process::ExitCode, sync::Arc};
 
 use anyhow::Context as _;
 use jarvis_tools::{PROTOCOL, serve};
+use jarvis_tools_spotify::world::Computer;
 use jarvis_tools_web::wire::System;
 use rustls::{
     RootCertStore,
@@ -15,7 +16,7 @@ fn main() -> anyhow::Result<ExitCode> {
     if let Some(done) = jarvis_program::begin("jarvis-tools", version, PROTOCOL, sources) {
         return Ok(done);
     }
-    serve("/proc/net", |certificates| {
+    serve("/proc/net", Arc::new(Computer::default()), |certificates| {
         Ok(Arc::new(System::new(authorities(certificates)?)?))
     })?;
     Ok(ExitCode::SUCCESS)

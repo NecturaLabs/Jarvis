@@ -1,6 +1,7 @@
 """Each account's Usage page and the owner's Accounts page (ADR 0061)."""
 
 import hashlib
+import shutil
 import sqlite3
 import threading
 import time
@@ -277,6 +278,10 @@ PHONE = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 "
     "(KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1"
 )
+CHROME = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+)
 
 
 @pytest.mark.parametrize(
@@ -434,6 +439,83 @@ def test_a_session_that_ran_out_is_forgotten_while_others_go_on(
     with closing(sqlite3.connect(tmp_path / "access.sqlite3")) as db, db:
         left = db.execute("SELECT COUNT(*) FROM email_session WHERE token = ?", (key,)).fetchone()
     assert left == (0,)
+
+
+def test_the_sign_in_least_used_makes_room_for_one_too_many(
+    running: Running, tmp_path: Path
+) -> None:
+    store = running.site.auth_store
+    assert store is not None
+    phone = _second_browser(running, TESTER)
+    others = [_second_browser(running, TESTER) for _ in range(10)]
+    with closing(sqlite3.connect(tmp_path / "access.sqlite3")) as db, db:
+        db.execute("UPDATE email_session SET expires = expires - 1000")
+        db.execute("DELETE FROM session_browser")
+    for used in (running.tester_cookie, phone):  # the two oldest, and the only ones in use
+        assert store.session(used) is not None
+    _second_browser(running, TESTER)
+    assert store.session(running.tester_cookie) is not None
+    assert store.session(phone) is not None
+    assert [store.session(other) is None for other in others].count(True) == 1
+
+
+def _signed_in_before(file: Path, days_left: int) -> None:
+    """Leave every sign-in as an earlier version did: only its end is known, not its browser."""
+    with closing(sqlite3.connect(file)) as db, db:
+        db.execute("DROP TABLE IF EXISTS session_cookie")
+        db.execute("DELETE FROM session_browser")
+        now = int(time.time())
+        db.execute("UPDATE email_session SET expires = ?", (now + days_left * 86_400,))
+    # A new file, as a server that starts finds it. The one before stays: with its inode free, the
+    # new one could get that and pass for it.
+    kept = file.with_name(f"before-{time.monotonic_ns()}")
+    file.rename(kept)
+    shutil.copy(kept, file)
+
+
+@pytest.mark.usefixtures("ready")
+@pytest.mark.parametrize("agent", [PHONE, PHONE.replace("Version/19.0", "FxiOS/140.0"), ""])
+def test_a_sign_in_from_before_goes_on_from_its_last_use(
+    running: Running, tmp_path: Path, agent: str
+) -> None:
+    """Its cookie ends when it always would have: a week before, it is given again.
+
+    Sooner would shorten it: these browsers keep the new one for a week only.
+    """
+    file, asks = tmp_path / "access.sqlite3", {"User-Agent": agent}
+    key = hashlib.sha256(running.tester_cookie.encode()).hexdigest()
+    for left, again in ((8, False), (5, True)):
+        _signed_in_before(file, left)
+        with running.page(running.tester_cookie) as page:
+            assert ("set-cookie" in page.get("/api/me", headers=asks).headers) is again
+            assert "set-cookie" not in page.get("/api/me", headers=asks).headers
+        with closing(sqlite3.connect(file)) as db, db:
+            row = db.execute("SELECT expires FROM email_session WHERE token = ?", (key,)).fetchone()
+        assert row[0] - int(time.time()) >= 14 * 86_400 - 5
+
+
+@pytest.mark.usefixtures("ready")
+@pytest.mark.parametrize("agent", [FIREFOX, CHROME])
+def test_a_sign_in_from_before_gets_the_long_cookie_where_the_browser_keeps_it(
+    running: Running, tmp_path: Path, agent: str
+) -> None:
+    """Else it would end 14 days after the sign-in, however lately the browser was used."""
+    _signed_in_before(tmp_path / "access.sqlite3", 10)
+    with running.page(running.tester_cookie) as page:
+        given = page.get("/api/me", headers={"User-Agent": agent}).headers["set-cookie"]
+        assert f"={running.tester_cookie}; " in given
+        assert "; Max-Age=34560000; " in given
+        assert "set-cookie" not in page.get("/api/me", headers={"User-Agent": agent}).headers
+
+
+@pytest.mark.usefixtures("ready")
+def test_a_page_that_stays_open_gets_its_cookie_again_too(running: Running, tmp_path: Path) -> None:
+    """It asks who is signed in only when it loads, but how much is used all the time."""
+    _signed_in_before(tmp_path / "access.sqlite3", 5)
+    with running.page(running.tester_cookie) as page:
+        first = page.get("/api/usage?status=1").headers
+        assert f"={running.tester_cookie}; " in first["set-cookie"]
+        assert "set-cookie" not in page.get("/api/usage?status=1").headers
 
 
 def test_a_sign_out_while_a_request_is_checked_is_no_error(

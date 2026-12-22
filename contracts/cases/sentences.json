@@ -1,0 +1,251 @@
+{
+  "sentences": [
+    {
+      "text": "",
+      "whole": []
+    },
+    {
+      "text": "Hi",
+      "whole": []
+    },
+    {
+      "text": "Hi. ",
+      "whole": [
+        "Hi."
+      ]
+    },
+    {
+      "text": "Hi there. How are you? Fine",
+      "whole": [
+        "Hi there.",
+        "How are you?"
+      ]
+    },
+    {
+      "text": "Dr. Smith is in. He waits. ",
+      "whole": [
+        "Dr. Smith is in.",
+        "He waits."
+      ]
+    },
+    {
+      "text": "It opens at 9 a.m. today. Yes. ",
+      "whole": [
+        "It opens at 9 a.m. today.",
+        "Yes."
+      ]
+    },
+    {
+      "text": "It opens at 9 a.m.\nThen it shuts. ",
+      "whole": [
+        "It opens at 9 a.m.",
+        "Then it shuts."
+      ]
+    },
+    {
+      "text": "1. Dig\n2. Plant\n",
+      "whole": [
+        "1. Dig",
+        "2. Plant"
+      ]
+    },
+    {
+      "text": "It is 3.5 metres. Not 4. Really. ",
+      "whole": [
+        "It is 3.5 metres.",
+        "Not 4. Really."
+      ]
+    },
+    {
+      "text": "J. S. Bach wrote it. Ha! ",
+      "whole": [
+        "J. S. Bach wrote it.",
+        "Ha!"
+      ]
+    },
+    {
+      "text": "Line one  \nLine two\n\nLine three",
+      "whole": [
+        "Line one",
+        "Line two"
+      ]
+    },
+    {
+      "text": "Is it \"no.\" or yes? Ok. ",
+      "whole": [
+        "Is it \"no.\" or yes?",
+        "Ok."
+      ]
+    },
+    {
+      "text": "(e.g. this one) works. ",
+      "whole": [
+        "(e.g. this one) works."
+      ]
+    },
+    {
+      "text": "Wait... what? Oh. ",
+      "whole": [
+        "Wait...",
+        "what?",
+        "Oh."
+      ]
+    },
+    {
+      "text": "Straße über Köln. Danach käse! ",
+      "whole": [
+        "Straße über Köln.",
+        "Danach käse!"
+      ]
+    },
+    {
+      "text": "See no. 5. Then go. ",
+      "whole": [
+        "See no. 5. Then go."
+      ]
+    },
+    {
+      "text": "\n\nStart. ",
+      "whole": [
+        "Start."
+      ]
+    },
+    {
+      "text": "A. B. C. ",
+      "whole": []
+    },
+    {
+      "text": "Version 2.0. is out. Good. ",
+      "whole": [
+        "Version 2.0.",
+        "is out.",
+        "Good."
+      ]
+    },
+    {
+      "text": "He said (etc.) and left. ",
+      "whole": [
+        "He said (etc.) and left."
+      ]
+    },
+    {
+      "text": "Tab.\tNext. ",
+      "whole": [
+        "Tab.",
+        "Next."
+      ]
+    },
+    {
+      "text": "x.  y.  z. word",
+      "whole": []
+    }
+  ],
+  "clauses": [
+    {
+      "text": "Hello, there is more",
+      "first": null
+    },
+    {
+      "text": "The high tide today is a bit early, and the next one is late",
+      "first": "The high tide today is a bit early,"
+    },
+    {
+      "text": "It costs one thousand two hundred, 1,000 and more, really now",
+      "first": "It costs one thousand two hundred,"
+    },
+    {
+      "text": "The quick brown fox jumps (over, the lazy dog) today, and rests",
+      "first": "The quick brown fox jumps (over, the lazy dog) today,"
+    },
+    {
+      "text": "He called it \"a very good, solid thing\" yesterday, and left",
+      "first": "He called it \"a very good, solid thing\" yesterday,"
+    },
+    {
+      "text": "In the garden behind the old house — where nobody goes",
+      "first": "In the garden behind the old house —"
+    },
+    {
+      "text": "In the garden behind the old house —",
+      "first": null
+    },
+    {
+      "text": "In the garden behind the old house – where nobody goes",
+      "first": "In the garden behind the old house –"
+    },
+    {
+      "text": "The value of the whole thing is x – y and so on",
+      "first": null
+    },
+    {
+      "text": "The range is from about ten to 20 – 30 metres or more",
+      "first": null
+    },
+    {
+      "text": "The list has these many things: one, two",
+      "first": "The list has these many things:"
+    },
+    {
+      "text": "The list has these many things:one",
+      "first": null
+    },
+    {
+      "text": "A long sentence without any pause at all goes on",
+      "first": null
+    },
+    {
+      "text": "The trains leave at 7:30, 8:30 and 9:30, they say",
+      "first": null
+    },
+    {
+      "text": "It takes the time of (a + b) – c in the end, as said",
+      "first": "It takes the time of (a + b) – c in the end,"
+    },
+    {
+      "text": "Numbers in the long clause ending 45, then words, more",
+      "first": "Numbers in the long clause ending 45, then words,"
+    }
+  ],
+  "loops": [
+    {
+      "text": "Row the boat. Row the boat. Row the boat. Row the boat. ",
+      "kept": null
+    },
+    {
+      "text": "Row the boat. Row the boat. Row the boat. Row the boat. Row the boat. ",
+      "kept": "Row the boat. Row the boat. Row the boat. Row the boat."
+    },
+    {
+      "text": "Row the boat. Row the boat. Row the boat. Row the boat. Row the boat. Row the",
+      "kept": "Row the boat. Row the boat. Row the boat. Row the boat."
+    },
+    {
+      "text": "Row the boat. Row the boat. Row the boat. Row the boat. Row the boat. Then home.",
+      "kept": null
+    },
+    {
+      "text": "Ha. Ha. Ha. Ha. Ha. Ha. Ha. Ha. Ha. ",
+      "kept": null
+    },
+    {
+      "text": "One more time! Ha! One more time! Ha! One more time! Ha! One more time! Ha! One more time! Ha! ",
+      "kept": "One more time! Ha! One more time! Ha! One more time! Ha! One more time! Ha!"
+    },
+    {
+      "text": "Well. Up we go.\nDown we go.\nUp we go.\nDown we go.\nUp we go.\nDown we go.\nUp we go.\nDown we go.\nUp we go.\nDown we go.\nUp we go.\nDown we go.\n",
+      "kept": "Well. Up we go.\nDown we go.\nUp we go.\nDown we go.\nUp we go.\nDown we go.\nUp we go.\nDown we go."
+    },
+    {
+      "text": "Row the boat. ROW the  boat. Row the boat. ROW the  boat. Row the boat. ROW the  boat. ",
+      "kept": "Row the boat. ROW the  boat. Row the boat. ROW the  boat."
+    },
+    {
+      "text": "",
+      "kept": null
+    },
+    {
+      "text": "One. Two. Three. Four. Five.",
+      "kept": null
+    }
+  ]
+}

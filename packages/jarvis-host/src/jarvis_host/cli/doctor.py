@@ -753,11 +753,14 @@ def engine_program_check(cfg: config.Config) -> _Checks:
 
 
 def tools_program_check(cfg: config.Config) -> _Checks:
-    """Say whether the program that is to run the web tools can (ADR 0072), if one is."""
-    if cfg.tools.web != "rust":
+    """Say whether the program that is to run some of the tools can (ADR 0072), if one is."""
+    chosen = {"web tools": cfg.tools.web, "Spotify": cfg.tools.spotify}
+    which = [name for name, side in chosen.items() if side == "rust"]
+    if not which:
         return [], []
     path = toolprogram.chosen(cfg.tools)
-    return _program_check("the web tools' Rust program", path, toolprogram.problem(path))
+    what = f"the Rust program for {' and '.join(which)}"
+    return _program_check(what, path, toolprogram.problem(path))
 
 
 def _program_check(what: str, path: Path, why: str) -> _Checks:

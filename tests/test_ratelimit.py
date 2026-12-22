@@ -82,6 +82,17 @@ def test_a_damaged_file_starts_the_count_again(
     assert "actions.json" in caplog.text
 
 
+def test_a_file_far_too_large_is_damage_and_is_never_read_whole(tmp_path: Path) -> None:
+    path = tmp_path / "actions.json"
+    with path.open("wb") as file:
+        file.truncate(1 << 40)  # sparse: takes no room, and no memory could hold it
+    path.chmod(0o600)
+    rate = ActionRate(path, limit=1, window_s=600.0, clock=Clock())
+
+    assert rate.take()
+    assert path.stat().st_size < 100
+
+
 @pytest.mark.parametrize("contents", ["", "[]", "{not json"])
 def test_emptying_the_shared_file_does_not_lift_this_process_own_count(
     tmp_path: Path, contents: str

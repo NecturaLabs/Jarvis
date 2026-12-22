@@ -1,0 +1,308 @@
+[
+  {
+    "text": "",
+    "trimmed": "",
+    "without_lead": "",
+    "may_lead": true,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "Sure! It's raining.",
+    "trimmed": "It's raining.",
+    "without_lead": "It's raining.",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "Sure, it's raining.",
+    "trimmed": "It's raining.",
+    "without_lead": "It's raining.",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "Oh, sure! It rains.",
+    "trimmed": "It rains.",
+    "without_lead": "It rains.",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "Sure",
+    "trimmed": "Sure",
+    "without_lead": "Sure",
+    "may_lead": true,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "Sure!",
+    "trimmed": "Sure!",
+    "without_lead": "Sure!",
+    "may_lead": true,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "Sure! ",
+    "trimmed": "Sure! ",
+    "without_lead": "Sure! ",
+    "may_lead": true,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "Of course — the kettle is on.",
+    "trimmed": "The kettle is on.",
+    "without_lead": "The kettle is on.",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "Great question. Water boils sooner up high.",
+    "trimmed": "Water boils sooner up high.",
+    "without_lead": "Water boils sooner up high.",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "Great walls are long.",
+    "trimmed": "Great walls are long.",
+    "without_lead": "Great walls are long.",
+    "may_lead": true,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "Great, okay, it is on.",
+    "trimmed": "Okay, it is on.",
+    "without_lead": "Okay, it is on.",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "OK: done.",
+    "trimmed": "Done.",
+    "without_lead": "Done.",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "It's 21 degrees. Let me know if you need anything else.",
+    "trimmed": "It's 21 degrees.",
+    "without_lead": "It's 21 degrees. Let me know if you need anything else.",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "Let me know if you need anything else.",
+    "trimmed": "Let me know if you need anything else.",
+    "without_lead": "Let me know if you need anything else.",
+    "may_lead": true,
+    "offer": true,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "It's done. Hope that helps!",
+    "trimmed": "It's done.",
+    "without_lead": "It's done. Hope that helps!",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "It's done. Let me know if you need the second file.",
+    "trimmed": "It's done. Let me know if you need the second file.",
+    "without_lead": "It's done. Let me know if you need the second file.",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "It's done. Is there anything else I can do for you?",
+    "trimmed": "It's done.",
+    "without_lead": "It's done. Is there anything else I can do for you?",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "Done. Enjoy the show!",
+    "trimmed": "Done.",
+    "without_lead": "Done. Enjoy the show!",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "Done. Enjoy the 3 films!",
+    "trimmed": "Done. Enjoy the 3 films!",
+    "without_lead": "Done. Enjoy the 3 films!",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "If you meant something else, tell me and I'll look again.",
+    "trimmed": "If you meant something else, tell me and I'll look again.",
+    "without_lead": "If you meant something else, tell me and I'll look again.",
+    "may_lead": false,
+    "offer": true,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "Here it is. If that isn't the one, just let me know.",
+    "trimmed": "Here it is.",
+    "without_lead": "Here it is. If that isn't the one, just let me know.",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "Sure thing! Done. Happy to help any time.",
+    "trimmed": "Done.",
+    "without_lead": "Done. Happy to help any time.",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "élan is a word. Feel free to ask again",
+    "trimmed": "élan is a word.",
+    "without_lead": "élan is a word. Feel free to ask again",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "Certainly! élan is a word.",
+    "trimmed": "Élan is a word.",
+    "without_lead": "Élan is a word.",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "It's on, sure, let me know",
+    "trimmed": "It's on, sure, let me know",
+    "without_lead": "It's on, sure, let me know",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "The editor is already open.",
+    "trimmed": "The editor is already open.",
+    "without_lead": "The editor is already open.",
+    "may_lead": true,
+    "offer": false,
+    "program_state": true,
+    "asked_meant": false
+  },
+  {
+    "text": "The editor’s already running on workspace 2.",
+    "trimmed": "The editor’s already running on workspace 2.",
+    "without_lead": "The editor’s already running on workspace 2.",
+    "may_lead": true,
+    "offer": false,
+    "program_state": true,
+    "asked_meant": false
+  },
+  {
+    "text": "The shop is already open for lunch.",
+    "trimmed": "The shop is already open for lunch.",
+    "without_lead": "The shop is already open for lunch.",
+    "may_lead": true,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "The shop is already open for lunch, and the player is already running.",
+    "trimmed": "The shop is already open for lunch, and the player is already running.",
+    "without_lead": "The shop is already open for lunch, and the player is already running.",
+    "may_lead": false,
+    "offer": false,
+    "program_state": true,
+    "asked_meant": false
+  },
+  {
+    "text": "The shop is open until nine.",
+    "trimmed": "The shop is open until nine.",
+    "without_lead": "The shop is open until nine.",
+    "may_lead": true,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "It is still running in the background.",
+    "trimmed": "It is still running in the background.",
+    "without_lead": "It is still running in the background.",
+    "may_lead": true,
+    "offer": false,
+    "program_state": true,
+    "asked_meant": false
+  },
+  {
+    "text": "Did you mean the other one?",
+    "trimmed": "Did you mean the other one?",
+    "without_lead": "Did you mean the other one?",
+    "may_lead": true,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": true
+  },
+  {
+    "text": "What do you mean?",
+    "trimmed": "What do you mean?",
+    "without_lead": "What do you mean?",
+    "may_lead": true,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": true
+  },
+  {
+    "text": "Do you mean the lamp? Yes.",
+    "trimmed": "Do you mean the lamp? Yes.",
+    "without_lead": "Do you mean the lamp? Yes.",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": true
+  }
+]

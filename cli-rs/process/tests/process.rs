@@ -2521,3 +2521,30 @@ fn a_look_is_allowed_again_after_any_action_and_guides_are_told_apart() {
     let proof = &other.next("finish")["proof"];
     assert_eq!(proof["changed"], json!(["index.html"]));
 }
+
+#[test]
+fn the_time_the_model_loads_is_not_the_requests() {
+    for told in [true, false] {
+        let mut other = Other::new(false);
+        other.hello();
+        let fields = json!({"tools":tools(&["web_search"], "there"),"limits":{"max_seconds":1}});
+        other.start("r1", "High tide?", fields);
+        let call = other.next("model_call");
+        for _ in 0..4 {
+            std::thread::sleep(Duration::from_millis(300));
+            if told {
+                other.answer(&call, "model_waits", json!({}));
+            }
+        }
+        other.asks_for(&call, "web_search", &json!({"query":"tide"}));
+        let search = other.next("tool_call");
+        let result = json!({"ok":true,"text":"Nine."});
+        other.answer(&search, "tool_result", json!({"result":result}));
+        if told {
+            other.reply("At nine.");
+        }
+        let end = other.find(|line| line["type"] == "finish");
+        let outcome = if told { "completed" } else { "failed" };
+        assert_eq!(end["outcome"], outcome, "{end}");
+    }
+}

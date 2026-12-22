@@ -267,6 +267,15 @@ admitting another batch, so several calls in one message still respect the reque
 
 **Must not.** Use a client secret, or listen on anything but `127.0.0.1`.
 
+### `spotify/rustspotify.py`
+
+**Owns.** `RustSpotifyOps`: the same operations with `jarvis-tools` behind them, when `[tools] spotify` is `rust`
+([ADR 0075](../adr/0075-spotify-moves-to-rust.md)). `spotify_ops` chooses, for the owner and for the accounts connected
+to the server. It checks whose request may change a playlist, says how names sound, and keeps Spotify's limits and what
+was queued lately, so both hold when the program ends.
+
+**Must not.** Send again a command that the program had. Give a playlist change to the program before the check.
+
 ### `spotify/errors.py`
 
 **Owns.** `SpotifyError` and friends, with the origin of their words.

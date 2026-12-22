@@ -22,6 +22,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
+      - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
       - "cli-rs/Cargo.*"
@@ -31,11 +32,14 @@ on:
       - "cli-rs/process/**"
       - "cli-rs/secrets/**"
       - "contracts/cases/web_*.json"
+      - "contracts/cases/spotify_*.json"
       - "contracts/cases/sources.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "tests/front_*.py"
       - "tests/rust_*.py"
+      - "tests/scripted_program.py"
       - "tests/test_hostprogram.py"
+      - "tests/test_*spotify*.py"
       - "tests/test_web*.py"
       - "tests/webchat_*.py"
       - ".github/workflows/host-programs.yml"
@@ -47,6 +51,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
+      - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
       - "cli-rs/Cargo.*"
@@ -56,11 +61,14 @@ on:
       - "cli-rs/process/**"
       - "cli-rs/secrets/**"
       - "contracts/cases/web_*.json"
+      - "contracts/cases/spotify_*.json"
       - "contracts/cases/sources.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "tests/front_*.py"
       - "tests/rust_*.py"
+      - "tests/scripted_program.py"
       - "tests/test_hostprogram.py"
+      - "tests/test_*spotify*.py"
       - "tests/test_web*.py"
       - "tests/webchat_*.py"
       - ".github/workflows/host-programs.yml"
@@ -130,6 +138,16 @@ jobs:
           host-rs/dist/jarvis-tools --version
           uv run --no-sync pytest -q -p rust_web_plugin -m "not local" \
             tests/test_web.py tests/test_web_ops.py tests/test_web_fallbacks.py
+
+      - name: Spotify's tests, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_spotify_plugin -m "not local" \
+            tests/test_spotify_ops.py tests/test_spotify_more.py tests/test_spotify_shortcuts.py
+          uv run --no-sync pytest -q tests/test_spotify_program.py
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

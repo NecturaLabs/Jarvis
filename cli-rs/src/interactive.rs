@@ -241,7 +241,7 @@ impl Interaction for Terminal {
     fn takes_back(&mut self) -> bool {
         self.live.lock().is_ok_and(|live| !live.waiting())
     }
-    fn steer(&mut self) -> Vec<String> {
+    fn steer(&mut self) -> Vec<jarvis_engine::Steer> {
         while let Ok(event) = self.rx.try_recv() {
             self.defer(event);
         }
@@ -251,7 +251,7 @@ impl Interaction for Terminal {
                 let _ = self
                     .tx
                     .send(json!({"type":"accepted","id":item["id"],"text":item["text"]}));
-                words.push(field(&item, "text").to_owned());
+                words.push(field(&item, "text").to_owned().into());
             }
         }
         words

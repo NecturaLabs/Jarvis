@@ -78,6 +78,7 @@ fn what_was_written_stays_when_the_rest_cannot_come() {
         let error = ModelError {
             passing: None,
             busy: false,
+            steered: false,
             error,
         };
         rt.host.script.borrow_mut().push_back(Err(error));

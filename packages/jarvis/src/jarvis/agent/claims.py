@@ -13,6 +13,7 @@ from jarvis.agent.constants import (
     MODEL_NO_ROOM,
     REMOTE_MODEL_DOWN,
 )
+from jarvis.contract import REPLIES
 from jarvis.jsonutil import obj
 from jarvis.memory import ANSWERED, HOW
 from jarvis.model import ModelMemoryError, ModelMissingError, RemoteModelError
@@ -207,18 +208,15 @@ _HIGH_SURROGATE = re.compile(r"\\u[dD][89abAB][0-9a-fA-F]{2}")
 
 # A program said to be open or running now, as only a look at the PC can tell: "It's already
 # running on workspace 1.", "Steam is open in the background." A shop "open until nine" is not one.
-_PROGRAM_STATE = re.compile(
-    r"\b(?:is|are|'s|'re)(?: still| now| currently)? "
-    r"(?:already (?:open|running)\b(?! (?:for|to)\b)|"
-    r"(?:already )?(?:open|running) (?:on workspace|in the background)\b)",
-    re.IGNORECASE,
-)
-_ASKED_MEANT = re.compile(r"\b(?:did|do) you mean\b", re.IGNORECASE)
+_PROGRAM_STATE = re.compile(REPLIES["program_state"], re.IGNORECASE)
+_ASKED_MEANT = re.compile(REPLIES["asked_meant"], re.IGNORECASE)
 
 
 def tells_program_state(reply: str) -> bool:
     """Return True when a reply says a program is open or running now."""
-    return bool(_PROGRAM_STATE.search(reply.replace("\u2019", "'")))
+    found = _PROGRAM_STATE.finditer(reply.replace("\u2019", "'"))
+    # "already open for" or "open to" goes on to tell something else.
+    return any(match["then"] is None for match in found)
 
 
 def asks_what_was_meant(reply: str) -> bool:

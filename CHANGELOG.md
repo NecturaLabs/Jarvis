@@ -16,6 +16,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A Rust program, `jarvis-tools`, answers the time and weather and makes the requests for web search, pages and
   Reddit, also for the research the terminal client asks your server for. `jarvisctl update --apply` builds it when
   `cargo` is there. Python does its work without it or when it crashes, and always with `web = "python"` under `[tools]`.
+- `jarvis-tools` also does everything Jarvis does on Spotify, for you and for the accounts connected to your
+  server. It shares the saved login with Python, and neither loses it when both renew it at once. Python does it all
+  without the program, and always with `spotify = "python"` under `[tools]`.
 - A Rust program, `jarvis-web`, can hold Jarvis Web's address. It serves the page's files and the public
   status and hands the rest to the Python server. It is off by default: build it and set
   `server = "rust"` under `[webchat]`.
@@ -218,6 +221,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - During maintenance, and when the page cannot reach the server, Jarvis Web shows people who are signed out the
   maintenance screen, not the sign-in page. The screen has no button to try again: it goes on by itself when Jarvis
   is back. An account without access gets a page that says so. The sign-in page shows only the ways to sign in.
+- Jarvis Web signs you out only after 14 days without using it. Before, a sign-in ended 14 days after it was made,
+  however often you came back. With more than 12 browsers on one login, the one unused longest is signed out, not the oldest.
 - With `audio.speech_server` set, only that server turns speech into text: Voxtype on this PC no longer takes
   over when it fails, and its settings and model are left alone. A recording is sent again once after a failed
   connection or a 5xx, and waits up to 20 s for a busy server. When that fails too, Jarvis says it can't reach
@@ -1232,6 +1237,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   edit had already gone through.
 - Several searches of a project that find nothing no longer make Jarvis stop looking, as long as each looks
   for something else.
+- When Spotify limits an account connected to your server, that account's later requests are refused until the limit
+  ends, without asking Spotify. Before, each one asked again. An error in Spotify's own words is now marked as such.
 - A week's forecast for which the weather service has no days now says so, instead of failing without a reason.
 - A new conversation starts without the cookies that sites set in the one before.
 - A page that sends Jarvis on to a broken address (`//[`) is reported as unreadable, instead of failing without a

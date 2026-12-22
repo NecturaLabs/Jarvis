@@ -36,6 +36,11 @@ pub enum Message {
         #[serde(default)]
         busy: bool,
     },
+    /// The model loads or still answers others. The call begins later than now.
+    ModelWaits {
+        request: String,
+        id: String,
+    },
     ToolResult {
         request: String,
         id: String,
@@ -69,6 +74,11 @@ pub enum Message {
         request: String,
         id: String,
     },
+    /// The answer was heard to its end, or the user spoke over it. Their words came before this.
+    Heard {
+        request: String,
+        id: String,
+    },
     Approval {
         request: String,
         id: String,
@@ -81,6 +91,9 @@ pub enum Message {
         request: String,
         id: String,
         text: String,
+        /// What was heard of the answer they were said over.
+        #[serde(default)]
+        heard: String,
     },
     Stop {
         request: String,
@@ -164,6 +177,9 @@ pub struct Resume {
     /// The text of every `steer` sent to this request, in order.
     #[serde(default)]
     pub steers: Vec<String>,
+    /// The text of every `say` since the checkpoint and the last `hush`, in order.
+    #[serde(default)]
+    pub said: Vec<String>,
 }
 
 #[derive(Deserialize)]

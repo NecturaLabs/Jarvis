@@ -11,6 +11,7 @@ mod record;
 mod reminders;
 mod replies;
 mod shown;
+mod speech;
 mod state;
 mod steps;
 mod summary;
@@ -19,7 +20,7 @@ mod window;
 
 use crate::{
     Abilities, Call, Conversation, Given, Host, Interaction, ModelError, Original, SearchLimits,
-    Submission, asks, claims, clean,
+    Steer, Submission, asks, claims, clean,
     conversation::{self, digest, id},
     inert, redacted, test_summary, tools,
 };
@@ -41,11 +42,12 @@ use dispatch::page_address;
 pub use receipts::display_outcome;
 use receipts::{denial, local_receipt, masked, public_receipt, tool_event, tool_receipt};
 use replies::{
-    ANSWER_RECORDED, Draft, MAX_PARTS, TYPED_COMMAND, explicit_answer, guessed, joined, looped_at,
-    measured_completion, picture_message, second_try, typed_call,
+    ANSWER_RECORDED, Draft, MAX_PARTS, TYPED_COMMAND, Writing, explicit_answer, guessed, joined,
+    looped_at, measured_completion, part_of_reply, picture_message, second_try, typed_call,
 };
+use speech::Speech;
 use state::Turn;
-use steps::Limits;
+use steps::{Answered, Limits};
 use summary::{cut, has_calls};
 use window::Window;
 
@@ -99,6 +101,11 @@ struct Progress {
     /// Where a rejected answer and its correction begin, until a call or an answer follows.
     rejected: Option<usize>,
     guard: claims::Guard,
+    #[serde(default)]
+    speech: Speech,
+    /// The user spoke over an answer that was being said.
+    #[serde(default)]
+    interrupted: bool,
     /// The action in progress. Its result is unknown if the process ends now.
     running: Option<String>,
 }
@@ -132,9 +139,11 @@ pub struct Runtime<H> {
     /// Part of an answer is on the screen.
     drafted: bool,
     /// Words that the last process was sent and its checkpoint does not hold.
-    late: Vec<String>,
+    late: Vec<Steer>,
     /// How long the request ran before a restart.
     before: Duration,
+    /// What the host had waited when `started` was set.
+    waited: Duration,
 }
 impl<H: Host> Runtime<H> {
     pub fn new(host: H, abilities: Abilities, mode: &str, effort: &str) -> Self {
@@ -158,6 +167,7 @@ impl<H: Host> Runtime<H> {
             selected: None,
             started: Instant::now(),
             before: Duration::ZERO,
+            waited: Duration::ZERO,
             drafted: false,
             late: vec![],
         }
@@ -544,3 +554,5 @@ mod plan_tests;
 mod refusal_tests;
 #[cfg(test)]
 mod replies_tests;
+#[cfg(test)]
+mod speech_tests;

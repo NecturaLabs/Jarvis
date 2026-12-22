@@ -1,15 +1,17 @@
 """The requests in `contracts/cases/agent`, which the Rust engine answers as well."""
 
 import json
+import re
 from itertools import count
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from jarvis.agent import Agent, Hooks, Limits
-from jarvis.agent.constants import STOPPED_REPLY
+from jarvis.agent import Agent, Hooks, Limits, Steer
+from jarvis.agent.constants import STOPPED, STOPPED_REPLY
 from jarvis.audit import AuditLog
+from jarvis.model import Delta
 from jarvis.noaction import no_action_operation
 from jarvis.operations import (
     Operation,
@@ -21,10 +23,20 @@ from jarvis.policy import Origin
 from jarvis.todos import TodoList
 from jarvis.todos import operation as todo_operation
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
 type Json = dict[str, Any]
 
 FOLDER = Path("contracts/cases/agent")
-FILES = ("allowance.json", "answers.json", "refusals.json", "repeats.json", "steering.json")
+FILES = (
+    "allowance.json",
+    "answers.json",
+    "refusals.json",
+    "repeats.json",
+    "speech.json",
+    "steering.json",
+)
 CASES = [
     pytest.param(case, id=f"{name}: {case['name']}")
     for name in FILES
@@ -40,6 +52,22 @@ TOOLS = {
 }
 
 
+def _parts(text: str) -> list[str]:
+    """Return `text` in the parts a model could write it in: words with the space before them."""
+    return re.findall(r"\s*\S+", text)
+
+
+def _deltas(message: Json) -> Iterator[Delta]:
+    """Return the parts of a reply before it is whole."""
+    for part in _parts(message["content"]):
+        yield Delta(text=part)
+    for index, call in enumerate(message.get("tool_calls", [])):
+        function = call["function"]
+        yield Delta(call=index, name=function["name"])
+        for part in _parts(function["arguments"]):
+            yield Delta(call=index, arguments=part)
+
+
 class Played:
     """One case, with its scripted model and tools and what came of it."""
 
@@ -51,7 +79,8 @@ class Played:
         self.ran: list[str] = []
         self.read: list[Json] = []
         self.asked: list[tuple[int, list[str]]] = []
-        self.steers: list[str] = []
+        self.steers: list[Steer] = []
+        self.after: Json | None = None
         self.stopped = False
         offered = [self._tool(name) for name in case["tools"] if name in TOOLS]
         if "todo_write" in case["tools"]:
@@ -59,12 +88,30 @@ class Played:
         limits = Limits(**case.get("limits", {}))
         registry = Registry([*offered, no_action_operation()])
         self.agent = Agent(self, registry, "system", AuditLog(None), {}, limits=limits)
-        hooks = Hooks(steer=self._steer, cancelled=lambda: self.stopped)
+        self.said: list[str] = []
+        self.hushed = False
+        hooks = Hooks(
+            steer=self._steer,
+            cancelled=lambda: self.stopped,
+            speak=self.said.append if case.get("speaks") else None,
+            hush=self._hush,
+            steering=lambda: bool(self.steers) and bool(case.get("speaks")),
+            until_heard=self._until_heard,
+        )
         self.answer = self.agent.handle(case["request"], hooks)
 
-    def _steer(self) -> list[str]:
+    def _until_heard(self) -> bool:
+        after, self.after = self.after, None
+        if after is not None:
+            self.steers.append(Steer(after["steer"], heard=after["heard"]))
+        return after is not None
+
+    def _steer(self) -> list[Steer]:
         words, self.steers = self.steers, []
         return words
+
+    def _hush(self) -> None:
+        self.hushed = True
 
     def _tool(self, name: str) -> Operation:
         acts, origin = TOOLS[name]
@@ -72,7 +119,7 @@ class Played:
         def run(_args: Json) -> Result:
             self.ran.append(name)
             result = next(self.results)
-            self.steers += [result["steer"]] if "steer" in result else []
+            self.steers += [Steer(result["steer"])] if "steer" in result else []
             self.stopped |= result.get("stop", False)
             if result.get("uncertain"):
                 raise UncertainOutcomeError(result["text"])
@@ -91,15 +138,50 @@ class Played:
             name, name, parameters, run, side_effect=acts, verbatim=frozenset({"text"})
         )
 
-    def chat(self, messages: list[Json], tools: list[Json], **how: object) -> Json:
+    def chat(
+        self,
+        messages: list[Json],
+        tools: list[Json],
+        *,
+        on_delta: Callable[[Delta], None] | None = None,
+        **how: object,
+    ) -> Json:
         """Give the next scripted reply, as the model server would."""
         self.asked.append((len(tools), sorted(how)))
         self.read = [dict(m) for m in messages]
         reply = next(self.replies, "Out of replies.")
+        if on_delta is not None and isinstance(reply, dict) and "stopped" in reply:
+            for part in _parts(reply["stopped"]):
+                on_delta(Delta(text=part))
+            self.stopped = True
+            on_delta(Delta(text="."))
+        if on_delta is not None and isinstance(reply, dict) and "over" in reply:
+            for part in _parts(reply["over"]):
+                on_delta(Delta(text=part))
+            self.steers.append(Steer(reply["steer"], heard=reply["heard"]))
+            on_delta(Delta(text="."))
+        self.after = reply.get("after") if isinstance(reply, dict) else None
+        message = self._message(reply)
+        if on_delta is not None:
+            for delta in _deltas(message):
+                on_delta(delta)
+        return message
+
+    def _message(self, reply: str | Json) -> Json:
         if isinstance(reply, str):
             return {"role": "assistant", "content": reply}
+        if "calls" not in reply and "call" not in reply and "text" in reply:
+            return {"role": "assistant", "content": reply["text"]}
         if "cut" in reply:
-            return {"role": "assistant", "content": reply["cut"], "finish_reason": "length"}
+            cut = {"role": "assistant", "content": reply["cut"], "finish_reason": "length"}
+            if "call" not in reply:
+                return cut
+            args = json.dumps({"reply": reply["cut"]}).removesuffix('"}')
+            call = {"name": reply["call"], "arguments": args}
+            return cut | {
+                "content": "",
+                "tool_calls": [{"id": "c0", "type": "function", "function": call}],
+            }
         calls = [
             {
                 "id": f"c{next(self.numbers)}",
@@ -108,7 +190,7 @@ class Played:
             }
             for call in reply.get("calls", [reply])
         ]
-        return {"role": "assistant", "content": "", "tool_calls": calls}
+        return {"role": "assistant", "content": reply.get("text", ""), "tool_calls": calls}
 
     @staticmethod
     def is_loaded() -> bool:
@@ -119,13 +201,17 @@ class Played:
         """Return what the case expects and did not get."""
         turn = self.agent.memory.turns[-1] if self.agent.memory.turns else None
         texts = [str(m.get("content")) for m in self.read]
-        # A stopped request ends without words, or with what it had done.
-        stopped = not self.answer or self.answer.startswith(STOPPED_REPLY)
+        # A stopped request ends without words, with what it had done or with what was said of it.
+        said = self.stopped and bool(self.said) and self.answer == " ".join(self.said)
+        stopped = said or not self.answer or self.answer.startswith(STOPPED_REPLY)
         got = {
             "ran": self.ran,
             "answer": self.answer,
             "outside": bool(turn and turn.outside),
             "kept": turn.request if turn else "",
+            "reply": turn.reply.removesuffix(STOPPED).strip() if turn else "",
+            "said": self.said,
+            "hushed": self.hushed,
             "outcome": "stopped" if stopped else "completed",
         }
         # The reasons of a refusal are the engine's own words. What did not run is in `ran`.

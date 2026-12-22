@@ -33,6 +33,8 @@ log = logging.getLogger(__name__)
 
 WORKSPACE: Final = "/workspace"  # the user's folder, as the engine names it
 STOPPED: Final = "Stopped before it began."
+# Not "denied", which would tell the engine to try no other change in this request.
+ACTION_LIMIT: Final = "action_limit"
 READ_ONLY: Final = "The workspace was read-only for this command."
 ONE_FOLDER: Final = "Only {} was writable, as the user asked."
 
