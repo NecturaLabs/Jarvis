@@ -67,6 +67,7 @@ STREAM_BUFFER = 1024 * 1024  # of one reply kept for a client that has not taken
 MAX_PENDING_H2_BYTES = 2 * STREAM_BUFFER  # a last guard: the wait for room keeps a stream below it
 TCP_IDLE_S = 60
 _MAX_LENGTH_DIGITS = 10
+_DECLARED_LENGTH = re.compile(rb"\r\ncontent-length: (\d+)\r\n")
 _VISIBLE_ASCII = re.compile(rb"[!-~]+")
 CERT_VALID_DAYS = 365
 CERT_RENEW_DAYS = 7
@@ -441,6 +442,10 @@ class StreamBridge:
 
     def start(self, head_bytes: bytes, *, end_stream: bool) -> None:
         """Hand the backend socket to `Server` and begin pumping request and response."""
+        declared = _DECLARED_LENGTH.search(head_bytes)
+        if declared and int(declared[1]) > MAX_IMAGE_BYTES:
+            self._refuse_body()  # The handler may answer the head before the body is counted.
+            return
         self._started = True
         self._head_only = head_bytes.startswith(b"HEAD ")
         self._backend.process_request(self._handler_sock, self._client_addr)
@@ -455,14 +460,17 @@ class StreamBridge:
             return
         self._body_bytes += len(data)
         if self._body_bytes > MAX_IMAGE_BYTES:
-            self._on_headers([(b":status", b"413"), (b"content-length", b"0")], end=True)
-            self.abort()
+            self._refuse_body()
             return
         if data:
             self._write_queue.put_nowait(data)
         if end_stream:
             self._body_ended = True
             self._write_queue.put_nowait(None)
+
+    def _refuse_body(self) -> None:
+        self._on_headers([(b":status", b"413"), (b"content-length", b"0")], end=True)
+        self.abort()
 
     def abort(self) -> None:
         """Cancel bridge tasks and close the underlying sockets."""

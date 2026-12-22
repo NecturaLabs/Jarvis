@@ -1213,6 +1213,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web always says that a file is too large when it is. Before, it could report another error, depending on timing.
 - Jarvis Web no longer tells you to check your connection when the service is down. It says that Jarvis is under
   maintenance, and that you are offline only when your device is.
 - A week's forecast for which the weather service has no days now says so, instead of failing without a reason.
