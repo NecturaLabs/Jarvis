@@ -23,6 +23,18 @@
     "items": 20,
     "characters": 500
   },
+  "trace": {
+    "calls": 100000,
+    "target_characters": 80,
+    "tool_characters": 40,
+    "call_characters": 240,
+    "summary_characters": 200,
+    "arguments_characters": 4000,
+    "output_characters": 12000,
+    "thought_characters": 32000,
+    "seconds": 86400,
+    "saved_characters": 640000
+  },
   "file_path": {
     "characters": 512,
     "depth": 16

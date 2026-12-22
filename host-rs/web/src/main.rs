@@ -13,6 +13,11 @@ mod log;
 mod plain;
 mod pyjson;
 mod quic;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the chats, which are next, are read through it")
+)]
+mod shown;
 mod store;
 mod streams;
 mod tls;

@@ -15,6 +15,7 @@ anyhow = "=1.0.105"
 aws-lc-rs = "=1.20.0"
 base64 = "=0.23.1"
 bytes = "=1.12.2"
+fancy-regex = "=0.22.0"
 form_urlencoded = "=1.2.3"
 h2 = "=0.4.21"
 h3 = "=0.0.9"
@@ -25,6 +26,7 @@ hyper = { version = "=1.13.1", features = ["client", "http1"] }
 hyper-util = { version = "=0.1.22", features = ["tokio"] }
 jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-program = { path = "../program" }
+jarvis-secrets = { path = "../../cli-rs/secrets" }
 quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 regex-lite = "=0.1.9"
 rusqlite = { version = "=0.44.0", features = ["bundled"] }

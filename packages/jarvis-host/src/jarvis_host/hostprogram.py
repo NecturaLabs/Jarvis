@@ -36,6 +36,7 @@ SOURCES: Final = (
     "host-rs/web",
     "cli-rs/Cargo.toml",
     "cli-rs/contracts",
+    "cli-rs/secrets",
     "contracts",
 )
 MOST_LINKS: Final = 40  # on one path, as in Linux itself
