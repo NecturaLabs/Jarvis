@@ -1066,8 +1066,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis remembers what a stopped request did, in Web and the CLI, and the CLI also keeps one that
   failed partway. Text from outside stays marked as such.
 - An unfinished task list from an earlier request no longer appears as the current work.
-- The CLI reports a failed summary and tries again, shows when it summarizes and names `/clear` when
-  one exchange fills the context.
+- A full Web chat is summarized with what its tools returned. Before, those results were dropped after a
+  reply and the summary never saw them.
+- `/compact` and automatic summaries also cover one long exchange, in Web and the CLI, instead of
+  answering that there is nothing to compact.
+- Summaries say what you asked for, what is open, where the work stopped and what comes next, and can
+  be longer. Jarvis no longer accepts a summary of a few words, such as “Updated.”
+- After you stop a request in Web, Jarvis still has what its tools returned, and no longer guesses it.
+- In Web, an answer to Jarvis’s question lets it do what your request asked for. Before, a short answer
+  left the workspace read-only.
+- The CLI reports a failed summary and tries again, and shows when it summarizes.
 - Web pickers and setting proposals stay in place after you answer. Your answer is sent on its own,
   and a choice that starts with `/` or `!` never runs as a command.
 

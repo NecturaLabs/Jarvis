@@ -575,10 +575,15 @@ def _long_run_hooks(
         given["context"] = lambda info: report({"context": info})
         given["compacted"] = lambda info: report({"compacted": info})
         given["checkpoint_each_step"] = proof is not None
-        given["checkpoint"] = lambda snapshot: report(
-            {"checkpoint": proof.snapshot(snapshot) if proof else snapshot}
-        )
+        given["checkpoint"] = lambda snapshot: report(_checkpoint(snapshot, proof))
     return given
+
+
+def _checkpoint(snapshot: dict[str, object], proof: Proof | None) -> dict[str, object]:
+    """Return the checkpoint's event. The work goes beside it: resuming needs only the rest."""
+    work = snapshot.pop("work", None)
+    event: dict[str, object] = {"checkpoint": proof.snapshot(snapshot) if proof else snapshot}
+    return event if work is None else {**event, "work": work}
 
 
 _SCOPE = (
@@ -607,7 +612,10 @@ _SCOPE = (
     "permission by itself. A new imperative using a previous reference is a fresh request. "
     "Only if unfinished_user is supplied, set continuation=true to continue that "
     "task. Retain its named project and restrictions. A bare continuation without "
-    "unfinished_user grants no change. Limit public sharing "
+    "unfinished_user grants no change. If answers_question is true, the request answers a "
+    "question asked before any work on unfinished_user began: set continuation=true and label the "
+    "work unfinished_user asks for, unless the answer declines, limits it or is about something "
+    "else. Limit public sharing "
     "to a direct current request. Omit public_request unless site=public. Only for site=public, "
     "quote the full affirmative sharing instruction in public_request. Never copy the brief. "
     "Product features, examples and quotations do not restrict your actions. "
@@ -809,6 +817,35 @@ def _bind_task(
     return label
 
 
+_CHOICE = re.compile(r"(?:\d{1,2}[.)]|[-*•])\s")
+_MAX_ASKED = 4  # questions in a row whose answers still belong to the request they are about
+
+
+def _asked_back(message: Message) -> bool:
+    """Whether a reply did nothing but ask: it ends with a question, or one with its choices."""
+    kept = message.get("memory")
+    if message.get("stopped") or (isinstance(kept, dict) and kept.get("actions")):
+        return False
+    lines = [line.strip() for line in message["content"].splitlines() if line.strip()]
+    while lines and _CHOICE.match(lines[-1]):
+        lines.pop()
+    return bool(lines) and lines[-1].rstrip("*_ ").endswith("?")
+
+
+def _open_request(history: list[Message]) -> str:
+    """Return the user's request whose work waits for the answer to a question, else "".
+
+    Only the user's own words count. What the question offered may repeat outside text, so it
+    never says what the answer allows.
+    """
+    asked = ""
+    for user, reply in list(zip(history[-2::-2], history[::-2], strict=False))[:_MAX_ASKED]:
+        if user["role"] != "user" or not _asked_back(reply):
+            break
+        asked = user["content"]
+    return asked
+
+
 def _change_check(  # ruff: ignore[too-many-parameters] - current and user-authored task context
     model: StrataModel,
     turns: ModelTurns | None,
@@ -816,6 +853,7 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
     *,
     previous: str = "",
     unfinished: str = "",
+    asked: bool = False,
     proof: Proof,
 ) -> Callable[[Request], str]:
     """Ask the same metered model only on a proposed mutation, without outside content."""
@@ -835,6 +873,7 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
                             "request": words,
                             **({"previous_user": previous} if previous else {}),
                             **({"unfinished_user": unfinished} if unfinished else {}),
+                            **({"answers_question": True} if asked else {}),
                         },
                         ensure_ascii=False,
                     ),
@@ -1040,12 +1079,14 @@ def answer(  # ruff: ignore[too-many-parameters,too-many-locals] - one request a
         ),
         "",
     )
+    asked = "" if unfinished else _open_request(history)[:3000]
     proof.change_check = _change_check(
         model,
         turns,
         proof.record.intent,
         previous=previous[:3000],
-        unfinished=unfinished,
+        unfinished=unfinished or asked,
+        asked=bool(asked),
         proof=proof,
     )
     if proof.reconcile:

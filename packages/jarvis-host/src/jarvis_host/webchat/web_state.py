@@ -157,6 +157,7 @@ class WebTurn:
     # The run's last checkpoint, and the last step it covers: what a stopped request had read.
     checkpoint: dict[str, object] | None = None
     covered: int = 0
+    work: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])  # what it had read
     remembers: bool = False  # the chat before the request, or its pictures, held outside text
 
     def checkpointed(self, snapshot: dict[str, object]) -> None:

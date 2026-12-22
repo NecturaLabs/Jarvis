@@ -21,6 +21,7 @@ from jarvis.agent.constants import (
     CARRY_ON,
     COMPACTED_HEAD,
     NO_PROGRESS_REMINDER,
+    SUMMARY_ASK,
 )
 from jarvis.audit import AuditLog
 from jarvis.memory import STEERED, Turn
@@ -1083,7 +1084,7 @@ def test_shortening_a_result_keeps_both_ends_and_the_note_outside_data(note: str
     folded = [
         item.split("\ncall ", 1)[0]
         for messages in worker.summaries
-        for item in messages[-1]["content"].split("result: ")[1:]
+        for item in messages[-1]["content"].removesuffix(SUMMARY_ASK).split("result: ")[1:]
     ]
     assert cleared
     assert folded
@@ -1327,3 +1328,109 @@ def test_configured_trigger_controls_web_summary(threshold: int, expected: int) 
     agent = Agent(model, registry, "system", AuditLog(None), {}, clock=bench.clock, limits=limits)
     assert agent.handle("continue", Hooks()) == "All done."
     assert len(model.summaries) == expected
+
+
+# --- a full Web chat between requests: summarized, never dropped unread ---------------------------
+
+
+def _web_agent(model: Worker, bench: Bench) -> tuple[Agent, AuditLog]:
+    registry = Registry([*bench.ops(), no_action_operation()]).with_replaced(
+        [], web_root="/workspace"
+    )
+    audit = AuditLog(None)
+    limits = replace(_long(context_tokens=24000), memory_detail="full", memory_tokens=None)
+    return Agent(model, registry, "system", audit, {}, clock=bench.clock, limits=limits), audit
+
+
+def _worked(name: str, result: str, outside: str = "") -> Turn:
+    call = _call("read", {"q": name}, name)
+    return Turn(
+        f"read {name}",
+        "Read it.",
+        outside=outside,
+        work=[call, {"role": "tool", "tool_call_id": name, "content": result}],
+    )
+
+
+def test_web_summarizes_what_earlier_tools_returned_before_leaving_it_out() -> None:
+    bench, model = Bench(), Worker(lambda _n: _say("Hello."))
+    agent, audit = _web_agent(model, bench)
+    agent.memory.add(_worked("plan", "the north panel is 412 mm wide " + "x" * 40_000))
+    agent.memory.add(_worked("list", "the bolts are M6 " + "y" * 20_000))
+    reports: list[dict[str, int]] = []
+
+    agent.handle("hello", Hooks(compacted=reports.append))
+
+    read = json.dumps(model.summaries)
+    assert "412 mm wide" in read
+    assert "bolts are M6" in read
+    assert agent.memory.summary == model.summary
+    assert [t.request for t in agent.memory.turns] == ["hello"]
+    assert not _events(audit, "memory_work_shed")
+    assert reports[-1]["conversation"] is True
+    assert reports[-1]["trimmed"] is False
+
+
+@pytest.mark.parametrize("origin", [Origin.WEB, Origin.TOOL_STATUS])
+def test_web_summarizes_the_work_of_one_long_exchange_and_keeps_its_marks(origin: Origin) -> None:
+    bench = Bench(origin=origin)
+    calls = [_call("read", {"q": f"f{n}"}, f"c{n}")["tool_calls"][0] for n in range(3)]
+    steps = {1: {"role": "assistant", "content": "", "tool_calls": calls}}
+    model = Worker(lambda n: steps.get(n) or _say("All read."))
+    agent, _ = _web_agent(model, bench)
+    ops = [
+        replace(op, run=lambda _a: Result("size 412 " + "z" * 21_000, origin=origin))
+        if op.name == "read"
+        else op
+        for op in bench.ops()
+    ]
+    agent = Agent(
+        model,
+        Registry([*ops, no_action_operation()]).with_replaced([], web_root="/workspace"),
+        "system",
+        AuditLog(None),
+        {},
+        clock=bench.clock,
+        limits=replace(
+            _long(context_tokens=24000),
+            memory_detail="full",
+            memory_tokens=None,
+            tool_text_chars=22_000,
+        ),
+    )
+
+    agent.handle("read all three", Hooks())
+
+    (turn,) = agent.memory.turns
+    assert (turn.request, turn.reply) == ("read all three", "All read.")
+    (note,) = turn.work
+    assert model.summary in note["content"]
+    assert "size 412" in json.dumps(model.summaries)
+    assert ("<data origin=" in note["content"]) == (origin is Origin.WEB)
+    assert bool(turn.outside) == (origin is Origin.WEB)
+
+
+def test_a_failed_web_summary_still_makes_room_as_before() -> None:
+    bench, model = Bench(), Worker(lambda _n: _say("Hello."), fail_summaries=-1)
+    agent, audit = _web_agent(model, bench)
+    agent.memory.add(_worked("plan", "x" * 40_000))
+    agent.memory.add(_worked("list", "y" * 24_000))
+
+    agent.handle("hello", Hooks())
+
+    assert not agent.memory.summary
+    assert not agent.memory.over_budget()
+    assert _events(audit, "memory_work_shed")
+
+
+def test_a_few_words_never_stand_for_a_long_piece_of_work() -> None:
+    bench, model = Bench(), Worker(lambda _n: _say("Hello."), summary="Updated.")
+    agent, _ = _web_agent(model, bench)
+    agent.memory.add(_worked("plan", "x" * 40_000))
+    agent.memory.add(_worked("list", "y" * 20_000))
+
+    agent.handle("hello", Hooks())
+
+    assert len(model.summaries) == 2  # asked for again once
+    assert not agent.memory.summary
+    assert len(agent.memory.turns) == 3

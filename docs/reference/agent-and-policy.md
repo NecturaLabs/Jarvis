@@ -64,6 +64,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Run a request or call the model.
 
+### `agent/digest.py`
+
+**Owns.** How finished work is written down for the model that summarizes it: each call and result on its own lines, how much of every result fits, how long a summary may be, and which answer is too short to be one. Every summary uses it: inside a request, after a Web reply and in Web's `/compact`.
+
+**Must not.** Call the model.
+
 ### `agent/memory.py`
 
 **Owns.** `AgentMemory`: the remembered conversation: opening and binding a session, forgetting, resuming, condensing, priming, and fitting and saving memory in step with the shared file.
@@ -77,6 +83,9 @@ and a notice that some text was cleared. The shortened result fits in 400
 characters. Outside text stays in its data wrapper. Status notes follow it.
 The separate summary call receives the same kind of excerpt with a larger
 budget. These cuts affect the model’s working context only.
+After a reply that fills the chat's room, Web summarizes the older requests
+with what their tools returned, then the newest request's own work. It leaves
+work out only when a summary fails or still does not fit.
 A Web run stops asking for work summaries after a failure. It trims older
 results as needed. Cross-turn summaries track the last exchange actually
 included. When a trim removes other turns, Web keeps bounded excerpts and

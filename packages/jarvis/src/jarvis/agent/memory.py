@@ -14,10 +14,12 @@ from jarvis.agent.constants import (
     PICTURES_OFF,
     PRIME_S,
     PRIME_WORDS,
+    SUMMARY_ASK,
     SUMMARY_PROMPT,
     SUMMARY_TOKENS,
 )
 from jarvis.agent.content import message_text
+from jarvis.agent.digest import is_summary, rendered, result_limit, summary_tokens
 from jarvis.memory import SHED_TO, Conversation, Turn, fold_view, view_of
 from jarvis.model import ModelCancelledError, Thinking
 from jarvis.operations import REMEMBERED, Result, current_request
@@ -227,10 +229,23 @@ class AgentMemory(AgentBase):
         transcript: list[str] = []
         if previous and not self._registry.web_root:
             transcript.extend(str(m["content"]) for m in memory.summary_messages()[:1])
+        web = bool(self._registry.web_root)
+        # What the tools returned goes into Web's summary, or it would be lost for good.
+        work = [m for t in folded for m in t.work] if web else []
+        limit = result_limit(work, self._summary_room())
         for turn in folded:
             request, reply = turn.messages(work=False)
-            label = "User" if self._registry.web_root else "Owner"
-            transcript.append(f"{label}: {request['content']}\nAssistant: {reply['content']}")
+            label = "User" if web else "Owner"
+            lines = [rendered(m, limit) for m in turn.work] if web else []
+            transcript.append(
+                "\n".join(
+                    [
+                        f"{label}: {request['content']}",
+                        *(line for line in lines if line),
+                        f"Assistant: {reply['content']}",
+                    ]
+                )
+            )
         try:
             return self._summary_pieces(
                 transcript,
@@ -240,12 +255,24 @@ class AgentMemory(AgentBase):
         except ModelCancelledError:
             return None  # stopped while it waited for the model's turn: it drops turns instead
 
+    def _summary_tokens(self) -> int:
+        """Return the most a summary of the conversation may take: more in Web than in speech."""
+        if not self._registry.web_root:
+            return SUMMARY_TOKENS
+        return summary_tokens(self._limits.context_tokens, SUMMARY_TOKENS)
+
+    def _summary_room(self) -> int:
+        """Return the characters of conversation one summary call reads (`_summary_pieces`)."""
+        window = int(self._limits.context_tokens / self._ratio)
+        return 2 * max(1, window - 2 * self._summary_tokens() - 600)
+
     def _summary_pieces(
         self, transcript: list[str], *, previous: str = "", focus: str = ""
     ) -> str | None:
         text = "\n\n".join(transcript)
-        room = max(1, int(self._limits.context_tokens / self._ratio) - 2 * SUMMARY_TOKENS - 600)
-        if self._registry.web_root and room < SUMMARY_TOKENS:
+        written = self._summary_tokens()
+        room = max(1, int(self._limits.context_tokens / self._ratio) - 2 * written - 600)
+        if self._registry.web_root and room < written:
             return None
         summary = previous.strip()
         clean_focus = " ".join(focus.split())[:500]
@@ -260,7 +287,6 @@ class AgentMemory(AgentBase):
             prev_cost = min(len(summary) + 3 * (summary.count("<") + summary.count(">")), room)
             chunk_room = max(256, room * 2 - prev_cost - len(focus_line))
             pieces = summary_chunks(transcript, chunk_room)
-        words = max(80, SUMMARY_TOKENS * 3 // 5)
         for chunk in pieces:
             piece = chunk
             prefix = f"Previous summary:\n{summary}\n\n" if summary else ""
@@ -275,9 +301,9 @@ class AgentMemory(AgentBase):
             else:
                 body = f"{focus_line}{prefix}{piece}"
             result = self._summary_call(
-                SUMMARY_PROMPT.format(words=words),
+                SUMMARY_PROMPT.format(words=max(80, written * 3 // 5)),
                 body,
-                tokens=SUMMARY_TOKENS,
+                tokens=written,
             )
             if not result:
                 return None
@@ -294,15 +320,16 @@ class AgentMemory(AgentBase):
         """Ask the model, with no tools, for a summary of `text`; None when it fails.
 
         The call runs inside the request's model turn (`Hooks.model_turn`) when one is in flight.
-        In Web, a length-truncated summary retries once with a stricter brevity instruction.
+        In Web, one cut off at the cap is asked for again, shorter, and one that says next to
+        nothing is asked for again as it was.
 
         Raises:
             ModelCancelledError: The request was stopped while it waited for the turn.
         """
         if self._registry.web_root:
             system = system.replace("the owner", "the user").replace("owner", "user")
-        attempts = (False, True) if self._registry.web_root else (False,)
-        for stricter in attempts:
+        stricter = False
+        for _ in range(2 if self._registry.web_root else 1):
             prompt = (
                 f"{system} Be even more concise: stay strictly under "
                 f"{max(60, tokens * 3 // 10)} words and keep only essential facts."
@@ -316,7 +343,10 @@ class AgentMemory(AgentBase):
                     if timeout <= 0:
                         return None
                     message = self._model.chat(
-                        [{"role": "system", "content": prompt}, {"role": "user", "content": text}],
+                        [
+                            {"role": "system", "content": prompt},
+                            {"role": "user", "content": text + SUMMARY_ASK},
+                        ],
                         [],
                         timeout_s=timeout,
                         max_tokens=tokens,
@@ -330,9 +360,11 @@ class AgentMemory(AgentBase):
             summary = message_text(message).strip()
             if message.get("finish_reason") == "length":
                 if self._registry.web_root:
+                    stricter = True
                     continue
                 summary = whole_sentences(summary)  # the cap cut it: keep what it finished saying
-            return summary or None
+            if is_summary(summary, text):
+                return summary
         return None
 
     def prime(self) -> bool:
@@ -439,14 +471,6 @@ class AgentMemory(AgentBase):
         before, done = self._read_cost(), list[str]()
         if self._shared is not None:
             self._fit_view(done)
-        if (
-            self._registry.web_root
-            and not memory.over_budget()
-            and (before + self._fixed) * self._ratio >= self._limits.compact_at
-            and sum(t.cost() for t in memory.turns[:-1]) > SUMMARY_TOKENS
-            and self.compact(everything=True)
-        ):
-            done.append("summarized earlier requests")
         if not memory.over_budget():
             self._settle_fit(before, done, hooks)
             return
@@ -468,6 +492,11 @@ class AgentMemory(AgentBase):
                 if summarized and not memory.summary:
                     done.append("forgot the summary of older requests")
         self._settle_fit(before, done, hooks, trimmed=trimmed)
+
+    def _crowded(self) -> bool:
+        """Whether the next Web request would start at the size a compaction is due."""
+        full = (self._read_cost() + self._fixed) * self._ratio >= self._limits.compact_at
+        return full or self._memory.over_budget()
 
     def _settle_fit(
         self, before: int, done: list[str], hooks: Hooks, *, trimmed: bool = False

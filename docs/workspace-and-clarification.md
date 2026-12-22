@@ -128,7 +128,7 @@ on complex tasks because a small summary can still lose critical decisions.
    retention rules. Check whether Web currently restores discarded tool history
    by comparing the actual next prompt with the saved turn.
 5. **Prevent loops and data loss.** Keep the previous valid state until the
-   replacement passes validation. If summarization fails or the same oversized
+   replacement passes validation. A few words never replace a long piece of work. If summarization fails or the same oversized
    result refills the window, bound retries, retrieve a smaller excerpt and
    stop with a brief explanation if safe continuation is impossible. Never shorten
    a result the model has not read unless it alone exceeds the window. Keep a stopped

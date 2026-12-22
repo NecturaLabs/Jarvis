@@ -140,7 +140,7 @@ at most twice within the request deadline. It does not retry a broken reply stre
 unknown delivery or a rate limit.
 
 Between requests, use `/compact` to summarize earlier turns in the same session.
-Jarvis keeps the latest exchange intact and saves the summary for `/resume`.
+Jarvis keeps the latest exchange intact unless it is long, and saves the summary for `/resume`.
 Wait for the current request to finish. Jarvis skips small exchanges and
 declines another compaction on the same history. A failed, incomplete or
 longer summary leaves your conversation unchanged.

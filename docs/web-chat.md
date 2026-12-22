@@ -310,6 +310,8 @@ alone, or request an implementation to include related edits, tests and rebuilds
 Running an existing script allows its workspace outputs. Request separate edits if
 you need those too. Explicit limits such as “no workspace writes” still apply.
 The worker checks what you requested. Material it reads cannot grant permission.
+When Jarvis did nothing but ask you something, your answer continues your own earlier request, so it may do
+what that request asked for. What Jarvis offered in its question never counts.
 
 Commands run for up to 300 seconds by default (`--command-seconds`, 1 to 3600).
 After research, file reads or command output, Jarvis can still run local checks
@@ -531,8 +533,8 @@ slow link, is kept for a minute: that message then ends at once with `stopped` a
 A stopped request that wrote words or ran a step is saved with the chat as far as it went: your
 words, the steers it read, its partial reply (marked `stopped` in `GET /api/chat`) and its steps.
 The next request reads it with a note that you stopped it there and what it had done: each kind of step
-with how it ended, what the steps were about and the summary of its work, taken from the run's last
-checkpoint. Text it had read from outside, or may have, stays marked as data. One stopped before any of that is
+with how it ended, and the calls and results up to the run's last checkpoint, as Jarvis read them. For later
+steps it reads what they were about and that their results were not kept. Text it had read from outside, or may have, stays marked as data. One stopped before any of that is
 not saved. A run a restart cut is not saved at all: it resumes, and its one turn is saved when it
 ends. `GET /api/chat?chat=<id>` says `running: {started_at, seq}` when that chat has a run going on,
 and `/api/me` says `run: {chat, title, started_at}` when any chat of the profile does. A run belongs
@@ -588,13 +590,14 @@ and types, and what does not pass is dropped.
 
 A request remembers what earlier requests in its chat did, not only what they said. Each worker
 starts afresh, so its last line also carries the turn the agent kept of the request (its tool
-calls and the results and pages they returned, up to 96 KiB; a larger one is kept without them).
+calls and the results and pages they returned, up to 256 KiB; a larger one is kept without them).
 The server keeps it with the reply (`turn_memory`, removed with the reply or the chat, never sent
 to the page) and gives the newest back with the next request, up to 384 KiB in all; the worker
 reads each as a saved conversation's turn, in the words the chat shows, and marks it outside or
 private whenever its work holds such text. A follow-up therefore answers from a page an earlier
 request read instead of searching and reading it again; the remembered conversation's room
-(`[chat] memory_tokens`) leaves out the oldest work first, as everywhere.
+(`[chat] memory_tokens`) is made by summarizing first: the older requests with what their tools returned, then
+the newest one's own work. Only when that fails, or is not enough, is the oldest work left out, as everywhere.
 
 The server sets a single worker deadline using the longest of `[chat]`’s
 `max_seconds` and `thorough_seconds` and `[coding.chat]`’s `max_seconds`, plus
@@ -875,8 +878,11 @@ writes, from the last figure the server reported plus the tokens streamed so far
 second. It always shows one figure. A chat opened again shows the figure its last request
 reported, including whether it was an estimate. The server saves that figure (`context` in `GET /api/chat`); a chat saved
 before that was kept shows a guess from its words, marked `~`. Users can also run `/compact [focus]`
-(`POST /api/chats/compact`) between replies to fold earlier turns into a structured summary
+(`POST /api/chats/compact`) between replies to fold the conversation, and what its tools returned, into a structured summary
 (keeping an earlier request's open tasks and the touched files in the prompt) without removing visible turns from the chat.
+The newest exchanges stay word for word while they take under 30% of the window. A longer one is summarized as well.
+A summary lists what you asked for, decisions, files, errors, open tasks, where the work stopped and the next step, in up to
+2,000 tokens. An answer of a few words is not accepted as one.
 You can also choose **Compact** in **Context window**. On a phone, open **Chat options** to find it.
 During a reply, Enter queues the command. Ctrl+Enter (⌘+Enter on a Mac) or **Interrupt and compact**
 in the context panel stops the reply and compacts first. The page reports the outcome without

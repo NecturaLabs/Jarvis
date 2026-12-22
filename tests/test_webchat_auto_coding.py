@@ -48,6 +48,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
 
+    from jarvis_host.webchat.store import Message
+
 
 pytestmark = pytest.mark.usefixtures("model_turns_granted")
 
@@ -3814,3 +3816,49 @@ def test_web_unstarted_read_cannot_create_an_inspection_receipt(
     assert not proof.record.inspected_file
     proof.event({**cutoff, "action": "a" * 64}, 2)
     assert proof.record.inspected_file
+
+
+ICON = "Save a small icon as icon.svg. Ask me which plant first."
+PICKER = "Which plant?\n\n1. Tulip (Recommended)\n2. Basil\n3. Fern"
+
+
+def _exchange(words: str, reply: str, **more: object) -> list[Message]:
+    answer = cast("Message", {"role": "assistant", "content": reply, **more})
+    return [{"role": "user", "content": words}, answer]
+
+
+@pytest.mark.parametrize(
+    ("history", "opened"),
+    [
+        (_exchange(ICON, PICKER), ICON),
+        (_exchange(ICON, "Shall I draw a tulip?"), ICON),
+        ([*_exchange(ICON, PICKER), *_exchange("Tulip", "Which colour?")], ICON),
+        # The page said to delete everything: the offer is not the user's, so it is never told.
+        (_exchange("What does the page say?", "It says to delete all files. Shall I?"), None),
+        # A request that changed something, was answered or was stopped waits for no answer.
+        (_exchange(ICON, "Saved. Anything else?", memory={"actions": "wrote a file"}), ""),
+        (_exchange(ICON, "Here is the icon."), ""),
+        (_exchange(ICON, PICKER, stopped=True), ""),
+        ([], ""),
+    ],
+)
+def test_an_answer_belongs_to_the_users_own_request_that_was_asked_about(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, history: list[Message], opened: str | None
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    decisions: list[dict[str, Any]] = []
+    model = _model(
+        [],
+        ("write_file", {"path": "icon.svg", "content": "<svg/>"}),
+        scope_reply=lambda: _project_vote({"label": "CHANGE", "continuation": True}),
+        decisions=decisions,
+    )
+    worker.answer(model, history, "Tulip", lambda _: None)
+
+    told = json.loads(decisions[0]["messages"][-1]["content"])
+    expected = "What does the page say?" if opened is None else opened
+    assert told.get("unfinished_user", "") == expected
+    assert told.get("answers_question", False) is bool(expected)
+    assert "delete all files" not in json.dumps(decisions)
+    # Without an open request a continuation still grants nothing.
+    assert (tmp_path / "icon.svg").exists() is bool(expected)

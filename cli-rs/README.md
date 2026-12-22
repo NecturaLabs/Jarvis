@@ -95,14 +95,15 @@ Memory listings use the local calendar date. The JSON fields `saved`,
 `changed` and `used` stay in UTC. The client and gateway use Jiff 1.1.1
 under the MIT license for these time conversions.
 
-`/compact [focus]` summarizes earlier turns into a structured summary (goals,
-decisions, files, errors and fixes, next steps), keeping the latest one or two
-turns active for the model while older turns stay in session history behind a
-compaction boundary. Optional focus words guide what the summary prioritizes,
+`/compact [focus]` summarizes the conversation, with what its tools returned, into
+a structured summary (requests, decisions, files, errors and fixes, open tasks,
+where the work stopped, next step). The latest one or two turns stay word for word
+while they take under 30% of the window. A longer one is summarized too. Every turn
+stays in session history behind a compaction boundary. Optional focus words guide what the summary prioritizes,
 and an earlier request's open tasks and touched files are included with the summary. Only one
 terminal can compact a session at a time. Wait for the current request to
-finish. Jarvis skips small exchanges, retries once concisely if a summary hits
-the token cap, and declines a repeated identical attempt on unchanged history.
+finish. Jarvis skips small exchanges, retries once if a summary hits the token cap
+or says next to nothing, and declines a repeated identical attempt on unchanged history.
 Incomplete summaries leave history intact. Before advancing the boundary it
 saves a private copy in `sessions/<session-id>.before-compact` until the next
 compaction or purge.
@@ -127,8 +128,7 @@ unless it alone exceeds the window. Older results are shortened first, and only
 when the window is full. If older conversation leaves a request too little room,
 Jarvis summarizes it once, or sends less of it, and says so. A failed summary is
 reported and tried again, at most three times in a request. After a summary, a
-look-up may be made once more. An action never is. When one exchange fills most
-of the context, `/clear` starts fresh.
+look-up may be made once more. An action never is.
 The saved turn keeps the original work separately. On resume the model reads
 the summary and subsequent exchanges. `/context` reports the last work summary's
 size and timing without showing its contents. At the 32 MiB save limit the oldest tool details

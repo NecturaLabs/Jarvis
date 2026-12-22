@@ -602,13 +602,10 @@ impl Runtime {
         messages.push(json!({"role":"system","content":self.system()}));
         *request = input.to_owned();
         self.conv.verify_revision()?;
-        if self.context_estimate().used >= self.compact_at() {
-            if self.conv.active_turns().len() >= 2 {
-                state.window.history_tried = true;
-                self.compact_earlier(cancel, ui)?;
-            } else if !self.conv.active_turns().is_empty() {
-                ui.emit(json!({"type":"notice","text":HUGE_EXCHANGE}));
-            }
+        if !self.conv.active_turns().is_empty() && self.context_estimate().used >= self.compact_at()
+        {
+            state.window.history_tried = true;
+            self.compact_earlier(cancel, ui)?;
         }
         let mut intent_words = typed.to_owned();
         if submission.pictures.is_empty() {
@@ -1711,7 +1708,6 @@ fn picture_message(words: &str, pictures: &[String]) -> Value {
     json!({"role":"user","content":parts})
 }
 
-pub(crate) const HUGE_EXCHANGE: &str = "The latest exchange fills most of the context and cannot be summarized. Use /clear to start fresh.";
 const ANSWER_RECORDED: &str = "Reply recorded. No action taken.";
 
 fn trim_arg(value: &mut Value, key: &str) {

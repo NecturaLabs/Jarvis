@@ -17,9 +17,9 @@ import os
 import re
 import secrets
 import stat
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
-from jarvis.agent.claims import WRAPPED, asked_args
+from jarvis.agent.claims import asked_args
 from jarvis.agent.constants import (
     CARRY_ON,
     CHECKPOINT_EVERY,
@@ -36,19 +36,24 @@ from jarvis.agent.constants import (
     MIN_FOLD,
     NO_ACTION,
     PATH_ARG,
-    SUMMARY_ARG_CHARS,
     SUMMARY_CHUNK_SHARE,
     SUMMARY_GOAL_SHARE,
-    SUMMARY_NOTE_CHARS,
-    SUMMARY_RESULT_CHARS,
-    SUMMARY_RESULTS_SHARE,
+    SUMMARY_TOKENS,
     TOUCHED_KEEP,
     WORK_SUMMARY_PROMPT,
     WORK_SUMMARY_TOKENS,
 )
 from jarvis.agent.content import message_cost, message_text
+from jarvis.agent.digest import (
+    excerpt,
+    rendered,
+    result_limit,
+    short_reply,
+    short_result,
+    summary_tokens,
+)
 from jarvis.agent.limits import call_name
-from jarvis.agent.turn import REPEATED
+from jarvis.agent.turn import REPEATED, kept_work
 from jarvis.agent.usage import AgentUsage
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import CHARS_PER_TOKEN, HEARD_STEERED, NOTED, STEERED, tokens
@@ -169,49 +174,6 @@ def persist_web_output(
         os.close(root_fd)
 
 
-def _excerpt(text: str, limit: int) -> str:
-    """Keep a result's heading and its final status within the character budget."""
-    if len(text) <= limit:
-        return text
-    marker = " … "
-    half = (limit - len(marker)) // 2
-    return text[:half] + marker + text[-half:]
-
-
-def _short_result(text: str, limit: int) -> str:
-    """Keep outside data inside its wrapper and the operation's own note after it."""
-    if len(text) <= limit:
-        return text
-    body, close, note = text.partition("</data>")
-    wrapped = WRAPPED.fullmatch(body + close)
-    if not wrapped:
-        return _excerpt(text, limit)
-    room = limit - len(wrapped["head"]) - len(close)
-    note = _excerpt(note, room // 2)
-    kept = _excerpt(wrapped["body"], room - len(note))
-    return f"{wrapped['head']}{kept}{close}{note}"
-
-
-def _short_reply(text: str, limit: int) -> str:
-    """Cut a remembered message, with the data in it still inside its wrapper."""
-    head, tag, data = text.partition("<data origin=")
-    if not tag or len(text) <= limit:
-        return _excerpt(text, limit)
-    head = _excerpt(head, limit // 3)
-    return head + _short_result(tag + data, limit - len(head))
-
-
-def _fair_share(sizes: list[int], room: int) -> int:
-    """Return the longest each text may be for all to fit `room`: short ones leave theirs."""
-    ordered = sorted(sizes)
-    for at, size in enumerate(ordered):
-        each = room // (len(ordered) - at)
-        if size > each:
-            return each
-        room -= size
-    return max(ordered, default=0)
-
-
 def _cut_arguments(raw: object) -> str | None:
     """Return a call's arguments with every long string cut to its ends and size, else None."""
     if not isinstance(raw, str) or len(raw) <= CUT_ARG_OVER:
@@ -255,11 +217,6 @@ def _is_words(message: Mapping[str, Any]) -> bool:
 def _strings(value: object) -> list[str]:
     """Return the strings of a list a checkpoint holds, nothing else."""
     return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
-
-
-def _raw_arguments(call: Mapping[str, Any]) -> str:
-    """Return a call's arguments as the model wrote them."""
-    return str(obj(call.get("function")).get("arguments", ""))
 
 
 def _line(name: str, args: str, *, ok: bool) -> str:
@@ -317,12 +274,12 @@ def clear_tool_result(
         )
         preview_room = min(CLEARED_KEEP, len(text) - len(note) - 16)
         replacement = (
-            _short_result(text, preview_room) + note
+            short_result(text, preview_room) + note
             if preview_room >= _MIN_PERSIST_PREVIEW
-            else _short_result(text, CLEARED_KEEP - len(_CLEAR_NOTE)) + _CLEAR_NOTE
+            else short_result(text, CLEARED_KEEP - len(_CLEAR_NOTE)) + _CLEAR_NOTE
         )
     else:
-        replacement = _short_result(text, CLEARED_KEEP - len(_CLEAR_NOTE)) + _CLEAR_NOTE
+        replacement = short_result(text, CLEARED_KEEP - len(_CLEAR_NOTE)) + _CLEAR_NOTE
     return replacement if len(replacement) < len(text) else None
 
 
@@ -572,22 +529,6 @@ class AgentLongRun(AgentUsage):
         )
         return {"role": "user", "content": f"{header}\n{body}"}
 
-    @staticmethod
-    def _rendered(message: Mapping[str, Any], result_chars: int = SUMMARY_RESULT_CHARS) -> str:
-        """Return one message as the line the summary is written from."""
-        text = message_text(message).strip()
-        if message.get("role") == "tool":
-            return f"result: {_short_result(text, result_chars)}"
-        if message.get("role") == "assistant":
-            calls = [
-                f"call {call_name(c)}({_excerpt(_raw_arguments(c), SUMMARY_ARG_CHARS)})"
-                for c in objs(message.get("tool_calls"))
-            ]
-            return "\n".join(
-                part for part in (f"you wrote: {text}" if text else "", *calls) if part
-            )
-        return f"note: {text[:SUMMARY_NOTE_CHARS]}"
-
     def _goal(self, turn: TurnState) -> str:
         """Return what every summary of the work starts with: the request and what led to it.
 
@@ -597,13 +538,13 @@ class AgentLongRun(AgentUsage):
         room = int(self._limits.context_tokens / self._ratio * CHARS_PER_TOKEN * SUMMARY_GOAL_SHARE)
         who = "user" if self._registry.web_root else "owner"
         if turn.pc_words:
-            said = _excerpt(inert("\n".join(turn.pc_words)), room // 2)
+            said = excerpt(inert("\n".join(turn.pc_words)), room // 2)
             words = f'<data origin="{Origin.PC_AUDIO.value}">{said}</data>'
         else:
-            words = _excerpt(turn.words, room // 2)
+            words = excerpt(turn.words, room // 2)
         parts = [f"The request, the goal of the work:\n{words}"]
         if turn.steered:
-            parts.append(f"The {who} added since:\n" + _excerpt("\n".join(turn.steered), room // 6))
+            parts.append(f"The {who} added since:\n" + excerpt("\n".join(turn.steered), room // 6))
         earlier = turn.messages[1 : turn.first]
         answered = next(
             (
@@ -624,17 +565,16 @@ class AgentLongRun(AgentUsage):
         if answered and asked is not None:
             parts.append(
                 "The exchange before the request:\n"
-                f"{who}: {_short_reply(message_text(earlier[asked]), room // 6)}\n"
-                f"assistant: {_short_reply(message_text(earlier[answered]), room // 6)}"
+                f"{who}: {short_reply(message_text(earlier[asked]), room // 6)}\n"
+                f"assistant: {short_reply(message_text(earlier[answered]), room // 6)}"
             )
         return "\n\n".join(parts) + "\n\n"
 
     def _chunk_room(self, goal: str) -> int:
         """Return the characters of work one summary call reads beside `goal`."""
         window = int(self._limits.context_tokens / self._ratio)
-        fits = max(
-            500, min(int(window * SUMMARY_CHUNK_SHARE), window - 2 * WORK_SUMMARY_TOKENS - 600)
-        )
+        written = summary_tokens(self._limits.context_tokens, WORK_SUMMARY_TOKENS)
+        fits = max(500, min(int(window * SUMMARY_CHUNK_SHARE), window - 2 * written - 600))
         return max(1500, int(fits * CHARS_PER_TOKEN) - len(goal))
 
     @staticmethod
@@ -666,11 +606,10 @@ class AgentLongRun(AgentUsage):
             return summary, True, 0
         goal = self._goal(turn)
         room = self._chunk_room(goal)
-        results = [len(message_text(m)) for m in folded if m.get("role") == "tool"]
-        share = _fair_share(results, int(room * SUMMARY_RESULTS_SHARE))
-        limit = max(SUMMARY_RESULT_CHARS, share)
-        lines = [line for message in folded if (line := self._rendered(message, limit))]
-        prompt = WORK_SUMMARY_PROMPT.format(words=max(120, WORK_SUMMARY_TOKENS * 3 // 5))
+        limit = result_limit(folded, room)
+        lines = [line for message in folded if (line := rendered(message, limit))]
+        written = summary_tokens(self._limits.context_tokens, WORK_SUMMARY_TOKENS)
+        prompt = WORK_SUMMARY_PROMPT.format(words=max(120, written * 3 // 5))
         if self._registry.web_root:
             prompt = prompt.replace("owner", "user")
         for piece in self._chunks(lines, room):
@@ -685,7 +624,7 @@ class AgentLongRun(AgentUsage):
                     return summary, True, calls
                 calls += 1
                 turn.summary_cost += tokens(prompt) + tokens(text)
-                got = self._summary_call(prompt, text, tokens=WORK_SUMMARY_TOKENS)
+                got = self._summary_call(prompt, text, tokens=written)
                 if got:
                     turn.summary_cost += tokens(got)
                 if got is not None:
@@ -795,6 +734,47 @@ class AgentLongRun(AgentUsage):
             self._tell_context(turn, used=after)
             self._checkpoint(turn, hooks)
         return after
+
+    @override
+    def _fit_memory(self, turn: TurnState, hooks: Hooks) -> None:
+        """Summarize a full Web chat before anything of it is left out, as Claude Code does.
+
+        The older requests go first, with what their tools returned, then the newest one's own
+        work. What still does not fit, or could not be summarized, is trimmed as elsewhere.
+        """
+        if self._registry.web_root and turn.answered and not (turn.foreign or hooks.cancelled()):
+            before, done = self._read_cost(), list[str]()
+            older = sum(t.cost() for t in self._memory.turns[:-1])
+            if self._crowded() and older > SUMMARY_TOKENS and self.compact(everything=True):
+                done.append("summarized earlier requests")
+            if self._crowded() and self._condense_latest(turn):
+                done.append("summarized the newest request's work")
+            self._settle_fit(before, done, hooks)
+        super()._fit_memory(turn, hooks)
+
+    def _condense_latest(self, turn: TurnState) -> bool:
+        """Replace the work kept with the request just answered by a summary of it.
+
+        The newest exchange stays word for word; only its tool calls and results are condensed,
+        as the next request would otherwise find no room, or lose them unread.
+        """
+        kept = self._memory.turns[-1]
+        folded = [m for m in kept.work if not (_is_words(m) or _is_note(m))]
+        before = sum(message_cost(m) for m in kept.work)
+        if turn.summary_failed or not folded or before < 2 * WORK_SUMMARY_TOKENS:
+            return False
+        self._audit.record("request_compacting", before=before)
+        try:
+            summary, lost, _ = self._summarise(turn, folded)
+        except ModelCancelledError:
+            return False
+        turn.outside = turn.outside or kept.outside  # it may have drawn on remembered text
+        note = self._work_note(turn, summary)
+        if lost or not summary or message_cost(note) + 256 >= before:
+            return False
+        kept.work = [*(m for m in kept.work if _is_words(m)), note]
+        self._audit.record("request_compacted", before=before, after=kept.cost(), n=1)
+        return True
 
     @staticmethod
     def _refit_history(turn: TurnState, used: int, limit: int) -> int:
@@ -996,6 +976,10 @@ class AgentLongRun(AgentUsage):
                 "model_calls": turn.model_calls,
                 "steps": turn.steps_used,
             }
+        if self._registry.web_root and self._limits.memory_detail == "full":
+            # What the request read so far, for the next one should this one be stopped.
+            work = kept_work(turn.messages[turn.first + 1 :])
+            snapshot["work"] = [m for m in work if m.get("content") != CARRY_ON]
         self._tell(hooks.checkpoint, snapshot)
 
     @staticmethod

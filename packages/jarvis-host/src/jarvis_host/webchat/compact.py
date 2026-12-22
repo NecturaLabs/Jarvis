@@ -1,6 +1,7 @@
 """Manual `/compact [focus]` for Jarvis Web, aligned with the Rust CLI compaction contract."""
 
 import json
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -9,8 +10,9 @@ from itertools import starmap
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from jarvis.agent.constants import SUMMARY_PROMPT, SUMMARY_TOKENS
+from jarvis.agent.constants import SUMMARY_ASK, SUMMARY_PROMPT, SUMMARY_TOKENS
 from jarvis.agent.content import message_text
+from jarvis.agent.digest import is_summary, rendered, result_limit, summary_tokens
 from jarvis.agent.memory import summary_chunks
 from jarvis.memory import tokens as estimate_tokens
 from jarvis.model import ModelCancelledError, ModelError
@@ -29,6 +31,7 @@ from jarvis_host.webchat.usage import Spent
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from jarvis.memory import Turn
     from jarvis_host.webchat.chat import ChatService, _Job, _Request
     from jarvis_host.webchat.server import Site
     from jarvis_host.webchat.store import Chats, Message
@@ -38,8 +41,8 @@ MIN_SAVINGS = 256
 MAX_FOCUS_CHARS = 500
 SUMMARY_TIMEOUT_S = 90.0
 DEFAULT_WINDOW = 24576
-KEEP_RECENT_PAIR = 2
-KEEP_RECENT_PAIR_MIN = 3
+KEEP_RECENT = (2, 1, 0)  # exchanges kept word for word: the most that leaves room and folds enough
+KEEP_SHARE = 0.3  # of the window: what they may take, or the summary would free too little
 _FILE_MUTATIONS = frozenset({"write_file", "edit_file", "delete_file", "rename_file"})
 _VALID_TODO_STATUSES = frozenset({"pending", "in_progress", "completed"})
 
@@ -76,8 +79,8 @@ def _clean_focus(raw: object) -> str:
     return " ".join(raw.split())[:MAX_FOCUS_CHARS] if isinstance(raw, str) else ""
 
 
-def _format_turn(user: Message, assistant: Message) -> str:
-    turn = remembered_turn(user, assistant)
+def _format_turn(turn: Turn, result_chars: int) -> str:
+    """Return one exchange as the summary reads it, with what its tools returned."""
     parts: list[str] = []
     if turn.request.strip():
         parts.append(f"User: {turn.request.strip()}")
@@ -85,6 +88,7 @@ def _format_turn(user: Message, assistant: Message) -> str:
         parts.append(f"[Actions: {turn.actions.strip()}]")
     if turn.looked.strip():
         parts.append(f"[Looked up: {turn.looked.strip()}]")
+    parts.extend(line for m in turn.work if (line := rendered(m, result_chars)))
     if turn.reply.strip():
         parts.append(f"Assistant: {turn.reply.strip()}")
     return "\n".join(parts)
@@ -149,34 +153,41 @@ def _extract_rehydration(
 
 def _summarize_chunk(
     service: ChatService,
-    base_system: str,
+    limit: int,
     body: str,
     cancelled: Callable[[], bool],
     spent: list[Spent],
 ) -> str | None:
-    for stricter in (False, True):
+    prompt = SUMMARY_PROMPT.format(words=max(80, limit * 3 // 5))
+    base_system = prompt.replace("the owner", "the user").replace("owner", "user")
+    stricter = False
+    for _ in range(2):
         if cancelled():
             msg = "Compaction cancelled"
             raise ChatStoppedError(msg)
         system = (
             f"{base_system} Be even more concise: stay strictly under "
-            f"{max(60, SUMMARY_TOKENS * 3 // 10)} words and keep only essential facts."
+            f"{max(60, limit * 3 // 10)} words and keep only essential facts."
             if stricter
             else base_system
         )
         message = service.model.chat(
-            [{"role": "system", "content": system}, {"role": "user", "content": body}],
+            [
+                {"role": "system", "content": system},
+                {"role": "user", "content": body + SUMMARY_ASK},
+            ],
             [],
             timeout_s=SUMMARY_TIMEOUT_S,
-            max_tokens=SUMMARY_TOKENS,
+            max_tokens=limit,
             thinking=None,
             cancelled=cancelled,
         )
         spent[0] += Spent.from_usage(message.get("usage"))
         text = visible_answer(message_text(message)).strip()
         if message.get("finish_reason") == "length":
+            stricter = True
             continue
-        if text:
+        if is_summary(text, body):
             return text
     return None
 
@@ -189,8 +200,9 @@ def _summarize_web(
 ) -> str | None:
     """Run the structured compaction call with one concise retry on length."""
     window = service.model_status().context or DEFAULT_WINDOW
-    room = max(1, window - 2 * SUMMARY_TOKENS - 600)
-    if room < SUMMARY_TOKENS:
+    written = summary_tokens(window, SUMMARY_TOKENS)
+    room = max(1, window - 2 * written - 600)
+    if room < written:
         return None
     previous = str(planned.prior.get("summary", "")) if planned.prior else ""
     summary = previous.strip()
@@ -202,10 +214,6 @@ def _summarize_web(
     )
     prev_cost = min(len(summary) + 3 * (summary.count("<") + summary.count(">")), room)
     chunk_room = max(256, room * 2 - prev_cost - len(focus_line))
-    words = max(80, SUMMARY_TOKENS * 3 // 5)
-    base_system = (
-        SUMMARY_PROMPT.format(words=words).replace("the owner", "the user").replace("owner", "user")
-    )
     for chunk in summary_chunks(planned.formatted, chunk_room):
         inner = (
             f"Previous notes:\n{summary}\n\nConversation data:\n{chunk}"
@@ -214,15 +222,31 @@ def _summarize_web(
         )
         escaped = inner.replace("<", "&lt;").replace(">", "&gt;")
         body = f'{focus_line}<data origin="memory">{escaped}</data>'
-        got = _summarize_chunk(service, base_system, body, cancelled, spent)
+        got = _summarize_chunk(service, written, body, cancelled, spent)
         if not got:
             return None
         summary = got
     return summary or None
 
 
+def _split(turns: list[Turn], window: int) -> tuple[int, int]:
+    """Return how many exchanges to fold, 0 when it is not worth it, and what the rest take.
+
+    The newest stay word for word while they are small. A long one is folded as well: kept whole,
+    it alone would fill the window again.
+    """
+    for keep in KEEP_RECENT:
+        fold = len(turns) - keep
+        kept = sum(t.cost() for t in turns[max(0, fold) :])
+        if fold <= 0 or (keep and kept > window * KEEP_SHARE):
+            continue
+        if sum(len(_format_turn(t, sys.maxsize)) for t in turns[:fold]) >= MIN_PREFIX:
+            return fold, kept
+    return 0, 0
+
+
 def _plan_compaction(
-    history: Chats, key: str, focus: str
+    history: Chats, key: str, focus: str, window: int
 ) -> _Plan | tuple[dict[str, object], HTTPStatus]:
     found = history.get(key, with_images=True, with_memory=True)
     if found is None:
@@ -234,36 +258,24 @@ def _plan_compaction(
         return {"error": "Chat changed while preparing compaction."}, HTTPStatus.CONFLICT
     prior = history.memory_summary(key)
     boundary = int(prior["folded"]) if prior else 0
-    active = pairs[boundary:]
-    active_seqs = seqs[boundary:]
-    if len(active) <= 1:
+    turns = list(starmap(remembered_turn, pairs[boundary:]))
+    folded, kept_tokens = _split(turns, window)
+    if not folded:
         return {
             "compacted": False,
-            "reason": "Nothing to compact. The latest exchange stays intact.",
+            "reason": "There is too little conversation to save space by compacting.",
         }, HTTPStatus.OK
-    keep_recent = KEEP_RECENT_PAIR if len(active) >= KEEP_RECENT_PAIR_MIN else 1
-    if (
-        keep_recent == KEEP_RECENT_PAIR
-        and sum(len(item) for item in starmap(_format_turn, active[:-KEEP_RECENT_PAIR]))
-        < MIN_PREFIX
-    ):
-        keep_recent = 1
-    fold_pairs = active[:-keep_recent]
-    formatted = list(starmap(_format_turn, fold_pairs))
-    if sum(len(item) for item in formatted) < MIN_PREFIX:
-        return {
-            "compacted": False,
-            "reason": "There is too little older context to save space by compacting.",
-        }, HTTPStatus.OK
-    kept_tokens = sum(estimate_tokens(_format_turn(u, a)) for u, a in active[-keep_recent:])
+    room = 2 * max(1, window - 2 * summary_tokens(window, SUMMARY_TOKENS) - 600)
+    limit = result_limit([m for t in turns[:folded] for m in t.work], room)
+    formatted = [_format_turn(turn, limit) for turn in turns[:folded]]
     return _Plan(
         key=key,
         focus=focus,
         messages=messages,
         prior=prior,
         seqs=seqs,
-        upto_seq=active_seqs[len(fold_pairs) - 1],
-        fold_count=len(fold_pairs),
+        upto_seq=seqs[boundary + folded - 1],
+        fold_count=folded,
         formatted=formatted,
         kept_tokens=kept_tokens,
     )
@@ -419,7 +431,8 @@ def compact_seated(  # ruff: ignore[too-many-parameters,too-many-positional-para
     Raises:
         ChatStoppedError: Authority was lost or the caller stopped before saving.
     """
-    planned = _plan_compaction(history, key, _clean_focus(focus))
+    window = service.model_status().context or DEFAULT_WINDOW
+    planned = _plan_compaction(history, key, _clean_focus(focus), window)
     if not isinstance(planned, _Plan):
         return planned
     started = time.monotonic()

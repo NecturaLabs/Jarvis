@@ -34,6 +34,7 @@ from jarvis_host.webchat.runs import ProfileLease
 from jarvis_host.webchat.sandbox import Limits, WorkerEvents
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.turn_memory import (
+    LOST_RESULTS,
     MAX_SENT_MEMORY,
     MAX_TURN_MEMORY,
     clean_turn_memory,
@@ -1121,3 +1122,85 @@ def test_an_open_task_list_of_an_earlier_request_is_named_as_that() -> None:
     row = {"content": "Paint the shed", "status": "pending"}
     assert "earlier request" in format_rehydration({"todos": [row]})
     assert not format_rehydration({"todos": [{**row, "status": "completed"}]})
+
+
+def test_manual_compact_reads_tool_results_and_summarizes_one_long_exchange(tmp_path: Path) -> None:
+    seen: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            data = {"id": "fixture", "status": {"value": "loaded"}, "context": 16384}
+            return httpx.Response(200, json={"data": [data]})
+        seen.append(request.content.decode())
+        message = {"role": "assistant", "content": "The north panel is 412 mm wide."}
+        choice = {"message": message, "finish_reason": "stop"}
+        return httpx.Response(200, json={"choices": [choice]})
+
+    config = ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias")
+    service = ChatService(StrataModel(config, "x", transport=httpx.MockTransport(respond)))
+    chats = Chats(tmp_path / "chat.sqlite3")
+    cid = "b" * 32
+    call = {"id": "c1", "function": {"name": "read_file", "arguments": '{"path":"sizes.txt"}'}}
+    text = "the north panel is 412 mm wide " + "x" * 20_000
+    work = [
+        {"role": "assistant", "content": "", "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "c1", "content": text},
+    ]
+    memory = {"request": "Read the sizes", "reply": "Read.", "work": work}
+    chats.add(cid, "Sizes", "Read the sizes", "Read.", 1, memory=memory)
+
+    body, status = compact_chat(service, chats, "profile-1", {"chat": cid})
+
+    assert (status, body["compacted"], body["folded"]) == (200, True, 1)
+    assert "412 mm wide" in seen[0]
+    saved = chats.memory_summary(cid)
+    assert saved is not None
+    assert saved["outside"] is True
+    found = chats.get(cid)
+    assert found is not None
+    assert len(found[1]) == 2  # the chat still shows it
+    again, _ = compact_chat(service, chats, "profile-1", {"chat": cid})
+    assert again["compacted"] is False
+
+
+def _read(number: int, text: str) -> list[dict[str, Any]]:
+    call = {"id": f"c{number}", "function": {"name": "web_read", "arguments": "{}"}}
+    page = f'<data origin="web">{text}</data>'
+    return [
+        {"role": "assistant", "content": "", "tool_calls": [call]},
+        {
+            "role": "tool",
+            "tool_call_id": f"c{number}",
+            "content": page,
+        },
+    ]
+
+
+def test_a_stopped_request_keeps_what_its_tools_returned_until_the_last_checkpoint() -> None:
+    web_turn = WebTurn()
+    events = WorkerEvents(lambda _t: None, None, web_turn, checkpoint=web_turn.checkpointed)
+    web_turn.steps.observe({"kind": "tool", "step_id": 1, "op": "web_read", "call": "one.example"})
+    web_turn.steps.observe({"kind": "tool_done", "step_id": 1, "outcome": "done"})
+    snapshot = {"version": 1, "words": "Compare them.", "provenance": {"outside": ["web"]}}
+    long = "the low was -31.4 " + "x" * 140_000  # longer than any other event may be
+    events.accept(json.dumps({"checkpoint": snapshot, "work": _read(1, long)}).encode())
+    whole = stopped_turn(web_turn, "Compare them.", "")
+    web_turn.steps.observe({"kind": "tool", "step_id": 2, "op": "web_read", "call": "two.example"})
+    late = stopped_turn(web_turn, "Compare them.", "")
+    # A checkpoint that is refused changes neither the marks nor the work.
+    events.accept(json.dumps({"checkpoint": {"version": 9}, "work": _read(2, "new")}).encode())
+
+    assert whole is not None
+    assert late is not None
+    assert LOST_RESULTS not in whole["actions"]
+    assert LOST_RESULTS in late["actions"]
+    assert "two.example" in late["looked"]
+    assert "one.example" not in late["looked"]
+    assert late["outside"] == "web"
+    user = cast("Message", {"role": "user", "content": "Compare them."})
+    answer = cast("Message", {"role": "assistant", "content": "", "memory": late, "stopped": True})
+    (_, _, result, reply) = remembered_turn(user, answer).messages()
+    assert result["content"].startswith('<data origin="web">the low was -31.4')
+    assert "stopped by the user" in reply["content"]
+    assert stopped_turn(web_turn, "Compare them.", "") is not None
+    assert web_turn.work == _read(1, long)

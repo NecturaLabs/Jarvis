@@ -926,7 +926,7 @@ def test_late_compaction_cannot_overwrite_a_new_turn(
 
     def summary(*_args: object, **_kw: object) -> dict[str, str]:
         chats.add(chat, "Title", "New", "Revision", 3)
-        return {"content": "Out of date."}
+        return {"content": "This was written before the new turn."}
 
     monkeypatch.setattr(StrataModel, "chat", summary)
     _, status = compact_chat(service, chats, "local", {"chat": chat})

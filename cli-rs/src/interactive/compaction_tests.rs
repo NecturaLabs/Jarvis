@@ -14,7 +14,7 @@ fn is_summary(request: &Value) -> bool {
     request["messages"][0]["content"]
         .as_str()
         .unwrap_or("")
-        .starts_with("Update a structured working-state")
+        .starts_with("Write the notes an assistant will")
 }
 
 type Seen = Arc<Mutex<Vec<Value>>>;
@@ -96,7 +96,7 @@ fn serve(steps: Vec<Value>, summary: Summary, fail: bool) -> (String, Seen) {
     (addr, seen)
 }
 
-const NOTES: Summary = |_| "NOTES: files were read.";
+const NOTES: Summary = |_| "NOTES: files were read, and the north panel was measured.";
 
 /// A chat with `turns` older exchanges of `size` characters, and the files the steps read.
 fn long_chat(server: &str, turns: usize, size: usize) -> Result<Chat> {
@@ -195,19 +195,10 @@ fn a_long_conversation_makes_room_for_the_request_instead_of_failing_it() -> Res
                 .to_string()
                 .contains("Count the words")
         );
-        assert_eq!(
-            chat.rt.conv.data["summary"].as_str().unwrap().is_empty(),
-            turns == 1
-        );
+        // One long exchange is summarized as well as several.
+        assert!(!chat.rt.conv.data["summary"].as_str().unwrap().is_empty());
         let said = notices(&chat).join("\n");
-        assert!(
-            said.contains(if turns == 1 {
-                "Left older conversation out"
-            } else {
-                "Summarized earlier conversation"
-            }),
-            "{said}"
-        );
+        assert!(said.contains("Summarized earlier conversation"), "{said}");
     }
     Ok(())
 }
@@ -248,7 +239,16 @@ fn an_older_open_list_is_never_called_active() {
 #[test]
 fn a_failed_summary_is_reported_and_tried_again_a_bounded_number_of_times() -> Result<()> {
     for (summary, tries) in [
-        ((|n| if n == 1 { "" } else { "NOTES: read." }) as Summary, 2),
+        (
+            (|n| {
+                if n == 1 {
+                    ""
+                } else {
+                    "NOTES: every file was read once."
+                }
+            }) as Summary,
+            2,
+        ),
         (|_| "", 3),
     ] {
         let (addr, seen) = serve((0..16).map(read).collect(), summary, false);
@@ -380,9 +380,25 @@ fn a_request_that_never_reached_the_model_or_failed_at_once_leaves_no_turn() -> 
 }
 
 #[test]
-fn compact_names_the_way_out_of_one_huge_exchange() -> Result<()> {
-    let mut chat = long_chat("http://127.0.0.1:1", 1, 160_000)?;
-    assert!(chat.notice("/compact")?.contains("/clear"));
+fn one_long_exchange_is_summarized_with_what_its_tools_returned() -> Result<()> {
+    let (addr, seen) = serve(vec![], NOTES, false);
+    let mut chat = long_chat(&addr, 1, 160_000)?;
+    chat.rt.conv.data["turns"][0]["work"] = json!([
+        {"role":"assistant","content":"","tool_calls":[{"id":"a","type":"function",
+            "function":{"name":"read_file","arguments":"{\"path\":\"sizes.txt\"}"}}]},
+        {"role":"tool","tool_call_id":"a","content":"the north panel is 412 mm wide"},
+    ]);
+    slash(&mut chat.rt, &mut chat.ui, "/compact")?;
+    assert_eq!(chat.rt.conv.active_turns().len(), 0);
+    let (summaries, _) = split(&seen);
+    assert!(json!(summaries).to_string().contains("412 mm wide"));
+    assert!(chat.rt.context_estimate().used < chat.rt.compact_at());
+    let next = json!(chat.rt.conv.messages(100_000)).to_string();
+    assert!(
+        next.contains("NOTES: files were read, and the north panel was measured."),
+        "{next}"
+    );
+    assert_eq!(chat.rt.conv.turns().len(), 1); // still shown, and there for /resume
     Ok(())
 }
 
@@ -400,5 +416,26 @@ fn automatic_summaries_show_a_phase_and_say_when_they_are_done() -> Result<()> {
         text.contains("Summarized earlier conversation")
             && text.contains("Summarized earlier work")
     );
+    Ok(())
+}
+
+#[test]
+fn a_few_words_never_stand_for_a_long_conversation() -> Result<()> {
+    let hollow: Summary = |n| {
+        if n == 1 {
+            "Updated."
+        } else {
+            "NOTES: every file was read once."
+        }
+    };
+    for (summary, kept) in [((|_| "Updated.") as Summary, false), (hollow, true)] {
+        let (addr, seen) = serve(vec![], summary, false);
+        let mut chat = long_chat(&addr, 1, 60_000)?;
+        assert_eq!(chat.rt.compact("", &AtomicBool::new(false)).is_ok(), kept);
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        assert_eq!(chat.rt.conv.active_turns().is_empty(), kept);
+        let next = json!(chat.rt.conv.messages(200_000)).to_string();
+        assert!(!next.contains("Updated."));
+    }
     Ok(())
 }

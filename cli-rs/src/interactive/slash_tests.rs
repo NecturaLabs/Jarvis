@@ -1537,7 +1537,7 @@ fn long_turn_summarizes_in_prompt_only_with_safe_failure_fallback() -> Result<()
             vec![
                 read("one"),
                 read("two"),
-                json!({"role":"assistant","content":if fail {""}else{"First file reviewed."}}),
+                json!({"role":"assistant","content":if fail {""}else{"First file reviewed and measured."}}),
                 json!({"role":"assistant","content":"Both files were read."}),
             ],
         );
@@ -1552,17 +1552,23 @@ fn long_turn_summarizes_in_prompt_only_with_safe_failure_fallback() -> Result<()
                 .contains("start one")
         );
         assert_eq!(
-            requests[3].to_string().contains("First file reviewed."),
+            requests[3]
+                .to_string()
+                .contains("First file reviewed and measured."),
             !fail
         );
         assert!(requests[3].to_string().contains("start two"));
         let work = &rt.conv.turns()[0]["work"];
         assert_eq!(work.as_array().unwrap().len(), 4);
         assert!(work[1]["content"].as_str().unwrap().len() > 10000);
-        assert!(!work.to_string().contains("First file reviewed."));
+        assert!(
+            !work
+                .to_string()
+                .contains("First file reviewed and measured.")
+        );
         let saved = Conversation::terminal(&rt.p, &rt.folder, &rt.effort, Some(&rt.conv.sid))?;
         let replay = json!(saved.messages(100_000)).to_string();
-        assert_eq!(replay.contains("First file reviewed."), !fail);
+        assert_eq!(replay.contains("First file reviewed and measured."), !fail);
         assert_eq!(replay.contains("start one"), fail);
         assert!(replay.contains("start two"));
         let report = rt.context_estimate().report;
@@ -1571,7 +1577,7 @@ fn long_turn_summarizes_in_prompt_only_with_safe_failure_fallback() -> Result<()
         } else {
             "Summarized work"
         }));
-        assert!(!report.contains("First file reviewed."));
+        assert!(!report.contains("First file reviewed and measured."));
     }
     Ok(())
 }
@@ -1609,8 +1615,9 @@ fn tiny_window_progresses_with_multibyte_summary_and_escaped_delimiters() -> Res
             .rsplit_once(r#"<data origin="memory">"#)
             .unwrap()
             .1
-            .strip_suffix("</data>")
-            .unwrap();
+            .split_once("</data>")
+            .unwrap()
+            .0;
         assert!(!data.replace("&lt;", "").replace("&gt;", "").contains('&'));
         rebuilt.push_str(data);
     }

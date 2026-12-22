@@ -23,7 +23,12 @@ from jarvis_host.modes import MODES
 from jarvis_host.webchat.reply_images import MAX_ENCODED_IMAGE, MAX_REPLY_IMAGES, clean_reply_image
 from jarvis_host.webchat.shell import BWRAP, ISOLATED, SYSTEM
 from jarvis_host.webchat.steps import CATEGORIES, COMPACTING, clean_operation_step
-from jarvis_host.webchat.turn_memory import clean_summary, clean_turn_memory, sent_memory
+from jarvis_host.webchat.turn_memory import (
+    clean_summary,
+    clean_turn_memory,
+    clean_work,
+    sent_memory,
+)
 from jarvis_host.webchat.turns import TurnRelay, Turns
 from jarvis_host.webchat.usage import Spent, clean_spent
 from jarvis_host.webchat.usrview import view
@@ -558,7 +563,8 @@ MAX_SITE_CHANGE = 4096
 def _long_event(event: dict[str, object]) -> bool:
     """Whether an event may be longer than `MAX_EVENT`: a picture, a checkpoint or a reply."""
     keys = set(event)
-    return keys in ({"shown_image", "caption"}, {"checkpoint"}, {"draft"}) or "done" in keys
+    alone = ({"shown_image", "caption"}, {"checkpoint"}, {"checkpoint", "work"}, {"draft"})
+    return keys in alone or "done" in keys
 
 
 @dataclass(slots=True)
@@ -667,13 +673,21 @@ class WorkerEvents:
             if (rows := clean_todos(event["todos"])) is not None and self.todos is not None:
                 self.todos(rows)
         elif "checkpoint" in event:
-            if (snapshot := clean_checkpoint(event["checkpoint"])) is not None and self.checkpoint:
-                self.checkpoint(snapshot)
+            self._checkpoint(event)
         elif "spent" in event:
             self._spent(clean_spent(event["spent"]))
         else:
             return False
         return True
+
+    def _checkpoint(self, event: dict[str, object]) -> None:
+        """Pass a checkpoint on, with the work it covers: both are taken, or neither."""
+        snapshot = clean_checkpoint(event["checkpoint"])
+        if snapshot is None or self.checkpoint is None:
+            return
+        if self.web_turn is not None:
+            self.web_turn.work = clean_work(event.get("work"))
+        self.checkpoint(snapshot)
 
     def _spent(self, spent: Spent | None) -> None:
         """Add one model call's tokens to the request's own (`spent`, a Spent)."""

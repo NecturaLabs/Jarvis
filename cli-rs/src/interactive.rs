@@ -1018,21 +1018,17 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                 ui.notice(format!("Unconfirmed actions\nPending {} · uncertain {}\n{}\nPending means the final result is missing. An uncertain action may have run. Jarvis can inspect the result, clean up partial changes and retry as needed.",j["pending"],j["uncertain"],field(&j,"summary")));
             }
         }
-        "/compact" if rt.conv.active_turns().len() <= 1 => {
-            ui.notice(if rt.context_estimate().used >= rt.compact_at() {
-                agent::HUGE_EXCHANGE
-            } else {
-                "Nothing to compact. The latest exchange stays intact."
-            });
+        "/compact" if rt.fold_count().is_none() => {
+            ui.notice("Nothing to compact yet. The conversation is short.");
         }
         "/compact" => {
             ui.emit(json!({"type":"progress","phase":"compacting"}));
             if rt.compact(arg, &cancel)? {
                 ui.emit(json!({"type":"compacted"}));
                 ui.status(rt, false);
-                ui.notice("Earlier turns summarized.");
+                ui.notice("Conversation summarized.");
             } else {
-                ui.notice("There is too little older context to save space by compacting.");
+                ui.notice("There is too little conversation to save space by compacting.");
             }
         }
         "/sources" => {

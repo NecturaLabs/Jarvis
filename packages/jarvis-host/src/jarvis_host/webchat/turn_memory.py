@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.store import Message
     from jarvis_host.webchat.web_state import WebTurn
 
-MAX_TURN_MEMORY = 96 * 1024  # bytes of one kept turn, as JSON
+MAX_TURN_MEMORY = 256 * 1024  # bytes of one kept turn, as JSON
 MAX_SENT_MEMORY = 384 * 1024  # bytes of kept turns one request carries, newest first
 MAX_SUMMARY_CHARS = 16 * 1024  # characters of a persisted cross-turn conversation summary
 MAX_FOLDED_TURNS = 10_000
@@ -32,6 +32,7 @@ MAX_STOPPED_ACTIONS = 900  # characters of what a stopped request did, as the ne
 MAX_STOPPED_TARGETS = 900  # ... of what it did it to
 MAX_STOPPED_SUMMARY = 4000  # ... and of the summary of its work
 STOPPED_FIRST = "stopped by the user before it finished"
+LOST_RESULTS = "What the last steps returned was not kept: look again before stating any of it"
 
 
 def trim_tail_boundary(text: str, limit: int) -> str:
@@ -87,6 +88,12 @@ def clean_turn_memory(raw: object) -> dict[str, Any] | None:
     except TypeError, ValueError, OverflowError:
         return None
     return raw
+
+
+def clean_work(raw: object) -> list[dict[str, Any]]:
+    """Return the work a worker's checkpoint holds, or nothing when it is not a kept turn's."""
+    kept = clean_turn_memory({"request": "", "reply": "", "work": raw})
+    return kept["work"] if kept is not None and isinstance(raw, list) else []
 
 
 def as_read(history: list[Message]) -> list[Message]:
@@ -152,12 +159,21 @@ def stopped_turn(web_turn: WebTurn, words: str, partial: str) -> dict[str, Any] 
     A worker sends its own memory only with a finished reply. Here what was done is told in the
     server's fixed step labels with how each ended. Everything that may repeat outside text
     (what the steps were about, the summary of the work, the partial reply) goes where
-    `Turn.messages` puts it inside the data mark.
+    `Turn.messages` puts it inside the data mark. The calls and results the last checkpoint held
+    are kept as the model read them, outside text wrapped as data; what later steps returned is
+    not known here, and the next request is told so.
     """
-    rows = [
-        row
+    numbered = {
+        number: row
         for number, row in web_turn.steps.rows.items()
         if number > 0 and row["action"] != "thought"
+    }
+    rows = list(numbered.values())
+    work = web_turn.work
+    unread = [
+        row
+        for number, row in numbered.items()
+        if row["status"] != "blocked" and (not work or number > web_turn.covered)
     ]
     done: dict[str, int] = {}
     for row in rows:
@@ -170,21 +186,24 @@ def stopped_turn(web_turn: WebTurn, words: str, partial: str) -> dict[str, Any] 
     )
     targets = [
         f"{row['label']}: {about}"
-        for row in rows
-        if row["status"] != "blocked" and (about := row.get("call") or row.get("detail"))
+        for row in unread
+        if (about := row.get("call") or row.get("detail"))
     ]
     looked = "; ".join(_newest(targets, MAX_STOPPED_TARGETS))
-    if summary := str((web_turn.checkpoint or {}).get("summary") or "").strip():
+    summary = str((web_turn.checkpoint or {}).get("summary") or "").strip()
+    if summary and not work:  # the kept work begins with it
         looked += ("; " if looked else "") + f"notes on the work: {summary[:MAX_STOPPED_SUMMARY]}"
     origin, private = _stopped_origin(web_turn)
+    done_first = f"{STOPPED_FIRST}, after: {'; '.join(told)}" if told else STOPPED_FIRST
     return snapshot_turn(
         Turn(
             words,
             partial,
-            f"{STOPPED_FIRST}, after: {'; '.join(told)}" if told else STOPPED_FIRST,
+            f"{done_first}. {LOST_RESULTS}" if unread else done_first,
             origin,
             private=private,
             looked=looked,
+            work=work,
             when=time.time(),
         )
     )
