@@ -78,6 +78,7 @@
     "media.job.failed": "yt-dlp, FFprobe or FFmpeg failed in its sandbox: which job, how it ended and why",
     "media.job.left": "A sandbox's scope was not seen to end, so something of it may still run",
     "media.download.lost": "A video was downloaded, but it was not one file or could not be moved",
+    "files.failed": "The system did not let Jarvis read, list, search or write a file: which of them and why",
     "tools.call.ended": "The tool program did a call: which, how long and how it ended",
     "engine.request.ended": "The engine ended a request: how, how long, and its model and tool calls",
     "web.refused": "A limit or a rule refused something: what and why",

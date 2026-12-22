@@ -74,8 +74,11 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-media/src/bridge.rs` | `jarvis-tools bridge`: what runs in that sandbox and leads to the proxy |
 | `tools-media/src/download.rs` | One download into the user's folder |
 | `tools-media/src/watch.rs`, `video.rs` | One video watched: its sound, frames and facts, and what FFprobe and FFmpeg are asked |
+| `tools-pc/src/lib.rs` | `call`, one tool call and its answer |
+| `tools-pc/src/files.rs`, `search.rs` | Listing, reading and searching files |
+| `tools-pc/src/found.rs` | What a result holds, and which of its rows fit |
 | `tools-pc/src/apart.rs` | `jarvis-tools match`: the process that a search with a regular expression starts, and ends in time |
-| `tools-pc/src/pattern.rs` | Python's regular expressions |
+| `tools-pc/src/pattern.rs`, `plaintext.rs` | Python's regular expressions, and which files are text |
 | `tools-pc/src/boundary.rs`, `names.rs`, `path.rs` | Which paths are open, shell-style patterns, and where a path leads |
 | `tools-pc/src/serious.rs`, `words.rs` | Why a shell command is serious, and how a shell splits it |
 | `system/src/scope.rs` | A program in a systemd scope: its time, its output and its end |

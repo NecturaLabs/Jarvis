@@ -32,8 +32,8 @@ How each side reads them:
 - **Rust:** the crate `cli-rs/contracts` embeds the files the client needs.
   `LIMITS.at("message").at("characters").whole()` is read while the client is compiled, so a name that is missing is a build error.
   Of `host-rs/`, `tools-web` reads `web.json`, `tools-spotify` `spotify.json`, `tools-media` `media.json` and
-  `files.json`, and `tools-pc` `files.json` and `serious.json`. The programs of `host-rs/` carry a digest of this folder without
-  `cases/` and this file, so any other change here asks for a new build of them.
+  `files.json`, and `tools-pc` `files.json` and `serious.json`. The programs of `host-rs/` carry a digest of this
+  folder without `cases/` and this file, so any other change here asks for a new build of them.
 - **Python:** `jarvis/contract.py` reads them once at import: `contract.LIMITS["message"]["characters"]`.
   The folder `contracts` beside it holds a link to each JSON file that `contract.py` reads. A new one needs its
   link. The security guide is read as a skill, through its link in `jarvis/prompts/skills/`.

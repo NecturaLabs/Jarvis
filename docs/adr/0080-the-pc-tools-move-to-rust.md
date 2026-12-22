@@ -23,7 +23,8 @@ Chosen option: 1. With option 2 a path would be judged in one process and opened
 could say what had changed.
 
 - `host-rs/tools-pc` is the library. The rules for serious commands (`serious.rs`) and for which files are open
-  (`boundary.rs`) are its first parts; nothing calls them yet. The file tools come next, then the shell tools.
+  (`boundary.rs`) came first, then listing, reading and searching files; nothing calls them yet. Writing files comes
+  next, then the shell tools.
 - **The names, limits and words are shared** in `contracts/files.json` and `contracts/serious.json`. Python reads them
   too. `contracts/cases/pc_files.json` and `serious.json` hold both sides to the same verdicts.
 - **A regular expression runs in a process of its own**, as in Python: the program starts itself again as
