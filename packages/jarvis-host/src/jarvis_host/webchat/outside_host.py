@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
 
     from jarvis.operations import Request
 
@@ -38,6 +38,7 @@ _PUBLIC_CODE = frozenset(
 
 _LABEL = re.compile(r"([A-Za-z0-9_$%{}<>()*-]*)\.\Z")
 _HOST_LABEL = re.compile(r"[A-Za-z0-9-]+")
+_IN_LABEL = re.compile(r"[A-Za-z0-9-]", re.IGNORECASE)
 
 
 def _address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
@@ -71,18 +72,44 @@ def _under_a_host(text: str, start: int) -> bool:
     return label is not None and _HOST_LABEL.fullmatch(label.group(1)) is not None
 
 
+def _ends_with(text: str, end: int, labels: list[str]) -> Iterator[tuple[int, int]]:
+    """Yield where each domain of `labels` begins that ends at `end`, and its first label."""
+    for at in range(len(labels) - 1, -1, -1):
+        start = end - len(labels[at])
+        # The pattern sees case as a search of the whole name does, also in letters beyond ASCII.
+        if start < 0 or not re.compile(re.escape(labels[at]), re.IGNORECASE).fullmatch(
+            text, start, end
+        ):
+            return
+        yield at, start
+        if start == 0 or text[start - 1] != ".":
+            return
+        end = start - 1
+
+
 def _named(text: str, spelled: Iterable[str]) -> str:
-    """Return how a text names a host, a part of it, or a domain it belongs to; "" if it doesn't."""
+    """Return how a text names a host, a part of it, or a domain it belongs to; "" if it doesn't.
+
+    The text is searched once for the last label, and read backwards from there: a page may be long,
+    and so may a host.
+    """
     for host in spelled:
         labels = host.split(".")
         whole = _address(host) is not None
-        for at in range(1 if whole else len(labels) - 1):
-            domain = ".".join(labels[at:])
-            found = re.finditer(
-                rf"(?<![A-Za-z0-9-]){re.escape(domain)}(?![A-Za-z0-9-])", text, re.IGNORECASE
-            )
-            if any(not at or not _under_a_host(text, match.start()) for match in found):
-                return domain
+        longest = len(labels)
+        last = rf"{re.escape(labels[-1])}(?![A-Za-z0-9-])"
+        for match in re.finditer(last, text, re.IGNORECASE):
+            for at, start in _ends_with(text, match.end(), labels):
+                if at >= longest or (at if whole else at == len(labels) - 1):
+                    continue
+                if start and _IN_LABEL.match(text, start - 1):
+                    continue
+                if not at or not _under_a_host(text, start):
+                    longest = at
+            if not longest:
+                break
+        if longest < len(labels):
+            return ".".join(labels[longest:])
     return ""
 
 
