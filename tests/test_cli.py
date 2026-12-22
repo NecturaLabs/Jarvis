@@ -366,7 +366,7 @@ def test_archive_holds_no_token_from_a_request_reply_or_chat_log(home: Path) -> 
 
     with ZipFile(destination) as saved:
         everything = b"".join(saved.read(name) for name in saved.namelist())
-    assert b"Your token is xoxb-1[redacted]" in everything
+    assert b"Your token is [redacted]" in everything
     assert token.encode() not in everything
 
 

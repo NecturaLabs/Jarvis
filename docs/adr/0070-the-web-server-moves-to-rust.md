@@ -80,8 +80,15 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   account stands: approved, with the current terms accepted, let in during maintenance, not paused. A body is read
   only once both are fine. A computer of a revoked account is signed out. The hour's transfer limits are the same
   ones the page counts against. The rest of `/gateway/v1/` still goes to the Python server.
-- Model calls of computers go from the program to the model server, when that is on this PC. One on another machine is
-  still asked by the Python server, which checks its address and certificate for each call.
+- Model calls of computers go from the program to the model server.
+  - One on another machine must be on a private network. The program looks its name up for each new connection,
+    refuses it when any of its addresses is public, and connects to the addresses it checked and no others.
+  - Over HTTPS it believes the CA or the server certificate in `strata.tls_ca`, else the standard CAs, and reads the file
+    again when it changes. `rustls` alone refuses a certificate that a server signed for itself when it says that it may
+    sign others, as most do. `trust.rs` takes such a one when it is the very one in the owner's file, its dates hold and it
+    names the server, as Python does. A trusted certificate vouches for another only while it is in date and if it says
+    that it may sign, which `webpki` asks of no certificate it is told to trust. Both are looked at for each new
+    connection, so no TLS session is resumed.
   - The Python server keeps the one line for model turns. A call asks for its turn with a socket, as for a
     workspace. The turn is free again when that closes, however the program ends, and before the computer has the
     last of its answer. So its next call never finds its own turn taken.
@@ -93,6 +100,15 @@ to compare the two halves in use. Option 4 adds a program to install and configu
     address in a message by itself, so a picture is there as its own bytes and nothing unknown goes on. Each field has
     one type. The model server streams for `"stream": 1`, which here would be no stream and cost next to nothing. Both
     servers must answer `contracts/cases/model_calls.json` alike.
+  - The terminal client's chat socket (ADR 0064) is a second way to the same calls: each is let in, waits, is
+    answered and counted as one over HTTP is. One account has eight sockets and all have 32 (`contracts/limits.json`).
+  - A message counts against the room for large calls as it comes and as it is unpacked, so a small compressed one
+    cannot take more than it may. A second large one of the account waits for the first to be read. With no room in
+    all, the socket closes and the client asks again.
+  - A cancel, or a computer that leaves, ends the call at the model server at any time: in the line, while the model
+    reads, and between two words. The socket is ready for the next call at once.
+  - WebSocket frames are read and written in `socket.rs`, without a library. The ones there are hand over a message
+    when all of it has come, and here its bytes must count before that. No extension is offered.
 - The program keeps who may see an account's saved artifacts, in the `artifacts.sqlite3` that the Python server
   makes, with that server's rules. A new file starts private even where a shared one had its name. An edited one
   is private again. What is shared is the exact content that was approved, by its SHA-256. The names and

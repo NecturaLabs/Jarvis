@@ -292,7 +292,7 @@ fn with_numbers(mut settings: DocumentMut, dir: &ProfileDir) -> DocumentMut {
 }
 
 fn config_error(folder: &Path, message: &str) -> String {
-    let path = redacted(&folder.join(CONFIG).to_string_lossy());
+    let path = jarvis_local::display_folder(&folder.join(CONFIG).to_string_lossy());
     format!("FAIL {path}: {message}")
 }
 

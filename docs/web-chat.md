@@ -39,7 +39,7 @@ Jarvis Web's server is moving to Rust one group of addresses at a time
 page's files and `/api/status`. It signs people and their computers in and out, and answers for their
 settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
 renames and deletes them. It lists, reads, changes and downloads the files of a workspace, for the page and
-for the terminal client, whose model calls it passes to a model server on this PC. It keeps saved artifacts, who may
+for the terminal client, whose model calls it passes to the model server. It keeps saved artifacts, who may
 see them, and the pages others see of them. Every other request goes to the
 Python server, and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
 you build it in the checkout:
@@ -236,6 +236,8 @@ passes on only the fields listed in `contracts/limits.json`, refuses a picture n
 keeps no conversation text: it records each call's token counts, in usage.sqlite3 in the state
 directory, against the account's usage limits, which the web chat shares. Over a limit the call
 gets 429 with the time it resets, and the web chat refuses a message with the same words.
+The terminal client sends the same calls over one WebSocket, `/gateway/v1/chat/ws` ([ADR 0064](adr/0064-cli-model-websocket.md)).
+An account may have eight of these open; one closes after 90 seconds without a call and after 30 minutes in any case.
 `jarvisctl webchat tier --state-dir DIR T2 ACCOUNT` sets an account's tier once it has signed in.
 
 The same device credentials protect the following routes under `/gateway/v1/`.

@@ -82,6 +82,8 @@ async fn all_of_it(api: &Arc<Api>, path: &str, profile: &'static str) -> Option<
         is_framed: false,
         head: 0,
         length: None,
+        upgrade: None,
+        abilities: Default::default(),
     };
     let wanted = Wanted {
         path: path.to_owned(),

@@ -872,7 +872,9 @@ dependencies = [
 name = "jarvis-secrets"
 version = "0.1.0"
 dependencies = [
+ "jarvis-contracts",
  "regex",
+ "serde_json",
 ]
 
 [[package]]
@@ -896,6 +898,7 @@ name = "jarvis-settings"
 version = "0.1.0"
 dependencies = [
  "fancy-regex",
+ "jarvis-program",
  "regex",
  "serde",
  "serde_json",
@@ -1035,6 +1038,7 @@ dependencies = [
  "base64",
  "bytes",
  "fancy-regex",
+ "flate2",
  "form_urlencoded",
  "h2",
  "h3",
@@ -1051,6 +1055,7 @@ dependencies = [
  "rusqlite",
  "rustix",
  "rustls",
+ "rustls-webpki",
  "serde",
  "serde_json",
  "tokio",
