@@ -5,6 +5,7 @@ import errno
 import json
 import os
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -107,8 +108,10 @@ def _client(path: Path, lane: Lane = "web") -> Generator[SpeechClient]:
 def _raw(path: Path) -> Generator[socket.socket]:
     """Give a connection that says what the test makes it say."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.settimeout(10)
+        # With `settimeout` before it, `connect` errs at once while the server's queue is full.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", 10, 0))
         sock.connect(str(path))
+        sock.settimeout(10)
         yield sock
 
 
