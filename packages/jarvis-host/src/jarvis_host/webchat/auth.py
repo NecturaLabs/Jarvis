@@ -188,6 +188,11 @@ class AuthStore(BrowserSessions):
         finally:
             db.close()
 
+    def prepare(self) -> None:
+        """Make the file and its tables, which the Rust server uses but never makes."""
+        with self._open():
+            pass
+
     @staticmethod
     def _ensure_columns(db: sqlite3.Connection) -> None:
         migrations = (

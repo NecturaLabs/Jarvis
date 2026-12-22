@@ -55,6 +55,11 @@ class Consent:
         finally:
             db.close()
 
+    def prepare(self) -> None:
+        """Make the file and its table, which the Rust server uses but never makes."""
+        with self._open():
+            pass
+
     def accepted(self, profile: str) -> bool:
         """Say whether this profile accepted the terms in force."""
         with self._open() as db:

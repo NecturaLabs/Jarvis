@@ -42,6 +42,10 @@ to compare the two halves in use. Option 4 adds a program to install and configu
 - For each request it hands on, the program sends the Python server one end of a new socket pair.
 - Many readers of the public status share one answer of the Python server. None gets an answer
   from before it asked.
+- The program can ask the Python server for what only its memory holds. Each question has a number.
+- While both halves use a file, neither changes it behind the other's back. The Python server alone makes
+  the tables of a SQLite file. Both take its write lock before they read what they are about to change.
+  For an account's settings file both hold a lock on its folder.
 - When either half ends, the other reads the end of the pair. The program then sends the replies
   already written for up to two seconds and ends. The Python server starts a crashed program again
   while new connections wait in the listening socket. After five crashes in a minute it serves the

@@ -301,6 +301,11 @@ class UsageStore:
         finally:
             db.close()
 
+    def prepare(self) -> None:
+        """Make the file and its tables, which the Rust server uses but never makes."""
+        with self._open():
+            pass
+
     @staticmethod
     def _row(db: sqlite3.Connection, profile: str) -> _Row:
         found = db.execute(

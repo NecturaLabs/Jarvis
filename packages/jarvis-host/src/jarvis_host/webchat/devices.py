@@ -210,6 +210,11 @@ class DeviceStore:
         finally:
             db.close()
 
+    def prepare(self) -> None:
+        """Make the file and its tables, which the Rust server uses but never makes."""
+        with self._open():
+            pass
+
     @staticmethod
     def _sweep(db: sqlite3.Connection, now: int) -> None:
         db.execute("DELETE FROM pending WHERE expires <= ?", (now,))
@@ -274,6 +279,7 @@ class DeviceStore:
         now = self.clock()
         code = _digest(device_code)
         with self._open() as db:
+            db.execute("BEGIN IMMEDIATE")  # what it reads stays true until it is used up
             row = db.execute(
                 "SELECT expires, interval, polled, state, profile, name, system, version"
                 " FROM pending WHERE code = ?",
@@ -400,6 +406,7 @@ class DeviceStore:
             return False
         letters = user_code(code)
         with self._open() as db:
+            db.execute("BEGIN IMMEDIATE")
             if allow:
                 (count,) = db.execute(
                     "SELECT COUNT(*) FROM computer WHERE profile = ?", (profile,)

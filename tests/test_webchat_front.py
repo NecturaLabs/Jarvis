@@ -312,7 +312,7 @@ def test_a_status_without_a_thread_to_tell_it_is_still_answered(
     start = threading.Thread.start
 
     def none_left(thread: threading.Thread) -> None:
-        if thread.name == "jarvis-web-status":
+        if thread.name == "jarvis-web-answer":
             raise RuntimeError
         start(thread)
 

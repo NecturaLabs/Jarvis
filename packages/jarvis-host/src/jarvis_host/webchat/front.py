@@ -32,6 +32,7 @@ from jarvis_host.webchat.services import public_status
 from jarvis_host.webchat.transport import LOOPBACK, TlsHttp3Server, alt_svc
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from types import TracebackType
 
     from jarvis.config_webchat import WebchatConfig
@@ -39,9 +40,10 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/web/src/link.rs.
-PROTOCOL: Final = 1
+PROTOCOL: Final = 2
 NAME: Final = "jarvis-web"
 BUILT = hostprogram.BUILT / NAME
+LARGEST_QUESTION: Final = 64 * 1024
 BACKLOG: Final = 128  # connections that may wait while the program is started again
 CRASHES = 5  # within `CRASH_WINDOW_S`, and the Python server takes over
 CRASH_WINDOW_S = 60.0
@@ -115,6 +117,17 @@ def _tcp_and_udp(port: int) -> list[socket.socket]:
                 raise
         else:
             return [tcp, udp]
+
+
+def _say(link: socket.socket, question: dict[str, object], answer: object) -> None:
+    with contextlib.suppress(OSError):
+        link.sendall(f"{question['ask']} {json.dumps(answer)}".encode())
+
+
+# What the program may ask, which only this process's memory can tell.
+ANSWERS: Final[dict[str, Callable[[Site, dict[str, object]], object]]] = {
+    "status": lambda site, _question: public_status(site.chat),
+}
 
 
 class FrontServer:
@@ -232,16 +245,16 @@ class FrontServer:
         link = self._link
         while True:
             try:
-                said, sockets, _, _ = socket.recv_fds(link, 64, 1)
+                said, sockets, _, _ = socket.recv_fds(link, LARGEST_QUESTION, 1)
             except OSError:
                 break
             if not said:
                 break
-            if said == b"status":
-                self._ask_status(link)
-            elif sockets:
+            if sockets:
                 os.set_inheritable(sockets[0], False)  # ruff: ignore[boolean-positional-value-in-call] - as sockets made here are
                 self._take(socket.socket(fileno=sockets[0]))
+            else:
+                self._ask(link, json.loads(said))
         link.close()
         code = end(self._process)
         with self._lock:
@@ -258,23 +271,22 @@ class FrontServer:
             LOG.exception("A web request could not be taken.")
             self._backend.shutdown_request(request)
 
-    def _ask_status(self, link: socket.socket) -> None:
+    def _ask(self, link: socket.socket, question: dict[str, object]) -> None:
+        """Answer a question of the program on a thread of its own."""
         teller = threading.Thread(
-            target=self._tell_status, args=(link,), name="jarvis-web-status", daemon=True
+            target=self._tell, args=(link, question), name="jarvis-web-answer", daemon=True
         )
         try:
             teller.start()
         except RuntimeError:  # no thread to be had
-            with contextlib.suppress(OSError):
-                link.sendall(b"null")
+            _say(link, question, None)
 
-    def _tell_status(self, link: socket.socket) -> None:
-        status: object = None  # as an answer too: the program then hands the requests on
+    def _tell(self, link: socket.socket, question: dict[str, object]) -> None:
+        answer: object = None  # without one the program hands the request on
         try:
-            status = public_status(self.site.chat)
+            answer = ANSWERS[str(question["what"])](self.site, question)
         finally:
-            with contextlib.suppress(OSError):
-                link.sendall(json.dumps(status).encode())
+            _say(link, question, answer)
 
     def _start_again(self) -> bool:
         """Start the program again; return whether it runs, or no longer has to."""

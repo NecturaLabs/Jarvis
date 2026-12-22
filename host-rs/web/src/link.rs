@@ -2,8 +2,8 @@
 //!
 //! Each message is one packet. The first comes from the Python server: JSON (`Hello`), with the
 //! sockets to serve. This program says it is ready, then sends a packet with one socket for each
-//! request the Python server is to answer, or asks for the public status. When either end goes,
-//! the other reads the end of the socket.
+//! request the Python server is to answer, or a question with a number. The answer is that number, a
+//! space and JSON. When either end goes, the other reads the end of the socket.
 
 use std::{
     collections::HashMap,
@@ -12,6 +12,11 @@ use std::{
     os::fd::{AsFd, OwnedFd},
     os::unix::net::UnixStream as StdUnixStream,
     path::PathBuf,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
 };
 
 use anyhow::Context as _;
@@ -20,18 +25,15 @@ use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
 };
-use serde::Deserialize;
-use tokio::{
-    io::Interest,
-    net::UnixStream,
-    sync::{Mutex, mpsc, oneshot},
-};
+use serde::{Deserialize, Serialize};
+use tokio::{io::Interest, net::UnixStream, sync::oneshot, time::timeout};
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `webchat/front.py`.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
-const STATUS: &[u8] = b"status";
+/// The Python server bounds each of its own waits well below this.
+const LONGEST_ANSWER: Duration = Duration::from_secs(30);
 const LARGEST_PACKET: usize = 256 * 1024;
 
 /// What the Python server says once, before anything else.
@@ -65,13 +67,37 @@ struct Spoken {
     protocol: u32,
 }
 
-type Ask = oneshot::Sender<Bytes>;
+type Answer = oneshot::Sender<Bytes>;
+
+/// A question for the Python server, about what only its memory holds.
+#[derive(Clone, Copy, Serialize)]
+#[serde(tag = "what", rename_all = "snake_case")]
+pub enum Question {
+    /// What `/api/status` says.
+    Status,
+}
+
+#[derive(Serialize)]
+struct Asked {
+    ask: u64,
+    #[serde(flatten)]
+    question: Question,
+}
+
+/// Who waits for the public status: one question is under way for all who came before it.
+#[derive(Default)]
+struct Round {
+    under_way: bool,
+    next: Vec<Answer>,
+}
 
 pub struct Link {
     /// Any connected Unix socket fits the type: this one keeps packets apart.
     socket: UnixStream,
-    ask: mpsc::Sender<Ask>,
-    asked: Mutex<mpsc::Receiver<Ask>>,
+    numbers: AtomicU64,
+    /// The questions without an answer yet, by their number.
+    open: Mutex<HashMap<u64, Answer>>,
+    status: Mutex<Round>,
 }
 
 impl Link {
@@ -84,11 +110,11 @@ impl Link {
             .context("`jarvisctl webchat` starts this program, with a socket to it")?;
         let socket = StdUnixStream::from(socket);
         socket.set_nonblocking(true)?;
-        let (ask, asked) = mpsc::channel(64);
         let link = Self {
             socket: UnixStream::from_std(socket)?,
-            ask,
-            asked: Mutex::new(asked),
+            numbers: AtomicU64::new(1),
+            open: Mutex::default(),
+            status: Mutex::default(),
         };
         let (said, sockets) = link.receive().await?;
         let spoken: Spoken = serde_json::from_slice(&said).context("unreadable first message")?;
@@ -113,42 +139,72 @@ impl Link {
         UnixStream::from_std(ours)
     }
 
+    /// The answer to a question as JSON, or `None` when the Python server could not tell it.
+    pub async fn ask(&self, question: Question) -> Option<Bytes> {
+        let ask = self.numbers.fetch_add(1, Ordering::Relaxed);
+        let words = serde_json::to_vec(&Asked { ask, question }).ok()?;
+        let (answer, answered) = oneshot::channel();
+        lock(&self.open).insert(ask, answer);
+        let answer = match self.send(&words, None).await {
+            Ok(()) => timeout(LONGEST_ANSWER, answered).await.ok()?.ok(),
+            Err(_) => None,
+        };
+        lock(&self.open).remove(&ask);
+        answer.filter(|answer| answer != "null")
+    }
+
     /// The public status as JSON, or `None` when the Python server could not tell it.
     ///
     /// Callers that ask while an answer is on its way share the next one, so many of them keep
     /// the Python server no busier than one, and none hears of a time before it asked.
-    pub async fn status(&self) -> Option<Bytes> {
+    pub async fn status(self: &Arc<Self>) -> Option<Bytes> {
         let (answer, status) = oneshot::channel();
-        self.ask.send(answer).await.ok()?;
-        status.await.ok().filter(|status| status != "null")
+        let first = {
+            let mut round = lock(&self.status);
+            round.next.push(answer);
+            !std::mem::replace(&mut round.under_way, true)
+        };
+        if first {
+            // On its own, so that it goes on for the others when this client leaves.
+            tokio::spawn(Arc::clone(self).tell_status());
+        }
+        status.await.ok()
     }
 
-    /// Passes the questions and their answers on until the Python server is gone.
-    pub async fn listen(&self) {
-        let mut asked = self.asked.lock().await;
-        let mut waiting: Vec<Ask> = Vec::new();
+    async fn tell_status(self: Arc<Self>) {
         loop {
-            tokio::select! {
-                Some(ask) = asked.recv(), if waiting.is_empty() => {
-                    waiting.push(ask);
-                    while let Ok(ask) = asked.try_recv() {
-                        waiting.push(ask);
-                    }
-                    if self.send(STATUS, None).await.is_err() {
-                        return;
-                    }
+            let waiting = {
+                let mut round = lock(&self.status);
+                if round.next.is_empty() {
+                    round.under_way = false;
+                    return;
                 }
-                said = self.receive() => match said {
-                    Ok((status, _)) => {
-                        for ask in waiting.drain(..) {
-                            // One whose client left no longer listens.
-                            let _ = ask.send(status.clone());
-                        }
-                    }
-                    Err(_) => return,
-                },
+                std::mem::take(&mut round.next)
+            };
+            // Without an answer they are dropped, which each of them hears.
+            if let Some(status) = self.ask(Question::Status).await {
+                for answer in waiting {
+                    let _ = answer.send(status.clone()); // one may have left
+                }
             }
         }
+    }
+
+    /// Hands each answer to who asked, until the Python server is gone.
+    pub async fn listen(&self) {
+        while let Ok((mut said, _)) = self.receive().await {
+            let Some(space) = said.iter().position(|byte| *byte == b' ') else {
+                continue;
+            };
+            let number = said.split_to(space);
+            let number = std::str::from_utf8(&number)
+                .ok()
+                .and_then(|n| n.parse().ok());
+            if let Some(answer) = number.and_then(|number| lock(&self.open).remove(&number)) {
+                let _ = answer.send(said.slice(1..)); // who asked may have left
+            }
+        }
+        lock(&self.open).clear();
     }
 
     async fn send(&self, words: &[u8], socket: Option<&StdUnixStream>) -> io::Result<()> {
@@ -196,4 +252,8 @@ impl Link {
             })
             .await
     }
+}
+
+fn lock<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> {
+    kept.lock().unwrap_or_else(PoisonError::into_inner)
 }

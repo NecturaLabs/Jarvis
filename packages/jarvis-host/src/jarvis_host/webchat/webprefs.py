@@ -4,7 +4,9 @@ Only what was chosen is kept: a browser fills in the rest from its own defaults.
 listening is not here, so turning it on in one browser never opens the microphone in another.
 """
 
-import threading
+import fcntl
+import os
+from contextlib import contextmanager
 from itertools import starmap
 from typing import TYPE_CHECKING, Final
 
@@ -12,6 +14,7 @@ from jarvis import contract
 from jarvis.statefile import StateFile
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
     from jarvis_host.webchat.device_api import Reply
@@ -22,7 +25,18 @@ CHOICES: Final[dict[str, tuple[str | bool, ...]]] = {
     **{name: tuple(values) for name, values in contract.CHOICES["web_setting"].items()},
     **{name: _SWITCH for name in contract.CHOICES["web_switch"] if name != "handsFree"},
 }
-_LOCK = threading.Lock()
+
+
+@contextmanager
+def _alone(root: Path) -> Generator[None]:
+    """Hold the account's folder, so that a change by the Rust server or another thread waits."""
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(folder)
 
 
 def _file(root: Path) -> StateFile:
@@ -50,9 +64,8 @@ def change(root: Path, chosen: object) -> dict[str, object]:
     """
     if not isinstance(chosen, dict) or not all(starmap(_known, chosen.items())):
         raise ValueError
-    with _LOCK:
+    with _alone(root):
         kept = {**read(root), **chosen}
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
         _file(root).write(kept)
     return kept
 
