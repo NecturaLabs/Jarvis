@@ -51,11 +51,11 @@ def cmd_forget(_args: argparse.Namespace) -> int:
     try:
         voice = voice_service_lock()
     except OSError as exc:
-        print(f"jarvisctl: cannot check whether Jarvis runs: {exc}", file=sys.stderr)
+        print(privacy.SAID["cannot_check"].format(why=exc), file=sys.stderr)
         return 2
     try:
         if (why := _forget_blocked(voice_held=voice is None)) is not None:
-            print(f"jarvisctl: {why}", file=sys.stderr)
+            print(privacy.SAID[why], file=sys.stderr)
             return 2
         return _forget_everything()
     finally:
@@ -64,15 +64,14 @@ def cmd_forget(_args: argparse.Namespace) -> int:
 
 
 def _forget_blocked(*, voice_held: bool) -> str | None:
-    """Return why nothing may be forgotten now (something of Jarvis runs), or None."""
-    stop = "stop Jarvis first (`jarvisctl stop`, and close any `jarvisctl -p` or `jarvisctl acp`)"
+    """Return why nothing may be forgotten now (something of Jarvis runs) in `SAID`, or None."""
     if voice_held or unit_state(JARVIS_UNIT) in RUNNING:
-        return f"{stop}; the voice service would write it all again."
+        return "voice_runs"
     if unit_state(STRATA_UNIT) in RUNNING:
-        return f"{stop}; the model server is writing its log."
+        return "model_runs"
     with modes.nobody_answering() as free:
         if not free:
-            return f"{stop}; a request is being answered."
+            return "answering"
     return None
 
 
@@ -80,25 +79,23 @@ def _forget_everything() -> int:
     """Say what `jarvisctl forget --everything` deletes, ask for the confirmation and delete it."""
     found = privacy.present()
     if not found:
-        print("Nothing is kept: there is nothing to forget.")
+        print(privacy.SAID["nothing"])
         return 0
-    print("This deletes, for good:")
+    print(privacy.SAID["deletes"])
     for item in found:
-        print(f"  - {item.what}")
-    print(
-        "Your config, the model and voice files and Strata's key stay, as do the files Jarvis made "
-        "for you and any copy you exported."
-    )
+        print(privacy.SAID["one"].format(what=item.what))
+    print(privacy.SAID["leaves"])
     try:
-        typed = input(f'Type "{privacy.FORGET_PHRASE}" to go on: ')
+        typed = input(privacy.SAID["ask"].format(phrase=privacy.FORGET_PHRASE))
     except EOFError:
         typed = ""
     if typed.strip().lower() != privacy.FORGET_PHRASE:
-        print("Nothing was deleted.")
+        print(privacy.SAID["not_deleted"])
         return 1
     deleted, failed = privacy.forget_everything()
     for what in deleted:
-        print(cliout.check(f"deleted {what}", ok=True))
+        print(cliout.check(privacy.SAID["deleted"].format(what=what), ok=True))
     for what in failed:
-        print(cliout.check(f"could not delete {what}", "delete it by hand", ok=False))
+        said = privacy.SAID["failed"].format(what=what)
+        print(cliout.check(said, privacy.SAID["by_hand"], ok=False))
     return 1 if failed else 0

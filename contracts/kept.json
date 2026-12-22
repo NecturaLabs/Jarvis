@@ -1,0 +1,94 @@
+{
+  "about": "What the host keeps in its state folder: what `jarvisctl forget --everything` deletes and what it leaves, and what it says. `of` live is a kind that both profiles have in the live one's folder, and `in` live one that only the live profile deletes.",
+  "goes": [
+    {
+      "what": "the audit log",
+      "places": [
+        "audit.jsonl", "audit.jsonl.1", "audit.jsonl.2", "audit.jsonl.3", "audit.jsonl.4", "audit.jsonl.5"
+      ]
+    },
+    {
+      "what": "the conversation, shared by voice and chat",
+      "places": ["conversation.json", "conversation.json.lock", "chat-conversation.json", "shared-turns.jsonl"]
+    },
+    {"what": "the chat archive", "places": ["chat-archive"]},
+    {"what": "the session transcripts", "places": ["transcripts"]},
+    {
+      "what": "the sandbox's session transcripts",
+      "places": ["sandbox/transcripts"],
+      "in": "live"
+    },
+    {"what": "T3 Code sessions", "places": ["acp-sessions"]},
+    {
+      "what": "what you typed in the chat, and the pictures it showed",
+      "places": ["chat-history", "chat-pictures"]
+    },
+    {"what": "output recordings", "places": ["recordings"]},
+    {"what": "wake clips", "places": ["wake-clips"]},
+    {"what": "the voice library", "places": ["voice-library"]},
+    {
+      "what": "notes, reminders and the style you asked for",
+      "places": ["notes.json", "notes.json.lock", "schedule.json", "schedule.json.lock", "persona.json"]
+    },
+    {
+      "what": "long-term memory",
+      "places": ["memory.sqlite", "memory.sqlite-journal", "memory.sqlite-wal", "memory.sqlite-shm"]
+    },
+    {
+      "what": "lists of what Jarvis did",
+      "places": ["workspace-files.json", "actions.json", "pc-audio-authority.json", "t3-pushed.json"]
+    },
+    {
+      "what": "your Spotify login",
+      "places": ["spotify-token.json", "spotify-token.json.lock"],
+      "of": "live"
+    },
+    {"what": "the model server's log", "places": ["strata.log"]},
+    {"what": "the diagnostic logs", "places": ["logs"]}
+  ],
+  "set_aside": [".bad-", ".unreadable-", ".damaged"],
+  "stays": {
+    "checkout": "the install",
+    "models": "models and voices",
+    "installed.json": "what Jarvis installed at your request",
+    "profile": "which profile is in use",
+    "sandbox": "the other profile, which forgets on its own; only its transcripts go",
+    "strata.env": "the key of the model server",
+    "strata-backend.env": "its key as a backend",
+    "strata-remote.json": "the key of a model server on another computer",
+    "strata-expert-profile-*.bin": "how the model server spreads a model",
+    "strata-ready.json": "when it was ready last",
+    "strata-unproven.json": "a new version of it that is on trial",
+    "strata-update-test.json": "how that trial went",
+    "strata-update-test.log": "what it said in that trial",
+    "t3-push.key": "the key for messages into T3 Code",
+    "mode.json": "the mode the model runs in",
+    "mutes.json": "whether the microphone and the PC's sound are muted",
+    "voice-restart-pending": "a restart that waits for a quiet moment",
+    "songs": "a song on its way to the voice service, which removes it",
+    "video": "a video while it is watched",
+    "mode.lock": "a lock without content",
+    "mode-answering.lock": "a lock without content",
+    "plugins.lock": "a lock without content",
+    "update.lock": "a lock without content",
+    "voice-request.lock": "a lock without content",
+    "voice-service.lock": "a lock without content"
+  },
+  "phrase": "forget everything",
+  "said": {
+    "cannot_check": "jarvisctl: cannot check whether Jarvis runs: {why}",
+    "voice_runs": "jarvisctl: stop Jarvis first (`jarvisctl stop`, and close any `jarvisctl -p` or `jarvisctl acp`); the voice service would write it all again.",
+    "model_runs": "jarvisctl: stop Jarvis first (`jarvisctl stop`, and close any `jarvisctl -p` or `jarvisctl acp`); the model server is writing its log.",
+    "answering": "jarvisctl: stop Jarvis first (`jarvisctl stop`, and close any `jarvisctl -p` or `jarvisctl acp`); a request is being answered.",
+    "nothing": "Nothing is kept: there is nothing to forget.",
+    "deletes": "This deletes, for good:",
+    "one": "  - {what}",
+    "leaves": "Your config, the model and voice files and Strata's key stay, as do the files Jarvis made for you and any copy you exported.",
+    "ask": "Type \"{phrase}\" to go on: ",
+    "not_deleted": "Nothing was deleted.",
+    "deleted": "deleted {what}",
+    "failed": "could not delete {what}",
+    "by_hand": "delete it by hand",
+    "behind_link": "{folder} is a link"
+  }
+}

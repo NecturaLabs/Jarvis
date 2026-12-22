@@ -247,7 +247,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume` and `hush`, and `speed`,
   `pc-audio` and `wake` without a value answer in milliseconds. A Rust program answers them, and Python does everything
   else as before, also when that program is missing or does not run. Ctrl+C now ends `pause`, `resume` and `hush` at once
-  when the voice service does not answer. The same program writes `archive`, and one that is broken off leaves no file.
+  when the voice service does not answer. The same program writes `archive`, and one that is broken off leaves no file. It
+  does `forget --everything`, too, which no longer follows a linked `sandbox` folder to the transcripts there.
 - Jarvis reads the certificates for its model client once and not for each call, which took 3 to 4 ms a time: about
   10 ms less for a request with one tool.
 - Every setting of the host, with its limits, is now defined once, in `contracts/settings.json`. The configuration page

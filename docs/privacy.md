@@ -368,7 +368,8 @@ from ever running.
   conversations and the chat archive, T3 Code's sessions, the session transcripts, the typed history and shown pictures, the output
   recordings, the wake clips, the voice library, the diagnostic log files, notes, reminders, the persona, the lists of what Jarvis did, your Spotify login
   (run `jarvisctl spotify-login` again) and what is in the model server's log, with every set-aside copy
-  (`<file>.bad-<time>`) of these. It lists them, asks you to type
+  (`<file>.bad-<time>`) of these. A link among them is removed, and what it leads to stays; nothing is deleted
+  behind a folder that is a link, which it says. It lists them, asks you to type
   `forget everything`, and is refused while the voice service or a `jarvisctl run`, a chat window, a request
   being answered (a `jarvisctl -p`, a `jarvisctl acp` request) or the model server runs: stop them first with
   `jarvisctl stop`. A `jarvisctl acp` that is open but idle holds nothing Jarvis can see, so close it in T3 Code

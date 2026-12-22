@@ -5,6 +5,7 @@ mod agent;
 mod archive;
 mod control;
 mod door;
+mod forget;
 mod help;
 mod journal;
 mod line;

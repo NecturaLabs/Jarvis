@@ -24,7 +24,7 @@ use jarvis_settings::folders::Folders;
 use serde_json::{Value, json};
 
 use crate::{
-    archive, control, help, journal,
+    archive, control, forget, help, journal,
     line::{Asked, LINE},
     logs, overview, shown, status,
 };
@@ -97,6 +97,7 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
                     | "resume"
                     | "hush"
                     | "archive"
+                    | "forget"
             ) && current(environment);
             return knows.then(|| command(&asked, wanted, &environment.join(PYTHON)))?;
         }
@@ -171,6 +172,7 @@ fn command(asked: &Asked, wanted: bool, python: &Path) -> Option<Answer> {
             shown::answer(asked.command, agent, &state).map(|said| Answer::Said(said, 0))
         }
         "archive" => archive::answer(asked, agent, &state).map(|said| Answer::Said(said, 0)),
+        "forget" if asked.has("--everything") && !agent => forget::answer(&state, python),
         "status" => {
             let (said, code) = status::answer(asked, agent, python)?;
             Some(Answer::Said(said, code))

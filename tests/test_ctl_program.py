@@ -5,11 +5,13 @@ Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis
 """
 
 import contextlib
+import fcntl
 import io
 import json
 import os
 import pty
 import resource
+import shutil
 import signal
 import socket
 import subprocess
@@ -26,8 +28,8 @@ import pytest
 
 from jarvis import __version__, config, contract, logread, paths
 from jarvis.secretfile import write_private, write_private_json
-from jarvis_host import services
-from jarvis_host.cli import parser, start, status
+from jarvis_host import privacy, services
+from jarvis_host.cli import data, parser, start, status
 from jarvis_host.pc.hearing import save_authority
 
 if TYPE_CHECKING:
@@ -1431,6 +1433,228 @@ def test_an_archive_asked_for_otherwise_is_left_to_python(
 
     assert _ask(environment, "archive", *words).returncode == 7
     assert not list((kept / "out").iterdir())
+
+
+def _remember(state: Path) -> Path:
+    """Make everything `contracts/kept.json` names, and copies set aside. Returns a folder outside
+    that a link among them leads to."""
+    outside = state.parent.parent / "outside"
+    if state.is_dir():
+        shutil.rmtree(state)
+    _keep(outside / "mine", "mine")
+    kept = contract.kept()
+    places = [place for kind in kept["goes"] for place in kind["places"]]
+    for name in [*places, *(name.replace("*", "m") for name in kept["stays"] if name != "profile")]:
+        is_file = "." in name or name in {"chat-history", "voice-restart-pending"}
+        _keep(state / name if is_file else state / name / "in" / "a file", name)
+    for mark in kept["set_aside"]:
+        _keep(state / f"notes.json{mark}1", mark)
+        _keep(state / f"audit.jsonl{mark[:-1]}", "no copy of ours")
+    (state / "wake-clips" / "in" / "link").symlink_to(outside)
+    shutil.rmtree(state / "recordings")
+    (state / "recordings").symlink_to(outside)
+    (state / "chat-pictures" / "waiting").symlink_to("nowhere")
+    os.mkfifo(state / "persona.json.bad-")
+    return outside
+
+
+def _left(state: Path) -> dict[str, str]:
+    """What is in a folder, by its path in it: links are not followed."""
+    return {
+        str(path.relative_to(state)): (
+            f"link to {path.readlink()}"
+            if path.is_symlink()
+            else path.read_text(encoding="utf-8")
+            if path.is_file()
+            else "folder"
+            if path.is_dir()
+            else "other"
+        )
+        for path in sorted(state.rglob("*"))
+    }
+
+
+def _forget(
+    environment: Path, typed: str, *words: str, to: int = subprocess.PIPE
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [NAMED, "command", environment, "forget", *words],
+        input=typed,
+        stdout=to,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+        timeout=20,
+    )
+
+
+@pytest.mark.parametrize(
+    ("typed", "code"),
+    [
+        ("forget everything\n", 0),
+        ("  Forget EVERYTHING\t\nno\n", 0),
+        ("forget everything", 0),
+        ("forget everything now\n", 1),
+        ("\nforget everything\n", 1),
+        ("yes\n", 1),
+        ("", 1),
+    ],
+)
+def test_forgetting_deletes_and_leaves_what_it_does_in_python(
+    environment: Path,
+    state: Path,
+    units: Units,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    typed: str,
+    code: int,
+) -> None:
+    units("inactive", "failed")
+    monkeypatch.setattr(data, "unit_state", lambda _unit: "inactive")
+    outside = _remember(state)
+    before = _left(state)
+
+    got = _forget(environment, typed, "--everything")
+
+    left = _left(state)
+    assert _left(outside) == {"mine": "mine"}
+    _remember(state)
+    monkeypatch.setattr("sys.stdin", io.StringIO(typed))
+    assert start.main(["forget", "--everything"]) == code
+    assert (got.stdout, got.stderr, got.returncode) == (capsys.readouterr().out, "", code)
+    assert left == _left(state)
+    stay = {name.replace("*", "m") for name in contract.kept()["stays"]} - {"profile"}
+    stay |= {f"audit.jsonl{mark[:-1]}" for mark in contract.kept()["set_aside"]}
+    if code == 0:
+        assert {name for name in left if "/" not in name} == stay
+        assert "sandbox/transcripts" not in left
+        assert "sandbox/in/a file" in left
+    else:
+        assert left == before
+
+
+@pytest.mark.parametrize(
+    ("voice", "server", "locked", "why"),
+    [
+        ("active", "inactive", "", "the voice service would write"),
+        ("activating", "active", "", "the voice service would write"),
+        ("inactive", "reloading", "", "the model server is writing"),
+        ("inactive", "inactive", "voice-service.lock", "the voice service would write"),
+        ("inactive", "inactive", "mode-answering.lock", "a request is being answered"),
+    ],
+)
+def test_nothing_is_forgotten_while_jarvis_runs(
+    environment: Path,
+    state: Path,
+    units: Units,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    voice: str,
+    server: str,
+    locked: str,
+    why: str,
+) -> None:
+    units(voice, server)
+    states = {services.JARVIS_UNIT: voice, services.STRATA_UNIT: server}
+    monkeypatch.setattr(data, "unit_state", states.__getitem__)
+    _remember(state)
+    before = _left(state)
+
+    with (state / (locked or "other.lock")).open("a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        got = _forget(environment, "forget everything\n", "--everything")
+        assert start.main(["forget", "--everything"]) == 2
+
+    assert (got.stdout, got.stderr, got.returncode) == ("", capsys.readouterr().err, 2)
+    assert why in got.stderr
+    (state / "other.lock").unlink(missing_ok=True)
+    assert _left(state) == before
+
+
+def test_what_cannot_be_deleted_is_named_and_the_rest_still_goes(
+    environment: Path, state: Path, units: Units, capsys: pytest.CaptureFixture[str]
+) -> None:
+    units("inactive", "inactive")
+    outside = _remember(state)
+    shutil.move(state / "sandbox", outside.parent / "sandbox")
+    (state / "sandbox").symlink_to(outside.parent / "sandbox")
+    shut = state / "logs" / "in"
+    shut.chmod(0o500)
+
+    got = _forget(environment, "forget everything\n", "--everything")
+
+    assert got.returncode == 1
+    assert got.stdout.splitlines()[-2:] == [
+        f"FAIL could not delete {what}  -> delete it by hand"
+        for what in (
+            f"the sandbox's session transcripts: {state / 'sandbox'} is a link",
+            f"the diagnostic logs: [Errno 13] Permission denied: '{shut}'",
+        )
+    ]
+    assert not (state / "strata.log").exists()
+    assert (outside.parent / "sandbox" / "transcripts" / "in" / "a file").exists()
+    deleted, failed = privacy.forget_everything()  # what is left, by Python
+    shut.chmod(0o700)
+    assert deleted == []
+    assert [f"FAIL could not delete {what}  -> delete it by hand" for what in failed] == (
+        got.stdout.splitlines()[-2:]
+    )
+    assert not capsys.readouterr().out
+
+
+def test_nothing_is_deleted_when_the_list_cannot_be_shown(
+    environment: Path, state: Path, units: Units
+) -> None:
+    units("inactive", "inactive")
+    _remember(state)
+    before = _left(state)
+    read, write = os.pipe()
+    os.close(read)
+
+    done = _forget(environment, "forget everything\n", "--everything", to=write)
+
+    os.close(write)
+    assert (done.returncode, done.stderr) == (1, "")
+    assert _left(state) == before
+
+
+def test_nothing_kept_asks_nothing(
+    environment: Path, state: Path, units: Units, capsys: pytest.CaptureFixture[str]
+) -> None:
+    units("inactive", "inactive")
+    assert state.is_dir()
+
+    got = _forget(environment, "", "--everything")
+
+    assert (got.stdout, got.returncode) == ("Nothing is kept: there is nothing to forget.\n", 0)
+    assert not capsys.readouterr().out
+
+
+def test_another_way_to_forget_is_left_to_python(
+    environment: Path, state: Path, units: Units
+) -> None:
+    units("inactive", "inactive")
+    _remember(state)
+    before = _left(state)
+    typed = "forget everything\n"
+
+    for words in ([], ["--everything", "--agent"], ["--every"], ["--everything", "now"]):
+        assert _forget(environment, typed, *words).returncode == 7
+    units("", "inactive")  # systemd does not answer
+    assert _forget(environment, typed, "--everything").returncode == 7
+    units("inactive", "inactive")
+    (state / "profile").write_text("sandbox", encoding="utf-8")
+    assert _forget(environment, typed, "--everything").returncode == 7
+    (state / "profile").unlink()
+    (state / "voice-service.lock").unlink()
+    (state / "voice-service.lock").symlink_to("nowhere")
+    assert _forget(environment, typed, "--everything").returncode == 7
+
+    (state / "voice-service.lock").unlink()
+    _keep(state / "voice-service.lock", "voice-service.lock")
+    assert _left(state) == before
 
 
 def _set_audio(lines: str) -> None:
