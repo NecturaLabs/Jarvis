@@ -1,7 +1,7 @@
 """Where the user's folders are, and how a private file is written: the same as in Rust.
 
 The Rust tests of `contracts/cases/folders.json` and `private_files.json` are in
-`cli-rs/local/src/folders.rs` and `cli-rs/src/profile.rs`.
+`cli-rs/local/src/folders.rs`, `cli-rs/src/profile.rs` and `host-rs/system/src/file.rs`.
 """
 
 import json
@@ -15,10 +15,11 @@ from typing import Any
 import pytest
 
 from jarvis import paths
-from jarvis.secretfile import write_private
+from jarvis.contract import TEXTS
+from jarvis.secretfile import read_private, write_private
 
 FOLDERS = json.loads(Path("contracts/cases/folders.json").read_text(encoding="utf-8"))
-FILES = json.loads(Path("contracts/cases/private_files.json").read_text(encoding="utf-8"))["cases"]
+FILES = json.loads(Path("contracts/cases/private_files.json").read_text(encoding="utf-8"))
 VARIABLES = ("CONFIG", "STATE", "DATA", "CACHE")
 
 
@@ -45,18 +46,35 @@ def test_folders_are_where_the_shared_cases_say(monkeypatch: pytest.MonkeyPatch)
         }, case
 
 
-@pytest.mark.parametrize("case", FILES, ids=operator.itemgetter("what"))
-def test_a_private_file_is_written_as_the_shared_cases_say(
-    tmp_path: Path, case: dict[str, Any]
-) -> None:
-    for name, kind in case["before"].items():
-        target = tmp_path / name
+def _make(root: Path, before: dict[str, str]) -> None:
+    for name, kind in before.items():
+        target = root / name
         if kind.startswith("-> "):
-            target.symlink_to(tmp_path / kind[3:])
+            target.symlink_to(root / kind[3:])
             continue
         target.mkdir() if name.endswith("/") else target.write_text("old")
         target.chmod(int(kind, 8))
 
+
+@pytest.mark.parametrize("case", FILES["reads"], ids=operator.itemgetter("what"))
+def test_a_private_file_is_read_as_the_shared_cases_say(
+    tmp_path: Path, case: dict[str, Any]
+) -> None:
+    _make(tmp_path, case["before"])
+    path = tmp_path / case["path"]
+    if "read" in case:
+        assert read_private(path) == case["read"]
+        return
+    with pytest.raises(PermissionError) as refused:
+        read_private(path)
+    assert str(refused.value) == TEXTS["private_file"][case["refused"]].format(path=path)
+
+
+@pytest.mark.parametrize("case", FILES["cases"], ids=operator.itemgetter("what"))
+def test_a_private_file_is_written_as_the_shared_cases_say(
+    tmp_path: Path, case: dict[str, Any]
+) -> None:
+    _make(tmp_path, case["before"])
     if case.get("refused"):
         with pytest.raises(IsADirectoryError):
             write_private(tmp_path / case["path"], "new")

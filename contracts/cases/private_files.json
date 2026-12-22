@@ -74,5 +74,78 @@
         "file": "0700"
       }
     }
+  ],
+  "reads": [
+    {
+      "what": "a private file of your own",
+      "before": {
+        "file": "0600"
+      },
+      "path": "file",
+      "read": "old"
+    },
+    {
+      "what": "one that nobody may write",
+      "before": {
+        "file": "0400"
+      },
+      "path": "file",
+      "read": "old"
+    },
+    {
+      "what": "no file",
+      "before": {},
+      "path": "file",
+      "read": null
+    },
+    {
+      "what": "no folder",
+      "before": {},
+      "path": "a/file",
+      "read": null
+    },
+    {
+      "what": "a file the group can read",
+      "before": {
+        "file": "0640"
+      },
+      "path": "file",
+      "refused": "open"
+    },
+    {
+      "what": "a file others can write",
+      "before": {
+        "file": "0602"
+      },
+      "path": "file",
+      "refused": "open"
+    },
+    {
+      "what": "a link, also to a private file",
+      "before": {
+        "other": "0600",
+        "file": "-> other"
+      },
+      "path": "file",
+      "refused": "link"
+    },
+    {
+      "what": "a folder",
+      "before": {
+        "file/": "0700"
+      },
+      "path": "file",
+      "refused": "kind"
+    },
+    {
+      "what": "behind a folder that is a link",
+      "before": {
+        "real/": "0700",
+        "real/file": "0600",
+        "a": "-> real"
+      },
+      "path": "a/file",
+      "read": "old"
+    }
   ]
 }

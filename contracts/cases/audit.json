@@ -311,5 +311,82 @@
         "audit.jsonl": "{\"ts\": \"2026-03-30T00:00:00+00:00\", \"event\": \"fixture\", \"n\": 1}\n{\"ts\": \"2026-03-31T12:00:00.250000+00:00\", \"event\": \"fixture\", \"n\": 9}\n"
       }
     }
+  ],
+  "last": [
+    {
+      "what": "the newest of its name",
+      "before": {
+        "audit.jsonl": "{\"event\":\"update\",\"n\":1}\n{\"event\":\"other\",\"n\":2}\n{\"event\":\"update\",\"n\":3}\n{\"event\":\"other\",\"n\":4}\n"
+      },
+      "wanted": {
+        "event": "update"
+      },
+      "found": {
+        "event": "update",
+        "n": 3
+      }
+    },
+    {
+      "what": "one with these fields",
+      "before": {
+        "audit.jsonl": "{\"event\":\"plugin\",\"name\":\"a\",\"n\":1}\n{\"event\":\"plugin\",\"name\":\"b\",\"n\":2}\n"
+      },
+      "wanted": {
+        "event": "plugin",
+        "name": "a"
+      },
+      "found": {
+        "event": "plugin",
+        "name": "a",
+        "n": 1
+      }
+    },
+    {
+      "what": "one in an older log, the newest of those",
+      "before": {
+        "audit.jsonl": "{\"event\":\"other\"}\n",
+        "audit.jsonl.2": "{\"event\":\"update\",\"n\":2}\n",
+        "audit.jsonl.3": "{\"event\":\"update\",\"n\":1}\n"
+      },
+      "wanted": {
+        "event": "update"
+      },
+      "found": {
+        "event": "update",
+        "n": 2
+      }
+    },
+    {
+      "what": "damaged lines are passed over",
+      "before": {
+        "audit.jsonl": "{\"event\":\"update\",\"n\":1}\nnot JSON\n[\"update\"]\n\n{\"event\":\"upd"
+      },
+      "wanted": {
+        "event": "update"
+      },
+      "found": {
+        "event": "update",
+        "n": 1
+      }
+    },
+    {
+      "what": "a field that is not there",
+      "before": {
+        "audit.jsonl": "{\"event\":\"plugin\"}\n"
+      },
+      "wanted": {
+        "event": "plugin",
+        "name": "a"
+      },
+      "found": null
+    },
+    {
+      "what": "no log at all",
+      "before": {},
+      "wanted": {
+        "event": "update"
+      },
+      "found": null
+    }
   ]
 }

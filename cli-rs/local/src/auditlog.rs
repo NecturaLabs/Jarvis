@@ -61,8 +61,7 @@ impl AuditLog<'_> {
     }
 
     fn write(&self, event: &Value, now: Timestamp, most: u64) -> io::Result<Lease> {
-        let mut line = serde_json::to_vec(&entry(event, now, self.rules.digest))?;
-        line.push(b'\n');
+        let line = line(entry(event, now, self.rules.digest))?;
         let dir = Dir::open(self.state, true)?;
         let mut log = open(&dir)?;
         // Another writer may have filled the new log before this one has its lock.
@@ -77,6 +76,20 @@ impl AuditLog<'_> {
         }
         log.0.write_all(&line)?;
         Ok(log)
+    }
+
+    /// The newest event that has every field of `wanted`, such as `{"event": "update"}`, also from
+    /// the older logs. A log or a line that cannot be read holds none.
+    pub fn last(&self, wanted: &Map<String, Value>) -> Option<Value> {
+        let dir = Dir::open(self.state, false).ok()?;
+        files().find_map(|name| {
+            let data = dir.head(&name, READ_BYTES).ok()?;
+            data.rsplit(|&byte| byte == b'\n').find_map(|line| {
+                let event: Value = serde_json::from_slice(line).ok()?;
+                let same = |(name, value): (&String, &Value)| event.get(name) == Some(value);
+                wanted.iter().all(same).then_some(event)
+            })
+        })
     }
 
     /// Delete the events older than `keep_days`. A current log that begins with one is moved aside
@@ -174,10 +187,19 @@ fn rotate(dir: &Dir) -> io::Result<()> {
     dir.rename(NAME, &older(1))
 }
 
-/// The event as it is written: the time first, secrets masked, and words as a digest when the user
+/// One line of the log. The time comes first, in whatever order the other names are kept.
+fn line(mut entry: Map<String, Value>) -> serde_json::Result<Vec<u8>> {
+    let time = json!({TIME: entry.remove(TIME)}).to_string();
+    let rest = serde_json::to_string(&entry)?;
+    let between = if entry.is_empty() { "" } else { "," };
+    let time = time.trim_end_matches('}');
+    Ok(format!("{time}{between}{}\n", &rest[1..]).into_bytes())
+}
+
+/// The event as it is written: with its time, secrets masked, and words as a digest when the user
 /// wants that. The names of the event's own fields say nothing of what they hold: `authorization`
 /// tells whether an action was allowed.
-fn entry(event: &Value, now: Timestamp, digest: bool) -> Value {
+fn entry(event: &Value, now: Timestamp, digest: bool) -> Map<String, Value> {
     let mut kept = Map::new();
     kept.insert(
         TIME.to_owned(),
@@ -205,7 +227,7 @@ fn entry(event: &Value, now: Timestamp, digest: bool) -> Value {
             }
         }
     }
-    kept.into()
+    kept
 }
 
 fn digest_of(words: &str) -> Value {
@@ -291,8 +313,11 @@ mod tests {
             serde_json::from_str(include_str!("../../../contracts/cases/audit.json")).unwrap();
         let now: Timestamp = cases["now"].as_str().unwrap().parse().unwrap();
         for case in cases["events"].as_array().unwrap() {
-            assert_eq!(entry(&case["event"], now, false), case["full"]);
-            assert_eq!(entry(&case["event"], now, true), case["digest"]);
+            assert_eq!(Value::from(entry(&case["event"], now, false)), case["full"]);
+            assert_eq!(
+                Value::from(entry(&case["event"], now, true)),
+                case["digest"]
+            );
         }
         for case in cases["times"].as_array().unwrap() {
             let line = case["line"].as_str().unwrap();
@@ -330,6 +355,46 @@ mod tests {
                 assert_eq!(now, events(after.unwrap_or_default()), "{case}");
             }
         }
+    }
+
+    #[test]
+    fn the_newest_event_is_found_as_the_shared_cases_say() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../../../contracts/cases/audit.json")).unwrap();
+        for case in cases["last"].as_array().unwrap() {
+            let state = tempfile::tempdir().unwrap();
+            for (name, lines) in case["before"].as_object().unwrap() {
+                std::fs::write(state.path().join(name), lines.as_str().unwrap()).unwrap();
+            }
+            let log = AuditLog {
+                state: state.path(),
+                rules: Rules::default(),
+            };
+            let found = log.last(case["wanted"].as_object().unwrap());
+            assert_eq!(found.unwrap_or_default(), case["found"], "{case}");
+        }
+    }
+
+    #[test]
+    fn a_line_begins_with_its_time() {
+        let state = tempfile::tempdir().unwrap();
+        let log = AuditLog {
+            state: state.path(),
+            rules: Rules::default(),
+        };
+        log.record(&json!({"event": "e", "a": null, "z": "}"}))
+            .unwrap();
+        log.record(&json!({})).unwrap();
+        let written = read(state.path(), NAME);
+        assert_eq!(written.lines().count(), 2);
+        for line in written.lines() {
+            assert!(line.starts_with("{\"ts\":\"2"), "{line}");
+            assert!(serde_json::from_str::<Value>(line).is_ok(), "{line}");
+        }
+        let last = log
+            .last(json!({"event": "e"}).as_object().unwrap())
+            .unwrap();
+        assert_eq!((&last["a"], &last["z"]), (&Value::Null, &json!("}")));
     }
 
     #[test]

@@ -1,11 +1,21 @@
 //! Opens a file whose path was checked before, so that nothing put in its place since is read.
 
-use std::{fs::File, io::Read as _, os::unix::fs::MetadataExt as _, path::Path};
+use std::{
+    fs::File,
+    io::{self, ErrorKind, Read as _},
+    os::unix::fs::MetadataExt as _,
+    path::Path,
+};
 
+use jarvis_contracts::{Json, TEXTS};
 use rustix::{
     fs::{CWD, Mode, OFlags, ResolveFlags, openat, openat2},
     io::Errno,
+    process::getuid,
 };
+
+/// Why a private file is not read, in the words Python has.
+const PRIVATE: Json = TEXTS.at("private_file");
 
 /// Why a file was not opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,4 +95,101 @@ pub fn written(path: &Path) -> Option<File> {
     file.metadata()
         .is_ok_and(|found| found.is_file())
         .then_some(file)
+}
+
+/// Reads the text of a file that only this user can read, such as a key. `None` when there is none.
+/// It is opened once and checked through what was opened, so what is checked is what is read.
+///
+/// The error is of the kind `PermissionDenied` when the file is a link, no regular file, somebody
+/// else's or open to others. A folder above it may be a link.
+pub fn read_private(path: &Path) -> io::Result<Option<String>> {
+    let refused = |kind, words: Json| {
+        let said = words.words().replace("{path}", &path.to_string_lossy());
+        io::Error::new(kind, said)
+    };
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let mut file = match openat(CWD, path, flags, Mode::empty()) {
+        Ok(file) => File::from(file),
+        Err(Errno::NOENT) => return Ok(None),
+        Err(Errno::LOOP) => {
+            return Err(refused(ErrorKind::PermissionDenied, PRIVATE.at("link")));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let found = file.metadata()?;
+    if !found.is_file() || found.uid() != getuid().as_raw() {
+        return Err(refused(ErrorKind::PermissionDenied, PRIVATE.at("kind")));
+    }
+    if found.mode() & 0o077 != 0 {
+        return Err(refused(ErrorKind::PermissionDenied, PRIVATE.at("open")));
+    }
+    let mut text = String::new();
+    match file.read_to_string(&mut text) {
+        Err(error) if error.kind() == ErrorKind::InvalidData => {
+            Err(refused(ErrorKind::InvalidData, PRIVATE.at("text")))
+        }
+        read => read.map(|_| Some(text)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        fs::{self, Permissions},
+        os::unix::fs::{PermissionsExt as _, symlink},
+    };
+
+    use serde_json::Value;
+
+    use super::*;
+
+    /// `tests/test_shared_files.py` holds `jarvis/secretfile.py` to the same cases.
+    #[test]
+    fn a_private_file_is_read_as_the_shared_cases_say() {
+        let cases = include_str!("../../../contracts/cases/private_files.json");
+        let cases: Value = serde_json::from_str(cases).unwrap();
+        for case in cases["reads"].as_array().unwrap() {
+            let home = tempfile::tempdir().unwrap();
+            for (name, kind) in case["before"].as_object().unwrap() {
+                let (path, kind) = (home.path().join(name), kind.as_str().unwrap());
+                if let Some(target) = kind.strip_prefix("-> ") {
+                    symlink(home.path().join(target), &path).unwrap();
+                    continue;
+                }
+                if name.ends_with('/') {
+                    fs::create_dir(&path).unwrap();
+                } else {
+                    fs::write(&path, "old").unwrap();
+                }
+                let mode = u32::from_str_radix(kind, 8).unwrap();
+                fs::set_permissions(&path, Permissions::from_mode(mode)).unwrap();
+            }
+            let path = home.path().join(case["path"].as_str().unwrap());
+            match read_private(&path) {
+                Ok(text) => assert_eq!(case["read"], Value::from(text), "{case}"),
+                Err(error) => {
+                    let texts = include_str!("../../../contracts/texts.json");
+                    let texts: Value = serde_json::from_str(texts).unwrap();
+                    let why = &texts["private_file"][case["refused"].as_str().unwrap()];
+                    let why = why.as_str().unwrap();
+                    assert_eq!(error.kind(), ErrorKind::PermissionDenied, "{case}");
+                    assert_eq!(
+                        error.to_string(),
+                        why.replace("{path}", path.to_str().unwrap())
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_private_file_that_is_no_text_is_said_to_be_none() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("file");
+        fs::write(&path, b"\xff\xfe").unwrap();
+        fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
+        let error = read_private(&path).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+        assert!(error.to_string().ends_with("is not text"));
+    }
 }

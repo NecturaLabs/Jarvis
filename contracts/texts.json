@@ -40,6 +40,12 @@
   "edit": {
     "repeats_file": "Content repeats the surrounding file. Send only the replacement for find."
   },
+  "private_file": {
+    "link": "{path} must not be a symbolic link",
+    "kind": "{path} must be a regular file of your own",
+    "open": "{path} must be private (chmod 600)",
+    "text": "{path} is not text"
+  },
   "memory_file": {
     "folder": "the memory folder is not a folder of the owner's own",
     "link": "the memory file is a link, which Jarvis does not follow",
