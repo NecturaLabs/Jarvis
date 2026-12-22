@@ -1,12 +1,11 @@
-"""What the model reads, and the audit log keeps, of an operation that raised."""
+"""What the audit log keeps of a call, and what the model reads of one that raised."""
 
+import hashlib
 import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from jarvis import wording
-from jarvis.agent.constants import MAX_AUDIT_TEXT
-from jarvis.agent.content import uncertain_note
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -19,9 +18,43 @@ from jarvis.operations import (
 from jarvis.policy import TRUSTED_ORIGINS
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Mapping
 
 log = logging.getLogger(__name__)
+
+MAX_AUDIT_TEXT = 300  # characters the audit log keeps of a reason, an error or a result
+
+
+def audit_args(op: Operation | None, args: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the arguments as the audit log keeps them: an operation's `hashed` ones as digests."""
+    return with_digests(args, op.hashed if op is not None else ())
+
+
+def with_digests(args: Mapping[str, Any], hashed: Collection[str]) -> dict[str, Any]:
+    """Return the arguments with a digest and a length in place of each one named in `hashed`."""
+    return {
+        key: {"sha256": hashlib.sha256(str(value).encode()).hexdigest(), "chars": len(str(value))}
+        if key in hashed
+        else value
+        for key, value in args.items()
+    }
+
+
+def uncertain_note(op: Operation, args: dict[str, Any]) -> str:
+    """Return what the model is told when `op` may or may not have taken effect: what it was."""
+    try:
+        what = op.spoken_summary(args).strip().rstrip(".")
+    except Exception:
+        log.exception("the summary of %s failed", op.name)
+        what = ""
+    reason = (
+        f"it may or may not have gone through ({what})"
+        if what
+        else ("it may or may not have gone through")
+    )
+    return wording.line(
+        wording.UNCERTAIN, reason, "Don't try it again; tell the owner it may not have worked."
+    )
 
 
 @dataclass(frozen=True, slots=True)

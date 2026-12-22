@@ -14,6 +14,8 @@
 /packages/jarvis/src/jarvis/artifacts.py       @Nectura
 /packages/jarvis/src/jarvis/operations.py      @Nectura
 /packages/jarvis/src/jarvis/agent/             @Nectura
+/packages/jarvis/src/jarvis/callgate.py        @Nectura
+/packages/jarvis/src/jarvis/failures.py        @Nectura
 /packages/jarvis/src/jarvis/client/            @Nectura
 /packages/jarvis/src/jarvis/shortcuts.py       @Nectura
 /packages/jarvis/src/jarvis/ratelimit.py       @Nectura
@@ -68,6 +70,8 @@
 /packages/jarvis-host/src/jarvis_host/wakeclips.py           @Nectura
 /packages/jarvis-host/src/jarvis_host/privacy.py             @Nectura
 /packages/jarvis-host/src/jarvis_host/hostprogram.py         @Nectura
+/packages/jarvis-host/src/jarvis_host/enginelink.py          @Nectura
+/packages/jarvis-host/src/jarvis_host/engineprogram.py       @Nectura
 /packages/jarvis-host/src/jarvis_host/childlog.py            @Nectura
 /packages/jarvis-host/src/jarvis_host/stratalog.py           @Nectura
 /packages/jarvis-host/src/jarvis_host/toolprogram.py         @Nectura

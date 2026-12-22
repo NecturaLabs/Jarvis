@@ -17,6 +17,7 @@ from jarvis.config_webchat import WebchatConfig
 from jarvis.grounding import workspace_source
 from jarvis.model import Delta, ModelCancelledError, ModelContextError
 from jarvis.operations import Heard, Request
+from jarvis_host import enginelink
 from jarvis_host.cli import doctor
 from jarvis_host.webchat import engine, engine_sandbox
 from jarvis_host.webchat.engine_chat import chat_data, kept_summary, kept_turn
@@ -420,7 +421,7 @@ def test_tools_that_never_start_end_the_request(tmp_path: Path) -> None:
 
 
 def test_which_program_answers_a_profile() -> None:
-    both = engine.EngineSandbox(cast("Any", None), engine.BUILT, "python", frozenset({"p2"}))
+    both = engine.EngineSandbox(cast("Any", None), enginelink.BUILT, "python", frozenset({"p2"}))
     assert not both.takes("p1", None, None)
     assert both.takes("p2", None, None)
     rust = replace(both, engine="rust")
@@ -437,7 +438,7 @@ def test_doctor_says_whom_the_engine_answers_and_whether_it_can(tmp_path: Path) 
     more: dict[str, Any] = {"engine_program": str(path)}
     assert check(**more) == ([], [])
     assert check(engine="rust", **more)[1][0].startswith("note the Rust engine for all accounts in")
-    path.write_text(f"#!/bin/sh\necho jarvis-engine 0.1.0 protocol {engine.PROTOCOL}\n")
+    path.write_text(f"#!/bin/sh\necho jarvis-engine 0.1.0 protocol {enginelink.PROTOCOL}\n")
     path.chmod(0o755)
     ((ok, what, _),), _ = check(engine_accounts=["a@tides.example"], **more)
     assert (ok, what) == (True, "the Rust engine for 1 of the accounts in Jarvis Web")

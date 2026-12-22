@@ -1,7 +1,8 @@
 """How this process starts the Rust programs of `host-rs/` (ADR 0070, 0072, 0073, 0075).
 
 A program gets nothing of this process but one end of a private pair of sockets, as its standard
-input. When either end closes, the other reads its end, so neither outlives the other.
+input and, for the engine, its standard output. When either end closes, the other reads its end, so
+neither outlives the other.
 
 A program carries a digest of the sources it was built from. One that lies in a checkout is used
 only while that checkout has the same sources, so that no older guard answers after an update.
@@ -168,8 +169,10 @@ def _is_current(said: list[str], checkout: Path) -> bool:
         return False
 
 
-def start(path: Path, theirs: socket.socket) -> Process:
+def start(path: Path, theirs: socket.socket, *, answers: bool = False) -> Process:
     """Start the program at `path` with the socket `theirs`. Its log lines join this process's.
+
+    With `answers` it writes to its standard output, which is then the same socket.
 
     A file that cannot be started raises `OSError`.
     """
@@ -178,7 +181,7 @@ def start(path: Path, theirs: socket.socket) -> Process:
         process = subprocess.Popen(
             [str(path)],
             stdin=theirs.fileno(),
-            stdout=subprocess.DEVNULL,
+            stdout=theirs.fileno() if answers else subprocess.DEVNULL,
             stderr=said.fileno(),
             env={},
             cwd="/",

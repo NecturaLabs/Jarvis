@@ -742,14 +742,15 @@ def engine_program_check(cfg: config.Config) -> _Checks:
     listed = len(cfg.webchat.engine_accounts)
     if cfg.webchat.engine != "rust" and not listed:
         return [], []
-    from jarvis_host.webchat import engine  # ruff: ignore[import-outside-top-level] - as above
+
+    from jarvis_host import enginelink  # ruff: ignore[import-outside-top-level] - as above
 
     who = "all accounts" if cfg.webchat.engine == "rust" else f"{listed} of the accounts"
     if cfg.webchat.engine == "rust" and listed:
         who = f"all accounts but {listed}"
-    path = engine.program(cfg.webchat)
+    path = enginelink.program(cfg.webchat.engine_program)
     what = f"the Rust engine for {who} in Jarvis Web"
-    return _program_check(what, path, engine.problem(path))
+    return _program_check(what, path, enginelink.problem(path))
 
 
 def tools_program_check(cfg: config.Config) -> _Checks:

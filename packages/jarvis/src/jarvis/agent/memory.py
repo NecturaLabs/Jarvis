@@ -8,7 +8,6 @@ from jarvis.agent.base import AgentBase
 from jarvis.agent.claims import newest_fit, whole_sentences
 from jarvis.agent.constants import (
     CLAIM_TRIES,
-    MAX_AUDIT_TEXT,
     MAX_LOOKED,
     PICTURES_OFF,
     PRIME_S,
@@ -19,6 +18,7 @@ from jarvis.agent.constants import (
 )
 from jarvis.agent.content import message_text
 from jarvis.agent.digest import is_summary, rendered, result_limit, summary_tokens
+from jarvis.failures import MAX_AUDIT_TEXT
 from jarvis.memory import SHED_TO, Conversation, Turn, fold_view, view_of
 from jarvis.model import ModelCancelledError, Thinking
 from jarvis.operations import REMEMBERED, Result

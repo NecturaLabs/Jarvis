@@ -16,7 +16,8 @@ from test_agent import Clock, ScriptedModel
 
 from jarvis import config
 from jarvis.agent import Hooks
-from jarvis.agent.constants import BY_EFFECT, PATH_ARG, PRINTS_PATHS
+from jarvis.agent.constants import PRINTS_PATHS
+from jarvis.callgate import BY_EFFECT, PATH_ARG
 from jarvis_host.pc.power import ACTIONS
 
 if TYPE_CHECKING:

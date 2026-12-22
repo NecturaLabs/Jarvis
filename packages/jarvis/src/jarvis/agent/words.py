@@ -19,7 +19,6 @@ from jarvis.agent.constants import (
     FAILED_REMINDER,
     LOOKED_REMINDER,
     LOOPED,
-    MAX_AUDIT_TEXT,
     MAX_CARRY_ON,
     MAYBE_DONE,
     MORE_THAN_DONE_REMINDER,
@@ -46,6 +45,7 @@ from jarvis.agent.endings import (
     with_status,
 )
 from jarvis.agent.longrun import AgentLongRun
+from jarvis.failures import MAX_AUDIT_TEXT
 from jarvis.jsonutil import obj, objs
 from jarvis.replyguard import Trimmed, trimmed
 from jarvis.sentences import looped_at

@@ -13,7 +13,8 @@ import pytest
 
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, StrataModel
-from jarvis_host.webchat.engine import BUILT, EngineSandbox, problem
+from jarvis_host.enginelink import BUILT, problem
+from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.sandbox import Sandbox, worker_command
 from jarvis_host.webchat.shell import BWRAP
 

@@ -16,7 +16,6 @@ from jarvis.agent.constants import (
     CARRY_ON,
     HEARD_JUST_BEFORE,
     HEARD_JUST_BEFORE_S,
-    MAX_AUDIT_TEXT,
     MAX_LOOK_UPS_KEPT,
     PRIME_S,
     STOPPED,
@@ -30,7 +29,6 @@ from jarvis.agent.content import (
     wrapped_data,
 )
 from jarvis.agent.endings import outcome_of
-from jarvis.agent.hooks import Hooks, audit_args
 from jarvis.agent.limits import call_name, tell_owner
 from jarvis.agent.steps import AgentSteps
 from jarvis.agent.turn import (
@@ -41,6 +39,7 @@ from jarvis.agent.turn import (
     kept_words,
     kept_work,
 )
+from jarvis.failures import MAX_AUDIT_TEXT, audit_args
 from jarvis.jsonutil import objs
 from jarvis.longterm.ops import SEARCH_NAME as MEMORY_SEARCH
 from jarvis.memory import NOTED, STEERED, Turn
@@ -55,6 +54,7 @@ from jarvis.policy import TRUSTED_ORIGINS, Origin
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
 
+    from jarvis.agent.hooks import Hooks
     from jarvis.operations import Request
     from jarvis.pictures import Picture
 
