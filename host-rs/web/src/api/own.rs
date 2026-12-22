@@ -27,6 +27,11 @@ impl Api {
         }
         let user = self.identity(asked)?;
         let user = user.as_ref();
+        if let Some(user) = user
+            && self.turns_away(&user.profile)?
+        {
+            return Ok(super::closed());
+        }
         let consented = match user {
             Some(user) => self.consent.accepted(&user.profile)?,
             None => false,

@@ -25,10 +25,10 @@ from front_program import needs_program, program
 
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
-from jarvis_host.webchat import front, webprefs
+from jarvis_host.webchat import front, maintenance, webprefs
 from jarvis_host.webchat.auth import AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
-from jarvis_host.webchat.devices import MAX_COMPUTERS
+from jarvis_host.webchat.devices import MAX_COMPUTERS, Tokens
 from jarvis_host.webchat.front import FrontServer
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
@@ -299,6 +299,17 @@ def _remember(side: Side, name: str, reply: str) -> None:
         side.kept["computer"] = found[1]
 
 
+def _gone(side: Side) -> Side:
+    """Leave a revoked account a computer that is still signed in, and remember its token."""
+    store = side.site.computers()
+    device, code = store.start("PC", "Linux", "1.0")
+    assert store.decide(code, "a session", side.kept["gone profile"], allow=True)
+    tokens = store.poll(device)
+    assert isinstance(tokens, Tokens)
+    side.kept["refresh_token"] = tokens.refresh
+    return side
+
+
 def _pin(side: Side) -> None:
     """Give each account and browser a last visit of its own, so that no list's order is luck."""
     with closing(sqlite3.connect(side.store.file, timeout=5)) as db, db:
@@ -347,6 +358,8 @@ ALLOW, REVOKE = "/api/access/allow", "/api/access/revoke"
 ACCOUNT, DEVICES, PREFS = "/api/accounts/", "/api/devices/", "/api/preferences"
 TOKEN = "/device/token"
 HANDED_ON = "handed on: "  # marks a step the Python server answers behind the program too
+CLOSED = "closed: "  # marks a step asked during maintenance, which turns it away
+RENEWAL = {"grant_type": "refresh_token", "refresh_token": "$refresh_token"}
 
 STEPS: list[tuple[str, Step]] = [
     # Who may ask at all.
@@ -489,7 +502,11 @@ STEPS: list[tuple[str, Step]] = [
     ("allow it", post(DEVICES + "allow", {"code": "$user_code"}, "tester")),
     ("it signs in", post(TOKEN, {"grant_type": GRANT, "device_code": "$device_code"}, origin="")),
     ("devices with it", get("/api/devices", "tester")),
-    ("it renews", post(TOKEN, {"grant_type": "refresh_token", "refresh_token": "$refresh_token"})),
+    ("it renews", post(TOKEN, RENEWAL)),
+    (CLOSED + "it renews", post(TOKEN, RENEWAL)),
+    (CLOSED + "me", get("/api/me", "tester")),
+    (CLOSED + "usage", get("/api/usage", "tester")),
+    (CLOSED + "revoke it", post(DEVICES + "revoke", {"id": "$computer"}, "tester")),
     ("accounts with it", get("/api/accounts", "owner")),
     (
         "pause it",
@@ -497,29 +514,32 @@ STEPS: list[tuple[str, Step]] = [
     ),
     (
         "it renews, paused",
-        post(TOKEN, {"grant_type": "refresh_token", "refresh_token": "$refresh_token"}),
+        post(TOKEN, RENEWAL),
     ),
+    (CLOSED + "it renews, paused", post(TOKEN, RENEWAL)),
     ("revoke it as another", post(DEVICES + "revoke", {"id": "$computer"}, "second")),
     ("revoke nothing", post(DEVICES + "revoke", {}, "tester")),
     ("revoke it", post(DEVICES + "revoke", {"id": "$computer"}, "tester")),
     (
         "it renews, revoked",
-        post(TOKEN, {"grant_type": "refresh_token", "refresh_token": "$refresh_token"}),
+        post(TOKEN, RENEWAL),
     ),
     *(
         (f"wrong code {number}", post(DEVICES + "allow", {"code": "BCDFGHJK"}, "second"))
         for number in range(6)
     ),
+    ("a computer of someone revoked", lambda side: post(TOKEN, RENEWAL)(_gone(side))),
     ("a third computer asks", post("/device/start", {}, origin="")),
     ("allow the third", post(DEVICES + "allow", {"code": "$user_code"}, "owner")),
     ("the third signs in", post(TOKEN, {"grant_type": GRANT, "device_code": "$device_code"})),
+    ("the third renews", post(TOKEN, RENEWAL)),
     (
         "the third signs out",
         post("/device/logout", {}, origin="", extra="Authorization: Bearer {access_token}\r\n"),
     ),
     (
         "the third again",
-        post(TOKEN, {"grant_type": "refresh_token", "refresh_token": "$refresh_token"}),
+        post(TOKEN, RENEWAL),
     ),
     ("devices of the tester", get("/api/devices", "tester")),
     ("revoke a browser", post(DEVICES + "revoke", {"id": "$other browser"}, "tester")),
@@ -585,17 +605,20 @@ def _kept(root: Path) -> dict[str, str]:
     return kept
 
 
+@pytest.mark.parametrize("closed", [False, True], ids=["open", "maintenance"])
 def test_every_step_of_an_account_is_the_same_on_both(
-    sides: tuple[Side, Side], providers: Providers
+    sides: tuple[Side, Side], providers: Providers, *, closed: bool
 ) -> None:
-    names = [name for name, _ in STEPS]
-    assert len(set(names)) == len(names)
+    assert len(dict(STEPS)) == len(STEPS)
+    for side in sides:  # what no reply tells a tester whom the site turns away
+        side.kept |= dict.fromkeys(("refresh_token", "computer", "other browser"), "none")
     for name, step in STEPS:
         replies: list[str] = []
         heard: list[list[tuple[str, ...]]] = []
         before = len(sides[1].handed_on)
         for side in sides:
             _pin(side)
+            maintenance.switch(side.site.root, closed=closed or name.startswith(CLOSED))
             providers.heard.clear()
             sent = side.send(step(side))
             head, _, body = sent.partition(b"\r\n\r\n")
@@ -610,7 +633,11 @@ def test_every_step_of_an_account_is_the_same_on_both(
         secrets = re.compile(r"code_verifier=[\w-]{64}")
         assert secrets.sub("", repr(heard[1])) == secrets.sub("", repr(heard[0])), name
         was_handed_on = len(sides[1].handed_on) > before
-        assert was_handed_on == name.startswith(HANDED_ON), name
+        # Whom a closed site turns away may be told so before the reason to hand it on is met.
+        is_turned_away = maintenance.WORDS in replies[0]
+        assert is_turned_away == name.startswith(CLOSED) or closed, name
+        if not (is_turned_away and name.startswith(HANDED_ON)):
+            assert was_handed_on == name.startswith(HANDED_ON), name
     python, rust = (_kept(side.site.root) for side in sides)
     assert rust == python
 

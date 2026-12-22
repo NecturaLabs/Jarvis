@@ -45,6 +45,8 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   does not read exactly as Python does, a damaged file or a busy database, it hands on the same bytes, as
   long as nothing has changed. If a request fails after a change, its connection ends without an answer, as
   in the Python server.
+- During maintenance the program turns the same people away in the same words. It looks for the site's
+  `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client
   secret in the first message over the private socket pair, never in its arguments or environment.
 - For each request it hands on, the program sends the Python server one end of a new socket pair.

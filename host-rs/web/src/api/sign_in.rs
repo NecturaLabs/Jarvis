@@ -233,6 +233,8 @@ impl Api {
             }
             let words = if !self.consent.accepted(&profile)? {
                 TEXTS.at("terms").words()
+            } else if self.turns_away(&profile)? {
+                super::MAINTENANCE
             } else if self.usage.paused(&profile)? {
                 TEXTS.at("paused").words()
             } else {

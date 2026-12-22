@@ -43,6 +43,10 @@ const TERMS_FIRST: &str = jarvis_contracts::TEXTS
     .at("service")
     .at("terms_first")
     .words();
+const MAINTENANCE: &str = jarvis_contracts::TEXTS
+    .at("service")
+    .at("maintenance")
+    .words();
 
 /// An answer, without the headers every answer has.
 #[derive(Debug)]
@@ -246,6 +250,8 @@ pub struct Api {
     usage: Usage,
     settings: Choices,
     profiles: PathBuf,
+    /// Is there while the site serves its owners alone.
+    maintenance: PathBuf,
     discord: Option<Provider>,
     google: Option<Provider>,
     exchange: Exchange,
@@ -279,6 +285,7 @@ impl Api {
             },
             settings: accounts.settings,
             profiles: accounts.profiles,
+            maintenance: accounts.maintenance,
             exchange: Exchange::new(
                 &accounts.certificates,
                 accounts.user_agent,
@@ -330,6 +337,9 @@ impl Api {
                     let terms = json!({"error": TERMS_FIRST, "terms": true});
                     return Ok(Said::json(StatusCode::FORBIDDEN, &terms));
                 }
+                if self.turns_away(&user.profile)? {
+                    return Ok(closed());
+                }
                 answer(self, &asked, &user)
             }
         }
@@ -343,6 +353,11 @@ impl Api {
         }
         let user = self.access.session(&session)?;
         Ok(user.filter(|user| self.provider(user.provider()).is_some()))
+    }
+
+    /// Whether an account is refused because the site is closed for maintenance.
+    fn turns_away(&self, profile: &str) -> anyhow::Result<bool> {
+        Ok(self.maintenance.exists() && !self.access.is_owner(profile)?)
     }
 
     fn provider(&self, name: &str) -> Option<&Provider> {
@@ -379,6 +394,11 @@ impl Api {
             .after_change()?;
         Ok(())
     }
+}
+
+/// What someone is told whom the site turns away for now.
+fn closed() -> Said {
+    Said::error(StatusCode::SERVICE_UNAVAILABLE, MAINTENANCE)
 }
 
 /// What the page calls an account: it says nothing of whose it is or where it is kept.

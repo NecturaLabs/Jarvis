@@ -56,7 +56,7 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/web/src/link.rs.
-PROTOCOL: Final = 3
+PROTOCOL: Final = 4
 NAME: Final = "jarvis-web"
 BUILT = hostprogram.BUILT / NAME
 REQUEST: Final = b"request"  # what comes with the socket of one
@@ -233,6 +233,7 @@ def _accounts(site: Site) -> dict[str, object] | None:
         "consent": str(site.terms().file.absolute()),
         "devices": str(site.computers().file.absolute()),
         "usage": str(usage.file.absolute()),
+        "maintenance": str((site.root / maintenance.FILE).absolute()),
         "terms": TERMS_VERSION,
         "limits": usage.limits.model_dump(),
         "settings": webprefs.CHOICES,
