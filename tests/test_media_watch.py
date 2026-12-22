@@ -24,6 +24,7 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.policy import Origin
+from jarvis_host.audioerror import SpeechServerError
 from jarvis_host.media import watch
 from jarvis_host.media.watch import (
     FRAMES,
@@ -171,7 +172,7 @@ class _Programs:
 def _watcher(
     tmp_path: Path,
     programs: _Programs,
-    heard: list[float] | None = None,
+    heard: list[float] | Callable[[bytes, float], str] | None = None,
     swap: Callable[[Path], None] | None = None,
     single: Callable[[Path], bool] = lambda _path: True,
 ) -> tuple[Watcher, list[str]]:
@@ -195,14 +196,14 @@ def _watcher(
         return path
 
     def transcribe(pcm: bytes, timeout_s: float) -> str:
-        if heard is not None:
+        if isinstance(heard, list):
             heard.append(timeout_s)
         return f"words for {len(pcm) // 2 // SAMPLE_RATE} seconds"
 
     made = Watcher(
         admit,
         readable,
-        transcribe,
+        transcribe if heard is None or isinstance(heard, list) else heard,
         run=programs,
         proxy=_Proxy,  # ty: ignore[invalid-argument-type] - a stand-in
         work=lambda: tmp_path / "state" / "video",
@@ -624,6 +625,34 @@ def test_a_watch_another_process_holds_is_told_to_ask_again_after_it(tmp_path: P
     assert programs.calls == []
     result = _op(watcher).run({"source": str(_file(tmp_path))})  # free again
     assert "Video file talk.mp4" in result.text
+
+
+@pytest.mark.parametrize(
+    ("missed", "asked", "said"),
+    [
+        ({1}, 3, "] (this part could not be transcribed)"),
+        ({0, 1, 2}, 2, "[0:00] (nothing from here on could be transcribed)"),
+    ],
+    ids=["one piece", "one after another"],
+)
+def test_a_video_is_not_tried_to_its_end_when_nothing_can_hear_it(
+    tmp_path: Path, missed: set[int], asked: int, said: str
+) -> None:
+    tries: list[float] = []
+
+    def transcribe(_pcm: bytes, timeout_s: float) -> str:
+        tries.append(timeout_s)
+        if len(tries) - 1 in missed:
+            msg = "the speech server gave no transcript: ReadTimeout"
+            raise SpeechServerError(msg)
+        return "words"
+
+    watcher, _ = _watcher(tmp_path, _Programs(probe=_probe(300.0)), transcribe)
+    told = str(_op(watcher).run({"source": str(_file(tmp_path))}))
+
+    assert len(tries) == asked  # of the three pieces the stand-in's sound has
+    assert said in told
+    assert told.count("be transcribed)") == 1
 
 
 def test_a_stopped_request_stops_transcribing(tmp_path: Path) -> None:

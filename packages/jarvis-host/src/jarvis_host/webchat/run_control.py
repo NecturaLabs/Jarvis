@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from jarvis import config
 from jarvis.transcript import SUFFIX, thaw_transcript
+from jarvis_host.webchat import maintenance
 from jarvis_host.webchat.chat import (
     ChatBusyError,
     ChatDrainingError,
@@ -704,4 +705,6 @@ def queue_refusal(site: Site, profile: str, key: str, owner: bool) -> str:  # ru
         user = store.session_by_key(key) if key else None
         if user is None or user.profile != profile or (owner and not user.owner):
             return "Browser session changed. Send the message again from this session."
+    if maintenance.turns_away(site, profile):
+        return maintenance.WORDS
     return site.usage_store().usage(profile).refusal(time.time()) or ""

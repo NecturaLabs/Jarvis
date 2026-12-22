@@ -1,6 +1,7 @@
 import * as React from "react";
 import { ChevronUp } from "lucide-react";
 import { numberFormat } from "@/lib/api";
+import { isOffline, MAINTENANCE, OFFLINE } from "@/lib/connection";
 import { contextShare } from "@/lib/runWords";
 import type { ContextState, ServiceStatus } from "@/types";
 import { Button } from "./ui/button";
@@ -14,6 +15,29 @@ export function serviceLabel(status: ServiceStatus | null) {
   if (line.waiting > 0) return "Queueing";
   if (line.running >= line.slots) return "At capacity";
   return "Available";
+}
+
+/** The service's state for someone about to sign in, and for `/status`. */
+export function deriveStatus(s: ServiceStatus | null): {
+  state: "up" | "partial" | "down" | "unknown";
+  label: string;
+  detail: string;
+} {
+  if (!s && isOffline()) return { state: "down", label: "Offline", detail: OFFLINE };
+  if (!s || s.maintenance) return { state: s ? "partial" : "down", label: "Under maintenance", detail: MAINTENANCE };
+  if (s.model && s.line) {
+    const label = serviceLabel(s);
+    if (label === "Starting") return { state: "partial", label, detail: "Jarvis is loading its model." };
+    if (label === "Unavailable") {
+      return { state: "partial", label, detail: "Jarvis can’t answer right now." };
+    }
+    const { running, slots, waiting } = s.line;
+    return {
+      state: "up", label,
+      detail: `Answering ${running} of ${slots} requests at once. ${waiting} waiting.`,
+    };
+  }
+  return { state: "unknown", label: "Checking…", detail: "Checking Jarvis…" };
 }
 
 function Details({ label, heading, title, trigger, children }: {

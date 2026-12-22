@@ -14,6 +14,7 @@ function rig({ mic = null as Error | null, session = null as Error | null } = {}
     states: [] as HandsFreeState[],
     woken: 0,
     lost: 0,
+    why: undefined as string | undefined,
     asked: [] as Heard[],
     fed: [] as Piece[],
     resets: 0,
@@ -27,7 +28,7 @@ function rig({ mic = null as Error | null, session = null as Error | null } = {}
     onWords: (_words: string) => {},
     onFinal: (_heard: Heard) => {},
     onCancelled: () => {},
-    onLost: () => {},
+    onLost: (_why?: string) => {},
     onFail: () => {},
   };
   const listening = new HandsFree(
@@ -53,7 +54,10 @@ function rig({ mic = null as Error | null, session = null as Error | null } = {}
       state: (state) => void log.states.push(state),
       woken: () => void log.woken++,
       asked: (heard) => void log.asked.push(heard),
-      lost: () => void log.lost++,
+      lost: (why) => {
+        log.lost++;
+        log.why = why;
+      },
     },
   );
   return {
@@ -64,7 +68,7 @@ function rig({ mic = null as Error | null, session = null as Error | null } = {}
     wake: () => cb.onWake(),
     words: (w: string) => cb.onWords(w),
     finish: (h: Heard) => cb.onFinal(h),
-    lostTurn: () => cb.onLost(),
+    lostTurn: (why?: string) => cb.onLost(why),
   };
 }
 const last = (states: HandsFreeState[]) => states.at(-1);
@@ -174,6 +178,14 @@ test("a lost dictation reports lost and returns to listening", async () => {
   lostTurn();
   expect(log.lost).toBe(1);
   expect(last(log.states)).toEqual({ kind: "listening" });
+});
+
+test("a lost dictation passes on why the server says it was lost", async () => {
+  const { listening, log, wake, lostTurn } = rig();
+  await listening.start();
+  wake();
+  lostTurn("Speech is unavailable.");
+  expect(log.why).toBe("Speech is unavailable.");
 });
 
 test("SileroVadStream maintains context and recurrent state across chunks", async () => {

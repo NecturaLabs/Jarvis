@@ -59,7 +59,12 @@ def pinned_bytes(audio: config.AudioConfig) -> int:
 
 
 def speech_model_file(audio: config.AudioConfig) -> Path | None:
-    """Return the file Voxtype reads the speech model from, or None when Jarvis cannot tell."""
+    """Return the file Voxtype reads the speech model from; None when Jarvis cannot tell.
+
+    None too with `audio.speech_server` set: Voxtype then transcribes nothing for Jarvis.
+    """
+    if audio.speech_server:
+        return None
     from jarvis_host.audio import model_file  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
     return model_file(audio.transcribe_engine, audio.transcribe_model)

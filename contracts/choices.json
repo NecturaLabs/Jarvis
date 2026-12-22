@@ -185,6 +185,7 @@
     "invalid_token",
     "terms",
     "paused",
+    "maintenance",
     "usage_limit",
     "busy",
     "upstream"

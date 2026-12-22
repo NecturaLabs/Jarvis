@@ -22,12 +22,16 @@ type State = Literal["available", "degraded", "unavailable"]
 CHECK_EVERY_S: Final = 15.0
 
 
-def public_status(chat: ChatService) -> dict[str, object]:
-    """Report, to anyone, whether Jarvis can answer now: no names, paths or profiles."""
+def public_status(chat: ChatService, *, closed: bool = False) -> dict[str, object]:
+    """Report, to anyone, whether Jarvis can answer now: no names, paths or profiles.
+
+    `closed` says that only the owner is served for now (`maintenance`).
+    """
     status = chat.model_status()
     line = chat.line("")
     return {
         "online": True,
+        "maintenance": closed,
         "model": {"reachable": status.reachable, "state": status.state},
         "line": {key: line[key] for key in ("slots", "running", "waiting")},
         "speech": chat.speech is not None,

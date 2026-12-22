@@ -1,6 +1,7 @@
 """Serve Jarvis Chat or manage its tester allowlist."""
 
 import argparse
+import logging
 import os
 import signal
 import threading
@@ -12,10 +13,11 @@ from urllib.parse import urlsplit
 from jarvis import config
 from jarvis_host import services
 from jarvis_host.app import strata_model, switched_off
-from jarvis_host.webchat import front
+from jarvis_host.webchat import engine, front
 from jarvis_host.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, OAuthProvider
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.coldstore import start_sweeper
+from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.images import sweep
 from jarvis_host.webchat.profile import SpotifyLink
@@ -32,6 +34,7 @@ from jarvis_host.webchat.workspaces import Workspaces
 if TYPE_CHECKING:
     from jarvis.config_webchat import WebchatConfig
 
+LOG = logging.getLogger(__name__)
 MAX_PORT = 65535
 MAX_SLOTS = 8
 MAX_COMMAND_S = 3600  # the longest one command may be allowed to run (the worker checks it too)
@@ -288,6 +291,29 @@ def resume_cut_runs(site: Site, store: AuthStore, state_dir: Path) -> None:
         print(f"Resumed {resumed} run(s) a restart cut.", flush=True)
 
 
+def with_engine(
+    sandbox: Sandbox, settings: WebchatConfig, store: AuthStore
+) -> Sandbox | EngineSandbox:
+    """Let the Rust engine answer whom `[webchat]` names; without a usable one, Python answers."""
+    others: set[str] = set()
+    for account in settings.engine_accounts:
+        try:
+            found = store.profiles_of(account)
+        except ValueError:
+            found = []
+        if not found:
+            LOG.warning("[webchat] engine_accounts names an account that has not signed in.")
+        others.update(found)
+    path = engine.program(settings)
+    why = engine.problem(path)
+    if settings.engine == "python" and not others and why:
+        return sandbox  # with a usable engine, a request it began before a restart goes on
+    if why:
+        LOG.error("The Rust engine does not answer: %s. The Python worker does.", why)
+        return sandbox
+    return EngineSandbox(sandbox, path, settings.engine, frozenset(others))
+
+
 def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: AuthStore) -> None:
     scheme = "https" if args.https or args.tls_cert or args.tls_key else "http"
     loopback = f"{scheme}://127.0.0.1:{args.port}"
@@ -321,6 +347,8 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
         if disks
         else None
     )
+    if sandbox is not None:
+        sandbox = with_engine(sandbox, cfg.webchat, store)
     key = services.read_key(cfg)
     if not key:
         parser.error("The installed Jarvis configuration has no Strata key.")

@@ -4,7 +4,8 @@ The server is whisper.cpp's own `whisper-server` (`docs/speech-server.md`), whic
 loaded: a request takes a few tenths of a second, where Voxtype loads the model for every one. It
 has no password, so it must admit only this PC, and no encryption, so `audio.speech_server` takes
 only an address on this PC or in Tailscale's range, and the latter is reached through Tailscale's
-own link or not at all. When it does not answer, Voxtype transcribes here instead.
+own link or not at all. While it is set it alone turns speech into text: what it does not hear is
+not heard.
 """
 
 import functools
@@ -15,6 +16,7 @@ import math
 import socket
 import threading
 import time
+from concurrent.futures import Future, wait
 from typing import TYPE_CHECKING
 
 import httpx
@@ -24,7 +26,7 @@ from jarvis.addresses import loopback
 from jarvis.jsonutil import obj
 from jarvis_host.audio.base import RATE
 from jarvis_host.audio.stt import is_phantom, stop_asked, write_wav
-from jarvis_host.audioerror import AudioError, AudioProgramStoppedError
+from jarvis_host.audioerror import AudioProgramStoppedError, SpeechServerError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -33,11 +35,19 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-CONNECT_S = 0.5  # a machine that is off costs a request this long, once in `REST_S`
-READ_S = 5.0  # an answer takes under two seconds; one this late is better made here
+CONNECT_S = 0.5  # a machine that is off costs each try this long
+# The server hears one recording at a time, in under two seconds each. This long covers a wait
+# behind the eight the web chat may be dictating and a video's part, or for a server just started:
+# nothing else can hear a recording, so giving up early only loses its words.
+READ_S = 20.0
 READ_PER_S = 0.1  # more time for each second of sound
+AGAIN_S = 0.5  # the pause before a recording is sent a second time
+STOP_POLL_S = 0.05  # how often a wait for an answer looks whether the run was stopped
+# Live words and the wake word's ping are made again soon, so a server that is off or stuck must
+# not hold up the recordings behind them.
+PASSING_READ_S = 5.0
+PASSING_REST_S = 5.0  # how long after a failure none of them is made
 ANSWER_BYTES = 1_000_000  # far more than half a minute of words takes
-REST_S = 30.0  # how long a server that failed is not asked again
 WINDOW_S = 30  # what Whisper hears at once; a longer recording is sent in parts
 PART_S = 25  # a part's length before its end moves to a quiet moment, at most
 CUT_S = 5  # how far it may move
@@ -65,19 +75,37 @@ def parts(samples: NDArray[np.int16]) -> list[NDArray[np.int16]]:
     return [*found, samples]
 
 
-def _check_stop() -> None:
-    """Give up when the run was stopped.
+def _unless_stopped[T](ask: Callable[[], T], check_stop: Callable[[], None]) -> T:
+    """Return what `ask` does, or stop waiting for it once `check_stop` raises.
 
-    Raises:
-        AudioProgramStoppedError: it was.
+    It runs on a thread of its own, since a socket being read can't be told to give up: a stopped
+    one is left to end by itself, its answer dropped.
     """
-    if stop_asked():
-        msg = "the transcription was stopped: its speech went on"
-        raise AudioProgramStoppedError(msg)
+    check_stop()
+    answer: Future[T] = Future()
+
+    # Each side drops the future once it has a failure: the failure holds their frames, and the
+    # cycle would keep its connection open until the garbage collector came round.
+    def run(answer: Future[T]) -> None:
+        try:
+            answer.set_result(ask())
+        except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - raised again by the caller
+            answer.set_exception(exc)
+            del answer
+
+    threading.Thread(
+        target=run, args=(answer,), name="jarvis-speech-server-ask", daemon=True
+    ).start()
+    try:
+        while not wait([answer], STOP_POLL_S).done:
+            check_stop()
+        return answer.result()
+    finally:
+        del answer
 
 
-class SpeechServerError(AudioError):
-    """The speech server gave no transcript: the request is transcribed on this PC."""
+class _ServerFaultError(ValueError):
+    """The server answered that it failed (5xx)."""
 
 
 @functools.cache
@@ -85,7 +113,7 @@ def speech_server(url: str) -> SpeechServer | None:
     """Return the server at `url` (`audio.speech_server`), None when that is empty.
 
     One per address in this process, so what one caller learns of a server that is off spares the
-    others the wait.
+    others' small calls the wait.
     """
     return SpeechServer(url) if url else None
 
@@ -99,16 +127,38 @@ class SpeechServer:
         *,
         transport: httpx.BaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
+        pause: Callable[[float], None] = time.sleep,
     ) -> None:
-        """Ask the server at `url` (`audio.speech_server`); the other two are for tests."""
+        """Ask the server at `url` (`audio.speech_server`); the other three are for tests."""
         super().__init__()
         self._url = url
         self._transport = transport
         self._clock = clock
+        self._pause = pause
         self._rests_until = float("-inf")
+        self._ended = threading.Event()
+
+    def stop(self) -> None:
+        """End every wait for the server, and ask it nothing more: this process is ending."""
+        self._ended.set()
+
+    def _check_stop(self) -> None:
+        """Give up when the run was stopped, or the process is ending.
+
+        Raises:
+            AudioProgramStoppedError: it was, or it is.
+        """
+        if stop_asked() or self._ended.is_set():
+            msg = "the transcription was stopped: its speech went on, or Jarvis is ending"
+            raise AudioProgramStoppedError(msg)
 
     def transcribe(
-        self, samples: NDArray[np.int16], languages: Sequence[str] = (), prompt: str = ""
+        self,
+        samples: NDArray[np.int16],
+        languages: Sequence[str] = (),
+        prompt: str = "",
+        *,
+        passing: bool = False,
     ) -> str:
         """Return what `samples` say, in one of `languages` (none: any, as Whisper detects it).
 
@@ -116,42 +166,84 @@ class SpeechServer:
         Speech that Whisper takes for another language is heard again in the first of `languages`.
         `prompt` hints Whisper with words to expect. Whisper's full window is always used: a
         shorter one makes it repeat itself. Inside a `stoppable` block that was stopped the words
-        are dropped (`AudioProgramStoppedError`) and nothing more is sent; a part itself is too
-        short to be worth cutting.
+        are dropped (`AudioProgramStoppedError`) at once and nothing more is sent.
+
+        A part whose connection fails or breaks off, or that gets a 5xx, is sent once more after
+        `AGAIN_S`; one whose answer takes too long is not. A `passing` call, one that another soon
+        replaces (live words, the wake word's ping), is tried once, waited for less, and not made
+        for `PASSING_REST_S` after a failure.
 
         Raises:
-            SpeechServerError: no transcript came back, or the server failed a moment ago.
+            SpeechServerError: no transcript came back, or a `passing` call was not made.
         """
-        if self._clock() < self._rests_until:
+        if passing and self._clock() < self._rests_until:
             msg = "the speech server did not answer a moment ago"
             raise SpeechServerError(msg)
         heard: list[str] = []
         sound = parts(samples)
         for part in sound:
             try:
-                text = self._words(part, languages, prompt)
+                text = self._words(part, languages, prompt, passing=passing)
             except (httpx.HTTPError, ValueError) as exc:
-                self._rests_until = self._clock() + REST_S
+                self._rests_until = self._clock() + PASSING_REST_S
                 msg = f"the speech server gave no transcript: {type(exc).__name__}"
                 raise SpeechServerError(msg) from exc
-            _check_stop()
+            self._check_stop()
             # For a stretch of quiet Whisper writes a full stop, or a phrase such as "Thank you.".
             if any(map(str.isalnum, text)) and not (len(sound) > 1 and is_phantom(text)):
                 heard += text.split()
         return " ".join(heard)
 
-    def _words(self, samples: NDArray[np.int16], languages: Sequence[str], prompt: str) -> str:
+    def _words(
+        self,
+        samples: NDArray[np.int16],
+        languages: Sequence[str],
+        prompt: str,
+        *,
+        passing: bool,
+    ) -> str:
         """Return what one part says, heard again in the first language if taken for another."""
         pinned = languages[0] if len(languages) == 1 else "auto"
         several = len(languages) > 1
-        text, spoken = self._ask(samples, pinned, prompt, tell_language=several)
+        ask = functools.partial(self._answered, samples, prompt=prompt, passing=passing)
+        text, spoken = ask(pinned, tell_language=several)
         if several and spoken and spoken not in languages:
-            _check_stop()
-            text, _ = self._ask(samples, languages[0], prompt)
+            text, _ = ask(languages[0])
         return text
 
-    def wake(self, otherwise: Callable[[], object]) -> threading.Thread:
-        """Have the server ready for a request being said; run `otherwise` if it does not answer.
+    def _answered(
+        self,
+        samples: NDArray[np.int16],
+        language: str,
+        *,
+        prompt: str,
+        passing: bool,
+        tell_language: bool = False,
+    ) -> tuple[str, str]:
+        """Return what `_ask` does, asked a second time when that can mend it.
+
+        Raises:
+            httpx.TransportError: the connection failed and it is not tried again.
+            _ServerFaultError: the server failed and it is not tried again.
+        """
+        ask = functools.partial(
+            self._ask,
+            samples,
+            language,
+            prompt,
+            read_s=PASSING_READ_S if passing else READ_S,
+            tell_language=tell_language,
+        )
+        try:
+            return _unless_stopped(ask, self._check_stop)
+        except (httpx.TransportError, _ServerFaultError) as exc:
+            if passing or isinstance(exc, httpx.ReadTimeout | httpx.WriteTimeout):
+                raise
+        self._pause(AGAIN_S)
+        return _unless_stopped(ask, self._check_stop)
+
+    def wake(self) -> threading.Thread:
+        """Have the server ready for a request being said.
 
         It is sent half a second of silence, on a thread of its own (returned): a graphics card
         left idle for a few seconds takes 0.2 to 0.4 s longer over its next recording.
@@ -159,10 +251,11 @@ class SpeechServer:
 
         def ping() -> None:
             try:
-                self.transcribe(np.zeros(RATE // 2, np.int16), ["en"])
+                self.transcribe(np.zeros(RATE // 2, np.int16), ["en"], passing=True)
             except SpeechServerError as exc:
-                log.warning("%s; the next request is transcribed on this PC", exc)
-                otherwise()
+                log.warning("%s", exc)
+            except AudioProgramStoppedError:
+                log.debug("the speech server was not woken: Jarvis is ending")
 
         thread = threading.Thread(target=ping, name="jarvis-speech-server-wake", daemon=True)
         thread.start()
@@ -198,6 +291,7 @@ class SpeechServer:
         language: str,
         prompt: str,
         *,
+        read_s: float,
         tell_language: bool = False,
     ) -> tuple[str, str]:
         """Return the words and, with `tell_language`, its code ("" when the server does not say).
@@ -215,7 +309,7 @@ class SpeechServer:
             "no_timestamps": "true",
             "response_format": "verbose_json" if tell_language else "json",
         } | ({"prompt": prompt} if prompt else {})
-        allowed_s = READ_S + len(samples) / RATE * READ_PER_S
+        allowed_s = read_s + len(samples) / RATE * READ_PER_S
         give_up = self._clock() + allowed_s
         body = bytearray()
         with (
@@ -229,7 +323,7 @@ class SpeechServer:
         ):
             if answer.status_code != httpx.codes.OK:
                 msg = f"HTTP {answer.status_code}"
-                raise ValueError(msg)
+                raise (_ServerFaultError if answer.is_server_error else ValueError)(msg)
             # httpx's own timeout starts again with every byte that comes.
             for piece in answer.iter_bytes():
                 body += piece

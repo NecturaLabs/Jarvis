@@ -248,8 +248,13 @@ class ToolProgram:
     def _give_up(self, why: str) -> None:
         self._given_up = _as_it_is(self._path)
         self._crashes.clear()
-        LOG.error(
-            "The tool program is not used until it is built again or Jarvis starts again: %s.", why
+        # Most installs never built it, and the doctor says so: only one that is there, or that
+        # the settings name, has failed.
+        failed = self._path != BUILT or self._path.exists()
+        LOG.log(
+            logging.ERROR if failed else logging.INFO,
+            "The tool program is not used until it is built again or Jarvis starts again: %s.",
+            why,
         )
 
     def _listen(self, running: _Running, reader: BinaryIO) -> None:

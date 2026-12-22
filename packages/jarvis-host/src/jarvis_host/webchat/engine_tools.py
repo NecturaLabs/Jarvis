@@ -1,0 +1,303 @@
+"""The tools the Rust engine leaves to this server, run in a second sandbox of the same profile.
+
+Web search, memory, documents and the rest need the network or the profile's files, which the
+engine's sandbox does not have. `toolhost` runs them as the Python worker does, in the worker's
+own sandbox. It is started once for a request, when first needed, and ends with it. What it says
+is data, as a worker's lines are: it runs only the calls it was given, its questions are answered by
+this server's own record of the request, and every other line passes the checks of a worker's line.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import os
+import queue
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from datetime import datetime
+from hashlib import sha256
+from typing import TYPE_CHECKING, Any, Final
+
+from jarvis.agent.longrun import heard_row
+from jarvis.jsonutil import obj, objs
+from jarvis.model import ModelCancelledError
+from jarvis_host.webchat.sandbox import WRITE_S, ended, open_sandbox, write_within
+from jarvis_host.webchat.workspaces import WorkspaceError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+    from pathlib import Path
+
+    from jarvis.operations import Heard, Request
+    from jarvis_host.webchat.sandbox import Process
+
+log = logging.getLogger(__name__)
+
+START_S: Final = 60.0  # to start Python and read the profile's settings
+END_S: Final = 1.0
+DESCRIBED: Final = 64  # profiles whose tools and instructions are remembered
+LONGEST: Final = 16 * 1024 * 1024
+REQUEST_ONLY: Final = frozenset({"words", "run_id", "sites", "web_state", "describe", "began"})
+MOST_WAITING: Final = 8  # calls of one request; the engine makes one at a time
+FINISH_S: Final = 60.0  # to compare a finished site and ask the model once whether it is done
+
+
+@dataclass(slots=True)
+class Described:
+    """What the profile's Jarvis is told and may do, remembered until something of it changes."""
+
+    kept: OrderedDict[str, dict[str, Any]] = field(default_factory=OrderedDict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def find(self, key: str) -> dict[str, Any] | None:
+        """Return what was said for `key`."""
+        with self.lock:
+            if key in self.kept:
+                self.kept.move_to_end(key)
+            return self.kept.get(key)
+
+    def keep(self, key: str, said: dict[str, Any]) -> None:
+        """Remember it, and forget the one unused longest."""
+        with self.lock:
+            self.kept[key] = said
+            while len(self.kept) > DESCRIBED:
+                self.kept.popitem(last=False)
+
+
+def fingerprint(profile: Path, setup: Mapping[str, object]) -> str:
+    """Return a mark that changes with the day, the server's settings and the profile's files."""
+    marks: list[object] = [profile.name, datetime.now().astimezone().date().isoformat()]
+    marks.append({k: v for k, v in setup.items() if k not in REQUEST_ONLY})
+    state = profile / "state" / "jarvis"
+    files = [*(profile / "config").rglob("*"), *(state.iterdir() if state.is_dir() else ())]
+    for file in sorted(files):
+        if file.suffix in {".jsonl", ".lock", ".log"} or not file.is_file():
+            continue
+        found = file.stat()
+        marks.append([str(file.relative_to(profile)), found.st_mtime_ns, found.st_size])
+    return sha256(json.dumps(marks, sort_keys=True, default=str).encode()).hexdigest()
+
+
+@dataclass(slots=True)
+class HostTools:
+    """One request's tool host, seen from the server. `results` is read by the request's thread."""
+
+    command: Callable[[], list[str]]
+    setup: dict[str, object]
+    scope: Callable[[], tuple[str, dict[str, str]]]  # what the user's words allow
+    verify: Callable[[str], bool]  # whether a reply says that all of a site is done
+    wake: Callable[[], None] = lambda: None  # tells the request's thread to look here
+    names: frozenset[str] = frozenset()  # the tools it was offered with
+    relayed: queue.SimpleQueue[bytes] = field(default_factory=queue.SimpleQueue)
+    results: queue.SimpleQueue[tuple[str, str, dict[str, object]]] = field(
+        default_factory=queue.SimpleQueue
+    )
+    _process: Process | None = None
+    _ready: threading.Event = field(default_factory=threading.Event)
+    _said: dict[str, Any] = field(default_factory=dict[str, Any])
+    _asked: dict[str, tuple[str, str]] = field(default_factory=dict[str, tuple[str, str]])
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+    _writing: threading.Lock = field(default_factory=threading.Lock)
+    _finished: queue.SimpleQueue[dict[str, Any] | None] = field(default_factory=queue.SimpleQueue)
+    _verified: bool = False
+    _gone: bool = False  # it ended: what is asked now gets no answer
+
+    @property
+    def running(self) -> bool:
+        """Whether the host was needed so far."""
+        return self._process is not None
+
+    def describe(self) -> dict[str, Any]:
+        """Start the host and return the instructions and tools it offers.
+
+        Raises:
+            WorkspaceError: it did not start.
+        """
+        self.setup["describe"] = True
+        self._started()
+        if not self._ready.wait(START_S) or not self._said:
+            raise WorkspaceError
+        return self._said
+
+    def _started(self) -> None:
+        if self._process is not None:
+            return
+        process = self._process = open_sandbox(self.command())
+        if process.stdin is None:
+            raise WorkspaceError
+        os.set_blocking(process.stdin.fileno(), False)
+        threading.Thread(
+            target=self._read, args=(process,), name="jarvis-web-tools", daemon=True
+        ).start()
+        self.write(self.setup)
+
+    def write(self, message: Mapping[str, object]) -> None:
+        """Send one message."""
+        self.write_line(json.dumps(message, ensure_ascii=False).encode() + b"\n")
+
+    def write_line(self, line: bytes) -> None:
+        """Send one line; a host that does not read its input is ended."""
+        process = self._process
+        if process is None or process.stdin is None:
+            return
+        with self._writing:
+            try:
+                if not write_within(process.stdin.fileno(), line, WRITE_S):
+                    process.kill()
+            except OSError, ValueError:
+                pass  # it ended: `_read` tells
+
+    def start(
+        self, question: str, call: Mapping[str, object], heard: list[Heard], request: Request
+    ) -> None:
+        """Run a call. Its result, or that nobody knows it, comes in `results`.
+
+        `heard` is the outside text of `request` that the tools do not know yet, by this server's
+        record. It is emptied once they are told.
+
+        Raises:
+            WorkspaceError: more calls wait than the engine ever makes at once.
+        """
+        name = str(call.get("name", ""))
+        with self._lock:
+            if len(self._asked) >= MOST_WAITING:
+                raise WorkspaceError
+            self._asked[question] = (str(call.get("call") or ""), name)
+        if name not in self.names:
+            self._over(question, _failed("Not run: there is no such tool.", started=False))
+            return
+        self._started()
+        with self._lock:
+            gone = self._gone
+        if gone:  # a call begun before it ended is answered by `_read`
+            self._over(question, _failed("Not run: the tools ended early.", started=False))
+            return
+        asked = {"id": question, "name": name, "args": call.get("args")}
+        marks = {
+            "outside": sorted(request.outside),
+            "first": request.first_outside,
+            "lost": sorted(request.lost_sources),
+        }
+        self.write(
+            {"call": {**asked, "heard": [heard_row(text) for text in heard], "marks": marks}}
+        )
+        heard.clear()
+
+    def added(self, words: str) -> None:
+        """Tell the host what the user added: a place named in it is the user's."""
+        self.setup["words"] = f"{self.setup.get('words', '')}\n{words}"
+        self.write({"words": words})
+
+    def cancel(self, question: str) -> None:
+        """Have a call stop: the host runs one at a time."""
+        if question in self._asked:
+            self.stop()
+
+    def stop(self) -> None:
+        """Have whatever runs there stop."""
+        if self._asked:
+            self.write({"stop": True})
+
+    def finish(self, reply: str, *, complete: bool, site: bool) -> None:
+        """Have the host say how its work went and, with `site`, what becomes of one it built.
+
+        `finished` returns it.
+        """
+        self._started()
+        self.write({"finish": reply, "complete": complete, "site": site})
+
+    def finished(self, seconds: float) -> dict[str, Any] | None:
+        """Return what `finish` came to, or None while it is not known after `seconds`.
+
+        Raises:
+            WorkspaceError: the host ended first.
+        """
+        try:
+            said = self._finished.get(timeout=seconds)
+        except queue.Empty:
+            return None
+        if said is None:
+            raise WorkspaceError
+        return said
+
+    def close(self) -> None:
+        """End the host, and with its sandbox all it started."""
+        process = self._process
+        if process is None:
+            return
+        self.write({"stop": True})
+        with self._writing:
+            if process.stdin is not None and not process.stdin.closed:
+                with contextlib.suppress(OSError):
+                    process.stdin.close()
+        ended(process, END_S)
+
+    def _read(self, process: Process) -> None:
+        output = process.stdout
+        try:
+            while output is not None and (line := output.readline(LONGEST)):
+                self._line(line)
+        except ValueError, OSError, ModelCancelledError:
+            log.warning("The tools of a web request sent a line that is not theirs.")
+            process.kill()
+        finally:
+            if output is not None:
+                output.close()
+            self._ready.set()
+            self._finished.put(None)
+            with self._lock:
+                self._gone = True
+                left = list(self._asked)
+            for question in left:  # nobody knows what became of them
+                self._over(
+                    question,
+                    _failed("The tools ended early. What this call did is unknown.", started=True),
+                )
+
+    def _line(self, line: bytes) -> None:
+        message = obj(json.loads(line))
+        if "ready" in message:
+            self._said = obj(message["ready"])
+            self._ready.set()
+        elif "result" in message:
+            result = obj(message["result"])
+            self._over(str(result.pop("id", "")), result)
+        elif "finished" in message:
+            self._finished.put(obj(message["finished"]))
+        elif "scope" in message:
+            label, task = self.scope()
+            self.write({"scoped": {"label": label, "task": task}})
+        elif "verify" in message:
+            asked, self._verified = self._verified, True  # once: each one is a model call
+            self.write({"verified": not asked and self.verify(str(message["verify"]))})
+        elif message:
+            self.relayed.put(line)
+            self.wake()
+
+    def _over(self, question: str, result: dict[str, Any]) -> None:
+        with self._lock:
+            call, name = self._asked.pop(question, ("", ""))
+        if not name:
+            return  # no such call was made
+        self.results.put((question, call, result))
+        self.wake()
+
+
+def _failed(text: str, *, started: bool) -> dict[str, Any]:
+    return {
+        "ok": False,
+        "started": started,
+        "uncertain": started,
+        "reason": "cancelled" if started else "denied",
+        "text": text,
+        "origin": "own",
+    }
+
+
+def named(tools: object) -> frozenset[str]:
+    """Return the names of the described tools."""
+    functions = (obj(obj(tool.get("schema")).get("function")) for tool in objs(tools))
+    return frozenset(str(function.get("name", "")) for function in functions)

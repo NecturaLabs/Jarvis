@@ -1,5 +1,6 @@
 """Private worker receipts and observations. A todo or an answer never enters this record."""
 
+import contextlib
 import hashlib
 import json
 import re
@@ -38,7 +39,14 @@ from jarvis_host.webchat.edits import (
 )
 from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.steps import CATEGORIES
-from jarvis_host.webchat.verification import EDIT_FAILED, LABEL, NO_EDITS, without_echoes
+from jarvis_host.webchat.verification import (
+    CHANGES_SAVED,
+    NO_EDITS,
+    UNCERTAIN,
+    command_notes,
+    edit_notes,
+    with_notes,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -321,6 +329,10 @@ def _web_help(op: Operation, *, guides: bool) -> Operation:
     return replace(op, description=description, parameters=params)
 
 
+class NoCommandsError(OperationRefusedError):
+    """The user ruled out commands in this request."""
+
+
 class _ExtraArtifactError(OperationRefusedError):
     """An out-of-scope artifact is independent of the requested site build."""
 
@@ -339,13 +351,18 @@ class Proof:
         resume: dict[str, object] | None,
         recovering: bool,
         change_check: Callable[[Request], str] | None = None,
+        records: Path | None = None,
     ) -> None:
-        """Read only this chat's state, with no preimages or browser handles restored."""
+        """Read only this chat's state, with no preimages or browser handles restored.
+
+        `records` is the folder of the profile's chats' states, for a process that is not in it.
+        """
         self.edits = Edits(root, boundary)
         self.complete = False
         self.generation = 0
         self._search_lock = Lock()
         self.outputs: set[str] = set()
+        self.began: int | None = None  # when the request did, if others change files too
         self.preview_content = ""
         self.task: dict[str, str] = {}
         self._captures: dict[str, int] = {}
@@ -355,7 +372,7 @@ class Proof:
         self._wrote_files = False
         self._rejected_edit: tuple[str, str, str] | None = None
         self.file = (
-            paths.xdg_state_home() / "jarvis" / "checks" / f"{session}.json"
+            (records or paths.xdg_state_home() / "jarvis" / "checks") / f"{session}.json"
             if SESSION_ID.fullmatch(session)
             else None
         )
@@ -435,6 +452,12 @@ class Proof:
             rec.prior_project_file = self._named_file(rec.prior_project)
         else:
             rec.unfinished_goal = ""
+
+    def keep_goal(self, *, complete: bool) -> None:
+        """Keep whether the request's work is done, for the next one to go on with it."""
+        self.complete = complete
+        self._remember_goal()
+        self._save()
 
     def _save(self) -> None:
         if self.file is None:
@@ -756,9 +779,14 @@ class Proof:
 
     def changed_output(self, path: str) -> bool:
         """A fresh build may use the entry file this request produced."""
-        return str(self.edits.root / path / "index.html") in self.outputs
+        file = self.edits.root / path / "index.html"
+        if str(file) in self.outputs:
+            return True
+        with contextlib.suppress(OSError):  # changed by the engine, which writes the files itself
+            return self.began is not None and file.stat().st_ctime >= self.began
+        return False
 
-    def _checked(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    def allow(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         """Keep independent command and file restrictions for the current request.
 
         Raises:
@@ -801,14 +829,12 @@ class Proof:
     def _checked_command(self, scope: str, args: dict[str, Any]) -> dict[str, Any]:
         if self.task.get("no_commands") != "yes":
             return self._command_mode(scope, args)
-        self._add("run_command", args, None, "blocked").actual = "scope"
-        self._save()
         msg = (
             "Bash did not start: the user asked for no commands in this request. Trying a "
             "different command cannot change this. Say it did not run; do not describe it as a "
             "Bash failure or claim it is queued."
         )
-        raise OperationRefusedError(msg, category="scope")
+        raise NoCommandsError(msg, category="scope")
 
     def _command_mode(self, scope: str, args: dict[str, Any]) -> dict[str, Any]:
         checked = dict(args)
@@ -856,7 +882,7 @@ class Proof:
             if target.is_relative_to(self.edits.root / "artifacts") and ".." not in target.parts:
                 # Check the requested destination before an existing artifact needs
                 # a read or replacement review. Dispatch still rechecks this scope.
-                self._checked(op.name, args)
+                self._allowed(op.name, args)
             return self.edits.prepare(op, args)
         except OperationRefusedError as exc:
             if isinstance(exc, _ExtraArtifactError):
@@ -888,13 +914,26 @@ class Proof:
     def _attempt(self, op: Operation, args: dict[str, Any]) -> Result:
         name = op.name
         if name in WRITERS or name == "run_command":
-            args = self._checked(name, args)
+            args = self._allowed(name, args)
         if name in {"artifact_create", "artifact_update"} and ("part" in args or "more" in args):
             assembled = self._assemble(name, args)
             if assembled is None:
                 return Result(f"Buffered part {args['part']} for this request. Nothing saved yet.")
             args = assembled
         return self._dispatch(op, args)
+
+    def _allowed(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Return `allow`'s arguments, and record a command that was not to run.
+
+        Raises:
+            NoCommandsError: the user ruled commands out.
+        """
+        try:
+            return self.allow(name, args)
+        except NoCommandsError:
+            self._add("run_command", args, None, "blocked").actual = "scope"
+            self._save()
+            raise
 
     def _dispatch(self, op: Operation, args: dict[str, Any]) -> Result:
         rec = self.record
@@ -1303,8 +1342,7 @@ class Proof:
 
     def finish(self, reply: str) -> str:
         """Show relevant verification issues without repeating old or routine command statuses."""
-        clean = without_echoes(reply)
-        notes = self._notes()
+        notes = self.notes()
         rec = self.record
         self._remember_goal()
         if self.active or rec.pending or rec.reviews or rec.write_refused or self._prior_goal:
@@ -1312,11 +1350,9 @@ class Proof:
                 self.preview_stamp and self.preview_stamp == self._preview_revision()
             ):
                 self._invalidate()
-                notes = self._notes()
+                notes = self.notes()
             self._save()
-        if not notes:
-            return clean if clean or clean == reply else "No further result was available."
-        return LABEL + " ".join(notes) + ("\n\n" + clean if clean else "")
+        return with_notes(reply, notes)
 
     def _warnings(self) -> list[str]:
         rec = self.record
@@ -1324,35 +1360,34 @@ class Proof:
         if self._parts:
             notes.append("An artifact was incomplete and was not saved.")
         if rec.pending:
-            notes.append("The last action has an uncertain outcome. Inspect it before continuing.")
+            notes.append(UNCERTAIN)
         if self._overflow_here:
             notes.append("Some checks from this request remain unresolved. See Steps.")
         if rec.write_refused:
-            reasons = {item.partition(":")[0] for item in rec.refused_targets if ":" in item}
-            if "failed" in reasons:
-                notes.append(EDIT_FAILED)
-                reasons.remove("failed")
-            if reasons:
-                notes.append("An edit did not run (" + ", ".join(sorted(reasons)) + ").")
-            if not rec.refused_targets or any(":" not in item for item in rec.refused_targets):
-                notes.append("A file change was refused. Check Steps for the reason.")
+            named = {item.partition(":")[0] for item in rec.refused_targets if ":" in item}
+            unnamed = not rec.refused_targets or any(":" not in i for i in rec.refused_targets)
+            notes.extend(edit_notes(named, unnamed=unnamed))
         if rec.reviews:
             notes.append("Replacement review is pending. Commands have read-only workspace access.")
         return notes
 
-    def _notes(self) -> list[str]:
+    def notes(self) -> list[str]:
+        """Return what the user is told of the work, above the reply."""
         rec = self.record
         current = [c for c in rec.checks if c.run == rec.run]
         notes = self._warnings()
-        notes.extend(self._command_notes(current))
-        if not any(c.kind != "command" for c in current):
-            if self._wrote_files and not current:
-                notes.append("Changes saved. Behavior remains unverified.")
-            elif rec.inspected_file and not (notes or current or rec.effects or self.reconcile):
-                # Report the absence of a write receipt independently of the model's prose.
-                notes.append(NO_EDITS)
-            return notes
+        notes.extend(command_notes((c.state, c.actual) for c in current if c.kind == "command"))
+        if any(c.kind != "command" for c in current):
+            notes.extend(self._page_notes(current))
+        elif self._wrote_files and not current:
+            notes.append(CHANGES_SAVED)
+        elif rec.inspected_file and not (notes or current or rec.effects or self.reconcile):
+            # Report the absence of a write receipt independently of the model's prose.
+            notes.append(NO_EDITS)
+        return notes
 
+    def _page_notes(self, current: list[Check]) -> list[str]:
+        rec, notes = self.record, list[str]()
         # A new preview attempt can still be tied to an unresolved check for the saved build.
         failed = {c.expected for c in rec.checks if c.kind != "command" and c.state == "failed"}
         blocked = {c.expected for c in rec.checks if c.kind != "command" and c.state == "blocked"}
@@ -1375,26 +1410,4 @@ class Proof:
             notes.append("Rendered behavior remains unverified.")
         if any(c.kind == "capture" for c in current):
             notes.append("A screenshot records a capture only.")
-        return notes
-
-    @staticmethod
-    def _command_notes(current: list[Check]) -> list[str]:
-        notes: list[str] = []
-        attempted = any(c.kind == "command" and c.state == "failed" for c in current)
-        refused = [c for c in current if c.kind == "command" and c.state == "blocked"]
-        if attempted:
-            notes.append("A command failed or stopped.")
-            notes.extend(
-                check.actual
-                for check in current
-                if check.kind == "command"
-                and check.state == "failed"
-                and re.fullmatch(
-                    r"Exit status -?\d+\.|Command (?:timed out|stopped)\.", check.actual
-                )
-            )
-        if refused:
-            notes.append("A command did not start.")
-            if any(c.actual == "scope" for c in refused):
-                notes.append("You asked for no commands.")
         return notes

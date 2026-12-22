@@ -3,8 +3,8 @@
 Whisper needs about 1.8 GiB of graphics memory for every request. On a PC whose card is full of the local
 model, that pushes the model off the card, or sends Whisper to the processor the model also uses. If you have a
 second machine with a graphics card, it can do the transcribing: Jarvis sends it each recording and gets the
-words back, and this PC only transcribes when that machine does not answer
-([ADR 0057](adr/0057-speech-server.md)).
+words back. Once you name it, only that machine turns speech into text: this PC does not do it instead when the
+machine is off ([ADR 0057](adr/0057-speech-server.md)).
 
 It serves everything Jarvis transcribes: spoken requests, PC audio, the web chat's microphone and the sound of
 videos. The wake word, the voice and the model stay on this PC.
@@ -66,11 +66,18 @@ memory once it has heard a few recordings, and no processor time between request
 
 ## When it does not answer
 
-A machine that is off costs the first request half a second, then Jarvis leaves it alone for 30 s and uses
-Voxtype here meanwhile. A failure is logged as a warning with its kind, never with the words.
+Nothing is transcribed on this PC instead. A recording whose connection fails or breaks off, or that the server
+fails on (a 5xx), is sent once more half a second later. An answer is waited for 20 s and a little more for long
+recordings, and a late one is not asked for again. A machine that is off costs a recording about 1.5 s before
+Jarvis gives it up.
+
+Then Jarvis says that it can't reach what turns speech into text, Jarvis Web says speech is unavailable, and a
+video's transcript marks the parts it could not get. The next recording is sent again. A failure is logged as a
+warning with its kind, never with the words.
 
 At the wake word Jarvis sends the server half a second of silence. A card that has been idle for a few seconds
-slows down, and its next recording took 0.2 to 0.4 s longer without that.
+slows down, and its next recording took 0.2 to 0.4 s longer without that. That ping, and the words shown while
+you still speak, are tried once and left out for 5 s after a failure, so they never hold up a recording.
 
 ## More than half a minute
 

@@ -292,6 +292,8 @@ impl Turn {
             }
             // Different searches may deliver exactly the same observations.
             // Cursor hashes bind the query itself, so compare delivered rows.
+            // Nothing found is news about that one search, so its own words count then.
+            let empty = result["entries"].as_array().is_some_and(Vec::is_empty);
             let key = json!([
                 name,
                 result["path"],
@@ -302,7 +304,8 @@ impl Turn {
                     &result["revision"]
                 } else {
                     &Value::Null
-                }
+                },
+                if empty { args } else { &Value::Null }
             ]);
             return !self.evidence.insert(digest(&key.to_string()));
         }

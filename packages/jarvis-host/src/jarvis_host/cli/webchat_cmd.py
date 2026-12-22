@@ -36,21 +36,19 @@ def cmd_migrate_paths(args: argparse.Namespace) -> int:
 
 
 def cmd_webchat(args: argparse.Namespace) -> int:
-    """Dispatch `jarvisctl webchat {serve,allow,revoke,tier,usage,reset-usage}`."""
+    """Dispatch `jarvisctl webchat {serve,allow,revoke,tier,usage,maintenance,reset-usage}`."""
     from jarvis_host.webchat import __main__ as webchat_main  # ruff: ignore[import-outside-top-level] - webchat loads TLS/HTTP3 stack only when invoked
 
     action: str = args.webchat_action
+    if action == "maintenance":
+        return _maintenance(args)
     argv: list[str] = ["--state-dir", str(args.state_dir)]
     if action == "serve":
         _serve_options(args, argv)
-    elif action == "allow":
-        flag = "--allow-google" if "@" in args.account else "--allow"
-        argv.extend([flag, args.account])
-        if args.owner:
+    elif action in {"allow", "revoke"}:
+        argv.extend([f"--{action}-google" if "@" in args.account else f"--{action}", args.account])
+        if action == "allow" and args.owner:
             argv.append("--owner")
-    elif action == "revoke":
-        flag = "--revoke-google" if "@" in args.account else "--revoke"
-        argv.extend([flag, args.account])
     elif action == "tier":
         argv.extend(["--tier", args.tier, args.account])
     elif action == "usage":
@@ -70,6 +68,22 @@ def cmd_webchat(args: argparse.Namespace) -> int:
         return exc.code if isinstance(exc.code, int) else 1
     finally:
         sys.argv = old_argv
+    return 0
+
+
+def _maintenance(args: argparse.Namespace) -> int:
+    """Close Jarvis Web to everyone but its owners, open it again, or say which it is."""
+    from jarvis_host.webchat import maintenance  # ruff: ignore[import-outside-top-level] - as above
+
+    if not (args.state_dir / "access.sqlite3").is_file():
+        print(f"jarvisctl webchat: {args.state_dir} is not Jarvis Web's state", file=sys.stderr)
+        return 2
+    if args.switch:
+        maintenance.switch(args.state_dir, closed=args.switch == "on")
+    closed = maintenance.on(args.state_dir)
+    print(
+        "Jarvis Web is under maintenance: only owners get in." if closed else "Jarvis Web is open."
+    )
     return 0
 
 

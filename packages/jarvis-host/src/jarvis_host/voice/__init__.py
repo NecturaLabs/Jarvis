@@ -45,6 +45,7 @@ from jarvis_host.voice.constants import SORRY_INTERNAL as SORRY_INTERNAL
 from jarvis_host.voice.constants import STILL_LINES as STILL_LINES
 from jarvis_host.voice.constants import STILL_WAITING as STILL_WAITING
 from jarvis_host.voice.constants import TAIL_GAP_FRAMES as TAIL_GAP_FRAMES
+from jarvis_host.voice.constants import UNHEARD as UNHEARD
 from jarvis_host.voice.constants import WAKE_DEDUPE_S as WAKE_DEDUPE_S
 from jarvis_host.voice.constants import WAKING as WAKING
 from jarvis_host.voice.constants import State as State

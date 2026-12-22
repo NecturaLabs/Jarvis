@@ -2970,9 +2970,9 @@ def test_profile_change_accepts_4000_char_personality_and_keeps_jarvis_name(
 
 @pytest.mark.parametrize(
     ("answers", "here", "state"),
-    [(True, False, "available"), (False, True, "degraded"), (False, False, "unavailable")],
+    [(True, False, "available"), (False, True, "unavailable"), (False, False, "unavailable")],
 )
-def test_speech_to_text_is_degraded_without_its_server(
+def test_speech_to_text_is_unavailable_without_its_server(
     monkeypatch: pytest.MonkeyPatch,
     speech_maker: SpeechMaker,
     *,

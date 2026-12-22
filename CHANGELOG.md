@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `jarvisctl webchat maintenance --state-dir DIR on` closes Jarvis Web to everyone but its owners while you work on it.
+  The page and the terminal client say that Jarvis is under maintenance; `off` opens it again.
 - The voice service and Jarvis Web can share one copy of the speech models. Turn on `audio.speech_process`
   and run `jarvisctl setup`: `jarvis-speech.service` then holds the voices, the noise removal and the web's
   listening models. It is off by default.
@@ -17,9 +19,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A Rust program, `jarvis-web`, can hold Jarvis Web's address. It serves the page's files and the public
   status and hands the rest to the Python server. It is off by default: build it and set
   `server = "rust"` under `[webchat]`.
-- `jarvisctl update --apply` builds both Rust programs when Cargo is installed. A program built from other sources
+- `jarvisctl update --apply` builds these Rust programs when Cargo is installed. A program built from other sources
   than the checkout has now is not used: Python does its work and the log says why. When your settings choose a
   program, `jarvisctl doctor` notes that it is missing and fails when it cannot be used.
+- The Rust engine can answer requests in Jarvis Web in place of the Python worker, for everyone or for
+  the accounts you name, with the same tools. It is off by default (`engine` and `engine_accounts` under
+  `[webchat]`).
 - The interactive CLI shows each tool call with its command, file or address and
   the start of the result. Edits show the changed lines. Ctrl+O shows the rest. Words
   Jarvis writes between calls now appear, and the task list stays under the
@@ -210,6 +215,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- With `audio.speech_server` set, only that server turns speech into text: Voxtype on this PC no longer takes
+  over when it fails, and its settings and model are left alone. A recording is sent again once after a failed
+  connection or a 5xx, and waits up to 20 s for a busy server. When that fails too, Jarvis says it can't reach
+  what turns speech into text, Jarvis Web says speech is unavailable, and a video goes on without its sound.
+  With the setting empty nothing changes (ADR 0057).
 - `jarvisctl --version` and `--help` answer several times faster: a command's code loads only
   once the command line is read.
 - Jarvis Web starts on each message sooner: the process that answers it no longer loads the
@@ -873,7 +883,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Speech can be transcribed by another machine of yours (`audio.speech_server`, ADR 0057): a Whisper server
   that keeps its model loaded on its own graphics card, reached over Tailscale. Spoken requests, PC audio, the
   web chat's microphone and the sound of videos go to it, so transcribing takes nothing from the local model on
-  this PC, and a short request is transcribed in about 0.4 s. Voxtype still transcribes here when that machine does not
+  this PC, and a short request is transcribed in about 0.4 s. Nothing is transcribed while that machine does not
   answer. `deploy/speech/jarvis-speech.service` is the unit for it, `docs/speech-server.md` its setup, and
   `jarvis doctor` says whether it answers. It runs Whisper `large-v3`, compressed and with beam search, which
   hears artist names better than turbo (475 of 770 against 444), and takes about 2 GiB of graphics memory. A
@@ -1083,9 +1093,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
-- The web chat's diagnostics show the speech server's model as the speech-to-text model, with this PC's own on a
-  line beneath it as the fallback, and name the spoken replies row Speech. The server's model is named in the new
-  `audio.speech_server_model`.
+- The web chat's diagnostics show the speech server's model as the speech-to-text model and name
+  the spoken replies row Speech. The server's model is named in the new `audio.speech_server_model`.
 
 - Dependencies moved to their latest releases: `aioquic` 1.9.3, `livekit-wakeword` 2.1.4 (the version that trains wake
   models), `piper-tts` 1.9.0 (Jarvis imports it as `piper_tts` now, the package's new name), and `coverage` and
@@ -1213,6 +1222,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Words you say over an answer that Jarvis gave on the last step of a request, or after its time ran out, are answered.
   Before, that request never ended.
+- Jarvis Web always says that a file is too large when it is. Before, it could report another error, depending on timing.
+- Jarvis Web no longer tells you to check your connection when the service is down. It says that Jarvis is under
+  maintenance, and that you are offline only when your device is.
+- When the web server restarts during a request, Jarvis no longer says that nothing was done after a command or
+  edit had already gone through.
+- Several searches of a project that find nothing no longer make Jarvis stop looking, as long as each looks
+  for something else.
 - A week's forecast for which the weather service has no days now says so, instead of failing without a reason.
 - A new conversation starts without the cookies that sites set in the one before.
 - A page that sends Jarvis on to a broken address (`//[`) is reported as unreadable, instead of failing without a

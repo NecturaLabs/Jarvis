@@ -245,8 +245,8 @@ azure_python = ""
 voice = "kokoro:af_heart"
 speech_speed = 1.0
 kokoro_phoneme_map = false
-# Whisper on another machine of yours (docs/speech-server.md), asked before Voxtype here:
-# "http://<its Tailscale address>:8178". Empty: Voxtype on this PC only.
+# Whisper on another machine of yours (docs/speech-server.md), which alone transcribes once set:
+# "http://<its Tailscale address>:8178". Empty: Voxtype on this PC.
 speech_server = ""
 # A note of what it runs, such as "large-v3 q5_0". Jarvis does not show it.
 speech_server_model = ""

@@ -164,6 +164,17 @@ def test_an_engine_jarvis_cannot_check_takes_a_known_code_and_says_it_cannot_tel
     assert "cannot tell which languages it hears" in captured.out
 
 
+def test_a_speech_server_is_not_judged_by_the_engine_set_for_this_pc() -> None:
+    # Voxtype transcribes nothing while a server is set, so its model says nothing of the languages.
+    here = config.AudioConfig(transcribe_engine="parakeet", transcribe_model="parakeet-tdt-0.6b-v2")
+    server = here.model_copy(update={"speech_server": "http://100.64.0.9:8178"})
+
+    assert "Parakeet v2 hears English only" in (languages.refusal(here, "he") or "")
+    assert languages.refusal(server, "he") is None
+    assert "not a language code" in (languages.refusal(server, "zz") or "")
+    assert languages.engine(server).shown == "speech server"
+
+
 def test_english_cannot_be_removed_while_it_is_the_only_language(
     capsys: pytest.CaptureFixture[str], voice_service: list[str]
 ) -> None:

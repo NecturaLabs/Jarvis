@@ -22,10 +22,19 @@ def checkout(tmp_path: Path) -> Path:
         "program/a",
         "tools/src/lib.rs",
         "tools-web/a",
+        "engine/a",
         "web/a",
     ):
         _write(folder / "host-rs" / name, name)
-    for name in ("cli-rs/Cargo.toml", "cli-rs/contracts/src/lib.rs", "contracts/a.json"):
+    for name in (
+        "cli-rs/Cargo.toml",
+        "cli-rs/contracts/src/lib.rs",
+        "cli-rs/engine/a",
+        "cli-rs/local/a",
+        "cli-rs/process/a",
+        "cli-rs/secrets/a",
+        "contracts/a.json",
+    ):
         _write(folder / name, name)
     return folder
 

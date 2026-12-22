@@ -15,6 +15,7 @@ from jarvis_host.audio import (
     AudioError,
     is_phantom,
 )
+from jarvis_host.audioerror import SpeechServerError
 from jarvis_host.echo import OVERLAP_S, echo_of
 from jarvis_host.levels import levels
 from jarvis_host.voice.acknowledge import VoiceAcknowledge
@@ -29,6 +30,7 @@ from jarvis_host.voice.constants import (
     NO_SPEECH,
     PC_LINK_WAIT_S,
     STILL_WAITING,
+    UNHEARD,
     WAKING,
     State,
 )
@@ -423,11 +425,8 @@ class VoiceRequest(VoiceAcknowledge):
             text = self._transcribe(samples) if early is None else early
         except AudioError as exc:
             log.warning("transcription failed: %s", exc)
-            if origin is Origin.OWNER_SPEECH and not follow_up:
-                self._arm_failed(origin)
-                self._play_failed()
-                self._say("I couldn't make that out.")
-                self._answered = True
+            heard_for = (samples, wake_at, beside, kept)
+            self._say_transcription_failed(exc, origin, follow_up, heard_for)
             return
         stt_s = time.perf_counter() - started
         taken = self._taken_once(origin, samples, wake_at, beside)
@@ -486,6 +485,34 @@ class VoiceRequest(VoiceAcknowledge):
                 follow_up=follow_up,
                 early=early is not None,
             )
+
+    def _say_transcription_failed(
+        self,
+        exc: AudioError,
+        origin: Origin,
+        follow_up: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - `_reply`'s own flag
+        request: tuple[NDArray[np.int16], float | None, _PcBeside | None, Recording | None],
+    ) -> None:
+        """Say that a request got no words; `request` is what `_reply` heard it as.
+
+        What the speech server did not hear is lost, so it is said in the follow-up window and to
+        PC audio too, and no window follows: nothing could hear in it.
+        """
+        if not isinstance(exc, SpeechServerError):
+            if origin is Origin.OWNER_SPEECH and not follow_up:
+                self._arm_failed(origin)
+                self._play_failed()
+                self._say("I couldn't make that out.")
+                self._answered = True
+            return
+        samples, wake_at, beside, kept = request
+        taken = self._taken_once(origin, samples, wake_at, beside)
+        if taken is None:  # the PC audio capture holds these words and says it then
+            self._ended(kept, "duplicate")
+            return
+        self._arm_failed(taken)
+        self._play_failed()
+        self._say(UNHEARD)
 
     def _record_timing(  # ruff: ignore[too-many-parameters] - the request's timings, each its own
         self,

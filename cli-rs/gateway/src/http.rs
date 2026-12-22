@@ -295,7 +295,7 @@ mod tests {
 
     #[test]
     fn every_refusal_the_server_gives_is_understood() {
-        const GATEWAY: [&str; 8] = CHOICES.at("gateway_error").list();
+        const GATEWAY: [&str; 9] = CHOICES.at("gateway_error").list();
         const SIGN_IN: [&str; 6] = CHOICES.at("sign_in_error").list();
         let cases: Value =
             serde_json::from_str(include_str!("../../../contracts/cases/gateway_errors.json"))

@@ -11,7 +11,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
 from urllib.parse import urlsplit
 
-from jarvis_host.webchat import site_api, workspace_api
+from jarvis_host.webchat import maintenance, site_api, workspace_api
 from jarvis_host.webchat.gateway import STANDING_REFUSALS, bearer, error
 
 if TYPE_CHECKING:
@@ -54,6 +54,8 @@ def account_standing(site: Site, profile: str) -> Standing:
         return "revoked"
     if not site.terms().accepted(profile):
         return "terms"
+    if maintenance.turns_away(site, profile):
+        return "maintenance"
     return "paused" if site.usage_store().paused(profile) else "ok"
 
 

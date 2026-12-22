@@ -17,14 +17,8 @@ export function stopTakesLine(current: string | undefined, next: string): boolea
 /** Said when a stop never reached the server: the reply goes on. */
 export const STOP_FAILED = "Could not stop the reply. It is still running: press Stop again.";
 
-/** Said when words could not leave the page (queue, steer): they are still in the box. */
-export const NO_CONNECTION_WORDS = "No connection. Your message is still in the box.";
-
 /** Said when the reply a message started was cut off by the connection. */
 export const CONNECTION_LOST = "The connection to Jarvis was lost. Try again.";
-
-/** Said when a change to the waiting messages (remove, edit, send now) did not reach the server. */
-export const NO_CONNECTION_QUEUE = "No connection. Your waiting messages are unchanged.";
 
 /** How long the notice line stays, unless a control in it has the pointer or focus. */
 export const NOTICE_MS = 6000;

@@ -2801,23 +2801,43 @@ def test_the_run_reads_the_speech_model_into_memory_at_start_and_on_each_wake(
 def test_with_a_speech_server_the_run_wakes_it_and_reads_no_model_here(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    woken: list[object] = []
+    woken: list[None] = []
+    read: list[object] = []
 
-    def read_here() -> None:
-        pytest.fail("the speech model was read from the disk here")
-
-    server = SimpleNamespace(wake=woken.append)
+    stopped = threading.Event()
+    server = SimpleNamespace(wake=lambda: woken.append(None), stop=stopped.set)
     monkeypatch.setattr("jarvis_host.audio.speechserver.speech_server", lambda _url: server)
-    monkeypatch.setattr(audio_module, "FileWarmer", lambda _path: SimpleNamespace(start=read_here))
+    monkeypatch.setattr(
+        audio_module,
+        "FileWarmer",
+        lambda path: SimpleNamespace(start=lambda: read.append(path)),
+    )
+
+    def pin(_path: object) -> None:
+        pytest.fail("the speech model was pinned")
+
+    monkeypatch.setattr(audio_module, "PinOnThread", pin)
 
     def body(run: _Run, _should_stop: Callable[[], bool]) -> None:
         prewarm = run.loops[0]["prewarm"]
         assert callable(prewarm)
         prewarm()
+        cached = run.loops[0]["speech_model_cached"]
+        assert callable(cached)
+        assert cached() is None
+        assert not stopped.is_set()
+        run.handlers[signal.SIGTERM](signal.SIGTERM, None)
+        assert stopped.wait(5)  # a wait for the server's answer must not outlast the service
 
-    _cmd_run(monkeypatch, body)
+    audio = config.AudioConfig(
+        speech_server="http://100.64.0.9:8178",
+        transcribe_model="/models/speech.bin",
+        transcribe_pin=True,
+    )
+    _cmd_run(monkeypatch, body, config.Config(audio=audio))
 
     assert len(woken) == 2  # as the service starts, and at the wake word
+    assert not read
 
 
 def test_the_run_follows_voxtypes_status_off_the_voice_thread_and_stops_it_with_the_run(

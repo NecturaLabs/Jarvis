@@ -34,6 +34,7 @@ from jarvis_host import announce, modes, voice
 from jarvis_host.app import no_action_operation
 from jarvis_host.audio import FRAME, AudioError, PausableMic
 from jarvis_host.audio import stt as audio_stt
+from jarvis_host.audio.speechserver import SpeechServerError
 from jarvis_host.mutes import PcMute
 from jarvis_host.pc.hearing import PcHearing
 from jarvis_host.schedule import LATE_S, Due, Job, Outcome
@@ -6069,6 +6070,68 @@ def test_a_request_that_cannot_be_transcribed_plays_the_failed_cue() -> None:
 
     assert speaker.cues == ["listening", "heard", "failed"]
     assert speaker.said == ["I couldn't make that out."]
+
+
+def _unreached(_samples: NDArray[np.int16]) -> str:
+    msg = "the speech server gave no transcript: ConnectError"
+    raise SpeechServerError(msg)
+
+
+def test_a_request_the_speech_server_does_not_hear_is_said_so() -> None:
+    speaker = Speaker()
+    agent = Agent()
+
+    _run(_loop(agent, Mic(*REQUEST), speaker, transcribe=_unreached))
+
+    assert speaker.cues == ["listening", "heard", "failed"]
+    assert speaker.said == [voice.UNHEARD]
+
+
+def test_a_pause_before_the_end_does_not_ask_a_silent_speech_server_again() -> None:
+    # The server had it at the pause, with a second try of its own: another round would only add
+    # as much silence again before Jarvis says so.
+    sent: list[None] = []
+
+    def transcribe(samples: NDArray[np.int16]) -> str:
+        sent.append(None)
+        return _unreached(samples)
+
+    speaker = Speaker()
+
+    _run(_loop(Agent(), Mic(WAKE, *[SPEECH] * 3, *END), speaker, cfg=EARLY, transcribe=transcribe))
+
+    assert speaker.said == [voice.UNHEARD]
+    assert len(sent) == 1
+
+
+def test_a_follow_up_the_speech_server_does_not_hear_is_said_so_and_opens_no_other() -> None:
+    sent: list[None] = []
+
+    def transcribe(samples: NDArray[np.int16]) -> str:
+        sent.append(None)
+        return "pause the music" if len(sent) == 1 else _unreached(samples)
+
+    speaker = Speaker()
+    mic = Mic(*REQUEST, *FOLLOW_UP_REQUEST, *FOLLOW_UP_REQUEST)
+
+    _run(_loop(Agent(), mic, speaker, cfg=FOLLOW_UP, transcribe=transcribe))
+
+    assert speaker.said[-1] == voice.UNHEARD
+    assert speaker.said.count(voice.UNHEARD) == 1
+    assert len(sent) == 2  # nothing could hear a third, so no window opened for it
+
+
+def test_a_pc_audio_request_the_speech_server_does_not_hear_is_said_so() -> None:
+    speaker = Speaker()
+    agent = Agent()
+    pc = PcAudio(WAKE, SPEECH, SPEECH, SPEECH, *[SILENCE] * 16)
+    mic = Mic(Idle(pc.ended.is_set), *[SILENCE] * 3)
+
+    _run(_loop(agent, mic, speaker, pc=pc, transcribe=_unreached))
+
+    assert speaker.said == [voice.UNHEARD]
+    assert "failed" not in speaker.cues  # the cue is the owner's own requests'
+    assert not agent.calls
 
 
 def test_a_follow_up_that_cannot_be_transcribed_plays_no_failed_cue() -> None:

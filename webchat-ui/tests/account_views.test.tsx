@@ -62,6 +62,9 @@ test("a failed initial connection offers another attempt", () => {
       onOpenAppearance={noop} onAcceptTerms={async () => {}} onRetry={noop} />,
   );
   expect(html).toMatch(/>Try again<\/button>/);
+  expect(html).toContain("Fixture outage");
+  expect(html).toContain("Fixture failure");
+  expect(html).not.toContain("connection");
 });
 
 test("the Speech page owns the spoken reply preference even if the catalogue fails", () => {

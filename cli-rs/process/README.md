@@ -5,21 +5,43 @@ not written in Rust, such as the voice agent or the web server. Why it is a proc
 side must check for itself is in [ADR 0071](../../docs/adr/0071-the-engine-is-a-process.md).
 
 ```text
-jarvis-engine [--folder PATH --state PATH]
+jarvis-engine [--folder PATH --state PATH [--commands FILE]]
 ```
 
 `--folder` is the project the file and shell tools work in, and `--state` a private folder outside it.
 Starting the process with a folder grants it access to that folder. Whoever does so must also:
 
-- on Linux, keep that user's other programs, which commands may have left behind, from opening its input and output.
-  Today that means a program file its user cannot read or change: another owner and mode 0711. The process checks
-  this and refuses a folder otherwise. A second way is planned for a PC where one user installs everything: the
-  process starts every command in a process list of its own, where it cannot be seen
-  ([ADR 0071](../../docs/adr/0071-the-engine-is-a-process.md)).
+- on Linux, keep that user's other programs, which commands may have left behind, from opening its input and output,
+  in one of two ways ([ADR 0071](../../docs/adr/0071-the-engine-is-a-process.md)). Either the program file is one its user
+  cannot read or change: another owner and mode 0711. The process checks this and refuses a folder otherwise. Or
+  `--commands` names a file, and every command runs in a sandbox of its own ([below](#a-sandbox-for-each-command)).
 - start it directly, not through a shell, which would hold the same input and output in the open.
 - start it without secrets in its environment, which commands inherit. Set `TMPDIR` to a folder of the user's own.
 - after a stop, a sign-out or the end of the process, end what is left in the sandbox. A killed process cannot
   stop its commands, and a command can detach itself.
+
+## A sandbox for each command
+
+With `--commands` a command sees its own process list, no network and only what the file shows. It ends with all it
+started. The process builds the sandbox with `/usr/bin/bwrap` ([`confined.rs`](../local/src/confined.rs)) and does not
+start if that fails. Linux only.
+
+| Field | Holds |
+|---|---|
+| `mounts` | A list of `from`, `to`, and optionally `write` and `optional` (left out where missing). The project is mounted anyway |
+| `links` | Links by their place, such as `"/bin": "usr/bin"` |
+| `unreadable` | Files under `/proc` that a command cannot read |
+| `environment` | Its whole environment |
+| `one_folder` | Variables that change where a command may write in one folder only |
+| `filter` | The path of a compiled seccomp filter, as `bwrap --seccomp` reads it |
+| `open_files` | How many files a program may have open |
+| `network` | Optional: the path of a Unix socket where the other side opens a way out |
+
+The process connects to `network` once for each command. The other side answers with one line,
+`{"socket": NAME, "key": NAME}`: two files beside that socket, a Unix socket that speaks HTTP proxy and its
+`user:password`. In the sandbox the usual proxy variables lead there. When the command is over, the process ends its
+side of the connection. The other side closes the way out and answers `{"note": TEXT}`. The model reads that text
+beside the command's output, or nothing if it is empty.
 
 ## The line
 
@@ -42,6 +64,7 @@ To the engine:
 | `pages` | `id`, `pages` | Answers `read_results` with a list of `url` and `text` |
 | `approval` | `id`, `hash`, `answer` | One of the action's `choices`. Anything else is a no |
 | `heard` | `id` | Answers `heard_out`: the answer was heard to its end, or the user spoke over it. In that case their `steer` comes before this |
+| `checked` | `id`, `ok`, `text`, `reason`, `read_only`, `folder` | Answers `check`. Without `ok` nothing runs and the model reads `text`. `read_only` lets a command change nothing, `folder` only that one, by its path from the project. `text` then follows the command's output |
 | `saved` | `id` | The checkpoint is stored. Answers a `checkpoint` that has an `id` |
 | `steer` | `id`, `text`, `heard` | Words the user adds while it works. Never text of any other origin. `heard` is what was heard of the answer they were said over |
 | `stop` | | Stop now |
@@ -54,6 +77,7 @@ From the engine:
 | `hello` | `version`, `engine` | The version in use |
 | `model_call` | `id`, `body`, `timeout_ms` | Get a reply from the model |
 | `tool_call` | `id`, `call`, `name`, `args`, `approved`, `outside`, `reviewed`, `automatic` | Run a tool. `approved` lists the hashes of the approvals given for it, as a hint: only a yes you recorded yourself counts. `outside` holds what was read since the last call from the web, Spotify, previews, remote files and parts that are not the user's, but no ordinary result of a file tool or command. For `remember` it holds everything the request and the chat have read, files and commands included |
+| `check` | `id`, `name`, `args` | With `checks` in `start`: may this edit or command begin here? Asked before every `write_file` and `run_command` that runs here. The other side then decides alone on a command whose words also stand in text from outside |
 | `read_results` | `id`, `found`, `query`, `count` | Open the first pages of a search |
 | `approve` | `id`, `call`, `hash`, `action` | Ask the user about exactly this action. `hash` is the SHA-256, in lowercase hex, of its JSON in UTF-8 with sorted keys, no spaces between tokens and no escapes for letters outside ASCII |
 | `cancel` | `id` | The answer is no longer needed. Stop the work. A tool has two seconds to say how it ended |
@@ -83,7 +107,7 @@ came first, `finish` says so instead, and nothing may take the request up again.
 
 `start` needs `request`, `session`, `parts`, `tools`, `mode`, `effort`, `window` (the model's context in tokens) and
 `abilities.outside`, one word for what text from outside is called in the saved chat. The rest is in
-[`messages.rs`](src/messages.rs): `pictures`, `compact`, `model`, `vision`, `limits`, `chat`, `instructions`, `notes`, `timezone` and `resume`.
+[`messages.rs`](src/messages.rs): `pictures`, `compact`, `model`, `vision`, `limits`, `chat`, `instructions`, `notes`, `checks`, `timezone` and `resume`.
 
 - **Parts.** Each has `text` and `origin`. Only `user` counts as the user's own words. `own` is for words of the
   other side itself beside the request, such as where attached files are: they follow the request unchanged and are
@@ -93,7 +117,8 @@ came first, `finish` says so instead, and nothing may take the request up again.
 - **Tools.** Each has a `name` and `runs`, `here` or `there`. What is not listed is refused. This
   also applies to `use_tools`, `todo_write` and `no_action`. The engine answers these three itself, so either side
   is fine. A `start` with a tool
-  that could never be used is refused with what it lacks: tools in optional groups need `use_tools`, the document tools need
+  that could never be used is refused with what it lacks: the catalog's tools in optional groups need `use_tools` (a defined one is
+  offered at once without it), the document tools need
   `read_file`, `write_file`, `run_command` and the ability `documents`, previews need `preview_open` and a tool for files, and
   `remember` needs `saves_notes`.
 - **A `definition`** in a tool describes one that the catalog does not have, or has in other words. It has the fields of an
@@ -174,4 +199,5 @@ An action that was running, and of which neither says anything, is reported to t
 
 ## Tests
 
-[`process.rs`](tests/process.rs) plays the other side. Run `cargo test --locked -p jarvis-engine-process` in `cli-rs/`.
+[`process.rs`](tests/process.rs) plays the other side. [`confined.rs`](tests/confined.rs) runs commands in
+real sandboxes and skips where `bwrap` cannot make one, unless `JARVIS_NEEDS_SANDBOX` is set. Run `cargo test --locked -p jarvis-engine-process` in `cli-rs/`.

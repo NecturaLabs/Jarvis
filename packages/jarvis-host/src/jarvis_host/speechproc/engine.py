@@ -328,13 +328,12 @@ class SpeechEngine:
         return detector
 
     def hearing(self) -> State:
-        """Whether speech becomes text now; "degraded" is here, while the speech server is off."""
-        here = self._transcribe is not None or shutil.which("voxtype") is not None
+        """Whether speech becomes text now: by the speech server when one is set, else here."""
         if self.cfg.audio.speech_server:
-            if SpeechServer(self.cfg.audio.speech_server).answers():
-                return "available"
-            return "degraded" if here else "unavailable"
-        return "available" if here else "unavailable"
+            hears = SpeechServer(self.cfg.audio.speech_server).answers()
+        else:
+            hears = self._transcribe is not None or shutil.which("voxtype") is not None
+        return "available" if hears else "unavailable"
 
 
 def _transcriber(cfg: Config) -> Callable[[NDArray[np.int16]], str]:
@@ -350,7 +349,7 @@ def _live_words(cfg: Config) -> Callable[[NDArray[np.int16]], str | None]:
     """Return what hears speech while it is said: the speech server alone, None without it."""
     from jarvis_host.cli.run import on_server  # ruff: ignore[import-outside-top-level] - as above
 
-    hear = on_server(cfg.audio)
+    hear = on_server(cfg.audio, passing=True)
     if hear is None:
         return lambda _samples: None
 

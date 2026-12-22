@@ -117,6 +117,9 @@ QUIET_RMS = 30.0  # a piece this quiet throughout holds no speech: not transcrib
 TRANSCRIBE_FLOOR_S = 60.0  # Voxtype's time for one piece: at least this, and
 TRANSCRIBE_PER_S = 0.5  # this much per second of sound in it
 MAX_TRANSCRIPT_CHARS = 60_000
+NOT_HEARD = "(this part could not be transcribed)"
+# After two pieces in a row the rest is not tried: each may be waited for as long as a request.
+NOTHING_MORE_HEARD = "(nothing from here on could be transcribed)"
 CUT_SCENE = 0.30  # FFmpeg's scene score above which a frame starts a new shot
 KEEP_PROBE = 262_144  # bytes of FFprobe's answer kept
 KEEP_PASS = 16_384
@@ -766,9 +769,12 @@ class Watcher:
                 text = self._transcribe(
                     piece.tobytes(), max(TRANSCRIBE_FLOOR_S, seconds * TRANSCRIBE_PER_S)
                 ).strip()
-            except AudioError as exc:  # Voxtype missing, failed or too slow: say so, go on
+            except AudioError as exc:  # no transcript: say so, go on unless it is one after another
                 log.warning("a piece of a video's sound was not transcribed: %s", exc)
-                text = "(this part could not be transcribed)"
+                if lines and lines[-1].endswith(NOT_HEARD):
+                    lines[-1] = lines[-1].replace(NOT_HEARD, NOTHING_MORE_HEARD)
+                    break
+                text = NOT_HEARD
             if text:
                 lines.append(f"[{clock(begin + first / SAMPLE_RATE)}] {text}")
         return "\n".join(lines)[:MAX_TRANSCRIPT_CHARS]
@@ -846,7 +852,7 @@ def transcriber(audio: AudioConfig) -> Callable[[bytes, float], str]:
 
 
 def _transcriber(audio: AudioConfig) -> Callable[[bytes, float], str]:
-    """Return what transcribes a video's sound: the owner's speech server, else Voxtype here.
+    """Return what transcribes a video's sound: the owner's speech server when set, else Voxtype.
 
     A video may be in any language, so Whisper detects it. Voxtype runs on Jarvis's own config for
     videos: the voice's, without the short window (a piece is a minute long) and with no language
@@ -856,20 +862,18 @@ def _transcriber(audio: AudioConfig) -> Callable[[bytes, float], str]:
     import numpy as np  # ruff: ignore[import-outside-top-level] - only a watched video needs it
 
     from jarvis_host.audio import cardroom, model_file, transcribe, voxtype_settings  # ruff: ignore[import-outside-top-level] - loads the audio stack only when a video is watched
-    from jarvis_host.audio.speechserver import SpeechServerError, speech_server  # ruff: ignore[import-outside-top-level] - as above
+    from jarvis_host.audio.speechserver import speech_server  # ruff: ignore[import-outside-top-level] - as above
 
-    settings = paths.config_dir() / VOXTYPE_SETTINGS
     server = speech_server(audio.speech_server)
+    if server is not None:
+        return lambda pcm, _timeout_s: server.transcribe(
+            np.frombuffer(pcm, dtype="<i2").astype(np.int16)
+        )
+    settings = paths.config_dir() / VOXTYPE_SETTINGS
     engine, model = audio.transcribe_engine, audio.transcribe_model
     file = model_file(engine, model)
 
     def heard(pcm: bytes, timeout_s: float) -> str:
-        samples = np.frombuffer(pcm, dtype="<i2").astype(np.int16)
-        if server is not None:
-            try:
-                return server.transcribe(samples)
-            except SpeechServerError as exc:
-                log.warning("%s; a video's sound is transcribed on this PC", exc)
         text = voxtype_settings(
             audio.transcribe_threads,
             short_window=False,
@@ -880,7 +884,7 @@ def _transcriber(audio: AudioConfig) -> Callable[[bytes, float], str]:
         settings.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         write_atomic(settings, text, 0o600)
         return transcribe(
-            samples,
+            np.frombuffer(pcm, dtype="<i2").astype(np.int16),
             engine,
             model,
             timeout_s=timeout_s,

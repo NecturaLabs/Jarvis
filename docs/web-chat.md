@@ -38,7 +38,7 @@ Jarvis Web's server is moving to Rust one group of addresses at a time
 ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). The program `jarvis-web` can hold the address
 today: it serves the page's files and `/api/status` and hands every other request to the Python
 server. Build it in the checkout, then set `server = "rust"` under `[webchat]` in the
-[configuration](configuration.md#webchat-the-server-at-jarvis-webs-address) and start the server as before:
+[configuration](configuration.md#webchat-the-programs-behind-jarvis-web) and start the server as before:
 
 ~~~sh
 cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target
@@ -51,6 +51,21 @@ server. `jarvisctl doctor` says whether the program can be used. If the program 
 meanwhile wait. After five crashes in a minute, or without a usable program, the Python server
 serves the address alone. The log names each of these. To go back, set `server = "python"` and restart
 the server.
+
+### The Rust engine
+
+A request is answered by a Python worker or by the Rust engine, the agent of the terminal client
+([ADR 0073](adr/0073-jarvis-web-on-the-rust-engine.md)). The engine reads, writes, searches and runs commands itself, and the profile's
+other tools run beside it in the worker's sandbox. Its replies are not measured on the served model yet, so keep
+it to a test account. Build it in the checkout, name the
+account in `engine_accounts` under `[webchat]` and restart the server:
+
+~~~sh
+cargo build --release --locked --manifest-path host-rs/Cargo.toml
+~~~
+
+`jarvisctl doctor` checks the program and says whom it answers. To go back, empty the list and restart. Chats
+go on with either, and a request that the restart cut is finished by the program that began it.
 
 ### Discord sign-in
 
@@ -79,6 +94,17 @@ verified email can admit the matching Google account.
 Add `--owner` to grant the owner role to the approved provider's profile. Revoke with
 `jarvisctl webchat revoke --state-dir DIR ACCOUNT` (Discord ID or Google email). Revocation ends affected sessions.
 An independent approval can still admit the user again.
+
+To work on Jarvis without anyone using it, close Jarvis Web to everyone but its owners:
+
+~~~sh
+uv run jarvisctl webchat maintenance --state-dir /path/to/private-state on
+~~~
+
+The page and the terminal client then say that Jarvis is under maintenance. Nobody is signed out, a message Jarvis already
+took is still answered, and the messages waiting in a chat's queue are not started. The sign-in page stays up and says so too.
+Shared artifacts and sites stay online. `off` opens it again, and without either word the command says which it is.
+It works at once, needs no restart and stays on through one.
 
 New browser sessions expire 14 days after sign-in. Using Jarvis does not extend the
 session. Signing out ends it earlier; sessions issued before this change retain their
@@ -712,9 +738,10 @@ the reply and collapse into a step summary once the answer begins.
 **Dictate** (the microphone) adds speech to the message box for up to five minutes. With a speech server set
 ([speech-server.md](speech-server.md)) the words appear while you speak, after what the box already held, and a
 later pass may still correct them. Editing meanwhile keeps your edit: only words said after it are added. Select
-the button again to finish, or send: the message goes once its last words are in. Without a speech server, or
-when it does not answer, the words appear once, when you finish, from Voxtype with the voice's own settings
-(voxtype-web.toml in Jarvis's config folder). With `audio.clean_speech` the noise
+the button again to finish, or send: the message goes once its last words are in. Without a speech server, the
+words appear once, when you finish, from Voxtype with the voice's own settings (voxtype-web.toml in Jarvis's
+config folder). A server that does not answer gives no words, and the page says speech is unavailable. With
+`audio.clean_speech` the noise
 behind your speech is turned down for the words that stay, not for those shown while you speak, so the last pass may
 correct some. The page asks the browser not to remove noise itself
 ([measurements](models.md#turning-noise-down-first)). If the connection breaks, the page uploads the recording it
@@ -879,10 +906,11 @@ in the `Jarvis is working in` line is cut with an ellipsis, whole on hover.
 
 When the browser cannot reach the server, a failed action says what is left: a stop says `Could not
 stop the reply. It is still running: press Stop again.`; a message that could not be queued or
-steered says `No connection. Your message is still in the box.` and stays there; a change to the
-waiting messages says `No connection. Your waiting messages are unchanged.`; a reply the connection
+steered says `Jarvis is under maintenance. Your message is still in the box.` and stays there; a change to the
+waiting messages says `Jarvis is under maintenance. Your waiting messages are unchanged.` Only when the browser itself
+knows of no network does it say `You’re offline.` instead. A reply the connection
 cut off says `The connection to Jarvis was lost. Try again.` `Jarvis is temporarily under
-maintenance` still shows when the server answered that it was down. Focus stays in the message box when
+maintenance` shows when the server answered that it was down. Focus stays in the message box when
 the first message of a new chat, or the last waiting message of a queue-only chat, turns the page
 from the empty chat into the conversation.
 
@@ -1131,7 +1159,7 @@ with Bun) and builds into `packages/jarvis-host/src/jarvis_host/webchat/ui/` via
 **Settings → Diagnostics** opens with **Core**, the services behind Jarvis Web: the page itself, the AI model, web
 search, speech to text, spoken replies and the wake word. Each is **Available** (green), **Degraded**
 (yellow) or **Unavailable** (red). The model is degraded while it loads or requests wait in line for it, and speech
-to text while the speech server is off and this PC does its work. Jarvis checks the search and speech servers at
+to text is unavailable while the speech server is off. Jarvis checks the search and speech servers at
 most every 15 seconds, without searching or transcribing anything. Below it, **Server hardware** shows as bars how busy the PC's processor
 and graphics card are and how much memory and video memory are in use (blue, amber from 70%, red from 90%). Then come
 the version, the terms of use and what is recorded. The page and its API name no

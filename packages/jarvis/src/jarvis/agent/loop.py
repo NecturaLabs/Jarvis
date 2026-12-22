@@ -22,10 +22,10 @@ from jarvis.agent.constants import (
     STOPPED,
 )
 from jarvis.agent.content import (
-    ON_THE_PC_VALUES,
     failed_note,
     message_text,
     picture_content,
+    remembered_marks,
     with_pictures,
     wrapped_data,
 )
@@ -47,10 +47,6 @@ from jarvis.memory import NOTED, STEERED, Turn
 from jarvis.model import Thinking
 from jarvis.operations import (
     DATA_WRAP_CHARS,
-    REMEMBERED,
-    REMEMBERED_LISTING,
-    REMEMBERED_OWN,
-    REMEMBERED_PRIVATE,
     inert,
     request_scope,
 )
@@ -695,23 +691,9 @@ class Agent(AgentSteps):
             request.sources.remember(words)
 
     def _note_remembered(self, request: Request, *, call: bool = False) -> None:
-        """Note in `request` the outside text the conversation it is given holds.
-
-        Process listings alone are noted apart (`REMEMBERED_LISTING`), so a program listed earlier
-        can still be stopped; a summary of outside text counts in full, whatever its origin.
-        """
-        memory = self._given(call=call)
-        if memory.holds_outside_text_but(*ON_THE_PC_VALUES):
-            request.saw(REMEMBERED)
-        elif memory.holds_outside_text_but(Origin.PROCESS.value):
-            # Only the PC's own text (files, command output, skills): marked apart, so a command
-            # is not asked about for it (`coding_shell.serious`); every other guard counts it.
-            request.saw(REMEMBERED_OWN)
-        elif memory.holds_outside_text:
-            request.saw(REMEMBERED_LISTING)
-        if memory.holds_private_text:
-            # Kept apart, so a job it sets up still treats what it carries as private (ADR 0011).
-            request.saw(REMEMBERED_PRIVATE)
+        """Note in `request` the outside text the conversation it is given holds."""
+        for mark in remembered_marks(self._given(call=call)):
+            request.saw(mark)
 
     def _heard_just_before(self, request: Request, *, foreign: bool) -> list[dict[str, Any]]:
         """Show the owner's request the call's last exchange, when it came just before.

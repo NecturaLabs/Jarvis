@@ -33,22 +33,21 @@ See [0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md).
 
 Paths are relative to either Python package.
 
-- What client, host and page share is written once in `contracts/`
-  ([0068](adr/0068-one-contract-folder.md)).
+- What client, host and page share is written once in `contracts/` (ADR 0068).
 - [`cli-rs/`](../cli-rs/README.md) is the terminal client, in Rust ([0065](adr/0065-native-client.md)). Its agent is
-  [`engine/`](../cli-rs/engine/README.md). [`process/`](../cli-rs/process/README.md) runs that for other
-  programs ([0071](adr/0071-the-engine-is-a-process.md)). None does yet.
+  [`engine/`](../cli-rs/engine/README.md). [`process/`](../cli-rs/process/README.md) runs that for
+  Jarvis Web if set ([0073](adr/0073-jarvis-web-on-the-rust-engine.md)).
 - [`host-rs/`](../host-rs/README.md) has `jarvis-web` for Jarvis Web's address
-  ([0070](adr/0070-the-web-server-moves-to-rust.md)) and `jarvis-tools` for the web tools
-  ([0072](adr/0072-the-web-tools-move-to-rust.md)).
-- `client/` holds the web chat's document tools: `document_tools.py`, `documents.py`, `document_create.py`,
-  `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists the web lookups a gateway accepts.
+  (ADR 0070) and `jarvis-tools` for the web tools
+  (ADR 0072).
+- `client/` has the document tools: `document_tools.py`, `documents.py`, `document_create.py`,
+  `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists a gateway's web lookups.
 - `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and
-  `gateway_voice.py` serve devices. `wake_listen.py` detects wake words ([ADR 0062](adr/0062-cli-split-inline-tui-and-server-side-wake.md)).
+  `gateway_voice.py` serve devices. `wake_listen.py` detects wake words (ADR 0062).
 
 ### Voice pipeline
 
-Detail: [Voice and audio](reference/voice-and-audio.md).
+See [Voice and audio](reference/voice-and-audio.md).
 
 | Module | Owns | Must not |
 |---|---|---|
@@ -70,7 +69,7 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 
 ### Singing
 
-Detail: [Voice and audio](reference/voice-and-audio.md).
+See [Voice and audio](reference/voice-and-audio.md).
 
 | Module | Owns | Must not |
 |---|---|---|
@@ -85,11 +84,11 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 
 ### Agent and policy
 
-Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
+See [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `agent/`: `loop.py`, `constants.py`, `claims.py`, `hooks.py`, `content.py`, `limits.py`, `stream.py`, `turn.py`, `endings.py`, `base.py`, `digest.py`, `memory.py`, `usage.py`, `words.py`, `longrun.py`, `gate.py`, `calls.py`, `steps.py`, `narration.py` | `Agent`: a request as model and tool calls, run or refused, never asked (ADR 0041) | Run a refused operation or exceed the side-effect cap. |
+| `agent/`: `loop.py`, `constants.py`, `claims.py`, `hooks.py`, `content.py`, `limits.py`, `stream.py`, `turn.py`, `endings.py`, `base.py`, `digest.py`, `failures.py`, `memory.py`, `usage.py`, `words.py`, `longrun.py`, `gate.py`, `calls.py`, `steps.py`, `narration.py` | `Agent`: a request as model and tool calls, run or refused, never asked (ADR 0041) | Run a refused operation or exceed the side-effect cap. |
 | `clock.py` | `boot_clock`: time that keeps running while the PC sleeps. | Let a wait outlast its time by a suspend. |
 | `policy.py`, `grounding.py` | `Origin`, `OpClass`, `decide`; whether a target came from outside text (ADR 0042). | Do I/O; let outside text lower a class. |
 | `operations.py` | `Operation`, `Registry`, argument validation and the call path's checks. | Accept an unknown argument or operation. |
@@ -110,7 +109,7 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 ### Operations and Spotify
 
-Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
+See [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 | Module | Owns | Must not |
 |---|---|---|
@@ -121,7 +120,7 @@ Detail: [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 ### The time, weather, web and Reddit
 
-Detail: [The time, weather, web and Reddit](reference/web-tools.md).
+See [The time, weather, web and Reddit](reference/web-tools.md).
 
 | Module | Owns | Must not |
 |---|---|---|
@@ -141,7 +140,7 @@ Detail: [The time, weather, web and Reddit](reference/web-tools.md).
 
 ### Services and CLI
 
-Detail: [Services, CLI and front ends](reference/services-and-cli.md).
+See [Services, CLI and front ends](reference/services-and-cli.md).
 
 | Module | Owns | Must not |
 |---|---|---|
@@ -199,7 +198,7 @@ speech, Spotify and remote files. Host `jarvisctl acp` uses Strata directly and 
 
 ### PC operations
 
-Detail: [PC operations](reference/pc-tools.md).
+See [PC operations](reference/pc-tools.md).
 
 | Module | Owns | Must not |
 |---|---|---|
@@ -216,30 +215,31 @@ Detail: [PC operations](reference/pc-tools.md).
 | `pc/shell.py` | `pc_shell`, in a limited user scope. | Run a command the owner did not say, or a serious one for anyone else. |
 | `pc/serious.py` | `serious_command`: why a shell command is serious. | Be the boundary. |
 | `pc/coding_shell.py` | `run_command` in a `bwrap` sandbox. | Write outside the project; leave a process. |
-| `pc/background.py` | Servers `run_command` keeps running, each ended by its own scope; one listening off this PC at once. | Stop another scope's; leave a server open to the network. |
+| `pc/background.py` | Servers `run_command` keeps running, each ended by its own scope; one listening off this PC. | Stop another scope's; leave a server open to the network. |
 | `pc/ownerrequest.py` | `refuse_unless_owner`: the one owner-only refusal. | Run for a request not the owner's. |
 | `pc/power.py` | `pc_power`: suspend, restart, shut down, cancel. | Act from PC audio or a scheduled request. |
 | `pc/stats.py` | `pc_stats`: what is near its limit, then specs. | Start a program. |
 | `pc/volume.py` | `pc_volume`: the default output's volume. | Change one program's volume. |
 | `pc/hearing.py` | `pc_audio_listen` and the PC-audio grant. | Open its own capture; write audio. |
 | `pc/media.py` | `pc_media`: other MPRIS players. | Open a player; seek. |
-| `pc/regexwork.py` | Regular expressions for `search_files`, matched in a child process with a deadline. | Read a file or take other input. |
+| `pc/regexwork.py` | Regular expressions for `search_files`, matched in a child process by a deadline. | Read a file or take other input. |
 
 ### Support
 
-Detail: [Support, threads and state](reference/support-and-state.md).
+See [Support, threads and state](reference/support-and-state.md).
 
 | Module | Owns | Must not |
 |---|---|---|
 | `paths.py` | XDG paths. | |
 | `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `writes.py`, `auth.py`, `chat.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
 | `webchat/`: `sandbox.py`, `worker.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `outside_host.py`, `seccomp.py`, `usrview.py`, `profile.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `wire.py` | Isolated workers | |
+| `webchat/`: `engine.py`, `engine_sandbox.py`, `engine_network.py`, `engine_model.py`, `engine_turn.py`, `engine_chat.py`, `engine_scope.py`, `engine_tools.py`, `engine_receipts.py`, `toolhost.py` | Rust, ADR 0073 | |
 | `webchat/`: `speech.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, images, health | |
-| `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `site_relay.py`, `download.py`, `gateway_socket.py` | Sign-in, gateway, limits, sites | [Testers](testers.md) |
+| `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `maintenance.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `site_relay.py`, `download.py`, `gateway_socket.py` | Gateway, limits, sites | [Testers](testers.md) |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvisctl profile`. | Switch for PC audio. |
 | `files.py`, `textfiles.py` | Atomic writes and text decoding. | |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. | |
-| `redact.py`, `archivezip.py` | `redact`: secrets masked in the audit log; the log's export. | Mask what the model reads. |
+| `redact.py`, `archivezip.py` | Secrets masked in the audit log; its export. | Mask what the model reads. |
 | `secretfile.py` | `write_private`, `read_private`: 0600 files, no links. | |
 | `statefile.py` | `StateFile`: JSON state files with a version; bad ones set aside. | |
 | `privacy.py` | What Jarvis keeps: narrowing modes and expiry. | |
@@ -249,7 +249,7 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 
 ## The voice loop
 
-One thread owns the mic (`IDLE`, `CAPTURE`, `TRANSCRIBE`, `THINK`, `SPEAK`, `FOLLOW_UP`); see [the voice loop](reference/voice-and-audio.md#the-voice-loop).
+A thread owns the mic (`IDLE`, `CAPTURE`, `TRANSCRIBE`, `THINK`, `SPEAK`, `FOLLOW_UP`); see [the voice loop](reference/voice-and-audio.md#the-voice-loop).
 
 ## One request, from wake word to spoken reply
 

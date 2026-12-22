@@ -476,6 +476,16 @@ def contained_call() -> Generator[None]:
 
 
 @contextmanager
+def handling(request: Request) -> Generator[Request]:
+    """Mark everything run inside as part of `request`, in a thread that has none of its own."""
+    token = _CURRENT.set(request)
+    try:
+        yield request
+    finally:
+        _CURRENT.reset(token)
+
+
+@contextmanager
 def request_scope(  # ruff: ignore[too-many-parameters] - the request's fields, keyword-only
     *,
     foreign: bool,
@@ -504,11 +514,8 @@ def request_scope(  # ruff: ignore[too-many-parameters] - the request's fields, 
         delegated=delegated,
         pc_overlap=pc_overlap,
     )
-    token = _CURRENT.set(request)
-    try:
+    with handling(request):
         yield request
-    finally:
-        _CURRENT.reset(token)
 
 
 class Lyric(NamedTuple):

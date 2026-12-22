@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from contextlib import AbstractContextManager
 
-type State = Literal["available", "degraded", "unavailable"]
+type State = Literal["available", "unavailable"]
 # Who asks: the voice service's own speech goes first (`turns.Turns`).
 type Lane = Literal["voice", "web", "tool"]
 
@@ -104,5 +104,5 @@ class Engine(Protocol):
         ...
 
     def hearing(self) -> State:
-        """Whether speech becomes text now; "degraded" is here, while the speech server is off."""
+        """Whether speech becomes text now: "available" or "unavailable"."""
         ...

@@ -75,7 +75,7 @@ export function useHandsFree({
   held: boolean;
   onWoken: () => void;
   onAsked: (heard: Heard) => void;
-  onLost: () => void;
+  onLost: (why?: string) => void;
 }) {
   const [view, setView] = React.useState<HandsFreeView>({ kind: "off" });
   const [phrases, setPhrases] = React.useState<string[]>([]);
@@ -111,7 +111,7 @@ export function useHandsFree({
             told.current.onWoken();
           },
           asked: (heard) => told.current.onAsked(heard),
-          lost: () => told.current.onLost(),
+          lost: (why) => told.current.onLost(why),
         },
       );
       running.current = listening;

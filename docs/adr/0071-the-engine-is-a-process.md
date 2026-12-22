@@ -50,10 +50,11 @@ input and output through `/proc`. Two things can prevent that:
 
 - The user who runs the process cannot read the program file. Linux then closes the process to that user's other
   programs from its first moment. The process checks this and works in a folder only if it holds.
-- Every command gets a process list of its own, in which the engine does not exist, as `webchat/shell.py` does today with
-  `bwrap --unshare-all`. This is planned and not built: the process does not wrap its commands yet. It suits a PC where one
-  user installs and runs everything. It will count only if the process itself starts every command that way, or
-  checks it, for background commands too. The word of the program that starts it is not enough.
+- Every command gets a process list of its own, in which the engine does not exist and which ends with the command, so
+  nothing is left behind. The process builds that sandbox itself, with `bwrap` and a seccomp filter, and tries it
+  once before it says it is ready. The file named with `--commands` only says what a command may see. The process
+  refuses one that shows its private folder, this file, `/proc` or the network's socket, or lets a command change the
+  program. This suits a PC where one user installs and runs everything.
 
 The web server still treats every message as if the sandbox's user had written it. The other side:
 
@@ -130,8 +131,8 @@ The released `jarvis` client links the engine directly and does not contain this
   model after 15 ms (36 ms at most), 10 MiB while idle.
 - **Bad:** one more program to build and ship with the host, and a protocol to keep compatible while the server
   and the process are updated at different moments. The engine repeats the whole conversation in each
-  `model_call`, so long requests write megabytes to the pipe. Nothing uses the process yet: its speed and
-  behaviour behind the voice and the web are unmeasured.
+  `model_call`, so long requests write megabytes to the pipe. Jarvis Web can use the
+  process ([ADR 0073](0073-jarvis-web-on-the-rust-engine.md)). The voice does not yet.
 
 ## Related
 

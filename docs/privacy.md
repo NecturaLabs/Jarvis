@@ -152,9 +152,9 @@ it separately when you no longer need it.
 
 By default the model runs in the `jarvis-strata` service on `127.0.0.1` and model requests stay on this PC.
 With `audio.speech_server` set (off by default), every recording Jarvis transcribes goes to that machine of
-yours first: your requests, requests and listens in PC audio with other people's voices in them, the web
+yours: your requests, requests and listens in PC audio with other people's voices in them, the web
 chat's recordings and the sound of videos. The vocabulary hint, with your artist names, goes along. It travels
-inside Tailscale's encrypted link and nowhere else, and is transcribed here when the machine does not answer.
+inside Tailscale's encrypted link and nowhere else. When the machine does not answer, nothing is transcribed.
 The service Jarvis ships for it keeps no recording and no transcript ([speech-server.md](speech-server.md)).
 `tools/voice_clone.py` makes a voice from recordings on this PC and sends none of them; what it then speaks goes to
 that machine too, to check its words. New voice files include SHA-256 fingerprints of source WAVs to detect reuse during evaluation.
@@ -178,7 +178,7 @@ of their Google account ID if they use Google, their sign-in names and avatar ad
 when they accepted the terms. Discord and Google verify sign-ins and supply those account
 details. Jarvis stores a hash of the browser’s sign-in token. New sessions expire 14 days
 after sign-in, or earlier if the tester signs out or their access is revoked. Their speech
-is transcribed on this PC, or on the machine `audio.speech_server` names, and spoken on this PC. Speech is sent
+is transcribed on the machine `audio.speech_server` names, or on this PC when it names none, and spoken on this PC. Speech is sent
 while it is said, and kept only once it is finished and holds words. With hands-free listening on, the
 browser itself listens for the wake word, with the model files it fetches from Jarvis and keeps:
 what is said before one is neither sent nor kept

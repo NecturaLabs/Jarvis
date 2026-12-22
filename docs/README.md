@@ -8,6 +8,7 @@ here; `tools/check_docs.py` fails when one is not.
 | Install Jarvis, start the services or update it | [README installation](../README.md#install) |
 | Run the browser chat and manage tester access | [web-chat.md](web-chat.md) |
 | Let a tester run Jarvis on their own computer with your model | [testers.md](testers.md) |
+| What the web server checks around the Rust engine, and the test of each check | [web-engine-checks.md](reference/web-engine-checks.md) |
 | Every config key, its range and what needs a restart | [configuration.md](configuration.md) |
 | The model, speech to text, voices, the wake word, latency and licences | [models.md](models.md) |
 | Transcribe speech on another machine of yours | [speech-server.md](speech-server.md) |

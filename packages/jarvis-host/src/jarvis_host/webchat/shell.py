@@ -36,6 +36,7 @@ WORKSPACE = "/workspace"
 LIMIT = 300  # seconds one command may run: the default of the server's setting
 _limit = LIMIT
 MAX_OUTPUT = 8192
+OPEN_FILES = 512  # of one command
 MAX_EGRESS_BYTES = 128 * 1024 * 1024
 MAX_EGRESS_CONNECTIONS = 16
 BWRAP = "/usr/bin/bwrap"
@@ -165,8 +166,8 @@ finally:
 """.lstrip()
 
 
-def _egress_tempdir() -> Path:
-    """Create a short `0700` directory whose `p.sock` fits Linux's 108-byte `AF_UNIX` limit."""
+def private_tempdir() -> Path:
+    """Create a short `0700` directory in which a socket fits Linux's 108-byte `AF_UNIX` limit."""
     candidates = [os.environ.get("XDG_RUNTIME_DIR", ""), tempfile.gettempdir()]
     for base in candidates:
         if not base:
@@ -228,6 +229,27 @@ def operation() -> Operation:
     )
 
 
+def command_environment(home: str) -> dict[str, str]:
+    """Return the whole environment of a command, whichever program starts its sandbox."""
+    return {
+        "PYTHONPATH": "/opt/media",
+        "PATH": "/usr/bin",
+        "HOME": home,
+        "GIT_CONFIG_GLOBAL": f"{WORKSPACE}/.gitconfig",
+        "LANG": "C.UTF-8",
+        "TMPDIR": "/tmp",  # ruff: ignore[hardcoded-temp-file] - the workspace's own scratch folder
+        "TERM": "dumb",
+        "CI": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "NODE_USE_ENV_PROXY": "1",  # Node's own `fetch` and `http` ignore the proxy without it
+        "DOTNET_CLI_HOME": home,
+        "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+        "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1",
+        "DOTNET_NOLOGO": "1",
+        "MSBUILDDISABLENODEREUSE": "1",
+    }
+
+
 def _command_line(
     command: str,
     egress: tuple[Path, Path, Path] | None,
@@ -263,7 +285,7 @@ def _command_line(
     return [
         "/usr/bin/prlimit",
         f"--cpu={_limit}",
-        "--nofile=512",
+        f"--nofile={OPEN_FILES}",
         "--",
         BWRAP,
         *ISOLATED,
@@ -278,9 +300,6 @@ def _command_line(
         "--ro-bind-try",
         str(Path(PIL.__file__).parent.parent / "pillow.libs"),
         "/opt/media/pillow.libs",
-        "--setenv",
-        "PYTHONPATH",
-        "/opt/media",
         "--ro-bind-try",
         "/etc/ssl",
         "/etc/ssl",
@@ -309,48 +328,7 @@ def _command_line(
         *(["--bind-fd", str(project[0]), str(Path(WORKSPACE) / project[1])] if project else []),
         "--chdir",
         WORKSPACE,
-        "--setenv",
-        "PATH",
-        "/usr/bin",
-        "--setenv",
-        "HOME",
-        home,
-        "--setenv",
-        "GIT_CONFIG_GLOBAL",
-        f"{WORKSPACE}/.gitconfig",
-        "--setenv",
-        "LANG",
-        "C.UTF-8",
-        "--setenv",
-        "TMPDIR",
-        "/tmp",  # ruff: ignore[hardcoded-temp-file] - the workspace's own scratch folder
-        "--setenv",
-        "TERM",
-        "dumb",
-        "--setenv",
-        "CI",
-        "1",
-        "--setenv",
-        "GIT_TERMINAL_PROMPT",
-        "0",
-        "--setenv",
-        "NODE_USE_ENV_PROXY",  # Node's own `fetch` and `http` ignore the proxy without it
-        "1",
-        "--setenv",
-        "DOTNET_CLI_HOME",
-        home,
-        "--setenv",
-        "DOTNET_CLI_TELEMETRY_OPTOUT",
-        "1",
-        "--setenv",
-        "DOTNET_SKIP_FIRST_TIME_EXPERIENCE",
-        "1",
-        "--setenv",
-        "DOTNET_NOLOGO",
-        "1",
-        "--setenv",
-        "MSBUILDDISABLENODEREUSE",
-        "1",
+        *(part for pair in command_environment(home).items() for part in ("--setenv", *pair)),
         *egress_launch,
         "/usr/bin/bash",
         "--noprofile",
@@ -425,7 +403,7 @@ def _run(args: dict[str, Any]) -> Result:
 
 @contextlib.contextmanager
 def _egress(refuse: Callable[[str], str] | None) -> Generator[tuple[Path, Path, Path]]:
-    directory = _egress_tempdir()
+    directory = private_tempdir()
     sock_path, auth_path, bridge_path = (
         directory / name for name in ("p.sock", "auth", "bridge.py")
     )

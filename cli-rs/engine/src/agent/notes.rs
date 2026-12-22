@@ -2,6 +2,7 @@
 //! checkpoint brings them back.
 use super::summary::cut;
 use crate::inert;
+use jarvis_contracts::TEXTS;
 
 /// No step or call is left. What was found is worth more to the user than an error.
 pub const LAST: &str = "(Automatic reminder, not from the user. Do not mention it.) That was the last step this request may take, so no more look-ups or actions. Answer now from what you found, and say plainly what you could not find or do.";
@@ -66,26 +67,27 @@ pub fn handed_on(text: &str) -> String {
     format!("{HANDED_ON}\n<data origin=\"memory\">{text}</data>\n{CARRY_ON}")
 }
 
-const HEARD: &str =
-    "This much of what you said was heard before it was spoken over, and nothing after it: ";
+const HEARD: &str = TEXTS.at("request").at("heard").words();
 /// The same without the words, which a later process could not tell from others.
-const HEARD_SOME: &str = "(Jarvis's note, not the owner's words, while you work on this request:) Part of what you said was heard before it was spoken over.";
-const HEARD_NONE: &str = "(Jarvis's note, not the owner's words, while you work on this request:) Nothing of the answer you were giving was heard before it was spoken over.";
-const NOTED: &str = "(Jarvis's note, not the owner's words, while you work on this request:)";
+const HEARD_SOME: &str = "Part of what you said was heard before it was spoken over.";
+const HEARD_NONE: &str = TEXTS.at("request").at("heard_none").words();
+/// Comes before a note that joins a request while it runs.
+const NOTED: &str = TEXTS.at("request").at("note").words();
 /// What was heard of the answer that the user's next words were said over.
 pub fn heard(words: &str) -> String {
     match words.trim() {
-        "" => HEARD_NONE.to_owned(),
-        words => format!("{NOTED} {HEARD}{words}"),
+        "" => format!("{NOTED} {HEARD_NONE}"),
+        words => format!("{NOTED} {HEARD} {words}"),
     }
 }
 /// The same note as a checkpoint holds it, where it quotes the answer.
 pub fn without_heard(text: &str) -> Option<String> {
     let note = text.strip_prefix(NOTED)?.strip_prefix(' ')?;
-    note.starts_with(HEARD).then(|| HEARD_SOME.to_owned())
+    note.starts_with(HEARD)
+        .then(|| format!("{NOTED} {HEARD_SOME}"))
 }
 /// The result of a call that the user's words came before.
-pub const STEERED_FIRST: &str = "Not run: words were said to you before this call started. Read them below, then decide whether to make it.";
+pub const STEERED_FIRST: &str = TEXTS.at("request").at("words_first").words();
 
 /// Whether the engine wrote all of this text. What may differ in a note has to look as the engine
 /// would write it, and `asked` is the request as the model reads it.
@@ -99,8 +101,8 @@ pub fn made_here(text: &str, asked: &str) -> bool {
         NO_EVIDENCE,
         NOT_CHECKED,
         REVIEW,
-        HEARD_SOME,
-        HEARD_NONE,
+        &format!("{NOTED} {HEARD_SOME}"),
+        &format!("{NOTED} {HEARD_NONE}"),
         &lint(asked),
     ];
     let data = |begin: &str| format!("{begin}\n<data origin=\"");

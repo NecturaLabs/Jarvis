@@ -55,7 +55,8 @@ RVC converter, which already runs apart and has one user; Praat; and driving Vox
 - `listen` and `wake` answer `"ready": true`, then each piece of sound with `"heard": true`: with `words` and `ended`, or
   with `frame` and `phrase` at a wake word. With `"request": true` a `listen` is a request after the wake word, which
   `ended` when its speaker stopped. `end` finishes a `listen` with its `words`. `status` answers with `hearing`:
-  `available`, `degraded` (the speech server does not answer, Voxtype here can) or `unavailable`.
+  `available` or `unavailable`. (`degraded` went with the fallback to Voxtype: [ADR 0057](0057-speech-server.md),
+  amended 2026-12-22.)
 - `{"id", "cancel": true}` stops a request before its next piece of speech, and so does closing the connection.
 - Kinds of error: `voice`, `nothing` (no sound for the text), `hearing`, `stopped`, `too_big`, `failed`. `busy` (too many
   connections) and `refused` (what came is no request) have no `id`. After these two, `version` and `too_big` the

@@ -28,7 +28,7 @@ from jarvis_host.audioerror import AudioError, HearingError
 from jarvis_host.speechproc.dictation import STEP_S, WINDOW_S, Dictation
 from jarvis_host.speechproc.engine import SpeechEngine
 from jarvis_host.voice.parts import VadModel
-from jarvis_host.webchat import listen, wake_listen
+from jarvis_host.webchat import listen, maintenance, wake_listen
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import Tokens
@@ -39,6 +39,7 @@ from jarvis_host.webchat.speech import (
     SpeechBusyError,
     SpeechError,
     speech_folder,
+    wav_bytes,
 )
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.wake_listen import VAD_SETTINGS
@@ -426,6 +427,53 @@ def test_a_recording_that_cannot_be_written_for_its_transcription_says_so(
     assert page.receive()["type"] == "error"
 
 
+@pytest.mark.parametrize(
+    ("server", "status", "said"),
+    [
+        ("http://100.64.0.9:8178", 503, "Speech is unavailable."),
+        ("", 422, "Jarvis couldn't make out that recording."),
+    ],
+)
+def test_a_recording_nothing_turns_into_words_says_why(
+    speech_maker: SpeechMaker,
+    ears: Models,
+    tmp_path: Path,
+    *,
+    server: str,
+    status: int,
+    said: str,
+) -> None:
+    def fail(_samples: NDArray[np.int16]) -> str:
+        msg = "the speech server gave no transcript: ConnectError"
+        raise AudioError(msg)
+
+    ears.transcribe = fail
+    ears.live_words = lambda _s: None
+    speech = speech_maker(Config(audio=AudioConfig(speech_server=server)), ears)
+    web = Server(0, Site("", tmp_path, ChatService(_NO_MODEL, speech=speech)))
+    origin = f"http://127.0.0.1:{web.server_address[1]}"
+    web.site = replace(web.site, origin=origin, loopback=origin)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    try:
+        _accept_terms(origin)
+        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
+            answer = client.post(
+                "/api/transcribe",
+                content=wav_bytes(bytes(32_000), RATE),
+                headers={"Origin": origin, "Content-Type": "audio/wav"},
+            )
+        assert (answer.status_code, answer.json()["error"]) == (status, said)
+        page = _Page(web.server_address[1], {"Origin": origin})
+        assert page.receive() == {"type": "ready"}
+        page.say(1)
+        page.text(type="stop")
+        assert page.receive() == {"type": "error", "error": said}
+        page.close()
+    finally:
+        web.shutdown()
+        web.server_close()
+
+
 def test_a_person_whose_access_is_withdrawn_is_cut_off(
     signed_in: tuple[Server, str, AuthStore, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -434,6 +482,19 @@ def test_a_person_whose_access_is_withdrawn_is_cut_off(
     page = _Page(server.server_address[1], {"Origin": origin, "Cookie": cookie})
     assert page.receive() == {"type": "ready"}
     store.allow_discord(_PERSON.principal, permitted=False)
+    page.say(0.1)
+    assert isinstance(page.next(), CloseConnection)
+    page.close()
+
+
+def test_a_person_who_is_not_the_owner_is_cut_off_when_maintenance_begins(
+    signed_in: tuple[Server, str, AuthStore, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, origin, _, cookie = signed_in
+    monkeypatch.setattr(listen, "CHECK_S", 0.0)
+    page = _Page(server.server_address[1], {"Origin": origin, "Cookie": cookie})
+    assert page.receive() == {"type": "ready"}
+    maintenance.switch(server.site.root, closed=True)
     page.say(0.1)
     assert isinstance(page.next(), CloseConnection)
     page.close()
@@ -614,7 +675,7 @@ def test_words_in_another_language_are_left_to_the_whole_recording(
 ) -> None:
     says = ["Продолжение следует", "play jazz"]
     monkeypatch.setattr(
-        "jarvis_host.cli.run.on_server", lambda _audio: lambda _s, _hint: says.pop(0)
+        "jarvis_host.cli.run.on_server", lambda _audio, **_how: lambda _s, _hint: says.pop(0)
     )
     engine = SpeechEngine(Config())
     assert engine.live(LOUD) is None
