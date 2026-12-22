@@ -1,7 +1,10 @@
 //! Check answer text against the tools that actually ran in this turn.
 use regex::Regex;
 use serde_json::{Value, json};
-use std::{collections::HashSet, sync::LazyLock};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::LazyLock,
+};
 
 macro_rules! pattern {
     ($source:expr) => {{
@@ -30,6 +33,11 @@ pub struct Guard {
     sources: usize,
     uncertain: bool,
     missed: HashSet<(String, String)>,
+    /// Actions that worked, and those of which it is not known, as a correction names them.
+    #[serde(default)]
+    done: BTreeSet<String>,
+    #[serde(default)]
+    unknown: BTreeSet<String>,
     port: Option<u16>,
     /// The newest test run reported passes and no failures, and no file changed after it.
     tested: bool,
@@ -145,8 +153,12 @@ impl Guard {
                     op != "run_command" || failed.is_empty() || !failed.is_subset(&ran)
                 });
             }
-            self.wins += usize::from(spec["effect"] == true);
+            if spec["effect"] == true {
+                self.wins += 1;
+                self.done.insert(action(&attempt));
+            }
             self.missed.remove(&attempt);
+            self.unknown.remove(&action(&attempt));
             if kind == "serve_site" {
                 self.port = result["port"]
                     .as_u64()
@@ -154,8 +166,11 @@ impl Guard {
                     .filter(|p| *p > 0);
             }
         } else {
+            if result["uncertain"] == true {
+                self.uncertain = true;
+                self.unknown.insert(action(&attempt));
+            }
             self.missed.insert(attempt);
-            self.uncertain |= result["uncertain"] == true;
         }
     }
 
@@ -290,6 +305,38 @@ impl Guard {
             .find(|name| !self.called.contains(name) && self.given.acts(name))
     }
 
+    /// What to tell the model of an answer that claims more than the actions which worked.
+    fn unresolved(&self) -> String {
+        let failed: BTreeSet<_> = self.missed.iter().map(action).collect();
+        let failed: BTreeSet<_> = failed.difference(&self.unknown).cloned().collect();
+        let mut said = vec![];
+        if self.uncertain {
+            let names = if self.unknown.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", listed(&self.unknown))
+            };
+            said.push(format!("An action in this request may or may not have gone through, so what it did is unknown{names}. Tell the user plainly that it may or may not have worked. Don't say it was done, and don't say that nothing changed."));
+        }
+        if !failed.is_empty() {
+            said.push(format!(
+                "These actions did not succeed in this request: {}.",
+                listed(&failed)
+            ));
+        }
+        if !self.done.is_empty() {
+            said.push(format!("Only these did: {}.", listed(&self.done)));
+        }
+        if !failed.is_empty() {
+            said.push(if self.done.is_empty() && !self.uncertain {
+                "Say plainly what went wrong, without saying that anything was done.".into()
+            } else {
+                "Say plainly which did not work, without saying that they were done.".into()
+            });
+        }
+        said.join(" ")
+    }
+
     fn check(&self, words: &str) -> Result<(), String> {
         if words.is_empty() {
             return Err(
@@ -336,11 +383,13 @@ impl Guard {
             return Err(if self.port.is_some() { SITE } else { SCOPE }.into());
         }
         if deeds > 0 && unresolved {
-            return Err("An action failed, was refused or has an uncertain outcome. Describe the failure and what remains unresolved. Do not claim completion.".into());
+            return Err(self.unresolved());
         }
         let recap = if self.recap(&report) { self.earlier } else { 0 };
         if deeds > self.wins + recap {
-            return Err(if self.wins == 0 {
+            return Err(if self.wins == 0 && self.worked {
+                "The tools you called in this request only look things up, so nothing has changed. If the user asked for an action, call the tool now and answer after its result. If you mean earlier requests, say so with the word earlier. Otherwise do not say it is done."
+            } else if self.wins == 0 {
                 "No action has run in this request. If the user asked for one, call the tool now and answer after its result. If you mean earlier requests, say so with the word earlier. Otherwise do not say it is done."
             } else {
                 "The successful actions do not support that report. State only what the tool results show, including anything left undone."
@@ -348,6 +397,33 @@ impl Guard {
             .into());
         }
         Ok(())
+    }
+}
+
+/// A tool and what it acted on, for a correction. The model wrote both, but the target can hold
+/// words of a page, so it stays short, on one line and in quotes.
+fn action((name, target): &(String, String)) -> String {
+    const MOST: usize = 60;
+    let target = crate::redacted(target).replace(['"', '<', '>'], "'");
+    let target = target.split_whitespace().collect::<Vec<_>>().join(" ");
+    if target.is_empty() {
+        return name.clone();
+    }
+    let short: String = target.chars().take(MOST).collect();
+    let more = if short.len() < target.len() {
+        "…"
+    } else {
+        ""
+    };
+    format!("{name} \"{short}{more}\"")
+}
+fn listed(actions: &BTreeSet<String>) -> String {
+    const MOST: usize = 8;
+    let names: Vec<_> = actions.iter().take(MOST).cloned().collect();
+    let names = names.join(", ");
+    match actions.len().saturating_sub(MOST) {
+        0 => names,
+        more => format!("{names} and {more} more"),
     }
 }
 

@@ -56,7 +56,10 @@
     "note": "(Jarvis's note, not the owner's words, while you work on this request:)",
     "heard": "This much of what you said was heard before it was spoken over, and nothing after it:",
     "heard_none": "Nothing of the answer you were giving was heard before it was spoken over.",
-    "words_first": "Not run: words were said to you before this call started. Read them below, then decide whether to make it."
+    "words_first": "Not run: words were said to you before this call started. Read them below, then decide whether to make it.",
+    "no_such_tool": "Not run: there is no tool with that name. Use one of the tools offered.",
+    "repeated": "Not run: this exact call was already made in this request. Use its result above.",
+    "no_more_calls": "Not run: this request already took as many actions as one may. Report unfinished work."
   },
   "question": {
     "own_answer": "Describe what you want instead…"

@@ -215,6 +215,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- When a step is refused or fails, the terminal client's model is told which one, why, and what it may do next. An
+  answer that claims more than what worked is corrected with the names of the actions that did not.
 - With `audio.speech_server` set, only that server turns speech into text: Voxtype on this PC no longer takes
   over when it fails, and its settings and model are left alone. A recording is sent again once after a failed
   connection or a 5xx, and waits up to 20 s for a busy server. When that fails too, Jarvis says it can't reach

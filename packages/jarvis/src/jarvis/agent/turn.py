@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from jarvis.agent.constants import MAX_SECONDS, NO_ACTION
 from jarvis.agent.content import without_pictures
+from jarvis.contract import TEXTS
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import PRIVATE_ORIGINS, answered_calls
 from jarvis.operations import REMEMBERED_PRIVATE, Result
@@ -285,9 +286,7 @@ class ApprovedCall:
     digest: str
 
 
-REPEATED = Result(
-    "Not run: this exact call was already made in this request. Use its result above.", ok=False
-)
+REPEATED = Result(TEXTS["request"]["repeated"], ok=False)
 REMEMBERED = Result(
     "Not run: this exact call was made in an earlier request of this conversation, and its result "
     "is above. Answer from it. Only if a fresh result is needed (the owner asked to check again), "

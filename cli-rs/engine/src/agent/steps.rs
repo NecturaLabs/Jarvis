@@ -659,9 +659,7 @@ impl<H: Host> Runtime<H> {
             } else if stopped {
                 denial("blocked")
             } else if refused {
-                let mut refusal = denial("limit");
-                refusal["text"] = json!("Not run: this request may make no more tool calls.");
-                refusal
+                denial("limit")
             } else if !allowed {
                 // A tool this mode does not offer was refused. Bad arguments were a mistake.
                 let offered = schemas.iter().any(|s| s["function"]["name"] == name);

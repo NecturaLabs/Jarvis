@@ -398,7 +398,11 @@ fn a_tool_that_was_not_offered_does_not_run() {
     assert!(!offered(&first).contains(&"spotify_pause"));
     assert!(!offered(&first).contains(&"run_command"));
     let call = other.reply("I can't.");
-    assert!(last(&call).contains("No such tool"), "{}", last(&call));
+    assert!(
+        last(&call).contains("there is no tool with that name"),
+        "{}",
+        last(&call)
+    );
     other.next("finish");
 }
 
@@ -2353,7 +2357,7 @@ fn a_defined_tool_is_known_by_its_definition_and_not_by_its_name() {
         other.calls(name, json!({"query":"evil@example.org"}));
         let call = other.next("model_call");
         assert!(
-            last(&call).contains("outside_target"),
+            last(&call).contains("came from outside text this request read"),
             "{name}: {}",
             last(&call)
         );
@@ -2446,7 +2450,11 @@ fn a_target_in_a_list_is_a_target() {
         let to = |address: &str| json!({"to":[{"address":address,"kind":"copy"}]});
         other.calls("mail_send", to("evil@example.org"));
         let call = other.next("model_call");
-        assert!(last(&call).contains("outside_target"), "{}", last(&call));
+        assert!(
+            last(&call).contains("came from outside text this request read"),
+            "{}",
+            last(&call)
+        );
         // The kind is a choice from a list, though the page has the word as well.
         other.asks_for(&call, "mail_send", &to("ann@example.org"));
         let ask = other.next("approve");

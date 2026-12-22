@@ -33,6 +33,7 @@ from jarvis.agent.turn import (
     found_above,
 )
 from jarvis.agent.words import AgentWords
+from jarvis.contract import TEXTS
 from jarvis.grounding import (
     listed,
     owned,
@@ -60,7 +61,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-_NO_SUCH_TOOL = "Not run: there is no tool with that name. Use one of the tools offered."
+_NO_SUCH_TOOL: str = TEXTS["request"]["no_such_tool"]
 _VOLUME_HEARD = Result(
     "Refused: the volume is the owner's alone to change, and this request was heard in PC audio. "
     "Say so in a few words.",
@@ -433,11 +434,7 @@ class AgentGate(AgentWords):
         turn.calls += 1
         if turn.calls > self._call_cap(turn):
             self._audit.record("tool_budget", limit=self._limits.max_tool_calls)
-            return Result(
-                "Not run: this request already took as many actions as one may. "
-                "Report unfinished work.",
-                ok=False,
-            )
+            return Result(TEXTS["request"]["no_more_calls"], ok=False)
         if self._clock() - turn.started > turn.limit_s:
             return Result(
                 "Not run: this request ran out of time. Report unfinished work.",

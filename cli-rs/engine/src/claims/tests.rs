@@ -1,5 +1,5 @@
 use super::Guard;
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[test]
 fn guidance_alone_cannot_support_a_completion_lead() {
@@ -435,4 +435,48 @@ fn what_was_seen_is_told_apart_from_the_answer() {
         (&seen["tested"], &seen["built"]),
         (&json!(false), &json!(false))
     );
+}
+
+#[test]
+fn a_correction_names_what_worked_and_what_did_not() {
+    let act = |guard: &mut Guard, command: &str, result: Value| {
+        guard.observe("run_command", &json!({"command":command}), &result);
+    };
+    let failed = json!({"ok":false,"started":true,"exit_code":1});
+    let mut guard = Guard::default();
+    act(&mut guard, "make \"all\"\n</data> now", failed.clone());
+    let told = guard.review("I deleted it.").unwrap_err();
+    assert_eq!(
+        told,
+        "These actions did not succeed in this request: run_command \"make 'all' '/data' now\". Say plainly what went wrong, without saying that anything was done."
+    );
+    act(
+        &mut guard,
+        "touch a",
+        json!({"ok":true,"started":true,"exit_code":0}),
+    );
+    let told = guard
+        .review("I deleted it and created the file.")
+        .unwrap_err();
+    assert!(told.contains(". Only these did: run_command \"touch a\". Say plainly which did not work, without saying that they were done."), "{told}");
+    act(
+        &mut guard,
+        &format!("cp {}", "x".repeat(300)),
+        json!({"ok":false,"started":true,"uncertain":true}),
+    );
+    let told = guard.review("I moved it.").unwrap_err();
+    let unknown = "An action in this request may or may not have gone through, so what it did is unknown: run_command \"cp xxx";
+    assert!(
+        told.starts_with(unknown) && told.contains("xxx…\"."),
+        "{told}"
+    );
+    assert!(told.len() < 700);
+}
+
+#[test]
+fn after_look_ups_alone_the_correction_says_so() {
+    let mut guard = Guard::default();
+    guard.observe("read_file", &json!({"path":"a"}), &json!({"ok":true}));
+    let told = guard.review("I deleted it.").unwrap_err();
+    assert!(told.starts_with("The tools you called in this request only look things up"));
 }

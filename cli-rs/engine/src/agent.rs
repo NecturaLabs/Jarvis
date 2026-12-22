@@ -39,6 +39,7 @@ use begin::Begin;
 pub use checkpoint::{Since, Unreadable, shorten};
 use checkpoint::{interrupted, pending};
 use dispatch::page_address;
+use jarvis_contracts::TEXTS;
 pub use receipts::display_outcome;
 use receipts::{denial, local_receipt, masked, public_receipt, tool_event, tool_receipt};
 use replies::{

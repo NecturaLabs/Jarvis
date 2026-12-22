@@ -235,7 +235,9 @@ impl Window {
         };
         let safe = inert(&combined);
         // Never as the model's own words: it then wrote its next answers in the same form.
-        let mut notes = vec![json!({"role":"user","content":notes::handed_on(&safe)})];
+        let mut notes = vec![
+            json!({"role":"user","content":notes::handed_on(&safe, rt.host.available("run_command"))}),
+        ];
         notes.extend(
             self.steers
                 .iter()
@@ -333,7 +335,7 @@ impl Window {
         if !continuation.is_empty() {
             offered = &[];
             suffix.push(json!({"role":"assistant","content":continuation}));
-            suffix.push(json!({"role":"user","content":"Continue the answer exactly where it ended. Do not repeat earlier text or actions."}));
+            suffix.push(json!({"role":"user","content":"Continue the answer exactly where it ended, even in the middle of a word, a list or a table. Do not repeat earlier text or actions."}));
         }
         // Three characters per token. Fixed prompt and prior history count too.
         let fixed = Self::fixed(header, offered) + message_chars(&suffix);
