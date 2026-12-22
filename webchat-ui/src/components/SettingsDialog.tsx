@@ -3,7 +3,7 @@ import { optionsOf, valuesOf } from "@/lib/choices";
 import * as React from "react";
 import { flushSync } from "react-dom";
 import * as Tabs from "@radix-ui/react-tabs";
-import { Activity, Check, ChevronLeft, ChevronRight, CircleUserRound, Gauge, LogOut, MessageSquare, Palette, Sparkles } from "lucide-react";
+import { Activity, Check, ChevronLeft, ChevronRight, CircleUserRound, Gauge, LogOut, MessageSquare, Palette, Sparkles } from "@/lib/icons";
 import { DevicesSection } from "@/components/DevicesView";
 import { SlidingSegmentGroup, StatusMessage } from "@/components/Dialogs";
 import { DiagnosticsSettings, type DiagnosticsProps } from "@/components/DiagnosticsSettings";

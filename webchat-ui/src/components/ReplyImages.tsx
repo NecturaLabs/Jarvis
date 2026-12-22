@@ -1,7 +1,7 @@
 import { reply_picture_type } from "@contracts/choices.json";
 import { reply_picture } from "@contracts/limits.json";
 import * as React from "react";
-import { Maximize2 } from "lucide-react";
+import { Maximize2 } from "@/lib/icons";
 import { Skeleton } from "@/components/ui/skeleton";
 import { call } from "@/lib/api";
 import { cn } from "@/lib/utils";

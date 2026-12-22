@@ -28,8 +28,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis-tools` also downloads and watches videos, in the same sandbox as before, for you and for Jarvis Web's
   accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
-  status, signs people and computers in and out, and answers for settings, devices, usage, saved chats and the
-  owner's pages. The Python server answers the rest, and everything without the program or with
+  status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
+  and the owner's pages. The Python server answers the rest, and everything without the program or with
   `server = "python"` under `[webchat]`.
 - `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for
   x64 Linux and uses it only if its SHA-256 and GitHub's attestation are right, which needs `gh`
@@ -1268,8 +1268,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   name. An engine made for one kind of model is kept while the model's run config names a file in it.
 - Jarvis sees a fullscreen game on a workspace you gave a name of its own. Since Hyprland 0.57 it was missed there, so a
   window could be opened or moved beside it.
+- Jarvis no longer runs a linter again in the terminal client when it has just read the linter's result.
+- Text with hundreds of blank lines no longer holds Jarvis up while its secrets are masked. 1,500 lines took 14 seconds,
+  and the time grew with the cube of their number.
 - `jarvisctl update --apply` no longer reports that the voice service is not answering when it is, and no longer takes a
   good update back for it. Its last check looked in the terminal client's folder instead of the server's.
+- A message you interrupt in Jarvis Web with another one before Jarvis wrote anything stays in the chat, marked as
+  stopped. It vanished before. A reply that was whole just as you stopped it is kept too.
 - Jarvis Web answers again when Spotify's operations run in Rust, which is the default. Every message ended in the
   words about maintenance.
 - When Jarvis is asked to send a whole-file change again to confirm it, the second try goes through instead of being

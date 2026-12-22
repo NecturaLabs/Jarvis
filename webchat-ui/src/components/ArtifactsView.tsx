@@ -7,7 +7,7 @@ import * as React from "react";
 import {
   ArrowLeft, ArrowUpDown, Check, Copy, ExternalLink, FileCode2, FileText, FolderOpen, Globe,
   ListFilter, PanelsTopLeft, Plus, Save, Search, Share2, SquarePen, Trash2, Users, X,
-} from "lucide-react";
+} from "@/lib/icons";
 import { BidiText } from "@/components/BidiText";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { useCopyLink } from "@/lib/useCopyLink";

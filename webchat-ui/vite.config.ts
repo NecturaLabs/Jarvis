@@ -76,7 +76,8 @@ export default defineConfig({
   plugins: [katexWoff2OnlyPlugin(), react(), tailwindcss(), wakeEnginePlugin(), normalizeOutputPlugin(), artifactTemplates()],
   worker: {
     format: "es",
-    rollupOptions: { output: { entryFileNames: "chat-wake.js" } },
+    // Without `minify: false` Rolldown prints the file anew after terser, a third larger.
+    rolldownOptions: { output: { entryFileNames: "chat-wake.js", minify: false } },
   },
   resolve: {
     alias: {
@@ -95,7 +96,7 @@ export default defineConfig({
     // Fonts stay files: the Content-Security-Policy refuses data: fonts.
     assetsInlineLimit: (file) => (/\.woff2?$/.test(file) ? false : undefined),
     sourcemap: false,
-    rollupOptions: {
+    rolldownOptions: {
       input: path.resolve(__dirname, "index.html"),
       output: {
         format: "es",

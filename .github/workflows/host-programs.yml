@@ -26,6 +26,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
+      - "contracts/filters/*.json"
       - "cli-rs/Cargo.*"
       - "cli-rs/contracts/**"
       - "cli-rs/engine/**"
@@ -38,9 +39,12 @@ on:
       - "contracts/cases/media.json"
       - "contracts/cases/sources.json"
       - "contracts/cases/shown.json"
+      - "contracts/cases/services.json"
       - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
+      - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "tests/front_*.py"
+      - "tests/test_ctl_program.py"
       - "tests/rust_*.py"
       - "tests/scripted_program.py"
       - "tests/test_hostprogram.py"
@@ -61,6 +65,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
+      - "contracts/filters/*.json"
       - "cli-rs/Cargo.*"
       - "cli-rs/contracts/**"
       - "cli-rs/engine/**"
@@ -75,7 +80,9 @@ on:
       - "contracts/cases/shown.json"
       - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
+      - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "tests/front_*.py"
+      - "tests/test_ctl_program.py"
       - "tests/rust_*.py"
       - "tests/scripted_program.py"
       - "tests/test_hostprogram.py"
@@ -88,8 +95,9 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push leaves the run of the one before: a commit lands on its own result.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   linux:
@@ -118,7 +126,7 @@ jobs:
           cargo test --locked
           cargo build --release --locked --bins --examples
           mkdir dist
-          cp target/release/jarvis-{engine,tools,web} target/release/jarvisctl dist/
+          cp target/release/jarvis-{ctl,engine,tools,web} dist/
           (cd dist && sha256sum jarvis* | tee sha256.txt)
           dist/jarvis-engine --version
 
@@ -136,11 +144,17 @@ jobs:
           set -euo pipefail
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_front.py \
-            tests/test_webchat_front_accounts.py tests/test_webchat_http3.py
+            tests/test_webchat_front_accounts.py tests/test_webchat_front_chats.py \
+            tests/test_webchat_front_files.py tests/test_webchat_http3.py
           mapfile -t servers < <(grep -lE 'webchat\.server import .*\bServer\b' tests/test_webchat*.py \
-            | grep -vE 'test_webchat_(front|front_accounts|http3)\.py')
+            | grep -vE 'test_webchat_(front.*|http3)\.py')
           printf '%s\n' "${servers[@]}"
           uv run --no-sync pytest -q -p front_plugin -m "not local" "${servers[@]}"
+
+      - name: jarvisctl's program beside Python's commands
+        env:
+          JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
+        run: uv run --no-sync pytest -q tests/test_ctl_program.py
 
       - name: The web tools' tests, with the program at the network
         env:

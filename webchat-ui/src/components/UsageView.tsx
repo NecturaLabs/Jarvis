@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
-import { ArrowDown, ArrowUp, Ellipsis, Pause, Play, RotateCcw } from "lucide-react";
+import { ArrowDown, ArrowUp, Ellipsis, Pause, Play, RotateCcw } from "@/lib/icons";
 import { RowMenu } from "@/components/RowMenu";
 import { PersonAvatar } from "@/components/ui/person-avatar";
 import { keepUnits } from "@/lib/utils";

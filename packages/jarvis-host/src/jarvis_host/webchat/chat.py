@@ -36,11 +36,13 @@ from jarvis_host.webchat.runs import (
     write_private,
 )
 from jarvis_host.webchat.steering import Steering
+from jarvis_host.webchat.stopped_turns import Kept, keep, keep_waiting
 from jarvis_host.webchat.store import MAX_TURNS, NO_CHAT
 from jarvis_host.webchat.titles import (
     TITLE_QUEUE_LIMIT,
     TITLE_WAIT_S,
     infer_title,
+    never_answered,
     provisional_title,
 )
 from jarvis_host.webchat.turn_memory import as_read, holds_outside, stopped_turn
@@ -62,7 +64,7 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.store import Chats, Message
 
 LOG = logging.getLogger(__name__)
-_STOPPED = object()  # a turn's result when it was stopped: what it made is kept (`_keep_stopped`)
+_STOPPED = object()  # a turn's result when it was stopped: what it made is kept (`keep`)
 MAX_LINE = 24  # requests waiting for a model turn; the server takes 32 connections at most
 MODEL_WAIT_S = 600.0  # how long a request at the front waits for the model server to come back
 MODEL_POLL_S = 2.0
@@ -90,6 +92,8 @@ class _Ticket:
     settle: bool = False
     command: bool = False
     asked: bool = False  # the person stopped it (`stop`), not a sign-out or a revoked profile
+    replaced: bool = False  # and sent another message in its place: its words stay in the chat
+    kept: bool = False  # it was stopped in the line, and the chat keeps it
     signed_out: bool = False  # its session signed out: nothing of it is kept for later
 
     def release_run(self) -> None:
@@ -168,20 +172,6 @@ class _Job:
     ticket: _Ticket
     meta: dict[str, object]
     file: Path | None = None  # where `meta` is kept
-
-
-@dataclass(frozen=True, slots=True)
-class _Kept:
-    """Where a stopped turn is saved and what it is saved with (`ChatService._keep_stopped`)."""
-
-    chats: Chats
-    key: str
-    title: str
-    words: str  # the request's words as the chat shows them, with the steers it took
-    web_turn: WebTurn
-    session: str
-    effort: str
-    sent: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -403,7 +393,8 @@ class ChatService:
                     self._turn.notify_all()
                     return
                 place = self._line.index(ticket) + 1
-            if ticket.stop.is_set() or waiting(place):
+            stopped = ticket.stop.is_set()  # one that comes now is told to `waiting` next time
+            if waiting(place) or stopped:
                 raise ChatStoppedError
             with self._turn:
                 if not self._first(ticket):
@@ -522,14 +513,21 @@ class ChatService:
                 job.stop.set()
 
     def stop(
-        self, profile: str, request: str = "", chat: str = "", *, settle: bool = False
+        self,
+        profile: str,
+        request: str = "",
+        chat: str = "",
+        *,
+        settle: bool = False,
+        replaced: bool = False,
     ) -> bool:
         """Stop only the request that this profile names, running or still in line.
 
         A page that was closed and opened again, or another tab, does not know the request's ID;
         it may name the chat the profile's run is going on in instead. Returns whether a request
         was stopped. A request named that is not here yet is kept a minute, so its send, which a
-        slow link can bring after the stop, ends at once (`admit`).
+        slow link can bring after the stop, ends at once (`admit`). With `replaced` another
+        message is sent in its place.
         """
         with self._turn:
             stopped = False
@@ -537,7 +535,7 @@ class ChatService:
                 if ticket.profile == profile and self._named(ticket, request, chat):
                     if ticket.resume_file is not None:
                         run_meta.discard_run(ticket.resume_file)
-                    ticket.asked = True
+                    ticket.asked, ticket.replaced = True, ticket.replaced or replaced
                     if settle and ticket.tools:
                         ticket.settle = True
                     else:
@@ -789,7 +787,7 @@ class ChatService:
         try:
             speaking = self._answer_run(job, request)
         except ChatStoppedError:
-            job.run.emit("stopped")
+            job.run.emit("stopped", **({"saved": True} if job.ticket.kept else {}))
         except sqlite3.Error as exc:
             run_failed(job.run, exc)
             job.run.emit("error", error="Could not save this reply. Try again.")
@@ -841,7 +839,12 @@ class ChatService:
             if place != told:
                 told = place
                 run.emit("queued", place=place)
-            return cancelled()
+            if not cancelled():
+                return False
+            if ticket.asked and not ticket.command:  # before its place in the line is another's
+                chats, replaced = request.chats, ticket.replaced
+                ticket.kept = keep_waiting(chats, run, meta, request.resume, replaced=replaced)
+            return True
 
         def checkpoint(snapshot: dict[str, object]) -> None:
             run.checkpoint = snapshot
@@ -1086,17 +1089,18 @@ class ChatService:
                 send,
                 speaker=stream_speaker,
                 ticket=ticket,
-                kept=_Kept(chats, key, title, display_words, web_turn, session, effort, sent),
+                kept=Kept(chats, key, title, display_words, web_turn, session, effort, sent),
             ):
                 return None
-            reply = self._finish_reply(reply, cancelled, send, stream_speaker)
+            reply = self._finish_reply(reply, stream_speaker)
             if reply is None:
                 return None
             extra: dict[str, object] = {"site": web_turn.site} if web_turn.site else {}
             if steered:
                 extra["steered"] = len(steered)
             stamp = time.time_ns()
-            until = self._title_until(chats) if previous is None else 0
+            unnamed = previous is None or never_answered(title, saved)
+            until = self._title_until(chats) if unnamed else 0
             if shown := chats.add(
                 key,
                 title,
@@ -1156,47 +1160,17 @@ class ChatService:
         *,
         speaker: StreamSpeaker | None,
         ticket: _Ticket | None,
-        kept: _Kept,
+        kept: Kept,
     ) -> bool:
-        """End a stopped turn, saving what it made (`_keep_stopped`); False when not stopped."""
+        """End a stopped turn, saving what it made (`keep`); False when not stopped."""
         if reply is not _STOPPED and not (isinstance(reply, str) and cancelled()):
             return False
         if speaker is not None:
             speaker.abort()
         self._end(ticket)
-        partial = kept.web_turn.partial
-        saved = (ticket is None or not ticket.cut) and self._keep_stopped(kept, partial)
+        replaced = ticket is not None and ticket.replaced
+        saved = (ticket is None or not ticket.cut) and keep(kept, replaced=replaced)
         send("stopped", **({"saved": True} if saved else {}))  # a cut run's resume saves its turn
-        return True
-
-    @staticmethod
-    def _keep_stopped(kept: _Kept, partial: str) -> bool:
-        """Save a stopped request as far as it went; False when it made nothing to keep.
-
-        It is kept, marked stopped, when it wrote words or ran a step: the owner's words, the
-        steers it took, its partial reply and its steps, so the chat shows it, and what it did
-        and where its text came from (`stopped_turn`), so the next request reads it. Stopped
-        before any of that, the page gives the words back instead.
-        """
-        web_turn = kept.web_turn
-        if not partial.strip() and not web_turn.steps.acted():
-            return False
-        kept.chats.add(
-            kept.key,
-            kept.title,
-            kept.words,
-            partial.strip(),
-            time.time_ns(),
-            session=kept.session,
-            web_state=web_turn.current,
-            activity=web_turn.steps.saved(stopped=True),
-            todos=web_turn.todos,
-            effort=kept.effort,
-            sent=kept.sent,
-            request=web_turn.run_id,
-            memory=stopped_turn(web_turn, kept.words, partial.strip()),
-            stopped=True,
-        )
         return True
 
     def _web_turn(
@@ -1237,20 +1211,11 @@ class ChatService:
         return StreamSpeaker(self.speech, root, session, cancelled, emit if send else None)
 
     @staticmethod
-    def _finish_reply(
-        reply: object,
-        cancelled: Callable[[], bool],
-        send: Callable[..., None],
-        speaker: StreamSpeaker | None,
-    ) -> str | None:
+    def _finish_reply(reply: object, speaker: StreamSpeaker | None) -> str | None:
+        """Return a whole reply, which a stop that comes from now on no longer takes away."""
         if reply is None:
             if speaker is not None:
                 speaker.abort()
-            return None
-        if cancelled():
-            if speaker is not None:
-                speaker.abort()
-            send("stopped")
             return None
         return reply if isinstance(reply, str) else None
 
@@ -1312,10 +1277,10 @@ class ChatService:
             if isinstance(tps, int | float) and not isinstance(tps, bool) and tps > 0:
                 timings["tps"] = round(float(tps), 1)
             self._last[chats.file.parent.name] = timings
-        if web_turn.steps.acted() and not (ticket is not None and ticket.cut):
+        if cancelled() or (ticket is not None and ticket.cut):
+            return _STOPPED
+        if web_turn.steps.acted():
             # What it began may have been done: the chat keeps it, so the next request knows.
-            if cancelled():
-                return _STOPPED
             web_turn.memory = stopped_turn(web_turn, prompt_words, told, failed=True)
             return told
         send("error", error=told)

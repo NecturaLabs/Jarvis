@@ -932,6 +932,23 @@ def test_a_request_that_fails_after_it_began_something_is_kept_and_told_to_the_n
     assert kept["unfinished"] == "failed"
 
 
+def test_a_request_that_fails_as_it_is_stopped_was_stopped(tmp_path: Path) -> None:
+    def script(*, step: Callable[..., None], cancelled: Callable[[], bool], **_kw: object) -> str:
+        step({"kind": "tool", "step_id": 1, "op": "run_command", "detail": "make"})
+        while not cancelled():
+            time.sleep(0.02)
+        raise ModelError
+
+    service = ChatService(_model(), sandbox=cast("Any", _Scripted(script)))
+    chats = _chats(tmp_path, "mine")
+    run = service.start_run(chats, None, "Build it.", request="a" * 32)
+    _until(lambda: any(e["type"] == "step" for e in _events(run)), "the step")
+    service.stop("mine", "a" * 32)
+    _until(lambda: service.run_of("mine") is None, "the run ending")
+    last = _events(run)[-1]
+    assert (last["type"], last.get("saved")) == ("stopped", True)
+
+
 def test_a_request_that_fails_before_it_began_anything_keeps_nothing(tmp_path: Path) -> None:
     service = ChatService(
         _model(), sandbox=cast("Any", _Scripted(_breaks(ModelError(), acted=False)))
