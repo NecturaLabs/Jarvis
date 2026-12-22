@@ -530,8 +530,9 @@ class Gateway:
             with guard:
                 exchange.head(answer.status, extra, kind="text/event-stream")
                 _pass_on(exchange, answer, tally)
-                tally.finish(body)
-                exchange.end()
+            # Nobody listens for a cancel now: the next message may be the next call.
+            tally.finish(body)
+            exchange.end()
         except OSError:  # the computer left: closing the stream stops the reply on Strata's side
             LOG.info("a computer left during its gateway call")
         except RelayError:

@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use bytes::{Bytes, BytesMut};
+use bytes::{Buf as _, Bytes, BytesMut};
 use http::StatusCode;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
@@ -25,6 +25,7 @@ use crate::{
     },
     door::{Answered, Door, Look, Reply},
     head::{Framing, LARGEST_HEAD, ReplyHead},
+    socket::Socket,
     streams::CUT,
     told::{self, Full, Told, Via},
 };
@@ -71,7 +72,7 @@ pub async fn next(listener: &TcpListener) -> TcpStream {
 /// Answers the one request of a connection, or lets the Python server answer it.
 pub async fn serve<S>(mut client: S, door: &Door) -> io::Result<()>
 where
-    S: AsyncRead + AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Unpin + Send,
 {
     let mut read = BytesMut::with_capacity(4096);
     let wanted = loop {
@@ -88,9 +89,30 @@ where
             Err(_) => return Ok(()),
         }
     };
-    let _under_way = door.enter().await;
+    let under_way = door.enter().await;
     let mut told = Told::new(Via::Http1);
     let mut whole = Bytes::new();
+    if let Some(wanted) = &wanted
+        && let Some(call) = &wanted.call
+        && let Some(accept) = &call.upgrade
+    {
+        match door.chat(wanted, &mut told).await {
+            Ok(chat) => {
+                drop(under_way); // each turn is, and not the time between them
+                read.advance(call.head);
+                chat.serve(Socket::new(client, read, accept), door.requests())
+                    .await;
+                told.ok();
+                return Ok(());
+            }
+            Err(Answered::Reply(reply)) => {
+                write_reply(&mut client, reply, false).await?;
+                told.ok();
+                return Ok(());
+            }
+            Err(_) => return pass_on(client, &read, door, &mut told).await,
+        }
+    }
     if let Some(wanted) = wanted {
         let (head, length) = wanted.body().unwrap_or_default();
         let patience = api::patience(&wanted.path, length);

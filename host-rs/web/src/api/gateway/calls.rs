@@ -64,6 +64,9 @@ pub struct Caller {
     pub request: String,
 }
 
+/// Who calls and the warning that is due, or the refusal and whom it is for.
+type Admitted = Result<(Caller, Option<String>), (Said, String)>;
+
 /// A line of a streamed answer.
 pub enum Line {
     /// An event of the model, as JSON on one line that does not name the model.
@@ -168,10 +171,10 @@ impl Call {
         }))
     }
 
-    /// Whether the effort is no word the Python server would know.
-    fn effort_is_odd(&self) -> bool {
-        let effort = self.effort.as_deref().unwrap_or_default();
-        effort.len() > LONGEST_EFFORT
+    /// The effort the Python server may have another word for. One it cannot know goes on as it is.
+    fn effort(&self) -> Option<&str> {
+        let effort = self.effort.as_deref();
+        effort.filter(|effort| effort.len() <= LONGEST_EFFORT)
     }
 
     /// The call for the model `name`, with the effort by its own word.
@@ -275,13 +278,10 @@ impl Api {
         let Some(call) = &wanted.call else {
             return (Err(Halt::HandOn), String::new());
         };
-        let (api, bearer) = (Arc::clone(self), call.bearer.clone());
-        let named = request.to_owned();
-        let admitted = spawn_blocking(move || api.admit(&bearer, &named)).await;
-        let (caller, warned) = match admitted {
-            Ok(Ok(Ok(admitted))) => admitted,
-            Ok(Ok(Err((said, account)))) => return (Ok(said), account),
-            _ => return (Err(Halt::HandOn), String::new()),
+        let (caller, warned) = match self.admitted(&call.bearer, request).await {
+            Some(Ok(admitted)) => admitted,
+            Some(Err((said, account))) => return (Ok(said), account),
+            None => return (Err(Halt::HandOn), String::new()),
         };
         let account = caller.computer.profile.clone();
         let read = Call::read(&body, self.usage.limits.reply_tokens);
@@ -292,9 +292,7 @@ impl Api {
             // What this program cannot read may still be JSON to Python.
             Err(_) => return (Err(Halt::HandOn), account),
             Ok(None) => return (Ok(no_call(&caller)), account),
-            Ok(Some(call)) if self.model.is_none() || call.effort_is_odd() => {
-                return (Err(Halt::HandOn), account);
-            }
+            Ok(Some(_)) if self.model.is_none() => return (Err(Halt::HandOn), account),
             Ok(Some(call)) => call,
         };
         let (first, said) = oneshot::channel();
@@ -313,13 +311,19 @@ impl Api {
         (answer, account)
     }
 
-    /// Lets a computer's call in, or says why not, with the account. An answer near a limit has a warning.
-    #[expect(clippy::type_complexity)]
-    pub(super) fn admit(
-        &self,
+    /// Lets a computer's call in, or says why not, with the account. An answer near a limit has a
+    /// warning. `None` when it could not be told.
+    pub(super) async fn admitted(
+        self: &Arc<Self>,
         bearer: &str,
         request: &str,
-    ) -> anyhow::Result<Result<(Caller, Option<String>), (Said, String)>> {
+    ) -> Option<Admitted> {
+        let (api, bearer, request) = (Arc::clone(self), bearer.to_owned(), request.to_owned());
+        let admitted = spawn_blocking(move || api.admit(&bearer, &request));
+        admitted.await.ok()?.ok()
+    }
+
+    fn admit(&self, bearer: &str, request: &str) -> anyhow::Result<Admitted> {
         let computer = match self.known(bearer, request)? {
             Ok(computer) => computer,
             Err(refused) => return Ok(Err(refused)),
@@ -362,7 +366,7 @@ impl Api {
         };
         let question = Question::ModelTurn {
             profile: &caller.computer.profile,
-            effort: call.effort.as_deref(),
+            effort: call.effort(),
         };
         let turn = tokio::select! {
             turn = self.link.turn(question) => turn,
@@ -372,7 +376,8 @@ impl Api {
         let (name, effort, turn) = match (turn, model) {
             (Ok((said, turn)), Some(_)) if said["model"].is_string() => {
                 let words = |name: &str| said[name].as_str().map(str::to_owned);
-                (words("model").unwrap_or_default(), words("effort"), turn)
+                let effort = words("effort").or_else(|| call.effort.clone());
+                (words("model").unwrap_or_default(), effort, turn)
             }
             (said, _) => {
                 let is_running = matches!(&said, Ok((said, _)) if said["why"] == json!("running"));
@@ -601,7 +606,7 @@ fn whole(status: u16, body: Bytes) -> Said {
     }
 }
 
-fn no_call(caller: &Caller) -> Said {
+pub fn no_call(caller: &Caller) -> Said {
     let account = Some(&caller.computer.profile);
     told::refused(&caller.request, account, "gateway-call", NO_CALL);
     super::no_call()

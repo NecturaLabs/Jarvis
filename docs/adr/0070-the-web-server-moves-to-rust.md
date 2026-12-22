@@ -88,6 +88,15 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   - A call is made anew from the fields that `contracts/limits.json` lists. The model server may open a path or an
     address in a message by itself, so a picture is there as its own bytes and nothing unknown goes on. Both
     servers must answer `contracts/cases/model_calls.json` alike.
+  - The terminal client's chat socket (ADR 0064) is a second way to the same calls: each is let in, waits, is
+    answered and counted as one over HTTP is. One account has eight sockets and all have 32 (`contracts/limits.json`).
+  - A message counts against the room for large calls as it comes and as it is unpacked, so a small compressed one
+    cannot take more than it may. A second large one of the account waits for the first to be read. With no room in
+    all, the socket closes and the client asks again.
+  - A cancel, or a computer that leaves, ends the call at the model server at any time: in the line, while the model
+    reads, and between two words. The socket is ready for the next call at once.
+  - WebSocket frames are read and written in `socket.rs`, without a library. The ones there are hand over a message
+    when all of it has come, and here its bytes must count before that. No extension is offered.
 - During maintenance the program turns the same people away in the same words. It looks for the site's
   `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client

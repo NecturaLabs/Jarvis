@@ -26,13 +26,15 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.device_api import Standing
 
 ROUTE = "/gateway/v1/chat/ws"
-_CAPABILITIES = frozenset({"cancel", "zlib"})
-_MAX_CAPS_HEADER = 128
-_IDLE_S = 90
-_LIFETIME_S = 30 * 60
-MAX_SOCKETS = 32
+_LIMITS = contract.LIMITS["chat_socket"]
+_CAPABILITIES = frozenset(_LIMITS["capabilities"])
+_MAX_CAPS_HEADER = _LIMITS["capabilities_characters"]
+_IDLE_S = _LIMITS["idle_s"]
+_LIFETIME_S = _LIMITS["life_s"]
+_MAX_FRAME = gateway.MAX_CALL_BODY + _LIMITS["around_a_call"]
+MAX_SOCKETS = _LIMITS["in_all"]
 _SLOTS = threading.BoundedSemaphore(MAX_SOCKETS)
-_MAX_PER_PROFILE = 8
+_MAX_PER_PROFILE = _LIMITS["an_account"]
 _OPEN: dict[str, int] = {}
 _OPEN_LOCK = threading.Lock()
 
@@ -100,7 +102,7 @@ def serve(
     if not _admit(admitted.profile):
         return (
             HTTPStatus.SERVICE_UNAVAILABLE,
-            gateway.error("No chat socket is available.", "busy"),
+            gateway.error(gateway.TEXTS["no_socket"], "busy"),
             (),
         )
     caps = _negotiated_caps(headers)
@@ -109,13 +111,12 @@ def serve(
         with contextlib.suppress(OSError):
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         with contextlib.suppress(listen.GoneError, OSError):
-            limit = gateway.MAX_CALL_BODY + 128
             link = listen.Link(
                 sock,
                 token,
-                max_text=limit,
+                max_text=_MAX_FRAME,
                 binary=allow_zlib,
-                max_binary=limit if allow_zlib else 0,
+                max_binary=_MAX_FRAME if allow_zlib else 0,
             )
             _loop(_Session(link, sock, model, access, standing, caps))
     finally:
@@ -188,14 +189,13 @@ def _request(raw: object, *, allow_zlib: bool = False) -> dict[str, Any]:
     if isinstance(raw, bytes):
         if not allow_zlib:
             raise listen.GoneError
-        limit = gateway.MAX_CALL_BODY + 128
         decomp = zlib.decompressobj()
         try:
-            decoded = decomp.decompress(raw, limit + 1)
+            decoded = decomp.decompress(raw, _MAX_FRAME + 1)
             decoded += decomp.flush()
         except zlib.error as exc:
             raise listen.GoneError from exc
-        if not decomp.eof or decomp.unconsumed_tail or len(decoded) > limit:
+        if not decomp.eof or decomp.unconsumed_tail or len(decoded) > _MAX_FRAME:
             raise listen.GoneError
         try:
             raw = decoded.decode("utf-8")

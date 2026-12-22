@@ -377,6 +377,7 @@ pub struct Api {
     model: Option<gateway::model::Model>,
     under_way: Semaphore,
     room: Rooms,
+    chats_open: Arc<gateway::chat::Open>,
     /// Threads that send downloads.
     downloads: Arc<Semaphore>,
     walks: Walks,
@@ -425,6 +426,7 @@ impl Api {
             link,
             model: accounts.model.map(TryInto::try_into).transpose()?,
             under_way: Semaphore::new(most),
+            chats_open: Arc::default(),
             room: Rooms::default(),
             downloads: Arc::new(Semaphore::new(most)),
             walks: Walks::default(),

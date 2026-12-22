@@ -213,7 +213,8 @@ class Pair:
 
 
 @contextmanager
-def _pair(root: Path, *, rust: bool) -> Generator[Pair]:
+def model_pair(root: Path, *, rust: bool) -> Generator[Pair]:
+    """Run a server with a model server of its own, and three accounts with a computer each."""
     strata = Strata()
     with strata.serving():
         config = ModelConfig(base_url=strata.address, model="the-owners-own", request_timeout_s=5)
@@ -227,8 +228,8 @@ def _pair(root: Path, *, rust: bool) -> Generator[Pair]:
 @pytest.fixture
 def pairs(tmp_path: Path) -> Generator[tuple[Pair, Pair]]:
     with (
-        _pair(tmp_path / "python", rust=False) as python,
-        _pair(tmp_path / "rust", rust=True) as rust,
+        model_pair(tmp_path / "python", rust=False) as python,
+        model_pair(tmp_path / "rust", rust=True) as rust,
     ):
         yield python, rust
 
@@ -289,7 +290,7 @@ def _kept(pair: Pair) -> dict[str, str]:
     return {name: re.sub(r"'new:[0-9a-f]{16}'", "NEW", words) for name, words in kept.items()}
 
 
-def _calls(pair: Pair) -> list[tuple[object, ...]]:
+def calls_of(pair: Pair) -> list[tuple[object, ...]]:
     """Return what was counted for each call, the first one first."""
     usage = pair.side.site.usage_store()
     computers = pair.side.site.computers().computers(pair.side.kept["tester profile"])
@@ -305,7 +306,7 @@ def test_a_streamed_answer_is_the_same_and_costs_the_same(pairs: tuple[Pair, Pai
     for how in (*STREAMS, *(f"refuses {name}" for name in WHOLE if WHOLE[name][0] >= 400), "lost"):
         step = ask(COMPLETIONS, _call(how, stream=True))
         _alike_on_both(pairs, how, step, handed_on=False)
-        assert _calls(pairs[1]) == _calls(pairs[0]), how
+        assert calls_of(pairs[1]) == calls_of(pairs[0]), how
     python, rust = (_kept(pair) for pair in pairs)
     assert rust == python
 
@@ -314,7 +315,7 @@ def test_a_whole_answer_is_the_same_and_costs_the_same(pairs: tuple[Pair, Pair])
     for how in (*WHOLE, "lost"):
         step = ask(COMPLETIONS, _call(how))
         _alike_on_both(pairs, how, step, handed_on=False)
-        assert _calls(pairs[1]) == _calls(pairs[0]), how
+        assert calls_of(pairs[1]) == calls_of(pairs[0]), how
 
 
 SENT: list[dict[str, object]] = [
@@ -357,7 +358,8 @@ def test_the_model_server_is_sent_the_same(pairs: tuple[Pair, Pair]) -> None:
         assert rust[1]["Authorization"] == "Bearer the owner's key"
         assert rust[2]["model"] == "the-owners-own"
     odd = _call("plain", reasoning_effort="x" * 65)
-    _alike_on_both(pairs, "an effort that is none", ask(COMPLETIONS, odd), handed_on=True)
+    _alike_on_both(pairs, "an effort that is none", ask(COMPLETIONS, odd), handed_on=False)
+    assert pairs[1].strata.heard[-1] == pairs[0].strata.heard[-1]
     said = json.dumps(_call("plain")).replace('"plain"', '"plain", "name": "\\ud83d"')
     # The Python server ends the connection on half a letter, and the program passes it on.
     python, rust = (pair.side.send(ask(COMPLETIONS, said)(pair.side)) for pair in pairs)
@@ -419,7 +421,8 @@ def test_a_call_that_nests_too_deep_is_refused(pairs: tuple[Pair, Pair]) -> None
     assert len(pairs[1].strata.heard) == 1
 
 
-def _peak(side: Side) -> int:
+def peak(side: Side) -> int:
+    """Return the most memory the program has held, in MiB."""
     assert side.front is not None
     status = Path(f"/proc/{side.front.pid}/status").read_text(encoding="ascii")
     return int(re.findall(r"VmHWM:\s+(\d+) kB", status)[0]) // 1024
@@ -430,7 +433,7 @@ def test_many_small_values_take_no_more_memory_than_the_body(
     pairs: tuple[Pair, Pair], ends: str
 ) -> None:
     rust = pairs[1].side
-    before = _peak(rust)
+    before = peak(rust)
     size = 8 * 1024 * 1024
     many = '{"":0},' * (size // 7)
     said = '{"role": "user", "content": "no usage"}'
@@ -443,20 +446,24 @@ def test_many_small_values_take_no_more_memory_than_the_body(
     guessed = f'{{"stream": true, "messages": {calls}}}'  # what it cost is a guess
     assert b" 200 " in rust.send(ask(COMPLETIONS, guessed)(rust))[:20]
     assert not rust.handed_on
-    assert _peak(rust) - before < 80
+    assert peak(rust) - before < 80
+
+
+def cannot_count(pair: Pair) -> None:
+    """Have the file of the use refuse every new line."""
+    with contextlib.closing(sqlite3.connect(pair.side.site.root / "usage.sqlite3")) as db:
+        (table,) = db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE '%completion%'"
+        ).fetchone()
+        db.execute(
+            f"CREATE TRIGGER full BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT, 'full'); END"
+        )
+        db.commit()
 
 
 def test_a_call_that_cannot_be_counted_is_not_given_away(pairs: tuple[Pair, Pair]) -> None:
     for pair in pairs:
-        with contextlib.closing(sqlite3.connect(pair.side.site.root / "usage.sqlite3")) as db:
-            (table,) = db.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE '%completion%'"
-            ).fetchone()
-            db.execute(
-                f"CREATE TRIGGER full BEFORE INSERT ON {table} "
-                "BEGIN SELECT RAISE(ABORT, 'full'); END"
-            )
-            db.commit()
+        cannot_count(pair)
         whole = pair.side.send(ask(COMPLETIONS, _call("plain"))(pair.side))
         assert b" you" not in whole
         streamed = pair.side.send(ask(COMPLETIONS, _call("plain", stream=True))(pair.side))
@@ -486,7 +493,7 @@ def test_what_is_no_call_is_refused_and_not_sent(pairs: tuple[Pair, Pair]) -> No
         said = _alike_on_both(pairs, name, step, handed_on=True)
         assert f" {status} " in said.splitlines()[0], name
     assert not any(pair.strata.heard for pair in pairs)
-    assert all(len(_calls(pair)) == 1 for pair in pairs)  # the seeded one
+    assert all(len(calls_of(pair)) == 1 for pair in pairs)  # the seeded one
 
 
 def test_limits_and_warnings_are_the_same(pairs: tuple[Pair, Pair]) -> None:
@@ -535,7 +542,7 @@ def test_the_model_list_is_the_same(pairs: tuple[Pair, Pair]) -> None:
 def test_a_model_server_that_is_not_there_is_told_as_not_started(tmp_path: Path) -> None:
     said: list[list[str]] = []
     for rust in (False, True):
-        with _pair(tmp_path / str(rust), rust=rust) as pair:
+        with model_pair(tmp_path / str(rust), rust=rust) as pair:
             address = pair.strata.address
         said.append([])
         config = ModelConfig(base_url=address, model="m")  # nobody listens there any more
@@ -572,8 +579,8 @@ def test_one_call_at_a_time_and_one_that_is_left_ends_at_once(pairs: tuple[Pair,
     assert wait_until(
         lambda: not rust.side.site.chat.holds(f"{rust.side.kept['tester profile']}:cli")
     )
-    assert wait_until(lambda: len(_calls(rust)) == 2)
-    kind, channel, _prompt, completion, _cached, _counted = _calls(rust)[-1]
+    assert wait_until(lambda: len(calls_of(rust)) == 2)
+    kind, channel, _prompt, completion, _cached, _counted = calls_of(rust)[-1]
     assert (kind, channel, completion) == ("its computer", "cli", 1)
     assert " 200 " in _alike(rust.side.send(plain(rust.side))).splitlines()[0]
 
@@ -592,8 +599,8 @@ def test_leaving_costs_something_and_no_more_than_before(
                 assert b"200 OK" in client.recv(20)
         settle(0.1)
         pair.strata.go_on.set()
-        assert wait_until(lambda pair=pair: len(_calls(pair)) == 2)
-        _kind, _channel, prompt, completion, _cached, _counted = _calls(pair)[-1]
+        assert wait_until(lambda pair=pair: len(calls_of(pair)) == 2)
+        _kind, _channel, prompt, completion, _cached, _counted = calls_of(pair)[-1]
         costs.append((cast("int", prompt), cast("int", completion)))
     (prompt_before, completion_before), (prompt, completion) = costs
     assert 0 < prompt <= prompt_before
@@ -654,7 +661,7 @@ def test_a_call_is_logged_with_its_tokens_and_not_a_word(
     seen: list[list[tuple[object, ...]]] = []
     for rust in (False, True):
         caplog.clear()
-        with _pair(tmp_path / str(rust), rust=rust) as pair:
+        with model_pair(tmp_path / str(rust), rust=rust) as pair:
             for how in ("plain", "no usage", "refuses fails", "refuses too long"):
                 pair.side.send(ask(COMPLETIONS, _call(how, stream=True))(pair.side))
             pair.side.send(ask(COMPLETIONS, _call("plain"))(pair.side))

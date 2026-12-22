@@ -13,6 +13,7 @@ mod plain;
 mod query;
 mod quic;
 mod shown;
+mod socket;
 mod store;
 mod streams;
 mod tls;

@@ -32,7 +32,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too) and the owner's pages. It passes the terminal client's model
-  calls to a model server on the same PC. The Python server answers the rest, and everything without the program or with
+  calls to a model server on the same PC, also those over the client's WebSocket: there the next call starts at once
+  after one is cancelled, even when the model had not said a word. The Python server answers the rest, and everything without the program or with
   `server = "python"` under `[webchat]`.
 - `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for
   x64 Linux and uses it only if its SHA-256 and GitHub's attestation are right, which needs `gh`
@@ -1269,6 +1270,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The terminal client no longer loses its connection when it asks for the next step at the moment one is done. The
+  server took that request for a broken message.
 - A shared document can no longer fill the memory of the web server (a small table with many columns and empty rows) or
   keep it busy for minutes (a long run of `[`). Whoever had the link could cause it.
 - A request in Jarvis Web no longer hangs when the model writes half of an emoji. A � stands in its place.

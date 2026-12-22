@@ -992,6 +992,7 @@ dependencies = [
  "base64",
  "bytes",
  "fancy-regex",
+ "flate2",
  "form_urlencoded",
  "h2",
  "h3",
