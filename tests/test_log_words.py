@@ -223,10 +223,13 @@ class _Folders(Workspaces):
         return folder
 
 
-def _at_rest() -> bool:
-    """Whether no request is worked on and no chat is being named, which begins as one ends."""
+def _at_rest(before: set[threading.Thread]) -> bool:
+    """Whether no request is worked on and no chat is being named, which begins as one ends.
+
+    `before` holds the threads from before the test: another test may have left some.
+    """
     busy = {"jarvis-web-run", "jarvis-web-titles"}
-    return not busy & {thread.name for thread in threading.enumerate()}
+    return not busy & {thread.name for thread in set(threading.enumerate()) - before}
 
 
 def _send(
@@ -246,6 +249,7 @@ def _send(
         strata.model(), sandbox=sandbox.Sandbox(_Folders(tmp_path / "workspaces"))
     )
     server = Server(0, Site("", tmp_path / "web", service))
+    before = set(threading.enumerate())
     origin = f"http://127.0.0.1:{server.server_address[1]}"
     server.site = replace(server.site, origin=origin, loopback=origin)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -260,7 +264,7 @@ def _send(
                     events = [json.loads(line) for line in reply.iter_lines() if line]
                 # Not only until the run is over: naming the chat asks the model server after it,
                 # and the test closes that server.
-                assert wait_until(_at_rest), "the run or the chat's naming never ended"
+                assert wait_until(lambda: _at_rest(before)), "the run or the naming never ended"
     finally:
         server.shutdown()
         server.server_close()
