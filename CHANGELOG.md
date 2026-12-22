@@ -1263,6 +1263,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A shared document can no longer fill the memory of the web server (a small table with many columns and empty rows) or
+  keep it busy for minutes (a long run of `[`). Whoever had the link could cause it.
 - A request in Jarvis Web no longer hangs when the model writes half of an emoji. A � stands in its place.
 - `jarvisctl update --apply` removes an old Strata engine again when another kind of engine has a folder of the same
   name. An engine made for one kind of model is kept while the model's run config names a file in it.
