@@ -167,7 +167,7 @@ jobs:
             tests/test_webchat_front_accounts.py tests/test_webchat_front_chats.py \
             tests/test_webchat_front_files.py tests/test_webchat_front_gateway.py \
             tests/test_webchat_front_calls.py \
-            tests/test_webchat_http3.py
+            tests/test_webchat_http3.py tests/test_webchat_removed_accounts.py
           mapfile -t servers < <(grep -lE 'webchat\.server import .*\bServer\b' tests/test_webchat*.py \
             | grep -vE 'test_webchat_(front.*|http3)\.py')
           printf '%s\n' "${servers[@]}"
