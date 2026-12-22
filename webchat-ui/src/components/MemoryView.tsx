@@ -198,8 +198,8 @@ export function MemoryView({
             </section>
           ) : null}
 
-          {loading && !loaded ? (
-            <PageLoading page label="Loading memories…" />
+          {!items.length && (loaded ? replacing : loading) ? (
+            <PageLoading page label={loaded ? "Searching…" : "Loading memories…"} />
           ) : items.length > 0 ? (
             <section aria-labelledby="memories-heading" className="list-refresh" data-old={replacing || undefined}>
               <h2 id="memories-heading" className="setting-group">

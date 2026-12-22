@@ -462,6 +462,8 @@ export function App() {
   const [dirData, setDirData] = React.useState<WorkspaceDirData | null>(null);
   // The folders opened in this tab, so going back to one shows it at once while it loads afresh.
   const folders = React.useRef(new Map<string, WorkspaceDirData>());
+  /** The listing on screen came from the server, not from what this tab kept: its revisions can be trusted. */
+  const folderFresh = React.useRef(false);
   React.useEffect(() => {
     if (!dirData) return;
     folders.current.delete(dirData.path);
@@ -1571,12 +1573,14 @@ export function App() {
       }
       setFilesError("");
       setFilesPath(path);
+      folderFresh.current = false;
       setLoadingDir(true);
       try {
         const query = path ? `?path=${encodeURIComponent(path)}` : "";
         const data = (await (await api(`/api/files${query}`)).json()) as WorkspaceDirData;
         if (epoch !== sessionEpochRef.current || req !== filesDirReqRef.current) return;
         setFilesPath(data.path || "");
+        folderFresh.current = true;
         // A list loaded again keeps the folder sizes it showed until they are counted afresh.
         setDirData(current => {
           const known = new Map(current?.entries.map(entry => [entry.path, entry.totals]));
@@ -1613,7 +1617,7 @@ export function App() {
           folders.current.delete(path);
           setDirData(null);
         }
-        setFilesError(failureText(err, "Could not load files."));
+        setFilesError(failureText(err, "Could not load files.") + (folders.current.has(path) ? " Showing the last loaded list." : ""));
       } finally {
         if (epoch === sessionEpochRef.current && req === filesDirReqRef.current) {
           setLoadingDir(false);
@@ -3954,7 +3958,7 @@ export function App() {
               const url = workspaceUrl("files", currentUrlChatId() ?? undefined, p);
               if (mobileFileDetail) history.replaceState(history.state, "", url);
               else history.pushState({ fromListing: true }, "", url);
-              const revision = dirData?.entries.find(entry => entry.path === p)?.revision;
+              const revision = folderFresh.current ? dirData?.entries.find(entry => entry.path === p)?.revision : undefined;
               void openWorkspaceFile(p, revision);
             }}
             onClearMobileFile={() => {

@@ -174,7 +174,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   **Sites**.
 - Web pages open again at once with what they last showed, and refresh behind it. A first load that takes
   a moment says so in one line, in place of the grey bars. Memories stay on screen while a search runs.
-
 - Web shows Jarvis's name in its own typeface instead of a logo, and a spinner while Jarvis works. The
   browser tab has a new icon, a round shape with a small dot beside it. The dot is amber while Jarvis
   works and green when a reply is ready.
@@ -1111,7 +1110,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - On a phone, the new site form no longer leaves a tall gap under each label, and the example text in its
   fields is easier to read.
-
 - Web's home page on a wide screen shows **Continue a chat** and **Quick access** under the message box again.
 - **Download all** in Web's Files takes up to 100,000 files and 10 GB. It used to stop at 50 MB or 1,000 files. The ZIP is
   written as it downloads, within your hourly download limit. A file with a Hebrew or other non-Latin name downloads too.

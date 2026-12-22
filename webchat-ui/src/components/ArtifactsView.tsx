@@ -347,8 +347,6 @@ export function ArtifactsView({
       if (whitelist !== undefined) payload.whitelist = whitelist;
       const res = await api("/api/artifacts/share", payload);
       const data = (await res.json()) as { share: ArtifactDetail["share"] };
-      listRequest.current += 1;
-      setLoadingList(false);
       setSelected((prev) => (prev?.path === selected.path ? { ...prev, share: data.share } : prev));
       setShareMode(data.share.mode);
       resetCopy();
@@ -359,6 +357,7 @@ export function ArtifactsView({
       );
       setShareStatus(data.share.mode === "private" ? "Only you can open it now."
         : data.share.mode === "public" ? "Anyone with the link can open it now." : "The people you chose can open it now.");
+      void loadList();
       return true;
     } catch (err) {
       setShareError(failureText(err, "Could not update sharing.", "Couldn’t connect to Jarvis. Try again."));
@@ -425,6 +424,14 @@ export function ArtifactsView({
       <span>New artifact</span>
     </Button>
   );
+
+  // Without a list there is no bar to hold it, and the folder can still hold files the list leaves out.
+  const browse = onBrowse && hasSourceFolder ? (
+    <Button variant="secondary" size="sm" className="min-h-9 px-3" onClick={onBrowse}>
+      <FolderOpen className="size-4" aria-hidden="true" />
+      Open as folder
+    </Button>
+  ) : null;
 
   return (
     <section aria-label="Artifacts" data-split={mobileDetail || undefined} className="files-page flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -499,8 +506,9 @@ export function ArtifactsView({
             </div>
           </form>
         </div>
-      ) : (
-      <div className={cn("flex min-h-0 flex-1", mobileDetail && "md:grid md:grid-cols-[minmax(17rem,34%)_minmax(0,1fr)]")}>
+      ) : null}
+      {/* Kept while an artifact is written, so closing the form finds the list where it was left. */}
+      <div className={cn("flex min-h-0 flex-1", creating && "hidden", mobileDetail && "md:grid md:grid-cols-[minmax(17rem,34%)_minmax(0,1fr)]")}>
         <div ref={list} className={cn(
           "folder-pane min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain",
           mobileDetail && "hidden border-e border-border md:block",
@@ -510,10 +518,10 @@ export function ArtifactsView({
               retrying={loadingList} onRetry={() => void loadList()} />
           ) : null}
           {none ? (
-            <EmptyState art={<ArtifactArt />} title="No artifacts yet" actions={newArtifact}>
+            <EmptyState art={<ArtifactArt />} title="No artifacts yet" actions={<>{newArtifact}{browse}</>}>
               Reports, plans and code that Jarvis writes for you are kept here. You can also write one yourself.
             </EmptyState>
-          ) : !loaded ? (listError ? null : <PageLoading page label="Loading artifacts…" />) : (
+          ) : !loaded ? (listError ? browse && <div className="flex justify-center p-6">{browse}</div> : <PageLoading page label="Loading artifacts…" />) : (
             <div className="file-browser artifact-browser">
               <div className="file-filter">
                 <label className="relative flex min-w-0 flex-1 items-center">
@@ -870,7 +878,6 @@ export function ArtifactsView({
           ) : null}
         </div>
       </div>
-      )}
       {deleteTarget ? (
         <WorkspaceActionDialog
           title={<>Delete “<bdi>{deleteTarget.share.title || deleteTarget.name}</bdi>”?</>}

@@ -264,17 +264,19 @@ export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: 
   const opener = React.useRef<HTMLButtonElement>(null);
   const form = React.useRef<HTMLFormElement>(null);
 
-  const load = React.useCallback(async () => {
+  const inFlight = React.useRef(false);
+  const load = React.useCallback(async (keepErrors = false) => {
     const id = ++sequence.current;
+    inFlight.current = true;
     setLoading(true);
     try {
       const response = await api("/api/sites");
       const data = await response.json();
       if (!response.ok || !Array.isArray(data.sites)) throw new Error(data.error || "Could not load sites.");
-      if (sequence.current === id) { setItems(data.sites); setTransfer(data.download); setLoaded(true); setErrors({}); }
+      if (sequence.current === id) { setItems(data.sites); setTransfer(data.download); setLoaded(true); setErrors(prev => keepErrors ? {...prev, list: ""} : {}); }
     } catch (e) {
       if (sequence.current === id) setErrors(prev => ({...prev, list: reason(e)}));
-    } finally { if (sequence.current === id) setLoading(false); }
+    } finally { if (sequence.current === id) { inFlight.current = false; setLoading(false); } }
   }, [api]);
   useReloadOnReturn(() => { if (!busy && !creating) void load(); });
   React.useEffect(() => { void load(); return () => { sequence.current++; }; }, [load]);
@@ -306,6 +308,9 @@ export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: 
     setBusy(key);
     setNotice(null);
     setErrors(prev => ({...prev, [key]: ""}));
+    // A list still on its way began before this change. It is dropped, and asked for again after it.
+    const dropped = inFlight.current;
+    inFlight.current = false;
     const id = ++sequence.current;
     setLoading(false);
     try {
@@ -319,8 +324,6 @@ export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: 
       setNotice(route === "delete" ? { id: "", text: "Hosting stopped. Your files are unchanged." }
         : { id: data.site.id, text: route === "create" ? "Your site is online." : savedText(body) });
       if (route === "create") close();
-      // The change dropped a first load that was still on its way.
-      if (!loaded) void load();
       if (route === "delete") requestAnimationFrame(() => opener.current?.focus());
       // The button that was pressed can be gone once the site changed; its row keeps the focus.
       if (route === "update") requestAnimationFrame(() => {
@@ -328,7 +331,11 @@ export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: 
       });
     } catch (e) {
       if (id === sequence.current) setErrors(prev => ({...prev, [key]: reason(e)}));
-    } finally { locked.current = false; setBusy(""); }
+    } finally {
+      locked.current = false;
+      setBusy("");
+      if (dropped && id === sequence.current) void load(true);
+    }
   }
 
   const none = loaded && !items.length && !errors.list && !creating;
