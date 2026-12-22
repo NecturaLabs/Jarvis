@@ -223,6 +223,12 @@ class _Folders(Workspaces):
         return folder
 
 
+def _at_rest() -> bool:
+    """Whether no request is worked on and no chat is being named, which begins as one ends."""
+    busy = {"jarvis-web-run", "jarvis-web-titles"}
+    return not busy & {thread.name for thread in threading.enumerate()}
+
+
 def _send(
     tmp_path: Path,
     strata: _Strata,
@@ -252,7 +258,9 @@ def _send(
             for request in ids:
                 with client.stream("POST", "/api/send", json=body | {"request": request}) as reply:
                     events = [json.loads(line) for line in reply.iter_lines() if line]
-                assert wait_until(lambda: service.run_of("local") is None), "the run never ended"
+                # Not only until the run is over: naming the chat asks the model server after it,
+                # and the test closes that server.
+                assert wait_until(_at_rest), "the run or the chat's naming never ended"
     finally:
         server.shutdown()
         server.server_close()
