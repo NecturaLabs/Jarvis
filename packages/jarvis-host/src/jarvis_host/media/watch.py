@@ -40,7 +40,7 @@ from array import array
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from jarvis import paths
@@ -59,7 +59,7 @@ from jarvis_host.audioerror import AudioError
 from jarvis_host.media import download
 from jarvis_host.pc.files import FileRefusalError, open_regular
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
-from jarvis_host.pc.shell import SETPRIV, SYSTEMD_RUN, run_in_scope
+from jarvis_host.pc.shell import SETPRIV, SYSTEMD_RUN, OpenRunner, run_in_scope
 from jarvis_host.web.proxy import EgressProxy
 
 if TYPE_CHECKING:
@@ -69,22 +69,6 @@ if TYPE_CHECKING:
     from jarvis_host.pc.shell import Ran
 
 log = logging.getLogger(__name__)
-
-
-class Runner(Protocol):
-    """Runs an argument list under a named scope (`pc.shell.run_in_scope`), given open files."""
-
-    def __call__(
-        self,
-        argv: list[str],
-        unit: str,
-        timeout_s: float,
-        keep: int,
-        *,
-        pass_fds: tuple[int, ...] = (),
-    ) -> Ran:
-        """Run `argv` with the files `pass_fds` open in it; then end the scope `unit`."""
-        ...
 
 
 NAME = "watch_video"
@@ -515,7 +499,7 @@ class Watcher:
         readable: Callable[[str], Path],
         transcribe: Callable[[bytes, float], str],
         *,
-        run: Runner = run_in_scope,
+        run: OpenRunner = run_in_scope,
         proxy: Callable[[], EgressProxy] = lambda: EgressProxy(max_bytes=MAX_DOWNLOAD_BYTES),
         work: Callable[[], Path] = lambda: paths.state_dir() / "video",
         lock: Callable[[], Path] = lambda: paths.live_state_dir() / "video" / LOCK_FILE,

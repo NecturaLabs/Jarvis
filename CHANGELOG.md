@@ -1871,6 +1871,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Security
 
+- A command that still runs in the background can no longer make the next `run_command` open another folder of yours, by
+  putting a link where a project inside its own was, or where a tool folder of `[coding.shell] tool_paths` was. This
+  needs bubblewrap 0.10 or later; an older one runs nothing.
 - The CLI no longer deletes a remote file, changes a site or plays music under a name that only a web page or another
   outside text gave, not even after a yes. Say the name yourself and it does. Jarvis on the PC already worked this way.
 - The CLI saves no note from a request with a picture unless you wrote the note's words yourself, because the words in a

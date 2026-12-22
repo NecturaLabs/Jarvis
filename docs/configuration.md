@@ -725,7 +725,7 @@ build). It runs without a question ([`[boundaries]`](#boundaries-what-jarvis-may
 serious when text from off this PC is in the request or the conversation it remembers: a web or Reddit page,
 a message, a picture, a song's details, PC audio, an earlier session read back, or a summary of any outside text. Text
 from the PC itself does not count: your files, a command's output, a process listing, a skill. A serious command is refused when PC audio had just
-played over the request ([`[boundaries]`](#boundaries-what-jarvis-may-do)). It needs `bwrap` (the `bubblewrap`
+played over the request ([`[boundaries]`](#boundaries-what-jarvis-may-do)). It needs `bwrap` 0.10 or later (the `bubblewrap`
 package) and a kernel with Landlock's network rules (Linux 6.12 or newer), and runs only for your own request, never one heard in PC audio or a scheduled one.
 
 The folder must be one Jarvis may write (`files.write_roots`, `coding.write_roots` or the
