@@ -171,7 +171,7 @@ class Program:
 def _web(
     request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Program:
-    sandbox = engine_sandbox(tmp_path, monkeypatch)
+    sandbox = engine_sandbox(tmp_path, monkeypatch, engine=request.param == "rust")
 
     def without_scope(profile: Path, workspace: Path, **more: object) -> list[str]:
         command = cast("Callable[..., list[str]]", worker_command)(profile, workspace, **more)

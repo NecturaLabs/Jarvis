@@ -501,6 +501,12 @@ def test_the_program_is_the_default() -> None:
     assert ToolsConfig().spotify == "rust"
 
 
+def test_a_place_without_the_program_leaves_nothing_to_it() -> None:
+    settings = ToolsConfig.without_program().model_dump()
+    assert not settings.pop("program")
+    assert set(settings.values()) == {"python"}, "a group was added: its side here is Python"
+
+
 @pytest.mark.parametrize("side", _SIDES)
 def test_the_setting_chooses_who_does_the_operations(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, side: _Side

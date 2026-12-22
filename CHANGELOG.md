@@ -1225,6 +1225,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web answers again when Spotify's operations run in Rust, which is the default. Every message ended in the
+  words about maintenance.
 - Words you say over an answer that Jarvis gave on the last step of a request, or after its time ran out, are answered.
   Before, that request never ended.
 - Jarvis Web always says that a file is too large when it is. Before, it could report another error, depending on timing.

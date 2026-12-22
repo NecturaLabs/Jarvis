@@ -56,6 +56,13 @@ def _built(checkout: Path, sources: str) -> Path:
     return _program(checkout / "host-rs/target/release" / NAME, sources)
 
 
+def test_a_sandbox_that_has_the_packages_has_no_checkout_and_no_program() -> None:
+    module = Path(hostprogram.__file__)
+    assert hostprogram.checkout_above(module) == hostprogram.CHECKOUT == ROOT
+    inside = Path("/jarvis/src/jarvis_host/hostprogram.py")  # as `webchat/sandbox.py` mounts it
+    assert hostprogram.checkout_above(inside) == Path("/")
+
+
 def test_the_digest_is_the_one_the_build_works_out(tmp_path: Path) -> None:
     case = json.loads((ROOT / "contracts/cases/sources.json").read_text(encoding="utf-8"))
     for name, content in case["files"].items():

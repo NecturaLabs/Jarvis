@@ -22,7 +22,18 @@ if TYPE_CHECKING:
 
 type Process = subprocess.Popen[bytes]  # a program that was started
 
-CHECKOUT = Path(__file__).parents[4]
+
+def checkout_above(module: Path) -> Path:
+    """Return the checkout a module of this package lies in.
+
+    A web chat's sandbox has the packages without a checkout: there it is the root, which has no
+    built program, so Python does the work.
+    """
+    above = module.parents
+    return above[min(4, len(above) - 1)]
+
+
+CHECKOUT = checkout_above(Path(__file__))
 BUILT = CHECKOUT / "host-rs" / "target" / "release"
 NAMES: Final = ("jarvis-engine", "jarvis-tools", "jarvis-web")  # what `host-rs/` builds
 # What they are built from, seen from the checkout, and the names below that are left out. They are

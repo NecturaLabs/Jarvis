@@ -19,3 +19,8 @@ class ToolsConfig(BaseModel):
     web: Literal["python", "rust"] = "rust"
     spotify: Literal["python", "rust"] = "rust"
     program: Annotated[str, AfterValidator(whole_path)] = ""
+
+    @classmethod
+    def without_program(cls) -> ToolsConfig:
+        """Return the settings of a place that does not hold the program: Python does it all."""
+        return cls(web="python", spotify="python")

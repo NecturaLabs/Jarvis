@@ -5,6 +5,7 @@ import binascii
 import contextlib
 import dataclasses
 import json
+import logging
 import math
 import queue
 import re
@@ -65,6 +66,8 @@ if TYPE_CHECKING:
 
 # Desktop integrations require the owner's display, audio server, accounts or service controller.
 # The browser also has no desktop picker, task list or reminder process.
+log = logging.getLogger(__name__)
+
 UNAVAILABLE = frozenset(
     {
         "ask_owner",
@@ -1077,6 +1080,7 @@ def web_config(  # ruff: ignore[too-many-parameters] - what one request sets ove
     chat_limits = workspace_limits(chat_limits, coding_limits)
     thinking = effort_limits(chat_limits, effort or "high")
     sized = _sized(window)
+    log.info("The tool program is not in this sandbox: Python does its work.")
     return saved.model_copy(
         update={
             "coding": saved.coding.model_copy(
@@ -1093,7 +1097,7 @@ def web_config(  # ruff: ignore[too-many-parameters] - what one request sets ove
             "chat": chat_limits.model_copy(update={"tools": "all", "browser": True, **thinking}),
             "channels": saved.channels.model_copy(update={"shared": False}),
             "plugins": config.PluginsConfig(),
-            "tools": config.ToolsConfig(web="python"),  # the sandbox does not hold the Rust program
+            "tools": config.ToolsConfig.without_program(),
             "privacy": saved.privacy.model_copy(update={"transcripts": True}),
             "spotify": saved.spotify.model_copy(update={"client_id": spotify}),
             "strata": saved.strata.model_copy(

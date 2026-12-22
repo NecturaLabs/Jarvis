@@ -25,8 +25,8 @@ PROGRAM = Path(os.environ.get("JARVIS_ENGINE_PROGRAM", BUILT))
 
 
 @cache
-def _missing() -> str:
-    if why := problem(PROGRAM):
+def _missing(*, engine: bool) -> str:
+    if engine and (why := problem(PROGRAM)):
         return f"build the engine first: {why}"
     if not Path(BWRAP).is_file():
         return "bwrap is not installed"
@@ -38,9 +38,9 @@ def _missing() -> str:
     return "" if tried.returncode == 0 else "no sandbox can be made here"
 
 
-def require_engine() -> None:
-    """Skip where the engine cannot run, unless this run is there to test it."""
-    if why := _missing():
+def require_sandbox(*, engine: bool = True) -> None:
+    """Skip where no sandbox or, with `engine`, no engine is, unless this run is to test it."""
+    if why := _missing(engine=engine):
         if os.environ.get("JARVIS_NEEDS_SANDBOX"):
             pytest.fail(why)
         pytest.skip(why)
@@ -116,13 +116,17 @@ class Folders:
         return path
 
 
-def engine_sandbox(root: Path, monkeypatch: pytest.MonkeyPatch) -> EngineSandbox:
+def engine_sandbox(
+    root: Path, monkeypatch: pytest.MonkeyPatch, *, engine: bool = True
+) -> EngineSandbox:
     """An `EngineSandbox` whose every request the engine answers.
+
+    Without `engine` none has to be built: the test has the Python worker answer.
 
     A small script stands for the browser of its tools. Its sandbox is the real one, without the
     systemd scope around it that only limits memory.
     """
-    require_engine()
+    require_sandbox(engine=engine)
     monkeypatch.setattr("jarvis_host.webchat.engine_sandbox.SCOPE", ())
 
     def without_scope(profile: Path, workspace: Path, **more: object) -> list[str]:
