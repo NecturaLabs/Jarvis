@@ -6,16 +6,12 @@ use std::{collections::HashSet, time::Instant};
 
 use jarvis_reports::{Report, SCRIPT, STYLE, Wrong, call, create, read, update};
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 
 const SAMPLES: [&str; 3] = [
     include_str!("samples/report.json"),
     include_str!("samples/plan.json"),
     include_str!("samples/charts.json"),
-];
-/// The designs that the model copied before our code filled them.
-const DESIGNS: [&str; 2] = [
-    include_str!("../../../packages/jarvis/src/jarvis/prompts/templates/artifact-report.html"),
-    include_str!("../../../packages/jarvis/src/jarvis/prompts/templates/artifact-plan.html"),
 ];
 const HOSTILE: &[&str] = &[
     "<script>alert(1)</script>",
@@ -268,14 +264,6 @@ fn hostile_content_is_text_wherever_it_stands() {
 
 #[test]
 fn a_page_has_our_script_and_style_alone() {
-    for design in DESIGNS {
-        assert_eq!(
-            design
-                .matches(&format!("<script>{SCRIPT}</script>"))
-                .count(),
-            1
-        );
-    }
     for sample in SAMPLES {
         let page = page(serde_json::from_str(sample).unwrap()).unwrap();
         assert_eq!(
@@ -290,6 +278,18 @@ fn a_page_has_our_script_and_style_alone() {
         assert_all_is_shown(&page, "a sample");
         assert!(!page.contains("NaN") && !page.contains("inf "));
     }
+}
+
+/// The servers let only scripts run whose hash they know. Add a new one there and keep the old, for the
+/// pages that are saved already.
+#[test]
+fn the_script_is_the_one_the_servers_know() {
+    let digest = Sha256::digest(SCRIPT);
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    assert_eq!(
+        hex,
+        "cca5f93b19c2ef6cdd9e50c8c66df1e6880d0e9da53e85d1c9561439f1d8848f"
+    );
 }
 
 #[test]
@@ -419,7 +419,7 @@ fn only_an_untouched_page_of_ours_is_read() {
     for other in [
         "",
         "<!doctype html><p>x",
-        DESIGNS[0],
+        "<!doctype html><script>1</script>",
         before,
         &format!("{page}<script>1</script>"),
     ] {

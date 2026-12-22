@@ -4,6 +4,7 @@ import itertools
 import json
 import os
 import queue
+import re
 import threading
 import time
 from dataclasses import dataclass, field, replace
@@ -429,3 +430,27 @@ def test_added_words_and_a_stop_reach_the_tools(serve: Callable[..., Host]) -> N
     host.send(watched={"ok": False})
     assert host.call("time_now")["ok"]
     host.send(stop=True)
+
+
+def test_an_artifact_is_changed_and_deleted_once_it_was_shown(serve: Callable[..., Host]) -> None:
+    host = serve()
+    host.next("ready")
+    path, new = "artifacts/notes/tides.md", "# Tides\n"
+    file = host.root / path
+    file.parent.mkdir(parents=True)
+    file.write_text("<b>High</b> at noon\n")  # what is shown is escaped
+
+    for name, change in (("artifact_update", {"content": new}), ("artifact_delete", {})):
+        early = host.call(name, path=path, **change)
+        assert (early["ok"], early["retry"]) == (False, True), early  # the same call may come again
+        shown = host.call("artifact_list", path=path)
+        assert (shown["text"], shown["origin"]) == (file.read_text(), "file")
+        if name == "artifact_update":
+            review = re.search(r"review=(\w+)", host.call(name, path=path, **change)["text"])
+            assert review
+            assert host.call(name, path=path, **change, review=review[1])["ok"]
+            assert file.read_text() == new
+            file.write_text("edited by hand")
+        else:
+            assert host.call(name, path=path)["ok"]
+            assert not file.exists()

@@ -14,7 +14,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from jarvis import paths
-from jarvis.artifacts import MAX_ARTIFACT_BYTES
+from jarvis.artifacts import ARTIFACTS_DIR, MAX_ARTIFACT_BYTES, PAGE_REFUSED, artifact_kind
 from jarvis.files import write_atomic
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
@@ -648,6 +648,8 @@ class Proof:
             return op
         if op.name == "browser_screenshot":
             op = replace(op, refresh=self._refresh_capture)
+        if op.name == "artifact_list":
+            return replace(op, run=partial(self.edits.show, op), concurrent=False)
         return self._guard(op, inventory=inventory)
 
     def _guard(self, op: Operation, *, inventory: bool) -> Operation:
@@ -687,18 +689,23 @@ class Proof:
             desc = op.description
             if op.name == "artifact_create":
                 props.pop("overwrite", None)
-                desc = (
-                    "Save a requested artifact. Use workspace files for sites and chat for "
-                    "descriptions."
-                )
+                desc += " Only on request: a description or idea belongs in chat."
             else:
                 props["review"] = {"type": "string", "pattern": "[0-9a-f]{16}"}
-                desc += " Read all parts. Inspect removals and return the review code."
+                desc += (
+                    " Show it first (artifact_list). For a file, inspect removals and return the "
+                    "review code."
+                    if op.name == "artifact_update"
+                    else " Read all parts. Inspect removals and return the review code."
+                )
             if op.name.startswith("artifact_"):
                 props["content"] = {**props["content"], "maxLength": MAX_ARTIFACT_BYTES}
                 props["part"] = {"type": "integer", "minimum": 1, "maximum": MAX_PARTS}
                 props["more"] = {"type": "boolean"}
-                desc += " 256 KiB UTF-8. Start part=1, same target, more=true until last."
+                desc += (
+                    " Content may come in parts: 256 KiB UTF-8. Start part=1, same target, "
+                    "more=true until last."
+                )
             if op.name == "write_file":
                 desc = (
                     "New file: create (default). For a change, read the passage and use mode=edit "
@@ -822,8 +829,10 @@ class Proof:
         )
         inside = target.is_relative_to(self.edits.root) and ".." not in target.parts
         artifact = name.startswith("artifact_") or target.is_relative_to(
-            self.edits.root / "artifacts"
+            self.edits.root / ARTIFACTS_DIR
         )
+        if name == "write_file" and artifact and artifact_kind(target.name) == "html":
+            raise OperationRefusedError(PAGE_REFUSED, category="target")
         if scope_allows_write and inside and artifact and self.task.get("site_only") == "yes":
             raise _ExtraArtifactError(
                 "The site request did not include a separate artifact. Reply in chat.",

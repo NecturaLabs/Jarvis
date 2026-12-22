@@ -1,4 +1,4 @@
-import { artifact_kind, artifact_share, share_provider } from "@contracts/choices.json";
+import { artifact_kind, artifact_made, artifact_share, share_provider } from "@contracts/choices.json";
 import { useWorkspaceTime } from "@/lib/sentTime";
 import { failureText } from "@/lib/connection";
 import { useListReturn } from "@/lib/useListReturn";
@@ -473,7 +473,7 @@ export function ArtifactsView({
                 <div className="site-control">
                   <select id="new-artifact-type" value={newCategory} className="setting-select"
                     onChange={(e) => setNewCategory(e.target.value as ArtifactCategory)}>
-                    {ARTIFACT_KINDS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                    {ARTIFACT_KINDS.filter(({ value }) => value !== "html").map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
                   </select>
                 </div>
               </div>
@@ -482,7 +482,7 @@ export function ArtifactsView({
                 <div className="site-control">
                   <select id="new-artifact-format" value={newKind} className="setting-select"
                     onChange={(e) => setNewKind(e.target.value as ArtifactKind)}>
-                    {optionsOf(artifact_kind).map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                    {optionsOf(artifact_kind).filter(({ value }) => value in artifact_made).map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
                   </select>
                 </div>
               </div>

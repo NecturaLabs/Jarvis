@@ -37,8 +37,11 @@ keeps the long writing.
 - **A page carries what it was made from** as JSON in a comment, so that a change names only the sections it is
   about. Since the page may be public, whatever Markdown would leave out, such as an address that nothing links to,
   is shown at the end of its section. A page that somebody edited by hand is not changed, because their edit would
-  be lost.
-- **Without the program there is no page.** Python does not have this a second time.
+  be lost. The model must have been shown what a report holds before it changes it.
+- **Without the program there is no page.** Python does not have this a second time. The model is told that there is none and
+  that Markdown can still be saved, and the user sees the failed step.
+- **HTML stays readable, and nobody can add any.** Pages from before keep working. The file tool refuses to write
+  HTML under `artifacts/`, and the page's own dialog makes Markdown and code.
 
 ## Consequences
 
@@ -49,7 +52,7 @@ keeps the long writing.
 - **Bad:** code is coloured by one simple reading for all languages, less exactly than the model did it.
 - How much time and how many tokens it saves is not measured yet.
 
-So far this is the library and its calls in `jarvis-tools`. No tool of Jarvis uses it yet.
+Jarvis Web and the chat on this computer build artifacts this way. The terminal client follows.
 
 ## Related
 

@@ -528,3 +528,50 @@ def test_a_host_only_outside_text_named_stays_shut_after_a_restart_too(
     _ask(sandbox, profile, answers, words, turn=turn, resume=kept, **more)
     last = [m["content"] for m in model.asked[-1] if m["role"] == "tool"][-1]
     assert "refused: only a web page or other outside text named it" in last, last
+
+
+def test_a_report_is_made_changed_and_shown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    require_tools()
+    tools = ToolsConfig(web="rust", spotify="python", program=str(TOOLS))
+    sandbox, profile = engine_sandbox(tmp_path, monkeypatch, tools=tools), tmp_path / "profiles/p1"
+    profile.mkdir(parents=True)
+    workspace = sandbox.workspaces.mount("p1")
+    path = "artifacts/research/tides.html"
+    section = {"name": "Answer", "icon": "summary", "content": "High at **noon**."}
+    report = {"title": "Tides", "category": "research", "kind": "report", "sections": [section]}
+    model = ListModel(
+        [
+            called("artifact_create", "make", **report),
+            called("artifact_update", "change", path=path, status="Checked"),
+            called("artifact_list", "show", path=path),
+            said("It is saved."),
+        ]
+    )
+    reply, steps, _ = _ask(
+        sandbox, profile, with_model(monkeypatch, model), "Save a report on the tides."
+    )
+
+    assert "It is saved." in reply
+    outcomes = [step["outcome"] for step in steps if step["kind"] == "tool_done"]
+    assert outcomes == ["done"] * 3
+    page = (workspace / path).read_text(encoding="utf-8")
+    assert "High at <strong>noon</strong>." in page
+    assert "Checked" in page
+    results = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+    assert section["content"] in results[2]
+
+
+def test_the_engine_writes_no_page_among_the_artifacts(
+    place: tuple[EngineSandbox, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sandbox, profile = place
+    page = {"path": "artifacts/html/x.html", "content": "<p>x</p>"}
+    model = ListModel([called("write_file", **page), *[said("It was refused.")] * 3])
+    _, steps, _ = _ask(sandbox, profile, with_model(monkeypatch, model), "Make a page.")
+
+    assert [step["outcome"] for step in steps if step["kind"] == "tool_done"] == ["blocked"]
+    results = [m["content"] for m in model.asked[1] if m["role"] == "tool"]
+    assert "site_manage" in results[0]
+    assert not (sandbox.workspaces.mount("p1") / "artifacts").exists()

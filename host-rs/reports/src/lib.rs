@@ -31,6 +31,8 @@ const TOOLS: [&str; 3] = ["report_create", "report_read", "report_update"];
 #[derive(Debug, PartialEq, Eq)]
 pub struct Wrong(pub String);
 
+const NOT_BUILT: &str = "This page is not a report or plan that Jarvis built.";
+
 impl Wrong {
     fn new(why: impl Into<String>) -> Self {
         Self(why.into())
@@ -133,7 +135,7 @@ pub fn read(page: &str) -> Result<Report> {
         #[serde(borrow)]
         report: &'a serde_json::value::RawValue,
     }
-    let not_ours = || Wrong::new("This page is not a report or plan that Jarvis built.");
+    let not_ours = || Wrong::new(NOT_BUILT);
     let (before, kept) = page.rsplit_once(COMMENT).ok_or_else(not_ours)?;
     let kept = kept.strip_suffix(COMMENT_END).ok_or_else(not_ours)?;
     let kept: Kept<'_> = serde_json::from_str(kept).map_err(|_| not_ours())?;
@@ -227,7 +229,15 @@ pub fn call(name: &str, args: Value) -> Option<Value> {
     };
     Some(match done {
         Ok(done) => json!({"done": done}),
-        Err(Wrong(text)) => json!({"failed": {"kind": "operation", "text": text}}),
+        // Python says what to do instead, as it knows the names of the tools.
+        Err(Wrong(text)) => {
+            let kind = if text == NOT_BUILT {
+                "not_built"
+            } else {
+                "operation"
+            };
+            json!({"failed": {"kind": kind, "text": text}})
+        }
     })
 }
 

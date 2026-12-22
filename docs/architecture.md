@@ -143,7 +143,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `hostprogram.py`, `settingscheck.py`, `toolprogram.py`, `engineprogram.py`, `enginelink.py`, `web/rustclients.py` | Run them. | Pass the environment; retry a refusal. |
+| `hostprogram.py`, `settingscheck.py`, `toolprogram.py`, `engineprogram.py`, `enginelink.py`, `web/rustclients.py`, `reports.py` | Run them. | Pass the environment; retry a refusal. |
 | `enginechoice.py`, `engineagent.py`, `enginegiven.py`, `enginecalls.py`, `enginetold.py`, `enginerequest.py` | The voice on the engine if set. | Act on its word alone. |
 | `toolswitch.py` | Each tool's on/off setting for `jarvisctl tools` and the chat. | Switch off how Jarvis answers. |
 | `cli/`: `start.py`, `entry.py`, `common.py`, `units.py`, `webchat_cmd.py`, `parser.py`, `setup.py`, `speechproc.py`, `doctor.py`, `lifecycle.py`, `settings.py`, `status.py`, `performance.py`, `frontends.py`, `run.py`, `speech.py`, `say.py`, `data.py`, `uninstall.py` | `jarvisctl` and the wiring. | Logic tests need elsewhere. |
@@ -179,7 +179,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `acp.py` | `jarvisctl acp`: Jarvis as an ACP agent on stdio (ADR 0023). | Write non-protocol output; make a second agent. |
 | `acpstore.py` | The folder of kept ACP sessions: lock, forget, prune, expire. | Import the server; write a conversation. |
 | `todos.py` | `todo_write`: the chat conversation's todo list. | Reach the agent or model. |
-| `artifacts.py` | `artifact_*` tools: saved workspace artifacts sorted under `artifacts/`. | Follow symlinks or write outside `artifacts/`. |
+| `artifacts.py` | `artifact_*` tools: saved workspace artifacts sorted under `artifacts/`. | Follow symlinks, write outside `artifacts/` or take a page's HTML from the model. |
 | `posixutil.py` | Cross-OS wrappers for POSIX file flags, permissions and advisory locks. | Drop POSIX security checks on Linux/macOS. |
 | `model.py` | `StrataModel`: the chat client, status, load, warm, unload. | Generate tokens for health; reach beyond Strata. |
 | `schedule.py` | `ScheduleOps`: reminders and scheduled requests. | Say or run a job; write a unit or cron line. |

@@ -245,6 +245,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Reports and plans that Jarvis saves as artifacts all have the same design. Jarvis gives the facts, the text and the
+  numbers of charts, and `jarvis-tools` builds the page, so a small change no longer rewrites it. Any other web page
+  is a Site. HTML artifacts you already have stay as they are, and **New artifact** offers Markdown and code.
 - Jarvis reads the certificates for its model client once and not for each call, which took 3 to 4 ms a time: about
   10 ms less for a request with one tool.
 - Every setting of the host, with its limits, is now defined once, in `contracts/settings.json`. The configuration page
@@ -1272,6 +1275,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web can change and delete your Markdown and code artifacts again. On the Rust engine it was always told to
+  read the file first, even when it had.
 - Jarvis Web shows nothing that a removed account shared: its public documents and sites answer like links that do not
   exist. They are back when the account is approved again.
 - A shared document can no longer fill the memory of the web server (a small table with many columns and empty rows) or

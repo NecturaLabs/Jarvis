@@ -36,7 +36,14 @@ from jarvis.agent.longrun import heard_again, take_in
 from jarvis.failures import audit_args, failure
 from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError, StrataModel
-from jarvis.operations import ArgumentError, Request, Result, request_scope, validate_args
+from jarvis.operations import (
+    ArgumentError,
+    Request,
+    Result,
+    inert,
+    request_scope,
+    validate_args,
+)
 from jarvis.policy import Origin, Verdict, action_hash, decide
 from jarvis_host import enginelink
 from jarvis_host.app import build, files_boundary
@@ -277,8 +284,10 @@ class ToolHost:
             self.introduced.add(op.name)
             notes.append(op.first_note)
         if result.delivered is not None:
-            result.delivered(result.text)
-        return enginelink.told(result, op, notes)
+            result.delivered(inert(result.text))  # as the engine shows it
+        # Nothing was done, and what was missing can be made up for: the same call may come again.
+        again = not result.ok and result.category in {"incomplete", "stale"}
+        return {**enginelink.told(result, op, notes), **({"retry": True} if again else {})}
 
 
 @dataclass(slots=True)

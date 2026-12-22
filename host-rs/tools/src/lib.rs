@@ -46,8 +46,8 @@ use tokio::{
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `jarvis_host/toolprogram.py`.
 pub const PROTOCOL: u32 = 3;
-/// The longest line Python may send: a query and an address are far shorter.
-const LONGEST_LINE: u64 = 256 * 1024;
+/// The longest line Python may send: the page of a report, at most 256 KiB before it is JSON.
+const LONGEST_LINE: u64 = 1024 * 1024;
 /// Characters of a name, and names, that Python is asked to say at once. It reads no more of a name,
 /// and its answer must fit a line.
 const LONGEST_NAME: usize = 200;

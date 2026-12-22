@@ -2,7 +2,9 @@
 //! in Rust. What is done to their files is in `files`.
 
 use http::StatusCode;
-use jarvis_contracts::artifacts::{CATEGORIES, KINDS, LARGEST, extension, is_path, kind, slug};
+use jarvis_contracts::artifacts::{
+    CATEGORIES, KINDS, LARGEST, MADE, extension, is_path, kind, slug,
+};
 use serde_json::{Map, Value, json};
 use unicode_normalization::UnicodeNormalization as _;
 
@@ -147,7 +149,7 @@ impl Api {
             let title = field("title").filter(|title| !strip(title).is_empty())?;
             let content = field("content")?;
             let category = field("category").filter(|one| CATEGORIES.contains(one))?;
-            let kind = field("kind").filter(|kind| KINDS.contains(kind))?;
+            let kind = field("kind").filter(|kind| KINDS.contains(kind) && MADE.contains(kind))?;
             let language = match asked.body.get("language") {
                 None => "",
                 Some(language) => language.as_str()?,

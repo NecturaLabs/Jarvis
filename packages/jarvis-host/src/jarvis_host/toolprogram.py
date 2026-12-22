@@ -47,7 +47,7 @@ CHECK_S = 0.25  # how often a call that can be stopped looks whether it was
 CRASHES = 5  # within `CRASH_WINDOW_S`, and it is not started again
 CRASH_WINDOW_S = 60.0
 # As `LONGEST_LINE` in host-rs/tools/src/lib.rs, which ends at a longer one.
-LONGEST_LINE = 256 * 1024
+LONGEST_LINE = 1024 * 1024
 
 
 def problem(path: Path) -> str:

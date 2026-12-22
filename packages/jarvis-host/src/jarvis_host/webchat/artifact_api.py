@@ -18,8 +18,8 @@ from jarvis import contract
 from jarvis.artifacts import (
     ARTIFACTS_DIR,
     CATEGORIES,
-    KINDS,
     MAX_ARTIFACT_BYTES,
+    TYPED,
     artifact_extension,
     artifact_kind,
     slugify,
@@ -179,7 +179,7 @@ def create_artifact(
         return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["create"])
     if (
         category not in CATEGORIES
-        or kind not in KINDS
+        or kind not in TYPED
         or not isinstance(language, str)
         or not isinstance(overwrite, bool)
     ):

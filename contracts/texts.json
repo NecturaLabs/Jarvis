@@ -65,7 +65,7 @@
   },
   "artifacts": {
     "none": "This artifact could not be found.",
-    "create": "Provide title, category, kind, and content.",
+    "create": "Give a title, a category, the content, and the kind markdown or code.",
     "save": "Choose an artifact to save.",
     "delete": "Choose an artifact to delete.",
     "path": "Choose a valid artifact path.",

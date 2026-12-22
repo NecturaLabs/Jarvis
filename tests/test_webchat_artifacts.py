@@ -109,6 +109,13 @@ class ArtifactServer:
             headers["Cookie"] = f"{SESSION_COOKIE}={cookie}"
         return httpx.Client(base_url=self.origin, trust_env=False, headers=headers)
 
+    def workspace(self) -> Path:
+        """Return the owner's folder."""
+        user = self.store.session(self.owner_cookie)
+        assert user is not None
+        assert self.site.chat.sandbox is not None
+        return self.site.chat.sandbox.workspaces.mount(user.profile)
+
 
 @contextmanager
 def _running(
@@ -299,16 +306,10 @@ def test_owner_crud_and_cross_profile_isolation(tmp_path: Path) -> None:
 
 def test_public_html_sandbox_and_code_viewer(tmp_path: Path) -> None:
     with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as owner, srv.page() as anon:
-        html_res = owner.post(
-            "/api/artifacts/create",
-            json={
-                "title": "Demo Page",
-                "category": "html",
-                "kind": "html",
-                "content": "<h1>Hello</h1><script>window.pwn=1</script>",
-            },
-        )
-        html_path = html_res.json()["path"]
+        html_path = "artifacts/html/demo-page.html"
+        page = srv.workspace() / html_path
+        page.parent.mkdir(parents=True)
+        page.write_text("<h1>Hello</h1><script>window.pwn=1</script>")
         share_res = owner.post(
             "/api/artifacts/share",
             json={"path": html_path, "mode": "public"},
@@ -531,11 +532,7 @@ def test_workspace_changes_do_not_republish_content(tmp_path: Path) -> None:
             "share"
         ]
         assert anon.get(share["share_url"]).status_code == 200
-        user = srv.store.session(srv.owner_cookie)
-        assert user is not None
-        assert srv.site.chat.sandbox is not None
-        root = srv.site.chat.sandbox.workspaces.mount(user.profile)
-        (root / path).write_bytes(b"other")
+        (srv.workspace() / path).write_bytes(b"other")
         assert anon.get(share["share_url"]).status_code == 404
         assert anon.get("/api/shared/artifact", params={"id": share["id"]}).status_code == 404
 
