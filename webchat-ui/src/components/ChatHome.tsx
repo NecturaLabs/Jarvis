@@ -1,4 +1,4 @@
-import { Folder, Gauge, MessageSquare, Palette } from "lucide-react";
+import { Folder, Gauge, MessageSquare, Palette } from "@/lib/icons";
 import { useVisibleClock } from "@/lib/refreshable";
 import { Bar } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
