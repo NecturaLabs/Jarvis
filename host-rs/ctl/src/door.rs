@@ -11,7 +11,7 @@ use std::{
     io::{self, Write as _},
     os::unix::process::CommandExt as _,
     panic,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
 
@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use crate::{
     help, journal,
     line::{Asked, LINE},
-    logs, status,
+    logs, overview, status,
 };
 
 /// Python in its environment.
@@ -65,7 +65,7 @@ fn tried(work: impl FnOnce() -> Option<Answer>) -> Option<Answer> {
 }
 
 /// How this program answers a command.
-enum Answer {
+pub enum Answer {
     /// What it prints, and how it ends.
     Said(String, u8),
     /// It says something for as long as someone listens. Once that began, Python cannot take over.
@@ -80,6 +80,10 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
     let said = match page(environment, &words) {
         Some(_) if wanted => return None, // Python writes this one as JSON
         Some(page) => page,
+        None if words.is_empty() => {
+            let says = !wanted && current(environment);
+            return says.then(|| overview::answer(&state()?, &environment.join(PYTHON)))?;
+        }
         None => {
             let asked = Asked::read(&words)?;
             let knows = matches!(asked.command, "logs" | "status") && current(environment);
@@ -112,14 +116,19 @@ fn page(environment: &Path, words: &[&str]) -> Option<String> {
     }
 }
 
+/// Where Jarvis keeps what it knows. `None` for the sandbox: it has folders of its own, which are
+/// checked before a command uses them.
+fn state() -> Option<PathBuf> {
+    let state = Folders::of_user()?.state.join("jarvis-host");
+    let profile = fs::read_to_string(state.join("profile"));
+    let sandbox = profile.is_ok_and(|chosen| chosen.trim() != "live");
+    (!sandbox).then_some(state)
+}
+
 /// What a command that only reads answers.
 fn command(asked: &Asked, wanted: bool, python: &Path) -> Option<Answer> {
     let agent = asked.agent || (wanted && says_yes(&env::var("JARVIS_AGENT_FORMAT").ok()?)?);
-    let state = Folders::of_user()?.state.join("jarvis-host");
-    // The sandbox has folders of its own, which are checked before a command uses them.
-    if fs::read_to_string(state.join("profile")).is_ok_and(|chosen| chosen.trim() != "live") {
-        return None;
-    }
+    let state = state()?;
     match asked.command {
         // For an agent, these two have no end and so no answer.
         "logs" if asked.is_bare() && !agent => Some(Answer::Goes(journal::follow()?)),

@@ -47,7 +47,9 @@ pub fn answer(asked: &Asked, agent: bool, python: &Path) -> Option<(String, u8)>
             let mut shown = Map::new();
             shown.insert("state".into(), "unavailable".into());
             shown.insert("paused".into(), false.into());
-            shown.insert("model".into(), server()?.state()?.into());
+            let server = server()?;
+            let model = server.state()?.unwrap_or_else(|| server.gone().into());
+            shown.insert("model".into(), model.into());
             (shown, false)
         }
     };

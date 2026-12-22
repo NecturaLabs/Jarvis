@@ -250,8 +250,8 @@ def cmd_unload(_args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
-# How a systemd unit's state is named to the owner.
-_UNIT_SHOWN = {"active": "running", "inactive": "stopped", "activating": "starting"}
+# How a systemd unit's state is named to the owner, and the lines of the overview.
+_OVERVIEW: dict[str, dict[str, str]] = contract.jarvisctl()["overview"]
 
 
 def cmd_overview(args: argparse.Namespace) -> int:
@@ -261,17 +261,18 @@ def cmd_overview(args: argparse.Namespace) -> int:
         return _split_status(cfg, as_json=False)
     voice, server = unit_state(JARVIS_UNIT), unit_state(STRATA_UNIT)
     state = strata_client(cfg).status() if server == "active" else None
-    shown = (_UNIT_SHOWN.get(unit, unit) for unit in (voice, server))
-    print("jarvis: {}   model server: {}".format(*shown), end="")
-    print(f"   model: {state}" if state else "")
-    print(f"pc audio: {pc_audio_summary(cfg.audio)}")
+    units, said = _OVERVIEW["units"], _OVERVIEW["said"]
+    shown = {"jarvis": units.get(voice, voice), "server": units.get(server, server)}
+    model = said["model"].format(state=state) if state else ""
+    print(said["services"].format(**shown) + model)
+    print(said["pc_audio"].format(summary=pc_audio_summary(cfg.audio)))
     ok, login, fix = spotify_login(cfg)
-    print(login if ok else f"{login}: run {fix}")
-    print("All commands: jarvisctl help")
+    print(login if ok else said["to_mend"].format(login=login, fix=fix))
+    print(said["help"])
     if voice != "active":
-        print("Jarvis is not running; start it with: jarvisctl start")
+        print(said["not_running"])
         return 0
     if not sys.stdout.isatty():
         return 0
-    print("live log (Ctrl+C to leave; Jarvis keeps running):")
+    print(said["log"])
     return cmd_logs(args)

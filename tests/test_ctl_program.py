@@ -22,13 +22,16 @@ from typing import TYPE_CHECKING, cast, override
 
 import pytest
 
-from jarvis import __version__, contract, logread, paths
-from jarvis.secretfile import write_private
+from jarvis import __version__, config, contract, logread, paths
+from jarvis.secretfile import write_private, write_private_json
 from jarvis_host import services
-from jarvis_host.cli import parser, start
+from jarvis_host.cli import parser, start, status
+from jarvis_host.pc.hearing import save_authority
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
+
+    type Units = Callable[[str, str], None]
 
 NAMED = os.environ.get("JARVIS_CTL_PROGRAM", "")
 pytestmark = pytest.mark.skipif(not NAMED, reason="needs the built program")
@@ -143,8 +146,8 @@ def test_help_and_the_version_need_no_python(environment: Path) -> None:
 @pytest.mark.parametrize(
     "words",
     [
-        [],
         ["pause", "--json"],
+        ["--agent"],
         ["statu"],
         ["statu", "--help"],
         ["webchat", "nothing", "--help"],
@@ -375,6 +378,40 @@ def _journal(place: Callable[..., Path], entries: str, *then: str) -> Path:
     return place("a-journal", script=said + "\n".join(then))  # `journalctl` itself is refused
 
 
+def _watched(environment: Path, *words: str, terminal: bool) -> tuple[str, int]:
+    """What the program says until its journal ends, on a terminal or into a pipe."""
+    ours, theirs = pty.openpty() if terminal else os.pipe()
+    if terminal:
+        mode = termios.tcgetattr(theirs)
+        mode[1] &= ~termios.OPOST  # line ends stay as they are written
+        termios.tcsetattr(theirs, termios.TCSANOW, mode)
+    with subprocess.Popen([NAMED, "command", environment, *words], stdout=theirs) as started:
+        os.close(theirs)
+        said = b""
+        with contextlib.suppress(OSError):  # a terminal whose program ended
+            while piece := os.read(ours, 1 << 16):
+                said += piece
+        os.close(ours)
+    return said.decode(), started.returncode
+
+
+def _python_watched(
+    monkeypatch: pytest.MonkeyPatch, journal: Path, *words: str, terminal: bool
+) -> tuple[str, int]:
+    out = io.StringIO()
+    monkeypatch.setattr(out, "isatty", lambda: terminal)
+    popen = subprocess.Popen
+
+    def fake(command: list[str], *, stdout: int, encoding: str) -> subprocess.Popen[str]:
+        assert command[0] == "journalctl"
+        return popen([journal, *command[1:]], stdout=stdout, encoding=encoding)
+
+    monkeypatch.setattr(subprocess, "Popen", fake)
+    with contextlib.redirect_stdout(out):
+        code = start.main(words)
+    return out.getvalue(), code
+
+
 @pytest.mark.usefixtures("state")
 @pytest.mark.parametrize(
     "settings",
@@ -401,36 +438,14 @@ def test_the_journal_is_asked_for_and_shown_as_python_does(
     monkeypatch.delenv("NO_COLOR", raising=False)
     asked = paths.state_dir() / "asked"
 
-    ours, theirs = pty.openpty() if terminal else os.pipe()
-    if terminal:
-        mode = termios.tcgetattr(theirs)
-        mode[1] &= ~termios.OPOST  # line ends stay as they are written
-        termios.tcsetattr(theirs, termios.TCSANOW, mode)
-    with subprocess.Popen([NAMED, "command", environment, "logs"], stdout=theirs) as started:
-        os.close(theirs)
-        said = b""
-        with contextlib.suppress(OSError):  # a terminal whose program ended
-            while piece := os.read(ours, 1 << 16):
-                said += piece
-        os.close(ours)
+    said, code = _watched(environment, "logs", terminal=terminal)
     words = asked.read_text(encoding="utf-8").split()[1:]
-    out = io.StringIO()
-    monkeypatch.setattr(out, "isatty", lambda: terminal)
-    popen = subprocess.Popen
 
-    def fake(command: list[str], *, stdout: int, encoding: str) -> subprocess.Popen[str]:
-        assert command[0] == "journalctl"
-        return popen([stand_in, *command[1:]], stdout=stdout, encoding=encoding)
-
-    monkeypatch.setattr(subprocess, "Popen", fake)
-    with contextlib.redirect_stdout(out):
-        code = start.main(["logs"])
-
-    assert (said.decode(), started.returncode) == (out.getvalue(), code)
+    assert (said, code) == _python_watched(monkeypatch, stand_in, "logs", terminal=terminal)
     assert words == asked.read_text(encoding="utf-8").split()[1:]
-    assert ("\x1b[" in said.decode()) is terminal
+    assert ("\x1b[" in said) is terminal
     assert code == 3
-    assert "200 OK" not in out.getvalue()
+    assert "200 OK" not in said
 
 
 @contextlib.contextmanager
@@ -875,3 +890,175 @@ def test_a_service_with_too_many_waiting_counts_as_none(
                 one.connect(place)
 
         assert "not running, model: loaded" in _same(environment, capsys, "status").stdout
+
+
+@pytest.fixture
+def units(monkeypatch: pytest.MonkeyPatch, stub_program: Callable[..., Path]) -> Units:
+    """Say to both programs how the voice service and the model server are."""
+
+    def told(voice: str, server: str) -> None:
+        states = {services.JARVIS_UNIT: voice, services.STRATA_UNIT: server}
+        monkeypatch.setattr(status, "unit_state", states.__getitem__)
+        cases = "".join(f'"--user is-active {unit}") echo {of};;\n' for unit, of in states.items())
+        stub_program("systemctl", script=f'case "$*" in\n{cases}*) exit 9;;\nesac\n')
+
+    return told
+
+
+@pytest.mark.parametrize(
+    ("voice", "server", "first"),
+    [
+        ("inactive", "inactive", "jarvis: stopped   model server: stopped"),
+        ("active", "active", "jarvis: running   model server: running   model: loaded"),
+        ("activating", "failed", "jarvis: starting   model server: failed"),
+        ("{server}", "inactive", "jarvis: {server}   model server: stopped"),
+    ],
+)
+def test_without_a_command_what_runs_is_told(
+    environment: Path,
+    model_server: _ModelServer,
+    units: Units,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    voice: str,
+    server: str,
+    first: str,
+) -> None:
+    units(voice, server)
+
+    lines = _same(environment, capsys).stdout.splitlines()
+
+    assert lines[:3] == [
+        first,
+        "pc audio: off",
+        "Spotify login: run jarvisctl spotify-login",
+    ]
+    assert len(lines) == (4 if voice == "active" else 5)
+    assert len(model_server.asked) == (2 if server == "active" else 0)
+
+
+@pytest.mark.parametrize("listed", [None, {}, {"data": [{"status": {"value": ""}}]}])
+def test_a_model_server_that_tells_no_state_leaves_it_out(
+    environment: Path,
+    model_server: _ModelServer,
+    units: Units,
+    capsys: pytest.CaptureFixture[str],
+    listed: object,
+) -> None:
+    units("inactive", "active")
+    model_server.answers["/v1/models"] = listed
+
+    first = _same(environment, capsys).stdout.splitlines()[0]
+
+    assert first == "jarvis: stopped   model server: running"
+
+
+@pytest.mark.usefixtures("model_server")
+@pytest.mark.parametrize("terminal", [False, True])
+def test_on_a_terminal_the_live_log_follows(
+    environment: Path,
+    units: Units,
+    stub_program: Callable[..., Path],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    terminal: bool,
+) -> None:
+    units("active", "active")
+    stand_in = _journal(stub_program, json.dumps(UNIT | {"MESSAGE": "here"}) + "\n", "exit 3")
+    monkeypatch.setenv("TERM", "xterm")
+
+    said = _watched(environment, terminal=terminal)
+
+    assert said == _python_watched(monkeypatch, stand_in, terminal=terminal)
+    assert said[1] == (3 if terminal else 0)
+    assert ("live log" in said[0], "here" in said[0]) == (terminal, terminal)
+
+
+@pytest.mark.parametrize("listens", ["false", "true"])
+@pytest.mark.parametrize("apps", [[], ["discord"], [" Zoom ", "discord", "zoom"], ["Ä-Ruf"]])
+@pytest.mark.parametrize("given", [None, "for these", "for others", "taken back"])
+def test_what_is_heard_on_the_pc_is_told(
+    environment: Path,
+    state: Path,
+    units: Units,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    listens: str,
+    apps: list[str],
+    given: str | None,
+) -> None:
+    units("inactive", "inactive")
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    (paths.config_dir() / "config.toml").write_text(
+        f"[audio]\nlisten_to_pc = {listens}\npc_audio_apps = {json.dumps(apps)}\n",
+        encoding="utf-8",
+    )
+    if given:
+        heard = config.load().audio
+        if given == "for others":
+            heard = heard.model_copy(update={"pc_audio_apps": ("other",)})
+        save_authority(heard, state / "pc-audio-authority.json", granted=given != "taken back")
+
+    if given and apps == ["Ä-Ruf"]:
+        assert _ask(environment).returncode == 7  # Python makes such letters small
+        return
+    line = _same(environment, capsys).stdout.splitlines()[1]
+
+    assert ("authority on" in line) is (given == "for these")
+    assert line.startswith("pc audio: on (") is (listens == "true")
+
+
+@pytest.mark.parametrize(
+    ("days", "said"),
+    [
+        (0.5, "Spotify login (182 days left)"),
+        (168.5, "Spotify login (14 days left; renew soon with `jarvisctl spotify-login`)"),
+        (167.5, "Spotify login (15 days left)"),
+        (182.5, "Spotify login expired: run jarvisctl spotify-login"),
+        (900, "Spotify login expired: run jarvisctl spotify-login"),
+        (None, "Spotify login (expiry unknown: logged in before Jarvis kept the date)"),
+    ],
+)
+def test_how_long_the_spotify_login_lasts_is_told(
+    environment: Path,
+    state: Path,
+    units: Units,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    days: float | None,
+    said: str,
+) -> None:
+    units("inactive", "inactive")
+    login: dict[str, object] = {"access_token": "a", "refresh_token": "b", "expires_at": 1}
+    if days is not None:
+        login["authorized_at"] = time.time() - days * 86400
+    write_private_json(state / "spotify-token.json", login)
+
+    shown = _same(environment, capsys).stdout
+
+    assert shown.splitlines()[2] == said
+
+
+@pytest.mark.parametrize("name", ["pc-audio-authority.json", "spotify-token.json"])
+@pytest.mark.parametrize("holds", ["", "[]", '{"version": 2}', "open to others", "a link"])
+def test_a_private_file_that_is_not_as_written_is_left_to_python(
+    environment: Path, state: Path, units: Units, name: str, holds: str
+) -> None:
+    units("inactive", "inactive")
+    assert _ask(environment).returncode == 0
+    write_private(state / name, holds)
+    if holds == "open to others":
+        write_private(state / name, "{}")
+        (state / name).chmod(0o640)
+    elif holds == "a link":
+        (state / name).rename(state / "elsewhere")
+        (state / name).symlink_to(state / "elsewhere")
+
+    assert _ask(environment).returncode == 7
+
+
+@pytest.mark.usefixtures("state")
+def test_a_systemd_that_does_not_answer_is_left_to_python(environment: Path, units: Units) -> None:
+    units("", "inactive")
+
+    assert _ask(environment).returncode == 7

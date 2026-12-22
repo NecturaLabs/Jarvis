@@ -21,6 +21,30 @@
     "unreachable": "server unreachable",
     "missing": "file missing (is its drive mounted?)"
   },
+  "overview": {
+    "units": {"active": "running", "inactive": "stopped", "activating": "starting"},
+    "renew_days": 14,
+    "said": {
+      "services": "jarvis: {jarvis}   model server: {server}",
+      "model": "   model: {state}",
+      "pc_audio": "pc audio: {summary}",
+      "audio_off": "off",
+      "audio_off_granted": "off (authority on, for when listening is on)",
+      "audio_on": "on ({apps}; authority off: callers may change nothing)",
+      "audio_on_granted": "on ({apps}; authority on: callers may use the tools until it is turned off)",
+      "all_audio": "all PC audio",
+      "login_missing": "Spotify login",
+      "login_undated": "Spotify login (expiry unknown: logged in before Jarvis kept the date)",
+      "login_expired": "Spotify login expired",
+      "login": "Spotify login ({days} days left{soon})",
+      "login_soon": "; renew soon with `{fix}`",
+      "login_fix": "jarvisctl spotify-login",
+      "to_mend": "{login}: run {fix}",
+      "help": "All commands: jarvisctl help",
+      "not_running": "Jarvis is not running; start it with: jarvisctl start",
+      "log": "live log (Ctrl+C to leave; Jarvis keeps running):"
+    }
+  },
   "groups": [
     {
       "title": "Everyday",

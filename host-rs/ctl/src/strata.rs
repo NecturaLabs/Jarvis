@@ -3,7 +3,6 @@
 use std::{
     io,
     net::SocketAddr,
-    os::unix::fs::MetadataExt as _,
     path::Path,
     pin::Pin,
     sync::{
@@ -19,7 +18,6 @@ use http_body_util::{BodyExt as _, Empty, Limited};
 use hyper::{body::Bytes, client::conn::http1};
 use hyper_util::rt::TokioIo;
 use jarvis_services::{Place, Strata, read_run_config};
-use jarvis_system::file;
 use serde_json::{Map, Value};
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
@@ -28,7 +26,7 @@ use tokio::{
     time::timeout,
 };
 
-use crate::performance;
+use crate::{performance, private};
 
 /// How long it has to list its model, and to tell its measurements.
 const LISTED: Duration = Duration::from_secs(5);
@@ -80,27 +78,33 @@ impl Server {
         })
     }
 
-    /// The model's state, as in `loaded`, or why there is none. `None` for Python to say.
-    pub fn state(&self) -> Option<String> {
-        let gone = if self.missing {
+    /// Why there is no state of the model.
+    pub const fn gone(&self) -> &'static str {
+        if self.missing {
             "missing"
         } else {
             "unreachable"
-        };
+        }
+    }
+
+    /// The model's state, as in `loaded`, and none when the server tells none. `None` for Python to
+    /// say.
+    pub fn state(&self) -> Option<Option<String>> {
         let Said::Answer(listed) = self.get(&format!("{}/models", self.base), LISTED)? else {
-            return Some(gone.into());
+            return Some(None);
         };
         let listed = listed.get("data").and_then(Value::as_array);
         // It lists no model while its engine is down: the model is not in memory.
         if listed.is_some_and(Vec::is_empty) {
-            return Some("unloaded".into());
+            return Some(Some("unloaded".into()));
         }
         let model = listed.and_then(|models| models.iter().find(|model| model.is_object()));
         let state = model.and_then(|model| model.get("status")?.get("value"));
         match state {
-            None | Some(Value::Null) => Some(gone.into()),
-            Some(Value::String(state)) if state.is_empty() => Some(gone.into()),
-            Some(Value::String(state)) => Some(state.clone()),
+            None | Some(Value::Null) => Some(None),
+            Some(Value::String(state)) => {
+                Some(Some(state.clone()).filter(|state| !state.is_empty()))
+            }
             Some(_) => None,
         }
     }
@@ -192,15 +196,9 @@ impl AsyncWrite for Heard {
 /// others can read, or that holds more than plain text, and for a key that no request can carry:
 /// Python says so.
 fn key(path: &Path) -> Option<String> {
-    if !path.is_symlink() && !path.try_exists().ok()? {
+    let Some(text) = private::text(path)? else {
         return Some(String::new());
-    }
-    let opened = file::written(path)?;
-    let found = opened.metadata().ok()?;
-    if found.uid() != rustix::process::getuid().as_raw() || found.mode() & 0o077 != 0 {
-        return None;
-    }
-    let text = std::io::read_to_string(opened).ok()?;
+    };
     if !text
         .bytes()
         .all(|byte| byte == b'\n' || (b' '..=b'~').contains(&byte))

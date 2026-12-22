@@ -15,9 +15,20 @@ pub struct Line {
     pub agent: Argument,
     /// How `status` says why there is no state of the model.
     pub no_model: HashMap<String, String>,
+    pub overview: Overview,
     pub groups: Vec<Group>,
     /// The last lines of the list of commands.
     pub closing: Vec<String>,
+}
+
+/// What it says without a command.
+#[derive(Deserialize)]
+pub struct Overview {
+    /// How the states of a systemd unit are named.
+    pub units: HashMap<String, String>,
+    /// So many days before the login at Spotify ends, it is to be renewed.
+    pub renew_days: i64,
+    pub said: HashMap<String, String>,
 }
 
 #[derive(Deserialize)]

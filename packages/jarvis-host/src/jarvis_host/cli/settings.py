@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jarvis import cliout, config, paths
+from jarvis import cliout, config, contract, paths
 from jarvis.audit import AuditLog
 from jarvis_host import control, languages, mutes, voices
 from jarvis_host.app import spotify_operations
@@ -23,16 +23,15 @@ if TYPE_CHECKING:
 
 def pc_audio_summary(audio: config.AudioConfig) -> str:
     """Return one line on PC audio: on or off, which apps, and whether callers have authority."""
+    said: dict[str, str] = contract.jarvisctl()["overview"]["said"]
     try:
         granted = saved_authority(audio, paths.audio_authority_file())
     except OSError, ValueError, RecursionError:
         granted = False
     if not audio.listen_to_pc:
-        return "off (authority on, for when listening is on)" if granted else "off"
-    apps = ", ".join(audio.pc_audio_apps) or "all PC audio"
-    if granted:
-        return f"on ({apps}; authority on: callers may use the tools until it is turned off)"
-    return f"on ({apps}; authority off: callers may change nothing)"
+        return said["audio_off_granted" if granted else "audio_off"]
+    apps = ", ".join(audio.pc_audio_apps) or said["all_audio"]
+    return said["audio_on_granted" if granted else "audio_on"].format(apps=apps)
 
 
 def cmd_speed(args: argparse.Namespace) -> int:
