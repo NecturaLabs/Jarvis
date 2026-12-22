@@ -155,5 +155,13 @@
     "revoked": "This account no longer has access. Ask the owner.",
     "terms": "The terms of use changed. Open the web chat and accept them, then try again.",
     "paused": "The owner paused this account. Ask the owner."
+  },
+  "client_uninstall": {
+    "no_purge": "There is no --purge-state any more: uninstalling never deletes your chats, settings or models, so delete them by hand. Nothing was removed.",
+    "forget_first": "To delete your chats, history and audit records too, run jarvis-rs forget --everything first.",
+    "kept": "Uninstalling never deletes these. Delete them by hand when you no longer want them:",
+    "state": "chats, history and sign-in",
+    "config": "settings",
+    "cache": "the voice detection model"
   }
 }
