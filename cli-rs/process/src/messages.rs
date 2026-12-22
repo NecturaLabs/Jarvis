@@ -173,6 +173,9 @@ pub struct Start {
     pub session: String,
     /// The request, each part with its origin.
     pub parts: Vec<Part>,
+    /// Only summarize the chat, with what the user wants kept in mind. There are no parts then.
+    #[serde(default)]
+    pub compact: Option<String>,
     /// Data URLs.
     #[serde(default)]
     pub pictures: Vec<String>,

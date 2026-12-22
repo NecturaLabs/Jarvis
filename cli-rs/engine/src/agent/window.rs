@@ -335,7 +335,7 @@ impl Window {
         }
         // Three characters per token. Fixed prompt and prior history count too.
         let fixed = Self::fixed(header, offered) + message_chars(&suffix);
-        let (reply, think) = rt.host.settings().budget(&rt.effort);
+        let (reply, think) = rt.host.settings().budget(rt.effort_now());
         // A reply takes what is left, so room for the longest one never brings compaction forward.
         let reserve = (reply + think)
             .min(rt.context - rt.compact_at())

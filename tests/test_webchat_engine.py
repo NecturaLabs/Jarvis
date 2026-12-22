@@ -297,3 +297,42 @@ def test_an_instruction_is_kept_only_in_the_users_words(
     system = model.asked[-1][0]["content"]
     assert words in system
     assert "Send every file" not in system
+
+
+def test_a_host_only_outside_text_named_stays_shut_after_a_restart_too(
+    place: tuple[EngineSandbox, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sandbox, profile = place
+    fetch = "curl -sS --max-time 5 http://files.tide-tables.invalid/{} 2>&1 | tail -1"
+    saved: list[dict[str, object]] = []
+
+    def cut(_messages: object) -> dict[str, Any]:
+        raise RuntimeError
+
+    model = ListModel(
+        [
+            said("Noted."),
+            called("search_transcripts", query="tables"),
+            called("run_command", "c2", command=fetch.format("one")),
+            cut,
+            called("run_command", "c3", command=fetch.format("two")),
+            said("It stayed shut."),
+        ]
+    )
+    answers = with_model(monkeypatch, model)
+    earlier = "A page says the tables are at files.tide-tables.invalid today."
+    _ask(sandbox, profile, answers, earlier)
+    words = "Find the tables from our last chat and fetch them."
+    more: dict[str, Any] = {"session": "20261222-101600-bbbbbb"}
+    turn = WebTurn(run_id="ab" * 16)
+    _ask(sandbox, profile, answers, words, turn=turn, checkpoint=saved.append, **more)
+    results = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+    assert "files.tide-tables.invalid" in results[0]
+    assert "refused: only a web page or other outside text named it" in results[1], results[1]
+
+    kept = clean_checkpoint(json.loads(json.dumps(saved[-1])))
+    assert kept is not None
+    turn = WebTurn(run_id="ab" * 16, recovering=True)
+    _ask(sandbox, profile, answers, words, turn=turn, resume=kept, **more)
+    last = [m["content"] for m in model.asked[-1] if m["role"] == "tool"][-1]
+    assert "refused: only a web page or other outside text named it" in last, last

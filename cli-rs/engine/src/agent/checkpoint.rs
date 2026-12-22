@@ -19,6 +19,7 @@ struct Snapshot<P> {
     progress: P,
     mode: String,
     effort: String,
+    raised: Option<String>,
     places: Vec<String>,
     receipts: Vec<Value>,
     checks: Vec<Value>,
@@ -221,6 +222,7 @@ impl<H: Host> Runtime<H> {
             progress: saved,
             mode: self.mode.clone(),
             effort: self.effort.clone(),
+            raised: self.raised.clone(),
             places: self.places.clone(),
             receipts: self.receipts.clone(),
             checks: self.checks.clone(),
@@ -313,6 +315,9 @@ impl<H: Host> Runtime<H> {
         }
         for key in META_KEYS.iter().filter(|key| !saved.meta[**key].is_null()) {
             conversation.meta[*key] = saved.meta[*key].clone();
+        }
+        if let Some(effort) = &saved.raised {
+            self.raise(effort);
         }
         self.host.set_mode(&self.mode.clone());
         self.host.restore_refusals(&saved.refusals);

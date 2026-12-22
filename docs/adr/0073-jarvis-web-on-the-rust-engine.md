@@ -29,7 +29,7 @@ process that reads hostile text the key and the network. Option 3 gives it the s
 - The server takes only the messages, tools and limits of a model call. The model, the key, the sampling and the turn
   among all requests stay its own. Before each model call, tool and action it checks the sign-in and the stop again.
 - For each command the server opens a proxy and closes it when the command is over. It keeps the record of
-  outside text that decides which hosts stay shut ([ADR 0067](0067-the-workspace-is-the-limit.md)).
+  outside text, also through a restart, that decides which hosts stay shut ([ADR 0067](0067-the-workspace-is-the-limit.md)).
 - Tools that need the network or the profile run in a second sandbox, the worker's own (`toolhost.py`), started when
   a request first needs one. They are the Python operations with their guards. The server passes on the engine's
   calls and starts nothing the request was not offered. The engine never sees the profile.

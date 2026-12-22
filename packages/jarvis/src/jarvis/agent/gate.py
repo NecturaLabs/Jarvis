@@ -592,7 +592,10 @@ class AgentGate(AgentWords):
             self._audit.record("tool_denied", op=op.name, reason="private text, heard in PC audio")
             return _PRIVATE_OUT
         stopped = _SWITCHED_OFF if decision.verdict is Verdict.DENY else None
-        if stopped is None and (refused := self._outside_refused(op, args, turn)) is not None:
+        if (
+            stopped is None
+            and (refused := self.outside_refused(op, args, turn.request)) is not None
+        ):
             return refused  # after the grant and the switch, which are the owner's own say
         if stopped is None and op.prepare is not None:
             with self._contained_scope(op):
@@ -711,8 +714,8 @@ class AgentGate(AgentWords):
             return refused
         return op, args, asked_for, serious
 
-    def _outside_refused(
-        self, op: Operation, args: dict[str, Any], turn: TurnState
+    def outside_refused(
+        self, op: Operation, args: dict[str, Any], request: Request | None
     ) -> Result | None:
         """Refuse a side effect that outside text steered; None when it may be weighed (ADR 0042).
 
@@ -726,7 +729,6 @@ class AgentGate(AgentWords):
         target refusal alone. The owner's words win. Statements, never questions, for every
         channel; a scheduled job and PC audio keep their own refusals too.
         """
-        request = turn.request
         if request is None or not op.side_effect or not request.read_outside:
             return None
         job = _schedules_action(op, args)

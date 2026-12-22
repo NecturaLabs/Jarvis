@@ -862,6 +862,12 @@ impl<H: Host> Runtime<H> {
                     content = format!("[S{}] {content}", self.sources.len());
                 }
             }
+            if ok
+                && defined.is_some()
+                && let Some(effort) = result["effort"].as_str()
+            {
+                self.raise(effort);
+            }
             if defined.is_some()
                 && let Some(note) = result["note"].as_str().filter(|note| !note.is_empty())
             {

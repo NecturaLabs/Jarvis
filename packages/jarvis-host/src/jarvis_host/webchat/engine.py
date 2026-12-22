@@ -418,6 +418,8 @@ class _Run:
                 steering=self.events.steering,
                 steers=self.steers,
             )
+            if self.pictures:
+                request.saw(Origin.PICTURE.value)
             if self.resume is None:
                 origin = Origin.OWNER_SPEECH.value
                 kept.transcript.user(self.session, self.words, origin=origin, words=self.words)

@@ -27,9 +27,10 @@ from jarvis_host.webchat.sandbox import WRITE_S, ended, open_sandbox, write_with
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
     from pathlib import Path
 
+    from jarvis.operations import Heard
     from jarvis_host.webchat.sandbox import Process
 
 log = logging.getLogger(__name__)
@@ -38,7 +39,6 @@ START_S: Final = 60.0  # to start Python and read the profile's settings
 END_S: Final = 1.0
 DESCRIBED: Final = 64  # profiles whose tools and instructions are remembered
 LONGEST: Final = 16 * 1024 * 1024
-OUTSIDE: Final = "outside"
 REQUEST_ONLY: Final = frozenset({"words", "run_id", "sites", "web_state", "describe"})
 FINISH_S: Final = 60.0  # to compare a finished site and ask the model once whether it is done
 
@@ -147,8 +147,11 @@ class HostTools:
             except OSError, ValueError:
                 pass  # it ended: `_read` tells
 
-    def start(self, question: str, call: Mapping[str, object]) -> None:
-        """Run a call. Its result, or that nobody knows it, comes in `results`."""
+    def start(self, question: str, call: Mapping[str, object], heard: Iterable[Heard]) -> None:
+        """Run a call. Its result, or that nobody knows it, comes in `results`.
+
+        `heard` is the outside text the request read since the last call, by this server's record.
+        """
         name = str(call.get("name", ""))
         with self._lock:
             self._asked[question] = (str(call.get("call") or ""), name)
@@ -156,9 +159,9 @@ class HostTools:
             self._over(question, _failed("Not run: there is no such tool.", started=False))
             return
         self._started()
-        heard = [{"origin": OUTSIDE, "text": t} for t in _texts(call.get("outside"))]
+        texts = [{"origin": text.origin, "text": text.text} for text in heard]
         self.write(
-            {"call": {"id": question, "name": name, "args": call.get("args"), "heard": heard}}
+            {"call": {"id": question, "name": name, "args": call.get("args"), "heard": texts}}
         )
 
     def added(self, words: str) -> None:
@@ -247,10 +250,6 @@ class HostTools:
             return  # no such call was made
         self.results.put((question, call, result))
         self.wake()
-
-
-def _texts(raw: object) -> list[str]:
-    return [text for text in raw if isinstance(text, str)] if isinstance(raw, list) else []
 
 
 def _failed(text: str, *, started: bool) -> dict[str, Any]:

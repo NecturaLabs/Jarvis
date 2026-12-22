@@ -27,7 +27,6 @@ from typing import TYPE_CHECKING, Any, Self
 from jarvis import config
 from jarvis.agent.failures import failure
 from jarvis.agent.hooks import audit_args
-from jarvis.grounding import taken_from
 from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis.operations import ArgumentError, Request, Result, request_scope, validate_args
@@ -177,23 +176,9 @@ class ToolHost:
         except ArgumentError as exc:
             self.jarvis.audit.record("tool_rejected", op=name, reason=str(exc))
             return self._answer(Result(f"Not run: {exc}", ok=False, category="invalid"), op)
-        if origin := self._named_outside(op, args):
-            self.jarvis.audit.record("tool_rejected", op=name, reason="outside", origin=origin)
-            said = "Refused: only outside text named what this acts on, not the user."
-            return self._answer(Result(said, ok=False, category="target"), op)
+        if (refused := self.jarvis.agent.outside_refused(op, args, self.request)) is not None:
+            return self._answer(refused, op)
         return self._answer(self._run(op, args), op)
-
-    def _named_outside(self, op: Operation, args: dict[str, Any]) -> str:
-        """Return where the target of an effect came from, or "" when it is the user's own."""
-        if not op.side_effect or not self.request.read_outside:
-            return ""
-        heard = [(text.origin, text.text) for text in self.request.heard_text]
-        values = (args.get(key) for key in op.target_args)
-        texts = (value for value in values if isinstance(value, str))
-        return next(
-            (origin for text in texts if (origin := taken_from(text, self.request.words, heard))),
-            "",
-        )
 
     def _run(self, op: Operation, args: dict[str, Any]) -> Result:
         audit, digest = self.jarvis.audit, action_hash(op.name, args)

@@ -237,6 +237,8 @@ pub struct Local {
     /// Where the next command may write, among what `confinement` allows.
     #[cfg(target_os = "linux")]
     pub reach: confined::Reach,
+    /// Another program decides on each command, by what the user asked for and the hosts it reaches.
+    pub commands_checked: bool,
     timeout: Duration,
     budget: usize,
 }
@@ -269,6 +271,7 @@ impl Local {
             confinement: None,
             #[cfg(target_os = "linux")]
             reach: confined::Reach::default(),
+            commands_checked: false,
             root,
             project,
             identity,

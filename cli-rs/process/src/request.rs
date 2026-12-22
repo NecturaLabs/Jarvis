@@ -27,7 +27,19 @@ const MODES: [&str; 5] = ["ask", "auto_edit", "plan", "read_only", "yolo"];
 
 pub fn run(start: Start, place: Option<&Place>, link: &Arc<Link>) -> Value {
     match prepare(start, place, link) {
-        Ok((rt, ask)) => carry_out(rt, ask, link),
+        Ok((mut rt, ask)) => {
+            let turns = rt.host.conv.turns().len();
+            let private = ask.private;
+            let mut compacted = None;
+            let result = match &ask.compact {
+                Some(focus) => summarize(&mut rt, focus, link).map(|done| {
+                    compacted = Some(done);
+                    String::new()
+                }),
+                None => carry_out(&mut rt, ask, link),
+            };
+            ended(&rt, result, turns, private, compacted, link)
+        }
         Err(error) => {
             let why: String = format!("{error:#}").chars().take(1000).collect();
             json!({"outcome":"failed","code":"invalid_start","error":why})
@@ -37,6 +49,7 @@ pub fn run(start: Start, place: Option<&Place>, link: &Arc<Link>) -> Value {
 
 /// The request itself, once everything around it is set up.
 struct Ask {
+    compact: Option<String>,
     input: String,
     typed: String,
     outside: Vec<String>,
@@ -79,7 +92,17 @@ fn prepare(
     let given = defined(&mut start.tools)?;
     let here = offered(&start.tools, &given, place)?;
     let conv = conversation(&mut start)?;
-    let (input, typed, outside, beside) = words(&start.parts)?;
+    let compact = start.compact.take();
+    ensure!(
+        compact.is_none()
+            || start.parts.is_empty() && start.pictures.is_empty() && start.resume.is_none(),
+        "A summary comes with no request"
+    );
+    let (input, typed, outside, beside) = if compact.is_some() {
+        Default::default()
+    } else {
+        words(&start.parts)?
+    };
     let private = |part: &Part| {
         matches!(
             part.origin.as_str(),
@@ -87,6 +110,7 @@ fn prepare(
         )
     };
     let ask = Ask {
+        compact,
         input,
         typed,
         outside,
@@ -248,8 +272,20 @@ fn turn(value: &Value) -> bool {
                 .is_some_and(|rows| rows.iter().all(|row| row["role"].is_string())))
 }
 
-fn carry_out(mut rt: Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Value {
-    let turns = rt.host.conv.turns().len();
+/// Summarize the older turns because the user asked. False when there is nothing to summarize.
+fn summarize(rt: &mut Runtime<Program>, focus: &str, link: &Arc<Link>) -> Result<bool> {
+    let before = rt.context_estimate().used;
+    let done = rt.compact_on_request(focus, &link.cancel)?;
+    if done && rt.abilities.steps {
+        let after = rt.context_estimate().used;
+        let event =
+            json!({"type":"compacted","of":"chat","before":before,"after":after,"failed":false});
+        link.tell("event", json!({"event":event}));
+    }
+    Ok(done)
+}
+
+fn carry_out(rt: &mut Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Result<String> {
     let mut page = Page {
         link: link.clone(),
         checkpoints: rt.abilities.checkpoints,
@@ -264,10 +300,21 @@ fn carry_out(mut rt: Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Value {
             originals: vec![],
         },
     };
-    let result = match ask.resume {
+    match ask.resume {
         Some((state, since)) => rt.resume(state, since, asked, &link.cancel, &mut page),
         None => rt.turn_with(asked, &link.cancel, &mut page),
-    };
+    }
+}
+
+/// What goes into `finish`.
+fn ended(
+    rt: &Runtime<Program>,
+    result: Result<String>,
+    turns: usize,
+    private: bool,
+    compacted: Option<bool>,
+    link: &Arc<Link>,
+) -> Value {
     let is = |flag: &AtomicBool| flag.load(Ordering::Acquire);
     let (revoked, stopped, too_long) = (is(&link.revoked), is(&link.stopped), is(&link.too_long));
     if result.is_err() && link.over() && !(revoked || stopped || too_long) {
@@ -292,8 +339,11 @@ fn carry_out(mut rt: Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Value {
             json!({"outcome":"failed","code":code,"error":error.to_string()})
         }
     };
+    if let Some(done) = compacted {
+        out["compacted"] = json!(done);
+    }
     out["turn"] = json!(rt.host.conv.turns().get(turns));
-    if ask.private && out["turn"].is_object() {
+    if private && out["turn"].is_object() {
         out["turn"]["private"] = json!(true);
     }
     out["receipts"] = json!(rt.receipts);
@@ -365,6 +415,7 @@ pub fn local(start: &Start, place: &Place, unattended: bool) -> Result<jarvis_lo
         local.confinement.clone_from(&place.confinement);
     }
     local.set_one_shot(unattended);
+    local.commands_checked = start.checks;
     let _ = local.bind_scratch(&std::env::temp_dir(), &start.session);
     Ok(local)
 }

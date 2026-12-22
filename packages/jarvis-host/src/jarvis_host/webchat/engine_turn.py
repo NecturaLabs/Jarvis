@@ -21,6 +21,7 @@ from jarvis.agent.constants import MAINTENANCE
 from jarvis.agent.hooks import CallShown, Progress
 from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError, ModelError
+from jarvis.operations import Heard
 from jarvis.policy import Origin
 from jarvis_host.activity import progress_parts
 from jarvis_host.webchat.engine_chat import kept_summary, kept_turn
@@ -51,6 +52,13 @@ PROGRESS_S: Final = 0.2
 LONGEST_KEY: Final = 64
 # The engine's name of a tool, where the page and the chat's steps know it by another.
 STEP_NAMES: Final = {"list_files": "list_dir", "keep_instruction": "remember"}
+# The engine's own tools whose results are the text of files and programs.
+READS: Final = {
+    "list_files": Origin.FILE,
+    "read_file": Origin.FILE,
+    "search_files": Origin.FILE,
+    "run_command": Origin.SHELL,
+}
 # The lines of the tools' sandbox that the page or this server acts on. It may write no others.
 RELAYED: Final = frozenset({"shown_image", "watch"})
 ORIGINS: Final = frozenset(origin.value for origin in Origin)
@@ -119,6 +127,7 @@ class EngineLines:
     _written: list[float] = field(default_factory=lambda: [0.0, 0.0])
     _outcomes: dict[str, int] = field(default_factory=dict[str, int])
     _told_at: float = 0.0
+    _heard: list[Heard] = field(default_factory=list[Heard])  # not told to the tools there yet
     _handlers: dict[str, Callable[[dict[str, Any]], None]] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -270,7 +279,8 @@ class EngineLines:
         """Start a tool of this server. `HostTools` refuses one this request does not have."""
         self._stop_check()
         self.asked.add(str(message.get("name", "")))
-        self.tools.start(_key(message), message)
+        new, self._heard = self._heard, []
+        self.tools.start(_key(message), message, new)
 
     def _check(self, message: dict[str, Any]) -> None:
         """Say whether an edit or command of the engine may begin. The model may be asked."""
@@ -289,11 +299,17 @@ class EngineLines:
             origin = origin if origin in ORIGINS else Origin.WEB.value
             self._origins.add(origin)
             # What only this text names is no wish of the user's, for a command's hosts either.
-            self.request.saw(origin, str(result.get("text", "")))
+            self._saw(origin, str(result.get("text", "")))
         if call and self._checkpoint is not None:  # a restart from now on finds it
             obj(self._checkpoint["finished"])[call] = result
             self._save()
         self._say("tool_result", id=question, result=result)
+
+    def _saw(self, origin: str, text: str) -> None:
+        """Keep what the request read from outside, for the checks here and those of the tools."""
+        self.request.saw(origin, text)
+        if text and self.request.heard_text:
+            self._heard.append(self.request.heard_text[-1])
 
     def _approve(self, message: dict[str, Any]) -> None:
         """Answer for the user, whom nobody asks in Jarvis Web.
@@ -361,6 +377,8 @@ class EngineLines:
         op, ok = STEP_NAMES.get(name, name), outcome == "ok"
         text = str(event.get("text", ""))
         self._private = True
+        if (origin := READS.get(name)) is not None:
+            self._saw(origin.value, text)
         code = _category(event, outcome)
         self._outcomes[code] = self._outcomes.get(code, 0) + 1
         told = self.steps.call(CallShown(op, args, key, text=text, ok=ok))
@@ -399,6 +417,8 @@ class EngineLines:
         self._checkpoint = dict(resume) if resume else self._fresh(None)
         known = obj(self._checkpoint.get("provenance"))
         self._origins.update(o for o in known.get("outside", []) if isinstance(o, str))
+        for heard in objs(self._checkpoint.get("heard")):
+            self._saw(str(heard.get("origin", "")), str(heard.get("text", "")))
         self._strict = {key: True for key in ("private", "pictures") if known.get(key) is True}
         self._save()
 
@@ -418,6 +438,9 @@ class EngineLines:
             self._checkpoint["steers"] = list(self.steers)
             private = self._private or "private" in self._strict
             self._checkpoint["provenance"] = {"outside": origins, "private": private}
+            # What only outside text names stays so after a restart (`Request.saw` bounds it).
+            texts = self.request.heard_text
+            self._checkpoint["heard"] = [{"origin": h.origin, "text": h.text} for h in texts]
             if self.events.checkpoint is not None:
                 self.events.checkpoint(dict(self._checkpoint))
 

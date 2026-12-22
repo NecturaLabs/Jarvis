@@ -155,6 +155,12 @@ def _binding(raw: dict[str, object]) -> bool:
     )
 
 
+def _heard(raw: object) -> list[dict[str, str]]:
+    """Return the outside text a request read, each piece with its origin."""
+    pieces = [piece for piece in raw if isinstance(piece, dict)] if isinstance(raw, list) else []
+    return [{key: str(piece.get(key, "")) for key in ("origin", "text")} for piece in pieces]
+
+
 def clean_engine_checkpoint(raw: dict[str, object]) -> dict[str, object] | None:
     """Keep a snapshot of a request the Rust engine works on (`engine_turn`).
 
@@ -180,6 +186,7 @@ def clean_engine_checkpoint(raw: dict[str, object]) -> dict[str, object] | None:
         "finished": finished,
         "steers": list(steers),
         "provenance": provenance,
+        "heard": _heard(raw.get("heard")),
     }
     return clean if len(json.dumps(clean, ensure_ascii=False)) <= MAX_ENGINE_CHECKPOINT else None
 
