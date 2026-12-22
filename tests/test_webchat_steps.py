@@ -609,3 +609,18 @@ def test_compaction_and_restart_notes_survive_a_reload() -> None:
 
 def test_a_coloured_key_in_a_command_s_output_is_masked() -> None:
     assert steps.mask("\x1b[32msk-abc123def456\x1b[0m ok") == "[redacted] ok"
+
+
+def test_an_argument_named_as_a_secret_is_masked_whatever_it_is() -> None:
+    activity = OperationSteps()
+    args = {"command": "login", "password": "hunter2", "with": {"api_key": "b1", "tries": 2}}
+    assert activity.call(CallShown("host_plugin", args, "host_plugin")) is None
+    row = activity.event(
+        {"event": "tool_call", "op": "host_plugin", "action": "host_plugin", "args": args}
+    )
+
+    assert row is not None
+    assert row["input"] == (
+        'command: login\npassword: [redacted]\nwith: {"api_key": "[redacted]", "tries": 2}'
+    )
+    assert args["password"] == "hunter2"

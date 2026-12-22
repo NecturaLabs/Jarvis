@@ -248,9 +248,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   hides. The voice service and Jarvis Web now also mask what follows `password=`, `token=`, `api_key=` and `secret=`,
   shorter keys, the user name in a URL's login, and fields such as `password`. No part of a key stays: before, the
   first 6 and last 4 characters did. Long-term memory refuses the same shapes everywhere. The terminal client no longer
-  masks the end of ordinary words such as "risk-assessment". Values such as `password=None` and comparisons such as
-  `password==entered` stay. A key that a terminal's colour or an unseen character stands before or in is masked too,
-  also in the titles of chats.
+  masks the end of ordinary words such as "risk-assessment" or "Risk-Classification". Values such as `password=None` and
+  comparisons such as `password==entered` stay. A key that a terminal's colour or an unseen character stands before or
+  in is masked too, also in the titles of chats.
 - Jarvis reads the certificates for its model client once and not for each call, which took 3 to 4 ms a time: about
   10 ms less for a request with one tool.
 - Every setting of the host, with its limits, is now defined once, in `contracts/settings.json`. The configuration page
@@ -1974,7 +1974,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - A key with a control character inside is masked. The character hid the key from the mask and was then left out, so
   the whole key was shown. The password in an address without a user name (`redis://:password@host`) and a quoted
-  password of several words are masked to their end, too.
+  password of several words are masked to their end, too. A login that a long line of the log was cut in is masked
+  before the cut.
 - A computer signed in to your Jarvis Web could name a file or a web address as a picture in its model call, and your
   model server opened it on your PC. A call may now hold only text and the pictures themselves, and it can no longer
   set anything of the model server (`strata_*`).

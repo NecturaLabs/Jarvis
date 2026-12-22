@@ -21,7 +21,7 @@
     },
     {
       "as": "cut",
-      "kept": "a\r\nb\rc\td\u0000\u001b‮!",
+      "kept": "a\r\nb\rc\td\u0000\u001b\u202e!",
       "shown": "a\nb\nc\td!"
     },
     {
@@ -523,7 +523,7 @@
     },
     {
       "as": "cut",
-      "kept": "ghp_aaaaaaaaa\u0000aaaaaaaaa\u001baaaa sk-aB1a‮B1aB1aB1",
+      "kept": "ghp_aaaaaaaaa\u0000aaaaaaaaa\u001baaaa sk-aB1a\u202eB1aB1aB1",
       "shown": "[redacted] [redacted]"
     },
     {
