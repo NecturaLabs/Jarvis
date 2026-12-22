@@ -701,6 +701,33 @@ fn a_rebuilt_page_can_be_opened_again() {
 }
 
 #[test]
+fn a_command_runs_again_once_something_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, state) = (dir.path().join("work"), dir.path().join("state"));
+    std::fs::create_dir(&root).unwrap();
+    let local = jarvis_local::Local::new(root, state, "012345abcdef", "yolo", false).unwrap();
+    let mut turn = Turn::default();
+    let test = json!({"command":"cargo test"});
+    let ran = json!({"started":true,"ok":false});
+    assert!(turn.new_call("run_command", &test));
+    turn.file_revision(&local, "run_command", &test, &ran);
+    assert!(!turn.new_call("run_command", &test));
+    // A failed edit changed nothing. A saved one, another command or the user's word did.
+    let edit = json!({"path":"code","mode":"edit"});
+    turn.file_revision(&local, "write_file", &edit, &json!({"ok":false}));
+    assert!(!turn.new_call("run_command", &test));
+    turn.file_revision(&local, "write_file", &edit, &json!({"ok":true}));
+    assert!(turn.new_call("run_command", &test));
+    let install = json!({"command":"cargo fetch"});
+    assert!(turn.new_call("run_command", &install));
+    turn.file_revision(&local, "run_command", &install, &json!({"started":true}));
+    assert!(!turn.new_call("run_command", &install));
+    assert!(turn.new_call("run_command", &test));
+    turn.steered();
+    assert!(turn.new_call("run_command", &test));
+}
+
+#[test]
 fn a_task_list_left_behind_is_shown_to_the_model_again() {
     let conv = Conversation::new(std::path::Path::new("."), "low");
     let mut turn = Turn {

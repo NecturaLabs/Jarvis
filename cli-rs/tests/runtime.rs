@@ -1674,21 +1674,67 @@ fn piped_data_is_not_an_instruction_to_edit() {
 }
 
 #[test]
-fn truncated_file_proposals_do_not_request_a_vote() {
+fn a_truncated_call_never_runs_and_is_asked_for_in_parts() {
     let (tmp, mut client, socket) = fixture();
     let mut cut = call("write_file", json!({"path":"new.txt","content":"data"}));
     cut["cut"] = json!(true);
     let peer = serve(
         socket,
-        vec![cut, json!({"role":"assistant","content":"should not run"})],
+        vec![
+            cut,
+            json!({"role":"assistant","content":"I will not save it."}),
+        ],
     );
     let output = client
         .args(["--agent", "-p", "Save a file."])
         .output()
         .unwrap();
-    assert!(!output.status.success());
-    assert_eq!(peer.join().unwrap().len(), 1);
+    let requests = peer.join().unwrap();
+    // The second request is the next step, not a vote on the cut call.
+    assert_eq!(requests.len(), 2);
+    let asked = requests[1]["messages"].to_string();
+    assert!(asked.contains("too long for one answer"), "{asked}");
+    assert!(!asked.contains("new.txt"), "{asked}");
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(data["reply"], "I will not save it.");
     assert!(!tmp.path().join("project/new.txt").exists());
+}
+
+#[test]
+fn a_call_that_is_always_too_long_ends_with_a_plain_error() {
+    let (tmp, mut client, socket) = fixture();
+    let mut cut = call("write_file", json!({"path":"new.txt","content":"data"}));
+    cut["cut"] = json!(true);
+    let peer = serve(socket, vec![cut.clone(), cut.clone(), cut]);
+    let output = client
+        .args(["--agent", "-p", "Save a file."])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(peer.join().unwrap().len(), 3);
+    let said = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("too long to write in one answer"), "{said}");
+    assert!(!tmp.path().join("project/new.txt").exists());
+}
+
+#[test]
+fn a_very_long_answer_is_kept_when_it_reaches_the_limit() {
+    let (_tmp, mut client, socket) = fixture();
+    let part = |text: &str| json!({"role":"assistant","content":text,"cut":true});
+    let peer = serve(
+        socket,
+        vec![part("One, "), part("two, "), part("three, "), part("four")],
+    );
+    let output = client
+        .args(["--agent", "-p", "Count for a long time."])
+        .output()
+        .unwrap();
+    assert_eq!(peer.join().unwrap().len(), 4);
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        data["reply"],
+        "One, two, three, four\n\nThat is as far as one reply goes. Ask me to go on."
+    );
 }
 
 #[test]

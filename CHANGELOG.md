@@ -1137,6 +1137,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The CLI can run the same test again after it fixes a file. Before, the second run was refused as a repeat.
+- A CLI answer that reaches the length limit keeps its text and says so, and a file too long for one answer is
+  written in parts. Both used to end the request with an error.
 - Web's home page on a wide screen shows **Continue a chat** and **Quick access** under the message box again.
 - Jarvis told people on Web and in the CLI which model answers them, and the CLI showed it in its status line. It now
   shares only what Diagnostics shows. The terms of use now mention that Jarvis keeps the name and system of each browser

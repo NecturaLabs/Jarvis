@@ -267,7 +267,8 @@ class Trial:
         seen = bytearray()
         pending = b""
         try:  # ruff: ignore[too-many-statements-in-try-clause] - close streams after partial data too
-            for part in result.iter_bytes():
+            parts = result.iter_bytes()
+            for part in parts:
                 seen.extend(part)
                 if sample["first_token_s"] is None:
                     *lines, pending = (pending + part).split(b"\n")
@@ -281,6 +282,13 @@ class Trial:
                         ):
                             sample["first_token_s"] = time.monotonic() - start
                             break
+                if b"\ndata: [DONE]" in seen:
+                    # A reader may stop here, so finish the scoring copy before the marker.
+                    rest = b"".join(parts)
+                    seen.extend(rest)
+                    self._record(bytes(seen), start, sample)
+                    yield part + rest
+                    return
                 yield part
             self._record(bytes(seen), start, sample)
         except (ValueError, httpx.HTTPError) as exc:

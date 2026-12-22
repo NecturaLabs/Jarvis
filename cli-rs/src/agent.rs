@@ -67,6 +67,7 @@ const STALE_LIST: usize = 2;
 /// Follows a message sent during the work, so a question is answered without ending the work.
 const STEERED: &str = "(Sent while you were working. If it asks something, answer in a sentence or two first and make the next call in the same message. If it changes the work, follow it. Still answer what was asked before, unless this replaces it.)";
 /// Follows a command the user typed. Its output is no request for more work.
+const CUT_CALL: &str = "(Automatic reminder, not from the user. Do not mention it.) Your last tool call was too long for one answer and was cut off, so nothing in it ran. Write a long file in parts: write_file with the first part, then write_file in append mode for each further part. Split a long command the same way, or put it in a file.";
 const TYPED_COMMAND: &str = "(The user ran this command themselves and has already seen its output, which follows. Say in a sentence or two what matters in it. Do not repeat the output or run the command again, and change nothing unless they ask.)";
 /// Longest section one `write_file` call may carry. The model is asked for shorter ones.
 const MAX_WRITE: u64 = 64 * 1024;
@@ -807,6 +808,7 @@ impl Runtime {
         }
         let mut corrections = 0u8;
         let mut blanks = 0u8;
+        let mut cuts = 0u8;
         // Where a rejected answer and its correction begin, until a call or an answer follows.
         let mut rejected: Option<usize> = None;
         let mut step = 0usize;
@@ -998,9 +1000,12 @@ impl Runtime {
                 ui.emit(json!({"type":"status","background":true,"context_pct":(used.saturating_mul(100)/self.context.max(1) as u64).min(100)}));
             }
             let choice = &response["choices"][0];
-            if choice["finish_reason"] == "length"
+            let cut = choice["finish_reason"] == "length";
+            let acted = context::has_calls(&choice["message"]);
+            if cut
+                && !acted
+                && !last_step
                 && continuations < 3
-                && !context::has_calls(&choice["message"])
                 && let Some(part) = choice["message"]["content"]
                     .as_str()
                     .filter(|s| !s.trim().is_empty())
@@ -1009,17 +1014,33 @@ impl Runtime {
                 continuations += 1;
                 continue;
             }
-            ensure!(
-                choice["finish_reason"] != "length",
-                "The response reached its token limit"
-            );
             let msg = &choice["message"];
             ensure!(
-                continuation.is_empty() || !context::has_calls(msg),
+                continuation.is_empty() || !acted,
                 "Unexpected action in answer continuation"
             );
+            if cut && acted {
+                // Its arguments never arrived whole, so nothing in it may run.
+                ensure!(
+                    cuts < 2 && !last_step,
+                    "A file or command was too long to write in one answer. Ask for it in smaller parts."
+                );
+                cuts += 1;
+                if let Some(at) = rejected.take() {
+                    messages.truncate(at);
+                }
+                rejected = Some(messages.len());
+                messages.push(json!({"role":"user","content":CUT_CALL}));
+                continue;
+            }
+            if acted {
+                cuts = 0;
+            }
             let mut text = std::mem::take(&mut continuation);
             text.push_str(msg["content"].as_str().unwrap_or(""));
+            if cut && !text.trim().is_empty() {
+                text.push_str("\n\nThat is as far as one reply goes. Ask me to go on.");
+            }
             let thought = msg["reasoning_content"].as_str().filter(|s| !s.is_empty());
             state.thought = thought.unwrap_or_default().to_owned();
             let tools = msg["tool_calls"].as_array().map_or(&[][..], Vec::as_slice);
@@ -2188,6 +2209,8 @@ struct Turn {
     inspection_keys: HashSet<String>,
     /// Previews and served sites, allowed again once the files may have changed.
     view_keys: HashSet<String>,
+    /// Commands, allowed again once something has changed: a test after its fix.
+    command_keys: HashSet<String>,
     search_urls: HashSet<String>,
     opened_urls: HashSet<String>,
     searches: SearchLimits,
@@ -2372,6 +2395,9 @@ impl Turn {
             }
             _ => {
                 let key = digest(&format!("{name}:{args}"));
+                if name == "run_command" {
+                    self.command_keys.insert(key.clone());
+                }
                 if name.starts_with("preview_") || name == "serve_site" {
                     self.view_keys.insert(key.clone());
                 }
@@ -2425,6 +2451,10 @@ impl Turn {
             || name == "write_file" && result["ok"] == true
         {
             for key in self.view_keys.drain() {
+                self.seen.remove(&key);
+            }
+            let own = digest(&format!("{name}:{args}"));
+            for key in self.command_keys.extract_if(|key| *key != own) {
                 self.seen.remove(&key);
             }
         }
@@ -2647,6 +2677,9 @@ impl Turn {
     }
     fn steered(&mut self) {
         self.revisit();
+        for key in self.command_keys.drain() {
+            self.seen.remove(&key);
+        }
         self.released.clear();
         self.searches = SearchLimits::default();
         self.edit_requested = None;

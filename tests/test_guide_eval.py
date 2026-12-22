@@ -1018,6 +1018,29 @@ def test_model_relay_forwards_before_asking_for_the_next_piece() -> None:
         assert 0 <= trial.log[0]["first_token_s"] <= trial.log[0]["seconds"]
 
 
+def test_model_relay_keeps_a_call_whose_reader_stops_at_the_end_marker() -> None:
+    pieces = [
+        b'data: {"choices":[{"delta":{"content":"Yes."},"finish_reason":"stop"}]}\n\ndata: [DO',
+        b"NE]\n\n",
+        b": closing\n\n",
+    ]
+
+    def respond(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=iter(pieces))
+
+    with httpx.Client(
+        base_url="http://127.0.0.1", transport=httpx.MockTransport(respond)
+    ) as client:
+        trial = guide_bench.Trial(client, {})
+        reader = trial.complete({"stream": True, "messages": []}).iter_bytes()
+        assert next(reader) == pieces[0]
+        assert not trial.log
+        assert next(reader) == pieces[1] + pieces[2]
+        assert [step["message"]["content"] for step in trial.log] == ["Yes."]
+        assert not list(reader)
+        assert len(trial.log) == 1
+
+
 def test_matched_native_gate_freezes_all_six_cells_per_block() -> None:
     rows = list(guide_run.native_blocks("locked", 277))
     assert len(rows) == len(set(rows)) == 2160
