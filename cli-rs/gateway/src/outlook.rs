@@ -45,7 +45,7 @@ fn said(at: &ZonedDateTime) -> String {
     };
     format!(
         "{} (UTC{sign}{hours}{rest})",
-        at.strftime("%H:%M on %A, %-d %B %Y")
+        at.strftime("%H:%M on %A, %-d %B")
     )
 }
 
@@ -308,18 +308,9 @@ mod tests {
     #[test]
     fn a_zone_is_told_from_the_clock_alone() {
         for (zone, expected) in [
-            (
-                "Europe/Stockholm",
-                "12:05 on Wednesday, 4 March 2026 (UTC+1)",
-            ),
-            (
-                "Asia/Kolkata",
-                "16:35 on Wednesday, 4 March 2026 (UTC+5:30)",
-            ),
-            (
-                "America/St_Johns",
-                "07:35 on Wednesday, 4 March 2026 (UTC-3:30)",
-            ),
+            ("Europe/Stockholm", "12:05 on Wednesday, 4 March (UTC+1)"),
+            ("Asia/Kolkata", "16:35 on Wednesday, 4 March (UTC+5:30)"),
+            ("America/St_Johns", "07:35 on Wednesday, 4 March (UTC-3:30)"),
         ] {
             let told = time_now(&json!({"zone":zone}), now()).unwrap();
             assert_eq!(told, format!("{zone}: {expected}"));
@@ -339,7 +330,7 @@ mod tests {
         assert!(
             told.starts_with(
                 "Example Bay (PT) now: 3°C, feels like -1°C, overcast, wind 10 km/h\n\
-                 Local time: 11:05 on Wednesday, 4 March 2026 (UTC+0)\n\
+                 Local time: 11:05 on Wednesday, 4 March (UTC+0)\n\
                  Today: light rain, 1 to 4°C, 70% chance of rain\n"
             ),
             "{told}"

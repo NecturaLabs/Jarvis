@@ -30,7 +30,10 @@ pub fn message_chars(items: &[Value]) -> usize {
             let calls = v
                 .get("tool_calls")
                 .map_or(0, |c| c.to_string().chars().count());
-            (text + calls).div_ceil(3) * 3 + 24
+            let thought = v["reasoning_content"]
+                .as_str()
+                .map_or(0, |s| s.chars().count());
+            (text + thought + calls).div_ceil(3) * 3 + 24
         })
         .sum()
 }
@@ -1248,7 +1251,11 @@ impl Conversation {
                 Some("voice") => "(answered aloud) ",
                 _ => "",
             };
-            items.push(json!({"role":"assistant","content":format!("[actions taken: {done}] {answered}{reply}")}));
+            let mut last = json!({"role":"assistant","content":format!("[actions taken: {done}] {answered}{reply}")});
+            if let Some(thought) = t["thought"].as_str().filter(|s| !s.is_empty()) {
+                last["reasoning_content"] = json!(thought);
+            }
+            items.push(last);
             let room = limit.saturating_sub(used);
             if message_chars(&items) > room {
                 let last = items.pop().unwrap();

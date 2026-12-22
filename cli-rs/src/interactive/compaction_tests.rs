@@ -788,6 +788,79 @@ fn the_clock_is_not_text_from_outside() -> Result<()> {
 }
 
 #[test]
+fn a_time_or_temperature_nobody_looked_up_is_never_an_answer() -> Result<()> {
+    let say = |text: &str| json!({"role":"assistant","content":text});
+    for (first, sent_back) in [
+        ("6:06 AM, Wednesday.", true),
+        ("Tokyo: 17°C.", true),
+        ("It is 18:20 there.", true),
+        ("9:30 is early there.", false), // The user's own figure.
+        ("Tokyo is in Japan.", false),
+    ] {
+        let clock = call(1, "time_now", json!({"zone":"Asia/Tokyo"}));
+        let steps = vec![say(first), clock, say("It is 04:43 there.")];
+        let (server, seen) = serve(steps, NOTES, false);
+        let mut chat = Chat::with_server(&server)?;
+        chat.rt.conv.meta["title"] = json!("Fixture");
+        let answer = run(&mut chat, "Meet at 9:30, what about Tokyo?")?;
+        let seen = seen.lock().unwrap();
+        if sent_back {
+            assert_eq!(answer, "It is 04:43 there.");
+            assert_eq!(seen[1]["tool_choice"], "required");
+            // The model would defend its draft, so it never sees it.
+            assert_eq!(seen[1]["messages"], seen[0]["messages"]);
+            assert_eq!(seen[2]["tool_choice"], "auto");
+        } else {
+            assert_eq!((answer.as_str(), seen.len()), (first, 1));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_later_request_reads_the_thinking_behind_a_reply() -> Result<()> {
+    let think = |text: &str| json!({"role":"assistant","reasoning_content":"One word is saved.","content":text});
+    let page = call(1, "web_read", json!({"url":"https://www.example.com/lamp"}));
+    let steps = vec![think("One word."), page, think("A lamp."), think("Bye.")];
+    let (server, seen) = serve(steps, NOTES, false);
+    let mut chat = Chat::with_server(&server)?;
+    chat.rt.conv.meta["title"] = json!("Fixture");
+    for words in ["What is saved?", "Read the page", "Thanks"] {
+        run(&mut chat, words)?;
+    }
+    let seen = seen.lock().unwrap();
+    let thoughts: Vec<_> = seen.last().unwrap()["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "assistant" && m["tool_calls"].is_null())
+        .map(|m| m["reasoning_content"].as_str().unwrap_or("none").to_owned())
+        .collect();
+    // Thinking about a web page could carry the page's words without their mark.
+    assert_eq!(thoughts, ["One word is saved.", "none"]);
+    Ok(())
+}
+
+#[test]
+fn a_blank_reply_is_asked_for_again() -> Result<()> {
+    let blank = json!({"role":"assistant","content":" "});
+    let (server, seen) = serve(vec![blank.clone(), blank.clone()], NOTES, false);
+    let mut chat = Chat::with_server(&server)?;
+    chat.rt.conv.meta["title"] = json!("Fixture");
+    assert_eq!(run(&mut chat, "Hello")?, "Finished.");
+    assert_eq!(seen.lock().unwrap().len(), 3);
+    // Nothing of it stays in the conversation.
+    let kept = json!(chat.rt.conv.turns()).to_string();
+    assert!(!kept.contains("Automatic reminder"), "{kept}");
+
+    let (server, _) = serve(vec![blank; 3], NOTES, false);
+    let mut chat = Chat::with_server(&server)?;
+    let error = run(&mut chat, "Hello").unwrap_err().to_string();
+    assert!(error.contains("gave no answer"), "{error}");
+    Ok(())
+}
+
+#[test]
 fn a_page_cannot_get_a_folder_published() -> Result<()> {
     let load = call(1, "use_tools", json!({"groups":["sites"]}));
     let publish = json!({"action":"publish","folder":"show"});

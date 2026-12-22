@@ -582,10 +582,16 @@ fn system_prompt_looks_up_named_things_and_answers_briefly() -> Result<()> {
         "A question about a real person, company, product",
         "compare each name, date and figure",
         "One short sentence is enough for a fact",
-        "Oslo: 3°C and overcast, no rain today.",
+        "Call time_now or weather for each such question",
+        &jiff::Timestamp::now()
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .strftime("%Y-%m-%d")
+            .to_string(),
     ] {
         assert!(prompt.contains(rule), "{rule}");
     }
+    // The model copied a sample answer, figures and all, without looking anything up.
+    assert!(!prompt.contains('°'));
     Ok(())
 }
 

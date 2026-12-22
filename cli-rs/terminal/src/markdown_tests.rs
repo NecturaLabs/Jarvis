@@ -5,7 +5,7 @@ use serde_json::json;
 const WIDTHS: [usize; 4] = [28, 40, 65, 120];
 
 fn render(s: &str, width: usize) -> Vec<Row> {
-    let rows = markdown(s).wrap(width, "● ", Ink::Cyan);
+    let rows = markdown(s).wrap(width, "● ", Ink::Plain);
     for row in &rows {
         assert_eq!(row.width, cells(&row.text()));
         assert!(row.width <= width, "{width}: {row:?}");

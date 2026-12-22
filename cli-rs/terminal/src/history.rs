@@ -381,7 +381,7 @@ impl Block {
                 (row, if shell.is_some() { "! " } else { "❯ " }, Ink::Pink)
             }
             Role::Output => (crate::text::literal(&self.text), BRANCH, Ink::Muted),
-            Role::Reply => (markdown(&self.text), "● ", Ink::Cyan),
+            Role::Reply => (markdown(&self.text), "● ", Ink::Plain),
             Role::Notice => (Row::new(&self.text, Ink::Warn), "● ", Ink::Warn),
             Role::Error => (
                 Row::new(&format!("Error: {}", self.text), Ink::Error),
