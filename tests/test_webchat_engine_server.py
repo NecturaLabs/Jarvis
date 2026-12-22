@@ -72,7 +72,7 @@ for step in plan:
     else:
         print(json.dumps({"request": run, **step}), flush=True)
 """
-# Offers three tools, and answers `tide_table` only.
+# Offers four tools, and answers `tide_table` and `browser_open` only.
 TOOLS = """
 import json, sys
 def say(message): print(json.dumps(message), flush=True)
@@ -83,6 +83,7 @@ for line in sys.stdin:
     message = json.loads(line)
     if message.get("describe"):
         tools = [tool("tide_table", False), tool("tide_save", True), tool("site_manage", True)]
+        tools.append(tool("browser_open", False))
         say({"ready": {"prompt": "You are Jarvis.", "tools": tools, "described": {}}})
     elif "finish" in message:
         change = {"site_change": {"action": "build"}} if message["site"] else {}
@@ -100,6 +101,11 @@ for line in sys.stdin:
         if call["args"].get("scope"):
             say({"scope": 1})
             call["args"] = json.loads(sys.stdin.readline())
+        if link := call["args"].get("link"):
+            call["args"]["left"] = left = []
+            for _ in range(2):
+                say({"leaves": link})
+                left.append(json.loads(sys.stdin.readline())["left"])
         if call["args"].get("wait"):
             continue
         told = [call["name"], call["args"], call["heard"], call["marks"]]
@@ -576,10 +582,29 @@ def test_nothing_goes_to_the_web_when_it_cannot_be_asked_about(
     assert not model.judged
 
 
+def test_a_link_is_judged_by_where_it_leads_and_once_a_call(line: Line) -> None:
+    model = ListModel([], refuses=lambda sent: "refuse" if "bad" in sent[0] else "allow")
+    links = ("https://good.example/", "https://bad.example/")
+    calls = [
+        part
+        for link in links
+        for part in (_asks(link, "browser_open", link=link), {"wait": "tool_result"})
+    ]
+    line.ask(*calls, DONE, model=model)
+    good, bad = (json.loads(result["text"])[1]["left"] for result in _ran(line).values())
+    assert (good[0], bad[0]) == ("", REFUSED)
+    assert "can be tried again" in good[1]
+    assert [asked["requests"] for asked in model.judged] == [
+        [{"about_to": "open a web page", "sends": link}] for link in links
+    ]
+
+
 def test_the_owners_own_requests_are_not_judged(line: Line) -> None:
     line.turn.web_owner = True
-    line.ask(_asks("q1"), {"wait": "tool_result"}, DONE)
+    wait = {"wait": "tool_result"}
+    line.ask(_asks("q1"), wait, _asks("q2", "browser_open", link="https://a.example"), wait, DONE)
     assert _ran(line)["q1"]["ok"]
+    assert not json.loads(_ran(line)["q2"]["text"])[1]["left"][0]
     assert not line.filters.told
 
 

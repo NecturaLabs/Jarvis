@@ -17,9 +17,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   message, which may repeat what was asked, and the voice service no longer logs what it heard.
   The log files that Jarvis Web's agents wrote in each account's own folder are deleted after the same time.
 - Jarvis Web refuses its users two uses of the web: sexual content involving minors, and planning violence or terrorism. The
-  served model judges each search, address and download with the user's words before it leaves your server. News, history,
+  served model judges each search, address, download and site that a command contacts with the user's words before
+  anything leaves your server. News, history,
   prevention, help, fiction and games stay allowed, and so does what is unclear. Your own requests are not judged.
-  Commands, and the terminal client, are not judged yet.
+  The terminal client is not judged yet.
 - When a reply fails, Jarvis Web shows a short reference, by which `jarvisctl logs --request` finds what happened.
 - The voice service and Jarvis Web can share one copy of the speech models. Turn on `audio.speech_process`
   and run `jarvisctl setup`: `jarvis-speech.service` then holds the voices, the noise removal and the web's

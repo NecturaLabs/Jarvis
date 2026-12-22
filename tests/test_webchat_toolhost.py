@@ -8,6 +8,7 @@ import shutil
 import threading
 import time
 from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, TextIO
 
 import pytest
@@ -22,6 +23,8 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.policy import Origin
+from jarvis_host.web import browserops
+from jarvis_host.web.browser import BrowserError
 from jarvis_host.webchat import download, toolhost, webfilter, worker
 from jarvis_host.webchat.proof import Proof
 
@@ -79,6 +82,7 @@ def _serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Callabl
         workspace=str(root), read_roots=roots, write_roots=roots, hidden_allow=[]
     )
     monkeypatch.setattr(worker, "web_files", lambda _: files)
+    monkeypatch.setattr(browserops, "FOLLOWS", None)  # `serve` sets it for its whole program
     began: list[tuple[int, threading.Thread]] = []
     ends: list[TextIO] = []
 
@@ -140,10 +144,46 @@ def test_every_tool_is_known_to_reach_the_web_or_not(
         "reddit_read": {"post_id"},
         "see_pictures": {"url"},
         "show_image": set(),
-        "browser_open": {"url", "link"},
+        "browser_open": {"url"},
         "workspace_download": {"url"},
         "watch_video": {"source"},
     }
+
+
+@pytest.mark.parametrize("why", ["", "Not looked up."])
+def test_where_a_link_leads_is_asked_before_it_is_followed(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    opened: list[str] = []
+
+    def opens(address: str) -> None:
+        opened.append(address)
+        raise BrowserError
+
+    address = "https://tides.example/"
+    view = SimpleNamespace(url=address, host="tides.example", title="Tides", text="", elements=())
+    page = SimpleNamespace(
+        view=view, link=lambda _ref: "https://harbour.example/?q=boats", open=opens
+    )
+    real = browserops.BrowserOps.open
+
+    def on_page(self: browserops.BrowserOps, args: dict[str, Any]) -> Result:
+        monkeypatch.setattr(self, "_browser", page)
+        return real(self, args)
+
+    monkeypatch.setattr(browserops.BrowserOps, "open", on_page)
+    monkeypatch.setattr(shutil, "which", lambda name, *_a, **_k: f"/usr/bin/{name}")
+    host = serve()
+    host.next("ready")
+    host.send(call={"id": "q1", "name": "browser_open", "args": {"link": "e1"}, "seconds": 20})
+    assert host.next("leaves") == "https://harbour.example/?q=boats"
+    assert not opened
+    host.send(left=why)
+    result = host.next("result")
+    assert not result["ok"]
+    assert opened == ([] if why else ["https://harbour.example/?q=boats"])
+    if why:
+        assert (result["reason"], why in result["text"]) == ("blocked", True)
 
 
 def test_a_tool_the_profile_shuts_is_named_for_the_engine_too(

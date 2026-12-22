@@ -30,6 +30,7 @@ from jarvis_host.childlog import ChildLog
 from jarvis_host.hostprogram import log_level
 from jarvis_host.webchat.profilefiles import held
 from jarvis_host.webchat.sandbox import WRITE_S, ended, open_sandbox, write_within
+from jarvis_host.webchat.webfilter import UNCHECKED
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
@@ -104,6 +105,8 @@ class HostTools:
     setup: dict[str, object]
     scope: Callable[[], tuple[str, dict[str, str]]]  # what the user's words allow
     verify: Callable[[str], bool]  # whether a reply says that all of a site is done
+    # Why a link of an open page may not be followed to an address, or "".
+    follow: Callable[[str], str] = lambda _address: ""
     wake: Callable[[], None] = lambda: None  # tells the request's thread to look here
     names: frozenset[str] = frozenset()  # the tools it was offered with
     acting: frozenset[str] = frozenset()  # those that change something
@@ -120,6 +123,7 @@ class HostTools:
     _writing: threading.Lock = field(default_factory=threading.Lock)
     _finished: queue.SimpleQueue[dict[str, Any] | None] = field(default_factory=queue.SimpleQueue)
     _verified: bool = False
+    _links: int = 0  # calls that may still ask where a link leads
     _gone: bool = False  # it ended: what is asked now gets no answer
 
     @property
@@ -213,6 +217,9 @@ class HostTools:
             self._over(question, failed("Not run: the tools ended early.", started=False))
             return
         asked = {"id": question, "name": name, "args": call.get("args")}
+        if name == "browser_open":  # they run one after another
+            with self._lock:
+                self._links += 1
         marks = {
             "outside": sorted(request.outside),
             "first": request.first_outside,
@@ -316,6 +323,12 @@ class HostTools:
         elif "verify" in message:
             asked, self._verified = self._verified, True  # once: each one is a model call
             self.write({"verified": not asked and self.verify(str(message["verify"]))})
+        elif "leaves" in message:
+            with self._lock:
+                expected, self._links = self._links > 0, max(self._links - 1, 0)
+            # Once for each call: each one is a model call.
+            left = self.follow(str(message["leaves"])) if expected else UNCHECKED.text
+            self.write({"left": left})
         elif message:
             self.relayed.put(line)
             self.wake()

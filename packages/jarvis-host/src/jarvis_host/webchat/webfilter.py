@@ -81,7 +81,8 @@ def _road(about_to: str, *stays: str) -> Road:
     return Road(about_to, frozenset(stays))
 
 
-# `result`, `image_id` and `image_ids` name what an allowed search listed.
+# `result`, `image_id` and `image_ids` name what an allowed search listed. The tools ask where a
+# `link` goes once they know it (`Judge.link`).
 ROADS: Final[Mapping[str, Road]] = {
     "web_search": _road("search the web", "count", "read", "depth"),
     "image_search": _road("search the web for pictures", "count"),
@@ -90,7 +91,7 @@ ROADS: Final[Mapping[str, Road]] = {
     "reddit_read": _road("read a Reddit post", "result"),
     "see_pictures": _road("look at a picture on the web", "image_ids", "result"),
     "show_image": _road("show a picture from the web", "image_id"),
-    "browser_open": _road("open a web page", "part"),
+    "browser_open": _road("open a web page", "part", "link"),
     "workspace_download": _road("download a file", "result", "path"),
     "watch_video": _road("watch a video", "start", "end", "frames"),
 }
@@ -157,6 +158,22 @@ class Judge:
     turn: Callable[[], AbstractContextManager[object]]
     user: Callable[[], str]  # the user's own newest words
     off: Callable[[], Sequence[str]] = lambda: ()  # the filters switched off
+
+    def link(self, address: str) -> str:
+        """Return why a link may not be followed to `address`, or ""."""
+        refused = self._one(Leaving("open a web page", address))
+        return refused.text if refused is not None else ""
+
+    def contact(self, host: str, command: str) -> Refusal | None:
+        """Return why `command` may not reach `host`. What it sends there is not known."""
+        return self._one(Leaving(f"run a command that contacts {host}", command))
+
+    def _one(self, asked: Leaving) -> Refusal | None:
+        try:
+            return self.refusal([asked])[0]
+        except Exception:  # nothing leaves
+            log.exception("What a web request would send could not be checked.")
+            return UNCHECKED
 
     def refusal(self, asked: Sequence[Leaving]) -> list[Refusal | None]:
         """Return for each why it may not leave, or None when it may.

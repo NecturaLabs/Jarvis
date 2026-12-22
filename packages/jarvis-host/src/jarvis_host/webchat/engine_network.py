@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from types import TracebackType
 
     from jarvis.operations import Request
+    from jarvis_host.webchat.webfilter import Judge, Refusal
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +43,12 @@ class CommandNetwork:
 
     folder: Path
     request: Request
+    judge: Judge | None = None  # asked before a command reaches a host; none for the owner
+    command: str = ""  # the one the server allowed last: they run one after another
+    _judged: dict[tuple[str, str], Refusal | None] = field(
+        default_factory=dict[tuple[str, str], "Refusal | None"]
+    )
+    _judging: threading.Lock = field(default_factory=threading.Lock)
     _numbers: Iterator[int] = field(default_factory=lambda: count(1))
     _slots: threading.Semaphore = field(
         default_factory=lambda: threading.BoundedSemaphore(OPEN_AT_ONCE)
@@ -51,6 +58,10 @@ class CommandNetwork:
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _ended: bool = False
     _threads: list[threading.Thread] = field(default_factory=list[threading.Thread])
+
+    def runs(self, command: str) -> None:
+        """Hear which command may run now."""
+        self.command = command
 
     def __enter__(self) -> Self:
         """Start to listen.
@@ -121,13 +132,37 @@ class CommandNetwork:
                 self._open.discard(line)
             self._slots.release()
 
+    def _refused(self, host: str, command: str) -> str:
+        """Return why the filters shut `host` for `command`, asked once for both."""
+        if self.judge is None:
+            return ""
+        with self._judging:
+            if (host, command) not in self._judged:
+                self._judged[host, command] = self.judge.contact(host, command)
+            refused = self._judged[host, command]
+            return refused.text if refused is not None else ""
+
+    def _ask_again(self, command: str) -> None:
+        """Forget what could not be judged, so the same command can be tried again."""
+        with self._judging:
+            for key, refused in list(self._judged.items()):
+                if key[1] == command and refused is not None and refused.reason != "blocked":
+                    del self._judged[key]
+
     def _one_command(self, line: socket.socket) -> None:
+        outside = read_outside(self.request)
         asked: dict[str, str] = {}  # each host contacted, with how outside text named it
+        command, why = self.command, dict[str, None]()  # what the judge said, once each
+        self._ask_again(command)
 
         def refuse(host: str) -> str:
             if host not in asked:
-                asked[host] = named_outside(host, self.request)
-            return "Only outside text named this host, not the user." if asked[host] else ""
+                asked[host] = named_outside(host, self.request) if outside else ""
+            if asked[host]:
+                return "Only outside text named this host, not the user."
+            if said := self._refused(host, command):
+                why[said] = None
+            return said
 
         number = next(self._numbers)
         door, key = self.folder / f"{number}.sock", self.folder / f"{number}.key"
@@ -135,7 +170,7 @@ class CommandNetwork:
             unix_socket=door,
             max_bytes=MAX_EGRESS_BYTES,
             max_connections=MAX_EGRESS_CONNECTIONS,
-            refuse=refuse if read_outside(self.request) else None,
+            refuse=refuse if outside or self.judge is not None else None,
         )
         try:
             proxy.start()
@@ -146,7 +181,7 @@ class CommandNetwork:
             while line.recv(1024):  # nothing is said until the command is over
                 pass
             shut = sorted(set(asked.values()) - {""})
-            note = shut_note(shut) if shut else ""
+            note = "\n".join([*([shut_note(shut)] if shut else []), *why])
             for path in (door, key):  # nobody can come in any more
                 path.unlink(missing_ok=True)
             line.settimeout(SEND_S)  # before the proxy ends, which takes it up to 0.1 s

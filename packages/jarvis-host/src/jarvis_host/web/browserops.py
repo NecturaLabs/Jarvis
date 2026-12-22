@@ -47,6 +47,9 @@ MAX_URL = 2000
 MAX_TEXT = 200  # what may be typed: about a search, like `web_search`'s query
 ELEMENT_SHARE = 3  # at most a third of a result lists elements; the rest is the page's text
 _SAID_NAME = 60  # characters of an element's name in a question
+# Asked before a link is followed out to the web; raises when it may not be. Set only by Jarvis
+# Web's tools, whose server saw the link's number and not where it goes.
+FOLLOWS: Callable[[str], None] | None = None
 _SAID_ADDRESS = 80  # characters of where a link goes, in a question
 _REF = {
     "type": "string",
@@ -309,6 +312,8 @@ class BrowserOps:
             self._end_preview()  # a web address is the web session's, never the preview's
         try:
             address = self._link_address(link) if link else url
+            if link and FOLLOWS is not None and _origin(address) != self._preview_origin:
+                FOLLOWS(address)
             view = self._browser.open(address)
             return self._page(view, part, address)
         except BrowserError as exc:

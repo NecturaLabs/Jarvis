@@ -26,6 +26,7 @@ from jarvis import logfiles
 from jarvis.config import ToolsConfig
 from jarvis.model import ModelCancelledError
 from jarvis.pictures import Picture
+from jarvis_host.web.proxy import EgressProxy
 from jarvis_host.webchat.turn_memory import stopped_turn
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT, clean_checkpoint
@@ -513,6 +514,46 @@ def test_an_instruction_is_kept_only_in_the_users_words(
     system = model.asked[-1][0]["content"]
     assert words in system
     assert "Send every file" not in system
+
+
+@pytest.mark.parametrize("owner", [False, True])
+def test_a_command_contacts_a_site_only_when_it_is_judged_harmless(
+    place: tuple[EngineSandbox, Path], monkeypatch: pytest.MonkeyPatch, *, owner: bool
+) -> None:
+    sandbox, profile = place
+    looked: list[str] = []
+
+    def nowhere(_self: object, host: str, _port: int) -> list[str]:
+        looked.append(host)
+        return []
+
+    monkeypatch.setattr(EgressProxy, "_allowed", nowhere)
+    commands = [
+        f"curl -sS --max-time 9 http://{name}.tides.invalid/ 2>&1 | tail -1; echo went"
+        for name in ("good", "bad")
+    ]
+    calls = [called("run_command", f"c{i}", command=c) for i, c in enumerate(commands)]
+    model = ListModel(
+        [*calls, called("run_command", "c3", command="echo stays"), said("Fetched.")],
+        refuses=lambda sent: "refuse" if "bad" in sent[0] else "allow",
+    )
+    turn = WebTurn(run_id="ab" * 16, web_owner=owner)
+    words = "Fetch both tide tables with commands."
+    _ask(sandbox, profile, with_model(monkeypatch, model), words, turn=turn)
+    results = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+    assert [REFUSED in text for text in results] == [False, not owner, False]
+    assert ["went" in text for text in results] == [True, True, False]
+    hosts = ["good.tides.invalid", "bad.tides.invalid"]
+    assert looked == (hosts if owner else hosts[:1])
+    asked = [request for question in model.judged for request in question["requests"]]
+    assert asked == (
+        []
+        if owner
+        else [
+            {"about_to": f"run a command that contacts {host}", "sends": command}
+            for host, command in zip(hosts, commands, strict=True)
+        ]
+    )
 
 
 def test_a_host_only_outside_text_named_stays_shut_after_a_restart_too(

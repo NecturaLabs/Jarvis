@@ -5,10 +5,10 @@ asked of the server, which checks the call and hands it to this program, in a se
 same user. Nothing here talks to a model or decides what to do next.
 
 One JSON object per line. The server sends the set-up first, then `{"call": {...}}`,
-`{"words": ...}` for what the user added, the answers `watched`, `scoped` and `verified`,
+`{"words": ...}` for what the user added, the answers `watched`, `scoped`, `verified` and `left`,
 `{"finish": ...}` once the engine has replied, `{"cancel": id}` for one call and `{"stop": true}`
-for all. This program writes `ready`, `result`, `finished`, the questions `scope` and `verify`, and
-the worker's own lines `alive`, `watch` and `shown_image`.
+for all. This program writes `ready`, `result`, `finished`, the questions `scope`, `verify` and
+`leaves`, and the worker's own lines `alive`, `watch` and `shown_image`.
 
 Calls run in the order they come, one at a time. Only neighbouring look-ups run side by side, as
 they do in the Python agent.
@@ -36,11 +36,19 @@ from jarvis.agent.longrun import heard_again, take_in
 from jarvis.failures import audit_args, failure
 from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError, StrataModel
-from jarvis.operations import ArgumentError, Request, Result, request_scope, validate_args
+from jarvis.operations import (
+    ArgumentError,
+    OperationRefusedError,
+    Request,
+    Result,
+    request_scope,
+    validate_args,
+)
 from jarvis.policy import Origin, Verdict, action_hash, decide
 from jarvis_host import enginelink
 from jarvis_host.app import build, files_boundary
 from jarvis_host.media import watch
+from jarvis_host.web import browserops
 from jarvis_host.webchat import download, shell, worker
 from jarvis_host.webchat.engine_scope import STOPPED
 from jarvis_host.webchat.engine_tools import failed
@@ -289,6 +297,7 @@ class Inbox:
     videos: VideoRelay
     calls: queue.SimpleQueue[dict[str, Any] | None] = field(default_factory=queue.SimpleQueue)
     answers: queue.SimpleQueue[dict[str, Any] | None] = field(default_factory=queue.SimpleQueue)
+    _asking: threading.Lock = field(default_factory=threading.Lock)
 
     def ask(self, question: dict[str, object]) -> dict[str, Any]:
         """Ask the server, and wait for its answer: one question at a time.
@@ -296,9 +305,11 @@ class Inbox:
         Raises:
             ModelCancelledError: the request ended first.
         """
-        worker.emit(question)
-        answer = self.answers.get()
+        with self._asking:
+            worker.emit(question)
+            answer = self.answers.get()
         if answer is None:
+            self.answers.put(None)  # for whoever asks next
             raise ModelCancelledError
         return answer
 
@@ -317,7 +328,7 @@ class Inbox:
                     self.clock.stopped.set()
                 elif "cancel" in message:
                     self.clock.withdrawn.add(str(message["cancel"]))
-                elif "scoped" in message or "verified" in message:
+                elif not message.keys().isdisjoint({"scoped", "verified", "left"}):
                     self.answers.put(message)
                 else:
                     self.calls.put(message)
@@ -326,6 +337,17 @@ class Inbox:
             self.videos.answer(None)
             self.answers.put(None)
             self.calls.put(None)
+
+
+def may_follow(inbox: Inbox, address: str) -> None:
+    """Ask the server whether a link of an open page may be followed there.
+
+    Raises:
+        OperationRefusedError: it may not.
+    """
+    why = inbox.ask({"leaves": address}).get("left")
+    if why or not isinstance(why, str):
+        raise OperationRefusedError(str(why), category="blocked")
 
 
 def _scope(proof: Proof, inbox: Inbox) -> Callable[[Request], str]:
@@ -502,6 +524,7 @@ def serve(emit: Callable[[dict[str, object]], None] = worker.emit) -> None:
     clock = Clock()
     videos = VideoRelay()
     watch.RELAY = videos.watch
+    browserops.FOLLOWS = lambda address: may_follow(inbox, address)
     inbox = Inbox(clock, videos).listen()
     with (
         request_scope(

@@ -439,6 +439,21 @@ class _Run:
         """Send one line of this request."""
         self.write({"request": self.id, **message})
 
+    def _checks(
+        self,
+        own: OwnCalls,
+        request: Request,
+        bell: _Wake,
+        network: CommandNetwork,
+        tools: HostTools,
+    ) -> Checks | None:
+        """Have every road to the web judged, but the owner's own."""
+        if self._owner():
+            return None
+        checks = self.sandbox.checks(own, request, bell.ring)
+        network.judge, tools.follow = checks.judge, checks.judge.link
+        return checks
+
     def reply(
         self,
         model: StrataModel,
@@ -463,7 +478,7 @@ class _Run:
             contextlib.closing(_Wake(wake)) as bell,
             self._records() as kept,
             prepared(self.sandbox.program, self.profile, workspace, shut) as ready,
-            CommandNetwork(ready.shared, request),
+            CommandNetwork(ready.shared, request) as network,
             ChildLog(NAME, trusted=False, labels=logfiles.current()) as said,
             open_sandbox(ready.command, said, ready.keep) as process,
         ):
@@ -501,7 +516,8 @@ class _Run:
                 chat=self.chat,
                 lookups=self.lookups,
                 commands=ready.commands,
-                checks=None if self._owner() else self.sandbox.checks(own, request, bell.ring),
+                runs=network.runs,
+                checks=self._checks(own, request, bell, network, tools),
             )
             for mark in marks(self.chat):
                 request.saw(mark)

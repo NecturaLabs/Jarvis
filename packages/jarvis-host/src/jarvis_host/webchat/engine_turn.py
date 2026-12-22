@@ -211,6 +211,7 @@ class EngineLines:
     asked: set[str] = field(default_factory=set[str])  # the names of the tools that ran there
     lookups: Lookups = field(default_factory=Lookups)
     commands: bool = True  # whether one can be kept from what the user shut
+    runs: Callable[[str], None] = lambda _command: None  # hears each command that may run
     checks: Checks | None = None  # judge what goes to the web; none for the owner's own requests
     steps: OperationSteps = field(default_factory=OperationSteps)
     receipts: Receipts = field(default_factory=Receipts)
@@ -496,7 +497,11 @@ class EngineLines:
         if allowed.get("ok") is not True:
             return allowed
         text, reason = self._barred(name, acting=True)
-        return {"ok": False, "text": text, "reason": reason} if text else allowed
+        if text:
+            return {"ok": False, "text": text, "reason": reason}
+        if name == "run_command":
+            self.runs(str(args.get("command", "")))
+        return allowed
 
     def _tool_ended(self, question: str, call: str, result: dict[str, object]) -> None:
         self._tell({"web_state": result.pop("web_state", None)})

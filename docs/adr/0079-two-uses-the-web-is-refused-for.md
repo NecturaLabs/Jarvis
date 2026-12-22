@@ -76,8 +76,11 @@ and a preview of a site reaches only that site, so they are not checked.
 **Where it is asked so far:** the tools of Jarvis Web's Rust engine (`webchat/webfilter.py`), beside the server's work, before a tool gets
 its call. A table says what each tool sends; a tool that is not in it is judged with all it was given, and a test fails until it is.
 An address or post that an allowed search listed is not judged again. The Python worker, which only answers while the
-engine cannot, has no web at all for anybody but the owner. Not asked yet: commands, links followed in the browser, the
-terminal client and `jarvis --pc-audio`.
+engine cannot, has no web at all for anybody but the owner.
+
+A command is judged when it first contacts a site, with the site's name, before the name is looked up. A yes or a refusal
+holds for that command and site until the request ends. The page's tools ask the server where a followed link leads,
+because the model names a link only by its number. Not asked yet: the terminal client and `jarvis --pc-audio`.
 
 ## Related
 
