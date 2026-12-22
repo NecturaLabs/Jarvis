@@ -1,19 +1,25 @@
 {
+  "space": "\\t-\\r\\x1c- \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000",
+  "line_space": "\\t\\x0b-\\r\\x1c- \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000",
   "secrets": {
-    "key_block": "(?is)-----BEGIN[A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END[A-Z0-9 ]*PRIVATE KEY-----|\\z)",
-    "url_login": "(?P<before>://)[^\\s\\x1c-\\x1f:/@]*:[^\\s\\x1c-\\x1f/@]+(?:@[^\\s\\x1c-\\x1f/@\"'<>]+)*(?P<after>@)",
-    "bearer": "(?i)(?P<before>bearer[\\s\\x1c-\\x1f]+)[A-Za-z0-9._~+/-]{16,}=*",
-    "token": "(?i:github_pat_|xox[abprs]-)[A-Za-z0-9_-]{10,}|(?:A[KS]IA|a[ks]ia)(?:[0-9A-Z]{16}|[0-9a-z]{16})|(?i:eyj)[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}",
+    "key_block": "(?i:-----BEGIN[A-Z0-9 ]*PRIVATE KEY-----)(?s:.*?)(?:(?i:-----END[A-Z0-9 ]*PRIVATE KEY-----)|\\z)",
+    "url_login": "(?P<before>://)[^{space}:/@]*:[^{space}/@]+(?:@[^{space}/@\"'<>]+)*(?P<after>@)",
+    "bearer": "(?P<before>(?i:bearer)[{space}]+)[A-Za-z0-9._~+/-]{16,}=*",
+    "token": "(?i:github_pat_|xox[abprs]-)[A-Za-z0-9_-]{10,}|A[KS]IA[0-9A-Z]{16}",
+    "small_key_id": "a[ks]ia[0-9a-z]{16}",
+    "jwt": "(?i:eyj)[A-Za-z0-9_-]{8,}(?P<signed>\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,})?",
     "token_or_word": "(?i:sk-|gh[pousr]_)[A-Za-z0-9_-]{10,}",
     "token_run": 13,
-    "named": "(?i)(?P<before>(?:token|api[_-]?key|password|secret|secret[_-]?access[_-]?key)=)",
-    "value": "(?:(?:\"(?:\\\\.|[^\"\\\\\\n])*\"?|'[^'\\n]*'?|\\\\+\"[^\"\\n]*\"?|\\\\+'[^'\\n]*'?)[^\\s\\x1c-\\x1f]*|[^/\\\\\\s\\x1c-\\x1f][^\\s\\x1c-\\x1f]*)",
-    "value_in_path": "[^/\\\\]+",
-    "field": "(?i)(?:passw(?:or)?d|passphrase|pwd|token|secret|authorization|cookie|credentials?|(?:api|secret|private|access|auth)[_-]?key)$"
+    "colour": "\\[[0-9;]*m\\z",
+    "named": "(?P<before>(?i:token|api[_-]?key|password|secret|secret[_-]?access[_-]?key)=)",
+    "value": "(?:(?:\"(?:\\\\.|[^\"\\\\\\n])*\"?|'[^'\\n]*'?|\\\\+\"[^\"\\n]*\"?|\\\\+'[^'\\n]*'?)[^{space}]*|[^/\\\\={space}][^{space}]*)",
+    "value_in_path": "[^/\\\\=][^/\\\\]*",
+    "no_secret": "(?i:true|false|none|null)[\"',.;:)\\]}]*\\z",
+    "field": "(?i:passw(?:or)?d|passphrase|pwd|token|secret|authorization|cookie|credentials?|(?:api|secret|private|access|auth)[_-]?key)[\\x00-\\x1f\\x7f-\\x9f{space}]*\\z"
   },
   "password_input": {
-    "sudo": "(?:^|[|;&\\n])[^\\S\\n]*(?:![^\\S\\n]*)?(?:[^\\s|;&]*/)?sudo[^\\S\\n]([^\\n|;&]*)",
-    "option": "(?:^|\\s)(?:--stdin\\b|-[a-zA-Z]*S)",
+    "sudo": "(?:^|[|;&\\n])[{line_space}]*(?:![{line_space}]*)?(?:[^{space}|;&]*/)?sudo[{line_space}]([^\\n|;&]*)",
+    "option": "(?:^|[{space}])(?:--stdin(?:[^A-Za-z0-9_]|\\z)|-[a-zA-Z]*S)",
     "short_with_value": "aCDghpRrtTUu",
     "long_with_value": [
       "--auth-type",
@@ -35,5 +41,5 @@
     "mount": "(?<![\\w.\\]/-])/(?:profile|jarvis/(?:src|packages|contracts|venv|bin))(?![\\w.-])",
     "address": "(?i)(?<![\\w.:-])(?:(?:127|10)(?:\\.\\d{1,3}){3}|172\\.(?:1[6-9]|2\\d|3[01])(?:\\.\\d{1,3}){2}|192\\.168(?:\\.\\d{1,3}){2}|100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])(?:\\.\\d{1,3}){2}|169\\.254(?:\\.\\d{1,3}){2}|\\[?(?:f[cd][0-9a-f]{2}|fe80)(?::[0-9a-f]{0,4}){2,7}\\]?|[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.ts\\.net)(?::\\d{1,5})?(?![\\w.-])"
   },
-  "control": "[\\x00-\\x08\\x0b-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]"
+  "unseen": "\\x1b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\\x07\\x1b]*(?:\\x07|\\x1b\\\\)|[PX^_][^\\x1b]*\\x1b\\\\|[@-Z\\\\-_])|[\\x00-\\x08\\x0b-\\x1f\\x7f-\\x9f\\u061c\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff]"
 }

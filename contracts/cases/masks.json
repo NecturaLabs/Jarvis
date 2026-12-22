@@ -101,8 +101,7 @@
       "shown": "BEARER \t[redacted]"
     },
     {
-      "text": "Bearer aaaaa\u017faaaaaaaaaaaaaaaa\u212aaa\u017f x",
-      "shown": "Bearer [redacted] x"
+      "text": "Bearer aaaaa\u017faaaaaaaaaaaaaaaa\u212aaa\u017f x"
     },
     {
       "text": "Bearer short"
@@ -224,6 +223,86 @@
     {
       "text": "echo x | sudo -S id",
       "shown": "[redacted]"
+    },
+    {
+      "text": "southeastasiacontainerregistry"
+    },
+    {
+      "text": "asiatravelinformation.pdf"
+    },
+    {
+      "text": "if password==entered: pass"
+    },
+    {
+      "text": "secret == other or token=="
+    },
+    {
+      "text": "password=True"
+    },
+    {
+      "text": "connect(user, password=None)"
+    },
+    {
+      "text": "\"secret=null\", \"token=false\";"
+    },
+    {
+      "text": "password=None,token=abc123",
+      "shown": "password=[redacted]"
+    },
+    {
+      "text": "password=true-story",
+      "shown": "password=[redacted]"
+    },
+    {
+      "text": "password=Nonesuch",
+      "shown": "password=[redacted]"
+    },
+    {
+      "text": "token=token max_token=100",
+      "shown": "token=[redacted] max_token=[redacted]"
+    },
+    {
+      "text": "\u001b[32msk-abc123def456\u001b[0m",
+      "shown": "\u001b[32m[redacted]\u001b[0m"
+    },
+    {
+      "text": "{\"out\":\"\\u001b[1;31mghp_abcdefghijkl\\u001b[0m\"}",
+      "shown": "{\"out\":\"\\u001b[1;31m[redacted]\\u001b[0m\"}"
+    },
+    {
+      "text": "[32msk-abc123def456[0m",
+      "shown": "[32m[redacted][0m"
+    },
+    {
+      "text": "AP\u0130_KEY=abc123"
+    },
+    {
+      "text": "g\u0131thub_pat_abcdefghijkl"
+    },
+    {
+      "text": "to\u212aen=abc123"
+    },
+    {
+      "text": "pa\u017f\u017fword=abc123"
+    },
+    {
+      "text": "password=abc\u00a0123\u3000456 next",
+      "shown": "password=[redacted]\u00a0123\u3000456 next"
+    },
+    {
+      "text": "Bearer\u00a0abcdefghij0123456789",
+      "shown": "Bearer\u00a0[redacted]"
+    },
+    {
+      "text": "eyJhbGciOiJI.eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl",
+      "shown": "[redacted].c2lnbmF0dXJl"
+    },
+    {
+      "text": "eyJhbGciOiJIUzI1NiJ9 and eyJhbGciOiJI.eyJzdWIiOiIx"
+    },
+    {
+      "text": "eyJhbGciOiJI.eyJhbGciOiJI. eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl",
+      "shown": "eyJhbGciOiJI.eyJhbGciOiJI. [redacted]"
     }
   ],
   "paths": [
@@ -330,6 +409,18 @@
     {
       "value": "plain",
       "shown": "plain"
+    },
+    {
+      "value": {
+        "password\u001f": "x",
+        "\u00a0token\u00a0\n": "y",
+        "token-type": "z"
+      },
+      "shown": {
+        "password\u001f": "[redacted]",
+        "\u00a0token\u00a0\n": "[redacted]",
+        "token-type": "z"
+      }
     }
   ],
   "password_input": {
@@ -349,7 +440,11 @@
       "sudo -u root -S id",
       "\n\n\n  sudo -S id",
       "ls\n\n\tsudo -S id",
-      "a | \t! \tsudo -S id"
+      "a | \t! \tsudo -S id",
+      "sudo -k\t-S true",
+      "sudo\u00a0--stdin",
+      "sudo\u001c--stdin",
+      "sudo\u3000-S true"
     ],
     "no": [
       "sudo pacman -Syu",
@@ -361,7 +456,38 @@
       "sudo",
       "sudoedit -S x",
       "sudo ls -S",
-      "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n"
+      "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+      "echo pw | sudo -u\u00a0-S true"
     ]
-  }
+  },
+  "visible": [
+    {
+      "text": "\u001b[32msk-abc123def456\u001b[0m",
+      "shown": "[redacted]"
+    },
+    {
+      "text": "\u001b[1;31mred\u001b[0m, \u001b]0;title\u0007plain \u001b]8;;https://example.com\u001b\\link\u001b]8;;\u001b\\",
+      "shown": "red, plain link"
+    },
+    {
+      "text": "sk-abc\u001b[0m123def456",
+      "shown": "[redacted]"
+    },
+    {
+      "text": "sk-abc\u0001123\u200bdef\u2060456",
+      "shown": "[redacted]"
+    },
+    {
+      "text": "\u001bPq#0\u001b\\kept \u001b=\u001bMtoo\u001b",
+      "shown": "kept =too"
+    },
+    {
+      "text": "one\ttab\nline\r\u009b\u202eback\ufeff",
+      "shown": "one\ttab\nlineback"
+    },
+    {
+      "text": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 and \u0646\u200c\u0645",
+      "shown": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 and \u0646\u200c\u0645"
+    }
+  ]
 }

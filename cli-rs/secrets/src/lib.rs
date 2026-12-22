@@ -16,8 +16,12 @@ struct Secrets {
     named_in_path: Regex,
     bearer: Regex,
     token: Regex,
+    small_key_id: Regex,
+    jwt: Regex,
     token_or_word: Regex,
     token_run: usize,
+    colour: Regex,
+    no_secret: Regex,
     field: Regex,
 }
 
@@ -35,22 +39,34 @@ fn contract(part: &str) -> Value {
     masks[part].take()
 }
 
+/// A shared pattern with its white space filled in. It knows the case of plain letters only, as in
+/// Python: no `ı` for an `i`, and no Kelvin sign for a `k`.
 fn pattern(text: &str) -> Regex {
-    Regex::new(text).unwrap()
+    let mut text = text.replace("(?i:", "(?i-u:");
+    for space in ["space", "line_space"] {
+        let class = contract(space);
+        text = text.replace(&format!("{{{space}}}"), class.as_str().unwrap());
+    }
+    Regex::new(&text).unwrap()
 }
 
 static SECRETS: LazyLock<Secrets> = LazyLock::new(|| {
     let part = contract("secrets");
     let text = |name: &str| part[name].as_str().unwrap();
+    let named = |value: &str| pattern(&format!("{}(?P<value>{value})", text("named")));
     Secrets {
         key_block: pattern(text("key_block")),
         url_login: pattern(text("url_login")),
-        named: pattern(&[text("named"), text("value")].concat()),
-        named_in_path: pattern(&[text("named"), text("value_in_path")].concat()),
+        named: named(text("value")),
+        named_in_path: named(text("value_in_path")),
         bearer: pattern(text("bearer")),
         token: pattern(text("token")),
+        small_key_id: pattern(text("small_key_id")),
+        jwt: pattern(text("jwt")),
         token_or_word: pattern(text("token_or_word")),
         token_run: part["token_run"].as_u64().unwrap() as usize,
+        colour: pattern(text("colour")),
+        no_secret: pattern(&format!(r"\A{}", text("no_secret"))),
         field: pattern(text("field")),
     }
 });
@@ -64,18 +80,25 @@ static INPUT: LazyLock<PasswordInput> = LazyLock::new(|| {
         long_with_value: serde_json::from_value(part["long_with_value"].clone()).unwrap(),
     }
 });
+static UNSEEN: LazyLock<Regex> = LazyLock::new(|| pattern(contract("unseen").as_str().unwrap()));
+/// How much before a token is looked at for the end of a colour.
+const COLOUR_BYTES: usize = 32;
 static ENV_ASSIGN: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[A-Za-z_][A-Za-z_0-9]*="));
 
 /// Whether a match is the end of an ordinary word, as in "risk-assessment", and no token.
 ///
 /// One that follows a letter, a digit, `_` or `-` counts only with a long run in it of at least two
 /// of small letters, capitals and digits. The `n` of a line break written as an escape is not such a
-/// letter.
+/// letter, nor is the `m` that ends a terminal's colour.
 fn is_word(text: &str, start: usize, found: &str) -> bool {
     let glued = |c: &u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-');
     let before = &text.as_bytes()[..start];
     let escaped = matches!(before, [.., b'\\', b'n' | b'r' | b't']);
     if escaped || !before.last().is_some_and(glued) {
+        return false;
+    }
+    let near = text.floor_char_boundary(start.saturating_sub(COLOUR_BYTES));
+    if SECRETS.colour.is_match(&text[near..start]) {
         return false;
     }
     let kinds = |run: &str| {
@@ -113,17 +136,40 @@ fn mask(text: &str, named: &Regex) -> String {
     let text = replaced(text, &secrets.url_login, marked);
     let text = replaced(text, &secrets.bearer, marked);
     let text = replaced(text, &secrets.token, marked);
+    let text = replaced(text, &secrets.small_key_id, |found| {
+        let digit = found[0].bytes().any(|c| c.is_ascii_digit());
+        if digit { MARK } else { &found[0] }.to_owned()
+    });
+    let text = replaced(text, &secrets.jwt, |found| match found.name("signed") {
+        Some(_) => MARK.to_owned(),
+        None => found[0].to_owned(),
+    });
     let whole = text.clone();
     let text = replaced(text, &secrets.token_or_word, |found| match found.get(0) {
         Some(word) if is_word(&whole, word.start(), word.as_str()) => word.as_str().to_owned(),
         _ => MARK.to_owned(),
     });
-    replaced(text, named, marked).into_owned()
+    replaced(text, named, |found| {
+        if secrets.no_secret.is_match(&found["value"]) {
+            found[0].to_owned()
+        } else {
+            marked(found)
+        }
+    })
+    .into_owned()
 }
 
 /// `text` with every secret in it masked that has the shape of one.
 pub fn masked(text: &str) -> String {
     mask(text, &SECRETS.named)
+}
+
+/// `text` without what a reader does not see: control and format characters, and a terminal's
+/// sequences whole, such as a colour. Line breaks and tabs stay, and so do the joiners within an emoji
+/// or a word. Taken out before `masked`, since one of them in the middle of a key hides it from the
+/// patterns and not from the reader.
+pub fn visible(text: &str) -> Cow<'_, str> {
+    UNSEEN.replace_all(text, "")
 }
 
 /// A path with its secrets masked: what follows `password=` ends with the name of a folder or file.
@@ -133,7 +179,7 @@ pub fn masked_path(path: &str) -> String {
 
 /// Whether a field of this name holds a password or key. Its value alone may not look like one.
 pub fn is_secret_field(name: &str) -> bool {
-    SECRETS.field.is_match(name.trim())
+    SECRETS.field.is_match(name)
 }
 
 /// The same value with `mask` over every string in it, names included. What an object holds under
@@ -201,7 +247,8 @@ fn split_posix(input: &str) -> Option<Vec<String>> {
             started = true;
             continue;
         }
-        if ch.is_whitespace() {
+        // As `shlex` in Python splits them, and a shell.
+        if matches!(ch, ' ' | '\t' | '\r' | '\n') {
             if started {
                 words.push(std::mem::take(&mut buf));
                 started = false;
@@ -280,6 +327,11 @@ mod tests {
                 case["shown"],
                 "{case}"
             );
+            seen += 1;
+        }
+        for case in cases["visible"].as_array().unwrap() {
+            let text = visible(case["text"].as_str().unwrap());
+            assert_eq!(masked(&text), case["shown"], "{case}");
             seen += 1;
         }
         for case in cases["values"].as_array().unwrap() {

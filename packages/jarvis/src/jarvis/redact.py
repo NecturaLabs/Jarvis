@@ -19,17 +19,54 @@ from jarvis import contract
 MARK = "[redacted]"
 
 _SECRETS = contract.MASKS["secrets"]
-_KEY_BLOCK, _URL_LOGIN, _BEARER, _TOKEN, _TOKEN_OR_WORD, _FIELD = (
-    re.compile(_SECRETS[name])
-    for name in ("key_block", "url_login", "bearer", "token", "token_or_word", "field")
+
+
+def _pattern(text: str) -> re.Pattern[str]:
+    """Compile a shared pattern: with its white space filled in, and the case of plain letters only.
+
+    Rust's patterns know no other case, so a dotless i is no `i` here either.
+    """
+    for space in ("space", "line_space"):
+        text = text.replace(f"{{{space}}}", contract.MASKS[space])
+    return re.compile(text, re.ASCII)
+
+
+(
+    _KEY_BLOCK,
+    _URL_LOGIN,
+    _BEARER,
+    _TOKEN,
+    _SMALL_KEY_ID,
+    _JWT,
+    _TOKEN_OR_WORD,
+    _COLOUR,
+    _NO_SECRET,
+    _FIELD,
+) = (
+    _pattern(_SECRETS[name])
+    for name in (
+        "key_block",
+        "url_login",
+        "bearer",
+        "token",
+        "small_key_id",
+        "jwt",
+        "token_or_word",
+        "colour",
+        "no_secret",
+        "field",
+    )
 )
-_NAMED = re.compile(_SECRETS["named"] + _SECRETS["value"])
+_NAMED = _pattern(f"{_SECRETS['named']}(?P<value>{_SECRETS['value']})")
+_UNSEEN = re.compile(contract.MASKS["unseen"])
 _RUN = re.compile(rf"[A-Za-z0-9]{{{_SECRETS['token_run']},}}")
-_KINDS = tuple(re.compile(kind) for kind in ("[a-z]", "[A-Z]", "[0-9]"))
+_COLOUR_CHARS = 32  # looked at before a token for the end of a colour
+_DIGIT = re.compile(r"[0-9]")
+_KINDS = (re.compile(r"[a-z]"), re.compile(r"[A-Z]"), _DIGIT)
 _GLUED = re.compile(r"[A-Za-z0-9_-]")
 
 _INPUT = contract.MASKS["password_input"]
-_SUDO, _PASSWORD_OPTION = (re.compile(_INPUT[name]) for name in ("sudo", "option"))
+_SUDO, _PASSWORD_OPTION = (_pattern(_INPUT[name]) for name in ("sudo", "option"))
 _SHORT_VALUE = frozenset(_INPUT["short_with_value"])
 _LONG_VALUE = frozenset(_INPUT["long_with_value"])
 
@@ -81,13 +118,13 @@ def _is_word(found: re.Match[str]) -> bool:
 
     One that follows a letter, a digit, `_` or `-` counts only with a long run in it of at least two
     of small letters, capitals and digits. The `n` of a line break written as an escape is not such
-    a letter.
+    a letter, nor is the `m` that ends a terminal's colour.
     """
     text, start = found.string, found.start()
     if not start or not _GLUED.match(text, start - 1):
         return False
     escaped = text[start - 1] in "nrt" and text[start - 2 : start - 1] == "\\"
-    if escaped:
+    if escaped or _COLOUR.search(text, max(0, start - _COLOUR_CHARS), start):
         return False
     runs = _RUN.findall(found[0])
     return not any(sum(kind.search(run) is not None for kind in _KINDS) > 1 for run in runs)
@@ -103,13 +140,27 @@ def redact(text: str) -> str:
     text = _URL_LOGIN.sub(rf"\g<before>{MARK}\g<after>", text)
     text = _BEARER.sub(rf"\g<before>{MARK}", text)
     text = _TOKEN.sub(MARK, text)
+    text = _SMALL_KEY_ID.sub(lambda m: MARK if _DIGIT.search(m[0]) else m[0], text)
+    text = _JWT.sub(lambda m: MARK if m["signed"] else m[0], text)
     text = _TOKEN_OR_WORD.sub(lambda m: m[0] if _is_word(m) else MARK, text)
-    return _NAMED.sub(rf"\g<before>{MARK}", text)
+    return _NAMED.sub(
+        lambda m: m[0] if _NO_SECRET.match(m["value"]) else f"{m['before']}{MARK}", text
+    )
+
+
+def visible(text: str) -> str:
+    """Return `text` without what a reader does not see: control and format characters.
+
+    A terminal's sequences go whole, such as a colour. Line breaks and tabs stay, and so do the
+    joiners within an emoji or a word. Taken out before `redact`, since one of them in the middle
+    of a key hides it from the patterns and not from the reader.
+    """
+    return _UNSEEN.sub("", text)
 
 
 def is_secret_field(name: str) -> bool:
     """Whether a field of this name holds a password or key: its value alone may not look so."""
-    return _FIELD.search(name.strip()) is not None
+    return _FIELD.search(name) is not None
 
 
 def redact_value(value: object) -> object:

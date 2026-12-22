@@ -237,7 +237,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   hides. The voice service and Jarvis Web now also mask what follows `password=`, `token=`, `api_key=` and `secret=`,
   shorter keys, the user name in a URL's login, and fields such as `password`. No part of a key stays: before, the
   first 6 and last 4 characters did. Long-term memory refuses the same shapes everywhere. The terminal client no longer
-  masks the end of ordinary words such as "risk-assessment".
+  masks the end of ordinary words such as "risk-assessment". Values such as `password=None` and comparisons such as
+  `password==entered` stay. A key that a terminal's colour or an unseen character stands before or in is masked too,
+  also in the titles of chats.
 - When a step is refused or fails, the terminal client's model is told which one, why, and what it may do next. An
   answer that claims more than what worked is corrected with the names of the actions that did not.
 - During maintenance, and when the page cannot reach the server, Jarvis Web shows people who are signed out the

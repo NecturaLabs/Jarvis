@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from jarvis.redact import credential_input, redact, redact_value
+from jarvis.redact import credential_input, redact, redact_value, visible
 
 CASES = json.loads(Path("contracts/cases/masks.json").read_text(encoding="utf-8"))
 
@@ -28,6 +28,12 @@ def test_texts_are_masked_as_the_shared_cases_say() -> None:
     assert sum("shown" in case for case in CASES["texts"]) >= 40
 
 
+def test_what_is_not_seen_hides_no_secret_as_the_shared_cases_say() -> None:
+    assert [redact(visible(case["text"])) for case in CASES["visible"]] == [
+        case["shown"] for case in CASES["visible"]
+    ]
+
+
 def test_values_are_masked_as_the_shared_cases_say() -> None:
     assert [redact_value(case["value"]) for case in CASES["values"]] == [
         case["shown"] for case in CASES["values"]
@@ -42,10 +48,19 @@ def test_commands_that_read_a_password_are_told_apart_as_the_shared_cases_say() 
 
 @pytest.mark.parametrize(
     "text",
-    ["\n" * 20_000, " " * 20_000, "\n " * 10_000, "://a:" * 4_000, 'password="' * 2_000],
-    ids=["blank lines", "spaces", "both", "addresses", "quotes"],
+    [
+        "\n" * 20_000,
+        " " * 20_000,
+        "\n " * 10_000,
+        "://a:" * 4_000,
+        'password="' * 2_000,
+        "eyJ" * 40_000,
+        "eyJabcdefgh." * 10_000,
+        "\x1bP" * 40_000,
+    ],
+    ids=["blank lines", "spaces", "both", "addresses", "quotes", "JWTs", "dots", "escapes"],
 )
 def test_long_runs_are_masked_in_no_time(text: str) -> None:
     before = time.process_time()
-    redact(text)
+    redact(visible(text))
     assert time.process_time() - before < 1  # 1,500 blank lines once took 14 seconds
