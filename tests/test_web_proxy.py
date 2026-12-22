@@ -695,6 +695,12 @@ def _old_greeting(name: str) -> bytes:
     return b"\x16\x03\x01" + len(hello).to_bytes(2) + hello
 
 
+def _ssl2_greeting() -> bytes:
+    """Return a greeting in SSL 2's format, which OpenSSL still reads and which names no site."""
+    hello = b"\x01\x03\x03\0\x03\0\0\0\x20\0\xc0\x2f" + bytes(32)
+    return bytes([0x80, len(hello)]) + hello
+
+
 @pytest.mark.parametrize(
     ("said", "opens"),
     [
@@ -702,6 +708,7 @@ def _old_greeting(name: str) -> bytes:
         (_greeting("shut.example"), False),
         (_greeting("SHUT.example"), False),
         (_old_greeting("shut.example"), False),
+        (_ssl2_greeting() + b"GET /in HTTP/1.1\r\nHost: shut.example\r\n\r\n", False),
         (b"\x16\x03\x01\0\x05hello", False),
         (b"GET /in HTTP/1.1\r\nHost: site.example\r\n\r\n", False),
         (b"\r\nGET /in HTTP/1.1\r\nHost: shut.example\r\n\r\n", False),

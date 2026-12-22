@@ -72,6 +72,8 @@ _MAX_PORT = 65535
 
 
 MAX_HOST = 253  # a DNS name is never longer
+_TLS_GREETING = b"\x16"  # its first byte; OpenSSL also reads SSL 2's, which names no site
+_ONLY_TLS = "only TLS goes through a tunnel here"
 
 
 class RefusedError(Exception):
@@ -108,6 +110,8 @@ class _SiteAsked:
             RefusedError: the site is one `refuse` gives a reason for, or this is no greeting.
         """
         self._held += data
+        if not self._held.startswith(_TLS_GREETING):
+            raise RefusedError(_ONLY_TLS)
         self._incoming.write(data)
         waits = False
         try:
@@ -122,8 +126,7 @@ class _SiteAsked:
             return bytes(self._held)
         if waits and len(self._held) <= MAX_HEAD:
             return b""
-        msg = "only TLS goes through a tunnel here"
-        raise RefusedError(msg)
+        raise RefusedError(_ONLY_TLS)
 
 
 def _connect(address: str, port: int, timeout: float) -> socket.socket:
