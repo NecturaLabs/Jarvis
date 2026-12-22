@@ -24,7 +24,10 @@ pub struct VoiceSocket {
 impl Gateway {
     /// Open either `/gateway/v1/listen` or `/gateway/v1/wake-listen`.
     pub fn voice_socket(&self, route: &str, cancel: &AtomicBool) -> Result<VoiceSocket, String> {
-        if !matches!(route, "/gateway/v1/listen" | "/gateway/v1/wake-listen") {
+        if !matches!(
+            route,
+            "/gateway/v1/listen" | "/gateway/v1/listen?request=1" | "/gateway/v1/wake-listen"
+        ) {
             return Err("Invalid voice endpoint.".into());
         }
         let url = format!(

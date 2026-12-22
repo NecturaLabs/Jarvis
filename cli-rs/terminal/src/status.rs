@@ -1,5 +1,5 @@
 use crate::{
-    field,
+    callers, field,
     history::clock,
     text::{Ink, Row, cells, clean, fit},
 };
@@ -87,10 +87,14 @@ pub(crate) fn banner(data: &Value, w: usize) -> Vec<Row> {
         }
     }
     let mut rows = vec![];
+    let apps = callers::heard(data);
+    let place = apps
+        .as_deref()
+        .map_or((label, directory.as_ref()), |apps| ("Hears: ", apps));
     for (logo, key, value) in [
         ("  ▄███▄  ", "Version: ", version.as_str()),
         (" ▐█ ▄ █▌ ", "Model: ", model.as_str()),
-        (folder_logo, label, directory.as_ref()),
+        (folder_logo, place.0, place.1),
     ] {
         let mut row = Row::new(if show { logo } else { "" }, Ink::Cyan);
         row.push(&fit(key, w.saturating_sub(row.width)), Ink::Plain);
