@@ -22,6 +22,7 @@ from jarvis_host.webchat.chaterrors import (
     ChatDrainingError,
     ChatElsewhereError,
     ChatStoppedError,
+    end_told,
 )
 from jarvis_host.webchat.images import ImageUploadError, WebImages
 from jarvis_host.webchat.preview import accepted_tail, persona_prompt, preview_reply, visible_answer
@@ -62,6 +63,7 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.site_relay import SiteRelay
     from jarvis_host.webchat.speech import Speech, StreamSpeaker
     from jarvis_host.webchat.store import Chats, Message
+    from jarvis_host.webchat.turns import Keeper, Turns
 
 LOG = logging.getLogger(__name__)
 _STOPPED = object()  # a turn's result when it was stopped: what it made is kept (`keep`)
@@ -95,6 +97,7 @@ class _Ticket:
     replaced: bool = False  # and sent another message in its place: its words stay in the chat
     kept: bool = False  # it was stopped in the line, and the chat keeps it
     signed_out: bool = False  # its session signed out: nothing of it is kept for later
+    keeper: Keeper | None = None  # the Rust program, when the line it waits in is there
 
     def release_run(self) -> None:
         """Retire recovery inputs before another service can acquire this profile."""
@@ -340,9 +343,35 @@ class ChatService:
             self._line.remove(ticket)
         ticket.wanting = ticket.holding = ticket.ready = False
 
-    def turns(self, ticket: _Ticket) -> _TicketTurns:
+    def turns(self, ticket: _Ticket) -> Turns:
         """Return how this request's worker asks for its model turns, one per model call."""
-        return _TicketTurns(self, ticket)
+        return ticket.keeper or _TicketTurns(self, ticket)
+
+    @contextmanager
+    def lent(self, ticket: _Ticket, job: _Job | None = None) -> Generator[None]:
+        """Let a request run here that the Rust program keeps in its line (`turn_worker.py`).
+
+        One of the profile that a crash of the program cut may still be ending: it is waited for,
+        so that two never write to one chat.
+
+        Raises:
+            ChatStoppedError: the request was stopped while it waited.
+        """
+        profile = ticket.profile
+        with self._turn:
+            while not self._turn.wait_for(lambda: profile not in self._active, timeout=0.2):
+                if ticket.stop.is_set():
+                    raise ChatStoppedError
+            self._active[profile] = ticket
+            if job is not None:
+                self._runs[profile] = job
+        try:
+            yield
+        finally:
+            with self._turn:
+                del self._active[profile]
+                self._runs.pop(profile, None)
+                self._turn.notify_all()
 
     def holds(self, profile: str) -> bool:
         """Return whether this profile has a request in line or running."""
@@ -416,6 +445,8 @@ class ChatService:
         if ticket is not None:
             with self._turn:
                 ticket.ended = True
+            if ticket.keeper is not None:
+                ticket.keeper.ending()
 
     def _title_until(self, chats: Chats) -> int:
         with self._turn:
@@ -427,6 +458,9 @@ class ChatService:
     def _queue_title(self, job: _TitleJob) -> None:
         with self._turn:
             ticket = self._active.get(job.chats.file.parent.name)
+            if ticket is not None and ticket.keeper is not None:
+                ticket.keeper.title(job.key, job.until, job.words, job.reply)
+                return
             if (
                 ticket is not None
                 and not ticket.stop.is_set()
@@ -785,15 +819,8 @@ class ChatService:
         speaking: threading.Thread | None = None
         began, before = time.perf_counter(), self._last.get(job.run.profile)
         try:
-            speaking = self._answer_run(job, request)
-        except ChatStoppedError:
-            job.run.emit("stopped", **({"saved": True} if job.ticket.kept else {}))
-        except sqlite3.Error as exc:
-            run_failed(job.run, exc)
-            job.run.emit("error", error="Could not save this reply. Try again.")
-        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - logged and told
-            run_failed(job.run, exc)
-            job.run.emit("error", error=MAINTENANCE)
+            with end_told(job.run, job.ticket):
+                speaking = self._answer_run(job, request)
         finally:
             job.ticket.release_run()
             last = self._last.get(job.run.profile)  # an earlier message's, if this one kept none
@@ -802,6 +829,10 @@ class ChatService:
             if speaking is not None:
                 speaking.join()
             self._finish(job)
+
+    def last_timings(self, profile: str) -> dict[str, float] | None:
+        """Return how long the parts of the profile's last answer took."""
+        return self._last.get(profile)
 
     def _go_on(self, job: _Job, request: _Request) -> None:
         """Send what the chat's queue holds next, as the way the run ended allows (ADR 0055)."""
@@ -847,7 +878,6 @@ class ChatService:
             return True
 
         def checkpoint(snapshot: dict[str, object]) -> None:
-            run.checkpoint = snapshot
             meta["checkpoint"] = snapshot
             self._save(job)
 

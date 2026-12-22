@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+use serde::Serialize;
 use tokio::{
     sync::Notify,
     time::{Instant, timeout, timeout_at},
@@ -76,7 +77,7 @@ pub struct Asked {
 }
 
 /// How a request was stopped. A sign-out or a revoked account is none of these.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct Told {
     /// The person stopped it.
     pub asked: bool,
@@ -455,28 +456,26 @@ impl Ticket {
     /// Waits for the first turn at the model. `place` hears the place in the line at once and about
     /// each second, 1 for the next.
     pub async fn seat(&self, mut place: impl FnMut(usize)) -> Result<(), Refused> {
+        let slots = self.line.slots;
         loop {
-            let slots = self.line.slots;
-            let mut at = 0;
-            let first = self.line.until(None, |state| {
+            let waits = self.line.change(|state| {
                 if state.is_next(self.id, slots) {
                     state.take(self.id);
-                    return Some(true);
+                    return None;
                 }
-                let now = state.line.iter().position(|id| *id == self.id);
-                at = now.map_or(0, |now| now + 1);
-                None
+                let at = state.line.iter().position(|id| *id == self.id);
+                Some(at.map_or(0, |at| at + 1))
             });
-            let waited = tokio::select! {
+            let Some(at) = waits else {
+                return Ok(());
+            };
+            place(at);
+            let next = |state: &mut State| state.is_next(self.id, slots).then_some(());
+            tokio::select! {
                 biased;
                 () = self.stop.wait() => return Err(Refused::Stopped),
-                waited = timeout(PLACE_TOLD, first) => waited,
-            };
-            if waited.is_ok() {
-                self.line.changed.notify_waiters();
-                return Ok(());
+                _ = timeout(PLACE_TOLD, self.line.until(None, next)) => {}
             }
-            place(at);
         }
     }
 
@@ -511,11 +510,13 @@ impl Ticket {
         self.line.changed.notify_waiters();
     }
 
-    /// How many are before it.
-    pub fn ahead(&self) -> usize {
-        let state = self.line.lock();
-        let at = state.line.iter().position(|id| *id == self.id);
-        at.unwrap_or(0)
+    /// How many are before it, once that is not `told` any more.
+    pub async fn moved(&self, told: Option<usize>) -> usize {
+        let moved = self.line.until(None, |state| {
+            let at = state.line.iter().position(|id| *id == self.id);
+            at.filter(|at| Some(*at) != told)
+        });
+        moved.await.unwrap_or(0) // it waits without an end, so there is always one
     }
 
     /// Gives the turn back.
@@ -523,6 +524,18 @@ impl Ticket {
         self.change(|seat| {
             seat.holds = false;
             seat.is_ready = false;
+        });
+    }
+
+    /// Gives back the turn, or the place in the line for one: the request makes no more calls.
+    pub fn leaves(&self) {
+        self.line.change(|state| {
+            state.line.retain(|id| *id != self.id);
+            if let Some(seat) = state.seats.get_mut(&self.id) {
+                seat.holds = false;
+                seat.is_ready = false;
+                seat.wants = false;
+            }
         });
     }
 
@@ -630,7 +643,7 @@ mod tests {
         assert!(!is_ready(two.seat(|_| ())).await);
         let waited = three.seat(|at| places.push(at));
         assert!(timeout(Duration::from_millis(2500), waited).await.is_err());
-        assert_eq!(places, [2, 2]);
+        assert_eq!(places, [2, 2, 2]); // at once, then each second
         let shown = |running, waiting, place, is_running| Shown {
             slots: 1,
             running,
@@ -658,7 +671,7 @@ mod tests {
         assert!(!is_ready(two.seat(|_| ())).await);
         one.done();
         one.want();
-        assert_eq!(one.ahead(), 1);
+        assert_eq!(one.moved(None).await, 1);
         two.seat(|_| ()).await.unwrap();
         assert!(!is_ready(one.turn()).await);
         two.done();
@@ -850,5 +863,40 @@ mod tests {
         assert!(!is_ready(&mut waits).await);
         stop.set();
         assert!(waits.await.is_none());
+    }
+
+    #[tokio::test]
+    async fn hundreds_who_wait_all_get_their_turn_and_soon() {
+        const MANY: usize = 400;
+        let line = Line::new(1);
+        let began = Instant::now();
+        let mut all = tokio::task::JoinSet::new();
+        for at in 0..MANY {
+            let line = Arc::clone(&line);
+            all.spawn(async move {
+                // The line for a first turn is short: the rest come as those before them leave.
+                loop {
+                    match line.admit(asked(&format!("p{at}"), "1", ""), true).await {
+                        Ok(ticket) => {
+                            ticket.seat(|_| ()).await.unwrap();
+                            ticket.done();
+                            ticket.want();
+                            ticket.turn().await;
+                            return;
+                        }
+                        Err(why) => assert_eq!(why, Refused::Busy),
+                    }
+                    line.changed.notified().await;
+                }
+            });
+        }
+        let done = timeout(Duration::from_secs(20), async {
+            while let Some(done) = all.join_next().await {
+                done.unwrap();
+            }
+        });
+        done.await.expect("nobody is left waiting");
+        println!("{MANY} requests took {:?}", began.elapsed());
+        assert_eq!(line.shown("p1").running, 0);
     }
 }

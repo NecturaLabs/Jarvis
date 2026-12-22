@@ -189,6 +189,33 @@ protocol number alone.
 The rule is in `host-rs/program/src/build.rs` and `hostprogram.py`, and `contracts/cases/sources.json` holds both to it.
 Both list the crates by name, and `tests/test_hostprogram.py` fails when one is missing.
 
+## Amendment (2026-12-23): the life of a request moves in one piece, its work stays
+
+One lock in `chat.py` decides whether a request may start: the one request of an account, the line for the model,
+what waits in a chat, a stop that came early, files that are being changed, and a restart. These move together,
+into `host-rs/web/src/runs/`. The work of a request stays in the Python server for now: history, the engine, saving,
+speech, titles and compacting. The program asks for it with a socket for each request, and `webchat/turn_worker.py`
+does it. `contracts/cases/turn.json` has one such conversation, and a test in each language plays the other side.
+
+**Who may wait for whom.** Both processes now need something from the other while a request runs, so the order is fixed:
+
+1. The program may wait for the Python server: for an answer, and for a request's work. It holds no lock then, neither
+   the line's nor the queue's.
+2. The Python server waits for the program in two places: for a turn of the model, and until a checkpoint is on disk.
+   Each request waits on a thread of its own and holds no lock.
+3. The program answers those two from its own line and its own disk. It never asks the Python server first. A turn can
+   depend on another request that has the model, and that one's work waits for nothing but the model and its own
+   checkpoints.
+4. Both sides read whatever else they do. The thread that does the work puts what it says in a list, a second one
+   writes it, and a third reads. So a full socket stops neither side.
+
+A wait therefore always ends in the program, or with the end of one of the two processes.
+
+**When one ends.** The program ends with the Python server, as before. When the program ends first, every
+request's socket closes. The Python server stops that work and saves nothing of it. The next program asks what is left of
+each request. The answer comes only after the old work has ended and says whether its reply was saved in the last moment.
+So no request runs twice, and none is lost.
+
 ## Related
 
 - [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md): the client carries no host code

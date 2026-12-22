@@ -178,21 +178,32 @@ def discard_run(file: Path) -> None:
     discard_pictures(file)
 
 
+def cut_meta(file: Path, chats: Chats) -> dict[str, object] | str | None:
+    """Return a cut run's kept request to go on with, counted as one resume more.
+
+    A string is the chat in which its reply was saved before the cut. None gives the run up.
+    """
+    meta = read_meta(file)
+    if meta is None:
+        return None
+    chat, resumes = str(meta["chat"]), int(str(meta["resumes"]))
+    if chats.committed(chat, str(meta["request"])) or chats.has_reply(
+        chat, str(meta["session"]), int(str(meta["sent_ms"]))
+    ):
+        return chat
+    return None if resumes >= MAX_RESUMES else {**meta, "resumes": resumes + 1}
+
+
 def recover_run(file: Path, chats: Chats) -> tuple[Run, dict[str, object], Resume] | str | None:
     """Under the profile lease, restore a cut run or return its already committed chat ID."""
-    meta = read_meta(file)
+    meta = cut_meta(file, chats)
     events = file.with_suffix(".ndjson")
-    saved = meta and (
-        chats.committed(str(meta["chat"]), str(meta["request"]))
-        or chats.has_reply(str(meta["chat"]), str(meta["session"]), int(str(meta["sent_ms"])))
-    )
-    if meta is None or saved or int(str(meta["resumes"])) >= MAX_RESUMES:
+    if not isinstance(meta, dict):
         events.unlink(missing_ok=True)
         events.with_suffix(".cursor").unlink(missing_ok=True)
         discard_pictures(file)
         file.unlink(missing_ok=True)
-        return str(meta["chat"]) if saved and meta else None
-    meta["resumes"] = int(str(meta["resumes"])) + 1
+        return meta
     run = Run.restore(
         events,
         chats.file.parent.name,
@@ -203,5 +214,4 @@ def recover_run(file: Path, chats: Chats) -> tuple[Run, dict[str, object], Resum
         started_at=float(str(meta["started_at"])),
     )
     resume = Resume.from_meta(meta)
-    run.checkpoint = resume.checkpoint
     return run, meta, resume

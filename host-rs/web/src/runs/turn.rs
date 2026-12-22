@@ -1,0 +1,635 @@
+//! The work of a request, which the Python server still does (`webchat/turn_worker.py`): this program
+//! asks for it on a socket of its own, and keeps the line, the events and the words added meanwhile.
+//!
+//! Both sides write lines of JSON at any time, each with a `say`. The Python server waits for this
+//! program in two places, a turn of the model and a checkpoint. Neither answer may ever need one from
+//! there, or both would wait (ADR 0070).
+
+use std::{io, path::Path};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, value::RawValue};
+use tokio::{
+    io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader},
+    net::{
+        UnixStream,
+        unix::{OwnedReadHalf, OwnedWriteHalf},
+    },
+};
+
+use super::{
+    inbox::{Inbox, Steer},
+    line::{Stop, Ticket, Told},
+};
+
+/// What is asked for.
+#[derive(Serialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum Asked<'a> {
+    /// The reply to a message.
+    Reply(Message<'a>),
+    /// A message that says to sum its chat up.
+    Command(Message<'a>),
+    /// Saving a message that was stopped in the line. Another may have been sent in its place. The
+    /// answer says whether there was a reason to.
+    Keep {
+        #[serde(flatten)]
+        message: Message<'a>,
+        replaced: bool,
+    },
+    /// Summing a chat up for the page's button. The answer is the one the page gets.
+    Compact {
+        profile: &'a str,
+        chat: &'a str,
+        focus: &'a str,
+    },
+    /// The name of a new chat, or its end without one. The answer is false when it was stopped.
+    Title {
+        profile: &'a str,
+        request: &'a str,
+        #[serde(flatten)]
+        title: &'a Title,
+        infers: bool,
+    },
+    /// What a restart left of a request, once the work for it has ended: how to go on, the chat that
+    /// has its reply, or null for nothing.
+    Recover { profile: &'a str, file: &'a Path },
+}
+
+/// A message, as its reply is made.
+#[derive(Clone, Copy, Serialize)]
+pub struct Message<'a> {
+    pub profile: &'a str,
+    /// What the run's own file has.
+    pub meta: &'a RawValue,
+    /// The chat was there before.
+    pub known: bool,
+    pub words: &'a str,
+    /// The recording it was spoken in, or "".
+    pub clip: &'a str,
+    pub speak: bool,
+    pub opus: bool,
+    pub waited_s: f64,
+    /// Where `meta` is kept, and its events up to `seq`.
+    pub file: Option<&'a Path>,
+    pub events: Option<&'a Path>,
+    pub seq: u64,
+    /// A restart cut it.
+    pub goes_on: bool,
+}
+
+/// A new chat that wants a name, until a time in nanoseconds.
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+pub struct Title {
+    pub chat: String,
+    pub until: i64,
+    pub words: String,
+    pub reply: String,
+}
+
+/// The reply is sent, and may still be spoken.
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct Over {
+    /// How long the parts of it took, unless nothing was made.
+    pub timings: Option<Map<String, Value>>,
+    /// The kind of error that ended it, or "".
+    pub failed: String,
+}
+
+/// What the worker says.
+enum Said {
+    Event(Event),
+    Want,
+    Gives,
+    Leaves,
+    Checkpoint(Checkpoint),
+    Reads,
+    Ending,
+    Title(Title),
+    Answer(Value),
+    Over(Over),
+    End,
+}
+
+#[derive(Deserialize)]
+struct Event {
+    kind: String,
+    values: Map<String, Value>,
+}
+
+#[derive(Deserialize)]
+struct Checkpoint {
+    at: u64,
+    state: Box<RawValue>,
+}
+
+/// What the worker is told.
+#[derive(Serialize)]
+#[serde(tag = "say", rename_all = "snake_case")]
+enum Tells<'a> {
+    Turn,
+    Ahead { count: usize },
+    Steer(&'a Steer),
+    Kept { at: u64 },
+    Stop(Told),
+}
+
+/// What is done with a request's events. None of it may ask the Python server and wait.
+pub trait Hears {
+    fn event(&mut self, kind: &str, values: Map<String, Value>);
+    /// Returns once it is on disk, or cannot be: the worker waits for that.
+    fn checkpoint(&mut self, state: &RawValue) -> impl Future<Output = ()> + Send;
+    fn title(&mut self, title: Title);
+}
+
+/// One piece of work under way. When this is dropped the worker stops, and saves nothing.
+pub struct Work {
+    lines: BufReader<OwnedReadHalf>,
+    out: OwnedWriteHalf,
+    /// The line that is read.
+    line: Vec<u8>,
+}
+
+impl Work {
+    pub async fn begin(socket: UnixStream, asked: &Asked<'_>) -> io::Result<Self> {
+        let (lines, out) = socket.into_split();
+        let mut work = Self {
+            lines: BufReader::new(lines),
+            out,
+            line: Vec::new(),
+        };
+        work.write(asked).await?;
+        Ok(work)
+    }
+
+    async fn write(&mut self, said: &impl Serialize) -> io::Result<()> {
+        let mut line = serde_json::to_vec(said)?;
+        line.push(b'\n');
+        self.out.write_all(&line).await
+    }
+
+    /// The next line. Whoever stops waiting for it loses nothing.
+    async fn hear(&mut self) -> io::Result<Said> {
+        self.lines.read_until(b'\n', &mut self.line).await?;
+        if self.line.last() != Some(&b'\n') {
+            return Err(io::ErrorKind::UnexpectedEof.into()); // it ended, or its process did
+        }
+        let said = read(&self.line);
+        self.line.clear();
+        said
+    }
+
+    /// Does what a request's worker asks until its reply is made. `rest` is what comes after that.
+    pub async fn run(
+        &mut self,
+        ticket: &Ticket,
+        inbox: &Inbox,
+        hears: &mut impl Hears,
+    ) -> io::Result<Over> {
+        let (mut is_stopped, mut wants, mut ahead) = (false, false, None);
+        loop {
+            tokio::select! {
+                biased;
+                () = ticket.stop.wait(), if !is_stopped => {
+                    is_stopped = true;
+                    self.write(&Tells::Stop(ticket.told())).await?;
+                }
+                () = ticket.turn(), if wants => {
+                    (wants, ahead) = (false, None);
+                    self.write(&Tells::Turn).await?;
+                }
+                count = ticket.moved(ahead), if wants => {
+                    ahead = Some(count);
+                    self.write(&Tells::Ahead { count }).await?;
+                }
+                steers = inbox.next() => {
+                    for steer in &steers {
+                        self.write(&Tells::Steer(steer)).await?;
+                    }
+                }
+                said = self.hear() => match said? {
+                    Said::Event(event) => {
+                        note(&event, ticket, inbox);
+                        hears.event(&event.kind, event.values);
+                    }
+                    Said::Want => {
+                        ticket.want();
+                        wants = true;
+                    }
+                    Said::Gives => ticket.done(),
+                    Said::Leaves => {
+                        ticket.leaves();
+                        wants = false;
+                    }
+                    Said::Checkpoint(Checkpoint { at, state }) => {
+                        hears.checkpoint(&state).await;
+                        self.write(&Tells::Kept { at }).await?;
+                    }
+                    Said::Reads => inbox.read(),
+                    Said::Ending => ticket.ends(),
+                    Said::Title(title) => hears.title(title),
+                    Said::Over(over) => return Ok(over),
+                    Said::Answer(_) | Said::End => return Err(io::ErrorKind::InvalidData.into()),
+                }
+            }
+        }
+    }
+
+    /// Passes on what is still said once the reply is made: its sound.
+    pub async fn rest(mut self, stop: &Stop, hears: &mut impl Hears) -> io::Result<()> {
+        let mut is_stopped = false;
+        loop {
+            tokio::select! {
+                biased;
+                () = stop.wait(), if !is_stopped => {
+                    is_stopped = true;
+                    self.write(&Tells::Stop(Told::default())).await?;
+                }
+                said = self.hear() => match said? {
+                    Said::Event(event) => hears.event(&event.kind, event.values),
+                    Said::End => return Ok(()),
+                    _ => return Err(io::ErrorKind::InvalidData.into()),
+                }
+            }
+        }
+    }
+
+    /// The answer to what is asked for in one line, which is told of `stop` once that comes.
+    pub async fn answer(mut self, stop: impl Future<Output = Told>) -> io::Result<Value> {
+        tokio::pin!(stop);
+        let mut is_stopped = false;
+        loop {
+            tokio::select! {
+                biased;
+                told = &mut stop, if !is_stopped => {
+                    is_stopped = true;
+                    self.write(&Tells::Stop(told)).await?;
+                }
+                said = self.hear() => return match said? {
+                    Said::Answer(value) => Ok(value),
+                    _ => Err(io::ErrorKind::InvalidData.into()),
+                }
+            }
+        }
+    }
+}
+
+fn read(line: &[u8]) -> io::Result<Said> {
+    #[derive(Deserialize)]
+    struct Says<'a> {
+        say: &'a str,
+    }
+    #[derive(Deserialize)]
+    struct Answer {
+        value: Value,
+    }
+    // In two steps: a type that is told by a field could not leave the checkpoint as it is written.
+    let Says { say } = serde_json::from_slice(line)?;
+    Ok(match say {
+        "event" => Said::Event(serde_json::from_slice(line)?),
+        "want" => Said::Want,
+        "gives" => Said::Gives,
+        "leaves" => Said::Leaves,
+        "checkpoint" => Said::Checkpoint(serde_json::from_slice(line)?),
+        "reads" => Said::Reads,
+        "ending" => Said::Ending,
+        "title" => Said::Title(serde_json::from_slice(line)?),
+        "answer" => Said::Answer(serde_json::from_slice::<Answer>(line)?.value),
+        "over" => Said::Over(serde_json::from_slice(line)?),
+        "end" => Said::End,
+        _ => return Err(io::ErrorKind::InvalidData.into()),
+    })
+}
+
+/// Notes what the line and the inbox must know of an event: which tools run, for a stop that waits for
+/// them, and how many of the words added the agent has taken.
+fn note(event: &Event, ticket: &Ticket, inbox: &Inbox) {
+    let number = |name| event.values.get(name).and_then(Value::as_u64);
+    match event.kind.as_str() {
+        "step" => {
+            let kind = event.values.get("kind").and_then(Value::as_str);
+            if let (Some(kind @ ("tool" | "tool_done")), Some(id)) = (kind, number("step_id")) {
+                ticket.tool(id, kind == "tool");
+            }
+        }
+        "steered" => {
+            let count = number("count").and_then(|count| usize::try_from(count).ok());
+            inbox.took(count.unwrap_or(0));
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::Arc, time::Duration};
+
+    use serde_json::json;
+    use tokio::time::timeout;
+
+    use super::super::line::{self, Line, Manner};
+    use super::*;
+
+    #[derive(Default)]
+    struct Heard {
+        events: Vec<(String, Map<String, Value>)>,
+        checkpoints: Vec<String>,
+        titles: Vec<Title>,
+    }
+
+    impl Hears for Heard {
+        fn event(&mut self, kind: &str, values: Map<String, Value>) {
+            self.events.push((kind.to_owned(), values));
+        }
+
+        async fn checkpoint(&mut self, state: &RawValue) {
+            self.checkpoints.push(state.get().to_owned());
+        }
+
+        fn title(&mut self, title: Title) {
+            self.titles.push(title);
+        }
+    }
+
+    /// The Python server's end.
+    struct Worker(BufReader<OwnedReadHalf>, OwnedWriteHalf);
+
+    impl Worker {
+        async fn say(&mut self, said: &Value) {
+            let line = said.to_string() + "\n";
+            self.1.write_all(line.as_bytes()).await.unwrap();
+        }
+
+        async fn hear(&mut self) -> Value {
+            let mut line = String::new();
+            let read = timeout(Duration::from_secs(10), self.0.read_line(&mut line));
+            assert!(read.await.unwrap().unwrap() > 0, "the program ended");
+            serde_json::from_str(&line).unwrap()
+        }
+    }
+
+    async fn begin(asked: &Asked<'_>) -> (Work, Worker) {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let (lines, out) = theirs.into_split();
+        let work = Work::begin(ours, asked).await.unwrap();
+        (work, Worker(BufReader::new(lines), out))
+    }
+
+    async fn ticket(line: &Arc<Line>, profile: &str) -> Ticket {
+        let asked = line::Asked {
+            profile: profile.to_owned(),
+            request: profile.to_owned(),
+            session: String::new(),
+            chat: profile.to_owned(),
+        };
+        line.admit(asked, true).await.ok().unwrap()
+    }
+
+    fn message(meta: &RawValue) -> Message<'_> {
+        Message {
+            profile: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            meta,
+            known: false,
+            words: "Read my notes",
+            clip: "",
+            speak: false,
+            opus: false,
+            waited_s: 0.5,
+            file: None,
+            events: None,
+            seq: 0,
+            goes_on: false,
+        }
+    }
+
+    /// `tests/test_webchat_turn_worker.py` plays the other side of the same lines.
+    #[tokio::test]
+    async fn both_sides_hold_to_one_conversation() {
+        #[derive(Deserialize)]
+        struct Cases {
+            reply: Vec<(String, Value)>,
+        }
+        let cases = include_str!("../../../../contracts/cases/turn.json");
+        let mut said = serde_json::from_str::<Cases>(cases).unwrap().reply;
+        let end = said.pop().unwrap().1;
+        let asked = said.remove(0).1;
+        let meta = serde_json::value::to_raw_value(&asked["meta"]).unwrap();
+        let (mut work, mut worker) = begin(&Asked::Reply(message(&meta))).await;
+        assert_eq!(worker.hear().await, asked);
+
+        let line = Line::new(1);
+        let own = ticket(&line, "own").await;
+        own.seat(|_| ()).await.unwrap();
+        let (second, third) = (ticket(&line, "second").await, ticket(&line, "third").await);
+        let inbox = Inbox::default();
+        let mut heard = Heard::default();
+        let (told, over) = {
+            let plays = async {
+                let mut told = Vec::new();
+                for (who, line) in &said {
+                    if who == "python" {
+                        worker.say(line).await;
+                        told.push(line.clone());
+                        if line["say"] == "gives" && told.len() < 6 {
+                            second.seat(|_| ()).await.unwrap(); // it has the model by the next want
+                        }
+                        continue;
+                    }
+                    match (line["say"].as_str().unwrap(), line["count"].as_u64()) {
+                        ("steer", _) => assert!(inbox.add(Steer {
+                            id: line["id"].as_str().unwrap().to_owned(),
+                            text: line["text"].as_str().unwrap().to_owned(),
+                        })),
+                        ("ahead", Some(0)) => {
+                            second.done();
+                            third.seat(|_| ()).await.unwrap();
+                        }
+                        ("turn", _) => third.done(),
+                        _ => {}
+                    }
+                    assert_eq!(worker.hear().await, *line);
+                }
+                told
+            };
+            tokio::join!(plays, work.run(&own, &inbox, &mut heard))
+        };
+        assert_eq!(over.unwrap().failed, "");
+        let of = |what: &str| -> Vec<&Value> {
+            told.iter().filter(|line| line["say"] == what).collect()
+        };
+        let events = heard.events.iter();
+        let events: Vec<Value> = events
+            .map(|(kind, values)| json!({"say": "event", "kind": kind, "values": values}))
+            .collect();
+        assert_eq!(events.iter().collect::<Vec<_>>(), of("event"));
+        let checkpoint = of("checkpoint")[0]["state"].to_string();
+        assert_eq!(heard.checkpoints, [checkpoint]);
+        assert_eq!(heard.titles[0].reply, "I read it. Shortly.");
+        assert_eq!(inbox.waiting(), []);
+        worker
+            .say(&json!({"say": "event", "kind": "audio", "values": {"seq": 0}}))
+            .await;
+        worker.say(&end).await;
+        work.rest(&own.stop, &mut heard).await.unwrap();
+        assert_eq!(heard.events.last().unwrap().0, "audio");
+    }
+
+    #[tokio::test]
+    async fn a_stop_waits_for_the_tools_and_is_told_once() {
+        let meta = RawValue::from_string("{}".to_owned()).unwrap();
+        let (mut work, mut worker) = begin(&Asked::Command(message(&meta))).await;
+        worker.hear().await;
+        let line = Line::new(1);
+        let own = ticket(&line, "own").await;
+        own.seat(|_| ()).await.unwrap();
+        let (inbox, mut heard) = (Inbox::default(), Heard::default());
+        let step =
+            |kind| json!({"say": "event", "kind": "step", "values": {"kind": kind, "step_id": 7}});
+        let plays = async {
+            worker.say(&step("tool")).await;
+            worker
+                .say(&json!({"say": "checkpoint", "at": 1, "state": {}}))
+                .await;
+            assert_eq!(worker.hear().await, json!({"say": "kept", "at": 1}));
+            let gently = Manner {
+                settles: true,
+                replaces: true,
+            };
+            assert!(line.stop("own", "own", "", gently));
+            worker
+                .say(&json!({"say": "checkpoint", "at": 2, "state": {}}))
+                .await;
+            assert_eq!(worker.hear().await["say"], "kept", "the tool still runs");
+            worker.say(&step("tool_done")).await;
+            let told = worker.hear().await;
+            let stop = json!({"say": "stop", "asked": true, "replaced": true, "signed_out": false, "cut": false});
+            assert_eq!(told, stop);
+            worker
+                .say(&json!({"say": "over", "timings": null, "failed": ""}))
+                .await;
+        };
+        let ((), over) = tokio::join!(plays, work.run(&own, &inbox, &mut heard));
+        assert_eq!(over.unwrap().timings, None);
+    }
+
+    #[tokio::test]
+    async fn a_worker_that_is_gone_ends_the_work() {
+        let meta = RawValue::from_string("{}".to_owned()).unwrap();
+        let line = Line::new(1);
+        let own = ticket(&line, "own").await;
+        let (inbox, mut heard) = (Inbox::default(), Heard::default());
+        let (mut work, mut worker) = begin(&Asked::Reply(message(&meta))).await;
+        worker
+            .1
+            .write_all(b"{\"say\": \"ending\"}\n{\"say\": \"ov")
+            .await
+            .unwrap();
+        drop(worker);
+        let gone = work.run(&own, &inbox, &mut heard).await.unwrap_err();
+        assert!(matches!(
+            gone.kind(),
+            io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
+        ));
+    }
+
+    #[tokio::test]
+    async fn neither_side_is_held_up_when_both_say_much_at_once() {
+        const TIMES: usize = 300;
+        let long = "x".repeat(60_000);
+        let meta = RawValue::from_string("{}".to_owned()).unwrap();
+        let (mut work, Worker(mut lines, mut out)) = begin(&Asked::Reply(message(&meta))).await;
+        let line = Line::new(1);
+        let own = ticket(&line, "own").await;
+        let (inbox, mut heard) = (Inbox::default(), Heard::default());
+        let says = async {
+            let state = json!({"say": "checkpoint", "at": 1, "state": {"words": long}}).to_string();
+            out.write_all(b"{\"say\": \"reads\"}\n").await.unwrap();
+            for _ in 0..TIMES {
+                out.write_all((state.clone() + "\n").as_bytes())
+                    .await
+                    .unwrap();
+                inbox.add(Steer {
+                    id: String::new(),
+                    text: long.clone(),
+                });
+            }
+            out.write_all(b"{\"say\": \"over\", \"timings\": null, \"failed\": \"\"}\n")
+                .await
+                .unwrap();
+        };
+        let hears = async {
+            let (mut kept, mut steers, mut said) = (0, 0, String::new());
+            lines.read_line(&mut said).await.unwrap();
+            while kept < TIMES {
+                said.clear();
+                lines.read_line(&mut said).await.unwrap();
+                kept += usize::from(said.contains("kept"));
+                steers += usize::from(said.contains("steer"));
+            }
+            steers
+        };
+        let all = async { tokio::join!(says, hears, work.run(&own, &inbox, &mut heard)) };
+        let ((), steers, over) = timeout(Duration::from_secs(20), all).await.unwrap();
+        assert!(over.is_ok());
+        assert_eq!(
+            (heard.checkpoints.len(), steers),
+            (TIMES, inbox.waiting().len())
+        );
+    }
+
+    #[tokio::test]
+    async fn what_is_asked_for_in_one_line_is_answered_in_one() {
+        let title = Title {
+            chat: "c".to_owned(),
+            until: 5,
+            words: "Words".to_owned(),
+            reply: "Reply".to_owned(),
+        };
+        let asked = Asked::Title {
+            profile: "a",
+            request: "e",
+            title: &title,
+            infers: true,
+        };
+        let (work, mut worker) = begin(&asked).await;
+        let heard = json!({"do": "title", "profile": "a", "request": "e", "chat": "c", "until": 5, "words": "Words", "reply": "Reply", "infers": true});
+        assert_eq!(worker.hear().await, heard);
+        let plays = async {
+            assert_eq!(worker.hear().await["say"], "stop");
+            worker.say(&json!({"say": "answer", "value": false})).await;
+        };
+        let ((), answer) = tokio::join!(plays, work.answer(async { Told::default() }));
+        assert_eq!(answer.unwrap(), json!(false));
+    }
+
+    #[tokio::test]
+    async fn the_worker_gets_all_that_it_reads() {
+        let meta = RawValue::from_string("{\"chat\": \"c\"}".to_owned()).unwrap();
+        let keep = Asked::Keep {
+            message: message(&meta),
+            replaced: true,
+        };
+        let (_work, mut worker) = begin(&keep).await;
+        let heard = worker.hear().await;
+        assert_eq!(
+            (&heard["do"], &heard["replaced"]),
+            (&json!("keep"), &json!(true))
+        );
+        assert_eq!(heard["meta"], json!({"chat": "c"}));
+        let compact = Asked::Compact {
+            profile: "a",
+            chat: "c",
+            focus: "dates",
+        };
+        let (_work, mut worker) = begin(&compact).await;
+        let heard = json!({"do": "compact", "profile": "a", "chat": "c", "focus": "dates"});
+        assert_eq!(worker.hear().await, heard);
+        let recover = Asked::Recover {
+            profile: "a",
+            file: Path::new("/runs/a/c.e.json"),
+        };
+        let (_work, mut worker) = begin(&recover).await;
+        let heard = json!({"do": "recover", "profile": "a", "file": "/runs/a/c.e.json"});
+        assert_eq!(worker.hear().await, heard);
+    }
+}

@@ -162,7 +162,6 @@ class Run:
         self.finished = False  # a terminal event was made: the request is over
         self.closed = False  # nothing more will come (its reply may still be spoken after `done`)
         self.outcome = ""  # the terminal event it made: "done", "stopped" or "error"
-        self.checkpoint: dict[str, object] | None = None
         self._lock = threading.Lock()
         self._events: deque[tuple[int, bytes]] = deque()
         self._memory = 0
@@ -208,16 +207,10 @@ class Run:
         """
         if kind == "error":
             values.setdefault("reference", reference(self.request))
-        said = str(values.get("text", "")).split("\n\n") if kind == "done" else []
-        if any(part.endswith(MAINTENANCE) for part in said):  # notes may stand around it
-            self.failure = "ModelError"  # no model answered: the reply only says so
+        kind, values = self.noted(kind, values)
         with self._lock:
             if self.closed or self._cut:
                 return
-            if _provisional(kind, values.get("accepted")):
-                # Keep the event number, but no payload can be replayed as prose.
-                kind = "progress"
-                values = {"phase": "generating"}
             if kind in LIVE_ONLY:
                 line = event_line({"type": kind, **values})
             else:
@@ -232,6 +225,16 @@ class Run:
                     self.outcome = kind
             for sub in self._subscribers:
                 self._offer(sub, line)
+
+    def noted(self, kind: str, values: dict[str, object]) -> tuple[str, dict[str, object]]:
+        """Return an event as it may be kept, and note when it says that no model answered."""
+        said = str(values.get("text", "")).split("\n\n") if kind == "done" else []
+        if any(part.endswith(MAINTENANCE) for part in said):  # notes may stand around it
+            self.failure = "ModelError"  # no model answered: the reply only says so
+        if _provisional(kind, values.get("accepted")):
+            # Keep the event number, but no payload can be replayed as prose.
+            return "progress", {"phase": "generating"}
+        return kind, values
 
     @staticmethod
     def _offer(sub: Subscription, line: bytes) -> None:

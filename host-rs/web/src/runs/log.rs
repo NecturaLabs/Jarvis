@@ -45,6 +45,8 @@ pub struct Log {
     limits: (usize, usize),
     out: Option<File>,
     written: usize,
+    /// The last write failed and may have left a part of a line.
+    is_torn: bool,
     /// The number of the last event.
     pub seq: u64,
     /// Up to here no number is used again after a crash, though the file does not have them all.
@@ -64,6 +66,7 @@ impl Log {
             limits: (LARGEST, FOR_ESSENTIAL),
             out: None,
             written: 0,
+            is_torn: false,
             seq: 0,
             set_aside: 0,
             ended: None,
@@ -151,9 +154,14 @@ impl Log {
         if self.out.is_none() {
             self.out = begin(file).ok();
         }
-        if let Some(out) = &mut self.out
-            && out.write_all(line).is_ok()
-        {
+        let Some(out) = &mut self.out else {
+            return;
+        };
+        if self.is_torn && out.set_len(self.written as u64).is_err() {
+            return; // the next event would end that part of a line, and be lost with it
+        }
+        self.is_torn = out.write_all(line).is_err();
+        if !self.is_torn {
             self.written += line.len();
         }
     }
@@ -327,6 +335,23 @@ mod tests {
         assert_eq!(folder.kept().lines().count(), 4);
         let empty = Log::restore("r", folder.0.join("none.ndjson"), |_, _| panic!()).unwrap();
         assert_eq!((empty.seq, empty.written), (0, 0));
+    }
+
+    #[test]
+    fn a_line_that_a_full_disk_broke_costs_only_itself() {
+        let folder = Folder::new();
+        let mut log = folder.log();
+        make(&mut log, "todos", &json!({"at": 1}));
+        let whole = folder.kept();
+        std::fs::write(folder.file(), whole.clone() + "{\"type\": \"to").unwrap();
+        log.is_torn = true; // as the write that left this would have said
+        let next = make(&mut log, "todos", &json!({"at": 3}));
+        assert_eq!(folder.kept(), whole + &next);
+        assert!(!log.is_torn);
+        log.out = File::options().write(true).open("/dev/full").ok();
+        make(&mut log, "todos", &json!({"at": 4}));
+        assert!(log.is_torn);
+        assert_eq!(log.written, folder.kept().len());
     }
 
     #[test]

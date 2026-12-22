@@ -14,7 +14,8 @@
     "memory_bytes": 4194304,
     "file_bytes": 67108864,
     "essential_bytes": 16777216,
-    "page_bytes": 8388608
+    "page_bytes": 8388608,
+    "steers": 8
   },
   "personality": {
     "characters": 4000
