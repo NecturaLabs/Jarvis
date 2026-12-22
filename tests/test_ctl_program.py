@@ -106,6 +106,31 @@ def test_every_help_page_is_the_one_python_writes(
         assert (got.stdout, got.returncode) == (capsys.readouterr().out, 0), page
 
 
+def test_the_script_takes_this_program_for_the_one_it_starts(tmp_path: Path) -> None:
+    """It goes by the line the program says of itself."""
+    checkout = tmp_path / "checkout"
+    said = subprocess.run([NAMED, "--version"], capture_output=True, check=True, timeout=20).stdout
+    script = ROOT / "packages" / "jarvis-host" / "scripts" / "jarvisctl"
+    for name, text in {
+        ".venv/bin/jarvisctl": script.read_text(encoding="utf-8"),
+        "host-rs/target/release/jarvis-ctl": f"#!/bin/sh\necho '{said.decode().strip()}'\n",
+    }.items():
+        path = checkout / name
+        path.parent.mkdir(parents=True)
+        path.write_text(text, encoding="utf-8")
+        path.chmod(0o700)
+
+    done = subprocess.run(
+        [checkout / ".venv/bin/jarvisctl", "logs"],
+        capture_output=True,
+        env={},
+        check=True,  # without the program there is no Python here either
+        timeout=20,
+    )
+
+    assert done.stdout == said
+
+
 def test_help_and_the_version_need_no_python(environment: Path) -> None:
     (environment / "bin" / "python").unlink()
 

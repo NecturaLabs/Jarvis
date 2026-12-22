@@ -93,7 +93,12 @@ Two groups of tests start real scopes and sandboxes, so they need a user service
 
 ## `ctl`: `jarvisctl`
 
-The program `jarvis-ctl`, behind the command `jarvisctl`. Nothing starts it that way yet.
+The program `jarvis-ctl`, behind the command `jarvisctl`. The script
+[`packages/jarvis-host/scripts/jarvisctl`](../packages/jarvis-host/scripts/jarvisctl), which the package installs under
+that name, starts it, and starts Python where it cannot run. `update`, `doctor` and `restart` always go to Python there, so
+that a broken program never keeps an install from being mended.
+It starts the program only when that says its version within two seconds, and only in the `.venv` of a checkout: the
+checkout, the program and every folder between them belong to the user, and no one else, a group included, may write there.
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
   the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent, Python), `logs` of the

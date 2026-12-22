@@ -238,6 +238,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- `jarvisctl --help`, `--version`, `status` and `logs` answer in milliseconds. A Rust program answers them, and Python does
+  everything else as before, also when that program is missing or does not run.
 - Every setting of the host, with its limits, is now defined once, in `contracts/settings.json`. The configuration page
   gains the keys of `[chat]` and `[channels]`, `audio.fallback_voice` and `apps.installed`, and the right limit of
   `persona.personality`, 4,000 characters. `config.example.toml` now has every setting.
