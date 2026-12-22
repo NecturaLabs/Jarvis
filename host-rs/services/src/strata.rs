@@ -194,8 +194,12 @@ mod tests {
     fn the_address_of_another_computer_is_taken_apart() {
         for (url, host, address) in [
             ("https://Model.test", "model.test", "https://Model.test/v1"),
-            ("http://10.0.0.1:80/", "10.0.0.1", "http://10.0.0.1:80/v1"),
-            ("http://[fd00::1]:80", "fd00::1", "http://[fd00::1]:80/v1"),
+            (
+                "http://127.0.0.1:80/",
+                "127.0.0.1",
+                "http://127.0.0.1:80/v1",
+            ),
+            ("http://[::1]:80", "::1", "http://[::1]:80/v1"),
             ("https://a.test/x/v1", "a.test", "https://a.test/x/v1"),
         ] {
             let strata = far(url);
