@@ -283,7 +283,8 @@ The read-only viewer supports a smaller set of formats than the editor preview.
 An HTML artifact is shown in a frame, loaded from an address of its own (`/a/<id>/document`, in Files
 `/api/artifact/preview`). Only the script of Jarvis's own reports runs there, never one the document brings.
 Styles and pictures must be inside the document, and links to other sites open in a new tab when
-they have `target="_blank"`. A page that needs scripts of its own is a hosted site.
+they have `target="_blank"`. Frames, `<link>` and refreshes in the document are left out.
+A page that needs scripts of its own is a hosted site.
 
 ### Hosted sites
 
@@ -1131,8 +1132,8 @@ at the foot of the sidebar opens **Settings**, where **Account** has your sign-i
 and **Sign out**. In **Speech**, turn on **Speak replies** for this device.
 Switching views keeps unsaved voice choices. The old `?view=voices` address still works.
 
-Back, Forward and reload restore the current destination. File and artifact paths appear
-in the URL fragment. A copied address includes that path and still requires access to
+Back, Forward and reload restore the current destination. A new chat has its address from its first
+message on. File and artifact paths appear in the URL fragment. A copied address includes that path and still requires access to
 the workspace. Memory searches and draft text stay out of the URL.
 
 Each chat keeps its unsent text and images while you switch conversations in the same
