@@ -33,8 +33,9 @@ could say what had changed.
   again in Python.
 - **A write that nobody waits for any more is not made late.** Python waits 60 seconds. It sends with each write the time
   after which the program must change nothing, 30 seconds on, by a clock that also runs while the program is stopped. The
-  program looks at it right before it adds to a file, makes one or puts one in another's place. So only a change that the
-  system had already begun can still come after Jarvis said that it may have been done.
+  program looks at it right before it makes a folder or a file, adds to a file or puts one in another's place. So only a
+  change that the system had already begun can still come after Jarvis said that it may have been done. A new file gets its
+  name once it is whole.
 - **A regular expression runs in a process of its own**, as in Python: the program starts itself again as
   `jarvis-tools match` and kills that when the search's time is up. The engine, `fancy-regex`, counts its steps back, and a
   line that takes too many is passed over, which the answer says. That count alone is not enough: some expressions go on
@@ -45,6 +46,8 @@ could say what had changed.
 - **Nothing of a command goes on after Jarvis has given it up.** It must start within 10 seconds, by the same clock as a
   write, or it does not start. It ends with the program that started it, by `setpriv --pdeathsig`, also before it has a
   scope. Python then ends the scope by its name, says that what the command did is not known, and does not run it again.
+  Two gaps of an instant are left: the program is stopped after the last look at the time and goes on within the 30 seconds
+  before Python ends it, or it is killed before `setpriv` has done its part. `RuntimeMaxSec` ends the command then.
 - One program serves every tool. A call that hangs past its limit ends that program, and so also a command that runs
   for another request at that moment. With Python such a command would go on.
 - Python keeps the pictures that `read_file` shows the model, the operations' schemas and how a write is said aloud.
@@ -65,6 +68,8 @@ could say what had changed.
     with the Kelvin sign `U+212A`, `s` with `ſ` (`U+017F`), `é` with `É`, and `[a-z]` with these and `İ` and `ı`.
   - In `(?a:…)`, but not after `(?a)`, Python's `\W`, `\S` and `\D` miss a character that is a letter, space or digit only
     outside ASCII, such as `é`. That is Python's own mistake, and Rust finds it.
+- A path that leads through more than 200,000 names and links is not followed to its end in Rust. It is refused when it is
+  opened and left out of a listing, which then says that there is more. Python follows it, however long that takes.
 - A listing that takes longer than a search may, 8 seconds, ends there in Rust and says that there is more. Python has no
   such end.
 
