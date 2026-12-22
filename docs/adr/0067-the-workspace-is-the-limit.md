@@ -1,0 +1,58 @@
+# ADR: The workspace is the limit in Jarvis Web
+
+**Status:** proposed
+**Date:** 2026-12-22
+**Amends:** [ADR 0042](0042-outside-text-steers-no-side-effect.md) and [ADR 0066](0066-web-workspace.md)
+
+## Context and problem statement
+
+Each Web account works in its own sandbox: its own workspace, its own network namespace, public HTTP and
+HTTPS only, and limits on memory, processes, time, disk and usage. On top of that, Jarvis restricted what
+the user could do inside the sandbox. After it read `package.json`, `npm install` had no network for the
+rest of the request.
+
+The owner decided on 2026-12-22 that Jarvis Web should do everything the terminal client can, limited
+only by each account's isolated environment.
+
+## Considered options
+
+1. Let the sandbox be the limit. Keep only what guards the user from other people's words.
+2. Keep each restriction and add a setting to lift it.
+3. Bring the terminal client's permission modes and questions to Web.
+
+## Decision outcome
+
+Chosen option: 1. The sandbox already contains what these restrictions were for, and a command could get
+around most of them. A setting would leave the default as it was. Permission modes are separate work.
+
+- **Commands keep the network.** Files and command output in the workspace never cut it. After a web page,
+  a picture, an earlier transcript or Spotify text, a command loses the network only when that text
+  supplied it. `Proof` tells this with the comparison of ADR 0042 (`grounding.taken_from`): the whole
+  command, its last path part or four words in a row occur in the outside text and not in the user's
+  words. Such a command still runs, without the network. Its result gives the reason and says that the
+  user can ask for it in their next message, where text from earlier turns does not count.
+
+**What stays.** An account sees only its own workspace. Host, LAN and loopback addresses, other accounts
+and the model key stay out of reach. Commands heard in PC audio or run from a schedule are refused. Text
+from outside still cannot make a site public, act on Spotify, or save a memory or an instruction by itself
+(ADR 0042). The desktop, voice and terminal rules do not change.
+
+## Consequences
+
+- **Good:** a dependency install works after Jarvis has read the project.
+- **Bad, accepted:** a planted page can try to make the model write a command in other words that sends
+  the workspace's files to a public host. The comparison finds copies, not rewordings. The files at risk are that
+  account's own. The host and other accounts are not reachable this way.
+- **Bad, a gap:** text inside a picture is not kept, so a command copied from one is not recognized. The
+  comparison holds the newest 200,000 characters a request read, so a page read before that is not compared.
+  A file that a command or `workspace_download` brought in from the internet counts as the user's own.
+- **Bad:** a short, common command matches too. After a page that says `npm install`, the model's own
+  `npm install` runs offline unless the user's message names it.
+
+## Related
+
+- [ADR 0042](0042-outside-text-steers-no-side-effect.md): its refusal of a Web command after outside text
+  becomes a run without the network, and only for a command that text supplied
+- [ADR 0066](0066-web-workspace.md): local rebuilds no longer lose the network after outside reading
+- `packages/jarvis-host/src/jarvis_host/webchat/proof.py`,
+  `packages/jarvis-host/src/jarvis_host/webchat/shell.py`, `docs/web-chat.md`

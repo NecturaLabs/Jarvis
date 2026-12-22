@@ -1026,7 +1026,6 @@ def answer(  # ruff: ignore[too-many-parameters,too-many-locals] - one request a
         words=words,
         resume=resume,
         recovering=recovering,
-        strict_shell_sources=True,
     )
     previous = ""
     if history[1:] and history[-2]["role"] == "user" and not history[-1].get("stopped"):

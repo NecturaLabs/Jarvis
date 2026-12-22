@@ -1019,7 +1019,8 @@ def test_measured_failure_survives_a_local_rebuild_in_the_real_worker(
     assert ["mouse", "wheel", "400", "0"] in fake.commands()
     assert "down" in answer
     assert "A command did not start" not in answer
-    assert ran == [{"local_only": True}]
+    # The page shown is the user's own build, and the command is not in its text.
+    assert ran == [{"local_only": False}]
     assert origin not in str(events)
     assert session.view is None
 
@@ -1326,7 +1327,7 @@ def test_web_cannot_switch_to_a_writable_command_after_a_target_refusal(
     assert target.read_text() == "old"
     # A refused file edit is scoped to that operation: the request's CHANGE scope still
     # authorises the command's own writes (Bug 2 of the 2026-12-19 audit).
-    assert runs == [{"command": "sh build.sh", "local_only": True}]
+    assert runs == [{"command": "sh build.sh"}]
 
 
 @pytest.mark.parametrize(
@@ -2284,7 +2285,7 @@ def test_scope_reply_does_not_authorize_words_added_during_the_vote(
     assert cast("dict[str, object]", stats["intent"])["status"] == "invalid"
 
 
-def test_normal_change_cannot_regain_network_after_file_prose_by_switching(
+def test_a_command_keeps_the_network_after_a_file_is_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "workspace"
@@ -2311,7 +2312,7 @@ def test_normal_change_cannot_regain_network_after_file_prose_by_switching(
         decision="CHANGE",
     )
     worker.answer(model, [], "Build and update my project.", lambda _: None, workspace_shell=True)
-    assert operations_seen == [{"command": "bash build.sh", "local_only": True}]
+    assert operations_seen == [{"command": "bash build.sh"}]
 
 
 @pytest.mark.parametrize("deliberate", [False, True])
@@ -2353,7 +2354,7 @@ def test_workspace_shell_skips_only_automatic_outside_memory(
     assert outside not in first
     shown = "\n".join(str(message.get("content", "")) for message in payloads[-1]["messages"])
     assert (outside in shown) is deliberate
-    assert commands == ([] if deliberate else ["echo hello"])
+    assert commands == ["echo hello"]  # the user's own words, whatever a memory says too
     rows = {row.text: row for row in store.newest()}
     assert rows[trusted].recalled
     assert not rows[outside].recalled
@@ -2424,7 +2425,7 @@ def test_short_followup_can_run_a_read_only_local_diagnostic(
     )
     model = _model([], ("run_command", {"command": "ls -la"}), decision="LOCAL_CHECK")
     reply = worker.answer(model, [], "OK now with details", lambda _: None, workspace_shell=True)
-    assert calls == [{"command": "ls -la", "read_only": True, "local_only": True}]
+    assert calls == [{"command": "ls -la", "read_only": True}]
     assert "Verification" not in reply
 
 

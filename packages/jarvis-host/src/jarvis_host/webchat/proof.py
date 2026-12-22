@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from jarvis import paths
 from jarvis.artifacts import MAX_ARTIFACT_BYTES
 from jarvis.files import write_atomic
+from jarvis.grounding import taken_from
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
     Operation,
@@ -128,22 +129,19 @@ def _instruction_is_bound(words: str, args: dict[str, Any]) -> bool:
     }
 
 
-def _script_saw_untrusted_output(request: Request) -> bool:
-    """Keep structural directory metadata separate from arbitrary file or command output."""
-    if Origin.SHELL.value in request.outside:
-        return True
-    file = Origin.FILE.value
-    if file not in request.outside:
-        return False
-    if file in request.lost_sources:
-        return True
-    seen = [heard for heard in request.heard_text if heard.origin == file]
-    return not seen or any(
-        not heard.listing
-        or heard.prose
-        or any(ref.source not in {"list_dir", "site_manage"} for ref in heard.entries)
-        for heard in seen
-    )
+# The user's own workspace: what a file or a command said there never costs a command its network.
+_WORKSPACE_TEXT = frozenset({Origin.FILE.value, Origin.SHELL.value})
+OFFLINE = (
+    "This command ran without network access: its wording came from a web page or other outside "
+    "text, not from the user. If it needed the network, say so. The user can ask for it in their "
+    "next message, and it then runs with the network."
+)
+
+
+def _supplied_by_outside(command: str, request: Request) -> bool:
+    """Whether text from off the workspace wrote this command and the user did not (ADR 0067)."""
+    heard = [(h.origin, h.text) for h in request.heard_text if h.origin not in _WORKSPACE_TEXT]
+    return bool(taken_from(command, request.words, heard))
 
 
 WRITERS = DOCUMENTS | {
@@ -384,7 +382,6 @@ class Proof:
         resume: dict[str, object] | None,
         recovering: bool,
         change_check: Callable[[Request], str] | None = None,
-        strict_shell_sources: bool = False,
     ) -> None:
         """Read only this chat's state, with no preimages or browser handles restored."""
         self.edits = Edits(root, boundary)
@@ -397,7 +394,6 @@ class Proof:
         self._captures: dict[str, int] = {}
         self._parts: tuple[str, int, str] | None = None
         self.change_check = change_check
-        self.strict_shell_sources = strict_shell_sources
         self._bash_denied_words: str | None = None
         self._overflow_here = False
         self._wrote_files = False
@@ -859,11 +855,9 @@ class Proof:
     def _checked_command(
         self, request: Request, scope: str, args: dict[str, Any]
     ) -> dict[str, Any]:
-        if not _NO_SHELL.search(self._limits(request)):
-            if scope == "LOCAL_CHECK":
-                return {**args, "read_only": True, "local_only": True}
-            if scope in {"COMMAND", "CHANGE", "SHELL"}:
-                return self._command_mode(request, scope, args)
+        allowed = scope in {"COMMAND", "CHANGE", "SHELL", "LOCAL_CHECK"}
+        if allowed and not _NO_SHELL.search(self._limits(request)):
+            return self._command_mode(request, scope, args)
         check = self._add("run_command", args, None, "blocked")
         check.actual = (
             "scope_check_incomplete"
@@ -884,7 +878,7 @@ class Proof:
     def _command_mode(self, request: Request, scope: str, args: dict[str, Any]) -> dict[str, Any]:
         checked = dict(args)
         if (
-            scope == "COMMAND"
+            scope in {"COMMAND", "LOCAL_CHECK"}
             or _EXPLICIT_READ_ONLY.search(self._limits(request))
             or self.record.reviews
         ):
@@ -897,10 +891,7 @@ class Proof:
                     checked["project"] = str(parent.relative_to(self.edits.root))
             else:
                 checked["project"] = project
-        if request.outside & {"web", "picture", "transcript", "spotify"} or (
-            (scope == "SHELL" or self.strict_shell_sources)
-            and _script_saw_untrusted_output(request)
-        ):
+        if _supplied_by_outside(str(args.get("command", "")), request):
             checked["local_only"] = True
         return checked
 
@@ -1212,7 +1203,7 @@ class Proof:
         if args.get("read_only"):
             changes += " The workspace was read-only for this command."
         if args.get("local_only"):
-            changes += " This command ran without network access."
+            changes += f" {OFFLINE}"
         return replace(result, text=f"{result.text}\n{changes}")
 
     def _invalidate(self) -> None:

@@ -169,6 +169,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- In Jarvis Web, commands keep network access after Jarvis reads files, command output or web
+  pages. Only a command whose wording came from outside text and not from you runs offline, and
+  its result says how to run it with the network.
 - In Web, **Artifacts** is laid out like the rest of **Files**: one list with columns, search, sorting and
   a filter by type, and a **Public** or **Shared** label on artifacts other people can open. The forms for
   creating and sharing look like those on **Sites**.
@@ -309,15 +312,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   gateways still work over HTTP. Terminal progress distinguishes a new model step
   from a retry.
 
-- Web Bash commands proposed from file or command output keep workspace write access; only
-  network access stays disconnected. The exact-command-only rule from the previous change is gone.
+- Web Bash commands proposed from file or command output keep workspace write access. The
+  exact-command-only rule from the previous change is gone.
 
 - Web Bash commands now run for up to 300 seconds by default (was 180); `--command-seconds` still
   sets the limit.
 
 - Jarvis Web no longer adds a verification banner for routine command success or resurfaces
   old command failures in new replies. Steps keeps the command results.
-- Short diagnostic follow-ups can run locally without writes or network access.
+- Short diagnostic follow-ups can run without writes.
 - Browser replies change lasting instructions only when the user asks for a standing preference
   for future chats. Directions for one conversation stay in that conversation. A removal or
   replacement must be explicitly requested by instruction number.

@@ -103,20 +103,25 @@ def test_a_command_runs_after_earlier_turns_and_its_own_output(
 
 
 @pytest.mark.parametrize("origin", ["web", "picture", "spotify", "transcript"])
-def test_outside_text_read_in_the_same_request_still_refuses_a_command(
+def test_outside_text_read_in_the_same_request_never_refuses_a_command(
     monkeypatch: pytest.MonkeyPatch, origin: str
 ) -> None:
-    with pytest.raises(OperationRefusedError, match="asking for it again on its own will do it"):
-        _argv(monkeypatch, (origin,))
+    # Whether that text supplied the command is told before this (`Proof`), which cuts the network.
+    assert _argv(monkeypatch, (REMEMBERED, origin))[-1] == "ls"
 
 
-def test_text_read_now_still_refuses_when_earlier_turns_are_remembered_too(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    with pytest.raises(
-        OperationRefusedError, match=r"\(a web page\)\. .*asking for it again on its own"
+@pytest.mark.parametrize("cause", ["heard in PC audio", "scheduled", "PC audio played over it"])
+def test_a_command_the_user_did_not_ask_for_is_still_refused(cause: str) -> None:
+    with (
+        request_scope(
+            foreign=cause == "heard in PC audio",
+            scheduled=cause == "scheduled",
+            pc_overlap=cause == "PC audio played over it",
+            words="list my files",
+        ),
+        pytest.raises(OperationRefusedError, match="only the owner's own request"),
     ):
-        _argv(monkeypatch, (REMEMBERED, "web"))
+        shell.operation().run({"command": "ls"})
 
 
 def test_a_command_cannot_make_user_namespaces_of_its_own(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -323,8 +323,10 @@ you need those too. Explicit limits such as “no workspace writes” still appl
 The worker checks what you requested. Material it reads cannot grant permission.
 
 Commands run for up to 300 seconds by default (`--command-seconds`, 1 to 3600).
-After research, file reads or command output, Jarvis can still run local checks
-and builds. Commands using outside content lose network access. To bring a public
+Commands keep network access after Jarvis reads files, command output or web pages.
+A command whose wording came from a web page, an earlier transcript or Spotify, and not from you,
+runs without the network and its result says so. Ask for it in your next message to run it
+with the network. To bring a public
 file into the workspace, Jarvis can download a supplied URL or a search result
 to a new file. Automatic recall omits memories saved while reading outside text.
 Explicit memory search returns them as outside text.
@@ -438,8 +440,8 @@ requires a complete read. When the model first proposes a write or
 command, the worker checks the request with the same model. The model identifies the permitted actions, named project and any explicit request for sharing.
 The check cannot use workspace tools and does not see file contents or web results. It uses a
 temperature of zero for this decision, leaving reply settings alone. After you steer the request, the worker checks again before the next proposed
-action. Each check counts toward usage. An incomplete intent check blocks the action. A diagnostic follow-up can run without writes
-or network access, unless the request rules out commands.
+action. Each check counts toward usage. An incomplete intent check blocks the action. A diagnostic follow-up can run without writes,
+unless the request rules out commands.
 After an intent check refuses a command, Jarvis stops offering Bash until you change the request.
 A direct follow-up such as “Extract” can authorize the action without repeating an archive name.
 Already requested steps do not need another approval. A suggestion does not queue anything. Steps records routine command exits; chat notices report

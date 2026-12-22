@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING
 import PIL
 
 from jarvis.operations import (
-    REMEMBERED_ORIGINS,
     Operation,
     OperationError,
     Request,
@@ -199,7 +198,8 @@ def capabilities() -> str:
         f"Bash in /workspace, {_limit} seconds, 8 KiB shown, 64 MiB output limit. "
         "Use python3 with Pillow (PIL) for image edits and animated GIFs. "
         "Check programs with command -v. /tmp persists across writable commands. "
-        "Public HTTP/HTTPS via proxy only, offline after outside data or file contents. "
+        "Public HTTP/HTTPS through the preset proxy. "
+        "Only a command copied from outside text runs offline. "
         "Respect read-only limits. No background servers."
     )
 
@@ -360,20 +360,10 @@ def _filter_fd() -> int:
         raise OperationError(msg, category="blocked") from exc
 
 
-# The outside text that does not refuse a command: its own workspace's output and files, and text
-# the request only remembers from earlier turns, since the request is the tester's new words
-# (ADR 0042). A page read in the request itself still refuses it.
-_ALLOWED_OUTSIDE = frozenset({Origin.SHELL.value, Origin.FILE.value, *REMEMBERED_ORIGINS})
-
-
 def _run(args: dict[str, Any]) -> Result:
     request = current_request()
-    refuse_unless_owner(
-        request,
-        "run a Bash command",
-        allowed_outside=None if args.get("local_only") else _ALLOWED_OUTSIDE,
-        allow_overlap=False,
-    )
+    # Outside text refuses no command here: `Proof` runs one it supplied without the network.
+    refuse_unless_owner(request, "run a Bash command", allow_overlap=False)
     if not os.path.ismount(WORKSPACE):
         msg = "This profile's workspace is unavailable."
         raise OperationError(msg, category="blocked")
