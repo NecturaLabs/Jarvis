@@ -5,7 +5,7 @@ import hashlib
 import json
 import threading
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, tzinfo
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any, cast, override
@@ -57,7 +57,7 @@ from jarvis.audit import AuditLog
 from jarvis.calc import operations as calc_operations
 from jarvis.config import AgentConfig, ChatConfig, Config, FilesConfig, MemoryDetail
 from jarvis.jsonutil import obj, objs
-from jarvis.memory import Turn, tokens
+from jarvis.memory import Turn, saved_turn, tokens
 from jarvis.model import (
     TODAY,
     Delta,
@@ -7132,6 +7132,31 @@ def test_finished_before_an_answer_claims_nothing_once_a_call_worked(
 ) -> None:
     assert claims_action(reply, worked=True) is claims
     assert claims_action(reply)  # with nothing done, each of them still claims
+
+
+def test_a_later_request_reads_the_thinking_behind_a_reply_unless_it_read_outside_text() -> None:
+    page = Counter().op("look", side_effect=False, origin=Origin.WEB, text="a lamp")
+
+    def thinks(message: dict[str, Any]) -> dict[str, Any]:
+        return {**message, "reasoning_content": "One word is saved."}
+
+    model = ScriptedModel(
+        [thinks(_say("Killick.")), _call("look", {"q": "x"}), thinks(_say("A lamp.")), _say("Bye.")]
+    )
+    agent, _ = _agent(model, [page], limits=Limits(memory_detail="full"))
+
+    for words in ("what is saved", "read the page", "thanks"):
+        agent.handle(words, NO_HOOKS)
+
+    replies = [
+        m.get("reasoning_content")
+        for m in model.seen[-1]
+        if m["role"] == "assistant" and not m.get("tool_calls")
+    ]
+    # Thinking about a page would carry the page's words without their mark.
+    assert replies == ["One word is saved.", None]
+    kept = saved_turn({**asdict(agent.memory.turns[0]), "outside": "web"})
+    assert "reasoning_content" not in kept.messages()[-1]
 
 
 def test_intra_turn_reasoning_content_is_kept_across_steps_and_dropped_in_memory() -> None:

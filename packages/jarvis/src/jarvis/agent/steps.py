@@ -41,7 +41,7 @@ from jarvis.agent.narration import narration_of
 from jarvis.agent.stream import Meter, ReplyStream, StreamStopped, both_listeners
 from jarvis.agent.turn import hold_outside
 from jarvis.jsonutil import obj, objs
-from jarvis.memory import HEARD_STEERED, NOTED, STEERED, tokens
+from jarvis.memory import HEARD_STEERED, MAX_THOUGHT, NOTED, STEERED, tokens
 from jarvis.model import ModelCancelledError
 from jarvis.operations import Result, inert
 from jarvis.policy import Origin
@@ -136,7 +136,7 @@ class AgentSteps(AgentCalls):
             max_chars=cap if isinstance(cap, int) else MAX_STREAMED_CHARS,
             full_text_preview=self._registry.local_cli,
             carried=(turn.went_on, turn.went_on_spoken) if turn.went_on else ("", ""),
-            unlooked=lambda piece: self._unlooked(turn, piece) is not None,
+            unlooked=lambda piece: bool(self._guessed(turn, piece) or self._unlooked(turn, piece)),
         )
 
     def _listener(
@@ -373,6 +373,7 @@ class AgentSteps(AgentCalls):
         """
         only_answer = turn.stuck or turn.last
         forced = only_answer and self._reply_allowed()
+        must_look, turn.must_look = turn.must_look, False
         turn.offered = turn.loaded
         turn.told = False  # no line said about this step's work yet
         turn.progressed = False  # no new call that worked yet (`no_progress_calls`)
@@ -399,7 +400,8 @@ class AgentSteps(AgentCalls):
                     tools,
                     require_tool=NO_ACTION
                     if forced
-                    else (
+                    else must_look
+                    or (
                         self._limits.require_initial_tool
                         and not only_answer
                         and not turn.actions
@@ -436,6 +438,7 @@ class AgentSteps(AgentCalls):
             "model_call", step=step, seconds=round(self._clock() - began, 2), **counts
         )
         _show_thinking(message, hooks)
+        turn.thought = str(message.get("reasoning_content") or "").strip()[:MAX_THOUGHT]
         if self._transcript is not None:
             self._transcript.assistant(
                 turn.session,

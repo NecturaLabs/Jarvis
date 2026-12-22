@@ -122,6 +122,9 @@ def _inert(text: str) -> str:
     return text.replace("<", "&lt;").replace(">", "&gt;")
 
 
+MAX_THOUGHT = 1500  # characters of thinking a later request reads back with a reply
+
+
 @dataclass(slots=True)
 class Turn:
     """One request and the reply to it.
@@ -146,6 +149,7 @@ class Turn:
     said: str = ""
     answered: str = ""
     when: float = 0.0  # wall-clock time it was kept (epoch seconds); 0 for one kept before that
+    thought: str = ""  # the thinking behind the reply, its first `MAX_THOUGHT` characters
     # Names the turn in the shared file across both processes (`fingerprint`); not compared.
     uid: str = field(default_factory=lambda: secrets.token_hex(8), compare=False)
 
@@ -158,7 +162,9 @@ class Turn:
         read the same page again rather than search for it. Without `work`, only the request
         and the reply. A turn of the shared conversation says how it was asked and answered, and
         a reply written in the chat reaches the voice (`reader`) as plain words: a model copies
-        the register of the replies it remembers.
+        the register of the replies it remembers. It copies their thinking too: replies that come
+        back without any teach it to answer without any, and to make up what it should look up.
+        Thinking about outside text would carry that text without its mark, so it is left out.
         """
         chat_to_voice = reader == "voice" and self.answered == "chat"
         written = plain_words(self.reply) if chat_to_voice else self.reply
@@ -167,10 +173,13 @@ class Turn:
         reply = f'<data origin="{self.outside}">{_inert(said)}</data>' if self.outside else said
         done = self.actions or NO_ACTIONS
         how = f"({HOW[self.said]}) " if self.said in HOW else ""
+        last = {"role": "assistant", "content": f"[actions taken: {done}] {answered}{reply}"}
+        if self.thought and not self.outside:
+            last["reasoning_content"] = self.thought
         return [
             {"role": "user", "content": f"{how}{self.request}"},
             *(copy.deepcopy(self.work) if work else []),
-            {"role": "assistant", "content": f"[actions taken: {done}] {answered}{reply}"},
+            last,
         ]
 
     def shed(self) -> None:
@@ -598,6 +607,7 @@ def saved_turn(t: dict[str, Any]) -> Turn:
         said=channel_name(t.get("said")),
         answered=channel_name(t.get("answered")),
         when=_when(t.get("when")),
+        thought=str(t.get("thought", ""))[:MAX_THOUGHT],
         uid=_uid(t.get("uid")),
     )
     origins = _wrapped_origins(turn.work)

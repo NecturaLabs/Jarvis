@@ -634,6 +634,7 @@ class AgentMemory(AgentBase):
                 said=self._said(),
                 answered=self._shared.channel if self._shared is not None else "",
                 when=turn.when,
+                thought="" if outside or turn.stopped else turn.thought,
             )
         )
         self._save_memory()

@@ -226,6 +226,28 @@ def asks_what_was_meant(reply: str) -> bool:
     return bool(_ASKED_MEANT.search(reply))
 
 
+_READING = re.compile(
+    r"(?P<warmth>-?\d+(?:[.,]\d+)?\s?\u00b0)|\b\d{1,2}[:.]\d{2}\s?[ap]\.?m\b"
+    r"|\b(?:[01]?\d|2[0-3]):[0-5]\d\b",
+    re.IGNORECASE,
+)
+# A longer reply that holds a time is a story, a plan or a piece of code, not an answer to it.
+MAX_READING_REPLY = 600
+
+
+def guessed_reading(reply: str, asked: str) -> str:
+    """Return the tool that tells what a short reply gives: "time_now", "weather", or "".
+
+    That is a clock time or a temperature the user's own words (`asked`) do not hold.
+    """
+    if len(reply) > MAX_READING_REPLY:
+        return ""
+    found = next((m for m in _READING.finditer(reply) if m.group() not in asked), None)
+    if found is None:
+        return ""
+    return "weather" if found["warmth"] else "time_now"
+
+
 def call_markup(text: str) -> int | None:
     """Return where a tool call written as text starts in `text`, or None when there is none.
 

@@ -140,6 +140,8 @@ class TurnState:
     private: bool = False  # the owner's own data (a file, a command's output) is in it
     nudged: bool = False
     unlooked: bool = False  # a reply told or asked what no call had looked at, and was challenged
+    # A made-up reading was dropped: the next call must be a tool (True) or this very one (a name).
+    must_look: bool | str = False
     wordless: bool = False  # the model answered without words once, and was asked again
     # The reply so far, when the length cap ended it and the model carries it on (`GO_ON`), and
     # how many times it has.
@@ -213,6 +215,7 @@ class TurnState:
     looked: list[str] = field(default_factory=list[str])  # each look-up and what it asked for
     lookups: int = 0  # look-ups that ran in this turn, however many `looked` keeps
     rate: float = 0.0  # tokens a second the model last wrote at, 0 while unknown
+    thought: str = ""  # the thinking of the model's latest message, cut to what a turn keeps
     # The calls made in the mode the request was switched out of, remembered with its own.
     earlier: list[str] = field(default_factory=list[str])
     steered: list[str] = field(default_factory=list[str])  # the owner's words typed in meanwhile

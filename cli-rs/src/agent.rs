@@ -1035,7 +1035,7 @@ impl Runtime {
                             Some("time_now" | "weather" | "web_search")
                         )
                     })
-                    && guessed(&text, messages)
+                    && guessed(&text, &body["messages"])
                 {
                     state.guess_asked = true;
                     state.must_look = true;
@@ -2193,18 +2193,25 @@ fn picture_message(words: &str, pictures: &[String]) -> Value {
     json!({"role":"user","content":parts})
 }
 
-/// Whether an answer gives a clock time or a temperature that the user did not write.
-fn guessed(text: &str, messages: &[Value]) -> bool {
+/// A longer answer that holds a time is a story, a plan or code, not an answer to it.
+const MAX_READING: usize = 600;
+
+/// Whether a short answer gives a clock time or a temperature that the user did not write.
+fn guessed(text: &str, messages: &Value) -> bool {
     static FIGURE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?i)-?\d+(?:[.,]\d+)?\s?°\s?[cf]?|\b\d{1,2}[:.]\d{2}\s?[ap]\.?m\b|\b(?:[01]?\d|2[0-3]):[0-5]\d\b")
             .expect("fixed pattern")
     });
-    let asked = messages
-        .iter()
-        .rfind(|m| m["role"] == "user")
-        .and_then(|m| m["content"].as_str())
-        .unwrap_or_default();
-    FIGURE.find_iter(text).any(|m| !asked.contains(m.as_str()))
+    let written = |figure: &str| {
+        messages
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| m["role"] == "user")
+            .filter_map(|m| m["content"].as_str())
+            .any(|words| words.contains(figure))
+    };
+    text.chars().count() <= MAX_READING && FIGURE.find_iter(text).any(|m| !written(m.as_str()))
 }
 
 /// Characters of thinking a later request reads back with a reply.

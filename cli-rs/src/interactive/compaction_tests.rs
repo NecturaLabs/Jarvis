@@ -790,20 +790,25 @@ fn the_clock_is_not_text_from_outside() -> Result<()> {
 #[test]
 fn a_time_or_temperature_nobody_looked_up_is_never_an_answer() -> Result<()> {
     let say = |text: &str| json!({"role":"assistant","content":text});
+    let story = format!("At 6:06 AM the bell rang. {}", "Nobody came. ".repeat(60));
+    let story = story.trim();
     for (first, sent_back) in [
         ("6:06 AM, Wednesday.", true),
         ("Tokyo: 17°C.", true),
         ("It is 18:20 there.", true),
         ("9:30 is early there.", false), // The user's own figure.
+        ("Lunch is at 13:15.", false),   // Theirs too, from an earlier message.
+        (story, false),
         ("Tokyo is in Japan.", false),
     ] {
         let clock = call(1, "time_now", json!({"zone":"Asia/Tokyo"}));
-        let steps = vec![say(first), clock, say("It is 04:43 there.")];
+        let steps = vec![say("Noted."), say(first), clock, say("It is 04:43 there.")];
         let (server, seen) = serve(steps, NOTES, false);
         let mut chat = Chat::with_server(&server)?;
         chat.rt.conv.meta["title"] = json!("Fixture");
+        run(&mut chat, "Lunch is at 13:15")?;
         let answer = run(&mut chat, "Meet at 9:30, what about Tokyo?")?;
-        let seen = seen.lock().unwrap();
+        let seen = &seen.lock().unwrap()[1..];
         if sent_back {
             assert_eq!(answer, "It is 04:43 there.");
             assert_eq!(seen[1]["tool_choice"], "required");

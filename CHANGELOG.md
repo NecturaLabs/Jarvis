@@ -1140,9 +1140,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   shows the reason, the seconds left and the try. A busy server is asked again too.
 - The CLI notices within about a minute that the network went away while Jarvis was thinking. It could take ten.
 - When the server refuses a change to a Web file or site, the CLI shows the reason instead of only an HTTP number.
-- The CLI could make up the time or the weather in a longer chat. Earlier replies now come back with the thinking
-  behind them, since without it the model stopped thinking and looking things up. A time or temperature given
-  without a look-up is dropped, and the model has to call a tool first.
+- Jarvis could make up the time or the weather in a longer chat, in the CLI, on Web and by voice. Earlier replies
+  now come back with the thinking behind them, since without it the model stopped thinking and looking things up. A
+  time or temperature given without a look-up is dropped, and the model has to call a tool first.
 - An empty reply from the model no longer ends a CLI request. It is asked again, up to twice.
 - The dot before a CLI reply has the colour of the text, as in Claude Code.
 - After `/compact`, Web kept reminding Jarvis of the task list saved at that point, even once those tasks were done.

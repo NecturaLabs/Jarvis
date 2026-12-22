@@ -9,6 +9,7 @@ from jarvis.agent.claims import (
     claimed_deeds,
     claims_action,
     claims_verification,
+    guessed_reading,
     own_words,
     partial_reply,
     report_of,
@@ -47,7 +48,7 @@ from jarvis.agent.endings import (
     with_status,
 )
 from jarvis.agent.longrun import AgentLongRun
-from jarvis.jsonutil import obj
+from jarvis.jsonutil import obj, objs
 from jarvis.replyguard import Trimmed, trimmed
 from jarvis.sentences import looped_at
 from jarvis.speechlang import STATUS_LINES
@@ -397,6 +398,9 @@ class AgentWords(AgentLongRun):
 
     def _sent_to_look(self, turn: TurnState, reply: str) -> bool:
         """Challenge a reply nothing stands behind (`_unlooked`); True when it was."""
+        if tool := self._guessed(turn, reply):
+            self._look_instead(turn, reply, tool)
+            return True
         reminder = self._unlooked(turn, reply)
         if reminder is None:
             return False
@@ -410,6 +414,35 @@ class AgentWords(AgentLongRun):
         )
         return True
 
+    def _guessed(self, turn: TurnState, reply: str) -> str:
+        """Return the tool that would tell the time or temperature a reply made up, or ""."""
+        if turn.unlooked or turn.last or turn.foreign or self._looked(turn):
+            return ""
+        own = turn.messages[turn.first :]
+        calls = (obj(c.get("function")) for m in own for c in objs(m.get("tool_calls")))
+        if turn.refused or any(call.get("name") != NO_ACTION for call in calls):
+            return ""  # a look-up that was refused or failed is the reply's to tell
+        asked = "\n".join(str(m["content"]) for m in turn.messages if m["role"] == "user")
+        tool = guessed_reading(reply, asked)
+        return tool if tool and self._registry.get(tool) is not None else ""
+
+    def _look_instead(self, turn: TurnState, reply: str, tool: str) -> None:
+        """Drop a made-up reading and have the same step run again with a tool call required.
+
+        Told that it made the figure up, the model insists that it looked, so the draft is not
+        shown to it. After a reply call, which is a tool call too, the look-up itself is named.
+        """
+        turn.unlooked = turn.must_look = True
+        self._audit.record("reply_unlooked", text=reply[:MAX_AUDIT_TEXT])
+        if turn.messages[-1]["role"] == "tool":
+            turn.must_look = tool
+            while turn.messages.pop()["role"] == "tool":
+                pass
+
+    @staticmethod
+    def _looked(turn: TurnState) -> bool:
+        return any(not action.startswith(NO_ACTION) for action in turn.actions)
+
     def _unlooked(self, turn: TurnState, reply: str) -> str | None:
         """Return what to tell the model of a reply no call of this request stands behind.
 
@@ -419,8 +452,7 @@ class AgentWords(AgentLongRun):
         """
         if turn.unlooked or turn.last or turn.foreign or self._registry.get(OPEN_APP) is None:
             return None
-        looked = any(not action.startswith(NO_ACTION) for action in turn.actions)
-        if not looked and tells_program_state(reply):
+        if not self._looked(turn) and tells_program_state(reply):
             return UNLOOKED_REMINDER
         if not turn.tried and self._said() == "voice" and asks_what_was_meant(reply):
             return ASKED_FIRST_REMINDER
