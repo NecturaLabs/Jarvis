@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { PageNav } from "@/components/PageNav";
 import { RowMenu } from "@/components/RowMenu";
+import { Bar, ChatRowsSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { PersonAvatar, roleOf } from "@/components/ui/person-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,8 @@ import { cn } from "@/lib/utils";
 import type { ActiveView, ChatListItem, Profile } from "@/types";
 
 interface SidebarProps {
+  /** The page is still loading: this many chats are expected, and whose sidebar it is is not known yet. */
+  placeholder?: number;
   profile: Profile;
   activeView: ActiveView;
   onChangeView: (view: ActiveView) => void;
@@ -43,6 +46,7 @@ interface SidebarProps {
 const BUSY_REASON = "Jarvis is replying. Stop the reply or let it finish before you delete a chat.";
 
 export function Sidebar({
+  placeholder,
   profile,
   activeView,
   onChangeView,
@@ -227,7 +231,7 @@ export function Sidebar({
             <h2 id="history-label" className="text-xs font-medium text-muted-foreground">
               Recent chats
             </h2>
-            {chats.length > 0 ? (
+            {chats.length > 0 || placeholder ? (
               <button
                 type="button"
                 aria-pressed={selecting}
@@ -251,7 +255,7 @@ export function Sidebar({
             aria-labelledby="history-label"
             className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto overscroll-contain pr-0.5"
           >
-            {chats.length === 0 ? (
+            {placeholder !== undefined ? <ChatRowsSkeleton count={placeholder} /> : chats.length === 0 ? (
               <p className="px-[0.8125rem] py-1 text-xs text-muted-foreground">
                 Your chats will appear here.
               </p>
@@ -382,9 +386,9 @@ export function Sidebar({
 
         <button type="button" onClick={onOpenSettings} aria-haspopup="dialog"
           aria-label={`Settings, ${profile.name ?? "Jarvis"}, ${roleLabel}`} className="account-row">
-          <PersonAvatar name={profile.name} src={profile.avatar} className="size-7 rounded-lg" />
+          {placeholder !== undefined ? <Skeleton className="size-7 shrink-0 rounded-lg" /> : <PersonAvatar name={profile.name} src={profile.avatar} className="size-7 rounded-lg" />}
           <span className="grid min-w-0 flex-1">
-            <span dir="auto" className="truncate text-left text-[0.8125rem] font-medium text-foreground">{profile.name}</span>
+            <span dir="auto" className="truncate text-left text-[0.8125rem] font-medium text-foreground">{placeholder !== undefined ? <Bar className="w-20" /> : profile.name}</span>
             <span className="truncate text-xs text-muted-foreground">{roleLabel}</span>
           </span>
           <Settings className="size-4 shrink-0" aria-hidden="true" />

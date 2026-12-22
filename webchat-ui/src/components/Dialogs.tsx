@@ -20,7 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { PageLoading } from "@/components/ui/page-loading";
+import { ActionsSkeleton, WhitelistSkeleton } from "@/components/ui/skeleton";
 import { useVisibleClock } from "@/lib/refreshable";
 import { AccessRow, DirectoryOptions, type PeopleFilter } from "@/components/AccessRow";
 import { approvalsOf } from "@/lib/access";
@@ -349,8 +349,8 @@ export function WhitelistView({
               onEmail={data.providers.google ? () => { setAdding(false); setByEmail(true); } : undefined} />}
           </div>
           <PageActions host={actionHost}>
-            {canAdd && <Button ref={opener} size="sm" aria-label={adding ? "Cancel" : "Add person"} title={adding ? "Cancel" : "Add person"} aria-expanded={adding} aria-controls={adding ? "approve-person" : undefined}
-              disabled={busy || loading} onClick={() => {
+            {loading ? <ActionsSkeleton view="whitelist" /> : canAdd && <Button ref={opener} size="sm" aria-label={adding ? "Cancel" : "Add person"} title={adding ? "Cancel" : "Add person"} aria-expanded={adding} aria-controls={adding ? "approve-person" : undefined}
+              disabled={busy} onClick={() => {
                 if (adding) closeAdd();
                 else { setByEmail(false); setReviewEmail(""); setAdding(true); }
               }}
@@ -362,7 +362,7 @@ export function WhitelistView({
 
           <div className="grid min-w-0 grid-cols-1 gap-6">
             {loading ? (
-              <PageLoading page label="Loading the whitelist…" />
+              <WhitelistSkeleton />
             ) : data ? (
               <>
                 {adding && canAdd && <form

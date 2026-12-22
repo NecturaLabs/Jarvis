@@ -3,7 +3,7 @@ import * as React from "react";
 import { ChevronDown, Copy, ExternalLink, Plus } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { EmptyState, SiteArt } from "@/components/ui/empty-state";
-import { PageLoading } from "@/components/ui/page-loading";
+import { ActionsSkeleton, SitesSkeleton } from "@/components/ui/skeleton";
 import { LoadError } from "@/components/ui/load-error";
 import { PageActions } from "@/components/ui/page-actions";
 import { copyLabel, useCopy } from "@/lib/useCopy";
@@ -11,6 +11,7 @@ import { useLastShown, useReloadOnReturn } from "@/lib/refreshable";
 import { cn, keepUnits } from "@/lib/utils";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { API, call } from "@/lib/api";
+import { keepShape } from "@/lib/shape";
 import type { SiteItem, SiteReceipt, SiteVisibility, WorkspaceDirData } from "@/types";
 
 interface Transfer { remaining: number | null; resets: number | null }
@@ -56,7 +57,7 @@ export function SiteLink({url, visibility, manage}: {url: string; visibility: Si
         <ExternalLink size={16} aria-hidden="true" />Open {visibility} site
       </a>
       <Button variant="secondary" onClick={() => void copy()}><Copy size={16} aria-hidden="true"/>Copy link</Button>
-      {manage && <Button variant="ghost" onClick={manage}>Manage</Button>}
+      {manage && <Button variant="secondary" onClick={manage}>Manage</Button>}
     </div>
     <input ref={input} dir="ltr" aria-label="Site link" readOnly value={url} onFocus={e => e.target.select()} className={field + " font-mono"}/>
     <span role="status" className="text-sm empty:hidden">{notice}</span>
@@ -188,12 +189,12 @@ export function SiteRow({ item, open, busy, error, notice, onToggle, onSave, onR
       </div>
       <div className="site-actions">
         {item.live ? <>
-          <a href={url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${item.title}`} className={buttonVariants({ variant: "ghost", size: "sm" })}>
+          <a href={url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${item.title}`} className={buttonVariants({ variant: "secondary", size: "sm" })}>
             <ExternalLink className="size-4" aria-hidden="true"/>Open
           </a>
-          <Button variant="ghost" size="sm" onClick={() => void copy(url)}><Copy className="size-4" aria-hidden="true"/>{copyLabel(copied, "Copy link")}</Button>
+          <Button variant="secondary" size="sm" onClick={() => void copy(url)}><Copy className="size-4" aria-hidden="true"/>{copyLabel(copied, "Copy link")}</Button>
         </> : item.expired ? <Button variant="secondary" size="sm" onClick={resume}>Put online</Button> : null}
-        <Button variant="ghost" size="sm" aria-expanded={open} aria-controls={id} onClick={onToggle}>
+        <Button variant="secondary" size="sm" aria-expanded={open} aria-controls={id} onClick={onToggle}>
           Manage<ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} aria-hidden="true"/>
         </Button>
       </div>
@@ -280,7 +281,7 @@ export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: 
   }, [api]);
   useReloadOnReturn(() => { if (!busy && !creating) void load(); });
   React.useEffect(() => { void load(); return () => { sequence.current++; }; }, [load]);
-  React.useEffect(() => { if (loaded) keep({ items, transfer }); }, [loaded, items, transfer, keep]);
+  React.useEffect(() => { if (loaded) { keep({ items, transfer }); keepShape({ rows: { sites: items.length } }); } }, [loaded, items, transfer, keep]);
   React.useEffect(() => { if (creating) form.current?.querySelector("select")?.focus(); }, [creating]);
 
   React.useEffect(() => {
@@ -346,7 +347,7 @@ export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: 
 
   return <section aria-label="Sites" className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-surface text-foreground">
     <PageActions host={actionHost}>
-      {creating || none ? null : newSite}
+      {creating || none ? null : loaded || errors.list ? newSite : <ActionsSkeleton view="sites" />}
     </PageActions>
     <div className="page-column pb-10">
       {transfer?.remaining === 0 && <p role="alert" className="mb-3 text-sm text-error-text">
@@ -384,7 +385,7 @@ export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: 
         </div>
       </form>}
       <p role="status" className="pb-2 text-sm text-muted-foreground empty:hidden">{notice?.id ? "" : notice?.text}</p>
-      {loading && !loaded && !creating ? <PageLoading page label="Loading your sites…" /> : null}
+      {loading && !loaded && !creating ? <SitesSkeleton /> : null}
       {errors.list && <LoadError text={errors.list} retrying={loading} onRetry={() => void load()} />}
       {none && <EmptyState art={<SiteArt/>} title="No sites yet" actions={newSite}>
         Put a page or a small app online from a folder in Files. Keep it to yourself, or share it with a link.

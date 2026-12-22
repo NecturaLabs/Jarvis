@@ -8,7 +8,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ConfirmAction } from "@/components/ui/confirm-action";
-import { PageLoading } from "@/components/ui/page-loading";
+import { SettingsRowsSkeleton } from "@/components/ui/skeleton";
 import { LoadError } from "@/components/ui/load-error";
 import { call } from "@/lib/api";
 import { useRefreshable, useVisibleClock } from "@/lib/refreshable";
@@ -67,7 +67,7 @@ export function DevicesSection() {
     <section aria-labelledby="devices-title">
       <h4 ref={titleRef} tabIndex={-1} id="devices-title" className="setting-group">Devices</h4>
       {error ? <LoadError text={error} retrying={loading} onRetry={() => void reload()} /> : null}
-      {devices === null ? (error ? null : <PageLoading label="Loading your devices…" />) : devices.length === 0 ? (
+      {devices === null ? (error ? null : <SettingsRowsSkeleton label="Loading your devices" />) : devices.length === 0 ? (
         <p className="setting-about py-3">No computers yet. Run <code>jarvis login</code> on one to add it.</p>
       ) : (
         <ul>

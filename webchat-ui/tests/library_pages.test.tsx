@@ -60,12 +60,12 @@ test("a page still open for the last account cannot write into the next one's", 
 test("artifacts say they are loading, and show the last list instead once there is one", () => {
   forgetPages();
   const view = () => renderToStaticMarkup(<ArtifactsView api={async () => new Response()} onExpandVisual={() => {}} />);
-  expect(view()).toContain("Loading artifacts…");
+  expect(view()).toContain("Loading artifacts");
   expect(view()).not.toContain("No artifacts yet");
   function Seen() { useLastShown<ArtifactItem[]>("artifacts").keep(items); return null; }
   renderToStaticMarkup(<Seen />);
   expect(view()).toContain("Garden plan");
-  expect(view()).not.toContain("Loading artifacts…");
+  expect(view()).not.toContain("Loading artifacts");
   forgetPages();
 });
 
@@ -82,10 +82,10 @@ test("memories stay on screen while they load again, and give way only to a new 
   const searching = memories({ loading: true, searching: true, query: "tea" });
   expect(searching).toContain("Likes tea");
   expect(searching).toContain("data-old");
-  expect(memories({ items: [], loading: true, loaded: false })).toContain("Loading memories…");
+  expect(memories({ items: [], loading: true, loaded: false })).toContain("Loading memories");
   const again = memories({ items: [], loading: true, searching: true, query: "x" });
   expect(again).not.toContain("Nothing about");
-  expect(again).toContain("Searching…");
+  expect(again).toContain("skeleton-block");
 });
 
 test("with no artifacts listed, the folder can still be opened", () => {

@@ -1066,6 +1066,11 @@ more, so changes made on another computer show without a refresh button.
 A page you open again shows its last contents at once, then updates them. These are kept only in the open
 tab, and cleared on reload, sign-out or account change.
 
+A refresh draws the sidebar, the page's name and any search box before the server answers, with placeholders
+for the rest. For this the browser keeps which pages and buttons the account has, how many chats it had and
+how many rows each list showed (`jarvis.shape` in local storage). It holds no names, titles or text, and
+signing out clears it.
+
 When a newer version of the page is published, a notice at the top of the page says **A new version is
 ready.** without moving the page. **Reload** loads it and puts back the message you were writing,
 attached images included; the cross dismisses the notice until the next reload.

@@ -9,7 +9,7 @@ import { PersonalUsage } from "@/components/UsageView";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { PersonAvatar, roleOf } from "@/components/ui/person-avatar";
-import { PageLoading } from "@/components/ui/page-loading";
+import { SettingsRowsSkeleton } from "@/components/ui/skeleton";
 import { ProfileLoadNotice } from "@/components/ui/profile-load";
 import { Switch } from "@/components/ui/switch";
 import { API, MAX_PERSONALITY_LEN, numberFormat } from "@/lib/api";
@@ -301,7 +301,7 @@ function PersonalitySettings({ data, error, onRetry, personality }: PersonalityP
 }) {
   const { text, dirty, saving, note, save, write } = personality;
   if (!data && !error) {
-    return <PageLoading label="Loading your personality settings…" />;
+    return <SettingsRowsSkeleton label="Loading your personality settings" />;
   }
   return (
     <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); if (dirty && !saving) void save(); }}>

@@ -6,7 +6,7 @@ import { PageActions } from "@/components/ui/page-actions";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState, MemoryArt } from "@/components/ui/empty-state";
-import { PageLoading } from "@/components/ui/page-loading";
+import { ActionsSkeleton, MemoryListSkeleton } from "@/components/ui/skeleton";
 import { numberFormat } from "@/lib/api";
 import { detectTextDir } from "@/lib/utils";
 import { BidiText } from "@/components/BidiText";
@@ -127,7 +127,7 @@ export function MemoryView({
           <Button variant="secondary" size="sm" disabled={replacing && !selecting} onClick={() => selecting ? stopSelecting() : setPicking(true)}>
             {selecting ? "Done" : "Select"}
           </Button>
-        ) : null}
+        ) : loaded || errorText ? null : <ActionsSkeleton view="memory" />}
       </PageActions>
       <div className="page-column shrink-0 pb-0" hidden={nothingKept}>
         <form
@@ -199,7 +199,7 @@ export function MemoryView({
           ) : null}
 
           {!items.length && (loaded ? replacing : loading) ? (
-            <PageLoading page label={loaded ? "Searching…" : "Loading memories…"} />
+            <MemoryListSkeleton />
           ) : items.length > 0 ? (
             <section aria-labelledby="memories-heading" className="list-refresh" data-old={replacing || undefined}>
               <h2 id="memories-heading" className="setting-group">
