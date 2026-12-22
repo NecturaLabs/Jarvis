@@ -1285,6 +1285,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Words you say over the notice that Jarvis can't work on requests, or that it lost track of one, are now a request of
   their own. While no engine started, the voice began the old request again without end; after a crash it could do
   twice what it had done already.
+- A request that was heard in PC audio and that you took over stays yours when it changes to coding mode. Jarvis
+  refused what you asked for in it, and the Rust engine lost what the other person had added before.
+- What the Rust engine sums up of a long request heard in PC audio no longer enters your own conversation.
 - Jarvis Web is told again when to read its guides to designing a page, writing code and handling secrets. The Rust
   engine had them, but its instructions no longer named them.
 - A new chat in Jarvis Web whose first message you interrupt is no longer reported as missing for a moment, which

@@ -90,7 +90,8 @@ class EngineAgent(EngineTold):
             turn.cues.start()
         if not self._free(hooks, turn):
             return stopped_words(turn, hooks) if turn.stopped else out_of_time(turn)
-        work = Work(turn, hooks, self._conversation(call=bool(turn.pc_words)))
+        call = bool(turn.pc_words)
+        work = Work(turn, hooks, self._conversation(call=call), call)
         request = EngineRequest(self.engine.line, self._side(work), hooks, cold=turn.cold)
         try:
             finish = request.run(self._start(work))
@@ -389,7 +390,8 @@ class EngineAgent(EngineTold):
         chat = obj(obj(finish.get("chat")).get("data"))
         if self._routed:
             turn.loaded = tuple(str(name) for name in chat.get("groups") or ())
-        self._fold(chat, work.sent)
+        if not work.call:  # the owner's conversation takes nothing from a call's
+            self._fold(chat, work.sent)
         if outcome == "completed":
             turn.said = True
             reply = str(finish.get("reply") or "")
