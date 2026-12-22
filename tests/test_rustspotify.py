@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
@@ -33,7 +34,6 @@ from jarvis_host.webchat.auth import AuthStore
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
     from scripted_program import Make, Scripted
 
@@ -144,6 +144,20 @@ def test_what_the_program_is_told(tmp_path: Path, program: Make) -> None:
         "playlist_changes": True,
         "before": {"blocked": None, "queued": []},
     }
+
+
+def test_the_program_is_told_where_the_login_is_from_any_folder(
+    tmp_path: Path, program: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = program(_answers(answer=_DONE))
+    api = build_api(FakeSpotify(), tmp_path, _SETTINGS, SpotifyApi)
+    monkeypatch.chdir(tmp_path)
+    ops = RustSpotifyOps(api, _SETTINGS, ("client", Path("token.json")), script.link)
+
+    find_op(ops, "spotify_pause").run({})
+
+    (call,) = _calls(script)
+    assert call["setting"]["file"] == str(tmp_path / "token.json")
 
 
 @pytest.mark.parametrize(

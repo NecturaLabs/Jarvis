@@ -177,19 +177,20 @@ fn said(value: &Value) -> String {
 
 /// A bracketed part that only says which version of a song this is. As in Python, a space is also one
 /// of the four separators of old data files, a word is made of letters, numbers and `_` alone, and an
-/// i may have its dot or not.
+/// i may have its dot or not. That a letter is one is asked without folding its case, which would
+/// make a letter of a mark (U+0345).
 static VERSION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?i)[\s\x1c-\x1f]*[(\[][\s\x1c-\x1f]*",
         r"(?:(?:l[iıİ]ve|remaster|featur[iıİ]ng)[^)\]]*",
-        r"|(?:\d{4}|feat|ft)(?:[^)\]\p{L}\p{N}_][^)\]]*)?)[)\]]",
+        r"|(?:\d{4}|feat|ft)(?:(?-i:[^)\]\p{L}\p{N}_])[^)\]]*)?)[)\]]",
     ))
     .expect("a fixed pattern")
 });
 static FEATURING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?i)[\s\x1c-\x1f]+(?:feat|ft|featur[iıİ]ng)",
-        r"(?:[^\p{L}\p{N}_\n][^\n]*)?\n?$",
+        r"(?:(?-i:[^\p{L}\p{N}_\n])[^\n]*)?\n?$",
     ))
     .expect("a fixed pattern")
 });

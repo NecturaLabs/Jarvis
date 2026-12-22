@@ -29,8 +29,8 @@ operation would cross between the processes.
 - **One login, two languages.** Both read and write the same file (mode 0600, replaced whole) and take the same lock on
   `<file>.lock` before they renew it. Whoever gets the lock reads the file again first. In the program a renewal runs
   to its end even when the call was cancelled. The program ignores the signals that ask it to end. When Python hangs
-  up, the program saves a login it is renewing and then ends. Python waits up to 30 seconds for that, less if the
-  service manager stops it sooner (the voice service has 15 seconds).
+  up, the program saves a login it is renewing and then ends. Python waits up to 30 seconds for that when it gives a
+  program up. When Jarvis itself ends, the service manager's limit counts (15 seconds for the voice service).
 - **A command is never sent twice.** One the program had when it crashed or hung may have run: the model is told so, and
   Python does not try it. A search or another read starts over in Python if the program had it for at most five
   seconds, and has failed otherwise. Without a program Python does all of it.

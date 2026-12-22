@@ -466,6 +466,20 @@ def test_testers_spotify_goes_the_way_the_owners_settings_say(
     assert asked == [(file, tools)]
 
 
+def test_the_later_of_two_limits_holds_a_testers_spotify(tmp_path: Path, served: Served) -> None:
+    link = SpotifyLink("client", served.store)
+
+    assert link.held(tmp_path) is None
+    link.hold(tmp_path, 3600, quota=True)
+    link.hold(tmp_path, 2, quota=False)  # a request that was on its way when the first was told
+
+    held = link.held(tmp_path)
+    assert held is not None
+    assert 3590 < held[0] <= 3600
+    assert held[1]
+    assert link.held(tmp_path / "another") is None
+
+
 def test_a_testers_spotify_waits_as_spotify_asked_and_its_words_are_marked(
     served: Served, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

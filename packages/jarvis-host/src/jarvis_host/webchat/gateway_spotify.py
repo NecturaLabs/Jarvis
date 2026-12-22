@@ -11,7 +11,6 @@ import hashlib
 import hmac
 import json
 import secrets
-import time
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Final
@@ -125,9 +124,8 @@ def _run_spotify_op(
     if not link.linked(root):
         return workspace_api.Answer.error(HTTPStatus.PRECONDITION_REQUIRED, _UNLINKED_MSG)
     ops = spotify_ops(link.client_id, spotify_path(root), SpotifyConfig(), link.tools)
-    until, quota = link.limits.get(root, (0.0, False))
-    if (left := until - time.monotonic()) > 0:
-        ops.api.hold(left, quota=quota)
+    if (held := link.held(root)) is not None:
+        ops.api.hold(held[0], quota=held[1])
     by_name = {op.name: op for op in ops.operations()}
     op = by_name.get(op_name)
     if op is None:
@@ -149,7 +147,7 @@ def _run_spotify_op(
         )
     finally:
         if (held := ops.api.held()) is not None:
-            link.limits[root] = (time.monotonic() + held[0], held[1])
+            link.hold(root, held[0], quota=held[1])
     return workspace_api.Answer(
         HTTPStatus.OK,
         {"ok": result.ok, "text": result.text, "origin": result.origin.value},
