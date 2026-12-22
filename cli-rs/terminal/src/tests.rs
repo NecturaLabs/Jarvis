@@ -2011,10 +2011,10 @@ fn sudo_program_flags_stay_visible_while_stdin_password_flags_are_masked() {
 
 #[test]
 fn timers_include_hours_for_long_turns() {
-    assert_eq!(app::format_elapsed(42), "42s");
-    assert_eq!(app::format_elapsed(65), "1m 5s");
-    assert_eq!(app::format_elapsed(3600), "1h 0m 0s");
-    assert_eq!(app::format_elapsed(6241), "1h 44m 1s");
+    assert_eq!(jarvis_contracts::words::duration(42), "42s");
+    assert_eq!(jarvis_contracts::words::duration(65), "1m 5s");
+    assert_eq!(jarvis_contracts::words::duration(3600), "1h 0m 0s");
+    assert_eq!(jarvis_contracts::words::duration(6241), "1h 44m 1s");
     assert_eq!(
         timing(
             &json!({"elapsed": 6241.5, "clock": "14:05"}),
@@ -2070,7 +2070,7 @@ fn polish_settings_focus_and_search() {
             rows.iter().any(|s| s.contains("Thinking effort")),
             "{rows:?}"
         );
-        assert!(rows.iter().any(|s| s.contains("high  Current")));
+        assert!(rows.iter().any(|s| s.contains("High  Current")));
         if h >= 12 {
             assert_eq!(rows[3], "▁".repeat(w));
         }

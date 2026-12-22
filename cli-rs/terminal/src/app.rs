@@ -11,6 +11,7 @@ use crate::{
     text::{clean, credential, masked},
 };
 use crossterm::event::{KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers as M};
+use jarvis_contracts::words;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -215,21 +216,6 @@ pub(crate) enum Panel {
     Settings(Config),
 }
 
-pub(crate) fn format_elapsed(seconds: u64) -> String {
-    if seconds >= 3600 {
-        format!(
-            "{}h {}m {}s",
-            seconds / 3600,
-            (seconds % 3600) / 60,
-            seconds % 60
-        )
-    } else if seconds >= 60 {
-        format!("{}m {}s", seconds / 60, seconds % 60)
-    } else {
-        format!("{seconds}s")
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BusySlash {
     ImmediateUi,
@@ -337,11 +323,11 @@ impl Busy {
     }
     pub fn details(&self) -> String {
         let seconds = self.start.elapsed().as_secs();
-        let mut parts = vec![format_elapsed(seconds)];
+        let mut parts = vec![words::duration(seconds)];
         let quiet = self.changed.elapsed().as_secs();
         // A summary arrives in one piece, so a quiet spell there is no sign of trouble.
         if quiet >= if self.phase == "Compacting" { 60 } else { 10 } {
-            parts.push(format!("no update for {}", format_elapsed(quiet)));
+            parts.push(format!("no update for {}", words::duration(quiet)));
         }
         if self.steps > 0 {
             parts.push(format!(
@@ -357,7 +343,7 @@ impl Busy {
         if quiet < 10
             && let Some(rate) = self.rate()
         {
-            parts.push(format!("{} TPS", rate.round().max(1.)));
+            parts.push(words::speed(rate));
         }
         parts.join(" · ")
     }

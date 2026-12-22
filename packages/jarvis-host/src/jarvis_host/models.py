@@ -10,6 +10,8 @@ import hashlib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from jarvis import contract
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
@@ -53,7 +55,7 @@ KNOWN_MODELS: tuple[KnownModel, ...] = (
         role="vad",
         project="Silero VAD",
         version="6.2.3",
-        sha256="1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
+        sha256=contract.LIMITS["speech_detector"]["sha256"],
         licence="MIT",
         size=2_327_524,
         file="vad/silero_vad.onnx",

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import onnxruntime as ort
 
+from jarvis import contract
 from jarvis_host.audio.base import RATE, quiet_session_options
 
 if TYPE_CHECKING:
@@ -13,8 +14,8 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 
-VAD_CHUNK = 512
-VAD_CONTEXT = 64
+VAD_CHUNK: int = contract.LIMITS["speech_detector"]["chunk_samples"]
+VAD_CONTEXT: int = contract.LIMITS["speech_detector"]["context_samples"]
 
 
 class Vad:

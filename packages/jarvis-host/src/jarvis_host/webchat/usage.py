@@ -14,7 +14,6 @@ import time
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import TYPE_CHECKING, Literal, get_args
 
 from jarvis.config_testers import TestersConfig, TierLimits
@@ -169,40 +168,22 @@ def in_words(seconds: float) -> str:
     return f"{minutes} min"
 
 
-def reset_words(resets: float, now: float, *, clock_time: bool = True) -> str:
-    """When a window resets: `at 18:40, in 1 h 12 min`, a day name first when not today.
+def refusal_words(window: str, resets: float, now: float) -> str:
+    """The words that refuse a call over a limit.
 
-    The clock time is this computer's local time, so the gateway, whose clock is the owner's,
-    sends the bare wait (`clock_time=False`) and the tester's own CLI adds the time.
+    They say how long the wait is: only the reader's side knows their clock and time zone.
     """
-    wait = in_words(resets - now)
-    if not clock_time:
-        return f"in {wait}"
-    when = datetime.fromtimestamp(resets).astimezone()
-    today = datetime.fromtimestamp(now).astimezone().date()
-    day = "" if when.date() == today else f"on {when:%a} "
-    return f"{day}at {when:%H:%M}, in {wait}"
-
-
-def refusal_words(window: str, resets: float, now: float, *, clock_time: bool = True) -> str:
-    """The words that refuse a call over a limit."""
     return (
-        f"You've reached your {_WINDOW_WORDS[window]} limit. "
-        f"It resets {reset_words(resets, now, clock_time=clock_time)}."
+        f"You've reached your {_WINDOW_WORDS[window]} limit. It resets in {in_words(resets - now)}."
     )
 
 
-def transfer_refusal_words(
-    direction: TransferDirection, resets: float | None, now: float, *, clock_time: bool = True
-) -> str:
+def transfer_refusal_words(direction: TransferDirection, resets: float | None, now: float) -> str:
     """The words that refuse a workspace transfer over the hourly limit."""
     kind = _TRANSFER_WORDS[direction]
     if resets is None:
         return f"That {kind} is larger than your hourly {kind} limit."
-    return (
-        f"You've reached your hourly {kind} limit. "
-        f"It resets {reset_words(resets, now, clock_time=clock_time)}."
-    )
+    return f"You've reached your hourly {kind} limit. It resets in {in_words(resets - now)}."
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,12 +210,12 @@ class Usage:
         ]
         return max(full, key=operator.itemgetter(1)) if full else None
 
-    def refusal(self, now: float, *, clock_time: bool = True) -> str:
+    def refusal(self, now: float) -> str:
         """Why a call is refused now, or "" when it may go."""
         if self.paused:
             return PAUSED
         blocking = self.blocking()
-        return refusal_words(*blocking, now, clock_time=clock_time) if blocking else ""
+        return refusal_words(*blocking, now) if blocking else ""
 
     def warning(self, warn_at: float) -> str:
         """A warning when a window is past `warn_at` of its limit, else ""."""
@@ -280,7 +261,6 @@ class _Transfer:
     amount: int
     source: str
     enforce: bool = True
-    clock_time: bool = True
     count: bool = True  # False asks whether it would be allowed
 
 
@@ -558,9 +538,7 @@ class UsageStore:
             start, used = None, 0
         if op.enforce and limit is not None and used + op.amount > limit:
             resets = start + HOUR if start is not None else None
-            return transfer_refusal_words(op.direction, resets, now, clock_time=op.clock_time), (
-                resets
-            )
+            return transfer_refusal_words(op.direction, resets, now), (resets)
         if not op.count:
             return "", None
         new_start = now if start is None else start
@@ -592,7 +570,6 @@ class UsageStore:
         amount: int,
         *,
         source: str = "web",
-        clock_time: bool = True,
     ) -> tuple[str, float | None]:
         """Check and charge `amount` bytes against the hourly transfer limit.
 
@@ -601,15 +578,15 @@ class UsageStore:
         """
         if amount <= 0:
             return "", None
-        op = _Transfer(direction, amount, source, enforce=True, clock_time=clock_time)
+        op = _Transfer(direction, amount, source, enforce=True)
         with self._open() as db:
             return self._write_transfer(db, profile, op, self.clock())
 
     def check_transfer(
-        self, profile: str, direction: TransferDirection, amount: int, *, clock_time: bool = True
+        self, profile: str, direction: TransferDirection, amount: int
     ) -> tuple[str, float | None]:
         """Say what `charge_transfer` would answer for `amount` bytes, and charge nothing."""
-        op = _Transfer(direction, amount, "", clock_time=clock_time, count=False)
+        op = _Transfer(direction, amount, "", count=False)
         with self._open() as db:
             return self._write_transfer(db, profile, op, self.clock())
 

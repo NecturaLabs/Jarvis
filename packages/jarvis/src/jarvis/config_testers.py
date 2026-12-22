@@ -5,6 +5,8 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from jarvis import contract
+
 _LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
@@ -18,10 +20,10 @@ def normalize_server_url(raw: str) -> str:
     parts = urlsplit(cleaned)
     host = (parts.hostname or "").lower()
     if not host or "@" in parts.netloc or parts.query or parts.fragment:
-        msg = "Use the server's https:// address."
+        msg = contract.TEXTS["server_address"]["bad"]
         raise ValueError(msg)
     if not (parts.scheme == "https" or (parts.scheme == "http" and host in _LOOPBACK)):
-        msg = "Use an https:// server address (plain http:// is allowed only for localhost)."
+        msg = contract.TEXTS["server_address"]["insecure"]
         raise ValueError(msg)
     path = parts.path.rstrip("/")
     return f"{parts.scheme}://{parts.netloc.lower()}{path}"

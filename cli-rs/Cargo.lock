@@ -1222,6 +1222,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jarvis-contracts"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "jarvis-distribution"
 version = "0.1.0"
 dependencies = [
@@ -1243,6 +1250,7 @@ version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "getrandom 0.4.4",
+ "jarvis-contracts",
  "lopdf",
  "png",
  "regex",
@@ -1261,6 +1269,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "futures-util",
+ "jarvis-contracts",
  "jiff 1.1.1",
  "regex",
  "reqwest",
@@ -1280,6 +1289,7 @@ name = "jarvis-local"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
+ "jarvis-contracts",
  "num-bigint",
  "num-rational",
  "num-traits",
@@ -1317,6 +1327,7 @@ dependencies = [
  "anyhow",
  "clap",
  "ctrlc",
+ "jarvis-contracts",
  "jarvis-distribution",
  "jarvis-documents",
  "jarvis-gateway",
@@ -1346,6 +1357,7 @@ dependencies = [
  "clipboard-win",
  "crossterm",
  "ignore",
+ "jarvis-contracts",
  "jarvis-windows-counters",
  "jiff 0.2.46",
  "open",
@@ -1362,6 +1374,7 @@ name = "jarvis-voice"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "jarvis-contracts",
  "jarvis-gateway",
  "rten",
  "rten-tensor",

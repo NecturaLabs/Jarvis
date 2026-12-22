@@ -58,9 +58,9 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, TextIO, runtime_checkable
 
+from jarvis import contract
 from jarvis.agent import Hooks, Progress
 from jarvis.config import EFFORTS
-from jarvis.efforts import effort_label
 from jarvis.jsonutil import obj, objs
 from jarvis.model import short_model_name
 from jarvis.pictures import MAX_FILE_BYTES, Picture, PictureError, prepare
@@ -82,8 +82,8 @@ SUPPORTED_VERSIONS = (1,)  # the ACP protocol versions this speaks, oldest first
 MAX_LINE = 2 * MAX_FILE_BYTES  # one message: a picture's base64 and the JSON round it
 MAX_BASE64 = MAX_FILE_BYTES * 4 // 3 + 4  # characters of one picture
 MAX_IMAGES = 4
-MAX_TEXT = 100_000  # characters of one prompt
-MAX_SESSIONS = 32
+MAX_TEXT: int = contract.LIMITS["editor"]["prompt_characters"]  # characters of one prompt
+MAX_SESSIONS: int = contract.LIMITS["editor"]["sessions"]
 META_VERSION = 1  # a kept session's meta file: {"version", "model", "effort", "at"}
 MAX_FOLDER = 4096  # characters of a session's project folder (PATH_MAX)
 MAX_STEP = 200  # characters of one call or result line shown as a thought
@@ -114,12 +114,12 @@ MODEL_OPTION = "model"
 EFFORT_OPTION = "effort"
 
 # JSON-RPC 2.0 error codes.
-PARSE_ERROR = -32700
-INVALID_REQUEST = -32600
-METHOD_NOT_FOUND = -32601
-INVALID_PARAMS = -32602
-INTERNAL_ERROR = -32603
-BUSY = -32000
+PARSE_ERROR: int = contract.ERRORS["editor"]["parse"]
+INVALID_REQUEST: int = contract.ERRORS["editor"]["invalid_request"]
+METHOD_NOT_FOUND: int = contract.ERRORS["editor"]["unknown_method"]
+INVALID_PARAMS: int = contract.ERRORS["editor"]["invalid_params"]
+INTERNAL_ERROR: int = contract.ERRORS["editor"]["internal"]
+BUSY: int = contract.ERRORS["editor"]["busy"]
 
 
 def kept_meta_file(store: Path, session_id: str) -> StateFile:
@@ -813,7 +813,9 @@ class AcpServer:
 
     def _offered(self, session: _Session) -> dict[str, Any]:
         """Return the session's options and its model list, as the app shows them."""
-        efforts = [{"value": level, "name": effort_label(level)} for level in EFFORTS]
+        efforts = [
+            {"value": level, "name": label} for level, label in contract.CHOICES["effort"].items()
+        ]
         listed = [
             {"value": choice.id, "name": choice.name, "description": choice.description}
             for choice in self._models
@@ -847,7 +849,8 @@ class AcpServer:
                         "description": choice.description,
                         "_meta": {
                             "reasoningEfforts": [
-                                {"value": level, "label": effort_label(level)} for level in EFFORTS
+                                {"value": level, "label": label}
+                                for level, label in contract.CHOICES["effort"].items()
                             ],
                             "reasoningEffort": choice.effort,
                         },

@@ -69,7 +69,9 @@ if TYPE_CHECKING:
     from jarvis.operations import Registry
 
 CHANNELS: tuple[app.Channel, ...] = ("voice", "chat")
-CATALOG = Path(__file__).resolve().parent.parent / "cli-rs/contracts/catalog.json"
+ROOT = Path(__file__).resolve().parent.parent
+CATALOG = ROOT / "contracts/catalog.json"
+SYSTEM = ROOT / "cli-rs/local/guides/system.md"
 EXIT_USAGE = 2
 
 
@@ -315,7 +317,7 @@ def client_sizes() -> dict[str, object]:
     for tool in catalog["tools"]:
         groups.setdefault(tool["group"], []).append(tool["schema"])
     return {
-        "system": tokens(catalog["system"]),
+        "system": tokens(SYSTEM.read_text(encoding="utf-8").rstrip()),
         "tools": len(catalog["tools"]),
         "groups": {name: tokens(json.dumps(rows)) for name, rows in groups.items()},
     }

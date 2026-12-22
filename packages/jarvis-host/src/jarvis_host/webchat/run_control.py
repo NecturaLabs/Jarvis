@@ -704,4 +704,4 @@ def queue_refusal(site: Site, profile: str, key: str, owner: bool) -> str:  # ru
         user = store.session_by_key(key) if key else None
         if user is None or user.profile != profile or (owner and not user.owner):
             return "Browser session changed. Send the message again from this session."
-    return site.usage_store().usage(profile).refusal(time.time(), clock_time=False) or ""
+    return site.usage_store().usage(profile).refusal(time.time()) or ""

@@ -13,7 +13,7 @@ from http.server import ThreadingHTTPServer
 from typing import TYPE_CHECKING, override
 from urllib.parse import parse_qs, urlsplit
 
-from jarvis import __version__
+from jarvis import __version__, contract
 from jarvis.config import ConfigError, TestersConfig
 from jarvis_host.spotify.auth import SpotifyAuthError
 from jarvis_host.webchat import (
@@ -28,6 +28,7 @@ from jarvis_host.webchat import (
     gateway_workspace,
     listen,
     run_control,
+    runs,
     site_api,
     site_relay,
     wake_listen,
@@ -114,7 +115,7 @@ SPOTIFY_COOKIE = "jarvis-spotify"
 MAX_BODY = 64_000
 MAX_EDIT_BODY = MAX_EDIT_BYTES * 2 + 4096
 # Base64 of a 16 MiB document plus a bounded path and JSON envelope.
-MAX_DOCUMENT_BODY = 4 * ((16 * 1024 * 1024 + 2) // 3) + 4096
+MAX_DOCUMENT_BODY: int = 4 * ((contract.LIMITS["document"]["bytes"] + 2) // 3) + 4096
 
 
 @dataclass(frozen=True, slots=True)
@@ -394,7 +395,8 @@ class Handler(HttpHandler):
             return None
         if not self._consented(user):
             self._json(
-                {"error": "Accept the terms of use first.", "terms": True}, HTTPStatus.FORBIDDEN
+                {"error": contract.TEXTS["service"]["terms_first"], "terms": True},
+                HTTPStatus.FORBIDDEN,
             )
             return None
         return user
@@ -1184,11 +1186,7 @@ class Handler(HttpHandler):
             return
         chat, words, clip, images, speak, opus, effort = parsed
         self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
-        if (
-            refused := self._site.usage_store()
-            .usage(profile)
-            .refusal(time.time(), clock_time=False)
-        ):
+        if refused := self._site.usage_store().usage(profile).refusal(time.time()):
             self._finished("error", error=refused, limit=True)
             return
         followed: list[Subscription] = []  # from before the run starts: audio is never kept
@@ -1491,4 +1489,4 @@ class Handler(HttpHandler):
                     self.wfile.flush()
 
     def _event(self, kind: str, /, **values: object) -> None:
-        self._line(json.dumps({"type": kind, **values}).encode() + b"\n")
+        self._line(runs.event_line({"type": kind, **values}))

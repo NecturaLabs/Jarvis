@@ -12,6 +12,8 @@ use crate::{
     storage,
 };
 use anyhow::{Context, Result, ensure};
+use jarvis_contracts::EFFORTS;
+use jarvis_contracts::TEXTS;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -565,7 +567,7 @@ fn handle_busy_slash(
                 return;
             };
             let (section, key, choices) = match cmd {
-                "/effort" => ("client", "effort", &["none", "low", "medium", "high"][..]),
+                "/effort" => ("client", "effort", &EFFORTS.map(|(effort, _)| effort)[..]),
                 "set:time_format" => ("chat", "time_format", &["12h", "24h"][..]),
                 "set:number_format" => ("chat", "number_format", &["comma", "dot", "none"][..]),
                 _ => ("chat", "while_working", &["steer", "queue"][..]),
@@ -959,7 +961,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                 ui.emit(json!({"type":"compacted","summary":rt.conv.data["summary"]}));
                 ui.status(rt, false);
             } else {
-                ui.notice("There is too little conversation to save space by compacting.");
+                ui.notice(const { TEXTS.at("compaction").at("too_little").words() });
             }
         }
         "/spotify" => {
@@ -1040,7 +1042,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
         }
         "/effort" | "set:time_format" | "set:number_format" | "set:while_working" => {
             let choices = match cmd {
-                "/effort" => vec!["none", "low", "medium", "high"],
+                "/effort" => EFFORTS.map(|(effort, _)| effort).to_vec(),
                 "set:time_format" => vec!["12h", "24h"],
                 "set:number_format" => vec!["comma", "dot", "none"],
                 _ => vec!["steer", "queue"],

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
+from jarvis import contract
 from jarvis_host.webchat import gateway, listen
 
 if TYPE_CHECKING:
@@ -134,7 +135,7 @@ def _valid_generate(frame: dict[str, Any], previous: int) -> tuple[int, dict[str
     if (
         frame.get("type") != "generate"
         or type(key) is not int
-        or not previous < key <= 2**31 - 1
+        or not previous < key <= contract.LIMITS["model_call"]["last_id"]
         or not isinstance(body, dict)
     ):
         return None

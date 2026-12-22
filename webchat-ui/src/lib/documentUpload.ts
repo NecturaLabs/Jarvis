@@ -1,9 +1,14 @@
+import { document_type } from "@contracts/choices.json";
+import { document as limits } from "@contracts/limits.json";
+
+const VISIBLE_DOCUMENT = new RegExp(`^[^.][^/\\\\]*\\.(${document_type.join("|")})$`, "i");
+
 /** Build a create-only request for the current workspace folder. */
 export async function documentUpload(file: File, folder: string) {
-  if (!/^[^.][^/\\]*\.(pdf|docx|xlsx)$/i.test(file.name) || /[/\\\x00-\x1f]/.test(file.name)) {
+  if (!VISIBLE_DOCUMENT.test(file.name) || /[/\\\x00-\x1f]/.test(file.name)) {
     throw new Error("Choose a PDF, Word (.docx) or Excel (.xlsx) file with a visible filename.");
   }
-  if (!file.size || file.size > 16 * 1024 * 1024) {
+  if (!file.size || file.size > limits.bytes) {
     throw new Error("Choose a non-empty document up to 16 MB.");
   }
   const bytes = new Uint8Array(await file.arrayBuffer());

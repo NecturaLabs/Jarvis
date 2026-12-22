@@ -1,3 +1,5 @@
+import { share_provider, web_setting } from "@contracts/choices.json";
+import { account as wording } from "@contracts/texts.json";
 import * as React from "react";
 import {
   ChevronLeft,
@@ -25,6 +27,7 @@ import { useVisibleClock } from "@/lib/refreshable";
 import { AccessRow, DirectoryOptions, type PeopleFilter } from "@/components/AccessRow";
 import { approvalsOf } from "@/lib/access";
 import { numberFormat } from "@/lib/api";
+import { optionsOf } from "@/lib/choices";
 import { EFFORT_LABELS, EFFORT_LEVELS } from "@/lib/effort";
 import { contextShare } from "@/lib/runWords";
 import { cn } from "@/lib/utils";
@@ -243,7 +246,7 @@ export function WhitelistView({
     const cleaned = provider === "discord" ? cleanDiscordInput(account) : account.trim();
     if (!cleaned) {
       setFormHint(
-        provider === "google" ? "Enter a Google email address." : "Enter a numeric Discord user ID.",
+        provider === "google" ? "Enter a Google email address." : wording.discord,
       );
       return;
     }
@@ -378,12 +381,7 @@ export function WhitelistView({
                       compact
                       ariaLabel="Account provider"
                       value={provider}
-                      options={
-                        [
-                          { value: "google", label: "Google email" },
-                          { value: "discord", label: "Discord ID" },
-                        ] as const
-                      }
+                      options={optionsOf(share_provider)}
                       onSelect={(next) => {
                         if (submitting) return;
                         setProvider(next);
@@ -619,12 +617,7 @@ export function MobileOptionsDialog({
               compact
               ariaLabelledBy="sheet-resp-label"
               value={responseMode}
-              options={
-                [
-                  { value: "streamed", label: "Streamed" },
-                  { value: "blocks", label: "Blocks" },
-                ] as const
-              }
+              options={optionsOf(web_setting.responseMode)}
               onSelect={onChangeResponseMode}
             />
           </div>
@@ -632,7 +625,7 @@ export function MobileOptionsDialog({
           <div className="grid gap-1.5">
             <span id="sheet-follow" className="setting-name">Speaking during a reply</span>
             <SlidingSegmentGroup compact ariaLabelledBy="sheet-follow" value={busyMode} onSelect={onBusyModeChange}
-              options={[{ value: "steer", label: "Steer" }, { value: "queue", label: "Queue" }]} />
+              options={optionsOf(web_setting.busySendMode)} />
           </div>
 
         </div>

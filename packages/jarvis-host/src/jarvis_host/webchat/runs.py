@@ -17,6 +17,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, BinaryIO, Self
 
+from jarvis import contract
 from jarvis.posixutil import O_DIRECTORY, O_NOFOLLOW, flock_exclusive
 from jarvis_host.webchat.wire import clean_todos
 
@@ -31,12 +32,12 @@ MEMORY_BYTES = 4 * 1024 * 1024  # the newest events kept in memory
 FILE_BYTES = 64 * 1024 * 1024  # a run's event file; past it only the events that matter go in
 ESSENTIAL_BYTES = 16 * 1024 * 1024  # what those may add, so a worker that spams them is bounded
 SUBSCRIBER_BYTES = 8 * 1024 * 1024  # what a page may lag behind before it is let go
-TERMINAL = frozenset({"done", "stopped", "error"})
+TERMINAL = frozenset(contract.CHOICES["run_end"])
 LIVE_ONLY = frozenset({"audio", "ping"})  # not numbered, not kept: heard now or never
-ESSENTIAL = frozenset({*TERMINAL, "started", "queued", "mode", "todos", "context", "resumed"})
+ESSENTIAL = frozenset({*TERMINAL, "started", "queued", "todos", "context", "resumed"})
 PING_S = 5.0
 BUSY_ELSEWHERE = "Jarvis is working in another chat. Your message will send when it finishes."
-NO_RUN = "No run is going on in this chat."
+NO_RUN: str = contract.TEXTS["run"]["none"]
 RESTARTING = "Jarvis is restarting. Try again in a moment."
 
 
@@ -190,12 +191,12 @@ class Run:
                 kind = "progress"
                 values = {"phase": "generating"}
             if kind in LIVE_ONLY:
-                line = _line({"type": kind, **values})
+                line = event_line({"type": kind, **values})
             else:
                 if kind == "started" and isinstance(values.get("title"), str):
                     self.title = str(values["title"])
                 self.seq += 1
-                line = _line({"type": kind, "seq": self.seq, **values})
+                line = event_line({"type": kind, "seq": self.seq, **values})
                 self._keep(self.seq, line)
                 self._persist(line, kind)
                 if kind in TERMINAL and not self.finished:
@@ -348,7 +349,8 @@ class Run:
             self.file.with_suffix(".cursor").unlink(missing_ok=True)
 
 
-def _line(payload: dict[str, object]) -> bytes:
+def event_line(payload: dict[str, object]) -> bytes:
+    """Write one event as a page reads it (`contracts/messages.json`)."""
     return json.dumps(payload, ensure_ascii=False).encode() + b"\n"
 
 
@@ -375,7 +377,7 @@ def _file_events(file: Path) -> Iterator[tuple[int, bytes]]:
                 if _provisional(event.get("type"), event.get("accepted")):
                     # Older journals contain replaceable text. Keep the sequence
                     # cursor even when no words are safe to replay.
-                    yield seq, _line({"type": "progress", "phase": "generating", "seq": seq})
+                    yield seq, event_line({"type": "progress", "phase": "generating", "seq": seq})
                 else:
                     yield seq, raw
 

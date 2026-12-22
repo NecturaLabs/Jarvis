@@ -12,6 +12,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx
+import messages
 import pytest
 from PIL import Image
 
@@ -94,7 +95,10 @@ def site(tmp_path: Path) -> Iterator[tuple[ChatService, _Worker, str]]:
 def _post(origin: str, path: str, body: Mapping[str, object], token: str = "") -> httpx.Response:
     headers = {"Origin": origin, **({"Cookie": f"{SESSION_COOKIE}={token}"} if token else {})}
     with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
-        return client.post(path, json=body, headers=headers)
+        answer = client.post(path, json=body, headers=headers)
+    if path in messages.MESSAGES["answer"] and answer.status_code == 200:
+        assert not messages.problem("answer", path, answer.json())
+    return answer
 
 
 def _until(check: Callable[[], object], what: str = "the condition") -> None:

@@ -1,3 +1,4 @@
+import { todo as limits } from "@contracts/limits.json";
 import { describe, expect, test } from "bun:test";
 import { currentTask, normalizeTodos, pinnedTodos, todoListKey, todoProgress } from "../src/lib/todos";
 
@@ -28,7 +29,7 @@ describe("a run's todo list from the stream", () => {
 
   test("keeps the list to a size a phone can show", () => {
     const many = Array.from({ length: 80 }, (_, i) => ({ content: `Task ${i}`, status: "pending" }));
-    expect(normalizeTodos(many)).toHaveLength(50);
+    expect(normalizeTodos(many)).toHaveLength(limits.items);
   });
 });
 

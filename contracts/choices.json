@@ -1,0 +1,200 @@
+{
+  "effort": {
+    "none": "None",
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High"
+  },
+  "time_format": {
+    "12h": "12-hour",
+    "24h": "24-hour"
+  },
+  "number_format": {
+    "comma": "Comma (1,234.5)",
+    "dot": "Dot (1.234,5)",
+    "none": "None (1234.5)"
+  },
+  "while_working": {
+    "steer": "Steer this turn",
+    "queue": "Queue for the next turn"
+  },
+  "todo_status": {
+    "pending": {},
+    "in_progress": {},
+    "completed": {}
+  },
+  "step_outcome": {
+    "done": "Done",
+    "failed": "Failed",
+    "blocked": "Not run",
+    "stopped": "Stopped",
+    "unconfirmed": "Not confirmed"
+  },
+  "run_end": {
+    "done": {},
+    "stopped": {},
+    "error": {}
+  },
+  "usage_tier": {
+    "T0": {},
+    "T1": {},
+    "T2": {},
+    "T3": {}
+  },
+  "artifact_category": {
+    "research": "Research",
+    "plans": "Plans",
+    "code": "Code",
+    "html": "HTML",
+    "notes": "Notes"
+  },
+  "artifact_kind": {
+    "markdown": "Markdown",
+    "html": "HTML",
+    "code": "Code"
+  },
+  "artifact_share": {
+    "private": "Only you",
+    "public": "Anyone with the link",
+    "whitelist": "People you choose"
+  },
+  "share_provider": {
+    "google": "Google email",
+    "discord": "Discord ID"
+  },
+  "site_visibility": {
+    "private": "Only you, while signed in",
+    "public": "Anyone with the link"
+  },
+  "web_setting": {
+    "theme": {
+      "system": "System",
+      "light": "Light",
+      "dark": "Dark"
+    },
+    "textSize": {
+      "default": "Default",
+      "lg": "Large",
+      "xl": "Larger"
+    },
+    "responseMode": {
+      "streamed": "Streamed",
+      "blocks": "Blocks"
+    },
+    "busySendMode": {
+      "steer": "Steer",
+      "queue": "Queue"
+    },
+    "timeFormat": {
+      "12h": "4:54 PM",
+      "24h": "16:54"
+    }
+  },
+  "web_switch": {
+    "highContrast": false,
+    "reduceMotion": false,
+    "relaxedSpacing": false,
+    "underlineLinks": false,
+    "notifications": false,
+    "handsFree": false
+  },
+  "picture_type": {
+    "image/png": [
+      "png"
+    ],
+    "image/jpeg": [
+      "jpg",
+      "jpeg"
+    ],
+    "image/webp": [
+      "webp"
+    ],
+    "image/gif": [
+      "gif"
+    ],
+    "image/bmp": [
+      "bmp"
+    ]
+  },
+  "reply_picture_type": [
+    "image/png",
+    "image/jpeg"
+  ],
+  "document_type": [
+    "pdf",
+    "docx",
+    "xlsx"
+  ],
+  "code_extension": {
+    "bash": "sh",
+    "c": "c",
+    "cpp": "cpp",
+    "c++": "cpp",
+    "css": "css",
+    "diff": "diff",
+    "go": "go",
+    "html": "html",
+    "java": "java",
+    "javascript": "js",
+    "js": "js",
+    "json": "json",
+    "jsx": "jsx",
+    "markdown": "md",
+    "md": "md",
+    "php": "php",
+    "py": "py",
+    "python": "py",
+    "rb": "rb",
+    "ruby": "rb",
+    "rs": "rs",
+    "rust": "rs",
+    "sh": "sh",
+    "shell": "sh",
+    "sql": "sql",
+    "svg": "svg",
+    "toml": "toml",
+    "ts": "ts",
+    "tsx": "tsx",
+    "typescript": "ts",
+    "xml": "xml",
+    "yaml": "yaml",
+    "yml": "yaml"
+  },
+  "kind_extension": {
+    "markdown": [
+      "md",
+      "markdown"
+    ],
+    "html": [
+      "html",
+      "htm"
+    ]
+  },
+  "site_hours": {
+    "1": "1 hour",
+    "6": "6 hours",
+    "12": "12 hours",
+    "24": "1 day",
+    "48": "2 days",
+    "72": "3 days"
+  },
+  "device_code_letter": "BCDFGHJKLMNPQRSTVWXZ",
+  "gateway_error": [
+    "not_found",
+    "invalid_request",
+    "invalid_token",
+    "terms",
+    "paused",
+    "usage_limit",
+    "busy",
+    "upstream"
+  ],
+  "sign_in_error": [
+    "authorization_pending",
+    "slow_down",
+    "access_denied",
+    "expired_token",
+    "invalid_grant",
+    "unsupported_grant_type"
+  ]
+}

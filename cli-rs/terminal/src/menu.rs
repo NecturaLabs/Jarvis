@@ -1,11 +1,13 @@
 //! Menus use the same event loop as the draft. In particular, no nested stdin
 //! reader can inherit keystrokes that preceded an approval.
+
 use crate::{
     field,
     history::clock,
     text::{Ink, Row, cells, clean, diff_ink, fit},
 };
 use crossterm::event::{KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers as M};
+use jarvis_contracts::{CHOICES, TEXTS};
 use serde_json::{Value, json};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -200,7 +202,7 @@ impl Picker {
             if labels.len() < 3 {
                 return None;
             }
-            labels.push("Describe what you want instead…".into());
+            labels.push(const { TEXTS.at("question").at("own_answer").words() }.into());
             group.pending.push_back((title.to_owned(), labels));
         }
         let (title, labels) = group.pending.pop_front()?;
@@ -765,24 +767,12 @@ impl Config {
         let (_, key, command) = SETTINGS[i];
         let now = jiff::Zoned::now();
         let choices = match key {
-            "effort" => vec![
-                ("none", "none"),
-                ("low", "low"),
-                ("medium", "medium"),
-                ("high", "high"),
-            ],
+            "effort" => jarvis_contracts::EFFORTS.to_vec(),
             "voice" if data["no_voice"] == true => vec![],
             "voice" => vec![("off", "Off"), ("on", "On")],
-            "time_format" => vec![("12h", "12-hour"), ("24h", "24-hour")],
-            "number_format" => vec![
-                ("comma", "Comma (1,234.5)"),
-                ("dot", "Dot (1.234,5)"),
-                ("none", "None (1234.5)"),
-            ],
-            "while_working" => vec![
-                ("steer", "Steer this turn"),
-                ("queue", "Queue for the next turn"),
-            ],
+            "time_format" => CHOICES.at("time_format").pairs::<2>().to_vec(),
+            "number_format" => CHOICES.at("number_format").pairs::<3>().to_vec(),
+            "while_working" => CHOICES.at("while_working").pairs::<2>().to_vec(),
             "spotify" if data["spotify_linked"] == true => vec![
                 ("status", "Check connection"),
                 ("logout", "Disconnect Spotify"),

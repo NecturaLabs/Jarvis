@@ -17,6 +17,8 @@ from collections.abc import Callable, MutableMapping
 from dataclasses import dataclass, field
 from typing import cast
 
+from jarvis import contract
+
 log = logging.getLogger(__name__)
 
 type Table = MutableMapping[str, object]
@@ -143,10 +145,8 @@ def file_version(raw: Table) -> int:
         msg = f"schema_version {version!r} is not a version number"
         raise MigrationError(msg)
     if version > SCHEMA_VERSION:
-        msg = (
-            f"schema_version {version} was written by a newer Jarvis (this one reads up to "
-            f"{SCHEMA_VERSION}); update Jarvis or restore the backup kept beside the file"
-        )
+        newer = contract.TEXTS["settings"]["newer"]
+        msg = newer.format(version=version, newest=SCHEMA_VERSION)
         raise MigrationError(msg)
     return version
 

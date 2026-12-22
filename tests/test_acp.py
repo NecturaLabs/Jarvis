@@ -2318,7 +2318,7 @@ def test_a_kept_sessions_settings_in_the_format_before_versions_still_load(tmp_p
 pytestmark = pytest.mark.usefixtures("host_namespace")
 
 
-def test_acp_short_names_and_effort_capitalization() -> None:
+def test_acp_short_names() -> None:
     assert (
         acp.ModelChoice("normal", "Example4 Tri Teacher V3", "General", "low").name == "Example 4"
     )
@@ -2327,5 +2327,3 @@ def test_acp_short_names_and_effort_capitalization() -> None:
         == "CodeModel 3.5"
     )
     assert acp.ModelChoice("normal", "example-model-a", "General", "low").name == "example-model-a"
-    assert acp.effort_label("extra high") == "Extra High"
-    assert acp.effort_label("xhigh") == "Extra High"

@@ -9,6 +9,7 @@ mod office;
 #[cfg(target_os = "linux")]
 mod raster;
 
+use jarvis_contracts::TEXTS;
 use matches::{Counts, Field};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -213,7 +214,8 @@ pub fn execute_checked(
             json!({"ok":false,"reason":"cancelled","text":"Document change cancelled. Stop."})
         }
         Err(_) => {
-            json!({"ok":false,"reason":"invalid","text":"No verified copy. Check format, field matches, limits and source. Stop without shell fallback or sharing contents."})
+            const UNVERIFIED: &str = TEXTS.at("document").at("unverified").words();
+            json!({"ok":false,"reason":"invalid","text":UNVERIFIED})
         }
     }
 }

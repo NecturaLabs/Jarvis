@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from jarvis import contract
 from jarvis.artifacts import MAX_ARTIFACT_BYTES, artifact_extension, slugify, validate_artifact_path
 from jarvis.client import document_tools, documents, office, pdf
 from jarvis.grounding import workspace_source
@@ -226,7 +227,7 @@ def _check_replacement(old: bytes, find: str, content: str) -> None:
         and content.endswith(suffix)
         and len(content) >= len(prefix) + len(suffix)
     ):
-        msg = "Content repeats the surrounding file. Send only the replacement for find."
+        msg = contract.TEXTS["edit"]["repeats_file"]
         raise OperationRefusedError(msg, category="invalid")
 
 

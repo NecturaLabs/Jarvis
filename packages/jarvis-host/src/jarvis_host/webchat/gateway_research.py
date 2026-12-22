@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, replace
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
 
+from jarvis import contract
 from jarvis.client.research import ROUTES, lookup_schema
 from jarvis.config import Config, ResearchConfig
 from jarvis.operations import ArgumentError, OperationError, validate_args
@@ -86,17 +87,20 @@ class ResearchGateway:
         exchange.answer(HTTPStatus.OK, {"ok": result.ok, "text": result.text[:32_000]})
 
 
+_FAILURE: Final = contract.TEXTS["web_failure"]  # the client decides by these what to try next
+
+
 def _reason(exc: Exception) -> str:
     """Only fixed explanations cross accounts. Never send upstream or network diagnostics."""
     cause = exc.__cause__
     if isinstance(cause, RedditBusyError):
         return f"Reddit archive is busy. Try again in {cause.seconds} seconds."
     if isinstance(cause, RedditUnavailableError):
-        return "Reddit archive is unavailable. Use indexed results and note any missing comments."
+        return _FAILURE["reddit"]
     if str(exc) == "the Reddit archive does not have that thread yet":
-        return "Reddit thread is not archived yet. Check indexed results for this post."
+        return _FAILURE["reddit_thread"]
     if isinstance(cause, SearchUnavailableError):
-        return "Search is unavailable right now. Use any results already retrieved."
+        return _FAILURE["search"]
     return _page_reason(cause)
 
 
@@ -104,11 +108,11 @@ def _page_reason(cause: BaseException | None) -> str:
     if isinstance(cause, ChallengeError):
         return "A browser challenge replaced this page. It was not read. Use another source."
     if isinstance(cause, NoTextError):
-        return "This page has no readable text. Try another source."
+        return _FAILURE["no_text"]
     if isinstance(cause, PageError):
         if cause.status == HTTPStatus.FORBIDDEN:
-            return "The site refused this page (HTTP 403). Use another source."
+            return _FAILURE["refused"]
         if cause.status:
             return f"The page returned HTTP {cause.status}."
         return "The page could not be opened. Check that it is a public web address."
-    return "Could not complete the web lookup. Check the query or public URL."
+    return _FAILURE["lookup"]

@@ -1,3 +1,4 @@
+import { question } from "@contracts/texts.json";
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -93,7 +94,7 @@ export function Clarification({ questions, send, reply, blocked }: {
             {own && <p className="mt-1 rounded-lg border border-border bg-accent-tint px-3 py-2 [overflow-wrap:anywhere]">{chosen}</p>}
             {!settled && <input name={`text${i}`} value={custom[i] ?? ""} maxLength={1000}
               onChange={event => setCustom({ ...custom, [i]: event.target.value })}
-              aria-label={`Describe your own answer to ${title}`} placeholder="Describe what you want instead…"
+              aria-label={`Describe your own answer to ${title}`} placeholder={question.own_answer}
               className="mt-1 min-h-11 min-w-0 rounded-lg border border-border bg-transparent px-3" />}
           </fieldset>
         );

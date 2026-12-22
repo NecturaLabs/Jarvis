@@ -9,6 +9,7 @@ use crate::{
     matches::{self, Counts, Field},
     require,
 };
+use jarvis_contracts::TEXTS;
 use regex::Regex;
 use std::{
     collections::BTreeMap,
@@ -192,9 +193,9 @@ pub(super) fn redact(
     let units = process(&mut parts, ext, counts)?;
     let out = verify(parts, ext, Some(counts))?;
     let kind = if ext == "docx" {
-        "Word text parts. Checked stored matches."
+        const { TEXTS.at("document").at("word").words() }
     } else {
-        "sheets including hidden ones. Checked stored matches."
+        const { TEXTS.at("document").at("excel").words() }
     };
     Ok((out, units, kind))
 }

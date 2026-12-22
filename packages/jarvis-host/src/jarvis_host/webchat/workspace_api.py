@@ -61,7 +61,6 @@ class Meter:
 
     usage: UsageStore
     source: str = "web"
-    clock_time: bool = True
 
     def charge(
         self, profile: str, direction: TransferDirection, amount: int, *, count: bool = True
@@ -74,12 +73,10 @@ class Meter:
             return None
         if count:
             words, resets = self.usage.charge_transfer(
-                profile, direction, amount, source=self.source, clock_time=self.clock_time
+                profile, direction, amount, source=self.source
             )
         else:
-            words, resets = self.usage.check_transfer(
-                profile, direction, amount, clock_time=self.clock_time
-            )
+            words, resets = self.usage.check_transfer(profile, direction, amount)
         if not words:
             return None
         extra: tuple[tuple[str, str], ...] = ()

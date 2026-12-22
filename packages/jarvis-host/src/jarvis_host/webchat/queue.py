@@ -18,7 +18,7 @@ from uuid import uuid4
 
 from jarvis import config
 from jarvis_host.webchat.images import MAX_IMAGES_PER_TURN, image_id
-from jarvis_host.webchat.run_meta import request_words
+from jarvis_host.webchat.run_meta import MAX_INPUT, request_words
 from jarvis_host.webchat.runs import write_private
 from jarvis_host.webchat.store import chat_id
 
@@ -28,7 +28,6 @@ if TYPE_CHECKING:
 LOG = logging.getLogger(__name__)
 MAX_QUEUED = 20  # messages one chat may hold
 MAX_QUEUED_ALL = 40  # and the whole profile
-MAX_WORDS = 10_000  # each message, as `/api/send` takes them (`chat.MAX_INPUT`)
 VERSION = 1
 
 
@@ -363,7 +362,7 @@ def _item(raw: object) -> Queued | None:
         images is None
         or not isinstance(text, str)
         or (not text.strip() and not images)
-        or len(text) > MAX_WORDS
+        or len(text) > MAX_INPUT
     ):
         return None
     if (

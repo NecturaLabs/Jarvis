@@ -1017,8 +1017,7 @@ def test_web_compact_request_enforces_account_limit_before_activity(tmp_path: Pa
         def __init__(self, msg: str | None) -> None:
             self._msg = msg
 
-        def refusal(self, _now: float, *, clock_time: bool = False) -> str | None:
-            del clock_time
+        def refusal(self, _now: float) -> str | None:
             return self._msg
 
     class _FakeUsageStore:
