@@ -15,7 +15,7 @@ import time
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 import jarvis
 from jarvis import config, contract
@@ -346,6 +346,29 @@ class Sandbox:
                         process.wait()
                 with writing, suppress(OSError):
                     stdin.close()
+
+
+type Process = subprocess.Popen[bytes]
+
+
+def open_sandbox(command: list[str], keep: Sequence[int] = ()) -> Process:
+    """Start a sandbox whose input and output this server holds; `keep` are its open files."""
+    return subprocess.Popen(
+        command,
+        pass_fds=tuple(keep),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def ended(process: Process, seconds: float) -> None:
+    """Wait for a sandbox to end; one that takes longer than `seconds` is ended."""
+    try:
+        process.wait(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
 
 
 @contextmanager
@@ -840,21 +863,40 @@ def write_within(fd: int, data: bytes, seconds: float) -> bool:
     return True
 
 
-def _waited(events: WorkerEvents) -> float:
+def _waited(events: ReplyLines) -> float:
     """Return the seconds a request was not working: watching videos, waiting for model turns."""
     return (events.videos.spent() if events.videos else 0) + (
         events.relay.waited_s if events.relay is not None else 0.0
     )
 
 
+class ReplyLines(Protocol):
+    """What reads the lines of a sandbox: `WorkerEvents`, or the engine's (`engine_turn`)."""
+
+    @property
+    def videos(self) -> TurnVideos | None:
+        """The videos the request watches."""
+        ...
+
+    @property
+    def relay(self) -> TurnRelay | None:
+        """The model's turn the request asks for."""
+        ...
+
+    def accept(self, line: bytes) -> str | None:
+        """Accept one line and return text only on completion."""
+        ...
+
+
 def read_reply(  # ruff: ignore[too-many-parameters] - the worker's pipe and what limits it
     fd: int,
     cancelled: Callable[[], bool],
-    events: WorkerEvents,
+    events: ReplyLines,
     *,
     timeout: float,
     feed: Callable[[], None] = lambda: None,
     silent_s: float = ALIVE_S,
+    longest: int = MAX_LINE,
 ) -> str:
     """Read the worker's events from `fd` until its reply is done; return the reply.
 
@@ -867,7 +909,7 @@ def read_reply(  # ruff: ignore[too-many-parameters] - the worker's pipe and wha
         WorkspaceError: it wrote a line too long.
     """
     start = seen = time.monotonic()
-    pending = b""
+    pending = bytearray()
     relay = events.relay
     # The time a video takes to watch, or the request waits for the model's turn, is the turn's
     # waiting, as it is the request's own in the worker.
@@ -880,13 +922,16 @@ def read_reply(  # ruff: ignore[too-many-parameters] - the worker's pipe and wha
                 break  # no line, not even the heartbeat: the worker hangs
             continue
         seen = time.monotonic()
-        chunk = os.read(fd, 16384)
-        if not chunk or len(pending) > MAX_LINE:
+        chunk = os.read(fd, 65536)
+        if not chunk or len(pending) > longest:
             break
-        lines = (pending + chunk).split(b"\n")
-        pending = lines.pop()
+        pending += chunk
+        if b"\n" not in chunk:  # a long line is not copied again for each piece of it
+            continue
+        lines = bytes(pending).split(b"\n")
+        pending = bytearray(lines.pop())
         for line in lines:
-            if len(line) > MAX_LINE:
+            if len(line) > longest:
                 raise WorkspaceError
             if (reply := events.accept(line)) is not None:
                 return reply

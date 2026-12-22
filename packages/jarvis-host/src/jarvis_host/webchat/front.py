@@ -59,6 +59,14 @@ def program(settings: WebchatConfig) -> Path:
 
 def problem(path: Path) -> str:
     """Return why the program at `path` cannot be used, or "" when it can."""
+    return unusable(path, "jarvis-web", ["protocol", str(PROTOCOL)])
+
+
+def unusable(path: Path, name: str, protocol: list[str]) -> str:
+    """Return why the program `name` at `path` cannot be used here, or "" when it can.
+
+    `protocol` is how its `--version` ends when it was built from this version of Jarvis.
+    """
     if not path.is_file():
         return f"there is no program at {path}"
     try:
@@ -72,7 +80,7 @@ def problem(path: Path) -> str:
         ).stdout.split()
     except OSError, subprocess.SubprocessError, ValueError:
         return f"{path} does not run"
-    if said[:1] != ["jarvis-web"] or said[-2:] != ["protocol", str(PROTOCOL)]:
+    if said[:1] != [name] or said[-len(protocol) :] != protocol:
         return f"{path} was built from another version of Jarvis"
     return ""
 

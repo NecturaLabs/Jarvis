@@ -719,15 +719,28 @@ def _update_notes(cfg: config.Config) -> list[str]:
 
 
 def web_program_check(cfg: config.Config) -> list[tuple[bool, str, str]]:
-    """Return whether the program that is to hold Jarvis Web's address can (ADR 0070), if one is."""
-    if cfg.webchat.server != "rust":
-        return []
-    from jarvis_host.webchat import front  # ruff: ignore[import-outside-top-level] - loads the web server, which no other check needs
+    """Return whether the Rust programs Jarvis Web is set to use can be (ADR 0070, 0073)."""
+    checks: list[tuple[bool, str, str]] = []
+    build = "run cargo build --release --locked --manifest-path"
+    if cfg.webchat.server == "rust":
+        from jarvis_host.webchat import front  # ruff: ignore[import-outside-top-level] - loads the web server, which no other check needs
 
-    why = front.problem(front.program(cfg.webchat))
-    said = f": {why}, so the Python server serves alone" if why else ""
-    fix = "run cargo build --release --locked --manifest-path host-rs/Cargo.toml in the checkout"
-    return [(not why, f"Jarvis Web's Rust program{said}", fix)]
+        why = front.problem(front.program(cfg.webchat))
+        said = f": {why}, so the Python server serves alone" if why else ""
+        fix = f"{build} host-rs/Cargo.toml in the checkout"
+        checks.append((not why, f"Jarvis Web's Rust program{said}", fix))
+    listed = len(cfg.webchat.engine_accounts)
+    if cfg.webchat.engine == "rust" or listed:
+        from jarvis_host.webchat import engine  # ruff: ignore[import-outside-top-level] - as above
+
+        why = engine.problem(engine.program(cfg.webchat))
+        who = "all accounts" if cfg.webchat.engine == "rust" else f"{listed} of the accounts"
+        if cfg.webchat.engine == "rust" and listed:
+            who = f"all accounts but {listed}"
+        said = f": {why}, so the Python worker answers" if why else ""
+        fix = f"{build} cli-rs/Cargo.toml -p jarvis-engine-process in the checkout"
+        checks.append((not why, f"The Rust engine answers {who} in Jarvis Web{said}", fix))
+    return checks
 
 
 def doctor_report(args: argparse.Namespace) -> DoctorReport:

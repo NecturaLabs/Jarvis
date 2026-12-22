@@ -14,6 +14,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A Rust program, `jarvis-web`, can hold Jarvis Web's address. It serves the page's files and the public
   status and hands the rest to the Python server. It is off by default: build it and set
   `server = "rust"` under `[webchat]`.
+- The Rust engine can answer requests in Jarvis Web in place of the Python worker, for everyone or for
+  the accounts you name. It works with files, search and commands so far and is off by default
+  (`engine` and `engine_accounts` under `[webchat]`).
 - The interactive CLI shows each tool call with its command, file or address and
   the start of the result. Edits show the changed lines. Ctrl+O shows the rest. Words
   Jarvis writes between calls now appear, and the task list stays under the

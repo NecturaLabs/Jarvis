@@ -1355,14 +1355,17 @@ the hidden files under home stay shut unless you open them.
 
 `jarvisctl forget --everything` deletes everything Jarvis kept about you at once ([privacy](privacy.md#removing-it)).
 
-## `[webchat]`: the server at Jarvis Web's address
+## `[webchat]`: the programs behind Jarvis Web
 
-`jarvisctl webchat serve` reads this section when it starts ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)).
+`jarvisctl webchat serve` reads this section when it starts ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md), [ADR 0073](adr/0073-jarvis-web-on-the-rust-engine.md)).
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
 | `server` | `"python"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-web` holds the address and hands on to the Python server what it does not answer itself. Without a usable program the Python server serves alone and the log says why. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-web` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. |
+| `engine` | `"python"` | `"python"`, `"rust"` | What answers a request: the Python worker or the Rust engine. The engine has no web search, documents, sites or artifacts yet. Without a usable program the Python worker answers and the log says why. |
+| `engine_accounts` | `[]` | Google emails, Discord IDs | The accounts that get the other one, for a trial or to keep a few on the old one. |
+| `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` to start. Empty: the one built in the checkout, `cli-rs/target/release/jarvis-engine`. |
 
 ## `[testers]`: tester accounts and their limits
 

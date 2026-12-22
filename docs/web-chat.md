@@ -38,7 +38,7 @@ Jarvis Web's server is moving to Rust one group of addresses at a time
 ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). The program `jarvis-web` can hold the address
 today: it serves the page's files and `/api/status` and hands every other request to the Python
 server. Build it in the checkout, then set `server = "rust"` under `[webchat]` in the
-[configuration](configuration.md#webchat-the-server-at-jarvis-webs-address) and start the server as before:
+[configuration](configuration.md#webchat-the-programs-behind-jarvis-web) and start the server as before:
 
 ~~~sh
 cargo build --release --locked --manifest-path host-rs/Cargo.toml
@@ -49,6 +49,20 @@ program is there and fits this version of Jarvis. If the program crashes it star
 meanwhile wait. After five crashes in a minute, or without a usable program, the Python server
 serves the address alone. The log names each of these. To go back, set `server = "python"` and restart
 the server.
+
+### The Rust engine
+
+A request is answered by a Python worker or by the Rust engine, the agent of the terminal client
+([ADR 0073](adr/0073-jarvis-web-on-the-rust-engine.md)). The engine has files, search and commands so far. It has no web
+search, documents, sites or artifacts, so keep it to a test account. Build it in the checkout, name the
+account in `engine_accounts` under `[webchat]` and restart the server:
+
+~~~sh
+cargo build --release --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process
+~~~
+
+`jarvisctl doctor` checks the program and says whom it answers. To go back, empty the list and restart. Chats
+go on with either, and a request that the restart cut is finished by the program that began it.
 
 ### Discord sign-in
 

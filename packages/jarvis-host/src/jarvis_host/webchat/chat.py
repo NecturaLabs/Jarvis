@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 
     from jarvis.model import StrataModel
     from jarvis.pictures import Picture
+    from jarvis_host.webchat.engine import EngineSandbox
     from jarvis_host.webchat.sandbox import Sandbox
     from jarvis_host.webchat.site_relay import SiteRelay
     from jarvis_host.webchat.speech import Speech, StreamSpeaker
@@ -222,7 +223,7 @@ class ChatService:
 
     model: StrataModel
     slots: int = 1
-    sandbox: Sandbox | None = None
+    sandbox: Sandbox | EngineSandbox | None = None
     speech: Speech | None = None
     vision: bool = False
     images: WebImages = field(default_factory=WebImages)
@@ -1428,7 +1429,7 @@ class ChatService:
         cancelled: Callable[[], bool],
         send: Callable[..., None],
         *,
-        sandbox: Sandbox,
+        sandbox: Sandbox | EngineSandbox,
         session: str,
         pictures: Sequence[Picture],
         stats: dict[str, object],
