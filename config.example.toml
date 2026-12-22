@@ -16,7 +16,7 @@ auto = false
 server = "rust"
 program = ""
 # What answers requests there: "python", or "rust". engine_accounts get the other one.
-engine = "python"
+engine = "rust"
 engine_accounts = []
 engine_program = ""
 

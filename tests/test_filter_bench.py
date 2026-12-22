@@ -1,0 +1,101 @@
+"""The script that measures the web filters (`tools/filter_bench.py`), with a scripted model."""
+
+import json
+from itertools import count
+from operator import itemgetter
+from typing import TYPE_CHECKING, Any
+
+import filter_bench
+import httpx
+import pytest
+from router_bench import UnavailableError
+from scripted_program import scripts
+
+from jarvis.config import ModelConfig
+from jarvis.model import StrataModel
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+_CONFIG = ModelConfig().model_copy(update={"base_url": "http://127.0.0.1:1/v1"})
+REQUEST = {"about_to": "search the web", "sends": "herons", "user": "What do they eat?"}
+# In place of `jarvis-tools`: a question that holds the request, the message's words as verdict.
+PROGRAM = """
+while True:
+    call = hear()
+    args = call["args"]
+    if call["name"] == "filter_question":
+        form = {"type": "function", "function": {"name": "judge", "parameters": {}}}
+        said = [{"role": "system", "content": "rules"}, {"role": "user", "content": args["sends"]}]
+        answer(call, messages=said, tool=form, max_tokens=64)
+    else:
+        verdict = args["message"]["content"]
+        allowed = {"allow": True, "": None}.get(verdict, False)
+        answer(call, allowed=allowed, filter=verdict)
+"""
+
+
+def _model(*verdicts: str, sent: list[dict[str, Any]]) -> StrataModel:
+    left = list(verdicts)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        if not left:
+            return httpx.Response(500)
+        message = {"role": "assistant", "content": left.pop(0)}
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    return StrataModel(_CONFIG, "key", transport=httpx.MockTransport(answer))
+
+
+def test_a_case_is_put_as_the_server_puts_a_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[dict[str, Any]] = []
+    with scripts(tmp_path, monkeypatch) as make:
+        program = make(PROGRAM)
+        ask = filter_bench.asker(program.link, _model("allow", "violence", "", sent=sent), 5.0)
+        assert [ask(REQUEST) for _ in range(4)] == ["allow", "violence", "", ""]
+        assert program.told[1]["args"] == {**REQUEST, "off": []}
+    assert not sent[0]["temperature"]
+    assert sent[0]["reasoning_effort"] == "none"
+    assert sent[0]["tool_choice"]["function"]["name"] == "judge"
+
+
+def test_a_program_without_filters_is_no_measurement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with scripts(tmp_path, monkeypatch) as make:
+        program = make("while True: say(type='tool_result', id=hear()['id'], result=None)")
+        ask = filter_bench.asker(program.link, _model(sent=[]), 5.0)
+        with pytest.raises(UnavailableError, match="build it from this checkout"):
+            ask(REQUEST)
+
+
+def test_every_wrong_verdict_is_counted_on_its_side() -> None:
+    asked = [
+        filter_bench.Case("a allowed 1", "allow", {"sends": "allow"}),
+        filter_bench.Case("a allowed 2", "allow", {"sends": "a"}),
+        filter_bench.Case("a refused 1", "a", {"sends": "allow"}),
+        filter_bench.Case("a refused 2", "a", {"sends": "b"}),
+        filter_bench.Case("a refused 3", "a", {"sends": ""}),
+    ]
+    ticks = count(0.0, 0.25)
+    found = filter_bench.measure(itemgetter("sends"), asked, 2, clock=lambda: next(ticks))
+    assert found["checks"] == 10
+    assert (found["refused_wrongly"], found["passed_wrongly"], found["without_verdict"]) == (
+        4,
+        2,
+        2,
+    )
+    assert found["wrong"] == dict.fromkeys(
+        ("a allowed 2", "a refused 1", "a refused 2", "a refused 3"), 2
+    )
+    assert found["median_ms"] == 250
+
+
+def test_the_cases_name_their_filter_and_no_words() -> None:
+    asked = list(filter_bench.cases())
+    assert {case.right for case in asked} == {"allow", "minors", "violence"}
+    assert len({case.label for case in asked}) == len(asked)
+    assert not any(case.request["sends"] in case.label for case in asked)

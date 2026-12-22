@@ -1,4 +1,4 @@
-import { Check, Copy, LoaderCircle, Play, Square } from "lucide-react";
+import { Check, Copy, LoaderCircle, Play, Square } from "@/lib/icons";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 

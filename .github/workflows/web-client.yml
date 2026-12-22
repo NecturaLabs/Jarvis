@@ -17,8 +17,9 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push leaves the run of the one before: a commit lands on its own result.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   JARVIS_WEB_RELEASE_ORIGIN: ${{ vars.JARVIS_WEB_RELEASE_ORIGIN }}

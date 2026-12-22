@@ -29,7 +29,6 @@ from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Protocol
 
 from jarvis import wording
-from jarvis.jsonutil import obj
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -285,14 +284,13 @@ def hyprland_windows(timeout_s: float = HYPR_TIMEOUT_S) -> list[Window]:
     windows: list[Window] = []
     for client in clients:
         pid, title, klass = client.get("pid"), client.get("title"), client.get("class")
-        name = obj(client.get("workspace")).get("name")
         full = [client.get(key) for key in ("fullscreen", "fullscreenClient")]
         windows.append(
             Window(
                 pid if isinstance(pid, int) else 0,
                 title if isinstance(title, str) else "",
                 klass if isinstance(klass, str) else "",
-                name if isinstance(name, str) else "",
+                hyprland.workspace_of(client.get("workspace")) or "",
                 any(isinstance(f, int) and f > 0 for f in full),
                 marked_game(client),
             )

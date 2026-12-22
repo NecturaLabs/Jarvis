@@ -249,6 +249,34 @@ def test_pre_commit_runs_the_tests_silently(sandbox: Sandbox) -> None:
     assert pytest_call["pulse_server"] == "unix:/nonexistent"
 
 
+@pytest.mark.parametrize(
+    ("branch", "asked", "tested"),
+    [
+        ("feature/part", "github", False),
+        ("feature/part", "", True),
+        ("dev", "github", True),
+        ("", "github", True),  # a landing is committed without a branch
+    ],
+)
+def test_pre_commit_leaves_the_tests_to_github_only_on_a_topic_branch_that_asks(
+    sandbox: Sandbox, branch: str, asked: str, *, tested: bool
+) -> None:
+    sandbox.stage("tests/test_first.py")
+    sandbox.git("commit", "-q", "-m", "base")
+    sandbox.git("switch", "-q", *(("-c", branch) if branch else ("--detach",)))
+    sandbox.stage("tests/test_next.py")
+    sandbox.env["JARVIS_TESTS"] = asked
+
+    done = sandbox.run(PRE_COMMIT)
+
+    assert done.returncode == 0, done.stderr
+    expected = [PRIVATE, SELECTOR, LINT]
+    assert _uv_commands(sandbox) == [
+        *expected,
+        *([[*PYTEST, "tests/test_next.py"]] if tested else []),
+    ]
+
+
 def test_pre_commit_runs_tests_for_packaged_data(sandbox: Sandbox) -> None:
     sandbox.stage("tests/test_data.py")
     test_file = sandbox.repo / "tests/test_data.py"

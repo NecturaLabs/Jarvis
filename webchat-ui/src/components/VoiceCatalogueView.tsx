@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, Loader2, Play, RotateCcw, Square } from "lucide-react";
+import { Check, Loader2, Play, RotateCcw, Square } from "@/lib/icons";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { ProfileLoadNotice } from "@/components/ui/profile-load";

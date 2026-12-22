@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowLeft, Check, Clock, Copy, Ellipsis, ListFilter, UserMinus, X } from "lucide-react";
+import { ArrowLeft, Check, Clock, Copy, Ellipsis, ListFilter, UserMinus, X } from "@/lib/icons";
 import { RowMenu } from "@/components/RowMenu";
 import { Button } from "@/components/ui/button";
 import { approvalsOf, PROVIDER_NAME, type AccessApproval } from "@/lib/access";

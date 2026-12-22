@@ -7,12 +7,16 @@ const PROGRESS: &str = "progress";
 const MAX_NOTE: usize = 8000;
 /// Bytes of file lists kept apart. What is longer counts as any other text.
 const MAX_LISTED: usize = 200_000;
-const NO_ANSWER: &str = "Jarvis gave no answer. Send the message again.";
+const NO_ANSWER: Ended = Ended {
+    code: "no_words",
+    text: "Jarvis gave no answer. Send the message again.",
+};
 
 /// Added words as the model reads them.
 pub(super) fn steered(words: &Steer, said: bool) -> Value {
     json!({"role":"user","content":notes::joined(words, said)})
 }
+const REMINDER: &str = "(Automatic reminder, not from the user. Do not mention it.)";
 /// Follows an answer the length limit cut in the middle of a call.
 pub(super) const CUT_CALL: &str = "(Automatic reminder, not from the user. Do not mention it.) Your last tool call was too long for one answer and was cut off, so nothing in it ran. Write a long file in parts: write_file with the first part, then write_file in append mode for each further part. Split a long command the same way, or put it in a file.";
 
@@ -55,7 +59,7 @@ pub(super) struct More {
 }
 impl More {
     /// What the other side allows with a result, such as for a thorough look.
-    fn allow(&mut self, more: &Value) {
+    pub(super) fn allow(&mut self, more: &Value) {
         let count = |key: &str| more[key].as_u64().unwrap_or(0).min(1_000_000) as usize;
         self.steps += count("steps");
         self.calls += count("calls");
@@ -91,6 +95,16 @@ impl Answered {
             quiet: false,
         }
     }
+}
+
+/// How often an answer goes back for the same fault. Whoever listens waits for each.
+fn tries_for(speaks: bool) -> u8 {
+    if speaks { 1 } else { 2 }
+}
+
+/// What the model reads after a call that the length limit cut.
+fn cut_call(own: Option<&str>) -> String {
+    own.map_or_else(|| CUT_CALL.to_owned(), |own| format!("{REMINDER} {own}"))
 }
 
 /// Whether this is a refusal of the engine, which says nothing in anyone else's words.
@@ -150,11 +164,15 @@ impl<H: Host> Runtime<H> {
     /// The model's answer as it is checked. Said aloud, it goes without a stock opener or offer.
     fn worded(&self, answer: &str) -> String {
         let answer = clean(answer);
-        if self.abilities.speaks {
-            crate::openers::trimmed(&claims::spoken(&answer))
-        } else {
-            answer
+        if !self.abilities.speaks {
+            return answer;
         }
+        let spoken = claims::spoken(&answer);
+        let words = crate::openers::trimmed(&spoken);
+        if words.len() < spoken.trim_end().len() {
+            let _ = self.host.audit(&json!({"event":"reply_trimmed"}));
+        }
+        words
     }
 
     /// When the request's time is up. What it waited for is not its time.
@@ -294,7 +312,10 @@ impl<H: Host> Runtime<H> {
         ensure!(
             self.deadline(limits)
                 .is_none_or(|end| self.host.instant() < end),
-            "Request timed out"
+            Ended {
+                code: "timed_out",
+                text: "Request timed out"
+            }
         );
         for report in ui.reports() {
             progress.state.outside.push(report.clone());
@@ -312,6 +333,8 @@ impl<H: Host> Runtime<H> {
         // It can have gone with a rejected answer.
         if progress.state.over && !progress.messages.iter().any(is_last) {
             let note = if looked && !last_step {
+                let enough = json!({"event":"lookups_capped","lookups":progress.state.lookups});
+                let _ = self.host.audit(&enough);
                 notes::LOOKED_ENOUGH
             } else {
                 notes::LAST
@@ -560,6 +583,8 @@ impl<H: Host> Runtime<H> {
             if looped(&so_far).is_none() {
                 *continuation = so_far;
                 *continuations += 1;
+                let on = json!({"event":"answer_went_on","part":*continuations});
+                let _ = self.host.audit(&on);
                 // Going on takes no step that the work needs.
                 *step -= 1;
                 return Ok(None);
@@ -580,15 +605,22 @@ impl<H: Host> Runtime<H> {
                 return self.give_up(progress).map(Some);
             }
             ensure!(
-                *cuts < 2 && !last_step,
-                "A file or command was too long to write in one answer. Ask for it in smaller parts."
+                *cuts < tries_for(speaks) && !last_step,
+                Ended {
+                    code: "call_cut",
+                    text: "A file or command was too long to write in one answer. Ask for it in smaller parts."
+                }
             );
             *cuts += 1;
             if let Some(at) = rejected.take() {
                 messages.truncate(at);
             }
             *rejected = Some(messages.len());
-            messages.push(json!({"role":"user","content":CUT_CALL}));
+            let name = msg["tool_calls"].as_array().and_then(|calls| calls.last());
+            let name = name.and_then(|call| call["function"]["name"].as_str());
+            let note = cut_call(name.and_then(|name| self.given.cut(name)));
+            messages.push(json!({"role":"user","content":note}));
+            self.sent_back("cut_call");
             return Ok(None);
         }
         if acted {
@@ -627,6 +659,7 @@ impl<H: Host> Runtime<H> {
             if may_guess && guessed(&text, &body["messages"]).is_some() {
                 state.guess_asked = true;
                 state.must_look = true;
+                self.sent_back("unlooked");
                 return Ok(None);
             }
             if let Some(note) = unlooked.note(&text) {
@@ -637,10 +670,13 @@ impl<H: Host> Runtime<H> {
                 *rejected = Some(messages.len());
                 messages.push(json!({"role":"assistant","content":text}));
                 messages.push(json!({"role":"user","content":note}));
+                self.sent_back("unlooked");
                 return Ok(None);
             }
-            // Now and then the model stops before it says or calls anything.
-            if text.trim().is_empty() && *blanks < 2 && !last_step {
+            // Now and then the model stops before it says or calls anything. After an action that
+            // went well a voice says so at once.
+            let done = speaks && guard.went_well();
+            if text.trim().is_empty() && *blanks < tries_for(speaks) && !last_step && !done {
                 *blanks += 1;
                 if rejected.is_none() {
                     *rejected = Some(messages.len());
@@ -654,7 +690,7 @@ impl<H: Host> Runtime<H> {
                 }
                 let words = guard.wordless();
                 let words = words.or_else(|| state.over.then(|| cut_short(guard)));
-                let words = words.context(NO_ANSWER)?;
+                let words = words.ok_or(NO_ANSWER)?;
                 return Ok(Some(Answered::new(words, messages.len())));
             }
             self.check_limits(state, intent_words, last_step, cancel, ui);
@@ -684,13 +720,15 @@ impl<H: Host> Runtime<H> {
                         quiet: false,
                     }));
                 }
-                Err(correction) if *corrections < 2 && !last_step => {
+                Err(correction) if *corrections < tries_for(speaks) && !last_step => {
                     *corrections += 1;
                     *rejected = Some(messages.len());
                     messages.extend(second_try(&draft, &correction));
+                    self.sent_back("claim");
                     return Ok(None);
                 }
                 Err(_) => {
+                    self.replaced();
                     return Ok(Some(Answered::new(guard.caveat(&draft), messages.len())));
                 }
             }
@@ -711,6 +749,18 @@ impl<H: Host> Runtime<H> {
             }
         }
         self.run_calls(progress, &schemas, base, &HashMap::new(), cancel, ui)
+    }
+
+    /// Note that an answer was no answer yet, and why. The audit has no words of it.
+    fn sent_back(&self, why: &str) {
+        let _ = self
+            .host
+            .audit(&json!({"event":"answer_sent_back","why":why}));
+    }
+
+    /// Note that the model said again what nothing shows, so its words were changed.
+    fn replaced(&self) {
+        let _ = self.host.audit(&json!({"event":"answer_replaced"}));
     }
 
     /// What an answer may not say yet, where programs can be opened. Someone heard in PC audio does
@@ -750,6 +800,7 @@ impl<H: Host> Runtime<H> {
             return false;
         }
         state.guess_asked = true;
+        self.sent_back("unlooked");
         messages.pop();
         if let Some(tool) = tool {
             state.must_look = true;
@@ -838,7 +889,7 @@ impl<H: Host> Runtime<H> {
                 break;
             }
             let mut args = self.arguments(name, call);
-            if !validate(schemas, name, &mut args)
+            if !(validate(schemas, name, &mut args) || self.given.amounts_fit(name, &args))
                 || state.made(name, &args)
                 || group.iter().any(|(n, a)| n == name && *a == args)
             {
@@ -1020,7 +1071,8 @@ impl<H: Host> Runtime<H> {
                 && Turn::counts_call(name, self.host.unrestricted(name));
             spent |= refused;
             let mut args = self.arguments(name, call);
-            let allowed = !stopped && !refused && validate(schemas, name, &mut args);
+            let fits = validate(schemas, name, &mut args) || self.given.amounts_fit(name, &args);
+            let allowed = !stopped && !refused && fits;
             let vetoed = state.vetoed(name);
             // Counted as made even if its result is unknown, so the same action is refused.
             let fresh = (kept.is_some() || allowed && !vetoed)
@@ -1119,14 +1171,18 @@ impl<H: Host> Runtime<H> {
                         Ok(answer) => {
                             return Ok(Some(Answered::new(answer, messages.len() - 1)));
                         }
-                        Err(correction) if *corrections < 2 && !last_step => {
+                        Err(correction)
+                            if *corrections < tries_for(self.abilities.speaks) && !last_step =>
+                        {
                             *corrections += 1;
                             messages.pop();
                             *rejected = Some(messages.len());
                             messages.extend(second_try(&draft, &correction));
+                            self.sent_back("claim");
                             return Ok(None);
                         }
                         Err(_) => {
+                            self.replaced();
                             let words = guard.caveat(&draft);
                             return Ok(Some(Answered::new(words, messages.len() - 1)));
                         }
@@ -1134,7 +1190,7 @@ impl<H: Host> Runtime<H> {
                 }
                 if tools.len() == 1 {
                     if state.wordless {
-                        let words = guard.wordless().context(NO_ANSWER)?;
+                        let words = guard.wordless().ok_or(NO_ANSWER)?;
                         return Ok(Some(Answered::new(words, messages.len() - 1)));
                     }
                     state.wordless = true;
@@ -1214,6 +1270,9 @@ impl<H: Host> Runtime<H> {
             if fresh {
                 state.file_revision(&|path| self.host.revision_key(path), name, &args, &result);
             }
+            if result["ok"] == true {
+                state.worked(name, &args);
+            }
             let call_stagnant = state.stagnant(kind, &args, &result);
             rejected_batch &= call_stagnant;
             let web_hint = state.web_retry_hint(kind, &args, &result, call_stagnant);
@@ -1232,6 +1291,7 @@ impl<H: Host> Runtime<H> {
                 }
             }
             state.note_lint(kind, &args, &result);
+            state.unlinted &= self.abilities.lints;
             let ok = result["ok"] == true;
             if ok && self.given.acts(name) {
                 state.actions.push(name.to_owned());
@@ -1244,6 +1304,11 @@ impl<H: Host> Runtime<H> {
                 }
             }
             state.observe(name, &result, fresh, limits.last(step));
+            if defined.is_some() && result["retry"] == true {
+                state.forget_call(name, &args);
+            }
+            // The other side saw that the work goes nowhere: only its answer is left.
+            spent |= defined.is_some() && result["last"] == true;
             if defined.is_some() {
                 let web = result["origin"]
                     .as_str()
@@ -1275,13 +1340,15 @@ impl<H: Host> Runtime<H> {
             }
             let raw_text = result["text"].as_str().unwrap_or("Tool failed");
             let length = raw_text.chars().count();
-            let long = kind == "run_command" && length > COMMAND_CHARS;
-            let persisted_path = if long || result["model_text"].is_null() && length > 20000 {
+            let room = self.host.settings().result_chars;
+            let most = room.min(COMMAND_CHARS); // of a command
+            let long = kind == "run_command" && length > most;
+            let persisted_path = if long || result["model_text"].is_null() && length > room {
                 self.host.persist_output(uid, raw_text)
             } else {
                 None
             };
-            let mut content = raw_text.chars().take(20000).collect::<String>();
+            let mut content = raw_text.chars().take(room).collect::<String>();
             if own_refusal(&result) {
                 content = notes::named(&content, &self.abilities.person);
             }
@@ -1389,7 +1456,7 @@ impl<H: Host> Runtime<H> {
             if let Some(model) = result["model_text"].as_str() {
                 content = model.to_owned();
                 if long {
-                    content = summary::cut(model, COMMAND_CHARS);
+                    content = summary::cut(model, most);
                     content.push_str(saved.as_deref().unwrap_or_default());
                 }
                 if kind == "read_file" && ok {
@@ -1442,9 +1509,17 @@ impl<H: Host> Runtime<H> {
         } else {
             0
         };
+        let idle = self.host.settings().idle_answers;
+        if state.stalls(idle) {
+            let made = state.made.len();
+            self.host
+                .audit(&json!({"event":"no_progress","calls":state.idle,"made":made}))?;
+        }
         if spent {
             state.over = true;
             messages.push(json!({"role":"user","content":notes::LAST}));
+        } else if state.stalled {
+            messages.push(json!({"role":"user","content":notes::stalled(state.idle)}));
         } else if state.report_only() {
             messages.push(json!({"role":"user","content":notes::NO_EVIDENCE}));
         }
@@ -1508,6 +1583,11 @@ impl<H: Host> Runtime<H> {
         }
         let mut words = if state.over {
             cut_short(guard)
+        } else if state.stalled {
+            format!(
+                "I stopped because my last steps made nothing new. {}",
+                guard.fallback()
+            )
         } else {
             guard.fallback()
         };
@@ -1574,7 +1654,7 @@ impl Limits {
     fn lookups_left(&self, state: &Turn) -> Option<usize> {
         (self.lookups > 0).then(|| self.lookups.saturating_sub(state.lookups))
     }
-    fn last(&self, step: usize) -> bool {
+    pub(super) fn last(&self, step: usize) -> bool {
         !self.unlimited && step + 1 >= self.steps
     }
 }

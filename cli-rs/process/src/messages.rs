@@ -270,6 +270,10 @@ pub struct Start {
     /// Ask the other side before each edit and command here (`check`).
     #[serde(default)]
     pub checks: bool,
+    /// What the user's settings keep from every tool here. A name counts wherever it stands on the
+    /// way to a file, a path is absolute, and both may hold `*`, `?` and `[a-c]`.
+    #[serde(default)]
+    pub shut: Shut,
     /// Where the user is, such as `Europe/Paris`.
     #[serde(default)]
     pub timezone: Option<String>,
@@ -288,6 +292,13 @@ pub struct Ran {
     pub result: Map<String, Value>,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Shut {
+    pub names: Vec<String>,
+    pub paths: Vec<String>,
+}
+
 /// `Settings` as a message carries it. What is missing keeps the engine's default.
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -301,6 +312,8 @@ pub struct Limits {
     max_seconds: Option<u64>,
     max_steps: Option<usize>,
     max_tool_calls: Option<usize>,
+    no_progress_calls: Option<usize>,
+    tool_text_chars: Option<usize>,
     max_lookups: Option<usize>,
     compact_percent: Option<usize>,
     memory_tokens: Option<usize>,
@@ -330,6 +343,10 @@ impl Limits {
             max_time: seconds(self.max_seconds, base.max_time),
             max_steps: self.max_steps.unwrap_or(base.max_steps),
             max_tool_calls: self.max_tool_calls.unwrap_or(base.max_tool_calls),
+            idle_answers: self.no_progress_calls.or(base.idle_answers),
+            result_chars: self
+                .tool_text_chars
+                .map_or(base.result_chars, |n| n.clamp(500, 200_000)),
             max_lookups: self.max_lookups.unwrap_or(base.max_lookups),
             compact_percent: self.compact_percent.unwrap_or(base.compact_percent),
             memory_tokens: self.memory_tokens.or(base.memory_tokens),

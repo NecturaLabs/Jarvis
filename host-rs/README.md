@@ -32,11 +32,13 @@ Holds Jarvis Web's address in front of the Python server
 | `api/sign_in.rs`, `oauth.rs` | Signing in and out, and what Google or Discord says of a person |
 | `api/own.rs`, `owner.rs` | What an account sees and changes of itself, and the owner's pages |
 | `api/chats.rs` | The list of chats, one chat as the page opens it, and changes to them |
+| `api/files.rs` | The workspace's files as the page lists, reads, changes and downloads them, and how much an hour allows |
+| `workspace/` | What is done to those files: lists and previews, changes, and downloads as they are or as a zip |
 | `store/` | The files of accounts: access list and sessions, computers, consent, usage, settings and chats |
-| `store/inside.rs` | A profile's folders opened without following a link |
+| `store/inside.rs` | The folders of a profile or workspace opened without following a link |
 | `shown.rs` | What is shown of a saved reply: its steps and todos, masked again |
 | `told.rs` | What the log says of each request and sign-in, as the Python server says it |
-| `words.rs`, `query.rs` | Text and queries read exactly as Python does; `program/src/pyjson.rs` writes JSON as it does |
+| `words.rs`, `query.rs` | Text and queries read exactly as Python does |
 
 `link.rs` and `packages/jarvis-host/src/jarvis_host/webchat/front.py` are the two ends of one protocol.
 Raise `PROTOCOL` in both when a message changes. The Python server refuses a program with another number
@@ -74,6 +76,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-media/src/bridge.rs` | `jarvis-tools bridge`: what runs in that sandbox and leads to the proxy |
 | `tools-media/src/download.rs` | One download into the user's folder |
 | `tools-media/src/watch.rs`, `video.rs` | One video watched: its sound, frames and facts, and what FFprobe and FFmpeg are asked |
+| `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
 | `system/src/scope.rs` | A program in a systemd scope: its time, its output and its end |
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
 
@@ -112,6 +115,21 @@ The program `jarvis-ctl`, behind the command `jarvisctl`. Nothing starts it that
 Raise `PROTOCOL` in `ctl/src/main.rs` and `settingscheck.py` when the answer changes its form. A new setting goes
 into the contract, the Python model, `docs/configuration.md` and `config.example.toml`; `tests/test_settings_definition.py` says what is missing.
 
+## `services`: the units and the model server's profile
+
+A library for `jarvisctl`, which does not use it yet: Python's `services.py` still writes these files. Both write from
+`contracts/services.json`, and answer the cases in `contracts/cases/services.json` with the same bytes.
+
+| File | Holds |
+|---|---|
+| `services/src/units.rs` | The systemd user units, how a value is written into one, and why they are as they are |
+| `services/src/profile.rs` | The profile the model server starts with: its run config with Jarvis's limits |
+| `services/src/runconfig.rs` | Strata's run config of a model, and the model's name |
+| `services/src/engine.rs` | What is installed of Strata: paths moved to the version in use, the picture reader |
+| `services/src/strata.rs`, `place.rs` | `[strata]` in both modes, and where Jarvis's files are |
+| `services/src/files.rs` | Files written whole, and private ones |
+| `services/src/python.rs` | Numbers and errors as Python writes them |
+
 ## `engine`: `jarvis-engine`
 
 Answers requests in Jarvis Web's sandboxes ([ADR 0073](../docs/adr/0073-jarvis-web-on-the-rust-engine.md)). The
@@ -126,7 +144,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --release --locked --bins --examples
 export JARVIS_WEB_PROGRAM=$PWD/target/release/jarvis-web PYTHONPATH=tests
-cd .. && uv run pytest tests/test_webchat_front.py tests/test_webchat_front_accounts.py tests/test_webchat_http3.py
+cd .. && uv run pytest tests/test_webchat_front*.py tests/test_webchat_http3.py
 uv run pytest -p front_plugin tests/test_webchat_service.py
 export JARVIS_TOOLS_RELAYED=$PWD/host-rs/target/release/examples/relayed
 uv run pytest -p rust_web_plugin tests/test_web.py tests/test_web_ops.py tests/test_web_fallbacks.py
