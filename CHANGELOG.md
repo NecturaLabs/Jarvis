@@ -1102,6 +1102,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   a twelfth of the context window at every key press.
 - The CLI refused its own game guide.
 - Token counts in the CLI no longer start with `~`.
+- CLI answers to simple questions are one short sentence, without background or closing offers.
+- The CLI's weather no longer gives a low chance of rain beside a forecast of rain.
 - The CLI's question about trusting a folder starts at the top of the window, as in Claude Code. It sat at the
   bottom of an empty one.
 - Files the CLI writes end with a line break. The last one was lost in every file.

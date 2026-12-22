@@ -112,10 +112,13 @@ fn round(value: &Value) -> Result<i64> {
         .ok_or_else(incomplete)
 }
 
-/// A missing chance is left out, never told as a dry day.
-fn rain(value: &Value) -> String {
+/// A missing chance is left out, never told as a dry day. So is a low one beside a sky that
+/// brings rain or snow: the service takes the two from different models.
+fn rain(value: &Value, sky: &Value) -> String {
+    let wet = sky.as_u64().is_some_and(|code| code >= 51);
     value
         .as_f64()
+        .filter(|chance| !wet || *chance >= 30.0)
         .map_or_else(String::new, |n| format!(", {n:.0}% chance of rain"))
 }
 
@@ -236,7 +239,10 @@ pub(crate) fn weather(
             condition(&daily["weather_code"][at]),
             round(&daily["temperature_2m_min"][at])?,
             round(&daily["temperature_2m_max"][at])?,
-            rain(&daily["precipitation_probability_max"][at]),
+            rain(
+                &daily["precipitation_probability_max"][at],
+                &daily["weather_code"][at]
+            ),
         ));
     }
     let hours = &data["hourly"];
@@ -250,7 +256,10 @@ pub(crate) fn weather(
             hour.strftime("%A %H:%M"),
             round(&hours["temperature_2m"][at])?,
             condition(&hours["weather_code"][at]),
-            rain(&hours["precipitation_probability"][at]),
+            rain(
+                &hours["precipitation_probability"][at],
+                &hours["weather_code"][at]
+            ),
         ));
     }
     lines.push("Source: Open-Meteo, https://open-meteo.com".into());
@@ -354,6 +363,18 @@ mod tests {
                 .contains(&("temperature_unit", "fahrenheit".into()))
         );
         assert!(sent[1].1.contains(&("forecast_hours", "24".into())));
+    }
+
+    #[test]
+    fn a_low_chance_never_contradicts_a_wet_sky() {
+        for (code, chance, told) in [
+            (51, json!(6), ""),
+            (61, json!(30), ", 30% chance of rain"),
+            (3, json!(6), ", 6% chance of rain"),
+            (0, Value::Null, ""),
+        ] {
+            assert_eq!(rain(&chance, &json!(code)), told, "{code} {chance}");
+        }
     }
 
     #[test]

@@ -94,7 +94,8 @@ WEATHER: dict[str, object] = {
             "name": "weather",
             "description": (
                 "The weather now and today in a city, with its local time. Never search the web "
-                "for it. Ask for more days or hours only when the user did."
+                "for it. Ask for more days or hours only when the user did. Answer in one "
+                "sentence: now, and today only where it differs."
             ),
             "parameters": {
                 "type": "object",
