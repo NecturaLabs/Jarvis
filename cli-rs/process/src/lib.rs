@@ -108,6 +108,17 @@ fn close(_beside_commands: bool) -> Result<(), Refused> {
     Ok(())
 }
 
+/// Without a folder nothing is started here, so no program may ever gain rights through this one.
+#[cfg(target_os = "linux")]
+fn gain_nothing() -> Result<(), Refused> {
+    rustix::thread::set_no_new_privs(true)
+        .map_err(|error| Refused::new("the process cannot give up gaining rights")(error.into()))
+}
+#[cfg(not(target_os = "linux"))]
+fn gain_nothing() -> Result<(), Refused> {
+    Ok(())
+}
+
 /// Not for anyone to call: a command with a network starts through this, inside its sandbox.
 #[cfg(target_os = "linux")]
 fn bridge(args: Vec<std::ffi::OsString>) -> ExitCode {
@@ -160,6 +171,9 @@ pub fn run(sources: &str) -> ExitCode {
     jarvis_log::quiet_panics("jarvis-engine");
     let place = match place(args).and_then(|place| {
         close(false)?;
+        if place.is_none() {
+            gain_nothing()?;
+        }
         if let Some(Place { folder, state, .. }) = &place {
             // Whoever starts the process with a folder lets it work there.
             jarvis_local::trust(folder, state).map_err(|text| Refused {

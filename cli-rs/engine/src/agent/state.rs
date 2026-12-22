@@ -203,7 +203,9 @@ impl Turn {
     ) {
         let kind = self.given.kind(name);
         // What a defined tool shows can change with any action.
-        let acted = result["ok"] == true && self.given.acts(name);
+        let ran =
+            result["ok"] == true || self.given.defined(name).is_some() && result["acted"] == true;
+        let acted = ran && self.given.acts(name);
         let own = digest(&format!("{name}:{args}"));
         let changed = kind == "run_command" && result["started"] == true
             || kind == "write_file" && result["ok"] == true;

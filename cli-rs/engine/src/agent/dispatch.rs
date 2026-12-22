@@ -1,5 +1,6 @@
 //! The checks before one tool call, and the call itself.
 use super::*;
+use crate::given::KEPT;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -143,7 +144,7 @@ impl<H: Host> Runtime<H> {
         if name == "todo_write" {
             return t.plan(args, ui);
         }
-        if name == "remember" {
+        if name == KEPT && self.given.defined(name).is_none() {
             if t.results_cut && args["action"] != "forget" {
                 return Ok(
                     self.blocked("Not saved: this request read more than can be compared. Ask the user to say what to remember in a message of their own."),

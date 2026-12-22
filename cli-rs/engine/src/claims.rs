@@ -271,6 +271,11 @@ impl Guard {
         }
     }
 
+    /// Whether something was done and nothing went wrong.
+    pub fn went_well(&self) -> bool {
+        self.wins > 0 && self.port.is_none() && !self.uncertain && self.missed.is_empty()
+    }
+
     /// What to say when something was done and the model has no words for it. None when nothing was.
     pub fn wordless(&self) -> Option<String> {
         if self.port.is_some() || self.uncertain {

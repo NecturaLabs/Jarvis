@@ -58,8 +58,8 @@
               "concurrent": true,
               "narrated": true,
               "partial": false,
-              "alone": null,
-              "by_effect": false,
+              "alone": null, "cut": null,
+              "by_effect": false, "clamped": [],
               "later": {
                 "argument": "query",
                 "when": {
