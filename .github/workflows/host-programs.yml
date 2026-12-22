@@ -21,7 +21,9 @@ on:
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
+      - "packages/jarvis/src/jarvis/artifacts.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
@@ -52,6 +54,7 @@ on:
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "tests/front_*.py"
+      - "tests/test_artifact*.py"
       - "tests/test_ctl_program.py"
       - "tests/rust_*.py"
       - "tests/scripted_program.py"
@@ -71,7 +74,9 @@ on:
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
+      - "packages/jarvis/src/jarvis/artifacts.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
@@ -99,6 +104,7 @@ on:
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "tests/front_*.py"
+      - "tests/test_artifact*.py"
       - "tests/test_ctl_program.py"
       - "tests/rust_*.py"
       - "tests/scripted_program.py"
@@ -164,6 +170,7 @@ jobs:
           set -euo pipefail
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_front.py \
+            tests/test_webchat_artifact_document.py \
             tests/test_webchat_front_accounts.py tests/test_webchat_front_artifacts.py \
             tests/test_webchat_front_calls.py tests/test_webchat_front_chats.py \
             tests/test_webchat_front_files.py tests/test_webchat_front_gateway.py \
@@ -178,6 +185,11 @@ jobs:
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
         run: uv run --no-sync pytest -q tests/test_ctl_program.py
+
+      - name: The artifact tools' tests, with the program writing the reports
+        env:
+          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
+        run: uv run --no-sync pytest -q -m "not local" tests/test_artifact_reports.py tests/test_artifacts.py
 
       - name: The web tools' tests, with the program at the network
         env:

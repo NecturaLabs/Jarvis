@@ -26,7 +26,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `programs.json` | The Rust programs of `host-rs/`, the files and folders they are built from, and which names inside those folders are left out. An installed Jarvis reads the new version's list before it updates, so the form of this file can only change in two steps. |
 | `media.json` | What Python and Rust share about downloading and watching videos: the limits, and the words of each answer and failure. |
 | `desktop.json` | What Python and Rust share about the desktop: the limits, how a game's window and a program's entry are told, and the words of the window list. |
-| `pages.json` | The pages that others see of a shared artifact, line by line. Each server fills in the names in braces once, with text it has already made safe. |
+| `pages.json` | The pages that others see of a shared artifact, line by line. Each server fills in the names in braces once, with text it has already made safe. `document` is what an HTML artifact may do in its frame, with the hashes of the scripts that may run. |
 | `files.json` | What Python and Rust share about the user's files: the names that stay shut, the limits, and the words of each answer and refusal. |
 | `serious.json` | Which shell commands are serious, by the names of programs and their options, and why, in words. |
 | `filters/` | What nobody but the owner may use web access for, one file each ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)): what the filter refuses, what stays allowed, what is said on a refusal, whether it has a switch, and its cases. `host-rs/filter` has every file of the folder built in, so a new filter is a new file. The model reads `refuses` and `allows`: measure a change with `tools/filter_bench.py`. |
@@ -39,7 +39,7 @@ How each side reads them:
   `LIMITS.at("message").at("characters").whole()` is read while the client is compiled, so a name that is missing is a build error.
   Of `host-rs/`, `tools-web` reads `web.json`, `tools-spotify` `spotify.json`, `tools-media` `media.json` and
   `files.json`, `tools-pc` `files.json` and `serious.json`, `tools-desktop` `desktop.json`, `settings` `settings.json`,
-  `ctl` `jarvisctl.json`, `filter` the folder `filters/`, and `services` `services.json`. The programs of `host-rs/` carry
+  `ctl` `jarvisctl.json`, `filter` the folder `filters/`, `reports` `limits.json` and `choices.json`, and `services` `services.json`. The programs of `host-rs/` carry
   a digest of this folder without `cases/` and this file, so any other change here asks for a new build of them.
 - **Python:** `jarvis/contract.py` reads them once at import: `contract.LIMITS["message"]["characters"]`.
   The folder `contracts` beside it holds a link to each JSON file that `contract.py` reads. A new one needs its

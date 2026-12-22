@@ -5,6 +5,8 @@ use crate::{CHOICES, Json, LIMITS};
 
 pub const CATEGORIES: [&str; 5] = CHOICES.at("artifact_category").names();
 pub const KINDS: [&str; 3] = CHOICES.at("artifact_kind").names();
+/// What can be made anew: a kind of file, or a report or plan, whose page our code writes.
+pub const MADE: [&str; 4] = CHOICES.at("artifact_made").names();
 const ARTIFACT: Json = LIMITS.at("artifact");
 /// The most bytes of an artifact.
 pub const LARGEST: usize = ARTIFACT.at("bytes").whole();

@@ -39,7 +39,7 @@
       "<article class=\"artifact-markdown\">{content}</article>"
     ],
     "html": [
-      "<iframe title=\"{title}\" class=\"artifact-frame\" sandbox=\"\" srcdoc=\"{content}\"></iframe>"
+      "<iframe title=\"{title}\" class=\"artifact-frame\" sandbox=\"{rights}\" src=\"{address}\"></iframe>"
     ],
     "code": [
       "<pre class=\"artifact-code\"><code>{content}</code></pre>"
@@ -75,6 +75,26 @@
     ],
     "switch": [
       "<form method=\"post\" action=\"/artifact-auth/logout?artifact={id}\"><button type=\"submit\" class=\"artifact-gate-switch\">Sign out and try another account</button></form>"
+    ]
+  },
+  "document": {
+    "rights": [
+      "allow-scripts",
+      "allow-popups",
+      "allow-popups-to-escape-sandbox"
+    ],
+    "scripts": [
+      "sha256-zKX5OxnC72zdnlDIxm3x5ogNDp2lPoXRyVYUOfHYhI8="
+    ],
+    "policy": [
+      "default-src 'none'",
+      "style-src 'unsafe-inline'",
+      "img-src data:",
+      "font-src data:",
+      "connect-src 'none'",
+      "worker-src 'none'",
+      "form-action 'none'",
+      "base-uri 'none'"
     ]
   }
 }

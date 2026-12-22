@@ -53,7 +53,7 @@ body {
   .paper { display: none }
 }
 ::selection { color: var(--surface); background: var(--secondary) }
-#evidence td, dd, #index { font-variant-numeric: tabular-nums }
+td, dd, #index { font-variant-numeric: tabular-nums }
 a { color: var(--accent); text-underline-offset: .2em }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
 main:focus-visible, section:focus-visible { outline: none }
@@ -300,4 +300,97 @@ footer a { display: inline-flex; align-items: center; min-height: 44px }
   pre, figure, blockquote { break-inside: avoid }
   table { min-width: 0; font-size: 9pt; table-layout: fixed }
   th, td { padding: .4rem }
+}
+.highlights { margin: 1.5rem 0 0; padding: 1.25rem 0 0; border: 0; border-top: 1px solid var(--strong-rule) }
+@container (min-width: 32rem) {
+  .highlights div + div { padding-inline-start: 1.5rem; border-inline-start: 1px solid var(--strong-rule) }
+}
+.highlights dd { color: light-dark(var(--ink), var(--secondary)); font: 650 1.6rem var(--display) }
+.highlights div:first-child dd { color: light-dark(var(--ink), var(--accent)) }
+.highlights div:last-child dd { color: var(--rose) }
+.preferred { background: var(--wash) }
+.preferred small { display: block; color: var(--accent); font-size: .875rem }
+@media print {
+  .sources { break-inside: avoid }
+}
+.risks tbody th { color: var(--rose) }
+.stages { list-style: none; padding: 0; border: 1px solid var(--edge); border-radius: .75rem }
+.stages > li { margin: 0; max-width: none }
+.stages > li + li { border-top: 1px solid var(--strong-rule) }
+.stages summary {
+  display: flex; align-items: center; gap: .75rem; padding: 1rem; cursor: pointer;
+  font-weight: 650; list-style: none; border-radius: .75rem; flex-wrap: wrap;
+}
+.stages summary::-webkit-details-marker { display: none }
+.stages summary:hover { color: var(--accent) }
+.stages summary > span:first-child { flex: 1 1 14rem }
+.stages details[open] summary svg { transform: rotate(180deg) }
+.badge[data-state="Complete"] { color: var(--str) }
+.badge[data-state="Planned"] { color: var(--secondary) }
+.tasks { margin: 0; padding: 0 1rem 1rem; list-style: none }
+.tasks li { display: grid; grid-template-columns: 3.25em 1fr; gap: .5em }
+.tasks span { color: var(--muted); font-size: .875em; font-weight: 600; line-height: 1.85 }
+@media screen {
+  @container (width < 28rem) {
+    .stages summary { display: grid; grid-template-columns: 1fr auto; gap: .5rem }
+    .stages summary .badge { width: fit-content }
+    .stages summary svg { grid-area: 1 / 2 }
+    .tasks li { display: block }
+    .tasks span, .files code { display: block; width: fit-content; max-width: 100% }
+    .files code { margin-bottom: .375rem }
+  }
+}
+@media print {
+  .stages { border: 0 }
+  .stages summary { padding: .4rem 0; gap: .25rem }
+  .stages summary svg { display: none }
+  .tasks { padding: 0 0 .4rem }
+  .tasks li + li { margin-top: .125rem }
+  .stages details::details-content { content-visibility: visible }
+}
+.stages details > :not(summary, .tasks) { margin: 0; padding: 0 1rem .75rem }
+[dir="rtl"] :is(ol, ul) { padding-left: 0; padding-right: 1.5rem }
+[dir="rtl"] :is(.stages, .tasks, .legend), nav[dir="rtl"] ol { padding-right: 0 }
+[dir="rtl"] :is(th, td) { text-align: right }
+/* Charts: the bars and lines carry the colour, the words never do. */
+.chart {
+  --c0: light-dark(#257de0, #338ced); --c1: light-dark(#f47230, #e76624);
+  --c2: light-dark(#00b894, #00a888); --c3: light-dark(#f2a600, #d28e05);
+  --c4: light-dark(#ee7fac, #e24d8b); --c5: light-dark(#008a17, #0aac23);
+  border: 1px solid var(--edge); border-radius: .75rem; background: var(--elevated); padding: 1rem;
+}
+.chart figcaption { color: var(--ink); font-weight: 600 }
+.chart figcaption small { display: block; color: var(--muted); font-size: .875rem; font-weight: 500 }
+.chart .plot { overflow-x: auto; margin-top: .75rem }
+.chart svg { display: block; width: 100%; min-width: 36rem; height: auto }
+.chart text { fill: var(--muted); font: 500 12px var(--sans); font-variant-numeric: tabular-nums }
+.chart .value { fill: var(--ink); font-weight: 600 }
+.chart .grid { stroke: var(--strong-rule); stroke-width: 1 }
+.chart .axis { stroke: var(--edge); stroke-width: 1 }
+.chart .s0 { --c: var(--c0) }
+.chart .s1 { --c: var(--c1) }
+.chart .s2 { --c: var(--c2) }
+.chart .s3 { --c: var(--c3) }
+.chart .s4 { --c: var(--c4) }
+.chart .s5 { --c: var(--c5) }
+.chart .mark { fill: var(--c) }
+.chart .dot { fill: var(--c); stroke: var(--elevated); stroke-width: 2 }
+.chart .line { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round }
+.chart .area { fill: var(--c); opacity: .12 }
+.chart .slice { fill: none; stroke: var(--c); stroke-width: 40 }
+.legend { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin-top: .75rem; padding: 0; list-style: none; font-size: .875rem }
+main .legend li + li { margin-top: 0 }
+.legend li::before {
+  content: ""; display: inline-block; width: .7em; height: .7em; margin-inline-end: .45em;
+  border-radius: 2px; background: var(--c); forced-color-adjust: none;
+}
+.chart details { margin-top: .75rem }
+.chart summary { cursor: pointer; color: var(--accent); font-weight: 600; min-height: 1.75rem; width: fit-content }
+.chart .scroll { margin-top: .5rem }
+@media (forced-colors: active) { .chart svg { forced-color-adjust: none } }
+@media print {
+  .chart { break-inside: avoid }
+  .chart svg { min-width: 0 }
+  .chart summary { display: none }
+  .chart details::details-content { content-visibility: visible }
 }

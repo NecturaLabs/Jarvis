@@ -237,6 +237,7 @@ def build(api: str, out: Path, *, page: str = "", client_dir: Path | None = None
         "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
         f"connect-src 'self' {api} {api.replace('https:', 'wss:')}; "
         f"img-src 'self' blob: {AVATARS}; "
+        f"frame-src {api}/api/artifact/preview; "
         "media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
         "form-action 'self'"
     )

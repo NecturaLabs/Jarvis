@@ -211,9 +211,11 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # Changed on purpose again (2026-12-22): the voice prompt says PC audio is turned on in Jarvis's
 # settings, since the chat window it named is gone. And (2026-12-22): the chat prompt lost the rule
 # for `ask_owner`, which only that window showed.
+# Changed on purpose again (2026-12-23, ADR 0085): the chat prompt no longer calls a standalone HTML
+# page an artifact.
 _PROMPT_SHA256 = {
     "voice": "9d516d6aa9c69b7ab209c71461bc2136f040bbf2e15a10937271c7151341b852",
-    "chat": "49c147b3d7e962222d35a9de280472de45fbb290bd51b6f7a9844714223e0d81",
+    "chat": "1e12bcdc4c17cc724d08f225d90b83167618613d2a48126636cf34fd8853bc6c",
 }
 
 

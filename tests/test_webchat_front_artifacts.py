@@ -119,6 +119,22 @@ STEPS: list[tuple[str, Step]] = [
         for path in [*READ, "", "../notes.txt", "artifacts/notes/link.md", "artifacts/plans/no.md"]
     ),
     ("read nothing", get("/api/artifact", "tester")),
+    *(
+        (f"preview {what!r}", get(f"/api/artifact/preview{what}", who, extra=extra))
+        for what, who, extra in (
+            (f"?path={PAGE}", "tester", ""),
+            (f"?path={PAGE}&revision={'0' * 48}", "tester", "Sec-Fetch-Dest: iframe\r\n"),
+            (f"?path={PAGE}&revision=&a=1", "tester", "Sec-Fetch-Mode: navigate\r\n"),
+            (f"?path={PAGE}&path={PAGE}", "tester", ""),
+            (f"?path={LAUNCH}", "tester", "Sec-Fetch-Dest: iframe\r\n"),
+            (f"?path={PAGE}&a&b&c&d", "tester", ""),
+            ("?path=artifacts/html/none.html", "tester", "Sec-Fetch-Dest: document\r\n"),
+            ("", "tester", ""),
+            (f"?path={PAGE}&a=2", "owner", ""),
+            (f"?path={PAGE}&a=3", "second", ""),
+            (f"?path={PAGE}&a=4", "", ""),
+        )
+    ),
     ("read two", get(f"/api/artifact?path={LAUNCH}&path={PAGE}", "tester")),
     ("read with much", get(f"/api/artifact?path={LAUNCH}&a&b&c&d", "tester")),
     ("read for a page", get("/api/artifact", "tester", extra="Sec-Fetch-Mode: navigate\r\n")),
@@ -136,7 +152,7 @@ STEPS: list[tuple[str, Step]] = [
     ("create as 3", _change("create", _new("As 3", version=3))),
     ("create with a revision", _change("create", _new("Revised", revision=STALE))),
     ("create code", _change("create", _new("A b", kind="code", language=" Python "))),
-    ("create a page", _change("create", _new("A b", kind="html", category="html"))),
+    ("create in that folder", _change("create", _new("A b", category="html"))),
     ("create of accents", _change("create", _new("  Été à Zürich 世界  "))),
     ("create of marks", _change("create", _new("???"))),
     ("create with a long title", _change("create", _new("long " * 60))),
@@ -154,6 +170,8 @@ STEPS: list[tuple[str, Step]] = [
             {"category": ["plans"]},
             {"category": None},
             {"kind": "pdf"},
+            {"kind": "html"},
+            {"kind": "report"},
             {"kind": 1},
             {"language": 1},
             {"language": None},

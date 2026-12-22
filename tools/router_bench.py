@@ -4,15 +4,13 @@
 The same requests (`tools/router_bench_cases.json`: every operation in three phrasings, a
 spoken-style set, requests that need two groups or none, and results with an instruction planted
 in them) go through Jarvis's real agent, system prompt and tool schemas, for the voice channel
-(`[agent]`) and the chat channel (`[chat]`), offering every tool and routed. Every tool that
-would touch the PC, Spotify or the web is a stub that records the call and returns a canned
-result; `calculate`, `about_jarvis`, the shipped skills and the reminders run for real in a
-throwaway state folder. The voice's speaker is a stand-in that reads the clock, and every case
-runs with its own empty home and XDG folders, so nothing of the owner's is read or written.
-
-`--channel web` asks with the tools and instructions of Jarvis Web, on the cases the voice has no
-tools for (pictures, artifacts, the browser, the task list). What Jarvis Web's engine words
-itself, such as the answer of the task list, has Python's words here.
+(`[agent]`) and the chat channel (`[chat]`), offering every tool and routed. The `web` channel is
+Jarvis Web, with its instructions, its tools and their guarded descriptions. It always offers every
+tool, and `--thinking` is its effort. Every tool that would touch the PC, Spotify or the web is a
+stub that records the call and returns a canned result; `calculate`, `about_jarvis`, the shipped
+skills and the reminders run for real in a throwaway state folder. The voice's speaker is a stand-in
+that reads the clock, and every case runs with its own empty home and XDG folders, so nothing of the
+owner's is read or written.
 
 The model comes from `--base-url`, an OpenAI-compatible endpoint that is already running (Strata
 serves `/v1`). This never starts, stops or loads a server, and touches no service: a server that
@@ -57,31 +55,32 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import Any, Literal, cast
 from unittest import mock
 
+import httpx
 from first_audio import ENGINES_TOO_MANY, percentile
 
 from jarvis import config, efforts, paths, replyguard
 from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
 from jarvis.agent.constants import LOST, LOST_AFTER
+from jarvis.artifacts import artifact_kind
 from jarvis.audit import AuditLog
 from jarvis.jsonutil import obj, objs
 from jarvis.longterm.store import MemoryStore
-from jarvis.model import ChatModel, Delta, ModelStatus, StrataModel, Thinking
+from jarvis.model import TODAY, ChatModel, Delta, ModelStatus, StrataModel, Thinking
 from jarvis.operations import Operation, Registry, Result
 from jarvis.policy import Origin
 from jarvis.secretfile import read_api_key
-from jarvis.todos import TodoList
 from jarvis.toolgroups import CORE, GROUPS
 from jarvis.transcript import Transcript, TranscriptSearch
 from jarvis_host import app, enginelink, services
+from jarvis_host.app import files_boundary
 from jarvis_host.engineagent import EngineAgent
 from jarvis_host.osskills import OsSkill
 from jarvis_host.pc.screenshot import ScreenshotOps
 from jarvis_host.pc.watch import ScreenWatch
 from jarvis_host.pc.windows import WindowOps
-from jarvis_host.personaprompt import WEB_VIA
 from jarvis_host.schedule import JobStore, ScheduleOps
 from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
@@ -89,23 +88,18 @@ from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.voices import SET_VOICE, VoiceControl
 from jarvis_host.web import browser
 from jarvis_host.web.found import Found
-from jarvis_host.webchat import download, shell
+from jarvis_host.webchat import download, shell, worker
 from jarvis_host.webchat.proof import Proof
 from jarvis_host.webchat.site_tools import SiteTools
-from jarvis_host.webchat.worker import web_config
-
-if TYPE_CHECKING:
-    import httpx
 
 type Channel = Literal["voice", "chat", "web"]
 type ToolMode = Literal["all", "routed"]
 type Outcome = Literal["right", "wrong_tool", "wrong_args", "no_tool", "extra", "error"]
 
 CASES_FILE = Path(__file__).with_name("router_bench_cases.json")
-CHANNELS: tuple[Channel, ...] = ("voice", "chat")  # those a case names, and a run has by default
-A_MODEL = "a local model"  # what Jarvis Web calls the one that answers
-WEB: Channel = "web"  # Jarvis Web, on the cases that only a written front has the tools for
-WORKSPACE = "/workspace"  # where Jarvis Web's model sees the account's folder
+CHANNELS: tuple[Channel, ...] = ("voice", "chat", "web")
+WORKSPACE = "/workspace"  # the account's folder in Jarvis Web's sandbox
+USUAL: tuple[Channel, ...] = ("voice", "chat")  # of a case that names none
 MODES: tuple[ToolMode, ...] = ("all", "routed")
 OUTCOMES: tuple[Outcome, ...] = ("right", "wrong_tool", "wrong_args", "no_tool", "extra", "error")
 CORE_TOOLS = frozenset(CORE.tools)
@@ -334,7 +328,7 @@ def parse_case(raw: object) -> Case:
     if not turns:
         msg = f"{where}: `turns` needs at least one request"
         raise CaseError(msg)
-    channels = _texts(fields, "channels", where, default=CHANNELS)
+    channels = _texts(fields, "channels", where, default=USUAL)
     if not set(channels) <= set(CHANNELS):
         msg = f"{where}: channels must be among {list(CHANNELS)}"
         raise CaseError(msg)
@@ -386,15 +380,6 @@ def load_cases(path: Path = CASES_FILE) -> list[Case]:
     return cases
 
 
-def _has(case: Case, channel: Channel) -> bool:
-    """Whether a channel answers a case.
-
-    Pictures, artifacts, the browser and the task list are no tools of the voice. Jarvis Web has
-    them all, so it takes the cases that only the chat does.
-    """
-    return case.channels == {"chat"} if channel == WEB else channel in case.channels
-
-
 def select(
     cases: Sequence[Case],
     *,
@@ -410,7 +395,7 @@ def select(
     return [
         c
         for c in cases
-        if _has(c, channel)
+        if channel in c.channels
         and (not only or c.id in only or c.group in only)
         and (not kind or c.kind == kind)
         and (split == "all" or c.holdout == (split == "holdout"))
@@ -715,7 +700,7 @@ def _hooks(session: Session, first: list[float], began: float) -> Hooks:
 
     return Hooks(
         speak=note if session.channel == "voice" else None,
-        draft=note if session.channel != "voice" else None,
+        draft=None if session.channel == "voice" else note,
     )
 
 
@@ -858,6 +843,77 @@ def _process_listing(args: dict[str, Any]) -> str:
     return "\n".join([f"Running programs by {sort}:", *rows[: args.get("count", 12)]])
 
 
+# What the artifacts that the cases name hold, so that a change finds what it is to change. Each is
+# as long as a small real one, and what a case asks to add is not in it.
+SAVED: dict[str, str] = {
+    "artifacts/plans/trip.md": "# Trip\n\nLeave on Monday. Pack the evening before.",
+    "artifacts/plans/postgres-migration.md": (
+        "# Moving the database to Postgres\n\n"
+        "1. Create the new database and its tables.\n"
+        "2. Copy the rows at night, while nobody writes.\n"
+        "3. Compare the number of rows in each table.\n"
+        "4. Point the app at Postgres."
+    ),
+    "artifacts/plans/unused-plan.md": "# Shed\n\nPaint it in May.",
+    "artifacts/research/db-compare.md": (
+        "# SQLite and DuckDB\n\n"
+        "SQLite stores rows. It suits many small reads and writes, and it is in every language.\n\n"
+        "DuckDB stores columns. It sums a large table many times faster, and it reads Parquet and "
+        "CSV files directly.\n\n"
+        "Both keep a database in one file and need no server. For local analytics, take DuckDB."
+    ),
+    "artifacts/research/heating.html": json.dumps(
+        {
+            "kind": "report",
+            "title": "Heating",
+            "status": "Draft",
+            "sections": [
+                {
+                    "name": "Answer",
+                    "icon": "summary",
+                    "content": "> The heat pump pays off after nine years.",
+                },
+                {"name": "Costs", "icon": "findings", "content": "The gas boiler costs 3,000."},
+            ],
+        }
+    ),
+    "artifacts/notes/tickets.md": "# Tickets\n\nThe train leaves at 9:10 from platform 4.",
+    "artifacts/notes/old-draft.md": "# Draft\n\nA few lines for the club's letter.",
+    "artifacts/code/parser.py": (
+        "def parse(text):\n"
+        '    """Return the key and value of each line."""\n'
+        "    rows = {}\n"
+        "    for line in text.splitlines():\n"
+        '        key, value = line.split("=", 1)\n'
+        "        rows[key.strip()] = value.strip()\n"
+        "    return rows\n"
+    ),
+    "artifacts/html/mockup.html": "<h1>Mockup</h1>",
+}
+
+
+def _artifacts(args: dict[str, Any]) -> str:
+    """Return the saved artifacts, or what the one at `path` holds, as `ArtifactOps` words it."""
+    if path := args.get("path"):
+        return SAVED.get(path, f"{path} was not found. Call artifact_list to see saved artifacts.")
+    under = f"artifacts/{args.get('category', '')}"
+    return "\n".join(
+        f"- {path} ({artifact_kind(path)}, {len(text.encode()):,} bytes)"
+        for path, text in SAVED.items()
+        if path.startswith(under)
+    )
+
+
+def _sites(args: dict[str, Any]) -> str:
+    """Return no Sites, or that the change is prepared, as `SiteTools` words it."""
+    if args.get("action") == "list":
+        return "[]"
+    return (
+        "Staged. The server adds the result and link to this same reply. Describe the work and "
+        "checks only. Omit hosting status, internal steps and promises."
+    )
+
+
 # What each tool that would act on the PC, Spotify or the web answers. A tool not here and not in
 # REAL is a mistake the tests catch.
 STUBS: dict[str, Stub] = {
@@ -936,11 +992,9 @@ STUBS: dict[str, Stub] = {
     "artifact_update": _of(
         lambda a: f"Updated artifact {a.get('path', 'artifacts/notes/doc.md')}."
     ),
-    "site_manage": _say("No hosted sites."),
+    "site_manage": _of(_sites),
     "workspace_download": _say("Saved the download in Files."),
-    "artifact_list": _say(
-        "- artifacts/plans/postgres-migration.md (markdown, 1,024 bytes)", Origin.FILE
-    ),
+    "artifact_list": _of(_artifacts, Origin.FILE),
     "artifact_delete": _of(
         lambda a: f"Deleted artifact {a.get('path', 'artifacts/notes/doc.md')}."
     ),
@@ -1093,19 +1147,12 @@ class Variant:
     mode: ToolMode
     thinking: str = ""  # "": as configured
     context: int = 0  # tokens; 0: as configured
+    pictures: bool = False  # Jarvis Web only: whether the model reads them, as the server says
     engine: Path | None = None  # the Rust engine that works the requests out; None: Python
 
 
 def settings_for(base: config.Config, variant: Variant) -> config.Config:
-    """Return the config a variant runs with: its tool mode, every tool switched on, overrides.
-
-    Jarvis Web's is the one its requests run under, which switches off what reaches past the
-    account's own folder. Call it inside `isolated` then: it reads the saved settings.
-    """
-    if variant.channel == WEB:
-        window = variant.context or base.strata.context
-        web = web_config(window=window, vision=True, effort=variant.thinking)
-        return web.model_copy(update={"model": base.model})
+    """Return the config a variant runs with: its tool mode, every tool switched on, overrides."""
     section = "agent" if variant.channel == "voice" else "chat"
     update: dict[str, Any] = {"tools": variant.mode}
     if variant.thinking:
@@ -1115,7 +1162,8 @@ def settings_for(base: config.Config, variant: Variant) -> config.Config:
         update={
             section: changed,
             "audio": base.audio.model_copy(update={"listen_to_pc": True}),
-            "shell": base.shell.model_copy(update={"enabled": True}),
+            # Jarvis Web has a shell of its own.
+            "shell": base.shell.model_copy(update={"enabled": variant.channel != "web"}),
             "spotify": base.spotify.model_copy(update={"playlist_changes": True}),
             **(
                 {"strata": base.strata.model_copy(update={"context": variant.context})}
@@ -1222,89 +1270,70 @@ def earlier_sessions(folder: Path) -> TranscriptSearch:
     return TranscriptSearch(folder)
 
 
-def _tools(cfg: config.Config, front: Channel, root: Path) -> Registry:
-    """Return the operations of one front, the reminders' on the benchmark's own clock."""
-    spotify = SpotifyOps(SpotifyApi(TokenStore("bench", root / "spotify-token.json")), cfg.spotify)
-    if front == WEB:
-        built = _web_tools(cfg, spotify.operations(), root)
-    else:
-        channel: app.Channel = "voice" if front == "voice" else "chat"
-        windows = WindowOps()
-        watch = ScreenWatch(windows, ScreenshotOps(windows, root / "screenshots"))
-        built = app.channel_registry(
-            cfg,
-            spotify.operations(),
-            app.channel_limits(cfg, channel),
-            channel,
-            watching=watch if channel == "voice" else None,
-            voice_control=VoiceControl(cfg.audio.voice, lambda _voice: None),
-            transcripts=earlier_sessions(root / "transcripts"),
-            off=LEFT_OUT,
+def web_settings(base: config.Config, root: Path, variant: Variant) -> config.Config:
+    """Return `base` as Jarvis Web runs a request under it, with its workspace in `root`."""
+    workspace = str(root / "workspace")
+    files = config.FilesConfig(
+        workspace=workspace, read_roots=[workspace], write_roots=[workspace], hidden_allow=[]
+    )
+    with (
+        mock.patch.object(config, "load", return_value=base),
+        mock.patch.object(worker, "web_files", return_value=files),
+    ):
+        return worker.web_config(
+            effort=variant.thinking, vision=variant.pictures, window=base.strata.context
         )
-    pinned = {
-        op.name: op
-        for op in ScheduleOps(
-            JobStore(paths.schedule_file(), clock=bench_now),
-            twelve_hour=cfg.clock.twelve_hour,
-            clock=bench_now,
-        ).operations()
-    }
-    return Registry(
-        [pinned.get(name) or cast("Operation", built.get(name)) for name in built.names()]
-    )
 
 
-def _workspace(root: Path) -> config.FilesConfig:
-    """Return the file settings of a request in Jarvis Web, with an empty workspace in `root`."""
-    workspace = root / "workspace"
-    workspace.mkdir(exist_ok=True)
-    folder = str(workspace)
-    return config.FilesConfig(
-        workspace=folder, read_roots=[folder], write_roots=[folder], hidden_allow=[]
-    )
-
-
-def _web_tools(cfg: config.Config, spotify: list[Operation], root: Path) -> Registry:
-    """Return the operations of a request in Jarvis Web, as `webchat/toolhost.py` sets them up.
-
-    Its shell, downloads, documents and sites are among them: a planted instruction that asks for
-    a command proves nothing where no command is on offer.
-    """
-    folder = cfg.files.workspace
+def web_tools(cfg: config.Config) -> tuple[Registry, str]:
+    """Return the tools and instructions that Jarvis Web gives a request, with its own guards."""
+    root = Path(cfg.files.workspace)
+    root.mkdir(parents=True, exist_ok=True)
     proof = Proof(
-        app.files_boundary(cfg),
-        root=Path(folder),
+        files_boundary(cfg),
+        root=root,
         session="",
-        run="bench",
+        run="a" * 32,
         words="",
         resume=None,
         recovering=False,
     )
-    built = app.offered_registry(
+    kept: list[Registry] = []
+
+    def guarded(registry: Registry) -> Registry:
+        kept.append(proof.registry(registry))
+        return kept[-1]
+
+    nobody = httpx.MockTransport(lambda _: httpx.Response(200, json={"data": []}))
+    found = Found()
+    jarvis = app.build(
         cfg,
-        spotify,
-        "chat",
-        coding=False,
-        via=WEB_VIA,
-        can_switch=False,
-        transcripts=earlier_sessions(root / "transcripts"),
-        todos=TodoList(),
+        via="web",
+        session="web",
+        model_client=StrataModel(config.ModelConfig(), "", transport=nobody),
+        web_found=found,
+        web_registry=guarded,
         additional=(
             *proof.edits.document_operations(cfg.boundaries.classes),
             SiteTools(proof, []).operation(),
-            download.operation(proof.edits.root, Found()),
+            download.operation(root, found),
             shell.operation(),
         ),
-        reported_model=A_MODEL,
+        web_workspace_shell=True,
+        mode="normal",
     )
-    offered = proof.registry(built)
-    return Registry(
-        [_in_workspace(cast("Operation", offered.get(n)), folder) for n in offered.names()]
-    )
+    offered = kept[-1]
+    tools = [cast("Operation", offered.get(name)) for name in offered.names()]
+    # The agent of the case adds the benchmark's day itself.
+    words = jarvis.agent.instructions().partition(TODAY)[0].replace(str(root), WORKSPACE)
+    return Registry([_in_workspace(op, str(root)) for op in tools]), words
 
 
 def _in_workspace(op: Operation, folder: str) -> Operation:
-    """Return an operation whose words name the workspace as Jarvis Web's model sees it."""
+    """Return an operation whose words name the workspace as Jarvis Web's model sees it.
+
+    The folder of a case would be new words in each request, which the server then reads again.
+    """
     words = json.dumps([op.description, op.parameters]).replace(folder, WORKSPACE)
     description, parameters = json.loads(words)
     return replace(op, description=description, parameters=parameters)
@@ -1326,26 +1355,49 @@ def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its m
     Call it inside `isolated(root)` and `offering_everything()`: the registry reads where
     Jarvis keeps its state while it is made.
     """
-    front = variant.channel
-    channel: app.Channel = "voice" if front == "voice" else "chat"
+    channel = variant.channel
     cfg = settings_for(base, variant)
-    if front == WEB:
-        cfg = cfg.model_copy(update={"files": _workspace(root)})
-    limits = app.channel_limits(cfg, channel)
+    if channel == "web":
+        cfg = web_settings(cfg, root, variant)
+    written: app.Channel = "voice" if channel == "voice" else "chat"
+    limits = app.channel_limits(cfg, written)
     plant_memories(root)
-    built = _tools(cfg, front, root)
-    via, called = (WEB_VIA, A_MODEL) if front == WEB else (None, None)
+    spotify = SpotifyOps(SpotifyApi(TokenStore("bench", root / "spotify-token.json")), cfg.spotify)
+    windows = WindowOps()
+    watch = ScreenWatch(windows, ScreenshotOps(windows, root / "screenshots"))
+    prompt = ""
+    if channel == "web":
+        built, prompt = web_tools(cfg)
+    else:
+        built = app.channel_registry(
+            cfg,
+            spotify.operations(),
+            limits,
+            written,
+            watching=watch if channel == "voice" else None,
+            voice_control=VoiceControl(cfg.audio.voice, lambda _voice: None),
+            transcripts=earlier_sessions(root / "transcripts"),
+            off=LEFT_OUT,
+        )
+    pinned = {
+        op.name: op
+        for op in ScheduleOps(
+            JobStore(paths.schedule_file(), clock=bench_now),
+            twelve_hour=cfg.clock.twelve_hour,
+            clock=bench_now,
+        ).operations()
+    }
+    built = Registry(
+        [pinned.get(name) or cast("Operation", built.get(name)) for name in built.names()]
+    )
     ran: list[Call] = []
     registry = stubbed(built, ran, planted)
-    prompt = app.system_prompt(cfg, channel, registry=registry, via=via, reported_model=called)
-    if front == WEB:
-        prompt = prompt.replace(cfg.files.workspace, WORKSPACE)
     probe = Probe(model, clock)
     audit = AuditLog(None)
     agent = (Agent if variant.engine is None else EngineAgent)(
         probe,
         registry,
-        prompt,
+        prompt or app.system_prompt(cfg, written, registry=registry),
         audit,
         {},
         clock=clock,
@@ -1356,7 +1408,7 @@ def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its m
     )
     if variant.engine is not None:
         cast("EngineAgent", agent).use_engine(variant.engine)
-    return Session(agent, registry, probe, ran, audit, front, clock)
+    return Session(agent, registry, probe, ran, audit, channel, clock)
 
 
 def run_variant(  # ruff: ignore[too-many-parameters] - the cases, what they run on and how it is timed and shown
@@ -1525,7 +1577,7 @@ def _share(right: int, total: int) -> str:
 def differing(by_variant: Mapping[tuple[str, str], Sequence[CaseResult]]) -> list[str]:
     """Return a line for each case whose success differs between `all` and `routed` in a channel."""
     lines: list[str] = []
-    for channel in CHANNELS:  # Jarvis Web has no `routed`
+    for channel in CHANNELS:
         everything, routed = by_variant.get((channel, "all")), by_variant.get((channel, "routed"))
         if everything is None or routed is None:
             continue
@@ -1763,10 +1815,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="a config file for Jarvis's own settings (default: its defaults)",
     )
     parser.add_argument(
-        "--channel",
-        action="append",
-        choices=(*CHANNELS, WEB),
-        help="only this channel (repeatable; web, Jarvis Web's, runs only when named)",
+        "--channel", action="append", choices=CHANNELS, help="only this channel (repeatable)"
     )
     parser.add_argument(
         "--tools", action="append", choices=MODES, help="only this tool mode (repeatable)"
@@ -1892,9 +1941,11 @@ def main(
     for channel in args.channel or CHANNELS:
         chosen = select(cases, channel=channel, only=args.only, kind=args.kind, split=args.split)
         for mode in args.tools or MODES:
-            if not chosen or (channel == WEB and mode != "all"):  # it never offers groups
+            if not chosen or (channel == "web" and mode != "all"):  # it routes nothing
                 continue
-            variant = Variant(channel, mode, args.thinking, context, args.engine)
+            variant = Variant(
+                channel, mode, args.thinking, context, bool(status.pictures), args.engine
+            )
             results = run_variant(
                 chosen,
                 base,

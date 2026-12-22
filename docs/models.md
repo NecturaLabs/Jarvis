@@ -1029,9 +1029,9 @@ research and invoice checks than the shorter version.
 `all` and not slower (#56). `tools/router_bench.py` makes that run: the requests in
 `tools/router_bench_cases.json` (every operation it offers in three phrasings, a spoken-style set, requests that need
 two groups or none, and results with an instruction planted in them) go through Jarvis's real agent, prompt and tool schemas, in `all` and in `routed`, for the
-voice channel (`[agent]`) and the chat (`[chat]`). `--channel web` sends the cases that the voice has no tools for
-(pictures, artifacts, the browser, the task list) with the instructions and tools of Jarvis Web. It runs only when
-named and has no `routed`. Every tool that would act on the PC, Spotify or the web returns
+voice channel (`[agent]`) and the chat (`[chat]`). Jarvis Web (`web`) gets the cases that the voice has no tools for
+(pictures, artifacts, the browser, the task list) and its own (Sites), with the instructions and tools its worker sends.
+It has no `routed`. Every tool that would act on the PC, Spotify or the web returns
 a fixture. Jarvis reads its shipped skills, calculates, answers about itself and manages reminders in a throwaway
 state folder. Every case runs at 4:32 local time on Tuesday 24 November 2026, the moment the `time_now`
 fixture names: the reminders and the prompt's date line keep it, so "at 5 pm today" is to come whatever the hour a
@@ -1066,7 +1066,7 @@ arguments, an answer without the tool it needed (a routed request that never ask
 extra or forbidden call, or a model failure. The first reply is the first sentence handed to the speaker (voice)
 or the first draft of the reply (chat); prompt tokens are the server's own count, where it sends one.
 
-The request set has 439 cases (400 apply to voice and 416 to chat): every operation the benchmark offers in at least three phrasings (not
+The request set has 449 cases (400 apply to voice, 422 to chat and 49 to Jarvis Web): every operation the benchmark offers in at least three phrasings (not
 `browser_preview`, `pc_audio_authority`, `run_command` and `voice_record`, which its agent is not offered, `use_tools`,
 which only routing uses, and `no_action`, `read_skill` and `switch_model`, which are the way of
 answering rather than something to ask for), 120 spoken-style

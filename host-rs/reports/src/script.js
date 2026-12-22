@@ -1,3 +1,4 @@
+
 const root = document.documentElement;
 const theme = document.querySelector('#theme');
 const dark = matchMedia('(prefers-color-scheme: dark)');

@@ -1,6 +1,6 @@
 # ADR: Testers run Jarvis on their own computer and borrow only the owner's model
 
-**Status:** accepted; amended by [ADR 0062](0062-cli-split-inline-tui-and-server-side-wake.md) (2026-12-13): split into `packages/jarvis` (`jarvis`) and `packages/jarvis-host` (`jarvisctl`), inline TUI, gateway Spotify and voice
+**Status:** accepted; amended by [ADR 0062](0062-cli-split-inline-tui-and-server-side-wake.md) (2026-12-13): split into `packages/jarvis` (`jarvis`) and `packages/jarvis-host` (`jarvisctl`), inline TUI, gateway Spotify and voice; amended by [ADR 0085](0085-artifacts-are-filled-templates.md): what an artifact may be
 **Date:** 2026-12-12
 **Amends:** [ADR 0005](0005-local-only.md), [ADR 0020](0020-model-on-another-machine.md),
 [ADR 0041](0041-nothing-asks-before-an-action.md)
@@ -104,7 +104,7 @@ the tester's files never leave their computer except as the conversation they ch
 - **Workspace artifacts and isolated read-only sharing.** Chat offers typed `artifact_create`,
   `artifact_update`, `artifact_list` and `artifact_delete` tools saving files sorted under
   `artifacts/{research,plans,code,html,notes}/` (used by default for research and plans). Jarvis web
-  adds an **Artifacts** tab for previewing markdown, sandboxed `<iframe sandbox="">` HTML and code,
+  adds an **Artifacts** tab for previewing markdown, HTML in a sandboxed frame (ADR 0070) and code,
   inline editing and sharing as `private`, `public` (`/a/<id>`), or per-artifact `whitelist` (Google
   emails or Discord IDs). Whitelisted visitors sign in via isolated `/artifact-auth/*` routes that
   issue a separate `jarvis-viewer` cookie and never touch `access.sqlite3` or grant Jarvis web access.

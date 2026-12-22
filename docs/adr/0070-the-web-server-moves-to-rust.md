@@ -97,8 +97,18 @@ to compare the two halves in use. Option 4 adds a program to install and configu
 - The program writes the pages of shared artifacts and signs visitors in for them alone. Such a sign-in has its
   own cookie and its own table, opens no account, and is good for seven days. The pages are templates in
   `contracts/pages.json` for both servers, and `contracts/cases/artifact_page.json` holds both to the same HTML
-  for a Markdown text. A shared page of HTML is shown in a frame without rights. The log names a shared address
-  without its ID.
+  for a Markdown text. The log names a shared address without its ID.
+- An HTML artifact is a document of its own at `/a/<id>/document`, or `/api/artifact/preview` for its account,
+  shown in a frame. An artifact is a report that Jarvis fills in from its own template, and anything else is a
+  site (owner, 2026-12-22). So the document's header lets only the scripts of those templates run.
+  - `contracts/pages.json` lists their SHA-256. A new version is added and the old ones stay, so that older
+    reports keep working. An artifact from before that rule is shown with its styles and without its scripts.
+  - The document has no origin, loads nothing, sends no form and cannot move the page around it. Links may open
+    new tabs, which are ordinary ones, since most sites do not work without an origin.
+  - Opened outside a frame, no script runs. A browser that does not say what it asks for counts as that.
+  - Only the page itself may frame it, and that page may frame nothing else. It loads from an address rather than
+    from the page's own text, because such text would run under the page's rules.
+  - The preview names the version it wants, and says so when the file has changed since.
 - During maintenance the program turns the same people away in the same words. It looks for the site's
   `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client
