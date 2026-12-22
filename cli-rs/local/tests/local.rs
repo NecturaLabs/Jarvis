@@ -370,7 +370,6 @@ fn files_are_paged_by_characters_and_discovery_is_scoped() {
     assert_eq!(call(&mut l, "write_file", edit())["reason"], "stale");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_guessed_folder_outside_the_project_points_back_to_it() {
     let f = Fixture::new();
@@ -406,6 +405,7 @@ fn shown_paths_leave_out_the_project_folder_only() {
     assert_eq!(shown(elsewhere.clone()), elsewhere);
 }
 
+#[cfg(unix)]
 #[test]
 fn no_links_private_state_or_special_files() {
     use std::os::unix::fs::{PermissionsExt, symlink};

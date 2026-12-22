@@ -183,6 +183,8 @@ pub(crate) enum Ink {
     Rule,
     Good,
     Warn,
+    /// A warning's title.
+    Caution,
     Error,
     Danger,
     Code,

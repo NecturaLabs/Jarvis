@@ -641,6 +641,7 @@ fn draw(
                 Ink::Rule => "2;35",
                 Ink::Good => "32",
                 Ink::Warn => "33",
+                Ink::Caution => "1;33",
                 Ink::Danger => "1;31",
                 Ink::Error => "31",
                 Ink::Code => "33",

@@ -1101,6 +1101,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A page check in the CLI preview lists at most 12 controls of one kind in a row. A game board with 200 cells took
   a twelfth of the context window at every key press.
 - The CLI refused its own game guide.
+- The CLI's question about trusting a folder starts at the top of the window, as in Claude Code. It sat at the
+  bottom of an empty one.
 - Files the CLI writes end with a line break. The last one was lost in every file.
 - The CLI no longer saves a note for every folder when you asked for this session only.
 - CLI edits show the lines that really changed, on a backdrop like Claude Code's. A small edit was shown as

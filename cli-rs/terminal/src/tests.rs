@@ -2554,6 +2554,37 @@ fn incomplete_review_only_advertises_available_controls() {
 }
 
 #[test]
+fn folder_review_starts_at_the_top_with_the_safe_answer_selected() {
+    let (tx, rx) = channel();
+    let mut app = App::new(json!({"trusted":false}), tx);
+    let about = "Jarvis can then read and edit the files here.";
+    let ask = json!({"type":"approval","text":format!("Trust folder /home/me/game?\n{about}"),"choices":["deny","Trust this folder"],"id":2});
+    app.receive(ask);
+    let rows = screen(&mut app, 80, 30);
+    let rule = "─".repeat(80);
+    let expected = [
+        "",
+        rule.as_str(),
+        " Trust this folder?",
+        "",
+        " /home/me/game",
+        "",
+        &format!(" {about}"),
+        "",
+        " ❯ No, exit",
+        "   Yes, I trust this folder",
+        "",
+        " enter to confirm · esc to cancel",
+    ];
+    assert_eq!(rows[..12], expected);
+    assert!(rows[12..].iter().all(String::is_empty), "{rows:?}");
+    key(&mut app, K::Down);
+    screen(&mut app, 80, 30);
+    key(&mut app, K::Enter);
+    assert_eq!(rx.try_recv().unwrap()["choice"], "Trust this folder");
+}
+
+#[test]
 fn folder_review_wraps_path_between_components_without_losing_data() {
     let (tx, _rx) = channel();
     let mut app = App::new(json!({"trusted":false}), tx);
@@ -2561,7 +2592,7 @@ fn folder_review_wraps_path_between_components_without_losing_data() {
     app.receive(json!({"type":"approval","text":format!("Trust folder {path}?\nFuture sessions use this choice."),"choices":["Trust this folder","deny"],"id":2}));
     for w in 27..=50 {
         let rows = screen(&mut app, w, 12);
-        assert!(rows.iter().any(|r| r.contains("project?")), "{rows:?}");
+        assert!(rows.iter().any(|r| r.contains("project")), "{rows:?}");
         assert!(
             rows.iter()
                 .map(|s| s.trim_start())

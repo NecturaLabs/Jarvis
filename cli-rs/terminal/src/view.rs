@@ -105,7 +105,10 @@ impl App {
         let mut start = 0;
 
         let menu_rows = match self.panel.as_mut() {
-            Some(Panel::Choice(p)) => p.draw(w, capacity),
+            Some(Panel::Choice(p)) => {
+                p.first = trust;
+                p.draw(w, capacity)
+            }
             Some(Panel::Settings(config)) => config.draw(&self.data, w, capacity),
             None => {
                 let visible = capacity.min(5).min(self.suggestions.len());

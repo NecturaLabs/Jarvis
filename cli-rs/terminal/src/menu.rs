@@ -123,6 +123,8 @@ pub(crate) struct Picker {
     pub current: Option<usize>,
     id: Option<Value>,
     approval: bool,
+    /// The question before a chat opens. It has the whole screen.
+    pub first: bool,
     deny: Option<usize>,
     wrapped: Vec<Row>,
     size: (usize, usize),
@@ -141,6 +143,7 @@ impl Picker {
             current: None,
             id: None,
             approval: false,
+            first: false,
             deny: None,
             wrapped: vec![],
             size: (0, 0),
@@ -281,6 +284,55 @@ impl Picker {
         }
     }
 
+    /// The folder question as Claude Code lays it out: from the top, with the safe answer selected.
+    /// Too small a window gets the usual menu.
+    fn folder_screen(&mut self, w: usize, h: usize) -> Option<Vec<Row>> {
+        let (first, about) = self.title.split_once('\n')?;
+        let path = first.strip_prefix("Trust folder ")?.strip_suffix('?')?;
+        if !self.first || !self.approval || w < 30 {
+            return None;
+        }
+        let mut rows = vec![Row::default(), Row::new(&"─".repeat(w), Ink::Warn)];
+        rows.push(Row::new(" Trust this folder?", Ink::Caution));
+        rows.push(Row::default());
+        let mut line = Row::default();
+        for part in path.split_inclusive(['/', '\\']) {
+            if line.width + cells(part) >= w && line.width > 0 {
+                rows.extend(line.wrap(w - 1, " ", Ink::Bold));
+                line = Row::default();
+            }
+            line.push(part, Ink::Bold);
+        }
+        rows.extend(line.wrap(w - 1, " ", Ink::Bold));
+        rows.push(Row::default());
+        for text in about.lines() {
+            rows.extend(Row::new(text, Ink::Plain).wrap(w - 1, " ", Ink::Plain));
+        }
+        rows.push(Row::default());
+        let mut hit = vec![];
+        for i in 0..self.choices.len() {
+            let label = if Some(i) == self.deny {
+                "No, exit".into()
+            } else if self.choices[i] == "Trust this folder" {
+                "Yes, I trust this folder".into()
+            } else {
+                clean(&self.choices[i])
+            };
+            hit.push((rows.len(), i));
+            rows.push(item(&label, "", w, i == self.selected));
+        }
+        rows.push(Row::default());
+        rows.push(Row::new(" enter to confirm · esc to cancel", Ink::Muted));
+        if rows.len() > h || cells(" enter to confirm · esc to cancel") > w {
+            return None;
+        }
+        self.hit = hit;
+        self.offset = 0;
+        self.room = self.wrapped.len();
+        rows.resize(h, Row::default());
+        Some(rows)
+    }
+
     fn visible_label(&self, index: usize) -> String {
         if let Some(group) = &self.questions
             && index + 1 == self.choices.len()
@@ -373,6 +425,9 @@ impl Picker {
         if self.size != (w, h) {
             self.offset = 0;
             self.size = (w, h);
+        }
+        if let Some(rows) = self.folder_screen(w, h) {
+            return rows;
         }
         if self.approval && h <= 2 {
             self.room = 0;

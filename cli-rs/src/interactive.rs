@@ -473,7 +473,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         let (mut rt, model) = match startup {
             Startup::Ready(rt) => (*rt, model),
             Startup::Review(conv) => {
-                let choice=ui.choose(true,&format!("Trust folder {}?\nTrust is saved for future sessions until revoked. Only trust files and instructions you recognize.",folder.display()),&["Trust this folder".into(),"deny".into()]);
+                let choice=ui.choose(true,&format!("Trust folder {}?\nJarvis can then read and edit the files here, run commands and follow the project's own instructions. Trust only files you recognize. Your yes is remembered for this folder.",folder.display()),&["deny".into(),"Trust this folder".into()]);
                 if choice.as_deref() != Some("Trust this folder") {
                     return Ok(());
                 }
