@@ -1,5 +1,7 @@
 //! What a running request leaves behind at each step, so another process can take it up.
 use super::*;
+use super::{begin::with, steps::steered};
+use crate::conversation::chat_field;
 
 /// The format. The next one has to read what this one wrote, as a server that is updated hands over
 /// running requests: a field added later needs `#[serde(default)]`, and `checkpoint_v1.json` stays.
@@ -17,6 +19,7 @@ struct Snapshot<P> {
     progress: P,
     mode: String,
     effort: String,
+    raised: Option<String>,
     places: Vec<String>,
     receipts: Vec<Value>,
     checks: Vec<Value>,
@@ -58,6 +61,46 @@ impl std::fmt::Display for Unreadable {
     }
 }
 impl std::error::Error for Unreadable {}
+
+/// The request as the model reads it, without its pictures.
+fn read_as(messages: &[Value]) -> String {
+    let request = messages.get(WORK_BEGINS - 1);
+    let words = request.and_then(|message| message["content"].as_str());
+    words.unwrap_or_default().to_owned()
+}
+/// Where the messages end that a later process gets. A rejected answer and its correction are left
+/// out, so it asks again from before them.
+fn lasting(progress: &Progress) -> usize {
+    progress.rejected.unwrap_or(progress.messages.len())
+}
+/// Whether everything in the user's place is a note of the engine or one of the words the user
+/// added, each where the window says it is.
+fn own_notes(progress: &Progress, asked: &str) -> bool {
+    let window = &progress.state.window;
+    let work = progress
+        .messages
+        .get(WORK_BEGINS..lasting(progress))
+        .unwrap_or_default();
+    let steers: Vec<_> = progress.steers.iter().map(|text| steered(text)).collect();
+    let known = |message: &Value| match message["role"].as_str() {
+        Some("user") => {
+            let text = message["content"].as_str();
+            text.is_some_and(|text| notes::made_here(text, asked)) || steers.contains(message)
+        }
+        Some("assistant" | "tool") => true,
+        _ => false,
+    };
+    window.shortened.keys().all(|&at| {
+        work.get(at)
+            .is_some_and(|message| message["role"] == "tool")
+    }) && window.steers.len() == steers.len()
+        && window
+            .steers
+            .iter()
+            .zip(&steers)
+            .all(|(&at, steer)| work.get(at) == Some(steer))
+        && work.iter().chain(&window.notes).all(known)
+}
 
 /// Shorten the oldest work until all of it fits: first its thinking, then results and arguments.
 /// The newest step stays whole.
@@ -124,11 +167,6 @@ pub(super) fn pending(messages: &[Value]) -> Option<(usize, usize)> {
     (done < calls).then_some((at, done))
 }
 
-/// Whether a tool changes something, so it must never run twice by accident.
-pub(super) fn acts(name: &str) -> bool {
-    tools::lookup(name).is_some_and(|spec| spec["effect"] == true)
-}
-
 /// Stands for the result of an action that was cut off with the process that ran it.
 pub(super) fn interrupted() -> Value {
     json!({"ok":false,"started":true,"uncertain":true,"reason":"interrupted",
@@ -155,9 +193,30 @@ impl<H: Host> Runtime<H> {
             *message = Value::Null;
         }
         for message in work.iter_mut().filter(|m| m["content"].is_array()) {
-            message["content"] = json!("(Earlier screenshot omitted.)");
+            message["content"] = json!(notes::PICTURE_GONE);
         }
+        work.truncate(lasting(progress));
         shorten(work);
+        saved["rejected"] = Value::Null;
+        // The tasks in it are the model's words, which no later process could tell from others.
+        let steers: Vec<_> = progress.steers.iter().map(|text| steered(text)).collect();
+        for message in saved["messages"].as_array_mut().into_iter().flatten() {
+            if steers.contains(message) {
+                continue; // The user can quote it.
+            }
+            let text = message["content"]
+                .as_str()
+                .filter(|_| message["role"] == "user");
+            if let Some(text) = text.and_then(notes::without_tasks) {
+                message["content"] = json!(text);
+            }
+        }
+        // A later process would not know another note as the engine's.
+        debug_assert!(
+            serde_json::from_value(saved.clone())
+                .is_ok_and(|saved| own_notes(&saved, &read_as(&progress.messages))),
+            "{saved}"
+        );
         let state = &progress.state;
         let read: Vec<_> = state.outside.iter().skip(progress.given).collect();
         let known: HashSet<_> = state.outside.iter().collect();
@@ -179,6 +238,7 @@ impl<H: Host> Runtime<H> {
             progress: saved,
             mode: self.mode.clone(),
             effort: self.effort.clone(),
+            raised: self.raised.clone(),
             places: self.places.clone(),
             receipts: self.receipts.clone(),
             checks: self.checks.clone(),
@@ -205,8 +265,13 @@ impl<H: Host> Runtime<H> {
         for steer in &since.steers {
             added.push_str(&format!("\n{steer}"));
         }
-        self.begin_turn(&format!("{}{added}", asked.typed));
-        let saved = match self.readable(snapshot, &since.steers) {
+        self.begin_turn(asked.typed);
+        let read = if asked.submission.pictures.is_empty() {
+            with(asked.input.to_owned(), asked.beside)
+        } else {
+            String::new()
+        };
+        let saved = match self.readable(snapshot, &since.steers, &read) {
             Ok(saved) => saved,
             Err(why) => {
                 let words = format!("{}{added}", asked.input);
@@ -225,14 +290,21 @@ impl<H: Host> Runtime<H> {
             }
         };
         let mut progress = saved.progress;
+        progress.state.given = self.given.clone();
+        progress.guard.given = self.given.clone();
         if since.waiting.is_some() && progress.running == since.waiting {
             progress.running = None;
         }
-        let held = progress.steers.len();
-        self.late = since.steers[held..].to_vec();
-        // All of them, as the request may end before the model reads the late ones.
+        let (held, late) = since.steers.split_at(progress.steers.len());
+        progress.intent_words = asked.typed.to_owned();
+        for steer in held {
+            self.host.user_words(steer);
+            progress.intent_words.push_str(&format!("\n{steer}"));
+        }
+        // A call the model made before these gains nothing from them. The chat keeps them in any
+        // case, as the request may end before the model reads them.
+        self.late = late.to_vec();
         progress.request = format!("{}{added}", asked.input);
-        progress.intent_words = format!("{}{added}", asked.typed);
         progress.state.interactive_auto = self.interactive_auto();
         progress.given = asked.references.len();
         let read = std::mem::take(&mut progress.state.outside);
@@ -242,11 +314,26 @@ impl<H: Host> Runtime<H> {
             progress.state.outside.push(String::new());
         }
         let conversation = self.host.conversation_mut();
+        // A summary made since is drawn from everything the request read. What the chat already
+        // says of its summary only ever gets stricter.
+        let new = !saved.chat["summary"].is_null()
+            && saved.chat["summary"] != conversation.data["summary"];
         for key in CHAT_KEYS.iter().filter(|key| !saved.chat[**key].is_null()) {
+            let marked = conversation.data[*key] == true;
             conversation.data[*key] = saved.chat[*key].clone();
+            if matches!(*key, "summary_outside" | "summary_private") {
+                conversation.data[*key] = json!(marked || saved.chat[*key] == true);
+            }
+        }
+        if new {
+            conversation.data["summary_outside"] = json!(true);
+            conversation.data["summary_private"] = json!(true);
         }
         for key in META_KEYS.iter().filter(|key| !saved.meta[**key].is_null()) {
             conversation.meta[*key] = saved.meta[*key].clone();
+        }
+        if let Some(effort) = &saved.raised {
+            self.raise(effort);
         }
         self.host.set_mode(&self.mode.clone());
         self.host.restore_refusals(&saved.refusals);
@@ -258,6 +345,7 @@ impl<H: Host> Runtime<H> {
         self.checks = saved.checks;
         let mut asked = asked;
         progress.state.media = std::mem::take(&mut asked.submission.originals);
+        progress.state.pictures |= !asked.submission.pictures.is_empty();
         let begin = Begin::Again {
             asked,
             finished: since.finished,
@@ -270,6 +358,7 @@ impl<H: Host> Runtime<H> {
         &self,
         snapshot: Value,
         steers: &[String],
+        asked: &str,
     ) -> std::result::Result<Snapshot<Progress>, &'static str> {
         if snapshot["version"] != VERSION {
             return Err("its state has another version");
@@ -279,11 +368,13 @@ impl<H: Host> Runtime<H> {
         let progress = &saved.progress;
         let work = progress.messages.get(WORK_BEGINS..);
         if !work.is_some_and(|work| progress.state.window.valid(work))
-            || progress
-                .rejected
-                .is_some_and(|at| !(WORK_BEGINS..=progress.messages.len()).contains(&at))
             || progress.step == 0 && pending(&progress.messages).is_some()
         {
+            return Err("its state does not fit together");
+        }
+        let kept = CHAT_KEYS.iter().map(|key| (*key, &saved.chat[*key]));
+        let mut kept = kept.chain(META_KEYS.iter().map(|key| (*key, &saved.meta[*key])));
+        if !kept.all(|(key, value)| value.is_null() || chat_field(key, value)) {
             return Err("its state does not fit together");
         }
         if saved.mode != self.mode || saved.effort != self.effort {
@@ -291,6 +382,9 @@ impl<H: Host> Runtime<H> {
         }
         // Only the program around the engine knows what the user really wrote.
         if !steers.starts_with(&progress.steers) {
+            return Err("its state holds words the user did not write");
+        }
+        if progress.rejected.is_some() || !own_notes(progress, asked) {
             return Err("its state holds words the user did not write");
         }
         Ok(saved)

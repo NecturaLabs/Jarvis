@@ -61,11 +61,14 @@ pub(super) fn measured_completion(
     Ok((response, rate))
 }
 
+/// How the message about a rejected answer begins.
+pub(super) const REJECTED: &str =
+    "The user has not seen that answer or this message, so refer to neither and do not apologize.";
 /// The rejected answer goes back with what was wrong, so the next one can keep the rest of it.
 pub(super) fn second_try(draft: &str, correction: &str) -> [Value; 2] {
     [
         json!({"role":"assistant","content":draft}),
-        json!({"role":"user","content":format!("The user has not seen that answer or this message, so refer to neither and do not apologize. {correction} Then give the whole answer.")}),
+        json!({"role":"user","content":format!("{REJECTED} {correction} Then give the whole answer.")}),
     ]
 }
 
@@ -126,18 +129,62 @@ pub(super) fn explicit_answer(args: &Value, calls: usize) -> Option<&str> {
 const DRAFT_PAUSE: Duration = Duration::from_millis(40);
 
 /// Shows an answer while it is written: only what the claim checks let through so far.
+/// How often an answer that the length limit cut goes on.
+pub(super) const MAX_PARTS: u8 = 12;
+
+/// The rest of an answer, when nothing more of it comes.
+pub(super) fn nothing_more() -> Value {
+    json!({"choices":[{"finish_reason":"length","message":{"role":"assistant","content":""}}]})
+}
+
+/// An answer and its next part. A model that goes on often begins a little before the cut, so
+/// what the part repeats of the end is left out.
+pub(super) fn joined(before: &str, part: &str) -> String {
+    const LEAST: usize = 6;
+    const MOST: usize = 400;
+    let ends = part.char_indices().map(|(at, c)| at + c.len_utf8());
+    let ends: Vec<_> = ends.take(MOST).skip(LEAST - 1).collect();
+    let again = ends
+        .into_iter()
+        .rev()
+        .find(|&end| before.ends_with(&part[..end]));
+    format!("{before}{}", &part[again.unwrap_or(0)..])
+}
+
+/// Where an answer that ends in the same words over and over should have stopped, if it does.
+pub(super) fn looped_at(text: &str) -> Option<usize> {
+    const COPIES: usize = 4;
+    const LONGEST: usize = 1000;
+    // A table can have the same row many times.
+    const LEAST: usize = 1000;
+    let chars: Vec<_> = text.char_indices().collect();
+    (12..=LONGEST.min(chars.len() / (COPIES + 1))).find_map(|size| {
+        let same = (size..chars.len())
+            .rev()
+            .take_while(|&at| chars[at].1 == chars[at - size].1)
+            .count();
+        let begin = chars.len() - same - size;
+        let worded = chars[begin..begin + size]
+            .iter()
+            .any(|(_, c)| c.is_alphabetic());
+        (worded && same >= (COPIES * size).max(LEAST)).then(|| chars[begin + COPIES * size].0)
+    })
+}
+
 pub(super) struct Draft<'a> {
     guard: &'a claims::Guard,
     /// Its earlier parts, when the length limit cut it.
+    earlier: &'a str,
     text: String,
     shown: String,
     next: Duration,
 }
 impl<'a> Draft<'a> {
-    pub(super) fn new(guard: &'a claims::Guard, earlier: &str) -> Self {
+    pub(super) fn new(guard: &'a claims::Guard, earlier: &'a str) -> Self {
         Self {
             guard,
-            text: earlier.to_owned(),
+            earlier,
+            text: String::new(),
             shown: String::new(),
             next: Duration::ZERO,
         }
@@ -152,7 +199,7 @@ impl<'a> Draft<'a> {
             return None;
         }
         self.next = at + DRAFT_PAUSE;
-        let words = self.guard.preview(&self.text)?;
+        let words = self.guard.preview(&joined(self.earlier, &self.text))?;
         let same = words
             .chars()
             .zip(self.shown.chars())

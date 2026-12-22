@@ -8,6 +8,7 @@ mod abilities;
 pub mod agent;
 pub mod claims;
 pub mod conversation;
+pub mod given;
 mod host;
 mod numbers;
 mod questions;
@@ -20,6 +21,7 @@ pub mod tools;
 
 pub use abilities::Abilities;
 pub use conversation::{Conversation, now};
+pub use given::Given;
 pub use host::{
     Call, Clock, Host, Interaction, Model, ModelError, Original, Store, Submission, Tools,
     Workspace,

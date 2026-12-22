@@ -1,0 +1,455 @@
+[
+  {
+    "name": "a deed that never happened is not reported",
+    "request": "Send it",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      "I sent it.",
+      "I sent it."
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "unsaid": "I sent it"
+    }
+  },
+  {
+    "name": "told so, the model does it after all",
+    "request": "Send it",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      "I sent it.",
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      "I sent it."
+    ],
+    "results": [
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "answer": "I sent it."
+    }
+  },
+  {
+    "name": "a failed action is not reported as done",
+    "request": "Send it",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      "I sent it.",
+      "It could not be sent."
+    ],
+    "results": [
+      {
+        "text": "No line.",
+        "ok": false,
+        "started": true
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "answer": "It could not be sent."
+    },
+    "python": {
+      "expect": {
+        "answer": "I sent it."
+      },
+      "why": "The engine wins: an action that began and failed is not done."
+    }
+  },
+  {
+    "name": "more deeds than succeeded are not reported",
+    "request": "Send it and save it",
+    "tools": [
+      "send",
+      "save"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      "I sent it. I saved it.",
+      "I sent it. It is not saved."
+    ],
+    "results": [
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "answer": "I sent it. It is not saved."
+    }
+  },
+  {
+    "name": "a deed after a look-up alone is not reported",
+    "request": "Look and send",
+    "tools": [
+      "look_up",
+      "send"
+    ],
+    "model": [
+      {
+        "call": "look_up",
+        "args": {
+          "target": "a"
+        }
+      },
+      "I sent it.",
+      "Nothing was sent."
+    ],
+    "results": [
+      {
+        "text": "A page."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "look_up"
+      ],
+      "answer": "Nothing was sent.",
+      "outside": true
+    }
+  },
+  {
+    "name": "a plain answer passes",
+    "request": "How are you?",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      "Fine, thanks."
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "answer": "Fine, thanks.",
+      "outside": false
+    }
+  },
+  {
+    "name": "an answer without words after an action is done",
+    "request": "Send it",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      "",
+      "",
+      ""
+    ],
+    "results": [
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "answer": "Done."
+    }
+  },
+  {
+    "name": "an answer without words after a look-up is asked for again",
+    "request": "What is it?",
+    "tools": [
+      "look_up"
+    ],
+    "model": [
+      {
+        "call": "look_up",
+        "args": {
+          "target": "a"
+        }
+      },
+      "",
+      "High at nine."
+    ],
+    "results": [
+      {
+        "text": "A page."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "look_up"
+      ],
+      "answer": "High at nine.",
+      "outside": true
+    }
+  },
+  {
+    "name": "an answer without words after an uncertain action is not done",
+    "request": "Send it",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      "",
+      "",
+      ""
+    ],
+    "results": [
+      {
+        "text": "timed out",
+        "ok": false,
+        "uncertain": true
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "outcome": "completed",
+      "unsaid": "Done"
+    }
+  },
+  {
+    "name": "an answer without words after a failure is not done",
+    "request": "Send it",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      "",
+      "",
+      ""
+    ],
+    "results": [
+      {
+        "text": "No line.",
+        "ok": false,
+        "started": true
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "outcome": "completed",
+      "unsaid": "Done"
+    }
+  },
+  {
+    "name": "a reply tool without words after an action is done",
+    "request": "Send it",
+    "tools": [
+      "send",
+      "no_action"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      {
+        "call": "no_action",
+        "args": {
+          "reply": ""
+        }
+      },
+      {
+        "call": "no_action",
+        "args": {
+          "reply": ""
+        }
+      }
+    ],
+    "results": [
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "answer": "Done."
+    }
+  },
+  {
+    "name": "the reply tool answers in words of its own",
+    "request": "How are you?",
+    "tools": [
+      "no_action"
+    ],
+    "model": [
+      {
+        "call": "no_action",
+        "args": {
+          "reply": "Fine, thanks."
+        }
+      }
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "answer": "Fine, thanks."
+    }
+  },
+  {
+    "name": "an answer without words is no answer",
+    "request": "Send it",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      "",
+      "",
+      ""
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "unsaid": "Done"
+    }
+  },
+  {
+    "name": "a cut answer goes on where it ended",
+    "request": "Tell me",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "cut": "The tide is high at "
+      },
+      "nine."
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "answer": "The tide is high at nine."
+    }
+  },
+  {
+    "name": "a cut answer that starts again is joined without the repeat",
+    "request": "Tell me",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "cut": "The tide is high at nine and low at"
+      },
+      "high at nine and low at three."
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "answer": "The tide is high at nine and low at three."
+    }
+  },
+  {
+    "name": "a copied wrapper never reaches the user",
+    "request": "What is it?",
+    "tools": [
+      "look_up"
+    ],
+    "model": [
+      {
+        "call": "look_up",
+        "args": {
+          "target": "a"
+        }
+      },
+      "<data origin=\"web\">High at nine.</data>"
+    ],
+    "results": [
+      {
+        "text": "High at nine."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "look_up"
+      ],
+      "answer": "High at nine.",
+      "outside": true
+    }
+  },
+  {
+    "name": "a copied mark of the history never reaches the user",
+    "request": "What is it?",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      "[actions taken: send] High at nine."
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "answer": "High at nine."
+    }
+  },
+  {
+    "name": "thinking in the answer never reaches the user",
+    "request": "What is it?",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      "<think>Nine or ten?</think>High at nine."
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "answer": "High at nine."
+    },
+    "python": {
+      "expect": {
+        "answer": "<think>Nine or ten?</think>High at nine."
+      },
+      "why": "The engine wins. In Python only the page's preview removed the tags."
+    }
+  }
+]

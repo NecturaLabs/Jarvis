@@ -1218,6 +1218,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A page with a broken picture address in it can be read.
 - Pages can no longer be read from two more address ranges that are never public sites: `5f00::/16` and
   `100:0:0:1::/64`.
+- A very long answer in the CLI goes on up to 12 times instead of three, without repeating the words around
+  each cut. What was already written stays when the rest cannot be fetched. An answer that repeats itself stops.
+- When an action worked but Jarvis found no words for it, the CLI says "Done." instead of showing an error.
+- A request from an editor that uses up its steps or tool calls ends with an answer from what was found
+  instead of an error, also when you added words during the last answer.
 - Jarvis no longer sends you to the chat window, which is gone: PC audio is turned on in its settings
   (`jarvisctl pc-audio on`, or the panel in the bar), and changed plugins are used after `jarvisctl restart`.
 - The host's messages and docs name its own command, `jarvisctl`, where they said `jarvis`, and installs and
@@ -1839,6 +1844,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Security
 
+- The CLI no longer deletes a remote file, changes a site or plays music under a name that only a web page or another
+  outside text gave, not even after a yes. Say the name yourself and it does. Jarvis on the PC already worked this way.
+- The CLI saves no note from a request with a picture unless you wrote the note's words yourself, because the words in a
+  picture cannot be compared with it.
 - ONNX Runtime's usage reporting is off in Jarvis. Microsoft's library, which runs the voices and the wake
   words, came with it switched on: it kept a device ID and a queue of events in
   `~/.cache/Microsoft/DeveloperTools/.onnxruntime` and could upload them. The events name the system, its

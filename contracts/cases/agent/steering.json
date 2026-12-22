@@ -1,0 +1,178 @@
+[
+  {
+    "name": "added words reach the model before its next step",
+    "request": "Look it up",
+    "tools": [
+      "look_up"
+    ],
+    "model": [
+      {
+        "call": "look_up",
+        "args": {
+          "target": "a"
+        }
+      },
+      "In metres: two."
+    ],
+    "results": [
+      {
+        "text": "A page.",
+        "steer": "Use metres"
+      }
+    ],
+    "expect": {
+      "ran": [
+        "look_up"
+      ],
+      "answer": "In metres: two.",
+      "tells": [
+        "Use metres"
+      ],
+      "kept": "Look it up\nUse metres",
+      "outside": true
+    },
+    "python": {
+      "expect": {
+        "kept": "Look it up\n(The owner adds, while you work on this request:) Use metres"
+      },
+      "why": "The engine wins: the chat keeps what the user wrote."
+    }
+  },
+  {
+    "name": "words added during the last look-up come before the answer",
+    "request": "Look it up",
+    "tools": [
+      "look_up"
+    ],
+    "model": [
+      {
+        "call": "look_up",
+        "args": {
+          "target": "a"
+        }
+      },
+      {
+        "call": "look_up",
+        "args": {
+          "target": "b"
+        }
+      },
+      "Both."
+    ],
+    "results": [
+      {
+        "text": "One."
+      },
+      {
+        "text": "Two.",
+        "steer": "Both, please"
+      }
+    ],
+    "expect": {
+      "ran": [
+        "look_up",
+        "look_up"
+      ],
+      "answer": "Both.",
+      "tells": [
+        "Both, please"
+      ],
+      "outside": true
+    }
+  },
+  {
+    "name": "a stop ends the request and keeps what it did",
+    "request": "Send both",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      {
+        "call": "send",
+        "args": {
+          "target": "b"
+        }
+      },
+      "Sent both."
+    ],
+    "results": [
+      {
+        "text": "Sent.",
+        "stop": true
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "outcome": "stopped",
+      "kept": "Send both"
+    }
+  },
+  {
+    "name": "open tasks send the model back once",
+    "request": "Do both",
+    "tools": [
+      "todo_write",
+      "no_action",
+      "send"
+    ],
+    "model": [
+      {
+        "call": "todo_write",
+        "args": {
+          "todos": [
+            {
+              "content": "Send one",
+              "status": "in_progress"
+            },
+            {
+              "content": "Send two",
+              "status": "pending"
+            }
+          ]
+        }
+      },
+      "One is next.",
+      {
+        "call": "send",
+        "args": {
+          "target": "one"
+        }
+      },
+      {
+        "call": "todo_write",
+        "args": {
+          "todos": [
+            {
+              "content": "Send one",
+              "status": "completed"
+            },
+            {
+              "content": "Send two",
+              "status": "completed"
+            }
+          ]
+        }
+      },
+      "Sent it."
+    ],
+    "results": [
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "answer": "Sent it."
+    }
+  }
+]

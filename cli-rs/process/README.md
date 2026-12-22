@@ -56,7 +56,7 @@ From the engine:
 | `approve` | `id`, `call`, `hash`, `action` | Ask the user about exactly this action. `hash` is the SHA-256, in lowercase hex, of its JSON in UTF-8 with sorted keys, no spaces between tokens and no escapes for letters outside ASCII |
 | `cancel` | `id` | The answer is no longer needed. Stop the work. A tool has two seconds to say how it ended |
 | `steered` | `ids` | The engine took in these words. With `checkpoints` it says so once a checkpoint holds them. What is not confirmed before `finish` was not read |
-| `event` | `event` | What to show: progress, calls, and `draft`, whose `text` replaces the answer from position `from`, counted in Unicode characters |
+| `event` | `event` | What to show: progress, calls (whole with the ability `steps`, see below), and `draft`, whose `text` replaces the answer from position `from`, counted in Unicode characters |
 | `audit` | `event` | A decision or result, for the log |
 | `checkpoint` | `state`, `id` | Store this to go on after a restart. With an `id` an action waits for `saved` |
 | `alive` | | Every ten seconds during a request |
@@ -72,16 +72,20 @@ A tool call longer than that is refused and the model is told. Any other message
 with the code `too_large`, and the process takes the next one.
 
 At the end of its input, or on SIGTERM, the process stops its commands and exits. It sends only a `finish` with the
-code `ended` then: no checkpoint, result or event, and no answer to an open question. If a `stop` or `revoked`
+code `ended` then: no checkpoint, result or event, and no answer to an open question. The one exception is the `audit`
+of a command or edit that had begun here, as nobody else knows of it. If a `stop` or `revoked`
 came first, `finish` says so instead, and nothing may take the request up again.
 
 ## A request
 
 `start` needs `request`, `session`, `parts`, `tools`, `mode`, `effort`, `window` (the model's context in tokens) and
 `abilities.outside`, one word for what text from outside is called in the saved chat. The rest is in
-[`messages.rs`](src/messages.rs): `pictures`, `model`, `vision`, `limits`, `chat`, `instructions`, `notes`, `timezone` and `resume`.
+[`messages.rs`](src/messages.rs): `pictures`, `compact`, `model`, `vision`, `limits`, `chat`, `instructions`, `notes`, `timezone` and `resume`.
 
-- **Parts.** Each has `text` and `origin`. Only `user` counts as the user's own words. Any other origin reaches the
+- **Parts.** Each has `text` and `origin`. Only `user` counts as the user's own words. `own` is for words of the
+  other side itself beside the request, such as where attached files are: they follow the request unchanged and are
+  neither the user's words nor text from outside, and the saved turn leaves them out. Because of that, put nothing in them that
+  someone else may have written, such as the name of a file from the web. Any other origin reaches the
   model as data, and the tools refuse a target that only such text names.
 - **Tools.** Each has a `name` and `runs`, `here` or `there`. What is not listed is refused. This
   also applies to `use_tools`, `todo_write` and `no_action`. The engine answers these three itself, so either side
@@ -89,14 +93,51 @@ came first, `finish` says so instead, and nothing may take the request up again.
   that could never be used is refused with what it lacks: tools in optional groups need `use_tools`, the document tools need
   `read_file`, `write_file`, `run_command` and the ability `documents`, previews need `preview_open` and a tool for files, and
   `remember` needs `saves_notes`.
+- **A `definition`** in a tool describes one that the catalog does not have, or has in other words. It has the fields of an
+  entry of [`catalog.json`](../../contracts/catalog.json): `schema` (handed to the model unchanged), `group`, `effect`,
+  `targets` and `verbatim`. Without `targets`, every free text is one, except choices from a list and `verbatim`,
+  the work itself. `origin` says where the results come from: `own` is Jarvis's own text, `file` and `shell` are the user's
+  files and commands, any other word is text from outside, and so is a result without it. Such a tool runs only
+  `there`, and the engine keeps to the same rules with it: arguments, modes, approvals, targets and restarts. A
+  schema it cannot check is refused. Its name decides nothing about what it may do. Under a name of the catalog, with the same
+  `effect` and an `origin` like that tool's (`web` for `web_search`, `shell` for `run_command`), it also gets the help the engine
+  has for that tool, such as a hint after searches that find nothing new, and its results count in `proof` in the same way. It cannot stand for `use_tools`, `todo_write` or `no_action`.
+- **A `description`** in a tool that runs `here` replaces the words of the catalog about it, which tell of the user's own
+  computer. Its arguments and rules stay.
+- **`origin`** in the result of a defined tool replaces the one of its definition for this result. What counts as writing
+  files stays with the definition.
+- **`note`** in the result of a defined tool holds words of the other side for the model, up to 8,000 characters. They follow
+  the result, outside its data, and are never text from outside.
+- **`effort`** in the result of a defined tool that went well has the model think that hard for the rest of the request, with
+  `thinking_raised_tokens` as the most. It never lowers the effort, and the next request starts at its own.
+- **`pictures`** in the result of a defined tool, as PNG, JPEG, WebP or GIF `data:` URLs, are shown to the model if the
+  request has the ability `pictures` and `vision`, up to six in one step. They count as text from outside.
 - **Abilities** are off unless named ([`abilities.rs`](../engine/src/abilities.rs)).
+  With `steps`, every step is told whole, with passwords and keys masked: `call` (`id`, `name`, `args`), `result` (`id`, `name`, `ok`,
+  `outcome`, `reason`, `exit_code`, `text` up to 20,000 characters, `seconds`), `thinking` (`text`), `context` (`used` and
+  `window` in tokens) and `compacted` (`of` `chat` or `work`, `before` and `after` in tokens, `failed`). After a restart,
+  the `result` of a call that was cut off comes without a second `call`.
 - **Modes** are `ask`, `auto_edit`, `plan`, `read_only` and `yolo`. **Efforts** are `none`, `low`, `medium` and `high`.
 - **Instructions, notes and the chat** come from the other side only. The process reads none from the folder.
+  `instructions.system` replaces the text the engine opens with, and is handed on unchanged. The engine adds only
+  what it alone knows, such as work that was cut off, and then `user`, `project` and `notes` where given. The guides
+  of the other side are a defined tool with the origin `own`.
 
 `finish` has an `outcome`: `completed` with `reply`, `stopped`, or `failed` with `code` and `error`. The code is
 `invalid_start`, `invalid_checkpoint`, `revoked`, `ended` (the process was told to end, so another can go on), `no_answer`,
-`invalid_response`, `too_large`, one from `model_error`, or empty. Except after `invalid_start` and `ended`, `finish` also has the `turn` to append to
-the chat (null when there is none), the `chat` fields that may have changed, `receipts` and `checks`.
+`invalid_response`, `too_large`, one from `model_error`, or empty. Except after `invalid_start`, `ended` and an answer too long to send, `finish` also has the `turn` to append to
+the chat (null when there is none; `outside`, `private` and `pictures` in it say what the request read), the `chat` fields that may have changed, `receipts` and `checks`, and unless the
+checkpoint could not be used, `proof`.
+
+A `start` with `compact` only has the model summarize the older exchanges of the chat, because the user asked. `compact` holds
+what they want kept in mind, or nothing, and `parts` is empty. `compacted` in `finish` says whether the `chat` has a new
+summary. It is false when there was too little to summarize, and missing when it failed or was stopped.
+
+`proof` is what was seen of the work, whatever the answer says: the files that were `changed`, whether the newest test
+run (`tested`) and build (`built`) passed and a page opened (`previewed`) with no file written since, whether an action has an
+`uncertain` outcome, the actions that `failed` and were not made good (`preview` for a look at a page), and the number of `open_tasks`. A tool of the
+other side counts as a look at a page in the group `preview`, and as writing files if it acts and its origin is `file`
+or `shell`. What a command changed is not known, so whoever publishes a build compares its files as well.
 
 To go on after a restart, send the same `start` with `resume`. The mode and the effort must be those of the checkpoint.
 The user's words come from here, not from the checkpoint.

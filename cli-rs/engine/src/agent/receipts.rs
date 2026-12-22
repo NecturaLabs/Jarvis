@@ -169,3 +169,24 @@ pub(super) fn public_receipt(receipt: &Value) -> Value {
 pub(super) fn denial(reason: &str) -> Value {
     json!({"ok":false,"reason":reason,"text":format!("Action refused: {reason}"),"started":false})
 }
+
+/// The same value with every password and key in its texts masked.
+pub(super) fn masked(value: &Value) -> Value {
+    match value {
+        Value::String(text) => json!(redacted(text)),
+        Value::Array(rows) => rows.iter().map(masked).collect(),
+        Value::Object(fields) => {
+            let fields = fields.iter().map(|(key, value)| {
+                let named = !value.is_null() && crate::redact::secret(key);
+                let shown = if named {
+                    json!("[redacted]")
+                } else {
+                    masked(value)
+                };
+                (key.clone(), shown)
+            });
+            Value::Object(fields.collect())
+        }
+        other => other.clone(),
+    }
+}

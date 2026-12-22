@@ -6,6 +6,8 @@ pub(super) struct Turn {
     pub(super) window: Window,
     #[serde(skip)]
     pub(super) media: Vec<Original>,
+    #[serde(skip)]
+    pub(super) given: Given,
     pub(super) actions: Vec<String>,
     pub(super) loaded: Vec<String>,
     pub(super) outside: Vec<String>,
@@ -31,6 +33,12 @@ pub(super) struct Turn {
     pub(super) results: Vec<String>,
     /// A checkpoint left out some of it. No note can be compared with it any more.
     pub(super) results_cut: bool,
+    /// It read the user's own files, commands or conversations.
+    #[serde(default)]
+    pub(super) private: bool,
+    /// The model saw a picture. No note can be compared with the words in it.
+    #[serde(default)]
+    pub(super) pictures: bool,
     pub(super) touched: Vec<String>,
     pub(super) activity: Vec<Value>,
     pub(super) reminded: bool,
@@ -55,6 +63,9 @@ pub(super) struct Turn {
     pub(super) stop: Option<String>,
     pub(super) inspection_only: bool,
     pub(super) rejected_batches: u8,
+    /// No step or call is left for more work.
+    #[serde(default)]
+    pub(super) over: bool,
     pub(super) evidence: HashSet<String>,
     pub(super) inspection_keys: HashSet<String>,
     /// Previews and served sites, allowed again once the files may have changed.
@@ -68,21 +79,30 @@ pub(super) struct Turn {
 
 impl Turn {
     pub(super) fn new_call(&mut self, name: &str, args: &Value) -> bool {
+        let defined = self.given.defined(name).is_some();
         match name {
             "no_action" => true,
-            "read_guide" => self.seen.insert(Self::guide_key(args)),
+            "read_guide" if !defined => self.seen.insert(Self::guide_key(args)),
             "list_files" | "search_files" | "read_file" | "web_search" | "web_read"
-            | "reddit_search" | "reddit_read" => {
+            | "reddit_search" | "reddit_read"
+                if !defined =>
+            {
                 let key = digest(&format!("{name}:{args}"));
                 self.inspection_keys.insert(key.clone());
                 self.seen.insert(key)
             }
             _ => {
                 let key = digest(&format!("{name}:{args}"));
-                if name == "run_command" {
+                if self.given.kind(name) == "run_command" {
                     self.command_keys.insert(key.clone());
                 }
-                if name.starts_with("preview_") || name == "serve_site" {
+                if self.given.defined(name).is_some() && !self.given.acts(name) {
+                    self.inspection_keys.insert(key.clone());
+                }
+                if name.starts_with("preview_")
+                    || name == "serve_site"
+                    || self.given.defined(name).is_some()
+                {
                     self.view_keys.insert(key.clone());
                 }
                 self.seen.insert(key)
@@ -137,25 +157,32 @@ impl Turn {
         args: &Value,
         result: &Value,
     ) {
-        let changed = name == "run_command" && result["started"] == true
-            || name == "write_file" && result["ok"] == true;
-        if changed || name.starts_with("preview_") && result["ok"] != true {
+        let kind = self.given.kind(name);
+        // What a defined tool shows can change with any action.
+        let acted = result["ok"] == true && self.given.acts(name);
+        let own = digest(&format!("{name}:{args}"));
+        let changed = kind == "run_command" && result["started"] == true
+            || kind == "write_file" && result["ok"] == true;
+        if changed || kind.starts_with("preview_") && result["ok"] != true {
             for key in self.view_keys.drain() {
+                self.seen.remove(&key);
+            }
+        } else if acted && !kind.starts_with("preview_") && kind != "serve_site" {
+            for key in self.view_keys.extract_if(|key| *key != own) {
                 self.seen.remove(&key);
             }
         }
         if changed {
-            let own = digest(&format!("{name}:{args}"));
             for key in self.command_keys.extract_if(|key| *key != own) {
                 self.seen.remove(&key);
             }
         }
-        if name == "run_command" && result["started"] == true {
+        if kind == "run_command" && result["started"] == true {
             for key in self.file_reads.drain().flat_map(|(_, keys)| keys) {
                 self.seen.remove(&key);
             }
         }
-        if !matches!(name, "read_file" | "write_file") {
+        if !matches!(kind, "read_file" | "write_file") {
             return;
         }
         let Some(path) = args["path"].as_str().and_then(revision_key) else {
@@ -198,9 +225,11 @@ impl Turn {
     pub(super) fn observe(&mut self, name: &str, result: &Value, fresh: bool, last: bool) {
         self.note_progress(name, result["ok"] == true, fresh);
         if fresh && (result["ok"] == true || result["dispatched"] == true) {
-            self.searches.record(name, result["ok"] == true);
+            self.searches
+                .record(self.given.kind(name), result["ok"] == true);
         }
-        if name == "run_command" && result["ends"] == true && result["ok"] != true {
+        if self.given.kind(name) == "run_command" && result["ends"] == true && result["ok"] != true
+        {
             if result["reason"] == "shell_check" && self.pending > 0 && !last {
                 self.inspection_only = true;
             } else {
@@ -210,7 +239,7 @@ impl Turn {
         }
     }
     pub(super) fn report_only(&self) -> bool {
-        self.rejected_batches >= 3
+        self.over || self.rejected_batches >= 3
     }
     pub(super) fn revisit(&mut self) {
         self.rejected_batches = 0;
@@ -390,20 +419,24 @@ impl Turn {
         matches!(
             self.edit_requested,
             Some(intent::Vote::Answer | intent::Vote::Incomplete)
-        ) && !(self.interactive_auto && matches!(name, "write_file" | "run_command"))
-            && (matches!(name, "write_file" | "run_command" | "serve_site")
-                || tools::lookup(name).is_some_and(|s| s["effect"] == true))
+        ) && self.changes(name)
+            // These two are looked at one by one where they run.
+            && !(self.interactive_auto
+                && matches!(name, "write_file" | "run_command")
+                && self.given.defined(name).is_none())
     }
-    pub(super) fn blocked_after_denial(name: &str) -> bool {
-        matches!(name, "run_command" | "write_file" | "serve_site")
-            || tools::lookup(name).is_some_and(|s| s["effect"] == true)
-            || name.starts_with("web_")
-            || name.starts_with("reddit_")
+    pub(super) fn blocked_after_denial(&self, name: &str) -> bool {
+        self.changes(name) || self.given.outward(name)
+    }
+    fn changes(&self, name: &str) -> bool {
+        self.given.acts(name)
+            || matches!(name, "run_command" | "write_file" | "serve_site")
+                && self.given.defined(name).is_none()
     }
     pub(super) fn offered(&self, name: &str) -> bool {
-        if self.searches.exhausted(name)
+        if self.searches.exhausted(self.given.kind(name))
             || self.vetoed(name)
-            || self.denied && Self::blocked_after_denial(name)
+            || self.denied && self.blocked_after_denial(name)
         {
             return false;
         }
@@ -411,7 +444,7 @@ impl Turn {
             || matches!(
                 name,
                 "no_action" | "todo_write" | "read_file" | "list_files" | "search_files"
-            )
+            ) && !self.changes(name)
     }
     pub(super) fn note_progress(&mut self, name: &str, ok: bool, fresh: bool) {
         if name != "no_action" {

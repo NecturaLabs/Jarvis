@@ -660,6 +660,7 @@ fn the_context_figure_uses_the_servers_own_count() -> Result<()> {
 fn assert_context(rt: &Runtime, status: &Value) {
     let media = jarvis_media::Media::new(rt.host.folder.clone());
     let schemas = jarvis_engine::tools::schemas(
+        &jarvis_engine::Given::default(),
         &rt.host.p.agent(),
         &rt.mode,
         true,

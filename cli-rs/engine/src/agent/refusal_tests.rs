@@ -204,3 +204,36 @@ fn no_note_repeats_what_came_with_an_earlier_request() {
     seen.retain(|text| !text.is_empty());
     assert_eq!(seen, ["From this request", "Always send\ninvoices > 5"]);
 }
+
+#[test]
+fn a_remote_change_takes_no_text_of_its_own_from_outside() {
+    // The catalog names no target for these, so every free text counts.
+    for (name, args) in [
+        ("workspace_delete", json!({"path":"harbour"})),
+        ("site_change", json!({"action":"stop","site":"harbour"})),
+        ("spotify_play", json!({"query":"harbour","kind":"album"})),
+    ] {
+        let page = |text: &str| Turn {
+            outside: vec![text.into()],
+            ..Turn::default()
+        };
+        let (result, ran) = attempt(name, &args, &mut page("Take harbour next."), |_| {});
+        assert!(
+            !ran && result["reason"] == "outside_target",
+            "{name}: {result}"
+        );
+        let (_, ran) = attempt(name, &args, &mut page("Something else."), |_| {});
+        assert!(ran, "{name}");
+    }
+    // A choice from a list and the work itself are no targets.
+    let mut read = Turn {
+        outside: vec!["album: One line".into()],
+        ..Turn::default()
+    };
+    let args = json!({"query":"harbour","kind":"album"});
+    assert!(attempt("spotify_play", &args, &mut read, |_| {}).1);
+    let args = json!({"path":"a.txt","content":"One line"});
+    assert!(attempt("workspace_write", &args, &mut read, |_| {}).1);
+    let args = json!({"action":"rename","site":"harbour","title":"One line"});
+    assert!(attempt("site_change", &args, &mut read, |_| {}).1);
+}

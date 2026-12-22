@@ -34,6 +34,9 @@ pub struct Abilities {
     pub progress: bool,
     /// Tell when a call starts, and keep a list of the calls with the saved turn.
     pub activity: bool,
+    /// Tell each step whole: a call with its arguments, its result, the thinking before an answer, a
+    /// summary with its sizes and how full the window is.
+    pub steps: bool,
     /// Show the answer while it is written. Each part replaces what was shown from a position on.
     pub drafts: bool,
     /// Hand out the request's state at each step (`Store::checkpoint`).
