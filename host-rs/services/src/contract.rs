@@ -23,7 +23,19 @@ pub struct Contract {
     /// How much of `MemoryHigh` `MemoryMax` is.
     pub memory_max_percent: u128,
     pub profile: Profile,
+    pub loading: Loading,
     said: HashMap<String, String>,
+}
+
+/// How the lines Strata writes while it loads a model are read, and what is shown for them.
+#[derive(Deserialize)]
+pub struct Loading {
+    /// The one step that counts, as a regular expression.
+    pub counted: String,
+    pub counted_step: String,
+    /// What a line has in it, in small letters, and what is shown then.
+    pub steps: Vec<(String, String)>,
+    pub unnamed_step: String,
 }
 
 #[derive(Deserialize)]
@@ -57,6 +69,15 @@ pub struct Profile {
 /// Why something is refused: the contract's sentence `name` about these things.
 pub fn refused(name: &str, about: &[(&str, &str)]) -> Refused {
     Refused(filled(&CONTRACT.said[name], about))
+}
+
+/// The contract's sentence `name` about these things.
+pub fn said(name: &str, about: &[(&str, String)]) -> String {
+    let about: Vec<_> = about
+        .iter()
+        .map(|(name, what)| (*name, what.as_str()))
+        .collect();
+    filled(&CONTRACT.said[name], &about)
 }
 
 /// Puts each value in place of its `{name}`. What a value holds is not looked at again.

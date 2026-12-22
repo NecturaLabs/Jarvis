@@ -1,0 +1,48 @@
+{
+  "limits": {
+    "answer_s": 0.5,
+    "answer_bytes": 4194304,
+    "listed": 30,
+    "title": 80,
+    "app": 40,
+    "entries": 2000,
+    "entry_bytes": 65536,
+    "steam_bytes": 262144,
+    "games": 2000,
+    "name": 80,
+    "argument": 400,
+    "pattern": 200
+  },
+  "background": "special:jarvis",
+  "stable_id": "[0-9a-f]{1,16}",
+  "address": "0x[0-9a-f]{1,16}",
+  "games": {
+    "classes": "steam_app_.+|gamescope|.*\\.exe",
+    "harmless": "org\\.omarchy\\..+|(?:chrome|chromium|brave|msedge)-.+-(?:Default|Profile_[0-9]+)",
+    "runner": "(?:^|[^a-z0-9_])(?:wine|proton)(?:$|[^a-z0-9_])|steam://rungameid/",
+    "tools": "^(?:Proton\\b|Steam Linux Runtime\\b|Steamworks Common Redistributables$)"
+  },
+  "launch": ["uwsm-app", "--"],
+  "game_link": "steam://rungameid/",
+  "said": {
+    "place": {
+      "workspace": "on workspace {workspace}",
+      "background": "in the background"
+    },
+    "windows": {
+      "heading": "Open windows:",
+      "none": "No windows are open{scope}.",
+      "row": "{number}. {app}: \"{title}\" ({marks})",
+      "unnamed": "unnamed",
+      "shown": "on screen",
+      "hidden": "not on screen",
+      "focused": "focused",
+      "fullscreen": "fullscreen",
+      "floating": "floating",
+      "more": "{count} more are not listed; name a workspace.",
+      "note": "Use these numbers with pc_window, pc_window_close and pc_screenshot. The owner does not know them: name a window by its program and title.",
+      "unreadable": "the window list could not be read. Tell the owner in a few words.",
+      "screens": "the screens could not be read. Tell the owner in a few words."
+    }
+  }
+}

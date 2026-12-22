@@ -99,6 +99,15 @@ def problem(path: Path, name: str, protocol: int) -> str:
     return ""
 
 
+def as_it_is(path: Path) -> tuple[int, ...]:
+    """Return what changes when the file at `path` is written again, or nothing without a file."""
+    try:
+        found = path.stat()
+    except OSError:
+        return ()
+    return (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns)
+
+
 def nameless(why: str, path: Path) -> str:
     """Return why the program at `path` cannot be used as the logs say it: without the paths."""
     why = why.replace(str(path), "the set path")

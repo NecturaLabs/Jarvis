@@ -147,6 +147,19 @@
       "--conversation-cache-min-tokens": "conversation_cache_min_tokens"
     }
   },
+  "loading": {
+    "counted": "copied cache complement through layer (\\d+)/(\\d+)",
+    "counted_step": "Copying experts, layer {layer} of {layers}",
+    "steps": [
+      ["starting the engine", "Starting the engine"],
+      ["loading the experts", "Reading the model into memory"],
+      ["filling the gpu's expert cache", "Filling the graphics card's cache"],
+      ["allocating", "Setting memory aside"],
+      ["almost ready", "Almost ready"],
+      ["session is up", "Ready"]
+    ],
+    "unnamed_step": "Loading the model"
+  },
   "said": {
     "control": "{what} holds a control character and cannot be written into a systemd unit",
     "backslash": "{what} ends in a backslash and cannot be written into a systemd unit",
@@ -164,6 +177,21 @@
     "resident_needs_a_cache": "strata.resident_experts needs an engine whose expert cache fills the card (--expert-cache auto), which {path} does not use: turn it off for this model",
     "needs_a_reserve": "this model's engine fills the card with its expert cache (--expert-cache), which leaves no VRAM for a game: set strata.vram_reserve_mib (12000 holds Qwen3.8-Flash-Next at about 8 GiB on a 20 GB card, see docs/models.md)",
     "no_expert_profile": "the run config's --expert-profile {seed} is not a file Jarvis can start from",
-    "expert_profile_not_started": "cannot start the learned expert profile {learned} from {seed}: {why}"
+    "expert_profile_not_started": "cannot start the learned expert profile {learned} from {seed}: {why}",
+    "memory_needed": "needs about {need}, {available} available, {margin} kept free",
+    "memory_resident": "keeps in RAM only what fits, {available} available, {margin} kept free",
+    "memory_allowed": "{figures}; loading anyway: strata.allow_low_ram is on",
+    "memory_short": "not enough free memory to load the model: it {figures} (strata.min_free_ram_mib). Close a game or other heavy program and try again, or set strata.allow_low_ram = true to load anyway.",
+    "systemctl_slow": "systemctl {args} did not finish in {seconds} s",
+    "no_systemctl": "could not reach the systemd user manager: {why}",
+    "server_not_started": "the model server did not start; see jarvisctl doctor and journalctl --user -u jarvis-strata",
+    "server_shared": "{state}; the model server is shared and was left as it is",
+    "unit_not_prepared": "could not prepare {unit}. Check jarvisctl setup and jarvisctl doctor.",
+    "settings_left": "the model server's settings were left as they were: {why}",
+    "without_lock": "restarting without the modes' lock: {why}",
+    "wait_ended": "stopped waiting; the model goes on loading in the background",
+    "still_loading": "the model is still loading; jarvisctl status says when it is ready",
+    "voice_not_restarted": "the voice service was not restarted",
+    "request_cut": "a request that was being answered was cut off by the model server's restart"
   }
 }

@@ -13,21 +13,23 @@ import logging
 import os
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
+from jarvis import contract
 from jarvis.config import AppConfig
+from jarvis_host.pc.desktopapps import LAUNCH, MAX_NAME
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
 log = logging.getLogger(__name__)
 
-MAX_FILE_BYTES = 256 * 1024
-MAX_GAMES = 2000
-GAME_LINK = "steam://rungameid/"
+MAX_FILE_BYTES: Final[int] = contract.DESKTOP["limits"]["steam_bytes"]
+MAX_GAMES: Final[int] = contract.DESKTOP["limits"]["games"]
+GAME_LINK: Final[str] = contract.DESKTOP["game_link"]
 INSTALLED = 4  # the `StateFlags` bit Steam sets once an app is fully installed
 _PAIR = re.compile(r'^\s*"([^"\n]+)"\s+"([^"\n]*)"\s*$', re.MULTILINE)
-_TOOLS = re.compile(r"^(?:Proton\b|Steam Linux Runtime\b|Steamworks Common Redistributables$)")
+_TOOLS: Final = re.compile(contract.DESKTOP["games"]["tools"])
 
 
 def steam_roots(environ: Mapping[str, str] = os.environ) -> list[Path]:
@@ -91,13 +93,13 @@ def _game(path: Path) -> tuple[str, AppConfig] | None:
         return None
     try:
         app = AppConfig(
-            command=["uwsm-app", "--", "steam", f"{GAME_LINK}{appid}"],
+            command=[*LAUNCH, "steam", f"{GAME_LINK}{appid}"],
             window=f"^steam_app_{appid}$",
         )
     except ValueError as exc:
         log.debug("a Steam app was left out: %s", exc)
         return None
-    return name[:80].lower(), app
+    return name[:MAX_NAME].lower(), app
 
 
 def _read(path: Path) -> str | None:

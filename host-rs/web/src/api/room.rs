@@ -101,7 +101,8 @@ impl Drop for Taken {
 }
 
 impl Place {
-    /// Takes room for `bytes` more. False when there is not enough.
+    /// Takes room for `bytes` more. False when there is not enough: then what it had is free at once,
+    /// so that no other body is refused while this one is answered.
     pub fn grow(&mut self, bytes: usize) -> bool {
         let Some(taken) = &mut self.0 else {
             return true;
@@ -112,6 +113,8 @@ impl Place {
             return false;
         };
         if own.bytes + bytes > taken.room.of_one || in_all + bytes > taken.room.in_all {
+            own.bytes -= taken.bytes;
+            taken.bytes = 0;
             return false;
         }
         own.bytes += bytes;
@@ -189,6 +192,18 @@ mod tests {
         let mut small = Place::default();
         assert!(small.grow(usize::MAX));
         assert_eq!(small.hold(Bytes::from_static(b"x")), "x");
+    }
+
+    #[test]
+    fn a_body_without_room_leaves_all_of_its_own_to_the_others() {
+        let Rooms { files, .. } = Rooms::default();
+        let mut bodies: Vec<_> = (0..4)
+            .map(|_| files.enter("a".to_owned()).unwrap())
+            .collect();
+        let part = FILES_OF_ONE / 4;
+        assert!(bodies.iter_mut().all(|body| body.grow(part)));
+        assert!(!bodies[0].grow(1)); // its answer is still to come
+        assert!(bodies[1..].iter_mut().all(|body| body.grow(part / 3)));
     }
 
     #[test]

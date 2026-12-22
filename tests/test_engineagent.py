@@ -1,0 +1,595 @@
+"""Requests of the voice, a chat and `jarvisctl -p` worked out by the real Rust engine (ADR 0071).
+
+The model is a list of answers. The tools, the audit log and the conversation are the agent's own.
+"""
+
+import gc
+import os
+import signal
+import threading
+import time
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
+
+import pytest
+from test_agent import stream_pieces
+from webchat_engine import PROGRAM, called, require_engine, said
+
+from jarvis import paths
+from jarvis.agent import Hooks, Limits, Steer
+from jarvis.agent.claims import model_failure
+from jarvis.agent.constants import NO_ACTION, STOPPED_REPLY, TOO_LONG
+from jarvis.audit import AuditLog
+from jarvis.config import EFFORTS, AgentConfig, Config
+from jarvis.longterm.store import MemoryStore
+from jarvis.memory import Turn
+from jarvis.model import Delta, ModelCancelledError, ModelError, StrataModel
+from jarvis.operations import Notice, Operation, Registry, Result
+from jarvis.pictures import Picture
+from jarvis.policy import Origin
+from jarvis.secretfile import ensure_api_key
+from jarvis_host import app, modes
+from jarvis_host.app import no_action_operation, strata_key_file
+from jarvis_host.cli import doctor, frontends
+from jarvis_host.engineagent import LOST, EngineAgent
+from jarvis_host.personaprompt import WEB_VIA
+from jarvis_host.router import use_tools_operation
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator, Sequence
+    from pathlib import Path
+
+    from jarvis_host.modes import Mode
+
+
+CHAT_REPLY = 65536  # characters the model may answer with in a chat
+
+pytestmark = pytest.mark.usefixtures("_engine")
+
+
+@pytest.fixture
+def _engine() -> Iterator[None]:
+    require_engine()
+    yield
+    gc.collect()  # an agent nobody holds any more ends its engine
+
+
+@dataclass
+class Model:
+    """Gives its answers in order, as a server streams them, and keeps what it was asked."""
+
+    answers: list[dict[str, Any] | Callable[[Callable[[], bool]], dict[str, Any]]]
+    asked: list[list[dict[str, Any]]] = field(default_factory=list[list[dict[str, Any]]])
+    more: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        **more: Any,  # ruff: ignore[any-type] - all that `StrataModel.chat` takes
+    ) -> dict[str, Any]:
+        self.asked.append(list(messages))
+        self.more.append({"tools": tools, **more})
+        given = self.answers.pop(0)
+        said_no = more.get("cancelled") or (lambda: False)
+        answer = given if isinstance(given, dict) else given(said_no)
+        if (heard := more.get("on_delta")) is not None:
+            for piece in stream_pieces(answer, 6):
+                cast("Callable[[Delta], None]", heard)(piece)
+        return answer
+
+    @staticmethod
+    def is_loaded() -> bool:
+        return True
+
+
+def _never(cancelled: Callable[[], bool]) -> dict[str, Any]:
+    """Answer nothing until the call is given up.
+
+    Raises:
+        ModelCancelledError: it was.
+    """
+    until = time.monotonic() + 10
+    while not cancelled():
+        assert time.monotonic() < until, "nobody gave the call up"
+        time.sleep(0.01)
+    raise ModelCancelledError
+
+
+def _slowly(seconds: float, answer: dict[str, Any]) -> Callable[[object], dict[str, Any]]:
+    def after(_cancelled: object) -> dict[str, Any]:
+        time.sleep(seconds)
+        return answer
+
+    return after
+
+
+def _op(name: str, run: Callable[[dict[str, Any]], Result], **more: Any) -> Operation:  # ruff: ignore[any-type] - its fields
+    takes = {"type": "object", "properties": {"what": {"type": "string"}}}
+    given: dict[str, Any] = {"side_effect": False, "spoken_summary": lambda _args: "do it", **more}
+    return Operation(name, f"It does {name}.", takes, run, **given)
+
+
+def _agent(
+    model: Model, *ops: Operation, limits: Limits | None = None, pictures: bool = False
+) -> tuple[EngineAgent, AuditLog]:
+    audit = AuditLog(None)
+    registry = Registry([*ops, no_action_operation(CHAT_REPLY)])
+    agent = EngineAgent(
+        cast("Any", model),
+        registry,
+        "system",
+        audit,
+        {},
+        limits=limits or Limits(),
+        pictures=pictures,
+    )
+    agent.use_engine(PROGRAM)
+    return agent, audit
+
+
+def _events(audit: AuditLog, name: str) -> list[dict[str, Any]]:
+    return [event for event in audit.events if event["event"] == name]
+
+
+def _words(messages: Sequence[dict[str, Any]]) -> str:
+    return "\n".join(str(message.get("content")) for message in messages)
+
+
+def test_a_tool_runs_here_and_the_next_request_remembers_the_answer() -> None:
+    ran: list[dict[str, Any]] = []
+
+    def look(args: dict[str, Any]) -> Result:
+        ran.append(args)
+        return Result("Rain at noon.", Origin.WEB)
+
+    model = Model([called("weather", what="today"), said("Rain at noon."), said("At noon.")])
+    agent, audit = _agent(model, _op("weather", look))
+    heard: list[str] = []
+
+    assert agent.handle("will it rain?", Hooks(speak=heard.append)) == "Rain at noon."
+
+    assert ran == [{"what": "today"}]
+    assert heard == ["Rain at noon."]
+    [result] = [row for row in model.asked[1] if row["role"] == "tool"]
+    assert result["content"].startswith('<data origin="web">Rain at noon.')
+    assert [event["op"] for event in _events(audit, "tool_result")] == ["weather"]
+    assert len(_events(audit, "model_call")) == 2
+    assert agent.handle("when?", Hooks()) == "At noon."
+    assert "will it rain?" in _words(model.asked[2])
+
+
+def test_a_model_that_never_answers_ends_with_the_time_of_the_request() -> None:
+    def late(_cancelled: object) -> dict[str, Any]:
+        seconds = model.more[-1]["timeout_s"]
+        assert seconds <= 1
+        time.sleep(seconds)
+        raise ModelError("no answer in time")
+
+    model = Model([late])
+    agent, audit = _agent(model, limits=Limits(max_seconds=1.0))
+    began = time.monotonic()
+
+    assert agent.handle("a hard one", Hooks()) == model_failure(ModelError())
+
+    assert time.monotonic() - began < 4
+    assert _events(audit, "model_error")[0]["error"] == "no answer in time"
+
+
+def test_a_tool_that_takes_all_the_time_of_a_request_ends_it() -> None:
+    def slow(_args: dict[str, Any]) -> Result:
+        time.sleep(1.1)
+        return Result("Dry.")
+
+    agent, _ = _agent(
+        Model([called("weather")]), _op("weather", slow), limits=Limits(max_seconds=1.0)
+    )
+
+    assert agent.handle("will it rain?", Hooks()) == TOO_LONG
+
+
+def test_an_action_that_ends_late_still_gets_its_answer() -> None:
+    def slow(_args: dict[str, Any]) -> Result:
+        time.sleep(0.7)
+        return Result("Playing.")
+
+    model = Model([called("play", what="a song"), _slowly(0.8, said("It plays."))])
+    agent, _ = _agent(model, _op("play", slow, side_effect=True), limits=Limits(max_seconds=1.0))
+
+    assert agent.handle("play a song", Hooks()) == "It plays."
+
+
+def test_a_note_of_jarvis_joins_the_request_as_its_own_words() -> None:
+    notes = [Notice("(Jarvis's note: the alarm rang.)", "timer")]
+    waits: list[list[Notice]] = [[], notes]
+
+    def take() -> list[Notice]:
+        return waits.pop(0) if waits else []
+
+    model = Model([called("weather"), said("Dry, and the alarm rang.")])
+    agent, _ = _agent(model, _op("weather", lambda _args: Result("Dry.")))
+
+    agent.handle("will it rain?", Hooks(notices=take))
+
+    assert "the alarm rang" not in _words(model.asked[0])
+    assert "(Jarvis's note: the alarm rang.)" in _words(model.asked[1])
+    assert "owner adds" not in _words(model.asked[1])
+
+
+def test_the_pictures_of_a_result_are_named_in_the_order_they_are_shown() -> None:
+    frames = (
+        Picture("the first half", "image/png", b"\x89PNG one", 4, 2),
+        Picture("the second half", "image/png", b"\x89PNG two", 4, 2),
+    )
+    model = Model([called("watch"), said("A boat.")])
+    agent, _ = _agent(
+        model, _op("watch", lambda _args: Result("A video.", looks=frames)), pictures=True
+    )
+
+    assert agent.handle("what is in the video?", Hooks()) == "A boat."
+
+    assert '(In this order: "the first half", "the second half".)' in _words(model.asked[1])
+    shown = [
+        part
+        for row in model.asked[1]
+        if isinstance(row["content"], list)
+        for part in row["content"]
+        if part["type"] == "image_url"
+    ]
+    assert len(shown) == 2
+
+
+def test_the_last_answer_keeps_the_tools_the_server_has_read() -> None:
+    model = Model([called("weather"), called(NO_ACTION, reply="Dry.")])
+    ops = [_op("weather", lambda _args: Result("Dry."))]
+    agent, _ = _agent(model, *ops, limits=Limits(max_steps=2))
+
+    assert agent.handle("will it rain?", Hooks()) == "Dry."
+
+    assert model.more[1]["tools"] == model.more[0]["tools"]
+    assert model.more[1]["require_tool"] == NO_ACTION
+
+
+def test_calls_that_bring_nothing_new_end_in_an_answer() -> None:
+    ran: list[object] = []
+
+    def fails(args: dict[str, Any]) -> Result:
+        ran.append(args)
+        return Result("Not found.", ok=False)
+
+    looks = [called("look", what=str(at)) for at in range(3)]
+    agent, audit = _agent(
+        Model([*looks, called(NO_ACTION, reply="I found nothing.")]),
+        _op("look", fails),
+        limits=Limits(max_steps=30, no_progress_calls=3),
+    )
+
+    assert agent.handle("find it", Hooks()) == "I found nothing."
+
+    assert len(ran) == 3
+    assert len(_events(audit, "no_progress")) == 1
+
+
+def test_a_lost_engine_fails_only_the_request_it_worked_on() -> None:
+    model = Model([])
+    agent, audit = _agent(model)
+
+    def dies(cancelled: Callable[[], bool]) -> dict[str, Any]:
+        os.kill(agent.engine.pid, signal.SIGKILL)
+        return _never(cancelled)
+
+    model.answers += [dies, said("Here again.")]
+
+    assert agent.handle("one", Hooks()) == LOST
+    assert len(_events(audit, "engine_lost")) == 1
+    assert agent.handle("two", Hooks()) == "Here again."
+
+
+def test_a_stopped_request_says_what_it_did_and_leaves_the_engine_free() -> None:
+    stopped = threading.Event()
+
+    def stops(cancelled: Callable[[], bool]) -> dict[str, Any]:
+        stopped.set()
+        return _never(cancelled)
+
+    model = Model([called("play"), stops, said("Yes?")])
+    plays = _op("play", lambda _args: Result("Playing.", spoken="It plays."), side_effect=True)
+    agent, _ = _agent(model, plays)
+    pid = agent.engine.line().process.pid
+    hooks = Hooks(cancelled=stopped.is_set, draft=lambda _text: None)
+
+    assert agent.handle("play a song", hooks).startswith(STOPPED_REPLY)
+
+    assert agent.handle("are you there?", Hooks()) == "Yes?"
+    assert agent.engine.pid == pid
+
+
+def test_the_next_request_reads_what_a_tool_did_after_the_stop() -> None:
+    stopped = threading.Event()
+
+    def send(_args: dict[str, Any]) -> Result:
+        stopped.set()
+        time.sleep(2.5)  # longer than the engine waits for it
+        return Result("Sent.")
+
+    model = Model([called("send"), said("Yes.")])
+    limits = Limits(memory_detail="full")
+    agent, _ = _agent(model, _op("send", send, side_effect=True), limits=limits)
+    agent.handle("send it", Hooks(cancelled=stopped.is_set))
+
+    agent.handle("did it go?", Hooks())
+
+    assert [row["content"] for row in model.asked[1] if row["role"] == "tool"] == ["Sent."]
+
+
+def test_a_denied_use_tools_brings_no_tools() -> None:
+    model = Model([called("use_tools", groups=["web"]), said("No.")])
+    registry = Registry([use_tools_operation(["web"]), no_action_operation(CHAT_REPLY)])
+    audit, limits = AuditLog(None), Limits(tools="routed")
+    classes: dict[str, Any] = {"use_tools": "deny"}
+    agent = EngineAgent(cast("Any", model), registry, "system", audit, classes, limits=limits)
+    agent.use_engine(PROGRAM)
+
+    assert agent.handle("look it up", Hooks()) == "No."
+
+    assert [event["op"] for event in _events(audit, "tool_denied")] == ["use_tools"]
+    assert not _events(audit, "tools_loaded")
+    assert model.more[1]["tools"] == model.more[0]["tools"]
+
+
+def test_a_request_waits_until_the_engine_is_done_reading_ahead() -> None:
+    reading, goes_on = threading.Event(), threading.Event()
+
+    def reads(_cancelled: object) -> dict[str, Any]:
+        reading.set()
+        assert goes_on.wait(10)
+        return said("H")
+
+    agent, _ = _agent(Model([reads, said("Four.")]))
+    pid = agent.engine.line().process.pid
+    ahead = threading.Thread(target=agent.prime)
+    ahead.start()
+    assert reading.wait(10)
+    threading.Timer(0.3, goes_on.set).start()
+
+    assert agent.handle("two and two?", Hooks()) == "Four."
+
+    ahead.join(10)
+    assert agent.engine.pid == pid
+
+
+def test_a_request_stopped_while_the_engine_reads_ahead_ends_at_once() -> None:
+    reading, goes_on = threading.Event(), threading.Event()
+
+    def reads(_cancelled: object) -> dict[str, Any]:
+        reading.set()
+        assert goes_on.wait(10)
+        return said("H")
+
+    agent, _ = _agent(Model([reads]))
+    ahead = threading.Thread(target=agent.prime)
+    ahead.start()
+    assert reading.wait(10)
+    until = time.monotonic() + 0.2
+
+    assert not agent.handle("two?", Hooks(cancelled=lambda: time.monotonic() > until))
+
+    assert not goes_on.is_set()
+    goes_on.set()
+    ahead.join(10)
+
+
+def test_words_said_over_an_answer_are_answered_too() -> None:
+    steers: list[Steer] = []
+
+    def answer(cancelled: Callable[[], bool]) -> dict[str, Any]:
+        steers.append(Steer("and tomorrow", Origin.OWNER_SPEECH))
+        return _never(cancelled)
+
+    def take() -> list[Steer]:
+        taken, steers[:] = list(steers), []
+        return taken
+
+    model = Model([answer, said("Dry on both days.")])
+    agent, audit = _agent(model)
+    hooks = Hooks(steer=take, steering=lambda: bool(steers))
+
+    assert agent.handle("will it rain?", hooks) == "Dry on both days."
+
+    assert "and tomorrow" in _words(model.asked[1])
+    assert len(_events(audit, "steered")) == 1
+
+
+def test_a_tool_at_work_sees_that_the_owner_said_more() -> None:
+    steers = [Steer("never mind", Origin.OWNER_SPEECH)]
+    saw: list[bool] = []
+
+    def sing(_args: dict[str, Any]) -> Result:
+        time.sleep(0.1)
+        saw.append(bool(steers))  # as a song being made asks (`VoiceLoop._silent`)
+        return Result("Stopped.", ok=False)
+
+    def take() -> list[Steer]:
+        taken, steers[:] = list(steers), []
+        return taken
+
+    model = Model([called("sing"), said("Fine.")])
+    agent, _ = _agent(model, _op("sing", sing))
+    begun = threading.Event()
+    hooks = Hooks(
+        steer=lambda: take() if begun.is_set() else [],
+        steering=lambda: begun.is_set() and bool(steers),
+        call_shown=lambda _call: begun.set(),
+    )
+
+    assert agent.handle("sing", hooks) == "Fine."
+
+    assert saw == [True]
+    assert "never mind" in _words(model.asked[1])
+    assert len(model.asked) == 2  # the words went out before the model was asked again
+
+
+@pytest.mark.parametrize("reader", ["voice", "chat", ""])
+def test_the_model_reads_the_conversation_as_ever(reader: str) -> None:
+    calls = [{"id": "c1", "type": "function", "function": {"name": "look", "arguments": "{}"}}]
+    work = [
+        {"role": "assistant", "content": "", "tool_calls": calls},
+        {"role": "tool", "tool_call_id": "c1", "content": "Dry."},
+    ]
+    turns = [
+        Turn("my name is Sam", "Hello, **Sam**.", "", said="voice", answered="chat"),
+        Turn("what is the tide?", "High <b>.", "look -> ok", outside="web", thought="Hm."),
+        Turn("stretch", "Time to stretch.", "", said="scheduled", answered="voice", thought="Hm."),
+        Turn("the page?", "It says so.", "look -> ok", said="chat", looked="look a", work=work),
+    ]
+    model = Model([said("Yes.")])
+    agent, _ = _agent(model)
+    agent.memory.turns, agent.memory.reader = turns, reader
+    remembered = agent.memory.messages()
+
+    agent.handle("and now?", Hooks())
+
+    assert model.asked[0][1:-1] == remembered
+
+
+@pytest.mark.parametrize("effort", EFFORTS)
+@pytest.mark.parametrize("mode", modes.MODES)
+def test_an_editor_gets_the_same_calls_at_every_effort(
+    effort: str, mode: Mode, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[object] = []
+    for engine in ("python", "rust"):
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / engine))
+        model = Model([called("time_now"), said("It is noon.")])
+        _serves(monkeypatch, model)
+        session = _editor(engine, mode)
+        session.set_folder("/srv/tide")
+        session.set_effort(effort)
+
+        assert session.handle("what time is it?", Hooks(draft=lambda _text: None)) == "It is noon."
+
+        same = ("thinking", "max_tokens", "require_tool")
+        asked.append([model.asked[0], [{key: more[key] for key in same} for more in model.more]])
+        assert session.history() == [("what time is it?", "It is noon.")]
+
+    assert asked[0] == asked[1]
+
+
+def test_an_editor_sees_the_plan_and_goes_on_from_a_kept_conversation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plans: list[list[tuple[str, str]]] = []
+    model = Model([])
+    _serves(monkeypatch, model)
+    session = _editor("rust", "coding")
+    session.follow_plan(lambda todos: plans.append([(todo.content, todo.status) for todo in todos]))
+    rows = [{"content": "Fix it", "status": "in_progress"}]
+    done = [{"content": "Fix it", "status": "completed"}]
+    plan = [called("todo_write", todos=todos) for todos in (rows, done)]
+    model.answers += [*plan, said("That is all."), said("The test.")]
+
+    assert session.handle("fix it", Hooks()) == "That is all."
+
+    assert plans == [[("Fix it", "in_progress")], [("Fix it", "completed")]]
+    session.save(tmp_path / "kept.json")
+    other = _editor("rust", "coding")
+    assert other.load(tmp_path / "kept.json")
+    assert other.handle("what did you fix?", Hooks()) == "The test."
+    assert "fix it" in _words(model.asked[-1])
+
+
+def test_words_heard_in_pc_audio_do_not_reach_the_engine(tmp_path: Path) -> None:
+    model = Model([])
+    agent, _ = _agent(model)
+    agent.use_engine(tmp_path / "none")
+    model.answers.append(said("Lisbon."))
+
+    assert agent.handle("the capital?", Hooks(), origin=Origin.PC_AUDIO) == "Lisbon."
+
+    assert agent.engine.pid == 0
+
+
+def _config(**agent: Any) -> Config:  # ruff: ignore[any-type] - settings
+    ensure_api_key(strata_key_file())
+    return Config(agent=AgentConfig(**agent))
+
+
+def test_a_word_said_by_count_is_said_that_often() -> None:
+    limits = Limits()
+    audit = AuditLog(None)
+    registry = Registry([no_action_operation(allow_repeat=True)])
+    model = Model([called(NO_ACTION, reply="Okay.", repeat=3)])
+    agent = EngineAgent(cast("Any", model), registry, "system", audit, {}, limits=limits)
+    agent.use_engine(PROGRAM)
+    spoken: list[str] = []
+
+    assert agent.handle("Say okay three times", Hooks(speak=spoken.append)) == "Okay. Okay. Okay."
+
+    assert " ".join(spoken) == "Okay. Okay. Okay."
+    assert len(model.asked) == 1
+
+
+def test_a_long_written_answer_is_taken_whole() -> None:
+    reply = " ".join(f"Line {at} of the story goes on." for at in range(400))
+    model = Model([called(NO_ACTION, reply=reply)])
+    agent, _ = _agent(model)
+
+    assert agent.handle("a long story", Hooks()) == reply
+
+
+def _serves(monkeypatch: pytest.MonkeyPatch, model: Model) -> None:
+    """Let `model` answer in place of the server, for an agent built from the settings."""
+    monkeypatch.setattr(
+        StrataModel, "chat", lambda _server, *asked, **more: model.chat(*asked, **more)
+    )
+    monkeypatch.setattr(StrataModel, "is_loaded", lambda _server: True)
+
+
+def _editor(engine: str, mode: Mode) -> Any:  # ruff: ignore[any-type] - either kind of session
+    chosen = _config(engine=engine, engine_program=str(PROGRAM))
+    ready = SimpleNamespace(ready=lambda _hooks: (chosen, ""))
+    return frontends.acp_session(chosen, "s1", cast("Any", ready) if mode == "coding" else None)
+
+
+def test_the_engine_answers_only_where_it_is_chosen() -> None:
+    assert not isinstance(app.build(_config()).agent, EngineAgent)
+
+    chosen = _config(engine="rust", engine_program=str(PROGRAM))
+    assert isinstance(app.build(chosen).agent, EngineAgent)
+    assert not isinstance(app.build(chosen, via=WEB_VIA).agent, EngineAgent)
+
+
+def test_an_engine_that_cannot_be_used_leaves_python_answering(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    missing = _config(engine="rust", engine_program=str(tmp_path / "none"))
+
+    assert not isinstance(app.build(missing).agent, EngineAgent)
+
+    assert "The Rust engine does not answer" in caplog.text
+    _, [note] = doctor.agent_program_check(missing)
+    assert note.startswith("note the Rust engine for your requests: ")
+    assert note.endswith("so Python does this")
+    assert doctor.agent_program_check(_config()) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("via", "mode"), [("voice", None), ("cli", None), ("acp", None), ("acp", "coding")]
+)
+def test_the_model_reads_the_same_from_either_agent(
+    via: str, mode: Mode | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models: list[Model] = []
+    for engine in ("python", "rust"):
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / engine))  # none knows of the other
+        MemoryStore(paths.memory_file()).save("The owner's dentist is Dr. Okafor.")
+        chosen = _config(engine=engine, engine_program=str(PROGRAM))
+        models.append(Model([said("Hello.")]))
+        _serves(monkeypatch, models[-1])
+        agent = app.build(chosen, via=via, session="s1" if via == "acp" else "", mode=mode).agent
+        assert agent.handle("who is my dentist", Hooks()) == "Hello."
+
+    python, rust = models
+    assert rust.asked == python.asked
+    assert rust.more[0]["tools"] == python.more[0]["tools"]
