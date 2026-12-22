@@ -1,4 +1,3 @@
-import { compactionFacts } from "./lib/operationActivity";
 import { PreviewCache, type FileLayout } from "@/lib/fileBrowser";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { type Draft, ChatDrafts, ImageSend, VIEW_NAMES, previewImage, readDestination, workspaceUrl } from "@/lib/workspaceState";
@@ -83,6 +82,7 @@ import {
   readFlag,
   writeFlag,
 } from "@/lib/preferences";
+import { accountPrefs, changedPrefs, noteChange, readNote, sendUnsaved, writeNote } from "@/lib/preferenceSync";
 import { TimeFormatContext } from "@/lib/sentTime";
 import { DEFAULT_EFFORT, chatEffort, latestEffortSaver } from "@/lib/effort";
 import { draftRestorable, keepDraft, takeDraft, withDeadline } from "@/lib/updateDraft";
@@ -268,6 +268,13 @@ function forgetCodingSwitch() {
 
 export function App() {
   const [prefs, setPrefs] = React.useState<AccessibilityPrefs>(() => readPrefs());
+  const prefsRef = React.useRef(prefs);
+  prefsRef.current = prefs;
+  /** The signed-in account whose settings these are; null before sign-in, when they stay in this browser. */
+  const prefsSubjectRef = React.useRef<string | null>(null);
+  /** Counts changes, so an answer asked for before one never undoes it. */
+  const prefsVersionRef = React.useRef(0);
+  const sendPrefsRef = React.useRef<() => Promise<void>>(async () => {});
   const [loading, setLoading] = React.useState(true);
   const [profile, setProfile] = React.useState<Profile | null>(null);
   const [gateState, setGateState] = React.useState<{
@@ -345,7 +352,6 @@ export function App() {
   >(null);
   const [errorText, setErrorText] = React.useState("");
   const [statusText, setStatusText] = React.useState("");
-  const [compaction, setCompaction] = React.useState("");
   const [contextState, setContextState] = React.useState<ContextState | null>(null);
   const [lastTimings, setLastTimings] = React.useState<TurnTimings | null>(null);
   const [speakReplies, setSpeakReplies] = React.useState(false);
@@ -646,8 +652,15 @@ export function App() {
   React.useEffect(() => () => revokeSentBlobs(), [revokeSentBlobs]);
 
   const updatePrefs = React.useCallback((next: AccessibilityPrefs) => {
+    const changed = changedPrefs(prefsRef.current, next);
     applyPrefs(next);
     setPrefs(next);
+    prefsRef.current = next;
+    const subject = prefsSubjectRef.current;
+    if (!subject || Object.keys(changed).length === 0) return;
+    prefsVersionRef.current++;
+    noteChange(subject, changed);
+    void sendPrefsRef.current();
   }, []);
 
   React.useEffect(() => {
@@ -657,8 +670,6 @@ export function App() {
   // Dynamic page title, favicon & background-tab notifications
   const [unread, setUnread] = React.useState<Unread>("");
   const activeNotifRef = React.useRef<Notification | null>(null);
-  const prefsRef = React.useRef(prefs);
-  prefsRef.current = prefs;
 
   const dismissNotification = React.useCallback(() => {
     setUnread("");
@@ -843,15 +854,17 @@ export function App() {
   );
 
   // The header and Usage share this request, including manual refresh and wake from sleep.
+  const adoptPrefsRef = React.useRef<(next: Pick<Profile, "subject" | "preferences">, asked: number) => void>(() => {});
   const pollStatus = React.useCallback(async (): Promise<ServiceStatus | null> => {
     const request = ++statusRequest.current;
-    const personal = profile?.consented && !profile.local && profile.subject;
+    const personal = profile?.consented && profile.subject;
     try {
       if (personal) {
-        setLimitsLoading(true);
+        setLimitsLoading(!profile.local);
+        const askedPrefs = prefsVersionRef.current;
         const response = await call("/api/usage?status=1");
         if (!response.ok) throw new Error();
-        const data = await response.json() as Pick<Profile, "subject" | "status" | "usage">;
+        const data = await response.json() as Pick<Profile, "subject" | "status" | "usage" | "preferences">;
         if (request !== statusRequest.current) return null;
         if (data.subject !== activeSubjectRef.current) {
           setAccountLimits(null);
@@ -859,7 +872,8 @@ export function App() {
           return null;
         }
         if (!data.status || !data.usage) throw new Error();
-        applyServiceStatus(data.status, data);
+        applyServiceStatus(data.status, profile.local ? undefined : data);
+        adoptPrefsRef.current(data, askedPrefs);
         return data.status;
       }
       const res = await call("/api/status");
@@ -1009,6 +1023,37 @@ export function App() {
     setSettingsData((prev) => prev ? { ...prev, ...payload } : prev);
   }, [api]);
 
+
+  const sendingPrefs = React.useRef(false);
+  /** Send what the account has not got yet. What fails stays noted and goes with the next change or status check. */
+  sendPrefsRef.current = async () => {
+    if (sendingPrefs.current) return;
+    sendingPrefs.current = true;
+    try {
+      await sendUnsaved(() => prefsSubjectRef.current, async (body) => {
+        await api("/api/preferences", body);
+        prefsVersionRef.current++;
+      });
+    } catch { /* Kept in the note. */ } finally {
+      sendingPrefs.current = false;
+    }
+  };
+  /** Take on the account's settings as the server sent them, unless one changed here since it was asked. */
+  const adoptPrefs = React.useCallback((next: Pick<Profile, "subject" | "preferences">, asked: number) => {
+    if (!next.subject || !next.preferences) return;
+    prefsSubjectRef.current = next.subject;
+    if (asked === prefsVersionRef.current) {
+      const { prefs: mine, unsaved } = accountPrefs(prefsRef.current, next.preferences, next.subject, readNote());
+      writeNote({ subject: next.subject, unsaved });
+      if (Object.keys(changedPrefs(prefsRef.current, mine)).length || mine.handsFree !== prefsRef.current.handsFree) {
+        applyPrefs(mine);
+        setPrefs(mine);
+        prefsRef.current = mine;
+      }
+    }
+    void sendPrefsRef.current();
+  }, []);
+  adoptPrefsRef.current = adoptPrefs;
 
   const loadDiagnostics = React.useCallback(async () => {
     const epoch = sessionEpochRef.current;
@@ -1164,7 +1209,6 @@ export function App() {
       const list = chat?.messages ? toChatMessages(chat.messages) : [];
       messagesRef.current = list;
       setMessages(list);
-      setCompaction("");
       setContextState(openedContext(chat, winSize ?? profile?.context_window));
     },
     [profile?.context_window, revokeSentBlobs, showQueue, switchDraft],
@@ -1245,7 +1289,10 @@ export function App() {
       const initPath = requestedChat
         ? `/api/me?init=1&paged=1&chat=${encodeURIComponent(requestedChat)}`
         : "/api/me?init=1";
+      const askedPrefs = prefsVersionRef.current;
       const next = await loadInitialProfile(() => call(initPath));
+      prefsSubjectRef.current = null;
+      adoptPrefs(next, askedPrefs);
       if (next.status) applyServiceStatus(next.status, next);
 
       const nextSubj = next.subject ?? null;
@@ -1381,8 +1428,8 @@ export function App() {
         window.history.replaceState(null, "", url.pathname + url.search);
         void openConnections(
           linkParam === "connected"
-            ? "Sign-in methods linked."
-            : "Couldn’t link sign-ins. Check that the other account isn’t already linked to a different profile.",
+            ? "Account connected."
+            : "Couldn’t connect that account. It may already belong to another Jarvis profile.",
           linkParam === "connected" ? "ok" : "error",
         );
       } else if (spotifyParam && next.sandbox) {
@@ -1415,7 +1462,7 @@ export function App() {
       );
       setLoading(false);
     }
-  }, [api, applyServiceStatus, cacheChat, openChat, openConnections, pollChatTitle, renderLoadedChat, setRunInfo, stopAudio]);
+  }, [adoptPrefs, api, applyServiceStatus, cacheChat, openChat, openConnections, pollChatTitle, renderLoadedChat, setRunInfo, stopAudio]);
 
   connectRef.current = connect;
 
@@ -2562,7 +2609,6 @@ export function App() {
           }
           if (activeChatIdRef.current !== targetChat) return;
           if (data.compacted) {
-            setCompaction(compactionFacts(data));
             if (data.context?.window) {
               const nextContext = data.context;
               setContextState((prev) => ({
@@ -2983,12 +3029,6 @@ export function App() {
           if (event.chat) setRunInfo({ chat: event.chat, title: event.title ?? "", started_at: event.started_at });
         }
         syncLive();
-        if (isSameView() && event.type === "compacted" && event.compacted !== false) {
-          setCompaction(compactionFacts(event));
-        }
-        if (isSameView() && event.type === "context" && event.prompt_tokens != null) {
-          setCompaction(prev => prev && !prev.includes("Next input") ? `${prev} · Next input ${event.prompt_tokens} tokens` : prev);
-        }
         if (event.type === "context" || event.type === "compacted") {
           moveMeter();
           moveMeter.flush();
@@ -3458,11 +3498,13 @@ export function App() {
   const refreshRun = React.useCallback(async () => {
     const request = ++statusRequest.current;
     try {
+      const askedPrefs = prefsVersionRef.current;
       const next = (await (await api("/api/me?init=1")).json()) as Profile;
       if (next.subject !== activeSubjectRef.current) {
         if (request === statusRequest.current) void connectRef.current();
         return;
       }
+      if (request === statusRequest.current) adoptPrefs(next, askedPrefs);
       if (request === statusRequest.current && next.status) applyServiceStatus(next.status, next);
       // This page reads its own run as it goes.
       if (driverRef.current) return;
@@ -3478,7 +3520,7 @@ export function App() {
     } catch {
       if (request === statusRequest.current) applyServiceStatus(null);
     }
-  }, [api, applyServiceStatus, openChat, setRunInfo]);
+  }, [adoptPrefs, api, applyServiceStatus, openChat, setRunInfo]);
   refreshRunRef.current = refreshRun;
 
   /**
@@ -3779,6 +3821,10 @@ export function App() {
               home={{
                 recent: shownChats,
                 onChat: id => void openChat(id),
+                onShortcut: to => {
+                  if (to === "files" || (to === "usage" && profile.owner)) changeView(to);
+                  else openSettings(to);
+                },
               }}
               profile={profile}
               assistantName={assistantName}
@@ -4105,7 +4151,7 @@ export function App() {
         prefs={prefs}
         onPrefs={updatePrefs}
         personality={{ data: settingsData, error: profileError, onRetry: () => void loadProfileSettings(), onSave: saveProfile }}
-        diagnostics={{ data: diagnosticsData, errorText: diagnosticsError, contextState, compaction }}
+        diagnostics={{ data: diagnosticsData, errorText: diagnosticsError }}
         account={{
           profile,
           onSignOut: profile.local ? undefined : () => void handleLogout(),

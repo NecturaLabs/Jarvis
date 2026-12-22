@@ -79,7 +79,7 @@ test("the working line is announced and shows Jarvis's mark", () => {
   const html = renderToStaticMarkup(<ThinkingStatus />);
   expect(html).toContain('role="status"');
   expect(html).toContain('<span lang="en">Thinking…</span>');
-  expect(html).toContain("step-mark-live");
+  expect(html).toContain("step-spinner");
   expect(html).toContain('aria-hidden="true">0s</span>');
 });
 

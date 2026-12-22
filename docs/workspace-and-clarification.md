@@ -135,7 +135,7 @@ on complex tasks because a small summary can still lose critical decisions.
    stop with a brief explanation if safe continuation is impossible. Never shorten
    a result the model has not read unless it alone exceeds the window. Keep a stopped
    request with what it did and its source labels.
-6. **Measure the result in Diagnostics.** Distinguish a trim, a successful
+6. **Measure the result.** Distinguish a trim, a successful
    summary and a failed attempt. Record the trigger, before and after counts,
    next-call input, summary cost and elapsed time. Mark estimates clearly.
    Keep summary text private.

@@ -19,6 +19,7 @@ from jarvis_host.webchat.images import sweep
 from jarvis_host.webchat.profile import SpotifyLink
 from jarvis_host.webchat.sandbox import Limits, Sandbox
 from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.services import ServiceMonitor
 from jarvis_host.webchat.speech import Speech
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.transport import TlsHttp3Server, ensure_self_signed_cert
@@ -323,6 +324,9 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
         google=google,
         testers=cfg.testers,
         research=ResearchGateway(cfg.research, frozenset(switched_off(cfg))),
+        services=ServiceMonitor(
+            "" if "web_search" in switched_off(cfg) else cfg.research.searxng_url
+        ),
         usage=usage,
     )
     if site.chat.speech is not None:

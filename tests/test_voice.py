@@ -1659,7 +1659,7 @@ def test_no_frame_is_read_twice_when_the_loop_takes_the_mic_back_from_the_watche
 
 def test_a_microphone_fake_fails_when_two_threads_read_it_at_once() -> None:
     release = threading.Event()
-    mic = CheckingMic(Idle(release.is_set))
+    mic = CheckingMic(until(release.is_set), SILENCE)
     reader = threading.Thread(target=lambda: next(mic.frames(), None))
     reader.start()
     until(lambda: mic.readers == ["loop"])()  # the first read is open, waiting in its script

@@ -45,7 +45,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Web and CLI summarize long tasks before the context window fills. The CLI
   remembers which tool calls the summary covers when a conversation reopens.
-  Web Diagnostics and CLI `/context` report compaction figures.
+  CLI `/context` reports compaction figures.
 
 - Hosted sites expire after 12 hours by default (configurable from 1 hour up to 3 days / 72 hours).
   Expired links return 404 while keeping workspace files and stored releases intact, and can be
@@ -197,6 +197,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Signed test builds install alongside the Python CLI. You can try a newer
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
+
+- Web shows Jarvis's name in its own typeface instead of a logo, and a spinner while Jarvis works. The
+  browser tab has a new icon, a round shape with a small dot beside it. The dot is amber while Jarvis
+  works and green when a reply is ready.
+- Web's appearance and chat settings are saved to your account, so every browser you sign in to shows the
+  same ones. The first browser that has changed any of them brings its choices along.
+  Hands-free listening stays with the browser. **Clock** is now **Time Format**.
+- **Computers** in Web's account settings is now **Devices**. It also lists signed-in browsers, marks the
+  one you are using and lets you sign the others out.
+- Web's Diagnostics opens with **Core**: whether the AI model, web search, speech and the wake word work now. CPU,
+  RAM, GPU and VRAM are bars that turn amber at 70% and red at 90%. The page and its API no longer give the
+  model's name, the open chat's context, request counts, your last reply, speech model names or how full your workspace is.
 
 - Web lists its pages in the sidebar, above your recent chats, in place of the bars at the top and
   bottom. On a phone, every page has one bar with the menu, the page's name and its actions. In a
@@ -1125,6 +1137,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Web's home page on a wide screen shows **Continue a chat** and **Quick access** under the message box again.
 - Hands-free listening on Web and in the CLI checked the last bit of a finished spoken request for the wake word. That
   audio is now dropped.
 - The CLI never sent pictures to the model, not even the screenshots Jarvis takes to check a page it built. The server

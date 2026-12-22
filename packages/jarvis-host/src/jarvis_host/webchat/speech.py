@@ -30,7 +30,7 @@ import threading
 import time
 import wave
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from uuid import UUID, uuid4
 
 import numpy as np
@@ -792,43 +792,16 @@ class Speech:
             or _voice_files(self.cfg)
         )
 
-    def ready(self) -> dict[str, object]:
-        """Say whether each half can run here, without loading or running either."""
-        models = _transcribe_labels(self.cfg)
-        return {
-            "transcribe": self.transcribe is not None
-            or bool(self.cfg.audio.speech_server)
-            or shutil.which("voxtype") is not None,
-            "transcribe_model": models[0],
-            "transcribe_fallback": models[1],
-            "speak": self.can_speak(),
-        }
+    def hearing(self) -> Literal["available", "degraded", "unavailable"]:
+        """Whether speech becomes text now; "degraded" is here, while the speech server is off."""
+        here = self.transcribe is not None or shutil.which("voxtype") is not None
+        if self.cfg.audio.speech_server:
+            from jarvis_host.audio.speechserver import SpeechServer  # ruff: ignore[import-outside-top-level] - the audio stack, loaded only when speech is used
 
-
-def _model_name(raw: str) -> str:
-    """Return a model's file or name without its folders or file ending."""
-    raw = raw.strip()
-    if "/" not in raw and "\\" not in raw:
-        return raw
-    name = raw.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
-    for suffix in (".gguf", ".bin", ".onnx"):
-        if name.lower().endswith(suffix):
-            return name[: -len(suffix)]
-    return name
-
-
-def _transcribe_labels(cfg: config.Config) -> tuple[str, str]:
-    """Return the speech-to-text model and its fallback, as labels that never expose host paths.
-
-    With a speech server set the model is its own and this PC's is the fallback; otherwise this
-    PC's is the model and there is no fallback ("").
-    """
-    name = _model_name(cfg.audio.transcribe_model or "")
-    engine = (cfg.audio.transcribe_engine or "").strip()
-    local = f"{name} ({engine})" if engine and name else name
-    if not cfg.audio.speech_server:
-        return local, ""
-    return _model_name(cfg.audio.speech_server_model) or "Speech server", local
+            if SpeechServer(self.cfg.audio.speech_server).answers():
+                return "available"
+            return "degraded" if here else "unavailable"
+        return "available" if here else "unavailable"
 
 
 def _vad(cfg: config.Config) -> VadModel:

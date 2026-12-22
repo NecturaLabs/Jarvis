@@ -1,32 +1,51 @@
 import * as React from "react";
+import { Check, CircleHelp, CircleX, TriangleAlert } from "lucide-react";
 import { DiagnosticsSkeleton } from "@/components/ui/skeleton";
-import { NBSP, describeTimings, formatDiskQuota, formatDiskSize, formatGiB, numberFormat } from "@/lib/api";
+import { NBSP, formatGiB } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import type { ContextState, DiagnosticsData } from "@/types";
+import type { DiagnosticsData } from "@/types";
 
 export interface DiagnosticsProps {
   data: DiagnosticsData | null;
   errorText: string;
-  contextState: ContextState | null;
-  compaction?: string;
 }
 
-function Fact({ label, value, bad, sub, meter }: {
+function Fact({ label, value, bad, sub }: {
   label: string;
   value: React.ReactNode;
   bad?: boolean;
   sub?: string;
-  meter?: { value: number; max: number } | null;
 }) {
-  const share = meter && meter.max > 0 ? Math.min(100, Math.round((meter.value / meter.max) * 100)) : null;
   return (
     <div className="fact">
       <dt>{label}</dt>
       <dd>
         <span className={cn("tabular-nums", bad && "font-medium text-error-text")}>{value}</span>
         {sub ? <span className="setting-about">{sub}</span> : null}
-        {share !== null ? <span className="usage-track" aria-hidden="true"><span style={{ width: `${share}%` }} /></span> : null}
       </dd>
+    </div>
+  );
+}
+
+/** How hard a part of the machine works, in the three steps its bar is coloured by. */
+export const loadOf = (percent: number) => (percent >= 90 ? "high" : percent >= 70 ? "mid" : "low");
+
+/** A part of the machine: how busy or full it is at a glance, and what it is beneath. */
+function Meter({ label, percent, about }: {
+  label: string;
+  /** Null when it could not be read; the bar is then left out. */
+  percent: number | null;
+  about?: string;
+}) {
+  const share = percent === null ? null : Math.min(100, Math.max(0, percent));
+  return (
+    <div className="meter">
+      <dt>{label}</dt>
+      <dd>{share === null ? "Not measured" : `${Math.round(share)}%`}</dd>
+      {share === null ? null : (
+        <dd className="usage-track" aria-hidden="true"><span data-load={loadOf(share)} style={{ width: `${share}%` }} /></dd>
+      )}
+      {about ? <dd className="setting-about">{about}</dd> : null}
     </div>
   );
 }
@@ -40,68 +59,72 @@ function Facts({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-const sentence = (words: string) => (words ? words[0].toUpperCase() + words.slice(1) : "Unknown");
+const sentence = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 
 function listed(items: (string | false | undefined)[]) {
   const kept = items.filter((item): item is string => Boolean(item));
   return sentence(kept.length > 1 ? `${kept.slice(0, -1).join(", ")} and ${kept.at(-1)}` : kept.join(""));
 }
 
-/** A processor: how busy it is and how warm. Busy is normal while Jarvis replies, so it is never an alarm. */
-function busyWords(part: { percent?: number | null; temp_c?: number | null; name?: string }, digits = 0) {
-  if (typeof part.percent !== "number") return part.name || "Available";
-  const heat = typeof part.temp_c === "number" ? `, ${Math.round(part.temp_c)}${NBSP}°C` : "";
-  return `${part.percent.toFixed(digits)}%${heat}`;
+const SERVICES: Record<DiagnosticsData["services"][number]["id"], string> = {
+  web: "Jarvis Web", model: "AI model", search: "Web search", hearing: "Speech to text", voice: "Spoken replies", wake: "Wake word",
+};
+const STATES = {
+  available: { word: "Available", Icon: Check },
+  degraded: { word: "Degraded", Icon: TriangleAlert },
+  unavailable: { word: "Unavailable", Icon: CircleX },
+  unknown: { word: "Unknown", Icon: CircleHelp },
+};
+
+/** What Jarvis Web runs on, and whether each part works. When Jarvis stops answering, only that is known. */
+function Core({ services, stale }: { services: DiagnosticsData["services"]; stale: boolean }) {
+  return (
+    <section className="meters">
+      <h4 className="setting-group">Core</h4>
+      <dl className="services">
+        {services.map(({ id, state }) => {
+          const shown = !stale ? state : id === "web" ? "unavailable" : "unknown";
+          const { word, Icon } = STATES[shown];
+          return <div key={id}><dt>{SERVICES[id]}</dt><dd className="state" data-state={shown}><Icon aria-hidden="true" />{word}</dd></div>;
+        })}
+      </dl>
+    </section>
+  );
 }
 
-export function DiagnosticsSettings({ data, errorText, contextState, compaction }: DiagnosticsProps) {
+const percentOf = (part: { percent?: number | null }) => (typeof part.percent === "number" ? part.percent : null);
+const shareOf = (used: number | null | undefined, total: number) => (typeof used === "number" ? (used / total) * 100 : null);
+const heat = (part: { temp_c?: number | null }) => (typeof part.temp_c === "number" ? `${Math.round(part.temp_c)}${NBSP}°C` : "");
+const memory = (used: number | null | undefined, total: number) =>
+  typeof used === "number" ? `${formatGiB(used)} of ${formatGiB(total)}` : formatGiB(total);
+const joined = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(", ");
+
+function Hardware({ cpu, ram, gpu }: NonNullable<DiagnosticsData["hardware"]>) {
+  return (
+    <section className="meters">
+      <h4 className="setting-group">Server hardware</h4>
+      <dl>
+        {cpu ? <Meter label="CPU" percent={percentOf(cpu)}
+          about={joined(cpu.name, cpu.cores ? `${cpu.cores}${NBSP}cores` : "", heat(cpu))} /> : null}
+        {ram?.total ? <Meter label="RAM" percent={shareOf(ram.used, ram.total)} about={memory(ram.used, ram.total)} /> : null}
+        {gpu ? <Meter label="GPU" percent={percentOf(gpu)} about={joined(gpu.name, heat(gpu))} /> : null}
+        {gpu?.vram_total ? <Meter label="VRAM" percent={shareOf(gpu.vram_used, gpu.vram_total)} about={memory(gpu.vram_used, gpu.vram_total)} /> : null}
+      </dl>
+    </section>
+  );
+}
+
+export function DiagnosticsSettings({ data, errorText }: DiagnosticsProps) {
   if (!data) return errorText ? <p role="alert" className="text-sm text-error-text">{errorText}</p> : <DiagnosticsSkeleton />;
-  const { model, line, speech, hardware, workspace, recorded } = data;
-  const cpu = hardware?.cpu;
-  const gpu = hardware?.gpu;
-  const ram = hardware?.ram;
-  const vram = gpu?.vram_total ? { used: gpu.vram_used, total: gpu.vram_total } : null;
-  const memory = (used: number | null | undefined, total: number) =>
-    typeof used === "number" ? `${formatGiB(used)} of ${formatGiB(total)}` : formatGiB(total);
-  const cores = [cpu?.cores ? `${cpu.cores}${NBSP}cores` : "", cpu?.threads ? `${cpu.threads}${NBSP}threads` : ""].filter(Boolean).join(", ");
+  const { services, hardware, recorded } = data;
   return (
     <div className="settings-groups">
-      <Facts title="Model">
-        <Fact label="Name" value={model.reachable ? model.name || "Unknown" : "The model server isn’t answering"} bad={!model.reachable} />
-        {model.reachable ? <Fact label="State" bad={model.state === "failed"} value={`${sentence(model.state)}, answered in ${model.latency_ms ?? 0}${NBSP}ms`} /> : null}
-        <Fact label="Requests" value={`${line.running} of ${line.slots} running, ${line.waiting} waiting`}
-          sub={line.mine_running ? "Yours is running." : line.place ? `Yours is number ${line.place} in line.` : undefined} />
-        {line.last?.reply_s !== undefined ? <Fact label="Your last reply" value={describeTimings(line.last)} /> : null}
-        {model.context ? (
-          <Fact label="Context" value={contextState?.window
-            ? `${contextState.estimated && contextState.used > 0 ? "about " : ""}${numberFormat.format(contextState.used)} of ${numberFormat.format(model.context)} tokens`
-            : `${numberFormat.format(model.context)} tokens`}
-            sub={compaction ? `Last compaction: ${compaction}` : undefined}
-            meter={contextState?.window ? { value: contextState.used, max: model.context } : null} />
-        ) : null}
-        <Fact label="Reads images" value={model.vision ? "Yes" : "No"} />
-      </Facts>
-      <Facts title="Speech">
-        <Fact label="Listening" value={speech.transcribe ? speech.transcribe_model || "Available" : "Unavailable"} bad={!speech.transcribe}
-          sub={speech.transcribe && speech.transcribe_fallback ? `Fallback: ${speech.transcribe_fallback}` : undefined} />
-        <Fact label="Speaking" value={speech.speak ? "Available" : "Unavailable"} bad={!speech.speak} />
-      </Facts>
-      {hardware || workspace ? (
-        <Facts title="Hardware">
-          {cpu ? <Fact label="CPU" value={busyWords(cpu, 1)} sub={[typeof cpu.percent === "number" ? cpu.name : "", cores].filter(Boolean).join(", ")}
-            meter={typeof cpu.percent === "number" ? { value: cpu.percent, max: 100 } : null} /> : null}
-          {ram?.total ? <Fact label="RAM" value={memory(ram.used, ram.total)} meter={typeof ram.used === "number" ? { value: ram.used, max: ram.total } : null} /> : null}
-          {gpu ? <Fact label="GPU" value={busyWords(gpu)} sub={typeof gpu.percent === "number" ? gpu.name || undefined : undefined}
-            meter={typeof gpu.percent === "number" ? { value: gpu.percent, max: 100 } : null} /> : null}
-          {vram ? <Fact label="VRAM" value={memory(vram.used, vram.total)} meter={typeof vram.used === "number" ? { value: vram.used, max: vram.total } : null} /> : null}
-          {workspace ? <Fact label="Your files" value={workspace.used === null ? formatDiskSize(workspace.size) : formatDiskQuota(workspace.used, workspace.size, " of ")}
-            meter={workspace.used === null ? null : { value: workspace.used, max: workspace.size }} /> : null}
-        </Facts>
-      ) : null}
+      <Core services={services} stale={Boolean(errorText)} />
+      {hardware ? <Hardware {...hardware} /> : null}
       <Facts title="About">
-        <Fact label="Kept on the server" value={listed(["messages", recorded.images && "attached images", "replies", "steps", recorded.speech && "voice recordings", recorded.speech && "spoken replies"])} />
-        <Fact label="Terms of use" value={`Version ${data.terms}, accepted`} />
         <Fact label="Jarvis version" value={data.version} />
+        <Fact label="Terms of use" value={`Version ${data.terms}, accepted`} />
+        <Fact label="Recorded" value={listed(["messages", recorded.images && "attached images", "replies", "steps", recorded.speech && "voice recordings", recorded.speech && "spoken replies"])} />
       </Facts>
     </div>
   );

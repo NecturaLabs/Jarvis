@@ -23,6 +23,7 @@ MAX_ANSWERS = 2  # SearXNG's direct answers (a conversion, a definition) passed 
 MAX_ANSWER = 300
 MAX_ENGINE_NAME = 40
 TIMEOUT = httpx.Timeout(15.0, connect=2.0)
+HEALTH_TIMEOUT = httpx.Timeout(1.0)
 log = logging.getLogger(__name__)
 
 
@@ -173,6 +174,14 @@ class Searxng:
         self._http = http
         self._lock = threading.Lock()
         self._factory = factory or (lambda: httpx.Client(timeout=TIMEOUT, trust_env=False))
+
+    def answers(self) -> bool:
+        """Whether SearXNG is up now, searching nothing."""
+        try:
+            with httpx.Client(timeout=HEALTH_TIMEOUT, trust_env=False) as http:
+                return http.get(f"{self._base}/healthz").status_code == HTTPStatus.OK
+        except httpx.HTTPError:
+            return False
 
     def _answer(self, params: dict[str, str | int]) -> dict[str, object]:
         """Return SearXNG's whole answer for `params`; one without results only if all answered.

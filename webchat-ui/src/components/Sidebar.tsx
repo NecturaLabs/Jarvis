@@ -188,10 +188,9 @@ export function Sidebar({
               e.preventDefault();
               onNewChat();
             }}
-            className="inline-flex min-h-9 items-center gap-2 pointer-coarse:min-h-11 font-display text-[0.98rem] font-semibold tracking-[-0.02em] text-foreground no-underline"
+            className="inline-flex min-h-9 items-center gap-2 pointer-coarse:min-h-11 text-foreground no-underline"
           >
-            <img src="/mark.svg" alt="" width={24} height={24} className="block shrink-0" />
-            <span translate="no">Jarvis</span>
+            <span className="wordmark" translate="no">Jarvis</span>
           </a>
           <div className="flex items-center gap-1">
             {profile.local ? <Badge variant="accent">Local</Badge> : null}

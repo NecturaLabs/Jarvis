@@ -111,14 +111,3 @@ export function settleOperations(steps: StepItem[], stopped = false): StepItem[]
 }
 
 /** Keep only figures for the visible chat. A summary can contain private text. */
-export function compactionFacts(event: Partial<StreamEvent>): string {
-  const kind = event.failed ? "Summary failed" : event.trimmed ? "Trim" :
-    event.compacted ? "Manual summary" : event.conversation ? "Conversation summary" : "Work summary";
-  const facts = [kind];
-  if (event.before != null && event.after != null)
-    facts.push(`about ${event.before} to ${event.after} tokens`);
-  if (event.summary_tokens != null) facts.push(`${event.compacted ? "" : "~"}${event.summary_tokens} summary tokens`);
-  if (event.elapsed_ms != null) facts.push(`${(event.elapsed_ms / 1000).toFixed(1)} s`);
-  if (event.fixed_tokens != null) facts.push(`~${event.fixed_tokens} retained input tokens`);
-  return facts.join(" · ");
-}

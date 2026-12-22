@@ -16,17 +16,25 @@ test("one greeting follows the local clock without exposing email or long names"
   expect(html).not.toContain("<img");
 });
 
+const noop = () => {};
+const home = (props: Partial<Parameters<typeof HomePanels>[0]>) => renderToStaticMarkup(
+  <HomePanels recent={[]} onChat={noop} onShortcut={noop} sandbox local={false} compact={false} {...props} />);
+
 test("the home page offers the last chats, and skips empty or unfinished titles", () => {
-  const noop = () => {};
-  const html = renderToStaticMarkup(<HomePanels recent={[
-    {id: "pending", title: "Placeholder", title_pending: true},
-    {id: "real", title: "Journal"},
-  ]} onChat={noop} />);
+  const html = home({ recent: [{ id: "pending", title: "Placeholder", title_pending: true }, { id: "real", title: "Journal" }] });
   expect(html).toContain("Journal");
   expect(html).not.toContain("Placeholder");
-  // Named as the sidebar names them.
-  expect(html).toContain("<h3>Recent chats</h3>");
-  // The pages are in the sidebar and its drawer; the home page doesn't list them again.
-  expect(html).not.toMatch(/Artifacts|Usage|Quick access/);
-  expect(renderToStaticMarkup(<HomePanels recent={[]} onChat={noop} />)).toBe("");
+  expect(html).toContain("<h3>Continue a chat</h3>");
+});
+
+test("quick access shows on a wide screen, with or without chats, and leads only where the profile can go", () => {
+  expect(home({})).toMatch(/Quick access.*Files.*Usage and limits/);
+  expect(home({})).not.toContain("Continue a chat");
+  expect(home({ sandbox: false, local: true })).toMatch(/Appearance/);
+  expect(home({ sandbox: false, local: true })).not.toMatch(/Files|Usage/);
+});
+
+test("a phone's home page keeps to the chats", () => {
+  expect(home({ compact: true, recent: [{ id: "real", title: "Journal" }] })).not.toContain("Quick access");
+  expect(home({ compact: true })).toBe("");
 });

@@ -1,0 +1,79 @@
+"""How Jarvis Web looks and behaves for one account, the same in every browser it signs in to.
+
+Only what was chosen is kept: a browser fills in the rest from its own defaults. Hands-free
+listening is not here, so turning it on in one browser never opens the microphone in another.
+"""
+
+import threading
+from itertools import starmap
+from typing import TYPE_CHECKING, Final
+
+from jarvis.statefile import StateFile
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from jarvis_host.webchat.device_api import Reply
+
+ROUTE: Final = "/api/preferences"
+_SWITCH: Final = (True, False)
+CHOICES: Final[dict[str, tuple[str | bool, ...]]] = {
+    "theme": ("system", "light", "dark"),
+    "textSize": ("default", "lg", "xl"),
+    "highContrast": _SWITCH,
+    "reduceMotion": _SWITCH,
+    "relaxedSpacing": _SWITCH,
+    "underlineLinks": _SWITCH,
+    "responseMode": ("streamed", "blocks"),
+    "busySendMode": ("steer", "queue"),
+    "timeFormat": ("12h", "24h"),
+    "notifications": _SWITCH,
+}
+_LOCK = threading.Lock()
+
+
+def _file(root: Path) -> StateFile:
+    return StateFile(root / "web-preferences.json", 1, "an account's Jarvis Web settings")
+
+
+def _known(name: object, value: object) -> bool:
+    # A boolean equals 0 or 1, so the type is compared too.
+    return isinstance(name, str) and any(
+        value == choice and type(value) is type(choice) for choice in CHOICES.get(name, ())
+    )
+
+
+def read(root: Path) -> dict[str, object]:
+    """Return what the account chose; empty when it never chose anything."""
+    saved = _file(root).read() or {}
+    return {name: value for name, value in saved.items() if _known(name, value)}
+
+
+def change(root: Path, chosen: object) -> dict[str, object]:
+    """Keep the settings in `chosen`, leaving the others as they were, and return them all.
+
+    Raises:
+        ValueError: `chosen` is not an object of known settings and values.
+    """
+    if not isinstance(chosen, dict) or not all(starmap(_known, chosen.items())):
+        raise ValueError
+    with _LOCK:
+        kept = {**read(root), **chosen}
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _file(root).write(kept)
+    return kept
+
+
+def reply(root: Path, body: dict[str, object], subject: str | None) -> Reply:
+    """Answer the page's change to the settings of the account it showed, `subject`.
+
+    A page left open while another account signed in still shows the first one's settings.
+    """
+    if body.get("subject") != subject:
+        return {"error": "Another account is signed in now. Reload the page."}, 409
+    try:
+        return {"preferences": change(root, body.get("preferences"))}, 200
+    except ValueError:
+        return {"error": "Choose one of the listed settings."}, 400
+    except OSError:
+        return {"error": "Could not save your settings. Try again."}, 500

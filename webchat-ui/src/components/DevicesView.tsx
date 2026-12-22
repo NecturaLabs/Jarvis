@@ -16,6 +16,8 @@ import {
   type Device,
   type WaitingDevice,
   describeDevice,
+  deviceClient,
+  deviceName,
   normalizeCode,
   seenWords,
 } from "@/lib/devices";
@@ -35,13 +37,13 @@ async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promi
 async function loadDevices(signal: AbortSignal): Promise<Device[]> {
   const response = await call("/api/devices", { signal });
   const data = (await response.json().catch(() => ({}))) as { devices?: Device[]; error?: string };
-  if (!response.ok || !data.devices) throw new Error(data.error || "Couldn’t load your computers.");
+  if (!response.ok || !data.devices) throw new Error(data.error || "Couldn’t load your devices.");
   return data.devices;
 }
 
-/** The computers signed in with `jarvis login`, each with a button that signs it out. */
+/** The browsers and computers signed in to the account, each but this one with a button that signs it out. */
 export function DevicesSection() {
-  const { data: devices, replace, loading, error, reload } = useRefreshable(loadDevices, "Couldn’t load your computers.");
+  const { data: devices, replace, loading, error, reload } = useRefreshable(loadDevices, "Couldn’t load your devices.");
   const [actionError, setActionError] = React.useState<{ id: string; text: string } | null>(null);
   const [busy, setBusy] = React.useState("");
   const titleRef = React.useRef<HTMLHeadingElement>(null);
@@ -55,7 +57,7 @@ export function DevicesSection() {
       replace(data.devices);
       titleRef.current?.focus({ preventScroll: true });
     } catch (err) {
-      setActionError({ id, text: err instanceof Error ? err.message : "Couldn’t sign that computer out." });
+      setActionError({ id, text: err instanceof Error ? err.message : "Couldn’t sign that device out." });
     } finally {
       setBusy("");
     }
@@ -63,39 +65,51 @@ export function DevicesSection() {
 
   return (
     <section aria-labelledby="devices-title">
-      <h4 ref={titleRef} tabIndex={-1} id="devices-title" className="setting-group">Computers</h4>
+      <h4 ref={titleRef} tabIndex={-1} id="devices-title" className="setting-group">Devices</h4>
       {error ? <LoadError text={error} retrying={loading} onRetry={() => void reload()} /> : null}
-      {devices === null ? (error ? null : <SettingsRowsSkeleton label="Loading your computers" />) : devices.length === 0 ? (
-        <div><p className="setting-about py-3">No computers yet. Run <code>jarvis login</code> on one to add it.</p></div>
+      {devices === null ? (error ? null : <SettingsRowsSkeleton label="Loading your devices" />) : devices.length === 0 ? (
+        <p className="setting-about py-3">No computers yet. Run <code>jarvis login</code> on one to add it.</p>
       ) : (
-        <ul className="divide-y divide-border">
-          {devices.map((device) => {
-            const target = describeDevice(device);
-            return (
-              <li key={device.id} className="grid gap-2 py-2.5">
-                <div className="flex items-center gap-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium wrap-anywhere">{target}</p>
-                    <p className="text-xs text-muted-foreground">Last used {seenWords(device.seen, now)}</p>
-                  </div>
-                  <ConfirmAction
-                    label="Sign out"
-                    target={target}
-                    title={`Sign out ${target}?`}
-                    consequence="This computer will lose access to Jarvis until you sign it in again. You’ll stay signed in on the web."
-                    disabled={Boolean(busy) || loading}
-                    onConfirm={() => void signOut(device.id)}
-                  />
-                </div>
-                {actionError?.id === device.id ? (
-                  <p role="alert" className="text-sm text-error-text wrap-anywhere">{actionError.text}</p>
-                ) : null}
-              </li>
-            );
-          })}
+        <ul>
+          {devices.map((device) => <DeviceRow key={device.id} device={device} now={now} disabled={Boolean(busy) || loading}
+            error={actionError?.id === device.id ? actionError.text : ""} onSignOut={() => void signOut(device.id)} />)}
         </ul>
       )}
     </section>
+  );
+}
+
+function DeviceRow({ device, now, disabled, error, onSignOut }: {
+  device: Device;
+  now: number;
+  disabled: boolean;
+  error: string;
+  onSignOut: () => void;
+}) {
+  const name = deviceName(device);
+  const client = deviceClient(device);
+  const used = device.current ? "Active now" : `${client ? "last" : "Last"} used ${seenWords(device.seen, now)}`;
+  return (
+    <li className="setting-row">
+      <div className="min-w-0">
+        <p className="setting-name wrap-anywhere">
+          {name}{device.current ? <> <span className="font-normal whitespace-nowrap text-muted-foreground">(Current Device)</span></> : null}
+        </p>
+        <p className="setting-about">{client ? <><span className="inline-block">{client},</span> </> : null}<span className="inline-block">{used}</span></p>
+        {error ? <p role="alert" className="text-sm text-error-text wrap-anywhere">{error}</p> : null}
+      </div>
+      {device.current ? null : (
+        <ConfirmAction
+          label="Sign out"
+          target={name}
+          title={`Sign out ${name}?`}
+          consequence={device.kind === "browser" ? "It will have to sign in again to use Jarvis."
+            : "This computer will lose access to Jarvis until you sign it in again. You’ll stay signed in on the web."}
+          disabled={disabled}
+          onConfirm={onSignOut}
+        />
+      )}
+    </li>
   );
 }
 

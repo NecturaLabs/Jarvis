@@ -22,9 +22,11 @@ import numpy as np
 import pytest
 
 from jarvis.config import AudioConfig, Config, ModelConfig
-from jarvis.model import StrataModel
+from jarvis.model import ModelStatus, StrataModel
 from jarvis.pictures import Picture
 from jarvis.transcript import SESSION_ID
+from jarvis_host.audio.speechserver import SpeechServer
+from jarvis_host.web.searxng import Searxng
 from jarvis_host.webchat import workspaces
 from jarvis_host.webchat.auth import GoogleAuth
 from jarvis_host.webchat.chat import (
@@ -44,6 +46,7 @@ from jarvis_host.webchat.images import (
 )
 from jarvis_host.webchat.memories import memory_store, notes_store
 from jarvis_host.webchat.server import Handler, Server, Site
+from jarvis_host.webchat.services import ServiceMonitor
 from jarvis_host.webchat.speech import Speech, read_wav, speech_folder, wav_bytes
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.terms import TERMS_VERSION
@@ -344,6 +347,10 @@ def test_nothing_is_served_until_the_current_terms_are_accepted(site: tuple[Serv
     _consent(origin)
     assert json.loads(_call(origin, "GET", "/api/me")[2])["consented"] is True
     assert _call(origin, "GET", "/api/chats")[0] == 200
+    # The page asks this every 15 seconds without a sign-in too: settings follow from it.
+    polled = json.loads(_call(origin, "GET", "/api/usage?status=1")[2])
+    assert (polled["subject"], polled["preferences"]) == (me["subject"], {})
+    assert polled["status"]
 
 
 def test_speech_routes_take_only_recordings_and_saved_replies(site: tuple[Server, str]) -> None:
@@ -437,20 +444,21 @@ def test_a_post_from_another_site_is_refused(site: tuple[Server, str]) -> None:
     assert _call(origin, "GET", "/api/chats")[0] == 403
 
 
-def test_diagnostics_show_the_line_and_model_but_no_paths(site: tuple[Server, str]) -> None:
+def test_diagnostics_show_each_service_but_no_model_name_or_path(site: tuple[Server, str]) -> None:
     server, origin = site
     _consent(origin)
     status, _, body = _call(origin, "GET", "/api/diagnostics")
     assert status == 200
     report = json.loads(body)
-    assert report["model"]["name"] == "fixture-model"
-    assert report["line"]["slots"] == 1
-    assert report["speech"] == {
-        "transcribe": True,
-        "transcribe_model": "large-v3-turbo (whisper)",
-        "transcribe_fallback": "",
-        "speak": True,
-    }
+    assert [(row["id"], row["state"]) for row in report["services"]] == [
+        ("web", "available"),
+        ("model", "available"),
+        ("hearing", "available"),
+        ("voice", "available"),
+        ("wake", "unavailable"),
+    ]
+    assert set(report) == {"version", "services", "recorded", "hardware", "terms"}
+    assert "fixture-model" not in body.decode()
     assert report["recorded"] == {"transcripts": True, "speech": True, "images": False}
     assert str(server.site.root) not in body.decode()
 
@@ -578,6 +586,7 @@ def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
         ("google-signin", "png"),
         ("schibsted-grotesk-latin", "woff2"),
         ("schibsted-grotesk-latin-ext", "woff2"),
+        ("young-serif-jarvis", "woff2"),
         ("ibm-plex-sans-latin", "woff2"),
         ("ibm-plex-sans-latin-ext", "woff2"),
         ("ibm-plex-sans-hebrew-400", "woff2"),
@@ -605,12 +614,14 @@ def test_the_static_site_points_at_its_backend(tmp_path: Path) -> None:
             "theme",
             "ibm-plex-sans-latin",
             "schibsted-grotesk-latin",
+            "young-serif-jarvis",
         }:
             assert f'"/{hashed_name}"' in terms_html
     chat_css = next(tmp_path.glob("chat.*.css")).read_text()
     for font_prefix in (
         "schibsted-grotesk-latin",
         "schibsted-grotesk-latin-ext",
+        "young-serif-jarvis",
         "ibm-plex-sans-latin",
         "ibm-plex-sans-latin-ext",
         "ibm-plex-sans-hebrew-400",
@@ -1311,8 +1322,6 @@ def test_send_reports_tps_and_context_window_in_done_and_me(tmp_path: Path) -> N
             assert replay["timings"] == saved["timings"]
             assert done["context"] == {"used": 150, "window": 32768, "turns": 1}
             diag = client.get("/api/diagnostics").json()
-            assert diag["model"]["context"] == 32768
-            assert diag["line"]["last"]["tps"] == pytest.approx(60.0)
             assert set(diag["hardware"]) == {"cpu", "ram", "gpu"}
             assert "name" in diag["hardware"]["cpu"]
             assert "total" in diag["hardware"]["ram"]
@@ -2950,46 +2959,55 @@ def test_profile_change_accepts_4000_char_personality_and_keeps_jarvis_name(
         change(root, {"personality": "p" * 4001, "voice": "kokoro:af_heart"})
 
 
-def test_diagnostics_speech_model_never_exposes_host_paths() -> None:
-    cfg = Config()
-    cfg = cfg.model_copy(
-        update={
-            "audio": cfg.audio.model_copy(
-                update={
-                    "transcribe_engine": "gguf",
-                    "transcribe_model": "/private/host/dir/Qwen3-ASR-1.7B-Q8_0.gguf",
-                }
-            )
-        }
-    )
-    ready = Speech(cfg, transcribe=lambda _s: "", speaker=lambda _v, _t: b"").ready()
-    assert ready["transcribe_model"] == "Qwen3-ASR-1.7B-Q8_0 (gguf)"
-    assert "/private/host" not in str(ready["transcribe_model"])
+@pytest.mark.parametrize(
+    ("answers", "here", "state"),
+    [(True, False, "available"), (False, True, "degraded"), (False, False, "unavailable")],
+)
+def test_speech_to_text_is_degraded_without_its_server(
+    monkeypatch: pytest.MonkeyPatch, *, answers: bool, here: bool, state: str
+) -> None:
+    monkeypatch.setattr(SpeechServer, "answers", lambda _self: answers)
+    monkeypatch.setattr("shutil.which", lambda _name: "/usr/bin/voxtype" if here else None)
+    cfg = Config(audio=AudioConfig(speech_server="http://100.64.0.1:8178"))
+    assert Speech(cfg).hearing() == state
 
 
-def _server_speech(**audio: object) -> dict[str, object]:
-    cfg = Config()
-    base = {"speech_server": "http://100.64.0.1:8178", **audio}
-    cfg = cfg.model_copy(update={"audio": AudioConfig.model_validate(base)})
-    return Speech(cfg, transcribe=lambda _s: "", speaker=lambda _v, _t: b"").ready()
+@pytest.mark.parametrize(
+    ("status", "state"),
+    [
+        (ModelStatus(reachable=True, latency_ms=1, state="loaded"), "available"),
+        (ModelStatus(reachable=True, latency_ms=1, state="loading"), "degraded"),
+        (ModelStatus(reachable=True, latency_ms=1, state="unloaded"), "unavailable"),
+        (ModelStatus(reachable=True, latency_ms=1, state="failed"), "unavailable"),
+        (ModelStatus(reachable=False, latency_ms=1), "unavailable"),
+    ],
+)
+def test_the_model_service_follows_the_model(
+    monkeypatch: pytest.MonkeyPatch, status: ModelStatus, state: str
+) -> None:
+    chat = ChatService(_model())
+    monkeypatch.setattr(ChatService, "model_status", lambda _self: status)
+    assert ServiceMonitor().report(chat)[1] == {"id": "model", "state": state}
 
 
-def test_diagnostics_name_the_speech_server_model_with_this_pcs_as_the_fallback() -> None:
-    ready = _server_speech(speech_server_model="large-v3 q5_0")
-    assert ready["transcribe_model"] == "large-v3 q5_0"
-    assert ready["transcribe_fallback"] == "large-v3-turbo (whisper)"
+def test_a_line_for_the_model_is_degraded_performance(monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded = ModelStatus(reachable=True, latency_ms=1, state="loaded")
+    monkeypatch.setattr(ChatService, "model_status", lambda _self: loaded)
+    monkeypatch.setattr(ChatService, "line", lambda _self, _profile: {"waiting": 2})
+    report = ServiceMonitor().report(ChatService(_model()))
+    assert report[1] == {"id": "model", "state": "degraded"}
 
 
-def test_diagnostics_say_speech_server_when_its_model_is_not_named() -> None:
-    ready = _server_speech()
-    assert ready["transcribe_model"] == "Speech server"
-    assert ready["transcribe_fallback"] == "large-v3-turbo (whisper)"
-
-
-def test_diagnostics_speech_server_model_never_exposes_host_paths() -> None:
-    ready = _server_speech(speech_server_model="/srv/models/ggml-large-v3-q5_0.bin")
-    assert ready["transcribe_model"] == "ggml-large-v3-q5_0"
-    assert "/srv" not in str(ready)
+def test_services_elsewhere_are_asked_once_in_a_while(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [0.0]
+    asked: list[int] = []
+    monkeypatch.setattr(Searxng, "answers", lambda _self: asked.append(1) or True)
+    monitor = ServiceMonitor("http://127.0.0.1:8888", clock=lambda: now[0])
+    chat = ChatService(_model())
+    for at in (0.0, 14.0, 15.0):
+        now[0] = at
+        assert {"id": "search", "state": "available"} in monitor.report(chat)
+    assert len(asked) == 2
 
 
 def _send_spoken(tmp_path: Path, **options: object) -> tuple[list[dict[str, object]], list[str]]:

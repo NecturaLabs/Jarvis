@@ -1267,7 +1267,7 @@ export function ChatView({
   );
 
   const homePanels = isEmpty ? (
-    <HomePanels {...home} />
+    <HomePanels {...home} sandbox={Boolean(profile.sandbox)} local={Boolean(profile.local)} compact={isMobileLayout} />
   ) : null;
   if (isEmpty && isMobileLayout) {
     return (

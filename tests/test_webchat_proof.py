@@ -2,6 +2,7 @@
 
 import codecs
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -609,11 +610,12 @@ def test_web_document_operations_are_bound_to_requested_new_workspace_copies(
         assert "212" not in redacted.text
         assert (tmp_path / source).read_bytes() == original
         assert (tmp_path / "clean.docx").read_bytes() != original
-        # The revision is an independently verifiable hash. Its hex digits can include 212.
         assert turn.record.revision == edits.scan(tmp_path).stamp
         assert turn.record.revision
         assert "212-555-0120" not in turn.record.model_dump_json()
-        assert "212" not in turn.record.model_dump_json(exclude={"revision"})
+        # The record's fingerprints are random hex, which can hold 212 by chance: 12 digits or more.
+        kept = re.sub(r"\b[0-9a-f]{12,}\b", "", turn.record.model_dump_json())
+        assert "212" not in kept
         assert not turn.edits.document_operations({"write_file": "deny"})
 
 

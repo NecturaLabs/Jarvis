@@ -948,6 +948,13 @@ def test_wake_client_filters_silence_and_resumes_after_transcription(
     errors: list[str] = []
     ready = threading.Event()
     frames: list[bytes] = []
+    frames_at_end: list[int] = []
+
+    def transcribed(_samples: object) -> str:
+        frames_at_end.append(len(frames))
+        return "play some jazz"
+
+    speech.transcribe = transcribed
     model = tmp_path / "vad.onnx"
     model.write_bytes(b"fixture")
     monkeypatch.setattr(vad, "SILERO_VAD_SHA256", hashlib.sha256(model.read_bytes()).hexdigest())
@@ -1004,7 +1011,8 @@ def test_wake_client_filters_silence_and_resumes_after_transcription(
     assert states[:3] == ["listening", "hearing", "listening"]
     assert states[-1] == "off"
     assert final == ["play some jazz"]
-    assert len(frames) == 1
+    # Counted as the request is transcribed: after it, a late frame is listened to again.
+    assert frames_at_end == [1]
     assert inference.run.call_count == 52
     assert not client.running
 

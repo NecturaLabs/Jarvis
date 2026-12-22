@@ -510,7 +510,7 @@ class AudioConfig(_Section):
     pockettts: PocketTtsConfig = Field(default_factory=PocketTtsConfig)
     # A whisper.cpp server on another machine of the owner's, asked first; empty: Voxtype here.
     speech_server: Annotated[str, AfterValidator(speech_server_url)] = Field("", max_length=200)
-    # What that server runs, for the web chat's diagnostics only (the server does not report it).
+    # The owner's note of what that server runs; Jarvis does not show it.
     speech_server_model: str = Field("", max_length=100)
     # Turn the noise behind speech down before it is transcribed, when the model for it is there.
     clean_speech: bool = True

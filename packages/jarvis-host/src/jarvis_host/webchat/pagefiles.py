@@ -24,6 +24,7 @@ ASSETS = {
     "/wake-engine.wasm.gz": ("wake-engine.wasm.gz", "application/gzip"),
     "/schibsted-grotesk-latin.woff2": ("schibsted-grotesk-latin.woff2", "font/woff2"),
     "/schibsted-grotesk-latin-ext.woff2": ("schibsted-grotesk-latin-ext.woff2", "font/woff2"),
+    "/young-serif-jarvis.woff2": ("young-serif-jarvis.woff2", "font/woff2"),
     "/ibm-plex-sans-latin.woff2": ("ibm-plex-sans-latin.woff2", "font/woff2"),
     "/ibm-plex-sans-latin-ext.woff2": ("ibm-plex-sans-latin-ext.woff2", "font/woff2"),
     "/ibm-plex-sans-hebrew-400.woff2": ("ibm-plex-sans-hebrew-400.woff2", "font/woff2"),

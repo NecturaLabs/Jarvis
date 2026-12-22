@@ -88,7 +88,7 @@ isolated workspaces.
 ### Link sign-in methods
 
 Sign in to the profile you want both accounts to open. Choose your name at the foot of the
-sidebar to open **Settings → Account**, choose **Link Google** or **Link Discord** and sign in to that account. The two verified
+sidebar to open **Settings → Account**, choose **Connect** beside **Google** or **Discord** and sign in to that account. The two verified
 accounts can use different email addresses. Once linked, both methods open the profile
 where you started. Any chats and files from a separate profile stay separate.
 
@@ -139,14 +139,21 @@ and the share of prompt tokens Strata answered from its cache in the last day.
 Use `jarvisctl webchat reset-usage --state-dir DIR ACCOUNT` for one account or replace `ACCOUNT` with `--all`
 for everyone. Both commands reset all four counters immediately.
 
+### Signed-in devices
+
+**Settings → Account** lists the account's signed-in browsers and computers under **Devices**. The browser
+showing the list comes first, marked **(Current Device)**. Every other entry has **Sign out**. Signing out a
+browser also deletes its waiting messages and stops its running reply. A browser is listed by its name and system
+("Firefox on Linux"), read from its user agent when the page loads. The full user agent is not kept. The two names
+and the time the browser was last used are stored in `access.sqlite3` until the session ends.
+
 ### Computers signed in with `jarvis login`
 
 A tester who runs Jarvis on their own computer ([testers.md](testers.md), ADR 0061) signs it in
 with `jarvis login`, which prints an eight-letter code and a link to /device. The page asks for the
 code there after sign-in and the terms, shows the name, system and version the computer gave, and
 signs it in on **Allow**. A browser session that types five wrong codes in ten minutes is refused
-until it signs out and in again. **Settings → Account** lists the account's signed-in computers under
-**Computers**, each with **Sign out**. Revoking an account signs out all its computers; a new
+until it signs out and in again. Revoking an account signs out all its computers; a new
 version of the terms pauses them until it is accepted. The routes the CLI calls, `/device/start`,
 `/device/token` and `/device/logout`, take no cookie and keep only digests of the codes and
 tokens, in devices.sqlite3 in the state directory.
@@ -482,7 +489,7 @@ omits the installer view. Deploy the folder and start the backend with --origin 
 --page <page origin>. Register the backend's /auth/callback, /auth/google/callback and
 /spotify/callback with the providers you enable. The backend answers the page's own requests (CORS with credentials) and no other
 site's. GET /api/status tells anyone whether Jarvis can answer, without naming the model or
-any profile. The sign-in page says so when Jarvis cannot be reached, is starting or cannot answer. Open **Settings → Diagnostics** for model status and request counts.
+any profile. The sign-in page says so when Jarvis cannot be reached, is starting or cannot answer.
 A workspace request can fail even while the model is online.
 
 ## Terms of use
@@ -750,7 +757,7 @@ show the value or propose a replacement or reset. Review the value and choose
 **Apply change** to save it. Browser preferences stay in that browser. Voice and
 personality changes use your signed-in profile. Effort belongs to the current chat.
 These controls do not grant permission to publish, connect accounts or administer
-another profile. Technical questions about Jarvis use the facts in Diagnostics.
+another profile. Asked about itself, Jarvis shares only its name, model and context window.
 
 ## Following a reply
 
@@ -900,8 +907,7 @@ before it and the work, so a short "yes, do that" keeps its meaning. A look-up w
 or cleared may be made once more; an action never is. It budgets the recent exchanges against a 30% target.
 Required instructions, conversation history and the latest exchange can exceed it.
 If the summary fails, the worker keeps the existing context while it fits and
-trims only as needed. Diagnostics shows the latest compaction in the open chat,
-including estimates and the next measured input when available.
+trims only as needed.
 
 When a long run clears old tool outputs to make room, Jarvis saves them in the workspace's
 `.tmp/tool-results/` folder (exposed read-only to `read_file` at `/tmp/tool-results/` via
@@ -1046,8 +1052,12 @@ breaking cell text.
 **Settings → Appearance** has the theme (System, Light, Dark), text size, higher contrast, reduced
 motion, wider line spacing in replies and always-underlined links. **Settings → Chat** has how replies
 appear (**Streamed** word by word or **Blocks** a section at a time, also `/display`), what speaking during
-a reply does (**Steer** joins the reply, the default, or **Queue** waits for it), the clock for the times on the
-page (`4:54 PM` by default, or `16:54`) and opt-in notifications for replies that finish in a background tab. While a prompt runs, the
+a reply does (**Steer** joins the reply, the default, or **Queue** waits for it), **Time Format** for the times on the
+page (`4:54 PM` by default, or `16:54`) and opt-in notifications for replies that finish in a background tab.
+Both sections are saved to the account with `POST /api/preferences` and come back with `/api/me` and the
+status check, so every browser shows the same choices and an open page picks up a change within about 15 seconds.
+A change made while the server cannot be reached is sent once it answers. Each browser still asks for its own permission to notify, and hands-free listening
+stays with the browser it was turned on in. While a prompt runs, the
 browser tab title and favicon update to show progress and mark unread replies. The message field follows the direction of your text.
 When a draft wraps, it fills the width above the buttons. Select the name and effort level below a wrapped draft, such as **Jarvis High**, to open **Chat options**. The **+** button on the left attaches
 an image when the model supports images. The attachment and voice controls stay visible when available.
@@ -1069,9 +1079,14 @@ attached images included; the cross dismisses the notice until the next reload.
 The browser UI source lives in `webchat-ui/` (React, TypeScript, Tailwind CSS, Vite, managed
 with Bun) and builds into `packages/jarvis-host/src/jarvis_host/webchat/ui/` via `bun run --cwd webchat-ui build`.
 
-**Settings → Diagnostics** shows the model and its state, the line and the profile's place in it, whether
-speech is available (the speech-to-text model without host paths, the speech server's, with this PC's beneath it as the fallback; and spoken replies as Speaking), the PC's processor and graphics card by name with their load, workspace
-use, the timings of the profile's last reply, the version and what is recorded. It never shows paths, keys or other profiles.
+**Settings → Diagnostics** opens with **Core**, the services behind Jarvis Web: the page itself, the AI model, web
+search, speech to text, spoken replies and the wake word. Each is **Available** (green), **Degraded**
+(yellow) or **Unavailable** (red). The model is degraded while it loads or requests wait in line for it, and speech
+to text while the speech server is off and this PC does its work. Jarvis checks the search and speech servers at
+most every 15 seconds, without searching or transcribing anything. Below it, **Server hardware** shows as bars how busy the PC's processor
+and graphics card are and how much memory and video memory are in use (blue, amber from 70%, red from 90%). Then come
+the version, the terms of use and what is recorded. The page and its API name no
+AI or speech model, address, path, key or other profile.
 
 ## Rename or edit a workspace file
 
