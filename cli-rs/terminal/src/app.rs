@@ -362,6 +362,8 @@ impl Busy {
 
 pub(crate) struct App {
     pub plan: Vec<Task>,
+    /// Whether the list changed since it was last left in the conversation.
+    planned: bool,
     pub data: Value,
     pub awaiting_trust: bool,
     pub history: History,
@@ -400,6 +402,7 @@ impl App {
         history.load(&initial_data["history"]);
         Self {
             plan: Task::open(&initial_data["plan"]),
+            planned: false,
             commands: commands(&data),
             awaiting_trust: data["trusted"] == false,
             data,
@@ -471,19 +474,27 @@ impl App {
         }
         self.busy.get_or_insert_with(Busy::new)
     }
-    /// The list leaves the screen with the work, so a finished one stays above the reply.
-    fn keep_finished_tasks(&mut self) {
-        if self.plan.is_empty() || self.plan.iter().any(|t| t.status != Status::Done) {
+    /// The list leaves the screen with the work, so it stays in the conversation above the reply.
+    fn keep_tasks(&mut self) {
+        if !std::mem::take(&mut self.planned) || self.plan.is_empty() {
             return;
         }
+        let done = self.plan.iter().filter(|t| t.status == Status::Done);
+        let (done, all) = (done.count(), self.plan.len());
+        let input = if done == all {
+            String::new()
+        } else {
+            format!("{done} of {all} done")
+        };
         let rows: Vec<_> = self
             .plan
             .iter()
             .map(|t| json!([null, " ", t.line()]))
             .collect();
         let fold = rows.len();
-        self.history
-            .activity(&json!({"label":"Tasks","outcome":"ok","rows":rows,"fold":fold}));
+        self.history.activity(
+            &json!({"label":"Tasks","input":input,"outcome":"ok","rows":rows,"fold":fold}),
+        );
     }
     fn finish(&mut self) {
         // A finished list has done its job. An unfinished one stays for the next request.
@@ -627,6 +638,7 @@ impl App {
             }
             "plan" => {
                 self.plan = Task::all(&event["entries"]);
+                self.planned = true;
             }
             "progress" | "tool_start" => {
                 let b = self.begin();
@@ -719,7 +731,7 @@ impl App {
                 } else {
                     clean(field(&event, "timing"))
                 };
-                self.keep_finished_tasks();
+                self.keep_tasks();
                 if event["literal"] == true {
                     self.history.output(text, stats);
                 } else {
@@ -737,6 +749,9 @@ impl App {
                 }
             }
             // Routine news, not something to act on.
+            "notice" if event["summary"].is_string() => {
+                self.history.compacted(field(&event, "summary"));
+            }
             "notice" if event["quiet"] == true => {
                 self.history.push(Role::Info, &format!("✻ {text}"));
             }
@@ -745,6 +760,7 @@ impl App {
                 if self.history.streaming() {
                     self.history.interrupt();
                 }
+                self.keep_tasks();
                 self.history.push(Role::Error, text);
                 self.finish();
             }

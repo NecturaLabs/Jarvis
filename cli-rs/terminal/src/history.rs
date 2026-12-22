@@ -1,9 +1,10 @@
 use crate::{
     field,
-    text::{Ink, Row, cells, clean, diff_ink, fit, markdown, masked},
+    text::{Ink, Row, Tint, cells, clean, diff_ink, fit, markdown, masked},
 };
 use serde_json::Value;
 use std::time::Duration;
+use unicode_segmentation::UnicodeSegmentation;
 /// Longest result kept for one call, in characters.
 const DETAIL: usize = 8192;
 /// Transcript rows needed before blocks get a blank line between them.
@@ -108,6 +109,46 @@ struct Line {
     text: String,
 }
 
+/// The part of each changed line that differs from the line it replaces, in cells. Empty when a
+/// line has no counterpart or little in common with it.
+fn changed_words(lines: &[Line]) -> Vec<std::ops::Range<usize>> {
+    let mut found = vec![0..0; lines.len()];
+    let run = |from: usize, sign: char| lines[from..].iter().take_while(|l| l.sign == sign).count();
+    let mut at = 0;
+    while at < lines.len() {
+        let gone = run(at, '-');
+        let fresh = run(at + gone, '+');
+        if gone > 0 && gone == fresh {
+            for i in at..at + gone {
+                let (old, new) = (&lines[i].text, &lines[i + gone].text);
+                let (a, b): (Vec<_>, Vec<_>) = (
+                    old.split_word_bounds().collect(),
+                    new.split_word_bounds().collect(),
+                );
+                let head = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+                let tail = a[head..]
+                    .iter()
+                    .rev()
+                    .zip(b[head..].iter().rev())
+                    .take_while(|(x, y)| x == y)
+                    .count();
+                let span = |words: &[&str]| {
+                    let from = cells(&words[..head].concat());
+                    from..from + cells(&words[head..words.len() - tail].concat())
+                };
+                let (before, after) = (span(&a), span(&b));
+                // A line that is mostly new reads better in one colour.
+                if (before.len() + after.len()) * 5 <= (cells(old) + cells(new)) * 3 {
+                    found[i] = before;
+                    found[i + gone] = after;
+                }
+            }
+        }
+        at += (gone + fresh).max(1);
+    }
+    found
+}
+
 struct Block {
     role: Role,
     text: String,
@@ -122,6 +163,8 @@ struct Block {
     calls: usize,
     targets: Vec<String>,
     outcome: Ink,
+    /// The line that says older work was summarized.
+    compacted: bool,
     rows: Vec<Row>,
 }
 
@@ -141,12 +184,20 @@ impl Block {
             calls: 1,
             targets: vec![],
             outcome: Ink::Good,
+            compacted: false,
             rows: vec![],
         }
     }
     /// A tool call as Claude Code shows it: the call, then its result on a branch below.
     fn tool(&self, width: usize, numbers: &str) -> Vec<Row> {
-        let mut head = Row::new(&self.text, Ink::Bold);
+        let mut head = Row::new(
+            &self.text,
+            if self.compacted {
+                Ink::Muted
+            } else {
+                Ink::Bold
+            },
+        );
         let hidden = self.lines.len().saturating_sub(self.fold);
         // One more line takes no more room than saying that it is hidden.
         let hidden = if self.expanded || hidden == 1 {
@@ -182,7 +233,9 @@ impl Block {
                 head.push(&format!("({input})"), Ink::Plain);
             }
             if self.summary.is_empty() {
-                if more {
+                if more && self.compacted {
+                    head.push(" (ctrl+o to see full summary)", Ink::Muted);
+                } else if more {
                     head.push(UNFOLD, Ink::Muted);
                 }
             } else {
@@ -191,7 +244,21 @@ impl Block {
                     Ink::Warn => Ink::Warn,
                     _ => Ink::Plain,
                 };
-                let mut row = Row::new(&self.summary, ink);
+                let mut row = Row::default();
+                if ink == Ink::Plain && self.lines.iter().any(|l| l.number.is_some()) {
+                    // "Added 2 lines, removed 1 line" and "Wrote 14 lines to a.ts".
+                    let (counts, path) = match self.summary.split_once(" to ") {
+                        Some((counts, path)) => (format!("{counts} to "), path),
+                        None => (self.summary.clone(), ""),
+                    };
+                    for word in counts.split_inclusive(' ') {
+                        let count = word.starts_with(|c: char| c.is_ascii_digit());
+                        row.push(word, if count { Ink::Bold } else { ink });
+                    }
+                    row.push(path, Ink::Bold);
+                } else {
+                    row.push(&self.summary, ink);
+                }
                 if more && self.summary != self.detail {
                     row.push(UNFOLD, Ink::Muted);
                 }
@@ -204,8 +271,16 @@ impl Block {
             .filter_map(|l| l.number)
             .max()
             .map_or(0, |n| n.to_string().len());
-        for line in &self.lines[..self.lines.len() - hidden] {
+        let language = self.input.rsplit_once('.').map_or("", |(_, end)| end);
+        let words = changed_words(&self.lines);
+        let signs = self.lines.iter().any(|l| l.sign != ' ');
+        for (at, line) in self.lines[..self.lines.len() - hidden].iter().enumerate() {
             let mut row = Row::default();
+            if line.sign == '…' {
+                row.push(&format!(" {:>digits$}", "…"), Ink::Muted);
+                body.push((row, true));
+                continue;
+            }
             let ink = match line.sign {
                 '+' => Ink::Good,
                 '-' => Ink::Error,
@@ -213,10 +288,30 @@ impl Block {
                 _ => Ink::Plain,
             };
             if let Some(n) = line.number {
-                row.push(&format!("{n:>digits$} "), Ink::Muted);
-                row.push(&format!("{} ", line.sign), ink);
+                let changed = matches!(line.sign, '+' | '-');
+                let quiet = if changed { ink } else { Ink::Muted };
+                row.push(&format!(" {n:>digits$} "), quiet);
+                // A new file has no signs, so it needs no column for them.
+                if signs {
+                    row.push(&line.sign.to_string(), ink);
+                }
+                let from = row.width;
+                // What is gone needs no code colours.
+                let language = if line.sign == '-' { "" } else { language };
+                for span in crate::text::highlight(&line.text, language).spans {
+                    row.push(&span.text, span.ink);
+                }
+                if changed {
+                    let words = words[at].clone();
+                    row.tint = Some(Tint {
+                        added: line.sign == '+',
+                        from: 0,
+                        words: from + words.start..from + words.end,
+                    });
+                }
+            } else {
+                row.push(&line.text, ink);
             }
-            row.push(&line.text, ink);
             body.push((row, !self.expanded));
         }
         if hidden > 0 {
@@ -231,7 +326,8 @@ impl Block {
                 body.push((Row::new(line, diff_ink(line)), false));
             }
         }
-        let mut rows = head.wrap(width, "● ", self.outcome);
+        let bullet = if self.compacted { "✻ " } else { "● " };
+        let mut rows = head.wrap(width, bullet, self.outcome);
         let room = width.saturating_sub(cells(BRANCH)).max(1);
         for (i, (mut row, one_line)) in body.into_iter().enumerate() {
             // A folded result keeps one row per line.
@@ -240,7 +336,21 @@ impl Block {
                 row.push("…", Ink::Muted);
             }
             let mark = if i == 0 { BRANCH } else { "     " };
-            rows.extend(row.wrap(width, mark, Ink::Muted));
+            let tint = row.tint.take();
+            let mut wrapped = row.wrap(width, mark, Ink::Muted);
+            if let Some(mut tint) = tint {
+                let indent = cells(BRANCH);
+                tint.from = indent;
+                tint.words = if wrapped.len() == 1 {
+                    tint.words.start + indent..tint.words.end + indent
+                } else {
+                    0..0
+                };
+                for row in &mut wrapped {
+                    row.tint = Some(tint.clone());
+                }
+            }
+            rows.extend(wrapped);
         }
         for (i, row) in rows.iter_mut().enumerate() {
             row.start = i;
@@ -439,12 +549,10 @@ impl History {
         }
     }
     pub fn compacted(&mut self, summary: &str) {
-        if summary.is_empty() {
-            self.push(Role::Info, "✻ Conversation compacted");
-            return;
-        }
         let mut block = Block::new(Role::Tool, "Conversation compacted".into());
         block.detail = masked(summary);
+        block.outcome = Ink::Muted;
+        block.compacted = true;
         self.blocks.push(block);
     }
     pub fn tool(&mut self, summary: &str, detail: &str) {

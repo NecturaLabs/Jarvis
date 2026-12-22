@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use crate::{
     Gateway, SearchLimits,
     http::{Failure, Result},
+    outlook,
 };
 
 pub(crate) fn invalid_args() -> Failure {
@@ -82,6 +83,8 @@ impl Gateway {
             "spotify"
         } else if name.starts_with("web_") || name.starts_with("reddit_") {
             "web"
+        } else if matches!(name, "time_now" | "weather") {
+            "tool"
         } else {
             "file"
         };
@@ -105,6 +108,11 @@ impl Gateway {
             Err(invalid_args())
         } else {
             match name {
+                "time_now" => outlook::time_now(args, jiff::Timestamp::now()).map(outlook::answer),
+                "weather" => outlook::weather(args, jiff::Timestamp::now(), &mut |url, query| {
+                    outlook::fetch(url, query, cancel)
+                })
+                .map(outlook::answer),
                 "web_search" | "web_read" | "reddit_search" | "reddit_read" => {
                     self.lookup(name, args, cancel, searches)
                 }

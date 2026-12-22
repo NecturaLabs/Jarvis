@@ -1336,6 +1336,29 @@ fn sudo_credential_input_distinguishes_program_flags_and_yolo_hides_output() {
 }
 
 #[test]
+fn every_offered_guide_can_be_read() {
+    let f = Fixture::new();
+    let mut local = f.local("ask", true);
+    let catalog: Value =
+        serde_json::from_str(include_str!("../../contracts/catalog.json")).unwrap();
+    let guide = catalog["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| &tool["schema"]["function"])
+        .find(|tool| tool["name"] == "read_guide")
+        .unwrap();
+    let ids = guide["parameters"]["properties"]["id"]["enum"]
+        .as_array()
+        .unwrap();
+    assert!(ids.len() >= 7);
+    for id in ids {
+        let page = call(&mut local, "read_guide", json!({"id":id}));
+        assert_eq!(page["ok"], true, "{id}: {}", page["text"]);
+    }
+}
+
+#[test]
 fn guide_pages_match_the_requested_variant_and_recheck_access() {
     let f = Fixture::new();
     let mut local = f.local("plan", true);

@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 pub static CATALOG: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../contracts/catalog.json")).expect("checked tool catalog")
 });
-const ORDER: &str = "use_tools todo_write remember list_files read_guide preview_open preview_inspect preview_interact preview_close read_file search_files write_file run_command calculate web_search web_read reddit_search reddit_read spotify_play spotify_pause spotify_resume spotify_seek spotify_next spotify_previous spotify_set_volume spotify_change_volume spotify_shuffle spotify_repeat spotify_queue spotify_like spotify_playlists spotify_now_playing workspace_list workspace_read workspace_write workspace_delete artifact_create artifact_update artifact_list artifact_delete redact_xlsx redact_docx edit_document create_document redact_pdf";
+const ORDER: &str = "use_tools todo_write remember list_files read_guide preview_open preview_inspect preview_interact preview_close read_file search_files write_file run_command calculate time_now weather web_search web_read reddit_search reddit_read spotify_play spotify_pause spotify_resume spotify_seek spotify_next spotify_previous spotify_set_volume spotify_change_volume spotify_shuffle spotify_repeat spotify_queue spotify_like spotify_playlists spotify_now_playing workspace_list workspace_read workspace_write workspace_delete artifact_create artifact_update artifact_list artifact_delete redact_xlsx redact_docx edit_document create_document redact_pdf";
 pub fn lookup(name: &str) -> Option<&'static Value> {
     CATALOG["tools"]
         .as_array()?

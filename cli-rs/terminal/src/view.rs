@@ -133,8 +133,7 @@ impl App {
             }
         };
         let room = capacity.saturating_sub(menu_rows.len());
-        let listed = self.busy.is_some() || !self.plan.is_empty();
-        let thinking = !trust && listed && !panel && room > 0;
+        let thinking = !trust && self.busy.is_some() && !panel && room > 0;
         // Blank lines keep the transcript, the progress line and the menu apart.
         let roomy = room >= 10;
         let progress = if thinking {
@@ -150,9 +149,7 @@ impl App {
         } else {
             self.queue_rows(w, (room - used).saturating_sub(usize::from(roomy)))
         };
-        // Also between the task list and the offer to jump back down.
-        let apart =
-            usize::from(roomy && (!queue.is_empty() || thinking && self.history.away() && gap_row));
+        let apart = usize::from(roomy && !queue.is_empty());
         let history_height = if trust {
             0
         } else {
@@ -174,7 +171,33 @@ impl App {
         let history = rows.len()..rows.len() + page.rows.len();
         rows.extend(page.rows);
         rows.resize(top + history_height, Row::default());
-        rows.extend(vec![Row::default(); above]);
+        let mut jump = None;
+        // The way back down takes a line that is blank anyway, so nothing else moves for it.
+        let reading = rules && !panel && self.history.reading();
+        let unseen = self.history.unseen();
+        let button = |rows: &mut Vec<Row>, jump: &mut Option<_>| {
+            let what = match unseen {
+                0 => "Jump to bottom".into(),
+                1 => "1 new message".into(),
+                n => format!("{n} new messages"),
+            };
+            let label = if w < 30 {
+                " Ctrl+End ↓ ".into()
+            } else {
+                format!(" {what} (Ctrl+End) ↓ ")
+            };
+            let label = fit(&label, w.saturating_sub(2));
+            let pad = (w - cells(&label)) / 2;
+            *jump = Some((rows.len(), pad..pad + cells(&label)));
+            let mut row = Row::new(&" ".repeat(pad), Ink::Plain);
+            row.push(&label, Ink::Button);
+            rows.push(row);
+        };
+        if reading && above > 0 {
+            button(&mut rows, &mut jump);
+        } else {
+            rows.extend(vec![Row::default(); above]);
+        }
         rows.extend(progress);
         rows.extend(vec![Row::default(); apart]);
         rows.extend(queue);
@@ -185,44 +208,23 @@ impl App {
         let menu = rows.len()..rows.len() + menu_rows.len();
         rows.extend(menu_rows);
         let notice = self.hint.as_ref().map_or("", |v| v.0.as_str());
-        let mut jump = None;
         let shell = self.shell_mode() && !panel;
         let rule = if shell { Ink::Pink } else { Ink::Rule };
         if rules {
-            let reading = self.history.reading() && !panel;
-            let label = if reading {
-                let what = match self.history.unseen() {
-                    0 => "Jump to bottom".into(),
-                    1 => "1 new message".into(),
-                    n => format!("{n} new messages"),
-                };
-                if w < 30 {
-                    " Ctrl+End ↓ ".into()
-                } else {
-                    format!(" {what} (Ctrl+End) ↓ ")
-                }
-            } else {
-                self.history.unseen();
-                notice.to_owned()
-            };
-            let label = fit(&label, w.saturating_sub(2));
-            let pad = if reading {
-                (w - cells(&label)) / 2
-            } else {
-                w.saturating_sub(cells(&label) + 2)
-            };
-            let mut gap = Row::default();
-            if !label.is_empty() {
-                gap.push(&" ".repeat(pad), Ink::Plain);
-                if reading {
-                    jump = Some((rows.len(), pad..pad + cells(&label)));
-                    gap.push(&label, Ink::Button);
-                } else {
-                    gap.push(&label, Ink::Active);
-                }
-            }
             if gap_row {
-                rows.push(gap);
+                if reading && jump.is_none() {
+                    button(&mut rows, &mut jump);
+                } else {
+                    let mut gap = Row::default();
+                    let label = if reading { "" } else { notice };
+                    let label = fit(label, w.saturating_sub(2));
+                    if !label.is_empty() {
+                        let pad = w.saturating_sub(cells(&label) + 2);
+                        gap.push(&" ".repeat(pad), Ink::Plain);
+                        gap.push(&label, Ink::Active);
+                    }
+                    rows.push(gap);
+                }
             }
             let title = if reading && !notice.is_empty() {
                 notice
@@ -310,22 +312,18 @@ impl App {
     /// What is happening now, with the task list below it when there is room.
     fn progress(&self, w: usize, most: usize) -> Vec<Row> {
         let Some(b) = &self.busy else {
-            let count = |status| self.plan.iter().filter(|t| t.status == status).count();
-            let head = format!(
-                "  {} tasks ({} done, {} in progress, {} open)",
-                self.plan.len(),
-                count(Status::Done),
-                count(Status::Active),
-                count(Status::Waiting),
-            );
-            return self.tasks(vec![Row::new(&fit(&head, w), Ink::Muted)], w, most);
+            return vec![];
         };
-        const FRAMES: [&str; 10] = ["·", "✢", "*", "✶", "✻", "✽", "✻", "✶", "*", "✢"];
+        // As recorded from Claude Code: a two-second breath that rests at both ends.
+        const FRAMES: [&str; 18] = [
+            "·", "·", "·", "✢", "✢", "*", "✶", "✻", "✻", "✽", "✽", "✽", "✻", "✻", "✶", "*", "✢",
+            "✢",
+        ];
         let still = self.data["reduce_motion"] == true || std::env::var_os("NO_COLOR").is_some();
         let icon = if still {
             "·"
         } else {
-            FRAMES[(b.start.elapsed().as_millis() / 120 % 10) as usize]
+            FRAMES[(b.start.elapsed().as_millis() * 9 / 1000 % 18) as usize]
         };
         let active = self.plan.iter().position(|t| t.status == Status::Active);
         let phase = match (b.phase, active) {

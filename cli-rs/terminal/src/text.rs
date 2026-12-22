@@ -245,11 +245,21 @@ pub(crate) struct Span {
     pub link: Option<Arc<str>>,
 }
 
+/// Where a changed line has its backdrop: from a cell to the edge, stronger under some words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Tint {
+    pub added: bool,
+    pub from: usize,
+    pub words: Range<usize>,
+}
+
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Row {
     pub spans: Vec<Span>,
     pub width: usize,
     pub question: bool,
+    /// The backdrop of a line that a change added or removed.
+    pub tint: Option<Tint>,
     // Byte offset in the unwrapped text, excluding the marker.
     pub start: usize,
     // The driver can retain typographic attributes in monochrome Markdown.
@@ -493,7 +503,7 @@ pub(crate) fn diff_ink(s: &str) -> Ink {
 
 #[path = "markdown.rs"]
 mod markdown;
-pub(crate) use markdown::{literal, markdown};
+pub(crate) use markdown::{highlight, literal, markdown};
 
 fn protect_operators(s: &str) -> String {
     if !s.contains('*') || !s.bytes().any(|b| b.is_ascii_digit()) {

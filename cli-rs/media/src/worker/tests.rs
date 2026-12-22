@@ -63,6 +63,21 @@ fn only_proxy_requests_for_the_local_origin_get_assets() {
 }
 
 #[test]
+fn a_board_of_cells_does_not_fill_the_answer() {
+    let mut page = vec!["- grid \"Board\" [ref=e1]".to_owned()];
+    page.extend((0..200).map(|n| format!("  - gridcell \"empty\" [ref=e{}]", n + 2)));
+    page.push("- button \"New game\" [ref=e202]".into());
+    page.push("- button \"Pause\" [ref=e203]".into());
+    let short = compact(&page.join("\n"));
+    assert_eq!(short.lines().count(), 16, "{short}");
+    assert!(short.contains("… 188 more gridcell"), "{short}");
+    assert!(short.ends_with("- button \"New game\" [ref=e202]\n- button \"Pause\" [ref=e203]"));
+    // An ordinary form is untouched.
+    let form = page[201..].join("\n");
+    assert_eq!(compact(&form), form);
+}
+
+#[test]
 fn a_changed_build_or_origin_never_releases_observations_or_pixels() {
     let temp = project();
     let root = temp.path().join("dist");

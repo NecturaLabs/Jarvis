@@ -96,7 +96,7 @@ fn serve(steps: Vec<Value>, summary: Summary, fail: bool) -> (String, Seen) {
     (addr, seen)
 }
 
-const NOTES: Summary = |_| "NOTES: files were read, and the north panel was measured.";
+const NOTES: Summary = |_| "- Requests: check the panels\n- Current Work: NOTES: files were read, and the north panel was measured.";
 
 /// A chat with `turns` older exchanges of `size` characters, and the files the steps read.
 fn long_chat(server: &str, turns: usize, size: usize) -> Result<Chat> {
@@ -244,7 +244,7 @@ fn a_failed_summary_is_reported_and_tried_again_a_bounded_number_of_times() -> R
                 if n == 1 {
                     ""
                 } else {
-                    "NOTES: every file was read once."
+                    "- Requests: count words\n- Current Work: NOTES: every file was read once."
                 }
             }) as Summary,
             2,
@@ -445,7 +445,7 @@ fn a_few_words_never_stand_for_a_long_conversation() -> Result<()> {
         if n == 1 {
             "Updated."
         } else {
-            "NOTES: every file was read once."
+            "- Requests: count words\n- Current Work: NOTES: every file was read once."
         }
     };
     for (summary, kept) in [((|_| "Updated.") as Summary, false), (hollow, true)] {
@@ -457,6 +457,51 @@ fn a_few_words_never_stand_for_a_long_conversation() -> Result<()> {
         let next = json!(chat.rt.conv.messages(200_000)).to_string();
         assert!(!next.contains("Updated."));
     }
+    Ok(())
+}
+
+#[test]
+fn work_that_goes_on_in_a_summary_never_replaces_what_was_done() -> Result<()> {
+    // The model was shown its own work and took the next step instead of writing notes.
+    let onward: Summary = |n| {
+        if n == 1 {
+            "Let me check the lantern. It stays dark, so I need to fix its colour next."
+        } else {
+            "- Files & Changes: lantern.txt\n- Errors & Fixes: NOTES: the lantern stays dark."
+        }
+    };
+    let mut steps: Vec<_> = vec![call(
+        1,
+        "write_file",
+        json!({"path":"lantern.txt","mode":"create","content":"dark"}),
+    )];
+    steps.extend((0..12).map(read));
+    let (addr, seen) = serve(steps, onward, false);
+    let mut chat = long_chat(&addr, 1, 10)?;
+    chat.rt.change_mode("yolo")?;
+    run(&mut chat, "Build the lantern")?;
+    let (summaries, requests) = split(&seen);
+    assert!(asked(&summaries[1]).contains("The last try was not notes"));
+    let last = requests.last().unwrap();
+    assert!(!last.to_string().contains("Let me check the lantern"));
+    // The notes are data from the program. As the model's own words it wrote its answers like them.
+    let messages = last["messages"].as_array().unwrap();
+    let holder = messages
+        .iter()
+        .find(|m| m["content"].as_str().is_some_and(|s| s.contains("NOTES:")))
+        .unwrap();
+    assert_eq!(holder["role"], "user");
+    let text = holder["content"].as_str().unwrap();
+    assert!(text.contains("not from the user"), "{text}");
+    assert!(
+        text.contains("Files written in this chat: lantern.txt"),
+        "{text}"
+    );
+    let mut shown = chat.events.try_iter();
+    let told = shown
+        .find(|e| e["type"] == "notice" && e["summary"].is_string())
+        .unwrap();
+    assert!(field(&told, "summary").contains("the lantern stays dark"));
     Ok(())
 }
 
@@ -526,7 +571,7 @@ fn a_typed_compact_tries_again_after_a_failure() -> Result<()> {
         if BUSY.load(Ordering::Acquire) {
             ""
         } else {
-            "NOTES: the shed is measured and half painted."
+            "- Requests: paint it\n- Current Work: NOTES: the shed is measured and half painted."
         }
     };
     let (server, _) = serve(vec![], summary, false);
@@ -609,6 +654,51 @@ fn a_save_that_was_only_claimed_is_made_before_the_answer() -> Result<()> {
             .system_prompt_for_test()
             .contains("- Remember the word heron")
     );
+    Ok(())
+}
+
+#[test]
+fn a_typed_instruction_decides_what_a_compaction_keeps() -> Result<()> {
+    let (server, seen) = serve(vec![], |_| "Q", false);
+    let mut chat = long_chat(&server, 3, 9000)?;
+    chat.command("/compact keep only the letter Q, nothing else")?;
+    let seen = seen.lock().unwrap();
+    // Asked once: a short answer is right when the user wants one.
+    assert_eq!(seen.len(), 1);
+    let told = asked(&seen[0]);
+    assert!(
+        told.starts_with("The user's instructions for these notes"),
+        "{told}"
+    );
+    assert!(told.contains("keep only the letter Q, nothing else"));
+    assert_eq!(chat.rt.conv.data["summary"], "Q");
+    Ok(())
+}
+
+#[test]
+fn the_clock_is_not_text_from_outside() -> Result<()> {
+    let steps = vec![
+        call(1, "time_now", json!({"zone":"Asia/Tokyo"})),
+        call(2, "time_now", json!({"zone":"http://example.com"})),
+        call(
+            3,
+            "remember",
+            json!({"note":"My team is in Tokyo","scope":"everywhere"}),
+        ),
+    ];
+    let (server, seen) = serve(steps, NOTES, false);
+    let mut chat = Chat::with_server(&server)?;
+    chat.rt.conv.meta["title"] = json!("Fixture");
+    run(&mut chat, "My team is in Tokyo, remember that. Time there?")?;
+    let given = results(seen.lock().unwrap().last().unwrap());
+    assert!(
+        given[0].starts_with("Asia/Tokyo: ") && given[0].contains("(UTC+9)"),
+        "{given:?}"
+    );
+    assert!(!given[1].contains("UTC"), "{given:?}");
+    // A web page would have blocked the note.
+    assert!(given[2].contains("Saved for every folder"), "{given:?}");
+    assert_eq!(chat.rt.conv.turns()[0]["outside"], "");
     Ok(())
 }
 

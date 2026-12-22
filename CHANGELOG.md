@@ -12,14 +12,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the start of the result. Edits show the changed lines. Ctrl+O shows the rest. Words
   Jarvis writes between calls now appear, and the task list stays under the
   progress line. Long commands fold to two lines and project paths are relative.
-- The CLI keeps an unfinished task list on screen between requests and when you
-  resume a chat, and reminds Jarvis to update a list it has left unchanged.
+- The CLI keeps a task list with the reply it belongs to and brings an unfinished one back with the next
+  request. It reminds Jarvis to update a list it has left unchanged.
 - `/config` in the CLI has a **Number format** setting: `1,234.5`, `1.234,5` or `1234.5`. Token counts are written
   in full with separators.
 - The CLI renames a chat when its topic changes. A name you chose stays.
 - `!` in the CLI's message box turns on a visible shell mode. Jarvis comments on the command's output and
   can use it in later requests. A command sent while Jarvis works runs after the reply.
 - The CLI has a guide for building games, covering their look, feel, controls and what to check by playing.
+- The CLI answers the time from the computer's clock and the weather from Open-Meteo, without a web search.
+- "Conversation compacted" in the CLI opens with Ctrl+O to show the notes that replaced the older work.
   Page previews can press letter and digit keys.
 - Tell the CLI to remember something and it keeps a note for every folder or for this project. It saves
   only your own words, shows each note as it saves it, and forgets one when you ask.
@@ -1081,6 +1083,19 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   or clear them. It replaces the separate edit mode, which could not drop a queued command.
 - Stopping a CLI request before anything came of it puts it back into the message box and takes it out of the
   conversation. A request that already did something stays, marked as interrupted.
+- A CLI compaction could replace long work with a stray thought in place of notes. Jarvis then forgot a bug it
+  had just found and described files that did not exist. Notes now need their headings, name every file
+  written, and are no longer shown to the model as its own words.
+- `/compact` followed by an instruction, such as what alone to keep, is now obeyed.
+- A page check in the CLI preview lists at most 12 controls of one kind in a row. A game board with 200 cells took
+  a twelfth of the context window at every key press.
+- The CLI refused its own game guide.
+- The CLI no longer saves a note for every folder when you asked for this session only.
+- CLI edits show the lines that really changed, on a backdrop like Claude Code's. A small edit was shown as
+  the whole block removed and added again.
+- **Jump to bottom** no longer moves the task list, and has the same backdrop as your messages.
+- CLI answers stop at what was asked, a code block is followed by a blank line, ticked items use a symbol that
+  common fonts have, and the progress symbol moves at Claude Code's pace.
 - A finished task list stays in the CLI conversation above the answer. The finish line shows whole seconds
   and a rounded TPS. Commands no longer show the step into the project folder.
 - **Jump to bottom** in the CLI is a button with its own backdrop and counts new messages. The Linux text

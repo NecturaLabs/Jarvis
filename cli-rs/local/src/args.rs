@@ -1,4 +1,4 @@
-use crate::{Error, LIMIT, Result, SCAN, valid_digest};
+use crate::{Error, LIMIT, Result, SCAN, instructions, valid_digest};
 use serde_json::Value;
 
 pub const TOOLS: [&str; 7] = [
@@ -72,17 +72,7 @@ pub fn validate(name: &str, args: &Value, editor: bool) -> Result<()> {
                 Some("create" | "append" | "edit" | "write" | "restore")
             ),
             "mode" => matches!(value.as_str(), Some("check" | "shell")),
-            "id" => matches!(
-                value.as_str(),
-                Some(
-                    "project_repair"
-                        | "linting"
-                        | "security_guidance"
-                        | "frontend_design"
-                        | "documentation"
-                        | "rendered_ui"
-                )
-            ),
+            "id" => value.as_str().and_then(instructions::guide).is_some(),
             "target" => matches!(
                 value.as_str(),
                 Some("web" | "react" | "apple" | "react_apple")

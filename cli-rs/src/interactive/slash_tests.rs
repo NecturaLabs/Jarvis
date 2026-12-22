@@ -1510,7 +1510,7 @@ fn long_turn_summarizes_in_prompt_only_with_safe_failure_fallback() -> Result<()
             vec![
                 read("one"),
                 read("two"),
-                json!({"role":"assistant","content":if fail {""}else{"First file reviewed and measured."}}),
+                json!({"role":"assistant","content":if fail {""}else{"- Requests: review both files\n- Current Work: First file reviewed and measured."}}),
                 json!({"role":"assistant","content":"Both files were read."}),
             ],
         );
@@ -2029,7 +2029,7 @@ fn compaction_trigger_and_recent_file_references() -> Result<()> {
         .record_touched(&(0..8).map(|i| format!("file{i}")).collect::<Vec<_>>());
     assert_eq!(
         chat.rt.conv.rehydration_note(),
-        "Touched files: file3, file4, file5, file6, file7"
+        "Files written in this chat: file0, file1, file2, file3, file4, file5, file6, file7"
     );
     Ok(())
 }

@@ -167,6 +167,8 @@ fn recover_pending(root: &Path, editor: bool) -> Result<()> {
     Ok(())
 }
 
+/// Written files named beside a summary. A short list let the model invent the rest.
+pub(crate) const MAX_FILES: usize = 40;
 const SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
 
 fn read_json(path: &Path) -> Result<Value> {
@@ -1093,8 +1095,8 @@ impl Conversation {
                 .collect();
             if !names.is_empty() {
                 sections.push(format!(
-                    "Touched files: {}",
-                    names[names.len().saturating_sub(5)..].join(", ")
+                    "Files written in this chat: {}",
+                    names[names.len().saturating_sub(MAX_FILES)..].join(", ")
                 ));
             }
         }

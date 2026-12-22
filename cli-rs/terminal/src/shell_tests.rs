@@ -270,7 +270,41 @@ fn a_finished_task_list_stays_above_the_reply() {
     enter(&mut app, "Build it");
     app.receive(list("in_progress"));
     app.receive(json!({"type":"answer","text":"Partly built."}));
-    assert!(!screen(&mut app, 80, 24).join("\n").contains("● Tasks"));
+    // An unfinished list is told the same way, with how far it came.
+    let rows = screen(&mut app, 80, 24).join("\n");
+    assert_eq!(rows.matches("● Tasks(").count(), 1, "{rows}");
+}
+
+#[test]
+fn scrolling_up_moves_nothing_around_the_message_box() {
+    let (mut app, _rx) = start();
+    for i in 0..12 {
+        enter(&mut app, &format!("Question {i}"));
+        app.receive(json!({"type":"answer","text":"An answer."}));
+    }
+    enter(&mut app, "Build it");
+    app.receive(json!({"type":"plan","entries":[{"content":"Only job","status":"in_progress"}]}));
+    let below = |app: &mut App| {
+        let page = screen(app, 80, 30);
+        let at = page.iter().position(|r| r.contains("… (")).unwrap();
+        page[at..].join("\n")
+    };
+    let before = below(&mut app);
+    key(&mut app, K::PageUp);
+    assert_eq!(below(&mut app), before);
+    assert!(screen(&mut app, 80, 30).join("").contains("Jump to bottom"));
+}
+
+#[test]
+fn a_code_block_is_followed_by_a_blank_line() {
+    let rows = crate::text::markdown("Files:\n```\na.ts\n```\n**Checked:**\n- it runs").wrap(
+        40,
+        "",
+        Ink::Plain,
+    );
+    let lines: Vec<_> = rows.iter().map(|r| r.text().trim().to_owned()).collect();
+    let at = lines.iter().position(|l| l == "a.ts").unwrap();
+    assert_eq!(lines[at + 1..at + 3], ["", "Checked:"], "{lines:?}");
 }
 
 #[test]

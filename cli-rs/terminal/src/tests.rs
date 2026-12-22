@@ -1445,8 +1445,9 @@ fn the_conversation_never_touches_what_surrounds_it() {
             // The question stays in view, apart from the lines that scroll below it.
             assert!(page[5].contains("Count them"), "{page:?}");
             assert_eq!(page[6].trim(), "", "{page:?}");
+            // The button takes the blank line above the progress line, so nothing below moves.
             let jump = page.iter().position(|row| row.contains("Jump to bottom"));
-            assert_eq!(page[jump.unwrap() - 1].trim(), "", "{page:?}");
+            assert!(page[jump.unwrap() + 1].contains("… ("), "{page:?}");
         }
     }
     // A small window spends no row on it.
@@ -2471,10 +2472,10 @@ fn disabled_keybinding_colors_still_preserve_indexed_and_truecolor_selections() 
     for (palette, band, selected) in [
         (
             Palette::TrueColor,
-            "48;2;30;30;46",
+            "48;2;35;35;49",
             "38;2;238;234;255;48;2;56;51;84",
         ),
-        (Palette::Indexed, "48;5;234", "97;48;5;60"),
+        (Palette::Indexed, "48;5;235", "97;48;5;60"),
     ] {
         let mut row = Row::new("text", Ink::Plain);
         row.question = true;
@@ -2923,7 +2924,8 @@ fn activity_is_docked_and_receipt_is_folded() {
     app.receive(json!({"type":"compacted","summary":"Keep UTC"}));
     app.receive(json!({"type":"status","busy":false}));
     let body = screen(&mut app, 80, 22).join("\n");
-    assert!(body.contains("Conversation compacted") && !body.contains("Keep UTC"));
+    assert!(body.contains("✻ Conversation compacted (ctrl+o to see full summary)"));
+    assert!(!body.contains("Keep UTC"));
     ctrl(&mut app, 'o');
     assert!(screen(&mut app, 80, 22).join("\n").contains("Keep UTC"));
 }
@@ -3122,12 +3124,12 @@ fn a_tool_call_shows_its_argument_and_a_folded_result() {
     let body = text(&screen(&mut app, 80, 40));
     assert!(
         body.contains(
-            "● I will write the file.\n\n● Write(src/a.ts)\n  ⎿  Wrote 14 lines to src/a.ts\n      1   line 1\n"
+            "● I will write the file.\n\n● Write(src/a.ts)\n  ⎿  Wrote 14 lines to src/a.ts\n       1 line 1\n"
         ),
         "{body}"
     );
     assert!(
-        body.contains("     10   line 10\n     … +4 lines (ctrl+o to expand)\n\n● Bash(bun test)\n  ⎿  Error: Exit code 1\n     boom"),
+        body.contains("      10 line 10\n     … +4 lines (ctrl+o to expand)\n\n● Bash(bun test)\n  ⎿  Error: Exit code 1\n     boom"),
         "{body}"
     );
     assert!(!body.contains("line 11") && !body.contains("raw"), "{body}");
@@ -3147,17 +3149,64 @@ fn an_edit_shows_added_and_removed_lines_in_their_colours() {
     let (mut app, _rx) = start();
     app.receive(json!({"type":"tool","name":"write_file","outcome":"ok","label":"Update","input":"a","summary":"Added 1 line, removed 1 line","rows":[[9," ","same"],[10,"-","old"],[10,"+","new"]],"fold":10}));
     let frame = app.frame(60, 24);
-    let ink = |needle: &str| {
-        let row = frame
-            .rows
-            .iter()
-            .find(|r| r.text().contains(needle))
-            .unwrap();
-        row.spans.last().unwrap().ink
+    let row = |needle: &str| {
+        let mut rows = frame.rows.iter();
+        rows.find(|r| r.text().contains(needle)).unwrap()
     };
-    assert_eq!(ink("10 - old"), Ink::Error);
-    assert_eq!(ink("10 + new"), Ink::Good);
-    assert_eq!(ink(" 9   same"), Ink::Plain);
+    // As in Claude Code: the sign has the colour, the line a backdrop, and the code stays readable.
+    for (needle, added, ink) in [("10 -old", false, Ink::Error), ("10 +new", true, Ink::Good)] {
+        let row = row(needle);
+        assert_eq!(row.tint.as_ref().unwrap().added, added);
+        assert!(
+            row.spans
+                .iter()
+                .any(|s| s.text.contains("10") && s.ink == ink)
+        );
+        assert_eq!(row.spans.last().unwrap().ink, Ink::Plain);
+    }
+    assert!(row(" 9  same").tint.is_none());
+}
+
+#[test]
+fn a_changed_line_has_a_backdrop_to_the_edge_and_marks_the_words_that_differ() {
+    let (mut app, _rx) = start();
+    let rows = json!([
+        [4, "-", "let total = count(rows, 1);"],
+        [4, "+", "let total = count(rows, 20);"],
+        [null, "…", ""],
+        [9, "-", "entirely other words here"],
+        [9, "+", "fn main() {}"]
+    ]);
+    app.receive(json!({"type":"tool","name":"write_file","outcome":"ok","label":"Update","input":"src/a.rs","summary":"Added 2 lines, removed 2 lines","rows":rows,"fold":5}));
+    let frame = app.frame(60, 30);
+    let line = |needle: &str, palette| {
+        let mut rows = frame.rows.iter();
+        let row = rows.find(|r| r.text().contains(needle)).unwrap();
+        let mut bytes = vec![];
+        draw(&mut bytes, row, true, palette, true).unwrap();
+        String::from_utf8(bytes).unwrap()
+    };
+    let old = line("4 -let", Palette::TrueColor);
+    assert!(
+        !old.starts_with("\x1b[0m\x1b[48"),
+        "the branch has no backdrop: {old:?}"
+    );
+    assert!(
+        old.contains("48;2;58;40;54") && old.ends_with("\x1b[K\x1b[0m"),
+        "{old:?}"
+    );
+    // Only the number differs. What is gone has no code colours, and what is new keeps them.
+    assert!(old.contains("48;2;95;56;72m1"), "{old:?}");
+    assert!(!old.contains("1;35m"), "{old:?}");
+    let new = line("4 +let", Palette::TrueColor);
+    assert!(new.contains("\x1b[48;2;51;87;81m\x1b[33m20"), "{new:?}");
+    assert!(new.contains("\x1b[48;2;37;55;58m\x1b[1;35mlet"), "{new:?}");
+    // A line that is mostly new is one colour.
+    assert!(!line("9 -entirely", Palette::TrueColor).contains("95;56;72"));
+    assert!(line("9 +fn main", Palette::Indexed).contains("48;5;22"));
+    // Sixteen colours have no quiet backdrop.
+    assert!(!line("9 +fn main", Palette::Ansi).contains("[4"));
+    assert!(frame.rows.iter().any(|r| r.text().trim() == "…"));
 }
 
 #[test]
@@ -3177,7 +3226,8 @@ fn the_task_list_stays_with_the_progress_line() {
     app.receive(json!({"type":"answer","text":"Stopped early."}));
     let body = text(&screen(&mut app, 80, 30));
     assert!(
-        body.contains("  3 tasks (1 done, 1 in progress, 1 open)\n  ⎿  ✓ First job")
+        body.contains("● Tasks(1 of 3 done)\n  ⎿  ✓ First job")
+            && body.find("□ Third job") < body.find("● Stopped early.")
             && !body.contains("job… ("),
         "{body}"
     );
@@ -3185,7 +3235,7 @@ fn the_task_list_stays_with_the_progress_line() {
     enter(&mut app, "again");
     let body = text(&screen(&mut app, 80, 30));
     assert!(
-        body.contains("Second job… (") && body.matches("Third job").count() == 1,
+        body.contains("Second job… (") && body.matches("Third job").count() == 2,
         "{body}"
     );
     app.receive(json!({"type":"plan","entries":[{"content":"Only job","status":"completed"}]}));
@@ -3241,8 +3291,13 @@ fn an_unfinished_task_list_comes_and_goes_with_its_conversation() {
     let (mut app, _rx) = start();
     let saved = json!([{"content":"Saved job","status":"in_progress"}]);
     app.receive(json!({"type":"status","session_id":"old","history":[],"plan":saved}));
+    // Nothing is pinned while no work runs. The next request works on with the list.
+    assert!(!text(&screen(&mut app, 80, 30)).contains("Saved job"));
+    enter(&mut app, "go on");
     assert!(text(&screen(&mut app, 80, 30)).contains("■ Saved job"));
+    app.receive(json!({"type":"answer","text":"Paused."}));
     app.receive(json!({"type":"status","session_id":"new","history":[],"plan":[]}));
+    enter(&mut app, "hello");
     assert!(!text(&screen(&mut app, 80, 30)).contains("Saved job"));
 }
 

@@ -94,3 +94,16 @@ enforces these limits before a save:
 A model can still paraphrase a project file into a note. The transcript shows every note
 it saves, and the user can edit or delete the files. The host's long-term memory
 ([ADR 0040](0040-long-term-memory.md)) stays separate because a tester's computer has no host.
+
+## Amendment (2026-12-22): the CLI answers the time and the weather itself
+
+The host answers both from its clock and Open-Meteo ([ADR 0007](0007-outside-services-for-answers.md)). The
+CLI had neither, so it searched the web: one question took five requests and 41 seconds, and the weather came
+from a general news page.
+
+`time_now` reads the computer's clock and the time zone database. `weather` asks Open-Meteo from the user's
+computer. It could go through the gateway like the web tools, but it needs no key or shared cache, and an
+older host would lack the route. The cost is that Open-Meteo sees the user's IP address.
+
+As on the host, the answers are built from numbers, codes and checked identifiers, so they do not count as
+outside text. The place's name is the one Jarvis asked for, never the service's.

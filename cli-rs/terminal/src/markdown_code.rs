@@ -4,12 +4,12 @@ use regex::Regex;
 use std::{ops::Range, sync::LazyLock};
 use unicode_segmentation::UnicodeSegmentation;
 
-pub(super) fn highlight(line: &str, language: &str) -> Row {
+pub(crate) fn highlight(line: &str, language: &str) -> Row {
     let hash_comments = match language {
         "patch" | "diff" => return Row::new(line, diff_ink(line)),
         "py" | "python" | "sh" | "bash" | "zsh" | "toml" | "yaml" | "yml" => true,
-        "rust" | "rs" | "js" | "javascript" | "ts" | "typescript" | "json" | "c" | "cpp" | "go"
-        | "java" => false,
+        "rust" | "rs" | "js" | "javascript" | "ts" | "typescript" | "tsx" | "jsx" | "mjs"
+        | "json" | "c" | "cpp" | "go" | "java" => false,
         _ => return Row::new(line, Ink::Plain),
     };
     static TOKENS: LazyLock<Regex> = LazyLock::new(|| {

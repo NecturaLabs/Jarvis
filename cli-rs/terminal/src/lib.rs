@@ -232,8 +232,9 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
             app.pointer = Default::default();
             redraw = true;
         }
+        // Twice a spinner frame, so none is skipped.
         let tick = if app.busy.is_some() {
-            Duration::from_millis(100)
+            Duration::from_millis(50)
         } else {
             Duration::from_secs(1)
         };
@@ -595,19 +596,20 @@ fn draw(
     palette: Palette,
     live: bool,
 ) -> io::Result<()> {
-    let band = if !color || !row.question {
-        ""
-    } else if palette == Palette::TrueColor {
-        "\x1b[48;2;30;30;46m"
-    } else if palette == Palette::Ansi {
-        "\x1b[40;37m"
+    let band = if color && row.question {
+        backdrop(Backdrop::Message, palette)
     } else {
-        "\x1b[48;5;234m"
+        ""
     };
     if live && row.question && color {
         write!(out, "{band}\x1b[2K")?;
     }
-    for (index, span) in row.spans.iter().enumerate() {
+    let tint = row.tint.as_ref().filter(|_| color);
+    let pieces = match tint {
+        Some(tint) => tinted(row, tint, palette),
+        None => row.spans.iter().map(|s| (s.clone(), band)).collect(),
+    };
+    for (index, (span, band)) in pieces.iter().enumerate() {
         let reverse = !color && live && matches!(span.ink, Ink::Selected | Ink::Button);
         if reverse {
             out.write_all(b"\x1b[7m")?;
@@ -649,15 +651,16 @@ fn draw(
                 Ink::Selected if palette == Palette::TrueColor => "38;2;238;234;255;48;2;56;51;84",
                 Ink::Selected => "97;48;5;60",
                 Ink::Button if palette == Palette::Ansi => "7",
-                Ink::Button if palette == Palette::TrueColor => "48;2;49;50;68",
-                Ink::Button => "48;5;237",
+                // Claude Code gives its button the backdrop of the user's own messages.
+                Ink::Button if palette == Palette::TrueColor => "48;2;35;35;49",
+                Ink::Button => "48;5;235",
             };
             write!(out, "\x1b[0m{band}\x1b[{style}m")?;
             if span.ink == Ink::Plain && !band.is_empty() {
                 write!(out, "{band}")?;
             }
         }
-        let text = if !live && index + 1 == row.spans.len() {
+        let text = if !live && index + 1 == pieces.len() {
             span.text.trim_end()
         } else {
             &span.text
@@ -678,10 +681,75 @@ fn draw(
             out.write_all(b"\x1b[27m")?;
         }
     }
+    if live && let Some(tint) = tint {
+        // The backdrop runs on to the edge, as Claude Code draws it.
+        write!(
+            out,
+            "\x1b[0m{}\x1b[K",
+            backdrop(Backdrop::Line(tint.added), palette)
+        )?;
+    }
     if color {
         out.write_all(b"\x1b[0m")?;
     }
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum Backdrop {
+    Message,
+    /// A whole changed line, added or removed.
+    Line(bool),
+    /// The words that differ in it.
+    Words(bool),
+}
+
+/// Sixteen colours have no quiet backdrop, so a change shows there by its sign alone.
+fn backdrop(what: Backdrop, palette: Palette) -> &'static str {
+    match (palette, what) {
+        (Palette::TrueColor, Backdrop::Message) => "\x1b[48;2;35;35;49m",
+        (Palette::TrueColor, Backdrop::Line(true)) => "\x1b[48;2;37;55;58m",
+        (Palette::TrueColor, Backdrop::Line(false)) => "\x1b[48;2;58;40;54m",
+        (Palette::TrueColor, Backdrop::Words(true)) => "\x1b[48;2;51;87;81m",
+        (Palette::TrueColor, Backdrop::Words(false)) => "\x1b[48;2;95;56;72m",
+        (Palette::Ansi, Backdrop::Message) => "\x1b[40;37m",
+        (Palette::Ansi, _) => "",
+        (_, Backdrop::Message) => "\x1b[48;5;235m",
+        (_, Backdrop::Line(true)) => "\x1b[48;5;22m",
+        (_, Backdrop::Line(false)) => "\x1b[48;5;52m",
+        (_, Backdrop::Words(true)) => "\x1b[48;5;28m",
+        (_, Backdrop::Words(false)) => "\x1b[48;5;88m",
+    }
+}
+
+/// The spans of a changed line, split where its backdrop changes.
+fn tinted(row: &Row, tint: &text::Tint, palette: Palette) -> Vec<(text::Span, &'static str)> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut pieces: Vec<(text::Span, &'static str)> = Vec::new();
+    let mut x = 0;
+    for span in &row.spans {
+        let mut fresh = true;
+        for part in span.text.graphemes(true) {
+            let band = if x < tint.from {
+                ""
+            } else if tint.words.contains(&x) {
+                backdrop(Backdrop::Words(tint.added), palette)
+            } else {
+                backdrop(Backdrop::Line(tint.added), palette)
+            };
+            x += text::cells(part);
+            match pieces.last_mut() {
+                Some((last, same)) if !fresh && *same == band => last.text.push_str(part),
+                _ => {
+                    let mut piece = span.clone();
+                    piece.text = part.to_owned();
+                    pieces.push((piece, band));
+                }
+            }
+            fresh = false;
+        }
+    }
+    pieces
 }
 
 /// Wrap reports in terminal cells, keeping continuations under their values.

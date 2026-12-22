@@ -9,6 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 #[path = "markdown_code.rs"]
 mod code;
 pub(super) use code::CodeSelection;
+pub(crate) use code::highlight;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Layout {
@@ -243,6 +244,7 @@ pub(crate) fn markdown(s: &str) -> Row {
                     doc.line(code::highlight(line, &lang), true, None);
                 }
                 literal.clear();
+                doc.gap = lists.is_empty();
             }
             Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. })
                 if link.is_none() =>
@@ -279,7 +281,7 @@ pub(crate) fn markdown(s: &str) -> Row {
                 doc.indent.push_str(&" ".repeat(cells(&marker)));
             }
             Event::TaskListMarker(done) if let Some(first) = &mut doc.first => {
-                first.push_str(if done { "☑ " } else { "☐ " });
+                first.push_str(if done { "✓ " } else { "□ " });
                 doc.indent.push_str("  ");
             }
             Event::End(TagEnd::Item) => {

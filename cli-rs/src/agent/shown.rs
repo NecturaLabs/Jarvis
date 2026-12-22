@@ -81,30 +81,85 @@ fn title(name: &str) -> String {
     words
 }
 
-/// Numbered rows of one change: `[line, " " | "+" | "-", text]`, with how many were added and removed.
-fn change(old: &str, new: &str) -> (Vec<Value>, usize, usize) {
-    let (a, b): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
-    let head = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+/// Past this many line pairs a change is shown as one block instead of being matched up.
+const MAX_PAIRS: usize = 4_000_000;
+
+/// Which lines stay, go and come, in reading order: `(sign, old line, new line)`.
+fn matched(a: &[&str], b: &[&str]) -> Vec<(char, usize, usize)> {
+    let head = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let tail = a[head..]
         .iter()
         .rev()
         .zip(b[head..].iter().rev())
         .take_while(|(x, y)| x == y)
         .count();
-    let (gone, fresh) = (&a[head..a.len() - tail], &b[head..b.len() - tail]);
-    let from = head.saturating_sub(CONTEXT);
-    let mut rows = Vec::new();
-    let mut put = |start: usize, sign: &str, lines: &[&str]| {
-        for (i, line) in lines.iter().enumerate() {
-            rows.push(json!([start + i + 1, sign, line]));
+    let (old, new) = (&a[head..a.len() - tail], &b[head..b.len() - tail]);
+    let wide = new.len() + 1;
+    // The longest run of common lines from each pair of positions on.
+    let mut common = vec![0u32; 1];
+    let matching = old.len().saturating_mul(new.len()) <= MAX_PAIRS;
+    if matching {
+        common = vec![0; (old.len() + 1) * wide];
+        for i in (0..old.len()).rev() {
+            for j in (0..new.len()).rev() {
+                common[i * wide + j] = if old[i] == new[j] {
+                    common[(i + 1) * wide + j + 1] + 1
+                } else {
+                    common[(i + 1) * wide + j].max(common[i * wide + j + 1])
+                };
+            }
         }
-    };
-    put(from, " ", &a[from..head]);
-    put(head, "-", gone);
-    put(head, "+", fresh);
-    let end = b.len() - tail;
-    put(end, " ", &b[end..(end + CONTEXT).min(b.len())]);
-    (rows, gone.len(), fresh.len())
+    }
+    let mut steps: Vec<_> = (0..head).map(|i| (' ', i, i)).collect();
+    let (mut i, mut j) = (0, 0);
+    let mut fresh = Vec::new();
+    while i < old.len() || j < new.len() {
+        if matching && i < old.len() && j < new.len() && old[i] == new[j] {
+            steps.append(&mut fresh);
+            steps.push((' ', head + i, head + j));
+            (i, j) = (i + 1, j + 1);
+        } else if i < old.len()
+            && (j == new.len()
+                || !matching
+                || common[(i + 1) * wide + j] >= common[i * wide + j + 1])
+        {
+            steps.push(('-', head + i, head + j));
+            i += 1;
+        } else {
+            // What goes is listed before what comes in its place.
+            fresh.push(('+', head + i, head + j));
+            j += 1;
+        }
+    }
+    steps.append(&mut fresh);
+    steps.extend((0..tail).map(|n| (' ', a.len() - tail + n, b.len() - tail + n)));
+    steps
+}
+
+/// Numbered rows of one change: `[line, " " | "+" | "-", text]`, with how many were added and
+/// removed. Only the lines around each change are kept, and `[null, "…", ""]` stands between two.
+fn change(old: &str, new: &str) -> (Vec<Value>, usize, usize) {
+    let (a, b): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
+    let steps = matched(&a, &b);
+    let mut near = vec![false; steps.len()];
+    for (at, _) in steps.iter().enumerate().filter(|(_, s)| s.0 != ' ') {
+        let end = (at + CONTEXT + 1).min(steps.len());
+        near[at.saturating_sub(CONTEXT)..end].fill(true);
+    }
+    let mut rows = Vec::new();
+    let mut last = None;
+    for (at, (sign, i, j)) in steps.iter().enumerate().filter(|(at, _)| near[*at]) {
+        if last.is_some_and(|n| n + 1 != at) {
+            rows.push(json!([null, "…", ""]));
+        }
+        last = Some(at);
+        rows.push(match sign {
+            '-' => json!([i + 1, "-", a[*i]]),
+            sign => json!([j + 1, sign.to_string(), b[*j]]),
+        });
+    }
+    let count = |sign| steps.iter().filter(|s| s.0 == sign).count();
+    (rows, count('-'), count('+'))
 }
 
 fn wrote(input: &str, result: &Value, numbers: &str) -> Option<(&'static str, String, Vec<Value>)> {
@@ -148,6 +203,8 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
         "reddit_read" => "post_id",
         "calculate" => "expression",
         "remember" => "note",
+        "weather" => "place",
+        "time_now" => "zone",
         "create_document" => "output",
         _ => "path",
     };
@@ -170,6 +227,7 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
         "search_files" => "Search".into(),
         "web_read" => "Fetch".into(),
         "read_guide" => "Guide".into(),
+        "time_now" => "Time".into(),
         "remember" if args["action"] == "forget" => "Forget".into(),
         "other" => "Unknown action".into(),
         _ if preview => "Preview".into(),
@@ -193,7 +251,12 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
         }
     } else if !ok {
         let mut words = detail.lines();
-        let first = words.next().unwrap_or_default().to_owned();
+        let mut first = words.next().unwrap_or_default().to_owned();
+        if name == "write_file" {
+            // The rest tells the model which argument to use next.
+            let plain = first.split_inclusive(". ").filter(|s| !s.contains("mode="));
+            first = plain.collect::<String>().trim_end().to_owned();
+        }
         rows = words.map(|s| json!([null, " ", s])).collect();
         fold = 3;
         if event["outcome"] == "failed" {
@@ -205,8 +268,9 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
         && let Some((verb, text, change)) = wrote(&input, result, numbers)
     {
         label = verb.into();
+        // A new file shows its start, and a change shows every changed line.
+        fold = if verb == "Write" { 10 } else { change.len() };
         rows = change;
-        fold = 10;
         text
     } else {
         match name {
@@ -342,6 +406,38 @@ mod tests {
     }
 
     #[test]
+    fn a_change_lists_only_the_lines_that_differ() {
+        let old = "use a;\nuse b;\n\n1\n2\n3\n4\n5\n6\n7\nlast\n";
+        let new = "use a;\n\n1\n2\n3\n4\n5\n6\n7\nlast one\nmore\n";
+        let event = shown(
+            "write_file",
+            "ok",
+            json!({"path":"a.ts"}),
+            json!({"text":"Wrote","change":[old,new]}),
+        );
+        assert_eq!(event["summary"], "Added 2 lines, removed 2 lines");
+        assert_eq!(
+            event["rows"],
+            json!([
+                [1, " ", "use a;"],
+                [2, "-", "use b;"],
+                [2, " ", ""],
+                [3, " ", "1"],
+                [4, " ", "2"],
+                [null, "…", ""],
+                [7, " ", "5"],
+                [8, " ", "6"],
+                [9, " ", "7"],
+                [11, "-", "last"],
+                [10, "+", "last one"],
+                [11, "+", "more"]
+            ])
+        );
+        // All of a change is in view. Only a new file is folded.
+        assert_eq!(event["fold"], 12);
+    }
+
+    #[test]
     fn look_ups_are_counted_and_failures_say_why() {
         let text = "Results for 'x':\n1. One\n   https://example.com\n2. Two";
         let event = shown(
@@ -356,8 +452,8 @@ mod tests {
             "write_file",
             "failed",
             json!({"path":"a"}),
-            json!({"text":"File exists."}),
+            json!({"text":"File exists. Read it first. Then replace it with mode=write."}),
         );
-        assert_eq!(event["summary"], "Error: File exists.");
+        assert_eq!(event["summary"], "Error: File exists. Read it first.");
     }
 }

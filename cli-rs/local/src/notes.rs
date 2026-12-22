@@ -78,7 +78,7 @@ impl Local {
         }
         if !everywhere && !self.trusted() {
             return Err(Error::invalid(
-                "This folder is not trusted. Use scope everywhere.",
+                "Not saved: this folder is not trusted, so it keeps no notes. Tell the user. Never save it everywhere instead unless they ask for that.",
             ));
         }
         // Another chat may be saving at the same time, so read the list under a lock.

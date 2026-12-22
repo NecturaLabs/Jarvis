@@ -170,17 +170,33 @@ fn observe(
     let clipped = measured["clipped"].as_array().ok_or(FAILED)?.len();
     measured["clippedCount"] = json!(clipped);
     measured["networkErrors"] = json!(counts.missing.len() + counts.blocked);
-    let controls: String = controls["snapshot"]
-        .as_str()
-        .ok_or(FAILED)?
-        .chars()
-        .take(12000)
-        .collect();
+    let controls = compact(controls["snapshot"].as_str().ok_or(FAILED)?);
     let summarize = |v: &Value| v.to_string().chars().take(1024).collect::<String>();
     Ok(
         json!({"origin":origin,"assets":counts.served.len(),"measurements":measured,
         "controls":controls,"errors":summarize(&errors["errors"]),"console":summarize(&console["messages"])}),
     )
+}
+
+/// Rows of one kind kept from a long run. A game board names each of its cells.
+const RUN: usize = 12;
+
+/// The controls of a page, with long runs of one kind cut short.
+fn compact(snapshot: &str) -> String {
+    let kind = |line: &str| {
+        let item = line.trim_start().trim_start_matches("- ");
+        item.split([' ', ':']).next().unwrap_or_default().to_owned()
+    };
+    let lines: Vec<_> = snapshot.lines().collect();
+    let mut kept = Vec::new();
+    for run in lines.chunk_by(|a, b| kind(a) == kind(b)) {
+        let shown = if run.len() > RUN + 1 { RUN } else { run.len() };
+        kept.extend(run[..shown].iter().map(|s| (*s).to_owned()));
+        if shown < run.len() {
+            kept.push(format!("… {} more {}", run.len() - shown, kind(run[0])));
+        }
+    }
+    kept.join("\n").chars().take(12000).collect()
 }
 
 fn capture(

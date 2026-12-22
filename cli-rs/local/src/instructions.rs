@@ -45,22 +45,30 @@ impl Local {
     }
 }
 
-pub fn read(args: &Value, budget: usize) -> Result<Value> {
-    let mut parts = vec![match args["id"].as_str() {
-        Some("project_repair") => include_str!("../guides/project_repair.md"),
-        Some("security_guidance") => {
+/// The text of a built-in guide. The argument check asks here too, so no second list can miss one.
+pub fn guide(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "project_repair" => include_str!("../guides/project_repair.md"),
+        "security_guidance" => {
             include_str!("../../../packages/jarvis/src/jarvis/prompts/skills/security-guidance.md")
                 .split_once("\n---\n")
                 .expect("shipped skill has front matter")
                 .1
         }
-        Some("frontend_design") => include_str!("../guides/frontend_design.md"),
-        Some("game_design") => include_str!("../guides/game_design.md"),
-        Some("linting") => include_str!("../guides/linting.md"),
-        Some("documentation") => include_str!("../guides/documentation.md"),
-        Some("rendered_ui") => include_str!("../guides/rendered_ui.md"),
-        _ => return Err(Error::invalid("Choose a built-in guide.")),
-    }];
+        "frontend_design" => include_str!("../guides/frontend_design.md"),
+        "game_design" => include_str!("../guides/game_design.md"),
+        "linting" => include_str!("../guides/linting.md"),
+        "documentation" => include_str!("../guides/documentation.md"),
+        "rendered_ui" => include_str!("../guides/rendered_ui.md"),
+        _ => return None,
+    })
+}
+
+pub fn read(args: &Value, budget: usize) -> Result<Value> {
+    let Some(text) = args["id"].as_str().and_then(guide) else {
+        return Err(Error::invalid("Choose a built-in guide."));
+    };
+    let mut parts = vec![text];
     if args["id"] == "frontend_design" {
         if matches!(args["target"].as_str(), Some("react" | "react_apple")) {
             parts.push(include_str!("../guides/react.md"));

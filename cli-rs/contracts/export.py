@@ -16,8 +16,9 @@ REMEMBER: dict[str, object] = {
             "name": "remember",
             "description": (
                 "Keep one short note for later chats, or forget one. Only for what the user said "
-                "should last. Nothing is saved without this call. Current notes are in the "
-                "instructions."
+                "should last. What they want only for now or for this session or chat needs no "
+                "note: just keep to it. Nothing is saved without this call. Current notes "
+                "are in the instructions."
             ),
             "parameters": {
                 "type": "object",
@@ -52,6 +53,86 @@ REMEMBER: dict[str, object] = {
     "effect": True,
     "targets": None,
     "verbatim": ["note"],
+}
+
+
+TIME_NOW: dict[str, object] = {
+    "schema": {
+        "type": "function",
+        "function": {
+            "name": "time_now",
+            "description": (
+                "The current time and date, here or in a time zone. Never search the web for it."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "zone": {
+                        "type": "string",
+                        "description": (
+                            "IANA name of the place's zone, such as Asia/Tokyo. Leave out for here."
+                        ),
+                        "pattern": "[A-Za-z0-9_+/-]{1,64}",
+                        "maxLength": 64,
+                    },
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    "group": "core",
+    "effect": False,
+    "targets": None,
+    "verbatim": [],
+}
+
+WEATHER: dict[str, object] = {
+    "schema": {
+        "type": "function",
+        "function": {
+            "name": "weather",
+            "description": (
+                "The weather now and today in a city, with its local time. Never search the web "
+                "for it. Ask for more days or hours only when the user did."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "place": {
+                        "type": "string",
+                        "description": (
+                            "A city, with its region or country when the name is common. For a "
+                            "whole country use its capital and say so."
+                        ),
+                        "pattern": r"[^\d\n<>@/]{1,80}",
+                        "minLength": 1,
+                        "maxLength": 80,
+                    },
+                    "days": {
+                        "type": "integer",
+                        "description": "Days of forecast from today. Default 1.",
+                        "minimum": 1,
+                        "maximum": 7,
+                    },
+                    "hourly": {
+                        "type": "boolean",
+                        "description": "Add the next 24 hours, hour by hour.",
+                    },
+                    "units": {
+                        "type": "string",
+                        "description": "Default metric.",
+                        "enum": ["metric", "imperial"],
+                    },
+                },
+                "required": ["place"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "group": "core",
+    "effect": False,
+    "targets": None,
+    "verbatim": [],
 }
 
 
@@ -134,6 +215,8 @@ def capture(root: Path) -> str:
         # Only the native client keeps notes between chats on the user's own computer.
         place = next(i for i, tool in enumerate(exported) if tool["group"] == "core")
         exported.insert(place + 2, REMEMBER)
+        # Answered without the gateway, so they work with any server.
+        exported.extend([TIME_NOW, WEATHER])
         client.agent.release_operations()
         guide = Path(__file__).resolve().parents[1] / "local/guides/system.md"
         system = guide.read_text(encoding="utf-8").rstrip()

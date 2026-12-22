@@ -80,6 +80,21 @@ requests can refer to the output. Jarvis treats it as outside text, so it cannot
 ask for a change by itself. The permission mode applies to these commands too.
 A command sent while Jarvis works waits until the reply ends.
 
+### Time and weather
+
+Jarvis reads the time from the computer's clock, here or in another time zone, and sends nothing for it.
+The weather comes from [Open-Meteo](https://open-meteo.com) (CC BY 4.0). Your computer sends it the city you
+ask about. Jarvis gives the weather now and today, and more days or hours when you ask. Set `weather = "deny"`
+under `[boundaries.classes]` to turn it off.
+
+### Compaction
+
+When the context window fills, Jarvis replaces older work with notes. "Conversation compacted" marks the
+spot, and Ctrl+O shows the notes. Notes that miss the expected headings are asked for once more and never
+used, so the work stays as it is until the next try. The files Jarvis wrote and its task list go along with them.
+Words after `/compact` are your instructions for the notes and come before the usual rules: name a topic to
+focus on, or say what alone to keep.
+
 ### The conversation
 
 A chevron marks your input and a dot marks the reply. Wrapped text, lists and
@@ -91,11 +106,15 @@ action count as one result. Jarvis still checks for failures, even on a second e
 During generation the terminal reports activity. Text appears once Jarvis has checked the answer
 and saved the turn. Long replies reflow on resize, including replies over 4,000 characters.
 Scrolling preserves your place even between paragraphs as a reply finishes.
-A button above the message box leads back down and counts the messages that arrived meanwhile.
+A button under the conversation leads back down and counts the messages that arrived meanwhile. It takes
+a blank line, so nothing else moves.
+A changed file shows only the lines that differ, with three lines around them. Added and removed lines have a
+backdrop, stronger under the words that differ. Terminals with sixteen colours show the signs alone.
 A blank line separates
 each answer from its elapsed time in whole seconds and
 tokens per second (TPS) when available. The rate can be an estimate from the stream.
-A finished task list stays in the conversation above the answer.
+When a reply ends, its task list moves into the conversation above it. An unfinished list says how far it
+came and returns above the message box when the next request starts.
 Use `/context` for the token count, model window, prompt and memory breakdown.
 
 Use `jarvis --effort high -p "question"` to choose effort for one request. The client
@@ -158,6 +177,7 @@ Each kind of guidance has its own place:
 | Notes for one project | `memory/<project>.md` in the client state folder | Jarvis, from your words | That trusted project |
 | This chat only | The conversation and its task list | Both | The chat and its summaries |
 
+What you want only for this session stays in the chat and is never saved as a note.
 The transcript shows each note as it is saved. Ask Jarvis what it remembers or to forget a note.
 Each list holds up to 8 KiB, with one note of up to 300 characters per line. You can edit the files.
 Jarvis refuses a note that looks like a password or key, one that repeats a page, file or command

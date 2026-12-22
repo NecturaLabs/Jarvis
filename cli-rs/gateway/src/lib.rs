@@ -8,6 +8,7 @@ mod auth;
 mod chat;
 mod chat_socket;
 mod http;
+mod outlook;
 mod research;
 mod store;
 mod tools;
