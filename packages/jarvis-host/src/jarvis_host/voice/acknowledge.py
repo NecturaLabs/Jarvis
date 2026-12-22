@@ -9,9 +9,8 @@ for the request grows by as much. The wake word said over Jarvis's own speech ke
 line for a request taken is said on the waiting ladder's thread (`VoiceSpeech._progress_ladder`),
 `TAKEN_LINE_S` into the agent's work, and only while nothing was said, nothing plays and the model
 has not begun writing the answer, so a quick answer is never held back for it; an answer whose
-words come while the line plays is made meanwhile and follows it. PC audio gets a wake line that
-names nobody (whoever spoke is not known) and no line when its request is taken; a scheduled
-request gets neither.
+words come while the line plays is made meanwhile and follows it. A scheduled request gets
+neither.
 """
 
 import logging
@@ -48,19 +47,14 @@ class VoiceAcknowledge(VoiceSpeech):
         if self._cfg.acknowledge == "spoken" and self._acks is not None:
             self._acks.refresh()
 
-    def _wake_clip(self, *, named: bool) -> Clip | None:
-        acks = self._acks
-        if acks is None or self._cfg.acknowledge != "spoken":
-            return None
-        return acks.wake_line(named=named)
-
-    def _start_wake_ack(self, wake_at: float) -> WakeLine | None:
+    def _start_wake_ack(self) -> WakeLine | None:
         """Start the wake word's acknowledgement on its own thread; return the line, if spoken.
 
-        A spoken line may name the owner, or PC audio's caller when PC audio said it too. None:
-        the wake chime plays instead (sounds, off, or the lines are not made yet).
+        A spoken line may name the owner. None: the wake chime plays instead (sounds, off, or the
+        lines are not made yet).
         """
-        clip = self._wake_clip(named=not self._heard_on_pc(wake_at))
+        acks = self._acks
+        clip = None if acks is None or self._cfg.acknowledge != "spoken" else acks.wake_line()
         if clip is None:
             self._chiming = threading.Thread(
                 target=self._listening_chime, name="jarvis-chime", daemon=True
@@ -79,14 +73,6 @@ class VoiceAcknowledge(VoiceSpeech):
 
     def _cue_started(self) -> None:
         self._cue_at = self._clock()
-
-    def _pc_wake_ack(self) -> None:
-        """Acknowledge PC audio's wake word: a line that may name its caller, or the wake chime."""
-        clip = self._wake_clip(named=False)
-        if clip is None:
-            self._chime()
-        else:
-            self._play_ack(clip)
 
     def _play_ack(
         self,

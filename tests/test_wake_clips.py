@@ -27,7 +27,6 @@ from test_voice import (
     Clock,
     Idle,
     Mic,
-    PcAudio,
     Playing,
     Speaker,
     Vad,
@@ -35,7 +34,6 @@ from test_voice import (
 )
 
 from jarvis import paths
-from jarvis.policy import Origin
 from jarvis_host import audio, modes, wakeclips
 from jarvis_host.audio import (
     FRAME,
@@ -46,7 +44,7 @@ from jarvis_host.audio import (
     MicPausedError,
     WakeWord,
 )
-from jarvis_host.voice import FRAME_S, PcListener, State, VoiceLoop
+from jarvis_host.voice import FRAME_S, State, VoiceLoop
 from jarvis_host.wakeclips import AFTER_FRAMES, KEPT, MAX_PENDING, WakeClips
 
 if TYPE_CHECKING:
@@ -57,6 +55,7 @@ if TYPE_CHECKING:
 
     from jarvis.agent import Hooks
     from jarvis.config import AudioConfig
+    from jarvis.policy import Origin
     from jarvis_host.audio import AzureWake
 
 # A request that ends on 0.7 s of silence, so a second of microphone follows the wake.
@@ -145,7 +144,6 @@ def _loop(
     cfg: AudioConfig = END,
     transcribe: Callable[[NDArray[np.int16]], str] = lambda _samples: "pause the music",
     clock: Clock | None = None,
-    pc: PcListener | None = None,
     dictating: Callable[[], bool | None] = lambda: False,
     locked: Callable[[], bool] = lambda: False,
     notices: Callable[[], list[str]] = list,
@@ -158,9 +156,7 @@ def _loop(
         speaker or Speaker(),
         cfg,
         transcribe,
-        pc=pc,
         clock=clock or Ticking(),
-        pc_retry_s=0,
         dictating=dictating,
         locked=locked,
         notices=notices,
@@ -576,87 +572,6 @@ def test_a_wake_in_the_follow_up_window_is_kept(
     assert _outcomes() == ["answered", "answered"]
 
 
-# --- PC audio is never kept -------------------------------------------------------------------
-
-
-def test_a_request_heard_only_in_pc_audio_keeps_nothing(
-    detector: Callable[[], WakeWord], clips: Clips
-) -> None:
-    agent = Agent()
-    pc_wake = detector()
-    pc = PcListener(PcAudio(*ASKED), pc_wake, Vad())
-    mic = Mic(Idle(agent.called.is_set), *[SILENCE] * 3)
-
-    _run(_loop(detector(), mic, clips, agent=agent, pc=pc), clips)
-
-    assert agent.calls == [("pause the music", Origin.PC_AUDIO)]
-    assert not paths.wake_clips_dir().exists()
-    pc_wake.heard(WAKE)
-    assert pc_wake.take_detection() is None  # its audio is not even held
-
-
-@pytest.mark.parametrize("when", ["before", "while the request is heard", "after it ended"])
-def test_a_microphone_wake_pc_audio_heard_too_is_dropped(
-    detector: Callable[[], WakeWord], clips: Clips, when: str
-) -> None:
-    clock = Clock()
-    holder: list[VoiceLoop] = []
-
-    def pc_heard() -> None:  # the PC-audio watcher heard the same wake word
-        holder[0].note_pc_wake(clock.now)
-
-    steps = [pc_heard, *ASKED] if when == "before" else [WAKE, pc_heard, *ASKED[1:]]
-    if when == "after it ended":
-        steps = [*ASKED, pc_heard, SILENCE]
-    loop = _loop(detector(), Mic(*steps), clips, clock=clock)
-    holder.append(loop)
-
-    _run(loop, clips)
-
-    assert not paths.wake_clips_dir().exists()
-
-
-def test_a_pc_wake_long_before_does_not_drop_a_microphone_wake(
-    detector: Callable[[], WakeWord], clips: Clips
-) -> None:
-    clock = Clock()
-    holder: list[VoiceLoop] = []
-
-    def pc_heard() -> None:
-        holder[0].note_pc_wake(clock.now)
-
-    loop = _loop(detector(), Mic(pc_heard, clock.advance(10), *ASKED), clips, clock=clock)
-    holder.append(loop)
-
-    _run(loop, clips)
-
-    assert _outcomes() == ["answered"]
-
-
-@pytest.mark.parametrize("reply_s", REPLY_TIMES, ids=REPLY_IDS)
-def test_a_follow_up_wake_while_pc_audio_held_speech_is_not_kept(
-    detector: Callable[[], WakeWord], clips: Clips, reply_s: float
-) -> None:
-    holder: list[VoiceLoop] = []
-    pc_spoke = threading.Event()
-    agent = _taking(reply_s)
-    pc_audio = PcAudio(
-        until(lambda: bool(holder) and holder[0].state is State.FOLLOW_UP),
-        SPEECH,
-        SPEECH,
-        pc_spoke.set,
-    )
-    mic = Mic(*ASKED, until(pc_spoke.is_set), *ASKED)
-    pc = PcListener(pc_audio, detector(), Vad())
-    loop = _loop(detector(), mic, clips, agent=agent, cfg=WINDOW, pc=pc)
-    holder.append(loop)
-
-    _run(loop, clips)
-
-    assert len(agent.calls) == 2
-    assert _outcomes() == ["answered"]  # the first wake only
-
-
 # --- audio from before: only what led to the wake ----------------------------------------------
 
 ECHO = np.full(FRAME, 7, dtype=np.int16)  # sound that must not reach a later wake's clip
@@ -667,22 +582,13 @@ def test_follow_up_window_audio_is_not_kept_with_a_later_wake(
     detector: Callable[[], WakeWord], clips: Clips, reply_s: float
 ) -> None:
     holder: list[VoiceLoop] = []
-    pc_spoke = threading.Event()
-    pc_audio = PcAudio(
-        until(lambda: bool(holder) and holder[0].state is State.FOLLOW_UP),
-        SPEECH,
-        SPEECH,
-        pc_spoke.set,
-    )
     mic = Mic(
         *ASKED,
-        until(pc_spoke.is_set),
-        *[ECHO] * 8,  # inside the window, which refuses what PC audio may have said
+        *[ECHO] * 8,  # inside the window
         Idle(lambda: holder[0].state is State.IDLE),
         *ASKED,
     )
-    pc = PcListener(pc_audio, detector(), Vad())
-    loop = _loop(detector(), mic, clips, agent=_taking(reply_s), cfg=WINDOW, pc=pc)
+    loop = _loop(detector(), mic, clips, agent=_taking(reply_s), cfg=WINDOW)
     holder.append(loop)
 
     _run(loop, clips)

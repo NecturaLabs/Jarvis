@@ -1,7 +1,7 @@
 """Every activation said to Jarvis, kept for training (`audio.keep_request_audio`, ADR 0044).
 
-Off by default, since it records the microphone and PC audio. Only an activation keyword starts
-a recording, at the microphone and in PC audio alike; a follow-up without one is not recorded.
+Off by default, since it records the microphone. Only an activation keyword starts a recording; a
+follow-up without one is not recorded.
 Each activation makes two WAV files (16 kHz mono) that share one id, with a JSON sidecar and a
 line in its day's `index.jsonl` (`YYYY-MM-DD`, UTC):
 
@@ -10,11 +10,11 @@ line in its day's `index.jsonl` (`YYYY-MM-DD`, UTC):
 - `<id>.request.wav`: every frame the request's capture read after the keyword, to the end of
   what was said.
 
-The sidecar says where it was heard, the wake word and its scores, the time, the session, how
-the request ended and its transcript, the label. Recordings are written on a thread of their own,
-`SETTLE_S` after the activation ended, so a wake PC audio reports late still marks it; a failure is
-logged and goes no further. Past the size cap the oldest go first. `privacy.keep_days` does not
-expire the library; forgetting deletes it (`privacy.forget_voice_library`).
+The sidecar says the wake word and its scores, the time, the session, how the request ended and
+its transcript, the label. An earlier release's also hold what it heard in PC audio (`source`
+"pc"). Recordings are written on a thread of their own; a failure is logged and goes no further.
+Past the size cap the oldest go first. `privacy.keep_days` does not expire the library; forgetting
+deletes it (`privacy.forget_voice_library`).
 """
 
 import io
@@ -37,7 +37,6 @@ from jarvis.secretfile import private_folder, write_private
 from jarvis_host.audio import FRAME, RATE, write_wav
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -48,9 +47,8 @@ log = logging.getLogger(__name__)
 
 # How a request ended: answered; cut off (interrupted, hushed, paused, failed, speech to text
 # included, or not admitted); nothing said (no speech, no words, or a known say-nothing
-# hallucination); or dropped as the microphone's copy of a request a PC-audio capture holds (#115).
-type RequestEnd = Literal["answered", "cut_off", "no_request", "duplicate"]
-type Source = Literal["mic", "pc"]
+# hallucination).
+type RequestEnd = Literal["answered", "cut_off", "no_request"]
 
 GIB = 1 << 30
 LEAD_S = 5.0  # of the wake recording, before the keyword
@@ -59,9 +57,6 @@ KEYWORD_S = 1.0  # the longest a keyword takes: it ends as it is detected
 # frames already read, so it costs one append a frame and no copy.
 LEAD_FRAMES = math.ceil((LEAD_S + KEYWORD_S) * RATE / FRAME)
 AFTER_FRAMES = math.ceil(RATE / FRAME)  # of the wake recording, after the keyword: about 1 s
-# A recording is written this long after its activation ended, so that PC audio reporting the same
-# wake late (`voice.WAKE_DEDUPE_S`) can still mark it.
-SETTLE_S = 2.0
 MAX_PENDING = 8  # the most recordings waiting to be written; more are dropped, never waited for
 INDEX = "index.jsonl"
 VERSION = 2  # of the sidecar; version 1 (#125's first form) was one file, `request-<ns>.wav`
@@ -72,17 +67,13 @@ _ID = re.compile(r"(\d+)")
 class Recording:
     """One activation as the library keeps it, filled in while its request runs."""
 
-    source: Source
     lead: list[NDArray[np.int16]]  # the frames read up to the detection, `LEAD_FRAMES` at most
     request: list[NDArray[np.int16]] = field(default_factory=list[np.ndarray])
     detection: Detection | None = None  # its scores; None for Azure's, which reports none
     wake_at: float | None = None  # the voice loop's name for the wake
-    app: str | None = None  # the app PC audio was heard from, when it is known
-    origin: str = ""  # how Jarvis took it: "owner_speech" or "pc_audio"
     text: str = ""
     outcome: RequestEnd = "cut_off"  # until the request says otherwise
     session: str = ""  # the transcript session it was kept in ("" when none)
-    heard_in_pc_audio: bool = False  # PC audio heard the same wake word (a microphone wake)
     ns: int = field(default_factory=time.time_ns)  # when the keyword was heard, on the wall clock
 
     def kept_in(self, session: str) -> None:
@@ -94,38 +85,24 @@ class Recording:
         return [*self.lead, *self.request[:AFTER_FRAMES]]
 
 
-def _wait(event: threading.Event, seconds: float) -> bool:
-    return event.wait(seconds)
-
-
 class VoiceLibrary:
-    """Holds each request until it has settled, then writes it to `folder` on its own thread."""
+    """Writes each request to `folder`, on its own thread."""
 
-    def __init__(
-        self,
-        folder: Path,
-        max_bytes: int,
-        *,
-        settle_s: float = SETTLE_S,
-        wait: Callable[[threading.Event, float], bool] = _wait,
-    ) -> None:
-        """Keep recordings in `folder`, at most `max_bytes` of them, each `settle_s` after it ended.
+    def __init__(self, folder: Path, max_bytes: int) -> None:
+        """Keep recordings in `folder`, at most `max_bytes` of them.
 
         No thread runs until the first recording is kept.
         """
         super().__init__()
         self._folder = folder
         self._max_bytes = max_bytes
-        self._settle_s = settle_s
-        self._wait = wait
         self._lock = threading.Lock()
         self._held: list[Recording] = []  # not yet written, oldest first
         self._closing = threading.Event()
         self._writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jarvis-voice-library")
 
     def keep(self, recording: Recording) -> None:
-        """Write `recording` once it settles; never waits, and drops it when too many wait."""
-        due = time.monotonic() + self._settle_s
+        """Write `recording`; never waits, and drops it when too many wait."""
         with self._lock:
             if self._closing.is_set():
                 return
@@ -133,25 +110,15 @@ class VoiceLibrary:
                 log.warning("dropped a request from the voice library: too many wait to be written")
                 return
             self._held.append(recording)
-            self._writer.submit(self._write, recording, due)
-
-    def heard_in_pc(self, matches: Callable[[float], bool]) -> None:
-        """Mark each microphone recording not yet written whose wake time `matches`."""
-        with self._lock:
-            for recording in self._held:
-                if recording.source == "mic" and recording.wake_at is not None:
-                    recording.heard_in_pc_audio |= matches(recording.wake_at)
+            self._writer.submit(self._write, recording)
 
     def close(self) -> None:
-        """Take no more recordings, and write those held now, settled or not."""
+        """Take no more recordings, and write those held now."""
         with self._lock:
             self._closing.set()
         self._writer.shutdown(wait=True)
 
-    def _write(self, recording: Recording, due: float) -> None:
-        left = due - time.monotonic()
-        if left > 0:
-            self._wait(self._closing, left)  # closing: written at once, as far as it is known
+    def _write(self, recording: Recording) -> None:
         try:
             save(self._folder, recording)
             prune(self._folder, self._max_bytes)
@@ -194,9 +161,8 @@ def sidecar(recording: Recording, ident: str) -> dict[str, object]:
         "id": ident,
         "wake_file": f"{ident}.wake.wav",
         "request_file": f"{ident}.request.wav" if recording.request else None,
-        "source": recording.source,
-        "app": recording.app,
-        "origin": recording.origin,
+        "source": "mic",
+        "origin": "owner_speech",
         "wake_word": None if wake is None else wake.model,
         "score": None if wake is None else wake.score,
         "threshold": None if wake is None else wake.threshold,
@@ -207,7 +173,6 @@ def sidecar(recording: Recording, ident: str) -> dict[str, object]:
         "session": recording.session,
         "outcome": recording.outcome,
         "text": recording.text,
-        "heard_in_pc_audio": recording.heard_in_pc_audio,
     }
 
 

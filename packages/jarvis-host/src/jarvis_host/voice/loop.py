@@ -2,7 +2,6 @@
 
 import functools
 import logging
-import threading
 from typing import TYPE_CHECKING
 
 from jarvis_host.audio import AudioError, MicPausedError
@@ -41,10 +40,6 @@ class VoiceLoop(VoiceScreens):
             AudioError: the microphone's capture ended and the loop has no `reopen`.
         """
         log.info("listening for the wake word")
-        if self._pc is not None or self._live_pc:
-            threading.Thread(
-                target=self._watch_pc, args=(should_stop,), name="jarvis-pc-listen", daemon=True
-            ).start()
         while True:
             try:
                 self._listen(should_stop)
@@ -53,7 +48,6 @@ class VoiceLoop(VoiceScreens):
                 self.state = State.IDLE
                 self._wake.reset()
                 self._until_resumed()
-                self._discard_pc_requests("Jarvis was paused meanwhile")
                 if should_stop():
                     return
                 log.info("resumed: listening for the wake word")
@@ -78,19 +72,12 @@ class VoiceLoop(VoiceScreens):
         for frame in self._mic.frames():
             if should_stop():
                 return
-            if self._pc_echo is not None:  # others' audio goes once no check can need it (#86)
-                self._pc_echo.expire()
             if self._slept():
                 continue
             if not self._mic_muted() and self._wake.heard(frame):  # muted: silence, no wake
                 self._microphone_woke()
                 continue
-            if (
-                self._serve_queued_pc()
-                or self._served_due()
-                or self._served_songs()
-                or self._served_watch()
-            ):
+            if self._served_due() or self._served_songs() or self._served_watch():
                 continue
 
     def _microphone_woke(self) -> None:
@@ -101,10 +88,6 @@ class VoiceLoop(VoiceScreens):
             self._wake.reset()
             return
         wake_at = self._clock()
-        if self._direct_pc_wake(wake_at):
-            log.info("ignored a microphone wake while the PC-audio request was captured")
-            self._wake.reset()
-            return
         log.debug("wake word")  # the detector logged it, with its score, at INFO
         self._keep_clip(wake_at)
         self._serve_if_admitted(functools.partial(self.handle_wake, wake_at))

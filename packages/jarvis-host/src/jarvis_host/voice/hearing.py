@@ -49,7 +49,6 @@ class VoiceHearing(VoiceBase):
         sleep of the PC ends the window: it counts audio frames, which stand still meanwhile.
         """
         window = _Window()
-        pc_speech = self._pc_speech
         self._wake.reset()
         while (left_s := window_s - window.read * FRAME_S) > 0:
             cfg = self._cfg.model_copy(update={"no_speech_timeout_s": left_s})
@@ -57,14 +56,13 @@ class VoiceHearing(VoiceBase):
                 self._window_frames(window),
                 cfg,
                 min_speech_s=MIN_FOLLOW_UP_SPEECH_S,
-                may_start=lambda: self._may_follow_up(pc_speech),
+                may_start=self._may_follow_up,
             )
             if window.slept:
                 log.info("the PC slept in the follow-up window; it is over")
                 return None, None
             if window.woke_at is not None:
-                # PC audio may be what said it when it held speech: no clip then.
-                self._keep_clip(window.woke_at, clip=self._pc_speech == pc_speech)
+                self._keep_clip(window.woke_at)
                 return window.woke_at, None
             if heard.samples is None:
                 return None, None
@@ -96,9 +94,6 @@ class VoiceHearing(VoiceBase):
         )
         if early is not None:
             early.settle(heard)
-        if self._pc_echo is not None and heard.samples is not None:
-            # What PC audio played up to now, for the request's echo check (`_beside_pc`).
-            self._pc_echo.keep_for(heard.samples)
         return heard
 
     def _window_frames(self, window: _Window) -> Iterator[NDArray[np.int16]]:
@@ -115,24 +110,17 @@ class VoiceHearing(VoiceBase):
             window.read += 1
             yield frame
 
-    def _may_follow_up(self, pc_speech: int) -> bool:
+    def _may_follow_up(self) -> bool:
         """Whether speech in the follow-up window may still be a request, asked without a log line.
 
         Speech that will be dropped is not sent to speech-to-text early (`EarlyTranscript`).
         """
         return not (
-            self._should_stop()
-            or self._paused()
-            or self._using_voxtype()
-            or self._over_audio()
-            or self._pc_speech != pc_speech
+            self._should_stop() or self._paused() or self._using_voxtype() or self._over_audio()
         )
 
-    def _keeps_follow_up(self, pc_speech: int) -> bool:
-        """Whether speech heard in the follow-up window may be taken as a request.
-
-        `pc_speech` is the PC speech count when the window opened.
-        """
+    def _keeps_follow_up(self) -> bool:
+        """Whether speech heard in the follow-up window may be taken as a request."""
         if self._should_stop():
             return False
         if self._paused():
@@ -143,9 +131,6 @@ class VoiceHearing(VoiceBase):
             return False
         if self._over_audio():
             log.info("dropped a follow-up: other audio started playing")
-            return False
-        if self._pc_speech != pc_speech:
-            log.info("dropped a follow-up: PC audio held speech meanwhile")
             return False
         return True
 

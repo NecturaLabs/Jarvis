@@ -35,7 +35,7 @@ def _wake(model: str = "yo_jarvis") -> Detection:
 
 
 def _library(*recordings: Recording) -> None:
-    library = VoiceLibrary(paths.voice_library_dir(), 1 << 40, settle_s=0)
+    library = VoiceLibrary(paths.voice_library_dir(), 1 << 40)
     for recording in recordings:
         library.keep(recording)
     library.close()
@@ -62,11 +62,9 @@ def _sets(out: Path) -> dict[str, list[str]]:
 def _owner(second: int, text: str = "play some music", **fields: object) -> Recording:
     """The owner's microphone request with a wake, answered, unless `fields` say otherwise."""
     recording = Recording(
-        "mic",
         [WAKE, WAKE],
         [BODY] * 3,
         detection=_wake(),
-        origin="owner_speech",
         text=text,
         outcome="answered",
         ns=_ns(second),
@@ -76,6 +74,12 @@ def _owner(second: int, text: str = "play some music", **fields: object) -> Reco
     return recording
 
 
+def _of_an_earlier_release(second: int, **about: object) -> None:
+    """Give a recording's sidecar what a release that listened to PC audio wrote in it."""
+    (sidecar,) = paths.voice_library_dir().rglob(f"{_ns(second)}.json")
+    sidecar.write_text(json.dumps({**json.loads(sidecar.read_text()), **about}), encoding="utf-8")
+
+
 @pytest.fixture
 def synthetic() -> None:
     """A library with one recording of each kind the export tells apart."""
@@ -83,22 +87,22 @@ def synthetic() -> None:
         _owner(0),  # the owner's wake and request: all three sets
         _owner(1, "and a bit louder", detection=None),  # Azure's wake, no score: no positive
         Recording(  # a request heard in PC audio: speech to text only
-            "pc",
             [WAKE],
             [PC] * 3,
             detection=_wake(),
-            app="discord",
-            origin="pc_audio",
             text="what time is it",
             outcome="answered",
             ns=_ns(2),
         ),
-        _owner(3, "stop", heard_in_pc_audio=True),  # PC audio heard the wake too: not the owner's
+        _owner(3, "stop"),  # PC audio heard the wake too: not the owner's
         _owner(4, "", outcome="no_request"),  # nothing said: nothing to train on
-        _owner(5, "play some music", origin="pc_audio", outcome="duplicate"),
+        _owner(5, "play some music"),
         _owner(6, "tell yo jarvis to stop"),  # a wake phrase inside: never a negative
         _owner(7, "turn it down", outcome="cut_off"),
     )
+    _of_an_earlier_release(2, source="pc", app="discord", origin="pc_audio")
+    _of_an_earlier_release(3, heard_in_pc_audio=True)
+    _of_an_earlier_release(5, origin="pc_audio", outcome="duplicate", heard_in_pc_audio=True)
 
 
 @pytest.mark.usefixtures("synthetic")

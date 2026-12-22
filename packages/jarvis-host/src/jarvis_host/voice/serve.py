@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 
 from jarvis import logfiles
 from jarvis.logline import event, ms_since
-from jarvis.policy import Origin
 from jarvis.shortcuts import Reach
 from jarvis_host import modes, stratalog
 from jarvis_host.audio import (
@@ -33,7 +32,7 @@ class VoiceServe(VoiceSteer):
     def _serve(self, request: Callable[[], None] | None, source: str = "mic") -> None:
         """Run one request, then each one the owner starts by speaking over Jarvis or follows on.
 
-        `source` says in the logs where the first came from: the microphone, PC audio or a job.
+        `source` says in the logs where the first came from: the microphone or a job.
 
         A failure is logged and apologised for, and the loop carries on; one that came from a
         lost microphone or speaker is not apologised for.
@@ -107,18 +106,13 @@ class VoiceServe(VoiceSteer):
         Only after a reply to the owner's own voice has finished playing, and never while the
         owner dictates (speech in the window then is dictation, not a request) or another
         program plays audio (sung lyrics, a video, a call). A pause ends the
-        window, and nothing heard in it is taken once Jarvis is paused. Speech heard while
-        PC audio also held speech is dropped, as it may be a voice from the PC. Speech too short
+        window, and nothing heard in it is taken once Jarvis is paused. Speech too short
         for a request (a cough, a click) is dropped untranscribed and the window listens on for
         the rest of its time. The wake word inside the window starts a request the usual way.
         """
         window_s = self._cfg.follow_up_s
         if (
-            window_s <= 0
-            or not self._answered
-            or self._mic_muted()  # nothing would be heard
-            or self._pc_capture_at is not None
-            or not self._pc_heard.empty()
+            window_s <= 0 or not self._answered or self._mic_muted()  # nothing would be heard
         ):
             return None
         if self._using_voxtype():
@@ -128,24 +122,22 @@ class VoiceServe(VoiceSteer):
             log.info("no follow-up: other audio is playing, or that is not known")
             return None
         self.state = State.FOLLOW_UP
-        pc_speech = self._pc_speech
         started = time.perf_counter()
         try:
             woke_at, samples = self._listen_for_follow_up(window_s)
         finally:
-            # What the window heard (it may be PC audio) leads no later wake's clip.
+            # What the window heard leads no later wake's clip.
             self._forget_wake_audio()
             self.state = State.IDLE
         if woke_at is not None:
             log.info("wake word in the follow-up window")
             return functools.partial(self.handle_wake, woke_at)
-        if samples is None or not self._keeps_follow_up(pc_speech):
+        if samples is None or not self._keeps_follow_up():
             return None
         log.info("follow-up request without the wake word")
         return functools.partial(
             self._answer,
             samples,
-            Origin.OWNER_SPEECH,
             capture_s=time.perf_counter() - started,
             follow_up=True,
             commands=Reach.MULTI_WORD,

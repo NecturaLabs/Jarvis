@@ -1270,6 +1270,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The voice service no longer listens to PC audio, so the panel's switch for it and `jarvisctl pc-audio` are gone. The
   people in a call talk to `jarvis --pc-audio` in the terminal client instead. The old command says so, exits 2 and
   changes nothing.
+- Gone with the listener: its recorders, its own wake word, the names it called a caller by and the
+  recordings of PC audio in the voice library. Recordings an earlier release made there are still read.
 - `jarvisctl uninstall` has no `--remove-config`, `--remove-data` and `--remove-models` any more. It never deletes your
   settings, memory, transcripts, recordings, keys, models or voices, and says at the end where they are. With one of the
   old options it stops, exits 2 and removes nothing. `--remove-models` could delete model files of your own that lay in

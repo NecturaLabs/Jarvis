@@ -2,8 +2,7 @@
 
 The voice loop runs with LiveKit's detector class over a fake model (`test_wake_clips`), so the
 scores are what the real `WakeWord` reports; the lead-in is the library's own ring of the frames
-read. Recordings are written on the library's own thread once they settle; `close` writes what is
-still held.
+read. Recordings are written on the library's own thread; `close` writes what is still held.
 """
 
 import json
@@ -24,9 +23,7 @@ from test_voice import (
     WAKE,
     Agent,
     Clock,
-    Idle,
     Mic,
-    PcAudio,
     Speaker,
     Vad,
     until,
@@ -35,10 +32,9 @@ from test_wake_clips import ASKED, END, FOLLOW, Model, Ticking, detector
 
 from jarvis import paths
 from jarvis.config import AudioConfig
-from jarvis.policy import Origin
 from jarvis_host import privacy, voicelibrary
 from jarvis_host.audio import FRAME, RATE, Detection, WakeWord
-from jarvis_host.voice import PcListener, VoiceLoop
+from jarvis_host.voice import VoiceLoop
 from jarvis_host.voicelibrary import LEAD_FRAMES, MAX_PENDING, Recording, VoiceLibrary
 
 if TYPE_CHECKING:
@@ -47,6 +43,7 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from jarvis.agent import Hooks
+    from jarvis.policy import Origin
 
 __all__ = ["detector"]  # a fixture this module uses
 
@@ -54,8 +51,8 @@ SESSION = "20261203-101500-abcdef"
 BIG = 1 << 40  # a size cap no test reaches
 
 
-def _library(*, settle_s: float = 0.0, max_bytes: int = BIG) -> VoiceLibrary:
-    return VoiceLibrary(paths.voice_library_dir(), max_bytes, settle_s=settle_s)
+def _library(*, max_bytes: int = BIG) -> VoiceLibrary:
+    return VoiceLibrary(paths.voice_library_dir(), max_bytes)
 
 
 def _loop(
@@ -66,7 +63,6 @@ def _loop(
     agent: Agent | None = None,
     cfg: AudioConfig = END,
     transcribe: Callable[[NDArray[np.int16]], str] = lambda _samples: "pause the music",
-    pc: PcListener | None = None,
     clock: Clock | None = None,
 ) -> VoiceLoop:
     return VoiceLoop(
@@ -77,9 +73,7 @@ def _loop(
         Speaker(),
         cfg,
         transcribe,
-        pc=pc,
         clock=clock or Ticking(),
-        pc_retry_s=0,
         library=library,
     )
 
@@ -129,7 +123,7 @@ def _frames(wav: Path) -> list[int]:
 
 
 def _recording(ns: int, frames: int = 4) -> Recording:
-    recording = Recording("mic", [WAKE], detection=Detection("yo_jarvis", 0.9, 0.76, []), ns=ns)
+    recording = Recording([WAKE], detection=Detection("yo_jarvis", 0.9, 0.76, []), ns=ns)
     recording.request.extend([SPEECH] * frames)
     return recording
 
@@ -172,7 +166,6 @@ def test_a_microphone_activation_makes_a_wake_and_a_request_recording_sharing_on
         "wake_file": f"{ident}.wake.wav",
         "request_file": f"{ident}.request.wav",
         "source": "mic",
-        "app": None,
         "origin": "owner_speech",
         "wake_word": "hey_jarvis",
         "score": 0.9,
@@ -183,7 +176,6 @@ def test_a_microphone_activation_makes_a_wake_and_a_request_recording_sharing_on
         "session": SESSION,
         "outcome": "answered",
         "text": "pause the music",
-        "heard_in_pc_audio": False,
     }
     (line,) = _index(sidecar.parent)
     assert line == {**about, "time": when.isoformat(timespec="milliseconds")}
@@ -259,43 +251,6 @@ def test_the_lead_in_never_reaches_into_dictation(
     assert _frames(_wav(sidecar, about, "wake"))[:2] == [0, 2]
 
 
-def test_a_pc_audio_activation_makes_both_recordings_from_pc_audio(
-    detector: Callable[[], WakeWord],
-) -> None:
-    library = _library()
-    agent = Agent()
-    pc = PcListener(PcAudio(*[EARLY] * 3, *ASKED), detector(), Vad())
-    mic = Mic(Idle(agent.called.is_set), *[SILENCE] * 3)
-
-    _run(_loop(detector(), mic, library, agent=agent, pc=pc), library)
-
-    assert agent.calls == [("pause the music", Origin.PC_AUDIO)]
-    ((sidecar, about),) = _kept()
-    assert _frames(_wav(sidecar, about, "wake")) == [7, 7, 7, 2, *REQUEST]
-    assert _frames(_wav(sidecar, about, "request")) == REQUEST
-    assert (about["source"], about["app"], about["origin"]) == ("pc", "discord", "pc_audio")
-    assert (about["wake_word"], about["score"], about["text"]) == (
-        "hey_jarvis",
-        0.9,
-        "pause the music",
-    )
-
-
-def test_a_pc_audio_request_with_several_apps_listened_to_names_none(
-    detector: Callable[[], WakeWord],
-) -> None:
-    library = _library()
-    agent = Agent()
-    pc = PcListener(PcAudio(*ASKED), detector(), Vad())
-    mic = Mic(Idle(agent.called.is_set), *[SILENCE] * 3)
-    cfg = END.model_copy(update={"pc_audio_apps": ["discord", "firefox"]})
-
-    _run(_loop(detector(), mic, library, agent=agent, pc=pc, cfg=cfg), library)
-
-    ((_sidecar, about),) = _kept()
-    assert (about["source"], about["app"]) == ("pc", None)
-
-
 def test_a_follow_up_without_the_keyword_is_not_recorded(detector: Callable[[], WakeWord]) -> None:
     library = _library()
     agent = Agent()
@@ -353,61 +308,6 @@ def test_a_request_that_could_not_be_transcribed_is_kept_as_cut_off(
 
     ((_sidecar, about),) = _kept()
     assert (about["outcome"], about["text"]) == ("cut_off", "")
-
-
-def test_a_microphone_copy_of_a_pc_capture_is_kept_as_a_duplicate(
-    detector: Callable[[], WakeWord], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def holds(_self: VoiceLoop, _samples: NDArray[np.int16], _at: float | None) -> bool:
-        return True  # a PC capture holds this request (#115)
-
-    monkeypatch.setattr(VoiceLoop, "_pc_capture_holds", holds)
-    library = _library()
-    agent = Agent()
-    clock = Clock()
-    holder: list[VoiceLoop] = []
-
-    def pc_heard() -> None:  # the PC-audio watcher heard the same wake word
-        holder[0].note_pc_wake(clock.now)
-
-    loop = _loop(detector(), Mic(WAKE, pc_heard, *ASKED[1:]), library, agent=agent, clock=clock)
-    holder.append(loop)
-
-    _run(loop, library)
-
-    assert agent.calls == []
-    ((_sidecar, about),) = _kept()
-    assert (about["outcome"], about["origin"], about["heard_in_pc_audio"]) == (
-        "duplicate",
-        "pc_audio",
-        True,
-    )
-
-
-def test_a_pc_wake_noted_after_the_request_ended_marks_its_recording(
-    detector: Callable[[], WakeWord],
-) -> None:
-    settled = threading.Event()
-    library = VoiceLibrary(
-        paths.voice_library_dir(),
-        BIG,
-        settle_s=60.0,
-        wait=lambda _closing, _seconds: settled.wait(WAIT_S) and False,
-    )
-    holder: list[VoiceLoop] = []
-    clock = Ticking()
-
-    def pc_heard() -> None:  # PC audio reports the same wake word late
-        holder[0].note_pc_wake(clock.now - 1.0)
-        settled.set()
-
-    loop = _loop(detector(), Mic(*ASKED, pc_heard, SILENCE), library, clock=clock)
-    holder.append(loop)
-
-    _run(loop, library)
-
-    ((_sidecar, about),) = _kept()
-    assert about["heard_in_pc_audio"] is True
 
 
 def test_a_request_dictation_takes_is_not_recorded(detector: Callable[[], WakeWord]) -> None:

@@ -442,7 +442,6 @@ def _loop(
         END,
         lambda _samples: "pause the music",
         clock=clock or Clock(),
-        pc_retry_s=0,
         clips=clips,
     )
 
@@ -516,32 +515,6 @@ def test_with_the_setting_off_tries_and_a_wake_write_and_hold_nothing(
 
     assert not paths.wake_clips_dir().exists()
     assert wake.kept_frames == 0
-
-
-@pytest.mark.parametrize("when", ["before", "while the request is heard", "never"])
-def test_near_misses_of_a_wake_pc_audio_heard_too_are_not_written(
-    monkeypatch: pytest.MonkeyPatch, clips: Clips, when: str
-) -> None:
-    clock = Clock()
-    holder: list[VoiceLoop] = []
-
-    def pc_heard() -> None:
-        holder[0].note_pc_wake(clock.now)
-
-    ticks = [tick(index) for index in range(160)]
-    steps = {
-        "before": [*ticks, pc_heard, *ASKED],
-        "while the request is heard": [*ticks, WAKE, pc_heard, *ASKED[1:]],
-        "never": [*ticks, *ASKED],
-    }[when]
-    loop = _loop(_wake(monkeypatch, TRIES), Mic(*steps), clips, clock)
-    holder.append(loop)
-
-    _run(loop, clips)
-
-    # Without PC audio hearing it (the control), the same script keeps the wake and its two tries.
-    assert len(_near_clips()) == (2 if when == "never" else 0)
-    assert paths.wake_clips_dir().exists() == (when == "never")
 
 
 def test_the_loop_counts_tries_for_the_audit_at_the_pace_it_allows(

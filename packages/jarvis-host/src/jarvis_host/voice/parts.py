@@ -9,13 +9,12 @@ from typing import TYPE_CHECKING, Protocol
 from jarvis_host.voice.constants import SCREEN_LOCK_CACHE_S
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable
 
     import numpy as np
     from numpy.typing import NDArray
 
     from jarvis.agent import Steer
-    from jarvis_host.voicelibrary import Recording
     from jarvis_host.wakeclips import WakeEnd
 
 
@@ -27,18 +26,11 @@ class Steering:
     """Words said over the request in flight, waiting for its agent to take them (`Hooks.steer`).
 
     `fallback` answers them as a request of their own when the request ended before it took
-    them: the microphone's as a request said over Jarvis, PC audio's queued like any it heard.
+    them, as a request said over Jarvis.
     """
 
     steer: Steer
     fallback: Callable[[], None]
-
-
-class _PcAudio(Protocol):
-    def sessions(
-        self,
-    ) -> Generator[Generator[NDArray[np.int16]]]: ...
-    def drain(self) -> None: ...
 
 
 class WakeDetector(Protocol):
@@ -50,27 +42,6 @@ class WakeDetector(Protocol):
 
     def reset(self) -> None:
         """Forget audio heard so far."""
-        ...
-
-
-class HearingSource(Protocol):
-    """What keeps PC audio for a request heard in it (`pc/hearing.py`)."""
-
-    @property
-    def wants(self) -> bool:
-        """Whether a frame is kept now: a listen runs, or the last seconds are recalled."""
-        ...
-
-    def feed(self, frame: NDArray[np.int16]) -> None:
-        """Take one frame the watcher read."""
-        ...
-
-    def forget(self) -> None:
-        """Drop every frame held, and end a listen that runs (Jarvis was paused)."""
-        ...
-
-    def forget_recall(self) -> None:
-        """Drop the recalled frames only (the stream ended); a listen that runs carries on."""
         ...
 
 
@@ -119,16 +90,6 @@ class ScreenChecks:
 
 
 @dataclass(frozen=True, slots=True)
-class PcListener:
-    """A second ear on what the PC plays (Discord by default), with its own wake word and VAD."""
-
-    audio: _PcAudio
-    wake: WakeDetector
-    vad: VadModel
-    hearing: HearingSource | None = None  # what `pc_audio_listen` hears, fed every frame read
-
-
-@dataclass(frozen=True, slots=True)
 class Utterance:
     """Captured speech, or why there is none."""
 
@@ -137,23 +98,11 @@ class Utterance:
     speech_s: float = 0.0  # how long the VAD rated the audio as speech
 
 
-@dataclass(frozen=True, slots=True)
-class PcRequest:
-    """A request heard in PC audio, waiting for the loop to answer it."""
-
-    samples: NDArray[np.int16] | None  # None: the wake word came alone, so Jarvis asks
-    wake_at: float
-    generation: int  # the listening period that heard this request
-    answered: threading.Event | None = None  # set once that answer has been said
-    recording: Recording | None = None  # its activation's recording, for the voice library
-
-
 @dataclass(slots=True)
 class MicWake:
     """A wake word heard at the microphone, and how its clip ended."""
 
     at: float
-    echoed: bool = False
     outcome: WakeEnd = "cut_off"  # how it ended, for its clip; set once known to be otherwise
 
 

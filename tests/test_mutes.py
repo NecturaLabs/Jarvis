@@ -5,7 +5,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from jarvis_host import mutes
-from jarvis_host.mutes import Mutes, PcMute, Saved
+from jarvis_host.mutes import Mutes, Saved
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -81,7 +81,7 @@ def test_a_restart_mutes_again_what_the_owner_had_muted() -> None:
     mutes.save(Saved(mic=True, pc=True))
     mic = Mic()
 
-    mutes.restore(mic, hears_pc=True)
+    mutes.restore(mic)
 
     assert mic.muted
 
@@ -89,30 +89,9 @@ def test_a_restart_mutes_again_what_the_owner_had_muted() -> None:
 def test_a_restart_with_nothing_kept_mutes_nothing() -> None:
     mic = Mic()
 
-    mutes.restore(mic, hears_pc=True)
+    mutes.restore(mic)
 
     assert not mic.muted
-
-
-def test_pc_audio_counts_as_heard_since_a_moment_only_when_never_muted_after_it() -> None:
-    clock = Clock()
-    pc = PcMute(clock=clock)
-
-    assert pc.heard_since(None)
-    assert pc.heard_since(0.0)  # never muted since the start
-    assert pc.set(on=True)
-    assert not pc.set(on=True)
-    assert not pc.heard_since(None)
-    clock.now = 200.0
-    assert pc.set(on=False)
-    assert pc.heard_since(None)
-    assert pc.heard_since(200.0)
-    assert not pc.heard_since(150.0)  # muted for part of that time
-
-
-def test_a_mute_starts_on_when_kept_so() -> None:
-    assert PcMute(on=True).on
-    assert not PcMute(on=True).heard_since(None)
 
 
 def test_each_change_is_kept_and_a_repeat_is_not() -> None:

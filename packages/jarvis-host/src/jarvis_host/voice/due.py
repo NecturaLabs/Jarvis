@@ -12,7 +12,7 @@ from jarvis_host.schedule import missed_words, reminder_words, scheduled_request
 from jarvis_host.voice.constants import (
     State,
 )
-from jarvis_host.voice.pc import VoicePc
+from jarvis_host.voice.serve import VoiceServe
 
 if TYPE_CHECKING:
     from jarvis.operations import Sound
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-class VoiceDue(VoicePc):
+class VoiceDue(VoiceServe):
     """Serves the reminders and scheduled requests whose time came, and the service's notices."""
 
     def _take_due(self) -> list[tuple[Due, float]]:
@@ -146,8 +146,8 @@ class VoiceDue(VoicePc):
     def _run_due(self, due: Due, taken_at: float) -> None:
         """Say a due reminder, or carry out a due request as if it had just been asked.
 
-        It is asked again by whoever asked for it: the owner, or PC audio for a request first
-        heard there, with the outside text its request had seen counted as in the
+        It is asked again by whoever asked for it: the owner, or PC audio for a job kept from
+        when Jarvis listened to it, with the outside text its request had seen counted as in the
         conversation. One that came too late is not
         done but audited as missed, and a request so missed is said, so the owner knows it did
         not run: how late is counted now, as jobs served before it took time since it was taken

@@ -39,7 +39,6 @@ from jarvis_host.cli.units import (
 from jarvis_host.logsetup import log_start, setup_logging
 from jarvis_host.media import rustmedia
 from jarvis_host.owner import OwnerDetails
-from jarvis_host.pc.hearing import Listening, PcHearing
 from jarvis_host.persona import PersonaStore
 from jarvis_host.recording import OutputRecorder
 from jarvis_host.schedule import JobStore
@@ -49,7 +48,7 @@ from jarvis_host.sing.handover import SongQueue, sweep
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
     from pathlib import Path
 
     import numpy as np
@@ -57,7 +56,6 @@ if TYPE_CHECKING:
 
     from jarvis.model import StrataModel
     from jarvis_host.audio import (
-        AppAudio,
         FallbackWake,
         PinOnThread,
         Speaker,
@@ -164,37 +162,6 @@ def _restart_now(note: Path, stop: threading.Event) -> None:
 
 type Transcriber = Callable[[NDArray[np.int16]], str]
 type Clean = Callable[[NDArray[np.int16]], NDArray[np.int16]]  # turns the noise behind speech down
-
-
-def _pc_listening(
-    cfg: config.Config,
-    answer: Transcriber,
-    *,
-    paused: Callable[[], bool],
-    muted: Callable[[], bool] = lambda: False,
-) -> Listening:
-    """Return how the voice service hears PC audio for `pc_audio_listen`.
-
-    It reads with the unhinted speech-to-text: the vocabulary hint names the owner's tools and
-    music, which another person's words in a call need not hold. A say-nothing hallucination
-    (`is_phantom`) counts as no speech. A listen ends once `paused` or `muted` is true, and none
-    starts while `muted` is (the owner muted PC audio).
-    """
-    import numpy as np  # ruff: ignore[import-outside-top-level] - loaded only by the voice service
-
-    from jarvis_host.audio import AudioError, is_phantom  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
-
-    def heard(frames: Sequence[NDArray[np.int16]]) -> str:
-        try:
-            text = answer(np.concatenate(frames))
-        except AudioError as exc:
-            msg = f"speech-to-text failed: {exc}"
-            raise OperationError(msg) from exc
-        return "" if is_phantom(text) else text
-
-    return Listening(
-        PcHearing(cfg.audio.pc_audio_recall_s, paused=lambda: paused() or muted()), heard, muted
-    )
 
 
 type Heard = Callable[[NDArray[np.int16], str], str]  # (samples, the words to expect) to text
@@ -548,7 +515,6 @@ def _acknowledgements(cfg: config.Config, speaker: Speaker) -> Acknowledgements:
         speaker.play_clip,
         voice=lambda: (speaker.voice, persona.language()),
         name=lambda: owner.details().name,
-        caller=lambda: cfg.audio.pc_audio_name,
     )
     if cfg.audio.acknowledge == "spoken":
         acknowledgements.refresh()
@@ -604,83 +570,6 @@ def _load_for_run() -> config.Config:
     for _place in privacy.narrow():
         log.info("made a folder or file of Jarvis's private: it was open to other users")
     return _load_client()
-
-
-def _pc_audio(cfg: config.Config) -> AppAudio:
-    """Return what the voice service hears PC audio from, following PipeWire's graph.
-
-    Stopping it stops the graph's follower too.
-    """
-    from jarvis_host.audio import AppAudio, GraphWatch  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime
-
-    if not cfg.audio.pc_audio_apps:
-        return AppAudio([])  # all PC output: no stream to look for
-    graph = GraphWatch()
-    graph.start()
-    return AppAudio(cfg.audio.pc_audio_apps, graph=graph)
-
-
-class _PcInput:
-    """Starts and stops the PC listener independently of the running voice loop."""
-
-    def __init__(
-        self, cfg: config.Config, loop: VoiceLoop, listening: Listening, stopping: threading.Event
-    ) -> None:
-        super().__init__()
-        self._cfg = cfg
-        self._loop = loop
-        self._hearing = listening.hearing
-        self._stopping = stopping
-        self._lock = threading.Lock()
-        self._release: Callable[[], None] | None = None
-
-    def start(self) -> None:
-        """Attach the PC listener when enabled at startup."""
-        if self._cfg.audio.listen_to_pc:
-            with self._lock:
-                self._open()
-
-    def close(self) -> None:
-        """Detach the PC listener and wake its watcher if it was waiting for one."""
-        with self._lock:
-            self._close()
-
-    def _close(self) -> None:
-        self._loop.set_pc_listener(None)
-        release, self._release = self._release, None
-        if release is not None:
-            release()
-
-    def _open(self) -> None:
-        """Make and attach the input. The caller holds the lock.
-
-        Raises:
-            RuntimeError: The voice service is shutting down.
-        """
-        from jarvis_host.audio import FallbackWake, Vad  # ruff: ignore[import-outside-top-level] - only the voice service loads ONNX Runtime
-        from jarvis_host.voice import PcListener  # ruff: ignore[import-outside-top-level] - as above
-
-        if self._stopping.is_set():
-            msg = "the voice service is stopping"
-            raise RuntimeError(msg)
-        vad = Vad(self._cfg.data_dir / VAD_MODEL)
-        wake = wake_word(self._cfg)
-        try:
-            audio = _pc_audio(self._cfg)
-        except BaseException:
-            if isinstance(wake, FallbackWake):
-                wake.close()
-            raise
-
-        def release() -> None:
-            try:
-                audio.stop()
-            finally:
-                if isinstance(wake, FallbackWake):
-                    wake.close()
-
-        self._release = release
-        self._loop.set_pc_listener(PcListener(audio, wake, vad, self._hearing))
 
 
 def voice_service_lock() -> int | None:
@@ -778,14 +667,10 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     start.phase("imports")
     cfg = _load_for_run()
     start.phase("config")
-    # The hint is the agent's, built after the transcribers that `pc_audio_listen` needs; it is
-    # first asked for once a request is heard.
-    request, answer = transcribers(cfg, lambda: jarvis.hint())  # ruff: ignore[unnecessary-lambda] - `jarvis` is built below
+    # The hint is the agent's, built below; it is first asked for once a request is heard.
+    request, _ = transcribers(cfg, lambda: jarvis.hint())  # ruff: ignore[unnecessary-lambda]
     mic = PausableMic(Microphone(cfg.audio.source, stall_s=MIC_STALL_S))
-    pc_mute = mutes.restore(mic, hears_pc=cfg.audio.listen_to_pc)  # the owner's, kept
-    listening = _pc_listening(
-        cfg, answer, paused=lambda: mic.paused, muted=lambda: not pc_mute.heard_since(None)
-    )
+    mutes.restore(mic)
     recording = OutputRecorder(
         paths.recordings_dir(),
         on_saved=lambda path: jarvis.audit.record(
@@ -805,8 +690,6 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
             cfg,
             via=VOICE_VIA,
             units=StrataUnits(),
-            listening=listening,
-            pc_enabled=lambda: pc_mute.enabled,
             recording=recording,
             voice_control=voice_control,
         )
@@ -824,15 +707,11 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         # so it only raises the flag; the stopper thread does the stopping.
         stop_requested.set()
 
-    stop_pc: Callable[[], object] = _never
-
     def stopper() -> None:
         stop_requested.wait()
         refresh_stop.set()
         speaker.stop()
         mic.stop()
-        stop_pc()
-        listening.hearing.stop()
         if server is not None:
             server.stop()
 
@@ -881,7 +760,6 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         prewarm=prewarm,
         prime=lambda: handler.prime_conversation(),  # ruff: ignore[unnecessary-lambda] - `handler` is built below
         speech_model_cached=lambda: None if model_file is None else in_memory(model_file),
-        live_pc=True,
         dictating=voxtype.dictating,
         meeting=voxtype.meeting,
         media_playing=audio_playing_elsewhere,
@@ -889,7 +767,6 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         paused=lambda: mic.paused,
         until_resumed=mic.wait_resumed,
         mic_muted=lambda: mic.muted,
-        pc_mute=pc_mute,
         reopen=mic.recover,
         locked=_never if cfg.audio.listen_when_locked else screen_locked,
         after_sleep=after_sleep,
@@ -905,8 +782,6 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         library=library,
     )
     start.phase("loop")
-    pc_input = _PcInput(cfg, loop, listening, stop_requested)
-    stop_pc = pc_input.close
 
     def reload_speech() -> None:
         voice_control.reload(
@@ -942,7 +817,6 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         jarvis.audit.record("service_ready", **start.seconds())
 
     try:
-        pc_input.start()
         return _run_until_stopped(
             loop,
             stop_requested,
@@ -955,7 +829,6 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     finally:
         stop_requested.set()
         stopping.join()
-        pc_input.close()
         _let_go(pinned)
         _close_kept(clips, library)
 

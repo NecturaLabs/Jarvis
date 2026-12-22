@@ -7,13 +7,11 @@ missing or damaged file is no mute.
 """
 
 import logging
-import math
 import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 from jarvis import paths
-from jarvis.clock import boot_clock
 from jarvis.statefile import StateFile
 
 if TYPE_CHECKING:
@@ -53,55 +51,6 @@ def save(saved: Saved) -> None:
     _file().write({"mic": saved.mic, "pc": saved.pc})
 
 
-class PcMute:
-    """PC audio's mute as the voice service holds it: on or off, and when it last went off."""
-
-    def __init__(
-        self, *, on: bool = False, enabled: bool = True, clock: Callable[[], float] = boot_clock
-    ) -> None:
-        """Start muted when `on`; `clock` is the voice loop's (it times wake words with it)."""
-        super().__init__()
-        self._lock = threading.Lock()
-        self._on = on
-        self._enabled = enabled
-        self._clock = clock
-        self._off_at = -math.inf  # heard since the start, unless muted then
-
-    @property
-    def on(self) -> bool:
-        """Whether PC audio is muted now."""
-        return self._on
-
-    @property
-    def enabled(self) -> bool:
-        """Whether the PC-audio listener is enabled."""
-        return self._enabled
-
-    def enable(self, *, enabled: bool) -> None:
-        """Change whether PC audio is enabled, starting a fresh hearing interval."""
-        with self._lock:
-            if self._enabled != enabled:
-                self._off_at = self._clock()
-                self._enabled = enabled
-
-    def set(self, *, on: bool) -> bool:
-        """Mute or unmute; return False when it already was so."""
-        with self._lock:
-            if self._on == on:
-                return False
-            self._on = on
-            if not on:
-                self._off_at = self._clock()
-        return True
-
-    def heard_since(self, moment: float | None) -> bool:
-        """Whether PC audio is heard now and was all along since `moment` (None: now)."""
-        with self._lock:
-            if not self._enabled or self._on:
-                return False
-            return moment is None or self._off_at <= moment
-
-
 class _Mic(Protocol):
     @property
     def muted(self) -> bool: ...
@@ -109,12 +58,11 @@ class _Mic(Protocol):
     def unmute(self) -> bool: ...
 
 
-def restore(mic: _Mic, *, hears_pc: bool) -> PcMute:
-    """Mute `mic` again if the owner had muted it before the restart; return PC audio's switch."""
+def restore(mic: _Mic) -> None:
+    """Mute `mic` again if the owner had muted it before the restart."""
     if read().mic:
         mic.mute()
         log.info("the microphone is muted (the owner's switch)")
-    return PcMute(enabled=hears_pc)
 
 
 class Mutes:

@@ -47,7 +47,6 @@ from jarvis_host import (
     control,
     models,
     modes,
-    mutes,
     pluginsync,
     privacy,
     services,
@@ -71,17 +70,13 @@ from jarvis_host.cli import speech as cli_speech
 from jarvis_host.cli import status as cli_status
 from jarvis_host.cli import units as cli_units
 from jarvis_host.logview import LogView, format_entry
-from jarvis_host.pc.hearing import Listening
 from jarvis_host.services import strata_profile_file
 from jarvis_host.spotify.auth import SCOPES
-from jarvis_host.voice import PcListener
 from jarvis_host.wakeclips import WakeClips
 
 if TYPE_CHECKING:
     import argparse
     from collections.abc import Generator
-
-    from numpy.typing import NDArray
 
     from jarvis_host.audio import Converter
 
@@ -2227,9 +2222,6 @@ class _Part:
         return self
 
     def stop(self) -> None:
-        graph = self.kwargs.get("graph")
-        if isinstance(graph, _Part):
-            graph.stop()
         self.stopped.set()
 
     @staticmethod
@@ -2265,8 +2257,6 @@ class _Run:
     primed: threading.Event = field(default_factory=threading.Event)
     loops: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
     audit: AuditLog = field(default_factory=lambda: AuditLog(None))
-    listening: list[Listening | None] = field(default_factory=list[Listening | None])
-    pc_inputs: list[PcListener | None] = field(default_factory=list[PcListener | None])
     vias: list[object] = field(default_factory=list[object])
     voice_controls: list[voices.VoiceControl | None] = field(
         default_factory=list[voices.VoiceControl | None]
@@ -2301,8 +2291,6 @@ def _cmd_run(
         "Speaker",
         "Vad",
         "WakeWord",
-        "AppAudio",
-        "GraphWatch",
         "VoxtypeWatch",
     ):
         monkeypatch.setattr(audio_module, name, run.maker(name))
@@ -2343,11 +2331,9 @@ def _cmd_run(
     def build(
         _cfg: config.Config,
         *,
-        listening: Listening | None = None,
         voice_control: voices.VoiceControl | None = None,
         **_kwargs: object,
     ) -> SimpleNamespace:
-        run.listening.append(listening)
         run.vias.append(_kwargs.get("via"))
         run.voice_controls.append(voice_control)
         return jarvis
@@ -2360,13 +2346,6 @@ def _cmd_run(
         def __init__(self, *_args: object, **kwargs: object) -> None:
             super().__init__()
             run.loops.append(kwargs)
-
-        @staticmethod
-        def set_pc_listener(pc: PcListener | None) -> None:
-            pc_mute = run.loops[0]["pc_mute"]
-            assert isinstance(pc_mute, mutes.PcMute)
-            pc_mute.enable(enabled=pc is not None)
-            run.pc_inputs.append(pc)
 
         @staticmethod
         def run(should_stop: Callable[[], bool]) -> None:
@@ -2507,38 +2486,6 @@ def test_the_spoken_voice_change_saves_only_after_the_new_voice_loads(
     assert config.load() == (voices.with_voice(old, "kokoro:bf_emma") if installed else old)
 
 
-def test_the_run_hears_pc_audio_for_pc_audio_listen_through_the_pc_watcher_only_when_on(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def body(run: _Run, should_stop: Callable[[], bool]) -> None:
-        del should_stop
-        run.handlers[signal.SIGTERM](signal.SIGTERM, None)
-
-    on = config.Config(audio=config.AudioConfig(listen_to_pc=True, pc_audio_recall_s=10))
-    run, code = _cmd_run(monkeypatch, body, on)
-
-    assert code == 0
-    (listening,) = run.listening
-    assert listening is not None
-    assert listening.hearing.recall_s == 10
-    pc = run.pc_inputs[0]
-    assert isinstance(pc, PcListener)
-    assert pc.hearing is listening.hearing
-    stopped = threading.Event()
-    for _ in range(500):  # the stopper thread ends every listen
-        if listening.hearing.listen(0) is None:
-            stopped.set()
-            break
-        threading.Event().wait(0.01)
-    assert stopped.is_set()
-
-    off, code = _cmd_run(monkeypatch, body, config.Config())
-
-    assert code == 0
-    assert off.listening[0] is not None
-    assert all(pc is None for pc in off.pc_inputs)
-
-
 def test_a_stop_signal_only_raises_the_flag_and_the_stopper_ends_everything(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2548,8 +2495,7 @@ def test_a_stop_signal_only_raises_the_flag_and_the_stopper_ends_everything(
         assert should_stop()
         assert all(part.stopped.wait(5) for part in run.parts if part.started)
 
-    cfg = config.Config(audio=config.AudioConfig(listen_to_pc=True))
-    run, code = _cmd_run(monkeypatch, body, cfg)
+    run, code = _cmd_run(monkeypatch, body)
 
     assert code == 0
     assert set(run.handlers) == {signal.SIGTERM, signal.SIGINT}
@@ -2557,13 +2503,9 @@ def test_a_stop_signal_only_raises_the_flag_and_the_stopper_ends_everything(
     assert refresh.wait(5)
     assert run.warmed.wait(5)
     assert run.primed.wait(5)  # loaded: the model reads its prompt ahead of the first request
-    (mic,), (speaker,), (pc_audio,) = (run.kinds[k] for k in ("Microphone", "Speaker", "AppAudio"))
+    (mic,), (speaker,) = (run.kinds[k] for k in ("Microphone", "Speaker"))
     assert mic.started
-    assert all(part.stopped.is_set() for part in (mic, speaker, pc_audio))
-    assert run.pc_inputs[0] is not None
-    (graph,) = run.kinds["GraphWatch"]  # one follower of PipeWire's graph, handed to the finder
-    assert graph.started
-    assert pc_audio.kwargs["graph"] is graph
+    assert all(part.stopped.is_set() for part in (mic, speaker))
 
 
 @pytest.mark.parametrize("mode_lock_error", [False, True])
@@ -2873,15 +2815,6 @@ def test_voice_and_speed_replace_the_running_synthesis_without_restarting(
 
     _, code = _cmd_run(monkeypatch, body)
     assert code == 0
-
-
-def test_pc_audio_is_not_followed_unless_it_is_switched_on(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    run, _ = _cmd_run(monkeypatch, lambda _run, _should_stop: None)
-
-    assert all(pc is None for pc in run.pc_inputs)
-    assert "AppAudio" not in run.kinds
 
 
 def _record_systemctl(monkeypatch: pytest.MonkeyPatch, *, fails: str = "") -> list[tuple[str, ...]]:
@@ -4327,40 +4260,6 @@ def test_a_setting_the_chat_could_not_save_is_not_audited(monkeypatch: pytest.Mo
         cli_settings.next_tool_setting("write_file")
 
     assert not paths.audit_file().exists() or not paths.audit_file().read_text()
-
-
-def test_pc_audio_listen_reads_with_the_unhinted_transcriber_and_says_its_failures() -> None:
-    pc_listening = cli_run._pc_listening  # the voice service's wiring
-    on = config.Config(audio=config.AudioConfig(listen_to_pc=True))
-    heard: list[int] = []
-
-    def answer(samples: NDArray[np.int16]) -> str:
-        heard.append(len(samples))
-        return "they said hello"
-
-    listening = pc_listening(on, answer, paused=lambda: False)
-    assert listening is not None
-    frames = [np.ones(audio_module.FRAME, dtype=np.int16)] * 3
-
-    assert listening.transcribe(frames) == "they said hello"
-    assert heard == [3 * audio_module.FRAME]
-    muted = pc_listening(on, answer, paused=lambda: False, muted=lambda: True)
-    assert muted is not None
-    assert muted.muted()
-    assert muted.hearing.listen(3, cancelled=lambda: False) is None  # PC audio muted: ends at once
-
-    phantom = pc_listening(on, lambda _s: "Thank you for watching!", paused=lambda: False)
-    assert phantom is not None
-    assert not phantom.transcribe(frames)
-
-    def broken(_samples: NDArray[np.int16]) -> str:
-        msg = "voxtype exited 1"
-        raise audio_module.AudioError(msg)
-
-    failing = pc_listening(on, broken, paused=lambda: False)
-    assert failing is not None
-    with pytest.raises(OperationError, match="speech-to-text failed"):
-        failing.transcribe(frames)
 
 
 def _mode_lock_free() -> bool:

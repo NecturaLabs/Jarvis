@@ -100,7 +100,7 @@ and no recording is committed.
 
 - [ADR 0003](0003-pc-audio-is-not-the-owner.md), [ADR 0036](0036-session-transcripts.md),
   [ADR 0038](0038-keep-wake-clips.md), amended here
-- `packages/jarvis-host/src/jarvis_host/voicelibrary.py`, `packages/jarvis-host/src/jarvis_host/voice/request.py`, `packages/jarvis-host/src/jarvis_host/voice/pc.py`, `packages/jarvis-host/src/jarvis_host/privacy.py`,
+- `packages/jarvis-host/src/jarvis_host/voicelibrary.py`, `packages/jarvis-host/src/jarvis_host/voice/request.py`, `packages/jarvis-host/src/jarvis_host/privacy.py`,
   `tools/voice_library.py`, [privacy.md](../privacy.md), [wake training](../playbook/wake-training.md)
 
 ## Amendment (2026-12-03): two recordings per activation, from an activation keyword only

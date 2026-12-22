@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 
 import httpx
 import pytest
-from test_voice import CFG, REQUEST, SILENCE, Idle, Mic, PcAudio, Speaker, Vad, Wake
+from test_voice import CFG, REQUEST, SILENCE, Mic, Speaker, Vad, Wake
 from test_voice import Agent as VoiceAgent
 from waiting import wait_until
 
@@ -26,7 +26,7 @@ from jarvis_host.audio import Speaker as RealSpeaker
 from jarvis_host.audioerror import AudioError
 from jarvis_host.logsetup import quiet_libraries
 from jarvis_host.schedule import Due, Job
-from jarvis_host.voice import PcListener, VoiceLoop
+from jarvis_host.voice import VoiceLoop
 from jarvis_host.webchat import sandbox, weblog
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.chaterrors import ChatStoppedError
@@ -393,18 +393,6 @@ def test_a_client_that_goes_quiet_in_its_request_is_a_timeout(
         server.server_close()
 
     assert [line["outcome"] for line in _named(logs, "web.request.ended")] == ["timeout"]
-
-
-def test_what_pc_audio_asked_is_told_from_the_microphone(logs: Logs) -> None:
-    pc = PcListener(PcAudio(*[SILENCE] * 3, *REQUEST, *[SILENCE] * 8), Wake(), Vad())
-    agent = VoiceAgent()
-    ears = (Mic(Idle(agent.called.is_set), *[SILENCE] * 3), Wake(), Vad())
-    audit = AuditLog(None)
-    loop = VoiceLoop(agent, *ears, Speaker(), CFG, lambda _samples: "Hi.", audit=audit, pc=pc)
-    loop.run(lambda: False)
-
-    assert wait_until(lambda: _named(logs, "voice.request.ended") != [])
-    assert {line["source"] for line in _named(logs, "voice.request.ended")} == {"pc"}
 
 
 def test_what_fails_while_a_reply_is_spoken_has_the_requests_id(logs: Logs) -> None:
