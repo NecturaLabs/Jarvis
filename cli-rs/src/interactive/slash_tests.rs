@@ -162,90 +162,43 @@ fn effort_persists_each_choice_and_rejects_unknown_values() -> Result<()> {
 }
 
 #[test]
-fn followups_reports_current_setting_and_persists_valid_choices() -> Result<()> {
+fn enter_while_working_is_saved_from_settings() -> Result<()> {
     let mut chat = Chat::new()?;
-    assert!(chat.notice("/followups")?.contains("steer"));
-    for (arg, expected) in [("QUEUE", "queue"), ("steer", "steer"), ("queue", "queue")] {
-        assert_eq!(
-            chat.command(&format!("/followups {arg}"))?["while_working"],
-            expected
-        );
+    for choice in ["queue", "steer", "queue"] {
+        let event = json!({"type":"setting","text":format!("set:while_working {choice}")});
+        handle(&mut chat.rt, &mut chat.ui, event)?;
+        let saved = chat
+            .events
+            .try_iter()
+            .find(|e| !e["while_working"].is_null());
+        assert_eq!(saved.unwrap()["while_working"], choice);
         assert_eq!(
             chat.reload()?.text("chat", "while_working", "steer"),
-            expected
+            choice
         );
     }
-    assert!(slash(&mut chat.rt, &mut chat.ui, "/followups unknown").is_err());
+    let event = json!({"type":"setting","text":"set:while_working unknown"});
+    assert!(handle(&mut chat.rt, &mut chat.ui, event).is_err());
     assert_eq!(
         chat.reload()?.text("chat", "while_working", "steer"),
         "queue"
     );
-    assert!(chat.notice("/followups")?.contains("queue"));
     Ok(())
 }
 
 #[test]
-fn sources_select_captured_text_and_reject_stale_references() -> Result<()> {
+fn removed_commands_are_unknown() -> Result<()> {
     let mut chat = Chat::new()?;
-    let file = chat.rt.folder.join("notes.txt");
-    fs::write(&file, "original excerpt")?;
-    chat.rt.sources = vec![fs::read_to_string(&file)?, "second excerpt".into()];
-    fs::write(&file, "replacement text")?;
-    let selected = chat.pick("/sources", &["S1", "S2"], "S2")?;
-    assert_eq!(selected["text"], "second excerpt");
-    for arg in ["S1", "[S1]", "s1"] {
-        assert_eq!(chat.notice(&format!("/sources {arg}"))?, "original excerpt");
+    for name in [
+        "/trust",
+        "/steps",
+        "/sources",
+        "/recovery",
+        "/followups queue",
+        "/time-format 24h",
+    ] {
+        assert_eq!(chat.notice(name)?, UNKNOWN_COMMAND, "{name}");
     }
-    let missing = chat.notice("/sources S3")?;
-    assert!(!missing.contains("excerpt"));
-    chat.rt.sources.clear();
-    assert_eq!(chat.notice("/sources S1")?, missing);
-    Ok(())
-}
-
-#[test]
-fn recovery_explains_unresolved_actions_without_replaying_them() -> Result<()> {
-    let mut chat = Chat::new()?;
-    let rt = &mut chat.rt;
-    rt.local.finish_turn(true).unwrap();
-    let journal =
-        rt.p.state
-            .join("sessions/recovery")
-            .join(&rt.conv.sid)
-            .join("task.json");
-    let mut ledger: Value = serde_json::from_slice(&fs::read(&journal)?)?;
-    let receipt = |key: &str, status: &str| {
-        json!({
-            "op":"run_command","key":key,"status":status,"path":"","before":"","after":"","at":1.0
-        })
-    };
-    ledger["actions"] = json!([
-        receipt("first", "pending"),
-        receipt("second", "pending"),
-        receipt("third", "uncertain")
-    ]);
-    crate::profile::atomic(&journal, &serde_json::to_vec(&ledger)?)?;
-    rt.local = jarvis_local::Local::new(
-        rt.folder.clone(),
-        rt.p.state.clone(),
-        &rt.conv.sid,
-        "ask",
-        false,
-    )
-    .unwrap();
-    let before = fs::read(&journal)?;
-    let state = rt.local.recovery();
-    let report = chat.notice("/recovery")?.to_lowercase();
-    assert_eq!(fs::read(journal)?, before);
-    assert_eq!(chat.rt.local.recovery(), state);
-    assert!(
-        report.contains("pending 2") && report.contains("uncertain 1"),
-        "{report}"
-    );
-    assert!(
-        report.contains("may have run") && report.contains("retry as needed"),
-        "{report}"
-    );
     Ok(())
 }
 
@@ -554,7 +507,7 @@ fn busy_slash_handles_safe_commands_immediately_and_queues_disruptive_ones() -> 
     assert!(ev["text"].as_str().unwrap().contains("Context"));
 
     handle_busy_slash(
-        "/time-format 24h",
+        "set:time_format 24h",
         &chat.ui.live,
         &chat.ui.tx,
         &relay_tx,
@@ -696,7 +649,10 @@ fn direct_refusal_has_one_redacted_step_and_one_blocked_action() -> Result<()> {
     assert_eq!(steps.len(), 1);
     assert_eq!(steps[0]["outcome"], "blocked");
     assert!(field(steps[0], "text").contains("Run command"));
-    assert!(!steps[0].to_string().contains("private-marker"));
+    // The call line repeats what was typed. Nothing else does.
+    assert_eq!(steps[0]["input"], "echo private-marker");
+    assert_eq!(steps[0].to_string().matches("private-marker").count(), 1);
+    assert_eq!(steps[0]["direct"], true);
     let answer = events.iter().find(|e| e["type"] == "answer").unwrap();
     assert_eq!(answer["blocked"], 1);
     assert!(field(answer, "timing").contains("1 action blocked"));
@@ -922,7 +878,7 @@ fn status_reports_clock_spotify_and_live_context_after_mode_change() -> Result<(
     let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
     let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
     let server = gateway::serve(socket, vec![json!({"content":"done"})]);
-    chat.command("/time-format 24h")?;
+    chat.command("set:time_format 24h")?;
     handle(
         &mut chat.rt,
         &mut chat.ui,
@@ -949,7 +905,7 @@ fn disabled_direct_command_counts_a_refusal_without_dispatch() -> Result<()> {
     handle(
         &mut chat.rt,
         &mut chat.ui,
-        json!({"type":"submit","text":"!echo private-marker"}),
+        json!({"type":"submit","text":"!echo token=private-marker"}),
     )?;
     let events: Vec<_> = chat.events.try_iter().collect();
     assert_eq!(events[0]["type"], "tool");
@@ -970,7 +926,7 @@ fn busy_setting_sync_does_not_overwrite_a_later_change() -> Result<()> {
     chat.events.try_recv()?;
     let (tx, rx) = mpsc::channel();
     handle_busy_slash(
-        "/time-format 24h",
+        "set:time_format 24h",
         &chat.ui.live,
         &chat.ui.tx,
         &tx,
@@ -2058,5 +2014,60 @@ fn compaction_trigger_and_recent_file_references() -> Result<()> {
         chat.rt.conv.rehydration_note(),
         "Touched files: file3, file4, file5, file6, file7"
     );
+    Ok(())
+}
+
+#[test]
+fn a_long_task_shows_its_words_and_keeps_its_own_answer() -> Result<()> {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    chat.rt.conv.meta["title"] = json!("Page");
+    handle(
+        &mut chat.rt,
+        &mut chat.ui,
+        json!({"type":"mode","mode":"yolofr"}),
+    )?;
+    let call = |id: &str, args: Value| json!([{"index":0,"id":id,"type":"function","function":{"name":"write_file","arguments":args.to_string()}}]);
+    let long = "line\n".repeat(1000);
+    let claim = "The page is ready. I verified everything.";
+    let server = gateway::serve(
+        socket,
+        vec![
+            json!({"role":"assistant","content":"Writing the page.","tool_calls":call("a", json!({"path":"page","mode":"create","content":long}))}),
+            json!({"role":"assistant","content":"I tested it. <think>private</think>","tool_calls":call("b", json!({"content":"x"}))}),
+            json!({"role":"assistant","content":claim}),
+            json!({"role":"assistant","content":claim}),
+            json!({"role":"assistant","content":claim}),
+        ],
+    );
+    chat.events.try_iter().for_each(drop);
+    handle(
+        &mut chat.rt,
+        &mut chat.ui,
+        json!({"type":"submit","text":"Build the page"}),
+    )?;
+    let requests = server.join().unwrap();
+    let events: Vec<_> = chat.events.try_iter().collect();
+    let words: Vec<_> = events
+        .iter()
+        .filter(|e| e["type"] == "message")
+        .map(|e| field(e, "text").trim())
+        .collect();
+    assert_eq!(words, ["Writing the page.", "I tested it."]);
+    let steps: Vec<_> = events.iter().filter(|e| e["type"] == "tool").collect();
+    assert_eq!(steps[0]["summary"], "Wrote 1000 lines to page");
+    assert_eq!(fs::read_to_string(chat.rt.folder.join("page"))?, long);
+    assert_eq!(steps[1]["outcome"], "failed");
+    assert_eq!(steps[1]["summary"], "Error: Not run: path is missing.");
+    assert!(requests[2].to_string().contains("path is missing"));
+    // The model sees the answer it has to correct, once.
+    let last = requests[4]["messages"].to_string();
+    assert_eq!(last.matches(claim).count(), 1, "{last}");
+    let answer = events.iter().find(|e| e["type"] == "answer").unwrap();
+    assert!(field(answer, "text").starts_with(claim), "{answer}");
+    assert!(field(answer, "text").contains("Note: I couldn't confirm"));
+    assert_eq!(answer["blocked"], 0);
+    let saved = chat.rt.conv.turns().last().unwrap().clone();
+    assert!(!saved["work"].to_string().contains(claim), "{saved}");
     Ok(())
 }

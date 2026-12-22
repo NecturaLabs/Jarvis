@@ -36,7 +36,7 @@ use crossterm::{
     cursor::{Hide, Show},
     event::{
         self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-        Event, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+        Event,
     },
     queue,
     terminal::{self, DisableLineWrap, EnableLineWrap},
@@ -418,10 +418,8 @@ impl Screen {
         if self.enhanced {
             // Button tracking without a stream of passive mouse motion events.
             out.write_all(b"\x1b[?1003l\x1b[?1002h")?;
-            queue!(
-                out,
-                PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
-            )?;
+            // Crossterm refuses this pair on every Windows terminal, so write the bytes.
+            out.write_all(b"\x1b[>1u")?;
         }
         write!(out, "{}\x1b[H", "\r\n".repeat(h.saturating_sub(1)))?;
         out.flush()
@@ -513,7 +511,7 @@ impl Screen {
 
     fn transcript(&self, out: &mut impl Write, app: &mut App, w: usize) -> io::Result<()> {
         for row in app.history.permanent(w, field(&app.data, "time_format")) {
-            draw(out, row, self.color, self.palette, false)?;
+            draw(out, &row, self.color, self.palette, false)?;
             out.write_all(b"\r\n")?;
         }
         out.flush()
@@ -522,11 +520,16 @@ impl Screen {
 
 fn restore_screen(out: &mut impl Write, enhanced: bool) -> io::Result<()> {
     if enhanced {
-        queue!(out, PopKeyboardEnhancementFlags)?;
-        out.write_all(b"\x1b[?2026l")?;
+        out.write_all(b"\x1b[<1u\x1b[?2026l")?;
     }
     out.write_all(b"\x1b[0m")?;
-    queue!(out, EnableLineWrap, DisableMouseCapture, Show)?;
+    queue!(out, EnableLineWrap)?;
+    // On Windows this changes the console, and fails if capture never began there. Restore the rest.
+    let released = queue!(out, DisableMouseCapture);
+    if !cfg!(windows) {
+        released?;
+    }
+    queue!(out, Show)?;
     out.write_all(b"\x1b[?1049l")?;
     out.flush()
 }

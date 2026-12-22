@@ -18,6 +18,12 @@ pub struct Guard {
     uncertain: bool,
     missed: HashSet<(String, String)>,
     port: Option<u16>,
+    /// The newest test run reported passes and no failures, and no file changed after it.
+    tested: bool,
+    /// A build or check exited with 0, and no file changed after it.
+    built: bool,
+    /// The page was opened in a browser and answered.
+    watched: bool,
 }
 
 const SCOPE: &str = "Report what the runner observed and what remains unchecked. Use exact measurements and exit codes. Avoid general verification claims.";
@@ -54,7 +60,36 @@ impl Guard {
             .find_map(|key| args[*key].as_str())
             .unwrap_or_default();
         let attempt = (name.to_owned(), target.to_owned());
+        if name == "run_command" && result["exit_code"].is_i64() {
+            if let Some(counts) = result["test_tail"]
+                .as_str()
+                .and_then(crate::project::test_summary)
+            {
+                self.tested = ok && all_passed(&counts);
+            }
+            if pattern!(r"(?i)\b(?:build|check|tsc|lint|clippy|typecheck)\b").is_match(target) {
+                self.built = ok;
+            }
+        }
+        if name.starts_with("preview_") && name != "preview_close" {
+            self.watched = ok;
+        }
+        if !ok && refused_early(result) {
+            return; // It never ran. A corrected call is a new attempt.
+        }
         if ok {
+            if name == "write_file" {
+                self.tested = false;
+                self.built = false;
+                self.watched = false;
+            }
+            if name == "run_command" {
+                let ran = programs(target);
+                self.missed.retain(|(op, command)| {
+                    let failed = programs(command);
+                    op != "run_command" || failed.is_empty() || !failed.is_subset(&ran)
+                });
+            }
             self.wins += usize::from(spec["effect"] == true);
             self.missed.remove(&attempt);
             if name == "serve_site" {
@@ -73,6 +108,24 @@ impl Guard {
         let words = visible(reply, false);
         self.check(&words)?;
         Ok(self.with_site(words))
+    }
+
+    /// The answer after two corrections: the model's own words, with what they could not show.
+    /// Words about work that never happened are not repeated.
+    pub fn caveat(&self, reply: &str) -> String {
+        let words = visible(reply, false);
+        let prose = code().replace_all(&words, "`code`");
+        if words.is_empty() || !self.worked || invalid_citation(&prose, self.sources).is_some() {
+            return self.fallback();
+        }
+        let note = if self.uncertain {
+            "I couldn't confirm whether every action went through."
+        } else if !self.missed.is_empty() {
+            "Some actions failed or were refused, so part of this may be unfinished."
+        } else {
+            "I couldn't confirm every statement above."
+        };
+        format!("{}\n\nNote: {note}", self.with_site(words))
     }
 
     pub fn fallback(&self) -> String {
@@ -150,7 +203,16 @@ impl Guard {
         };
         let worked = self.worked && !unresolved;
         let deeds = claimed_deeds(&report, worked);
-        if verification_claim(&report, deeds) {
+        let about_tests = pattern!(
+            r"(?i)\b(?:tests?|suite) (?:all )?(?:(?:has|have) )?(?:passed|(?:is|are) green)\b"
+        );
+        let shown = worked
+            && if about_tests.is_match(&report) {
+                self.tested
+            } else {
+                self.tested || self.built || self.watched
+            };
+        if !shown && verification_claim(&report, deeds) {
             return Err(if self.port.is_some() { SITE } else { SCOPE }.into());
         }
         if deeds > 0 && unresolved {
@@ -163,6 +225,54 @@ impl Guard {
     }
 }
 
+fn all_passed(counts: &str) -> bool {
+    let mut passed = false;
+    for item in counts.split(", ") {
+        let Some((n, label)) = item.split_once(' ') else {
+            return false;
+        };
+        match label {
+            "passed" => passed = n != "0",
+            "failed" | "error" | "errors" if n != "0" => return false,
+            _ => {}
+        }
+    }
+    passed
+}
+
+/// A call turned away for its form, before anything was asked or done.
+fn refused_early(result: &Value) -> bool {
+    result["started"] != true
+        && result["uncertain"] != true
+        && matches!(
+            result["reason"].as_str(),
+            Some("invalid_arguments" | "invalid" | "stale" | "duplicate" | "read_required")
+        )
+}
+
+/// The programs a command line runs, without folder changes and output filters.
+fn programs(command: &str) -> HashSet<String> {
+    pattern!(r"&&|\|\||[;|\n]")
+        .split(command)
+        .filter_map(|part| {
+            let mut words = part.split_whitespace();
+            let first = words.next()?;
+            if matches!(
+                first,
+                "cd" | "echo" | "ls" | "pwd" | "tail" | "head" | "grep" | "cat" | "true"
+            ) {
+                return None;
+            }
+            Some(
+                match words.next().filter(|w| !w.starts_with(['-', '2', '>'])) {
+                    Some(second) => format!("{first} {second}"),
+                    None => first.to_owned(),
+                },
+            )
+        })
+        .collect()
+}
+
 fn invalid_citation(prose: &str, opened: usize) -> Option<usize> {
     pattern!(r"\[S(\d+)\]")
         .captures_iter(prose)
@@ -173,7 +283,7 @@ fn invalid_citation(prose: &str, opened: usize) -> Option<usize> {
 fn verification_claim(report: &str, deeds: usize) -> bool {
     let direct = pattern!(r"(?i)\b(?:i|we)(?:['’]ve| have)? (?:also |just )?(?:verified|tested)\b");
     let passed = pattern!(concat!(
-        r"(?im)(?:^|[.!?;:,]\s+)\s*[-*# ]*(?:(?:the|all|\d+) )?",
+        r"(?im)(?:^|[.!?;:,]\s+)\s*[-*# ]*(?:(?:the|all|\d+) )*",
         r"(?:tests?|checks?|build|suite) (?:all )?(?:(?:has|have) )?",
         r"(?:passed|(?:is|are) green)\b"
     ));
@@ -194,6 +304,11 @@ fn prose_tags<'a>(tags: &'static Regex, raw: &'a str) -> impl Iterator<Item = re
         }
         spans.peek().is_none_or(|s| s.start() > tag.start())
     })
+}
+
+/// What the model wrote for the user, without its thinking, tool markup or copied history marks.
+pub fn spoken(raw: &str) -> String {
+    visible(raw, false)
 }
 
 // Tool markup written as prose never ran. Code spans in a coding answer are literal.
@@ -787,6 +902,61 @@ mod tests {
         );
         assert!(guard.review("Venus [S2].").is_err());
         assert!(guard.review("Venus [S0].").is_err());
+    }
+
+    #[test]
+    fn observed_checks_support_saying_so_until_a_file_changes() {
+        let mut guard = Guard::default();
+        let run = |command: &str, code: i64, tail: &str| {
+            (
+                json!({"command":command}),
+                json!({"ok":code==0,"exit_code":code,"test_tail":tail,"started":true}),
+            )
+        };
+        let write = (json!({"path":"a.ts"}), json!({"ok":true,"started":true}));
+        guard.observe("write_file", &write.0, &write.1);
+        // A call refused for its form, and failures a later run of the same programs settles.
+        guard.observe(
+            "write_file",
+            &json!({"path":"b.ts"}),
+            &json!({"ok":false,"reason":"invalid_arguments","started":false}),
+        );
+        for (args, result) in [
+            run("tool install", 1, ""),
+            run("cd /missing && toolx types --strict | tail -3", 1, ""),
+            run("cd app && tool install", 0, ""),
+            run("cd app && toolx types --strict", 0, ""),
+        ] {
+            guard.observe("run_command", &args, &result);
+        }
+        let claim = "All 12 tests passed.";
+        assert!(guard.review(claim).is_err());
+        let (args, result) = run("cd app && tool test", 0, " 12 pass\n 0 fail\n");
+        guard.observe("run_command", &args, &result);
+        assert_eq!(guard.review(claim).unwrap(), claim);
+        assert!(guard.review("I built the page and tested it.").is_ok());
+        guard.observe("write_file", &write.0, &write.1);
+        assert!(guard.review(claim).is_err());
+        let (args, result) = run("cd app && tool test", 1, " 11 pass\n 1 fail\n");
+        guard.observe("run_command", &args, &result);
+        assert!(guard.review(claim).is_err());
+    }
+
+    #[test]
+    fn an_answer_that_stays_unsupported_is_shown_with_a_note() {
+        let mut guard = Guard::default();
+        let claim = "Done. I verified everything.";
+        assert_eq!(guard.caveat(claim), guard.fallback());
+        guard.observe("write_file", &json!({"path":"a"}), &json!({"ok":true}));
+        let shown = guard.caveat(claim);
+        assert!(shown.starts_with(claim) && shown.contains("Note: I couldn't confirm"));
+        guard.observe(
+            "write_file",
+            &json!({"path":"b"}),
+            &json!({"ok":false,"reason":"denied"}),
+        );
+        assert!(guard.caveat(claim).contains("failed or were refused"));
+        assert_eq!(guard.caveat("See [S4]."), guard.fallback());
     }
 
     #[test]

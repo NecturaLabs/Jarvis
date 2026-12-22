@@ -108,6 +108,10 @@ Incomplete summaries leave history intact. Before advancing the boundary it
 saves a private copy in `sessions/<session-id>.before-compact` until the next
 compaction or purge.
 
+A finished tool call shows its argument and the start of its result. `Ctrl+O` shows
+the rest. A `write_file` section is asked to stay under 3,000 characters, and a longer
+one that arrives whole is accepted. A refused call tells the model which argument was wrong.
+
 A request you stop, or one that fails after doing some work, stays in the session
 with what it did. Changes it could not confirm are marked. The next request knows
 of it and continues it only if you ask.

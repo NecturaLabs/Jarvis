@@ -1,6 +1,7 @@
 //! One local tool loop for terminal, one-shot and ACP turns.
 mod context;
 mod intent;
+mod shown;
 use crate::{
     Profile,
     sessions::{Conversation, digest, folder_id, id},
@@ -54,6 +55,10 @@ struct Progress {
     recorded: bool, // `record` was reached, whether or not saving worked
 }
 const WORK_BEGINS: usize = 2;
+/// Follows a message sent during the work, so a question is answered without ending the work.
+const STEERED: &str = "(Sent while you were working. If it asks something, answer in a sentence or two first and make the next call in the same message. If it changes the work, follow it.)";
+/// Longest section one `write_file` call may carry. The model is asked for shorter ones.
+const MAX_WRITE: u64 = 64 * 1024;
 
 pub struct Runtime {
     pub p: Profile,
@@ -541,12 +546,15 @@ impl Runtime {
         let receipt = &self.receipts[0];
         let cancelled = cancel.load(Ordering::Acquire);
         if !cancelled || display_outcome(receipt) != "cancelled" {
-            ui.emit(tool_event(
+            let mut event = tool_event(
                 receipt["attempt"].as_str().unwrap_or_default(),
                 &args,
                 &result,
                 receipt,
-            ));
+            );
+            // The answer that follows shows the whole output.
+            event["direct"] = json!(true);
+            ui.emit(event);
         }
         ensure!(!cancelled, Cancelled("Cancelled"));
         Ok(storage::redacted(
@@ -568,7 +576,8 @@ impl Runtime {
                 "Could not summarize earlier turns. History unchanged."
             }
         };
-        ui.emit(json!({"type":"notice","text":text}));
+        let quiet = text.starts_with("Summarized");
+        ui.emit(json!({"type":"notice","text":text,"quiet":quiet}));
         Ok(())
     }
     #[allow(clippy::too_many_arguments)]
@@ -642,6 +651,8 @@ impl Runtime {
         let mut calls = 0;
         let mut guard = crate::claims::Guard::default();
         let mut corrections = 0u8;
+        // Where a rejected answer and its correction begin, until a call or an answer follows.
+        let mut rejected: Option<usize> = None;
         let mut step = 0usize;
         'steps: loop {
             if !unlimited && step >= count {
@@ -671,7 +682,7 @@ impl Runtime {
                 self.local.revisit_inspections();
                 request.push_str(&format!("\n{steer}"));
                 state.window.steers.push(messages.len() - begin);
-                messages.push(json!({"role":"user","content":steer}));
+                messages.push(json!({"role":"user","content":format!("{steer}\n\n{STEERED}")}));
             }
             let mut schemas = tools::schemas(
                 &self.p,
@@ -761,7 +772,7 @@ impl Runtime {
                     self.local.revisit_inspections();
                     request.push_str(&format!("\n{steer}"));
                     state.window.steers.push(messages.len() - begin);
-                    messages.push(json!({"role":"user","content":steer}));
+                    messages.push(json!({"role":"user","content":format!("{steer}\n\n{STEERED}")}));
                 }
                 continue;
             }
@@ -823,7 +834,11 @@ impl Runtime {
                 if self.channel == "interactive" {
                     ui.emit(json!({"type":"progress","phase":"checking"}));
                 }
-                match guard.review(&clean(&text)) {
+                let draft = clean(&text);
+                if let Some(at) = rejected.take() {
+                    messages.truncate(at);
+                }
+                match guard.review(&draft) {
                     Ok(answer) => {
                         let saved =
                             self.finish(request, &answer, &messages[begin..], state, recorded)?;
@@ -838,13 +853,14 @@ impl Runtime {
                     }
                     Err(correction) if corrections < 2 => {
                         corrections += 1;
-                        messages.push(json!({"role":"user","content":correction}));
+                        rejected = Some(messages.len());
+                        messages.extend(second_try(&draft, &correction));
                         continue;
                     }
                     Err(_) => {
                         return self.finish(
                             request,
-                            &guard.fallback(),
+                            &guard.caveat(&draft),
                             &messages[begin..],
                             state,
                             recorded,
@@ -856,11 +872,23 @@ impl Runtime {
                 unlimited || tools.len() <= max_calls,
                 "Too many tool calls in one response"
             );
+            if let Some(at) = rejected.take() {
+                messages.truncate(at);
+            }
             let mut assistant = json!({"role":"assistant","content":text,"tool_calls":tools});
             if let Some(thought) = thought {
                 assistant["reasoning_content"] = json!(thought);
             }
             messages.push(assistant);
+            // Shown next to the calls themselves. The final answer is the one checked for claims.
+            if self.channel == "interactive"
+                && !tools.iter().any(|c| c["function"]["name"] == "no_action")
+            {
+                let words = crate::claims::spoken(&clean(&text));
+                if !words.trim().is_empty() {
+                    ui.emit(json!({"type":"message","text":words}));
+                }
+            }
             self.local.begin_message();
             let mut screenshots = Vec::new();
             if state.report_only() {
@@ -924,7 +952,16 @@ impl Runtime {
                 let result = if stopped {
                     denial("blocked")
                 } else if !allowed {
-                    let mut refusal = denial("invalid_arguments");
+                    // A tool this mode does not offer was refused. Bad arguments were a mistake.
+                    let offered = schemas.iter().any(|s| s["function"]["name"] == name);
+                    let mut refusal = denial(if offered {
+                        "invalid_arguments"
+                    } else {
+                        "denied"
+                    });
+                    if let Some(why) = invalid_reason(&schemas, name, &args) {
+                        refusal["text"] = json!(why);
+                    }
                     if name == "no_action" && let Some(limit) = tools::lookup(name)
                         .and_then(|spec|spec["schema"]["function"]["parameters"]["properties"]["reply"]["maxLength"].as_u64())
                         && args["reply"].as_str().is_some_and(|text|text.chars().count() as u64 > limit)
@@ -964,13 +1001,14 @@ impl Runtime {
                             Err(correction) if corrections < 2 => {
                                 corrections += 1;
                                 messages.pop();
-                                messages.push(json!({"role":"user","content":correction}));
+                                rejected = Some(messages.len());
+                                messages.extend(second_try(&clean(reply), &correction));
                                 continue 'steps;
                             }
                             Err(_) => {
                                 return self.finish(
                                     request,
-                                    &guard.fallback(),
+                                    &guard.caveat(&clean(reply)),
                                     &messages[begin..messages.len() - 1],
                                     state,
                                     recorded,
@@ -1517,7 +1555,10 @@ pub fn display_outcome(receipt: &Value) -> &'static str {
         "cancelled"
     } else if outcome == "ok" {
         "ok"
-    } else if matches!(reason, "timeout" | "network" | "launch_failed" | "failed") {
+    } else if matches!(
+        reason,
+        "timeout" | "network" | "launch_failed" | "failed" | "invalid_arguments"
+    ) {
         "failed"
     } else if matches!(outcome, "denied" | "blocked" | "repeated") {
         "blocked"
@@ -1537,7 +1578,7 @@ fn tool_event(uid: &str, args: &Value, result: &Value, receipt: &Value) -> Value
     if let Some(first) = action.get_mut(..1) {
         first.make_ascii_uppercase();
     }
-    // Only a simple program name can identify a command. Never echo its arguments.
+    // `text` names only the program. The masked command line is in `input`.
     let target = match name {
         "run_command" => args["command"]
             .as_str()
@@ -1568,9 +1609,11 @@ fn tool_event(uid: &str, args: &Value, result: &Value, receipt: &Value) -> Value
     }
 
     let detail = storage::redacted(&clean(result["text"].as_str().unwrap_or_default()));
-    json!({"type":"tool","id":uid,"name":name,"exit_code":result["exit_code"],
+    let mut event = json!({"type":"tool","id":uid,"name":name,"exit_code":result["exit_code"],
            "reason":result["reason"],"text":text,"detail":detail,"ok":result["ok"]==true,
-           "outcome":outcome,"action":action,"target":target})
+           "outcome":outcome,"action":action,"target":target});
+    shown::describe(&mut event, name, args, result);
+    event
 }
 
 fn tool_receipt(name: &str, args: &Value, result: &Value, elapsed: Duration) -> Value {
@@ -1645,6 +1688,14 @@ fn public_receipt(receipt: &Value) -> Value {
         fields["incomplete"] = Value::Null;
     }
     fields
+}
+
+/// The rejected answer goes back with what was wrong, so the next one can keep the rest of it.
+fn second_try(draft: &str, correction: &str) -> [Value; 2] {
+    [
+        json!({"role":"assistant","content":draft}),
+        json!({"role":"user","content":format!("The user has not seen that answer. Write it again in full. {correction}")}),
+    ]
 }
 
 fn denial(reason: &str) -> Value {
@@ -1736,7 +1787,73 @@ fn validate(schemas: &[Value], name: &str, args: &mut Value) -> bool {
             }
         }
     }
-    tools::valid(&schema["function"]["parameters"], args)
+    let parameters = &schema["function"]["parameters"];
+    if name != "write_file" {
+        return tools::valid(parameters, args);
+    }
+    // A longer section is already written, so take it. The tool has its own size limit.
+    let mut parameters = parameters.clone();
+    for key in ["content", "find"] {
+        parameters["properties"][key]["maxLength"] = json!(MAX_WRITE);
+    }
+    tools::valid(&parameters, args)
+}
+
+/// Says which argument was wrong, so the next call can correct it. Never repeats a value.
+fn invalid_reason(schemas: &[Value], name: &str, args: &Value) -> Option<String> {
+    let Some(schema) = schemas.iter().find(|s| s["function"]["name"] == name) else {
+        return Some("No such tool is available now.".into());
+    };
+    let Some(map) = args.as_object() else {
+        return Some("The arguments were not a complete JSON object. Send the call again.".into());
+    };
+    let spec = &schema["function"]["parameters"];
+    let missing = |key: &&str| !map.contains_key(*key);
+    if let Some(key) = spec["required"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .find(missing)
+    {
+        return Some(format!("Not run: {key} is missing."));
+    }
+    for (key, value) in map {
+        let Some(field) = spec["properties"].get(key) else {
+            let known: Vec<_> = spec["properties"].as_object()?.keys().cloned().collect();
+            return Some(format!(
+                "Not run: an argument is not known. Use only {}.",
+                known.join(", ")
+            ));
+        };
+        if tools::valid(field, value) {
+            continue;
+        }
+        let limit = if name == "write_file" && matches!(key.as_str(), "content" | "find") {
+            Some(MAX_WRITE)
+        } else {
+            field["maxLength"].as_u64()
+        };
+        let size = value.as_str().map(|s| s.chars().count() as u64);
+        if let (Some(size), Some(limit)) = (size, limit) {
+            if size > limit {
+                return Some(format!(
+                    "Not run: {key} has {size} characters and the limit is {limit}."
+                ));
+            }
+            if name == "write_file" {
+                continue;
+            }
+        }
+        if let Some(choices) = field["enum"].as_array() {
+            let choices: Vec<_> = choices.iter().filter_map(Value::as_str).collect();
+            return Some(format!(
+                "Not run: {key} must be one of {}.",
+                choices.join(", ")
+            ));
+        }
+        return Some(format!("Not run: {key} is not valid."));
+    }
+    None
 }
 
 fn explicit_answer(args: &Value, calls: usize) -> Option<&str> {

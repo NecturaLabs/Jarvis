@@ -1455,3 +1455,22 @@ fn cursors_are_scoped_even_for_empty_pages() {
     );
     assert_eq!(mismatch["category"], "stale");
 }
+
+#[test]
+fn sections_of_a_file_never_share_a_line() {
+    let f = Fixture::new();
+    let mut l = f.local("yolofr", false);
+    for (mode, content) in [
+        ("create", "// first part"),
+        ("append", "const a = 1;\nconst b = 2;"),
+        ("append", "\nconst c = 3;\n"),
+        ("append", "const d = 4;\nconst e = 5;\n"),
+    ] {
+        let args = json!({"path":"app.ts","mode":mode,"content":content});
+        assert_eq!(call(&mut l, "write_file", args)["ok"], true);
+    }
+    assert_eq!(
+        fs::read_to_string(f.root.join("app.ts")).unwrap(),
+        "// first part\nconst a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;\nconst e = 5;\n"
+    );
+}

@@ -1,10 +1,15 @@
 use crate::{
     field,
-    text::{Ink, Row, cells, clean, diff_ink, markdown, masked},
+    text::{Ink, Row, cells, clean, diff_ink, fit, markdown, masked},
 };
 use serde_json::Value;
-use std::{collections::VecDeque, time::Duration};
-const STEP_LIMIT: usize = 64;
+use std::time::Duration;
+/// Longest result kept for one call, in characters.
+const DETAIL: usize = 8192;
+/// Transcript rows needed before blocks get a blank line between them.
+const ROOMY: usize = 7;
+const BRANCH: &str = "  ⎿  ";
+const UNFOLD: &str = " (ctrl+o to expand)";
 
 pub(crate) fn clock(hour: i8, minute: i8, mode: &str) -> String {
     if mode == "24h" {
@@ -84,14 +89,26 @@ pub(crate) enum Role {
     Notice,
     Error,
     Tool,
+    Aside,
     Info,
     Help,
+}
+
+/// One line of a result: its number in the file, what happened to it, and its text.
+struct Line {
+    number: Option<u64>,
+    sign: char,
+    text: String,
 }
 
 struct Block {
     role: Role,
     text: String,
     detail: String,
+    input: String,
+    summary: String,
+    lines: Vec<Line>,
+    fold: usize,
     timing: String,
     expanded: bool,
     group: Option<&'static str>,
@@ -107,26 +124,136 @@ impl Block {
             role,
             text,
             detail: String::new(),
+            input: String::new(),
+            summary: String::new(),
+            lines: vec![],
+            fold: 0,
             timing: String::new(),
             expanded: false,
             group: None,
             calls: 1,
             targets: vec![],
-            outcome: Ink::Bold,
+            outcome: Ink::Good,
             rows: vec![],
+        }
+    }
+    /// A tool call as Claude Code shows it: the call, then its result on a branch below.
+    fn tool(&self, width: usize) -> Vec<Row> {
+        let mut head = Row::new(&self.text, Ink::Bold);
+        let hidden = self.lines.len().saturating_sub(self.fold);
+        // One more line takes no more room than saying that it is hidden.
+        let hidden = if self.expanded || hidden == 1 {
+            0
+        } else {
+            hidden
+        };
+        let more = !self.expanded && self.lines.is_empty() && !self.detail.is_empty();
+        let mut body: Vec<(Row, bool)> = vec![];
+        if self.calls > 1 {
+            if !self.expanded {
+                head.push(UNFOLD, Ink::Muted);
+                if !self.targets.is_empty() {
+                    let room = width.saturating_sub(cells(BRANCH));
+                    let mut shown = self.targets.join("  ");
+                    if cells(&shown) > room || self.calls > self.targets.len() {
+                        shown = format!(
+                            "{}  +{}",
+                            fit(&self.targets[0], room.saturating_sub(6)),
+                            self.calls - 1
+                        );
+                    }
+                    body.push((Row::new(&shown, Ink::Muted), true));
+                }
+            }
+        } else {
+            if !self.input.is_empty() {
+                head.push(&format!("({})", self.input), Ink::Plain);
+            }
+            if self.summary.is_empty() {
+                if more {
+                    head.push(UNFOLD, Ink::Muted);
+                }
+            } else {
+                let ink = match self.outcome {
+                    Ink::Danger => Ink::Error,
+                    Ink::Warn => Ink::Warn,
+                    _ => Ink::Plain,
+                };
+                let mut row = Row::new(&self.summary, ink);
+                if more && self.summary != self.detail {
+                    row.push(UNFOLD, Ink::Muted);
+                }
+                body.push((row, false));
+            }
+        }
+        let digits = self
+            .lines
+            .iter()
+            .filter_map(|l| l.number)
+            .max()
+            .map_or(0, |n| n.to_string().len());
+        for line in &self.lines[..self.lines.len() - hidden] {
+            let mut row = Row::default();
+            let ink = match line.sign {
+                '+' => Ink::Good,
+                '-' => Ink::Error,
+                _ if self.outcome == Ink::Danger => Ink::Error,
+                _ => Ink::Plain,
+            };
+            if let Some(n) = line.number {
+                row.push(&format!("{n:>digits$} "), Ink::Muted);
+                row.push(&format!("{} ", line.sign), ink);
+            }
+            row.push(&line.text, ink);
+            body.push((row, !self.expanded));
+        }
+        if hidden > 0 {
+            let text = format!("… +{hidden} lines{UNFOLD}");
+            body.push((Row::new(&text, Ink::Muted), true));
+        }
+        if self.expanded && self.lines.is_empty() && self.detail != self.summary {
+            for line in self.detail.lines() {
+                body.push((Row::new(line, diff_ink(line)), false));
+            }
+        }
+        let mut rows = head.wrap(width, "● ", self.outcome);
+        let room = width.saturating_sub(cells(BRANCH)).max(1);
+        for (i, (mut row, one_line)) in body.into_iter().enumerate() {
+            // A folded result keeps one row per line.
+            if one_line && row.width > room {
+                row.crop(room - 1);
+                row.push("…", Ink::Muted);
+            }
+            let mark = if i == 0 { BRANCH } else { "     " };
+            rows.extend(row.wrap(width, mark, Ink::Muted));
+        }
+        for (i, row) in rows.iter_mut().enumerate() {
+            row.start = i;
+        }
+        rows
+    }
+    fn call(&self) -> String {
+        if self.input.is_empty() {
+            self.text.clone()
+        } else {
+            format!("{}({})", self.text, self.input)
         }
     }
     fn layout(&mut self, width: usize, mode: &str) {
         if !self.rows.is_empty() {
             return;
         }
-        let (mut body, marker, ink) = match self.role {
+        if self.role == Role::Tool {
+            self.rows = self.tool(width);
+            return;
+        }
+        let (body, marker, ink) = match self.role {
             Role::Question | Role::Command => {
                 let mut row = Row::default();
                 row.prose(&self.text, Ink::Plain);
                 (row, "❯ ", Ink::Pink)
             }
-            Role::Output => (crate::text::literal(&self.text), "● ", Ink::Cyan),
+            Role::Output => (crate::text::literal(&self.text), BRANCH, Ink::Muted),
             Role::Reply => (markdown(&self.text), "● ", Ink::Cyan),
             Role::Notice => (Row::new(&self.text, Ink::Warn), "· ", Ink::Warn),
             Role::Error => (
@@ -134,6 +261,7 @@ impl Block {
                 "· ",
                 Ink::Danger,
             ),
+            Role::Aside => (Row::new(&self.text, Ink::Muted), BRANCH, Ink::Muted),
             Role::Info => (Row::new(&self.text, Ink::Plain), "", Ink::Plain),
             Role::Help => {
                 let mut row = Row::default();
@@ -175,39 +303,20 @@ impl Block {
                 }
                 (row, "", Ink::Plain)
             }
-            Role::Tool => {
-                let mut row = Row::new(&self.text, self.outcome);
-                if self.calls > 1 {
-                    row.push("  (", Ink::Muted);
-                    row.push("Ctrl+O", Ink::Plain);
-                    row.push(")", Ink::Muted);
-                    if !self.expanded && !self.targets.is_empty() && width >= 18 {
-                        let mut shown = self.targets.join("  ");
-                        if cells(&shown) + 5 > width || self.calls > self.targets.len() {
-                            shown = format!(
-                                "{}  +{}",
-                                crate::text::fit(&self.targets[0], width.saturating_sub(11)),
-                                self.calls - 1
-                            );
-                        }
-                        row.push("\n└─ ", Ink::Muted);
-                        row.push(&shown, Ink::Cyan);
-                    }
-                }
-                if self.expanded {
-                    for line in self.detail.lines() {
-                        row.push("\n", Ink::Plain);
-                        row.push(line, diff_ink(line));
-                    }
-                }
-                (row, if self.expanded { "▾ " } else { "▸ " }, Ink::Muted)
-            }
+            Role::Tool => unreachable!("laid out above"),
         };
-        if !self.timing.is_empty() {
-            body.push("\n\n", Ink::Muted);
-            body.push(&retime(&self.timing, mode), Ink::Muted);
-        }
         self.rows = body.wrap(width, marker, ink);
+        if !self.timing.is_empty() {
+            let end = body.text().len();
+            let mut gap = Row::default();
+            gap.start = end + 1;
+            self.rows.push(gap);
+            let timing = Row::new(&retime(&self.timing, mode), Ink::Muted);
+            for mut row in timing.wrap(width, "✻ ", Ink::Muted) {
+                row.start += end + 2;
+                self.rows.push(row);
+            }
+        }
         if matches!(self.role, Role::Question | Role::Command) {
             for row in &mut self.rows {
                 row.question = true;
@@ -225,7 +334,6 @@ pub(crate) struct History {
     anchor: Option<(usize, usize)>,
     scroll: isize,
     all_open: bool,
-    pub steps: VecDeque<(String, String)>,
 }
 #[derive(Default)]
 pub(crate) struct Page {
@@ -302,30 +410,24 @@ impl History {
             }
         }
     }
-    pub fn steps_full(&self) -> bool {
-        self.steps.len() == STEP_LIMIT
-    }
     pub fn compacted(&mut self, summary: &str) {
         if summary.is_empty() {
-            self.push(Role::Info, "Compacted conversation");
+            self.push(Role::Info, "✻ Conversation compacted");
             return;
         }
-        let mut block = Block::new(Role::Tool, "Compacted conversation  (Ctrl+O)".into());
+        let mut block = Block::new(Role::Tool, "Conversation compacted".into());
         block.detail = masked(summary);
         self.blocks.push(block);
     }
     pub fn tool(&mut self, summary: &str, detail: &str) {
         let summary = masked(summary);
         let mut detail = masked(detail);
-        if detail.chars().count() > 8192 {
-            let end = detail.char_indices().nth(4094).unwrap().0;
-            let start = detail.char_indices().rev().nth(4094).unwrap().0;
+        if detail.chars().count() > DETAIL {
+            let half = DETAIL / 2 - 2;
+            let end = detail.char_indices().nth(half).unwrap().0;
+            let start = detail.char_indices().rev().nth(half).unwrap().0;
             detail = format!("{}\n…\n{}", &detail[..end], &detail[start..]);
         }
-        if self.steps_full() {
-            self.steps.pop_front();
-        }
-        self.steps.push_back((summary.clone(), detail.clone()));
         let mut block = Block::new(Role::Tool, summary);
         block.detail = detail;
         block.expanded = self.all_open;
@@ -340,6 +442,25 @@ impl History {
     pub fn activity(&mut self, event: &Value) {
         self.tool(field(event, "text"), field(event, "detail"));
         let mut next = self.blocks.pop().unwrap();
+        if let Some(label) = event["label"].as_str() {
+            next.text = clean(label);
+            next.input = masked(field(event, "input"));
+            next.summary = masked(field(event, "summary"));
+            next.fold = event["fold"].as_u64().unwrap_or(0) as usize;
+            next.lines = event["rows"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|row| Line {
+                    number: row[0].as_u64(),
+                    sign: row[1]
+                        .as_str()
+                        .and_then(|s| s.chars().next())
+                        .unwrap_or(' '),
+                    text: masked(row[2].as_str().unwrap_or_default()).replace('\t', "    "),
+                })
+                .collect();
+        }
         if let Some(target) = event["target"].as_str() {
             next.targets.push(masked(target));
         }
@@ -349,7 +470,7 @@ impl History {
             "blocked" | "uncertain" => Ink::Warn,
             "failed" => Ink::Danger,
             "cancelled" => Ink::Muted,
-            _ => Ink::Bold,
+            _ => Ink::Good,
         };
         // Only combine successful inspections. An approval always ends a run.
         next.group = match (outcome, field(event, "name")) {
@@ -363,8 +484,9 @@ impl History {
             && last.group == next.group
         {
             if last.calls == 1 {
-                last.detail = format!("{}\n{}", last.text, last.detail);
+                last.detail = format!("{}\n{}", last.call(), last.detail);
             }
+            let call = next.call();
             last.calls += 1;
             if last.targets.len() < 2 {
                 last.targets.extend(next.targets);
@@ -380,25 +502,13 @@ impl History {
                 _ => format!("Read {} files", last.calls),
             };
 
-            last.detail
-                .push_str(&format!("\n{}\n{}", next.text, next.detail));
+            last.detail.push_str(&format!("\n{call}\n{}", next.detail));
             last.rows.clear();
         } else {
             self.blocks.push(next);
         }
     }
 
-    pub fn step(&mut self, index: usize) {
-        if let Some((name, text)) = self.steps.get(index) {
-            let mut lines = vec![name.clone()];
-            lines.extend(
-                text.lines()
-                    .enumerate()
-                    .map(|(i, line)| format!("{:>4} │ {line}", i + 1)),
-            );
-            self.push(Role::Info, &lines.join("\n"));
-        }
-    }
     pub fn delta(&mut self, chunk: &str) {
         if chunk.is_empty() {
             return;
@@ -459,9 +569,9 @@ impl History {
     pub fn interrupt(&mut self) {
         if self.streaming() {
             self.commit("", String::new());
-            self.push(Role::Info, "Interrupted · partial reply");
+            self.push(Role::Aside, "Interrupted · partial reply");
         } else {
-            self.push(Role::Info, "Cancelled.");
+            self.push(Role::Aside, "Interrupted");
         }
     }
     pub fn follow(&mut self) {
@@ -487,16 +597,29 @@ impl History {
         self.time_format = mode.into();
     }
 
+    /// Whether a blank line follows this block.
+    fn spaced(&self, index: usize) -> bool {
+        let Some(next) = self.blocks.get(index + 1) else {
+            return false;
+        };
+        match (self.blocks[index].role, next.role) {
+            (Role::Help, Role::Help) | (_, Role::Aside) => false,
+            (Role::Command, role) => matches!(role, Role::Question | Role::Command | Role::Reply),
+            _ => true,
+        }
+    }
+
     pub fn page(&mut self, width: usize, height: usize, mode: &str) -> Page {
         if height == 0 {
             return Page::default();
         }
         self.layout(width, mode);
         let mut starts = Vec::with_capacity(self.blocks.len());
+        let roomy = height >= ROOMY;
         let mut end = 0;
-        for b in &self.blocks {
+        for (i, b) in self.blocks.iter().enumerate() {
             starts.push(end);
-            end += b.rows.len();
+            end += b.rows.len() + usize::from(roomy && self.spaced(i));
         }
         let bottom = end.saturating_sub(height);
         let old = self
@@ -517,7 +640,8 @@ impl History {
                 None
             } else {
                 let i = starts.partition_point(|&s| s <= top).saturating_sub(1);
-                Some((i, self.blocks[i].rows[top - starts[i]].start))
+                let row = self.blocks[i].rows.get(top - starts[i]);
+                Some((i, row.map_or(usize::MAX, |r| r.start)))
             };
         }
         self.scroll = 0;
@@ -539,20 +663,23 @@ impl History {
             page.toggles.push(None);
         }
         for (i, b) in self.blocks.iter().enumerate().skip(first) {
-            for (n, line) in b.rows.iter().enumerate().skip(top - starts[i]) {
+            let blank = Row::default();
+            let gap = (roomy && self.spaced(i)).then_some(&blank);
+            let last = b.rows.len();
+            for (n, line) in b.rows.iter().chain(gap).enumerate().skip(top - starts[i]) {
                 if page.rows.len() == height {
                     return page;
                 }
                 page.rows.push(line.clone());
                 page.toggles.push(
-                    (b.role == Role::Tool && (n == 0 || (b.expanded && n == 1))).then_some(i),
+                    (b.role == Role::Tool && (n == 0 || (!b.expanded && n < last))).then_some(i),
                 );
             }
-            top = starts[i] + b.rows.len();
+            top = starts[i] + last + usize::from(gap.is_some());
         }
         page
     }
-    pub fn permanent(&mut self, width: usize, mode: &str) -> impl Iterator<Item = &Row> {
+    pub fn permanent(&mut self, width: usize, mode: &str) -> Vec<Row> {
         self.layout(width, mode);
         // Native scrollback can reflow the submitted question at any later
         // width only when it is written without our live continuation breaks.
@@ -563,6 +690,13 @@ impl History {
             }
         }
         self.width = 0;
-        self.blocks.iter().flat_map(|b| b.rows.iter())
+        let mut rows = vec![];
+        for (i, block) in self.blocks.iter().enumerate() {
+            rows.extend(block.rows.iter().cloned());
+            if self.spaced(i) {
+                rows.push(Row::default());
+            }
+        }
+        rows
     }
 }

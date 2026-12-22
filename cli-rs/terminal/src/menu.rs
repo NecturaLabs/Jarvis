@@ -15,7 +15,6 @@ pub(crate) enum Action {
     Close,
     Submit(String),
     Fetch(&'static str),
-    Step(usize),
     Answer(String),
     Reply(Value),
 }
@@ -133,10 +132,10 @@ pub(crate) struct Picker {
 }
 
 impl Picker {
-    pub fn steps(labels: Vec<String>) -> Self {
+    pub fn list(labels: Vec<String>) -> Self {
         Self {
             questions: None,
-            title: "Tool results".into(),
+            title: String::new(),
             choices: labels,
             selected: 0,
             current: None,
@@ -182,7 +181,7 @@ impl Picker {
             group.pending.push_back((title.to_owned(), labels));
         }
         let (title, labels) = group.pending.pop_front()?;
-        let mut picker = Self::steps(labels);
+        let mut picker = Self::list(labels);
         picker.title = title;
         picker.questions = Some(Box::new(group));
         Some(picker)
@@ -223,7 +222,7 @@ impl Picker {
             .flatten()
             .filter_map(|s| s.as_str().map(str::to_owned))
             .collect();
-        let mut p = Self::steps(choices);
+        let mut p = Self::list(choices);
         p.id = Some(event["id"].clone());
         p.approval = field(event, "type") == "approval";
         p.title = clean(field(event, "text")).replace('\t', "    ");
@@ -240,9 +239,6 @@ impl Picker {
                 .min(p.choices.len().saturating_sub(1))
         };
         p
-    }
-    pub fn is_steps(&self) -> bool {
-        self.id.is_none() && self.questions.is_none()
     }
     pub fn approval(&self) -> bool {
         self.approval
@@ -300,7 +296,7 @@ impl Picker {
             let kind = if self.approval { "approval" } else { "choice" };
             Action::Reply(json!({"type":kind,"id":id,"choice":choice}))
         } else {
-            index.map_or(Action::Close, Action::Step)
+            Action::Close
         }
     }
     pub fn decline(&self) -> Action {
@@ -599,14 +595,15 @@ impl Picker {
 }
 
 const TABS: [&str; 3] = ["Status", "Config", "Usage"];
-const SETTINGS: [(&str, &str, &str); 9] = [
+/// Settings without a slash command. Typed text cannot start with this.
+pub(crate) const SETTING: &str = "set:";
+const SETTINGS: [(&str, &str, &str); 8] = [
     ("Thinking effort", "effort", "/effort"),
     ("Wake listening", "voice", "/wake"),
     ("Model", "model", "/model"),
-    ("Time format", "time_format", "/time-format"),
-    ("Enter while working", "while_working", "/followups"),
+    ("Time format", "time_format", "set:time_format"),
+    ("Enter while working", "while_working", "set:while_working"),
     ("Spotify", "spotify", "/spotify"),
-    ("Trusted folders", "", "/trust"),
     ("Session status", "", "/status"),
     ("Usage", "", "/usage"),
 ];
@@ -768,7 +765,7 @@ impl Config {
                 "" => return Action::Stay,
                 "/usage" => return self.open(2, false),
                 "/status" => return self.open(0, false),
-                "/effort" | "/time-format" | "/wake" | "/followups" | "/spotify" => {
+                "/effort" | "set:time_format" | "/wake" | "set:while_working" | "/spotify" => {
                     self.editing = Some((self.matches()[self.selected], self.selected));
                     self.selected = self
                         .options(data)

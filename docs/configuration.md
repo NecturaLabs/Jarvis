@@ -43,7 +43,7 @@ The gateway maps the effort level to the active model just as host chat does. Th
 `[coding] temperature` for sampling. Its default, `"model"`, leaves sampling to Strata.
 Under `[chat]`, `while_working = "steer"` lets Enter guide a running CLI request.
 Use `"queue"` to send the message on the next turn. Change this in `/config` under
-**Enter while working** or with `/followups steer` or `/followups queue`.
+**Enter while working**.
 
 Under `[chat]`, `time_format = "12h"` shows local times like `2:15 AM`.
 Use `"24h"` for `02:15`. Change it in `/config` under **Time format**.

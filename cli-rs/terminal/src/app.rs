@@ -5,7 +5,7 @@ use crate::{
     field,
     history::{History, Role, timing},
     input::{Recall, ptt_key, session_title},
-    menu::{Action, Config, Picker},
+    menu::{Action, Config, Picker, SETTING},
     platform::{self, Local, Tasks},
     status::{MODES, mode},
     text::{clean, credential, masked},
@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const COMMANDS: [(&str, &str); 21] = [
+const COMMANDS: [(&str, &str); 15] = [
     ("/help", "Commands and keyboard shortcuts"),
     ("/config", "Open settings"),
     ("/options", "Open settings"),
@@ -31,15 +31,9 @@ const COMMANDS: [(&str, &str); 21] = [
     ("/usage", "Account limits and reset times"),
     ("/spotify", "Check, connect or disconnect Spotify"),
     ("/wake", "Toggle wake listening (on/off)"),
-    ("/trust", "List trusted folders"),
     ("/status", "Session and connection details"),
-    ("/recovery", "Show pending and uncertain actions"),
-    ("/sources", "Inspect read snapshots"),
-    ("/steps", "Inspect tool results"),
     ("/compact", "Summarize earlier turns (optional focus)"),
     ("/context", "Show context usage"),
-    ("/followups", "Set Enter while working (steer or queue)"),
-    ("/time-format", "Set the clock (12h or 24h)"),
     ("/exit", "Exit Jarvis"),
 ];
 
@@ -75,8 +69,7 @@ fn commands(data: &Value) -> Vec<(String, String)> {
             .collect();
     }
     for &(name, desc) in &COMMANDS {
-        if matches!(name, "/help" | "/steps" | "/config" | "/options")
-            && !commands.iter().any(|p| p.0 == name)
+        if matches!(name, "/help" | "/config" | "/options") && !commands.iter().any(|p| p.0 == name)
         {
             commands.push((name.into(), desc.into()));
         }
@@ -244,14 +237,50 @@ enum BusySlash {
 fn busy_slash_kind(text: &str) -> BusySlash {
     let cmd = text.split_whitespace().next().unwrap_or("");
     match cmd {
-        "/help" | "/config" | "/options" | "/steps" | "/exit" | "/quit" => BusySlash::ImmediateUi,
+        "/help" | "/config" | "/options" | "/exit" | "/quit" => BusySlash::ImmediateUi,
         "/rename" if text.trim() == "/rename" => BusySlash::ImmediateUi,
-        "/status" | "/usage" | "/context" | "/recovery" | "/trust" | "/sources"
-        | "/time-format" | "/followups" | "/effort" | "/rename" | "/wake" | "/spotify" => {
+        "/status" | "/usage" | "/context" | "/effort" | "/rename" | "/wake" | "/spotify" => {
             BusySlash::ImmediateWorker
         }
         "/clear" | "/resume" | "/compact" | "/model" => BusySlash::QueueAfterTurn,
         _ => BusySlash::Unknown,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Status {
+    Done,
+    Active,
+    Waiting,
+}
+pub(crate) struct Task {
+    pub status: Status,
+    pub text: String,
+}
+impl Task {
+    fn all(event: &Value) -> Vec<Self> {
+        let entries = event["entries"].as_array().into_iter().flatten();
+        entries
+            .map(|entry| Self {
+                status: match field(entry, "status") {
+                    "completed" => Status::Done,
+                    "in_progress" => Status::Active,
+                    _ => Status::Waiting,
+                },
+                text: masked(field(entry, "content"))
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            })
+            .collect()
+    }
+    pub fn line(&self) -> String {
+        let mark = match self.status {
+            Status::Done => "✓",
+            Status::Active => "■",
+            Status::Waiting => "□",
+        };
+        format!("{mark} {}", self.text)
     }
 }
 
@@ -312,6 +341,7 @@ impl Busy {
 }
 
 pub(crate) struct App {
+    pub plan: Vec<Task>,
     pub data: Value,
     pub awaiting_trust: bool,
     pub history: History,
@@ -347,6 +377,7 @@ impl App {
         let mut history = History::default();
         history.load(&initial_data["history"]);
         Self {
+            plan: vec![],
             commands: commands(&data),
             awaiting_trust: data["trusted"] == false,
             data,
@@ -411,21 +442,19 @@ impl App {
     pub fn approval(&self) -> bool {
         matches!(&self.panel,Some(Panel::Choice(p)) if p.approval())
     }
-    fn close_steps(&mut self) {
-        if matches!(&self.panel,Some(Panel::Choice(p)) if p.is_steps()) {
-            self.panel = None;
-            self.pointer = Default::default();
-        }
-    }
     fn begin(&mut self) -> &mut Busy {
         if self.busy.is_none() {
-            self.close_steps();
-            self.history.steps.clear();
             self.history.end_group();
         }
         self.busy.get_or_insert_with(Busy::new)
     }
     fn finish(&mut self) {
+        // A finished list has done its job. An unfinished one stays readable.
+        let plan = std::mem::take(&mut self.plan);
+        if plan.iter().any(|t| t.status != Status::Done) {
+            let lines: Vec<_> = plan.iter().map(Task::line).collect();
+            self.history.push(Role::Aside, &lines.join("\n"));
+        }
         self.dismissed |= self.busy.as_ref().is_some_and(|b| b.cancelled);
         self.busy = None;
         if self.approval() {
@@ -560,18 +589,7 @@ impl App {
                 }
             }
             "plan" => {
-                for entry in event["entries"].as_array().into_iter().flatten() {
-                    let marker = match field(entry, "status") {
-                        "completed" => "✓",
-                        "in_progress" => "›",
-                        _ => "○",
-                    };
-                    let task = masked(field(entry, "content"))
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    self.history.push(Role::Info, &format!("{marker} {task}"));
-                }
+                self.plan = Task::all(&event);
             }
             "progress" | "tool_start" => {
                 let b = self.begin();
@@ -605,10 +623,16 @@ impl App {
                 b.changed = Instant::now();
                 b.steps += 1;
                 b.phase = "Working";
-                if self.history.steps_full() {
-                    self.close_steps();
+                // The answer shows a typed command's output, and the task list shows itself.
+                if event["direct"] != true
+                    && (event["name"] != "todo_write" || event["outcome"] != "ok")
+                {
+                    self.history.activity(&event);
                 }
-                self.history.activity(&event);
+            }
+            "message" => {
+                self.begin().changed = Instant::now();
+                self.history.push(Role::Reply, text);
             }
             "answer" | "error" | "notice" if self.busy.is_none() && !self.loading.is_empty() => {
                 let cmd = self.loading.pop_front().unwrap();
@@ -628,7 +652,8 @@ impl App {
                         self.dismissed = true;
                         if !text.is_empty() {
                             self.history.commit(text, String::new());
-                            self.history.push(Role::Info, "Interrupted · partial reply");
+                            self.history
+                                .push(Role::Aside, "Interrupted · partial reply");
                         } else {
                             self.history.interrupt();
                         }
@@ -654,6 +679,10 @@ impl App {
                 {
                     self.panel = Some(Panel::Choice(picker));
                 }
+            }
+            // Routine news, not something to act on.
+            "notice" if event["quiet"] == true => {
+                self.history.push(Role::Info, &format!("✻ {text}"));
             }
             "notice" => self.history.push(Role::Notice, text),
             "error" => {
@@ -686,13 +715,12 @@ impl App {
                     if text.starts_with('/') {
                         self.history.push(Role::Command, label);
                     } else {
-                        self.history.push(Role::Info, &format!("↳ You · {label}"));
+                        self.history.push(Role::Question, label);
                     }
                     self.remember(draft);
                 } else {
                     // Voice input has no corresponding editor draft.
-                    self.history
-                        .push(Role::Info, &format!("↳ You · {}", masked(text)));
+                    self.history.push(Role::Question, &masked(text));
                 }
             }
             _ => {}
@@ -862,7 +890,6 @@ impl App {
                 self.submit();
                 return;
             }
-            Action::Step(i) => self.history.step(i),
             Action::Submit(cmd) => {
                 if self.busy.is_some() {
                     if busy_slash_kind(&cmd) == BusySlash::QueueAfterTurn {
@@ -882,7 +909,12 @@ impl App {
                     if cmd.split_whitespace().next() == Some("/compact") {
                         self.begin();
                     }
-                    self.send(json!({"type":"submit","text":cmd}));
+                    let kind = if cmd.starts_with(SETTING) {
+                        "setting"
+                    } else {
+                        "submit"
+                    };
+                    self.send(json!({"type":kind,"text":cmd}));
                 }
             }
             Action::Close => {}
@@ -968,14 +1000,6 @@ impl App {
                 self.panel = Some(Panel::Settings(Config::new(tab)));
                 self.fetch(if tab == 0 { "/status" } else { "/usage" });
             }
-            "/steps" if self.history.steps.is_empty() => self
-                .history
-                .push(Role::Notice, "No tool results in the last turn."),
-            "/steps" => {
-                self.panel = Some(Panel::Choice(Picker::steps(
-                    self.history.steps.iter().map(|(s, _)| s.clone()).collect(),
-                )))
-            }
             "/exit" => self.quit(),
             _ => {
                 if !slash {
@@ -1050,14 +1074,6 @@ impl App {
                         let tab = if text == "/status" { 0 } else { 2 };
                         self.panel = Some(Panel::Settings(Config::new(tab)));
                         self.fetch(if tab == 0 { "/status" } else { "/usage" });
-                    }
-                    "/steps" if self.history.steps.is_empty() => self
-                        .history
-                        .push(Role::Notice, "No tool results in the last turn."),
-                    "/steps" => {
-                        self.panel = Some(Panel::Choice(Picker::steps(
-                            self.history.steps.iter().map(|(s, _)| s.clone()).collect(),
-                        )))
                     }
                     "/exit" | "/quit" => self.quit(),
                     _ if busy_slash_kind(&text) == BusySlash::Unknown => self

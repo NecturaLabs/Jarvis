@@ -243,6 +243,18 @@ impl Row {
             });
         }
     }
+    /// Keeps at most `width` cells.
+    pub fn crop(&mut self, width: usize) {
+        self.width = 0;
+        for span in std::mem::take(&mut self.spans) {
+            for g in span.text.graphemes(true) {
+                if self.width + cells(g) > width {
+                    return;
+                }
+                self.part(g, span.ink, span.link.clone());
+            }
+        }
+    }
     pub fn link(&self, x: usize) -> Option<Arc<str>> {
         let mut end = 0;
         self.spans

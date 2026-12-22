@@ -1037,7 +1037,7 @@ fn configured_terminal_signs_in_before_opening_a_conversation() {
 }
 
 #[test]
-fn plain_read_only_chat_reports_the_first_command_and_redacted_steps() {
+fn plain_read_only_chat_reports_the_first_command_and_blocked_calls() {
     let (tmp, mut client, socket) = fixture();
     let config = tmp.path().join("config/jarvis");
     fs::create_dir_all(&config).unwrap();
@@ -1065,7 +1065,7 @@ fn plain_read_only_chat_reports_the_first_command_and_redacted_steps() {
         .stdin
         .take()
         .unwrap()
-        .write_all(b"/context\nReview\n/steps\n1\n/exit\n")
+        .write_all(b"/context\nReview\n/exit\n")
         .unwrap();
     let result = child.wait_with_output().unwrap();
     let out = String::from_utf8_lossy(&result.stdout);
@@ -1079,7 +1079,7 @@ fn plain_read_only_chat_reports_the_first_command_and_redacted_steps() {
         out.contains("Prompt and tools") && out.contains("Jarvis > No changes."),
         "{out}"
     );
-    assert!(out.matches("Write file · blocked").count() >= 2, "{out}");
+    assert!(out.contains("Tool > Write file · blocked"), "{out}");
     assert!(!out.contains("private-marker") && !out.contains('\x1b'));
     assert!(!tmp.path().join("project/copy").exists());
 }

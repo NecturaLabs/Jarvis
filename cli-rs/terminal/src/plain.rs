@@ -4,7 +4,7 @@ use crate::{
     draft::{Draft, large},
     field,
     input::session_title,
-    menu::{Action, Config, Picker},
+    menu::{Action, Config, Picker, SETTING},
     status::banner,
     text::{clean, masked},
 };
@@ -128,6 +128,7 @@ pub(crate) fn run(
     let mut trailing_idle = false;
     while let Some(mut text) = input(&mut reader, &mut out, "You > ")? {
         let mut persist = interactive;
+        let mut setting = false;
         let mut original = Draft::default();
         original.insert(&text);
         match text.as_str() {
@@ -153,26 +154,6 @@ pub(crate) fn run(
                 }
                 continue;
             }
-            "/steps" => {
-                if interactive {
-                    app.remember(original);
-                }
-                if app.history.steps.is_empty() {
-                    writeln!(out, "No tool results in the last turn.")?;
-                    continue;
-                }
-                let picker =
-                    Picker::steps(app.history.steps.iter().map(|(s, _)| s.clone()).collect());
-                let n = choose(&mut reader, &mut out, picker.plain())?;
-                if let Action::Step(i) = picker.number(n) {
-                    let (title, detail) = &app.history.steps[i];
-                    writeln!(out, "{title}")?;
-                    for (n, line) in detail.lines().enumerate() {
-                        writeln!(out, "{:>4}  {line}", n + 1)?;
-                    }
-                }
-                continue;
-            }
             "/config" | "/options" => {
                 let mut panel = Config::new(1);
                 let cmd = loop {
@@ -187,6 +168,7 @@ pub(crate) fn run(
                 let Some(command) = cmd else {
                     continue;
                 };
+                setting = command.starts_with(SETTING);
                 text = command;
             }
             _ => {}
@@ -196,11 +178,9 @@ pub(crate) fn run(
             "/status" => Some(0),
             _ => None,
         };
-        let slash = text.starts_with('/');
-        if !slash {
-            app.history.steps.clear();
-        }
-        app.send(json!({"type":"submit","text":text}));
+        let slash = setting || text.starts_with('/');
+        let kind = if setting { "setting" } else { "submit" };
+        app.send(json!({"type":kind,"text":text}));
         if persist {
             app.remember(original);
         }
@@ -302,8 +282,8 @@ pub(crate) fn run(
                 "tool" => {
                     started = true;
                     writeln!(out, "Tool > {}", masked(text))?;
-                    app.history.tool(text, field(&event, "detail"));
                 }
+                "message" => writeln!(out, "Jarvis > {}", clean(text))?,
                 "error" => {
                     if !partial.is_empty() {
                         writeln!(

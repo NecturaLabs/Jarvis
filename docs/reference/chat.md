@@ -85,8 +85,7 @@ the terminal open between requests preserves the conversation.
 ## Time format
 
 In `/config`, choose **Time format** to see the current local time on both clocks.
-The default is **12-hour** with AM or PM. Choose **24-hour** or type
-`/time-format 24h`. Use `/time-format 12h` to switch back.
+The default is **12-hour** with AM or PM. Choose **24-hour** to switch.
 The setting applies to reply times, including saved replies, the session list,
 Usage reset times, `jarvis usage` and quota notices. Saved replies keep the local time recorded when Jarvis answered.
 Elapsed times and token rates stay the same.

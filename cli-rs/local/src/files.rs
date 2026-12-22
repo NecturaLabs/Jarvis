@@ -520,7 +520,17 @@ impl Local {
                 ));
             }
             (Some(s), "restore") if content.is_empty() => self.journal.restore(&label, s)?,
-            (Some(s), "append") => format!("{s}{content}"),
+            (Some(s), "append") => {
+                // Sections rarely end with a line break. Two joined on one line can change the code.
+                let split =
+                    !s.is_empty() && !s.ends_with('\n') && content.trim_end().contains('\n');
+                let gap = if split && !content.starts_with('\n') {
+                    "\n"
+                } else {
+                    ""
+                };
+                format!("{s}{gap}{content}")
+            }
             (Some(s), "write") if automatic || !reason.trim().is_empty() => {
                 if copied_display(s, content) {
                     return Err(Error::invalid(

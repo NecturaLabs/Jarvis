@@ -33,7 +33,7 @@ terminal in a disposable profile with network access disabled. Delay Usage by tw
 seconds and move between tabs before it returns. No arrow sequences should appear.
 Send a shell request followed by typeahead in one write. Approval must still be
 pending. Choose Allow once, confirm, cancel a long command and verify the next prompt.
-Check a search, a page read, an artifact preview and the result in `/steps`.
+Check a search, a page read, an artifact preview and each result with Ctrl+O.
 Scroll across two long answers and resize while the question is pinned. Check that
 each question appears once in native scrollback on exit. Resume the session and compare
 the time and token rate on each reply with the original. Delay title generation, rename

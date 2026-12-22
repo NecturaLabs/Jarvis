@@ -40,8 +40,6 @@ struct LiveSnapshot {
     audit_file: PathBuf,
     context_report: String,
     context_pct: usize,
-    recovery: Value,
-    sources: Vec<String>,
     effort: String,
     wake_listening: bool,
 }
@@ -63,8 +61,6 @@ impl LiveSnapshot {
         self.audit_file = rt.p.state.join("audit.jsonl");
         self.context_report = context.report;
         self.context_pct = context.percent;
-        self.recovery = rt.local.recovery();
-        self.sources = rt.sources.clone();
         self.effort = rt.effort.clone();
         self.wake_listening = wake_listening;
     }
@@ -490,9 +486,6 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         if model["reachable"] == true {
             rt.gateway.warm_chat(&ui.cancel);
         }
-        if forced {
-            ui.notice("Local commands and edits can run without approval.");
-        }
         if resume.as_deref() == Some("") {
             slash(&mut rt, &mut ui, "/resume")?;
         }
@@ -562,57 +555,13 @@ fn handle_busy_slash(
                 snap.context_report
             });
         }
-        "/recovery" => {
-            let j = &snap.recovery;
-            if j["unresolved"].as_u64().unwrap_or(0) == 0 {
-                send_notice("No unresolved actions in this session.".into());
-            } else {
-                send_notice(format!(
-                    "Unconfirmed actions\nPending {} · uncertain {}\n{}\nPending means the final result is missing. An uncertain action may have run. Jarvis can inspect the result, clean up partial changes and retry as needed.",
-                    j["pending"],
-                    j["uncertain"],
-                    field(j, "summary")
-                ));
-            }
-        }
-        "/trust" => {
-            if let Some(p) = &snap.profile {
-                match storage::trust(p, None) {
-                    Ok(reply) => send_notice(reply.human),
-                    Err(err) => send_notice(storage::redacted(&err.to_string())),
-                }
-            }
-        }
-        "/sources" => {
-            if snap.sources.is_empty() {
-                send_notice("No read snapshots in the last turn.".into());
-            } else if arg.is_empty() {
-                let labels: Vec<_> = (1..=snap.sources.len()).map(|n| format!("S{n}")).collect();
-                send_notice(format!(
-                    "Read snapshots: {}. Use /sources S1 to inspect one.",
-                    labels.join(", ")
-                ));
-            } else {
-                let target = arg.trim_matches(['[', ']']).to_ascii_uppercase();
-                let found = target
-                    .strip_prefix('S')
-                    .and_then(|n| n.parse::<usize>().ok())
-                    .and_then(|n| n.checked_sub(1))
-                    .and_then(|i| snap.sources.get(i));
-                send_notice(
-                    found
-                        .map_or("Unavailable reference.", String::as_str)
-                        .into(),
-                );
-            }
-        }
-        "/effort" | "/time-format" | "/followups" => {
+        "/effort" | "set:time_format" | "set:while_working" => {
             let Some(mut p) = snap.profile.clone() else {
                 return;
             };
             let (section, key, choices) = match cmd {
                 "/effort" => ("client", "effort", &["none", "low", "medium", "high"][..]),
-                "/time-format" => ("chat", "time_format", &["12h", "24h"][..]),
+                "set:time_format" => ("chat", "time_format", &["12h", "24h"][..]),
                 _ => ("chat", "while_working", &["steer", "queue"][..]),
             };
             if arg.is_empty() {
@@ -868,6 +817,11 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
             ui.status(rt, false);
             return Ok(());
         }
+        "setting" => {
+            slash(rt, ui, field(&event, "text"))?;
+            ui.emit(json!({"type":"status","busy":false}));
+            return Ok(());
+        }
         "submit" | "spoken" | "queue" | "steer" | "interrupt" => {}
         _ => return Ok(()),
     }
@@ -1010,14 +964,6 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
             Err(e) => ui.emit(json!({"type":"status","usage_text":e})),
         },
         "/context" => ui.notice(rt.context_estimate().report),
-        "/recovery" => {
-            let j = rt.local.recovery();
-            if j["unresolved"] == 0 {
-                ui.notice("No unresolved actions in this session.");
-            } else {
-                ui.notice(format!("Unconfirmed actions\nPending {} · uncertain {}\n{}\nPending means the final result is missing. An uncertain action may have run. Jarvis can inspect the result, clean up partial changes and retry as needed.",j["pending"],j["uncertain"],field(&j,"summary")));
-            }
-        }
         "/compact" if rt.fold_count().is_none() => {
             ui.notice("Nothing to compact yet. The conversation is short.");
         }
@@ -1031,27 +977,6 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                 ui.notice("There is too little conversation to save space by compacting.");
             }
         }
-        "/sources" => {
-            let names: Vec<_> = (1..=rt.sources.len()).map(|n| format!("S{n}")).collect();
-            let value = if arg.is_empty() {
-                if names.is_empty() {
-                    ui.notice("No read snapshots in the last turn.");
-                    return Ok(());
-                }
-                let Some(value) = ui.choose(false, "Read snapshots", &names) else {
-                    return Ok(());
-                };
-                value
-            } else {
-                arg.trim_matches(['[', ']']).to_ascii_uppercase()
-            };
-            let found = names
-                .iter()
-                .position(|s| s == &value)
-                .and_then(|i| rt.sources.get(i));
-            ui.notice(found.map_or("Unavailable reference.", String::as_str));
-        }
-        "/trust" => ui.notice(storage::trust(&rt.p, None)?.human),
         "/spotify" => {
             let action = arg
                 .split_whitespace()
@@ -1128,14 +1053,10 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                 ui.send_status(rt, false, StatusUpdate::ModelSelected);
             }
         }
-        "/followups" if arg.is_empty() => ui.notice(format!(
-            "Enter while working · {}. Use /followups steer or /followups queue.",
-            rt.p.text("chat", "while_working", "steer")
-        )),
-        "/effort" | "/time-format" | "/followups" => {
+        "/effort" | "set:time_format" | "set:while_working" => {
             let choices = match cmd {
                 "/effort" => vec!["none", "low", "medium", "high"],
-                "/time-format" => vec!["12h", "24h"],
+                "set:time_format" => vec!["12h", "24h"],
                 _ => vec!["steer", "queue"],
             };
             let choice = if arg.is_empty() {
@@ -1153,7 +1074,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
             ensure!(choices.contains(&choice.as_str()), "Unknown setting");
             let (section, key) = match cmd {
                 "/effort" => ("client", "effort"),
-                "/time-format" => ("chat", "time_format"),
+                "set:time_format" => ("chat", "time_format"),
                 _ => ("chat", "while_working"),
             };
             rt.p.set_text(section, key, &choice)

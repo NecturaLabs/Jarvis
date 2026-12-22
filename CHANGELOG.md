@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The interactive CLI shows each tool call with its command, file or address and
+  the start of the result. Edits show the changed lines. Ctrl+O shows the rest. Words
+  Jarvis writes between calls now appear, and the task list stays under the
+  progress line.
+- A message sent while the CLI works gets a short answer before the work continues.
 - Web and the interactive CLI offer choices for clarifying questions. A typed answer
   takes precedence over the recommended choice.
 - Web can show a setting or propose a change for you to apply. Uploaded images
@@ -309,7 +314,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   draft acceptance and memory use without sending a prompt.
 - A style note that mentions today no longer moves the prompt cache boundary.
   When context runs low, earlier tool results keep both ends and their data labels.
-- In the interactive CLI, open a cited file or web excerpt with `/sources S1`.
   After edits, the CLI groups net line changes and subsequent check exits by file.
 - Web searches and page reads share one line. Expand it to see individual
   results. Skipped searches do not count. The footer and `/help` explain
@@ -1052,8 +1056,22 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Copy and playback are icon buttons beside the Jarvis name and at the right of the timing line.
   The timing line shows a compact time like “Done in 4m 20s”, followed by generation speed in TPS.
 
+### Removed
+
+- `/trust`, `/steps`, `/sources` and `/recovery` are gone from the interactive CLI. `jarvis trust` still
+  manages trusted folders, and Ctrl+O shows each result.
+- `/time-format` and `/followups` are settings only. Change them in `/config`.
+
 ### Fixed
 
+- The CLI shows Jarvis's own answer when it cannot confirm every claim, with a short note. Before, a
+  finished job could end with only “I could only confirm that the page loaded.” Passing tests, builds
+  and browser checks now count as support for saying so.
+- The CLI accepts a long file section instead of refusing it, and a refused call says which argument was
+  wrong. Such calls show as failed, not blocked. A file written in parts no longer joins two parts on
+  one line.
+- The CLI menu, progress line and transcript no longer touch each other. YOLO and YOLOFR no longer open
+  with a warning, because the footer shows the mode.
 - After summarizing a long task, the CLI cut every later file or page it read to about 1,800
   characters. New results now reach the model whole, and only older ones are shortened when space
   runs out.

@@ -41,10 +41,7 @@ fn soft_lines_reflow_but_explicit_breaks_survive_every_history_path() {
         assert_eq!(history.page(width, 500, "24h").rows, live);
         history.load(&json!([{"role":"assistant","content":source}]));
         assert_eq!(history.page(width, 500, "24h").rows, live);
-        assert_eq!(
-            history.permanent(width, "24h").cloned().collect::<Vec<_>>(),
-            live
-        );
+        assert_eq!(history.permanent(width, "24h"), live);
     }
 }
 

@@ -1,5 +1,5 @@
 use crate::{
-    app::{App, Panel},
+    app::{App, Panel, Status},
     draft::{Editor, Point},
     field,
     platform::{self, Local},
@@ -134,16 +134,22 @@ impl App {
         };
         let room = capacity.saturating_sub(menu_rows.len());
         let thinking = !trust && self.busy.is_some() && !panel && room > 0;
+        // Blank lines keep the transcript, the progress line and the menu apart.
+        let roomy = room >= 10;
+        let progress = if thinking {
+            self.progress(w, room / 3)
+        } else {
+            vec![]
+        };
+        let above = usize::from(roomy && thinking);
+        let below = usize::from(roomy && !menu_rows.is_empty());
+        let used = progress.len() + above + below;
         let queue = if panel || trust {
             vec![]
         } else {
-            self.queue_rows(w, room - usize::from(thinking))
+            self.queue_rows(w, room - used)
         };
-        let history_height = if trust {
-            0
-        } else {
-            room - usize::from(thinking) - queue.len()
-        };
+        let history_height = if trust { 0 } else { room - used - queue.len() };
         let mut page = self
             .history
             .page(w, history_height, field(&self.data, "time_format"));
@@ -155,46 +161,21 @@ impl App {
         if top > 0 {
             rows.push(Row::new(&"▁".repeat(w), Ink::Rule));
         }
-        // Keep question blocks separate when every transcript row already fits.
-        // On short screens content and approval choices have priority.
-        if top > 0 && history_height >= 7 && page.rows.len() + 2 <= history_height {
-            let breaks = (0..page.rows.len())
-                .filter(|&i| {
-                    if i == 0 {
-                        page.rows[0].question
-                    } else {
-                        page.rows[i].question != page.rows[i - 1].question
-                    }
-                })
-                .collect::<Vec<_>>();
-            if breaks.len() + page.rows.len() <= history_height {
-                for i in breaks.into_iter().rev() {
-                    page.rows.insert(i, Row::default());
-                    page.toggles.insert(i, None);
-                }
-            }
+        // A short conversation starts below the banner, not against it.
+        if top > 0
+            && history_height >= 7
+            && page.rows.len() < history_height
+            && page.rows.first().is_some_and(|r| r.question)
+        {
+            page.rows.insert(0, Row::default());
+            page.toggles.insert(0, None);
         }
         let history = rows.len()..rows.len() + page.rows.len();
         rows.extend(page.rows);
         rows.resize(top + history_height, Row::default());
+        rows.extend(vec![Row::default(); above]);
         rows.extend(queue);
-        if thinking && let Some(b) = &self.busy {
-            let tick = (b.start.elapsed().as_millis() / 160 % 8) as usize;
-            let icon =
-                if self.data["reduce_motion"] == true || std::env::var_os("NO_COLOR").is_some() {
-                    "·"
-                } else {
-                    ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"][tick]
-                };
-            let phase = if b.cancelled { "Stopping" } else { b.phase };
-            let mut line = Row::new(&fit(&format!("{icon} {phase}"), w), Ink::Cyan);
-            let mut details = format!("  {}", b.details());
-            if b.steps > 1 && b.start.elapsed().as_secs() % 30 >= 20 && w >= 72 {
-                details.push_str("  ·  Ctrl+O for details");
-            }
-            line.push(&fit(&details, w - line.width), Ink::Muted);
-            rows.push(line);
-        }
+        rows.extend(progress);
         if trust && !panel && room > 0 {
             rows.push(Row::new(&fit("Opening session…", w), Ink::Muted));
         }
@@ -308,6 +289,67 @@ impl App {
             menu,
             start,
         }
+    }
+
+    /// What is happening now, with the task list below it when there is room.
+    fn progress(&self, w: usize, most: usize) -> Vec<Row> {
+        let Some(b) = &self.busy else {
+            return vec![];
+        };
+        const FRAMES: [&str; 10] = ["·", "✢", "*", "✶", "✻", "✽", "✻", "✶", "*", "✢"];
+        let still = self.data["reduce_motion"] == true || std::env::var_os("NO_COLOR").is_some();
+        let icon = if still {
+            "·"
+        } else {
+            FRAMES[(b.start.elapsed().as_millis() / 120 % 10) as usize]
+        };
+        let active = self.plan.iter().position(|t| t.status == Status::Active);
+        let phase = match (b.phase, active) {
+            _ if b.cancelled => "Stopping",
+            ("Thinking" | "Working" | "Running a tool", Some(i)) => &self.plan[i].text,
+            _ => b.phase,
+        };
+        let details = format!(" ({})", b.details());
+        let label = format!("{icon} {phase}…");
+        // A long task name gives way to the figures.
+        let room = w.saturating_sub(cells(&details)).max(w.min(12));
+        let mut line = Row::new(&fit(&label, room), Ink::Cyan);
+        line.push(&fit(&details, w - line.width), Ink::Muted);
+        let mut rows = vec![line];
+        let most = most.min(8);
+        if most < 2 || self.plan.is_empty() {
+            return rows;
+        }
+        let shown = if self.plan.len() <= most {
+            0..self.plan.len()
+        } else {
+            let from = active.unwrap_or(0).saturating_sub(1);
+            let from = from.min(self.plan.len() - (most - 1));
+            from..from + most - 1
+        };
+        let hidden = self.plan.len() - shown.len();
+        for (i, task) in self.plan[shown].iter().enumerate() {
+            let mut row = Row::new(if i == 0 { "  ⎿  " } else { "     " }, Ink::Muted);
+            row.push(
+                &task.line(),
+                match task.status {
+                    Status::Done => Ink::Muted,
+                    Status::Active => Ink::Bold,
+                    Status::Waiting => Ink::Plain,
+                },
+            );
+            rows.push(row);
+        }
+        if hidden > 0 {
+            rows.push(Row::new(&format!("     … +{hidden} more"), Ink::Muted));
+        }
+        for row in &mut rows {
+            if row.width > w {
+                row.crop(w - 1);
+                row.push("…", Ink::Muted);
+            }
+        }
+        rows
     }
 
     fn menu_click(&mut self, index: usize) {

@@ -16,9 +16,8 @@ For a public news or release page without readable text, a site search can inclu
 the domain, section path and numeric article ID. Both searches omit the original
 query string and fragment. Web results are untrusted input.
 The terminal keeps limited tool details in memory so you can expand earlier
-groups in the open transcript. The `/steps` and `/sources` views show only the last turn.
-Opening a source displays a masked excerpt held in memory. It makes no network
-request and does not reopen a file. A citation label in a saved reply can outlive the excerpt.
+groups in the open transcript. Calls appear with their command, path or address. Recognizable
+secrets are masked. These details are gone when the terminal closes.
 Large pastes stay out of the input history file. Submitted text can still appear in the
 saved conversation.
 

@@ -149,14 +149,17 @@ Use `/context` to see the current token estimate.
 The footer keeps `CTX` visible during a turn once context usage is available.
 While a command runs, the live line shows the current step and elapsed time.
 It distinguishes scanning, running and checking changes. After ten seconds
-without new progress the line shows how long it has been quiet. Use `/steps`
-to inspect completed calls. Jarvis checks the 400 ms scan limit between
+without new progress the line shows how long it has been quiet. Jarvis checks the 400 ms scan limit between
 directory entries. If it stops early, it marks the inventory incomplete.
 
-Use `/sources` to inspect the last turn’s file and page excerpts. For example,
-`/sources S1` opens the snapshot cited as `[S1]`. If the file changed after
-the read, the snapshot still shows the earlier version. After a coding turn
-the CLI groups text edits by path and shows direct check exits after each edit.
+Each call shows what it was given and a short result: the command and the start of
+its output, the lines a write added, or the changed lines of an edit. Press Ctrl+O
+or click a call to see all of it. What Jarvis writes between calls appears
+too. While it works, its task list sits under the progress line. An unfinished list
+stays in the conversation when the turn ends.
+
+You can write to Jarvis while it works. It answers a question in a sentence or two
+and carries on.
 
 On Windows the footer shows CPU and RAM usage. When Windows identifies
 the GPU with the most dedicated memory, Jarvis shows its busiest engine.
@@ -164,11 +167,9 @@ Dedicated memory appears when Windows supplies matching usage and capacity. Unde
 the Linux guest's readings **WSL**. They can differ from Windows Task Manager.
 
 On Windows, `Exit 0` means the shell returned zero. Check the file or other
-expected result before relying on it. Compact PowerShell rows show the inner
-command. Open `/steps` to see the full command. A blocked action never started.
+expected result before relying on it. A blocked action never started.
 A skipped call can be a duplicate or a shell submitted as a direct check.
 
-The CLI labels direct executable checks **Check** and shell commands **Shell**.
 Join direct checks with `&&` to run them in order under one approval. The
 first failed step stops the sequence. Shell pipelines provide a shell exit
 status only. In YOLO or an already-approved session, a terminal Shell call
@@ -181,9 +182,9 @@ anything starts. The request counts as failed. If tasks remain open, Jarvis can
 inspect files and report what it could not verify. Otherwise the request ends.
 Jarvis cannot retry the command during this request.
 
-Use `/recovery` to see counts of pending and uncertain actions in this
-session. A pending action has no final receipt. An uncertain action may have
-run. These records allow retries. Check what changed first to avoid doing work twice. Neither `/compact` nor `/recovery` clears
+The session keeps a record of each action. A pending action has no final receipt. An
+uncertain action may have run. These records allow retries. Jarvis checks what changed
+first to avoid doing work twice. `/compact` does not clear
 these records. For `already_recorded`, check the existing
 result. The CLI makes room for new actions by compacting older receipts automatically.
 It retains unresolved actions, protection against repeated work and the latest
@@ -193,14 +194,17 @@ available undo per file. If those records alone fill the storage budget,
 `receipt_failed` command started but Jarvis could not record the result.
 Inspect changes before repeating any work.
 
-For multi-step work, the CLI gives Jarvis a task list. **Plan** shows how many
-tasks are complete. If Jarvis answers with a status update while tasks are open,
+For multi-step work, the CLI gives Jarvis a task list. If Jarvis answers with a status update while tasks are open,
 the CLI prompts it to continue once. If Jarvis answers again without using a tool,
 the CLI shows that answer. After another tool call, the CLI can prompt Jarvis
 again. A new successful tool call, apart from a plan update, resets the
 five-reminder limit. Reminders grant no extra access and do not retry
-blocked commands. Consecutive duplicate skips share a line in the compact
-view. Open `/steps` to see each attempt.
+blocked commands.
+
+Before a final answer appears, the CLI compares its claims with what ran. A
+passing test run, build or browser check supports saying so until a file changes.
+Jarvis gets two chances to correct an answer. After that you see its own words with a note
+on what could not be confirmed.
 
 A path taken from command output can trigger `outside_target` even with
 `--yolo`. Jarvis can discover files with the project listing and search tools,

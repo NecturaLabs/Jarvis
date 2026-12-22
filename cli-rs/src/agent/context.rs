@@ -706,7 +706,7 @@ impl Window {
                         "Could not summarize earlier work. Older tool results will be shortened when space runs out."
                     }
                 };
-                ui.emit(json!({"type":"notice","text":text}));
+                ui.emit(json!({"type":"notice","text":text,"quiet":folded}));
             }
         }
         let room = limit.saturating_sub(message_chars(&self.notes));
@@ -821,7 +821,7 @@ impl Window {
 }
 
 /// Said after a work summary. The request itself still stands above it, word for word.
-const CARRY_ON: &str = "Continue the original request using the work notes. If they show it is already done, answer now. Otherwise make the next call.";
+const CARRY_ON: &str = "Continue the original request using the work notes. If they show it is already done, answer now. Otherwise make the next call. Commands start in the project folder, so use relative paths.";
 
 #[cfg(test)]
 mod tests {
