@@ -222,7 +222,7 @@ def test_no_form_of_the_command_touches_models_data_or_settings(
     if where == "link":
         models.symlink_to(real)
     config.save(config.load().model_copy(update={"data_dir": models}))
-    installed.record(folders=(models,))
+    installed.record()
     _touch(paths.state_dir() / "strata.env", "k")
     if where == "broken":
         _touch(paths.config_file(), "[strata\n")
@@ -439,7 +439,7 @@ def test_an_agent_sees_what_would_go_and_must_give_yes(
     assert str(home.venv) in done["removed"]
 
 
-def test_setup_records_its_units_the_model_folder_it_made_and_the_installers_files(
+def test_setup_records_its_units_and_the_installers_files_and_makes_the_model_folder(
     tmp_path: Path, systemd: FakeSystemd
 ) -> None:
     del systemd
@@ -456,8 +456,8 @@ def test_setup_records_its_units_the_model_folder_it_made_and_the_installers_fil
     record = installed.read()
     assert record is not None
     assert record.units == (STRATA, VOICE)
-    assert record.folders == (models,)
     assert models.is_dir()
+    assert str(models) not in installed.record_file().read_text(encoding="utf-8")
     assert record.venv == Path(sys.prefix)
     assert record.link == installed.link_file()
     assert installed.link_file().readlink() == Path(sys.prefix) / "bin" / "jarvisctl"

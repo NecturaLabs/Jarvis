@@ -604,8 +604,9 @@ impl Setup<'_> {
         }
     }
 
-    /// Adds what this setup made to the record: units, the timer of updates if it is on, a folder
-    /// for models that was not there, and the files of the installer.
+    /// Adds what this setup made to the record: units, the timer of updates if it is on, and the
+    /// files of the installer. The folder for models is made if it is not there, and not recorded:
+    /// nothing removes it.
     fn record(&mut self, plan: &Plan<'_>, names: &[&str]) -> Result<(), Stop> {
         let place = self.place;
         let mut made = Record {
@@ -615,7 +616,6 @@ impl Setup<'_> {
         let models = plan.values["data_dir"].as_str().unwrap_or_default();
         if !Path::new(models).exists() {
             fs::create_dir_all(models)?;
-            made.folders.push(models.to_owned());
         }
         let timer = format!("{}/{TIMER}", place.unit_folder());
         if plan.is_on("update", "auto") && Path::new(&timer).is_file() {

@@ -264,18 +264,17 @@ def _setup_workspace(cfg: config.Config) -> None:
 def _record_setup(cfg: config.Config, args: argparse.Namespace, *units: str) -> None:
     """Add what this setup made to the install record, which `jarvisctl uninstall` removes.
 
-    That is the units it wrote, the update timer when automatic updates are on, a model folder
-    that was not there (made now), and from the installer its environment and `jarvisctl` link.
+    That is the units it wrote, the update timer when automatic updates are on, and from the
+    installer its environment and `jarvisctl` link. A model folder that is not there is made, and
+    not recorded: nothing removes it.
     """
-    folders: tuple[Path, ...] = ()
     if not cfg.data_dir.exists():
         cfg.data_dir.mkdir(parents=True, exist_ok=True)
-        folders = (cfg.data_dir,)
     if cfg.update.auto and (services.unit_dir() / update.TIMER).is_file():
         units = (*units, update.TIMER, update.JOB)
     venv, link = _installer_files() if args.from_installer else (None, None)
     try:
-        installed.record(units=units, venv=venv, link=link, folders=folders)
+        installed.record(units=units, venv=venv, link=link)
     except OSError as exc:
         print(f"jarvis: {said('record_unwritten', why=exc)}", file=sys.stderr)
 
