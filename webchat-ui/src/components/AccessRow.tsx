@@ -1,5 +1,6 @@
 import * as React from "react";
-import { ArrowLeft, Check, Clock, Copy, Ellipsis, ListFilter, RefreshCw, UserMinus, X } from "lucide-react";
+import { ArrowLeft, Check, Clock, Copy, Ellipsis, ListFilter, UserMinus, X } from "lucide-react";
+import { RowMenu } from "@/components/RowMenu";
 import { Button } from "@/components/ui/button";
 import { approvalsOf, PROVIDER_NAME, type AccessApproval } from "@/lib/access";
 import { seenWords } from "@/lib/devices";
@@ -9,96 +10,24 @@ import type { AccessEntry } from "@/types";
 type Close = () => void;
 export type PeopleFilter = "all" | "active" | "pending";
 
-/** Keep only the trigger in the directory until someone opens the actions. */
-function Actions({ label, icon, children }: {
-  label: string; icon: React.ReactNode; children: (close: Close) => React.ReactNode;
-}) {
-  const id = React.useId();
-  const trigger = React.useRef<HTMLButtonElement>(null);
-  const panel = React.useRef<HTMLDivElement>(null);
-  const [open, setOpen] = React.useState(false);
-  const close = () => {
-    panel.current?.hidePopover();
-    trigger.current?.focus({ preventScroll: true });
-  };
-  React.useLayoutEffect(() => {
-    const element = panel.current;
-    const button = trigger.current;
-    if (!open || !element || !button) return;
-    const align = () => {
-      const anchor = button.getBoundingClientRect();
-      if (anchor.bottom < 0 || anchor.top > innerHeight) {
-        element.hidePopover();
-        return;
-      }
-      const height = element.offsetHeight;
-      const below = anchor.bottom + 4;
-      const top = below + height <= innerHeight - 8 ? below : anchor.top - height - 4;
-      element.style.top = Math.max(8, Math.min(top, innerHeight - height - 8)) + "px";
-      element.style.left = Math.max(8, Math.min(anchor.right, innerWidth - 8) - element.offsetWidth) + "px";
-    };
-    align();
-    const observer = new ResizeObserver(align);
-    observer.observe(element);
-    window.addEventListener("resize", align);
-    window.addEventListener("scroll", align, true);
-    element.focus({ preventScroll: true });
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", align);
-      window.removeEventListener("scroll", align, true);
-    };
-  }, [open]);
-  return (
-    <>
-      <button ref={trigger} type="button" popoverTarget={id} aria-label={label} title={label}
-        aria-expanded={open} className="people-trigger">{icon}</button>
-      <div ref={panel} id={id} role="group" aria-label={label} tabIndex={-1} popover="auto"
-        className="people-actions" onToggle={e => setOpen(e.currentTarget.matches(":popover-open"))}
-        onBlur={event => {
-          if (event.relatedTarget && event.relatedTarget !== trigger.current &&
-            !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.hidePopover();
-        }}
-        onKeyDown={event => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            close();
-          } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
-            const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
-            const next = event.key === "ArrowDown" ? current + 1 : (current < 0 ? 0 : current) - 1;
-            buttons[(next + buttons.length) % buttons.length]?.focus();
-          }
-        }}>
-        {open && children(close)}
-      </div>
-    </>
-  );
-}
-
-export function DirectoryOptions({ filter, onFilter, refresh, busy, onEmail }: {
+export function DirectoryOptions({ filter, onFilter, busy, onEmail }: {
   filter: PeopleFilter; onFilter: (value: PeopleFilter) => void;
-  refresh: () => void; busy: boolean; onEmail?: () => void;
+  busy: boolean; onEmail?: () => void;
 }) {
   return (
-    <Actions label="List options" icon={<ListFilter aria-hidden="true" />}>
+    <RowMenu label="List options" icon={<ListFilter aria-hidden="true" />}>
       {close => <>
         {([["all", "Everyone"], ["active", "Members"], ["pending", "Pending invites"]] as const).map(([key, label]) =>
           <button className="people-action" key={key} type="button" aria-pressed={filter === key}
             onClick={() => { onFilter(key); close(); }}>
             {label}{filter === key && <Check aria-hidden="true" className="ms-auto" />}
           </button>)}
-        <hr />
-        <button type="button" className="people-action" disabled={busy} onClick={() => { close(); refresh(); }}>
-          <RefreshCw aria-hidden="true" />Refresh
-        </button>
+        {onEmail && <hr />}
         {onEmail && <button type="button" className="people-action" disabled={busy} onClick={() => { close(); onEmail(); }}>
           <UserMinus aria-hidden="true" />Revoke by email
         </button>}
       </>}
-    </Actions>
+    </RowMenu>
   );
 }
 
@@ -123,7 +52,7 @@ function CopyId({ approval }: { approval: AccessApproval }) {
       {result === "blocked" && <label className="grid min-w-0 gap-1 px-2 py-1 text-xs">
         <span role="alert">Clipboard unavailable. Copy the selected ID.</span>
         <input autoFocus readOnly value={approval.id} aria-label={label} onFocus={event => event.target.select()}
-          className="jarvis-field min-h-10 w-full min-w-0 rounded-lg border px-2 font-mono text-sm" />
+          className="jarvis-field min-h-10 w-full min-w-0 rounded-lg border px-2 font-mono text-sm pointer-coarse:min-h-11" />
       </label>}
     </>
   );
@@ -170,13 +99,13 @@ function PersonActions({ entry, name, onRemove, busy, close }: RowProps & { name
     <div className="grid gap-3 p-2 text-sm">
       <p className="wrap-anywhere">Revoke access for <strong>{name}</strong>?</p>
       {entry.active && <p className="text-muted-foreground">{approvals.length > 1
-        ? "This removes all linked approvals and ends every session." : "This ends every session."}</p>}
+        ? "This removes all their sign-ins and signs them out everywhere." : "This signs them out everywhere."}</p>}
       <div className="flex flex-wrap justify-end gap-2">
+        <Button autoFocus variant="outline" disabled={busy} onClick={close}>Cancel</Button>
         <Button variant="destructive" disabled={busy} onClick={() => {
           close();
           void onRemove(entry, name);
-        }}>Confirm revoke</Button>
-        <Button autoFocus variant="outline" disabled={busy} onClick={close}>Cancel</Button>
+        }}>Revoke access</Button>
       </div>
     </div>
   );
@@ -225,9 +154,9 @@ export function AccessRow({ entry, recentLabels, now, busy, onRemove }: RowProps
       {at ? <time title={formatter.format(at * 1000)} dateTime={new Date(at * 1000).toISOString()}>
         {entry.active ? seenWords(at, now) : new Date(at * 1000).toLocaleDateString(undefined, { month:"short", day:"numeric" })}
       </time> : <span />}
-      <Actions label={`Actions for ${name}`} icon={<Ellipsis aria-hidden="true" />}>
+      <RowMenu label={`Actions for ${name}`} icon={<Ellipsis aria-hidden="true" />}>
         {close => <PersonActions entry={entry} name={name} busy={busy} onRemove={onRemove} close={close} />}
-      </Actions>
+      </RowMenu>
     </li>
   );
 }

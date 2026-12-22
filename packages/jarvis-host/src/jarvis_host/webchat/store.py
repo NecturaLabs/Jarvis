@@ -120,10 +120,13 @@ def _kept_turns(
 def _snapshots[T](
     db: sqlite3.Connection, sql: str, key: str, read: Callable[[str], list[T]]
 ) -> dict[int, list[T]]:
-    """Read what one kind of snapshot a chat's turns kept, by turn; damaged ones read as none."""
+    """Read what one kind of snapshot a chat's turns kept, by turn; damaged ones read as none.
+
+    A list saved empty is kept: Jarvis cleared it, so no older one stands.
+    """
     found: dict[int, list[T]] = {}
     for seq, snapshot in db.execute(sql, (key,)):
-        if rows := read(snapshot):
+        if (rows := read(snapshot)) or snapshot == "[]":
             found[seq] = rows
     return found
 
@@ -602,7 +605,7 @@ class Chats(_ChatDatabase):
         timings: dict[str, float] | None = None,
         mode: str = "",
         site: dict[str, object] | None = None,
-        todos: Sequence[dict[str, str]] = (),
+        todos: Sequence[dict[str, str]] | None = None,
         memory: dict[str, Any] | None = None,
         summary: dict[str, Any] | None = None,
         context: object = None,
@@ -831,13 +834,13 @@ def _keep_turn_extras(
     turn: int | None,
     *,
     activity: str,
-    todos: Sequence[dict[str, str]],
+    todos: Sequence[dict[str, str]] | None,
     sent: int,
 ) -> None:
     """Save what the page shows of a turn besides its words: its steps, todos, when it was sent."""
     if activity:
         db.execute("INSERT INTO turn_activity VALUES (?, ?)", (turn, activity))
-    if todos:
+    if todos is not None:
         db.execute(
             "INSERT INTO turn_todos VALUES (?, ?)",
             (turn, json.dumps(list(todos), ensure_ascii=False)),

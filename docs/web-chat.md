@@ -8,7 +8,7 @@ When several requests open a new profile’s chat database together, one sets it
 the others read or save messages. Other profiles can open their databases independently.
 
 On a site built with a public page origin, **CLI & ACP** opens a separate page
-from the desktop sidebar after sign-in. Choose your system and copy the command
+from the menu under your name in the desktop sidebar after sign-in. Choose your system and copy the command
 to [install both clients](testers.md). If the clipboard is unavailable, the page selects
 the command for manual copying. Run `jarvis` in a new terminal to sign in, then use
 `jarvis acp` as the agent command in an editor that supports ACP.
@@ -87,15 +87,15 @@ isolated workspaces.
 
 ### Link sign-in methods
 
-Sign in to the profile you want both accounts to open. In **Connections** from the sidebar,
+Sign in to the profile you want both accounts to open. Open **Settings → Connections** from the menu under your name,
 choose **Link Google** or **Link Discord** and sign in to that account. The two verified
 accounts can use different email addresses. Once linked, both methods open the profile
 where you started. Any chats and files from a separate profile stay separate.
 
 ### Owner whitelist management
 
-Signed-in owners can open **Whitelist** in the top navigation or with `/whitelist`.
-On a phone, look for the shield at the top of the screen. Bookmark `?view=whitelist`
+Signed-in owners can open **Whitelist** in the sidebar or with `/whitelist`.
+On a phone, the menu button opens the sidebar. Bookmark `?view=whitelist`
 to return to the page. Choose **Add person** to approve a Google email or Discord ID.
 
 Search by name or ID. Members and pending invites appear in separate groups.
@@ -116,13 +116,15 @@ Signed-in accounts get their limits with the initial chat data, then with the se
 every 15 seconds while the page is visible. Returning to the page refreshes both
 with the current chat state. Public status contains no account details.
 
-Testers can open **Usage** in the sidebar to see their five-hour and weekly use,
-transfer limits and reset times. Web chat and linked computers share those limits.
+Testers can open **Settings → Usage** to see their five-hour and weekly use,
+transfer limits and reset times. Web chat and signed-in computers share those limits. When the
+five-hour or weekly limit is used up, or the owner has paused the account, a line above the message box says so
+and links to **Usage**.
 
-Owners open **Usage** in the top navigation. On a phone during a conversation, find **Whitelist** and **Usage** at the bottom of the side menu.
+Owners open **Usage** in the sidebar.
 It shows each account’s tier, five-hour and weekly use, last activity and signed-in computers. From there an owner can change a
 tier, reset an account's use, pause it (its web chat and its computers are refused until it is
-resumed) or sign out individual computers with **Unlink**. Every change is recorded in the account audit log. The
+resumed) or sign out individual computers with **Sign out**. Every change is recorded in the account audit log. The
 list never shows anyone's chats or workspace files. Personal limits come from `/api/usage?status=1`.
 The owner’s account list comes from `/api/accounts`.
 Only owners can make changes with `POST /api/accounts/tier`, `/reset`, `/reset-all`, `/pause` and `/unlink`. Other users receive HTTP 404.
@@ -130,7 +132,7 @@ Only owners can make changes with `POST /api/accounts/tier`, `/reset`, `/reset-a
 Choose **Reset usage** on an account or **Reset usage for everyone** above the list. Select all
 counters or just the five-hour, weekly, upload or download counter, then confirm. A bulk reset covers
 the approved accounts with profiles, including paused accounts. It records a change for each profile
-in one transaction. The weekly reset time, tiers, pauses, linked computers and usage history stay intact.
+in one transaction. The weekly reset time, tiers, pauses, signed-in computers and usage history stay intact.
 
 On the server, `jarvisctl webchat usage --state-dir …` prints every account's tier and use,
 and the share of prompt tokens Strata answered from its cache in the last day.
@@ -143,8 +145,8 @@ A tester who runs Jarvis on their own computer ([testers.md](testers.md), ADR 00
 with `jarvis login`, which prints an eight-letter code and a link to /device. The page asks for the
 code there after sign-in and the terms, shows the name, system and version the computer gave, and
 signs it in on **Allow**. A browser session that types five wrong codes in ten minutes is refused
-until it signs out and in again. **Connections** lists the account's signed-in computers under
-**Devices**, each with **Sign out**. Revoking an account signs out all its computers; a new
+until it signs out and in again. **Settings → Connections** lists the account's signed-in computers under
+**Computers**, each with **Sign out**. Revoking an account signs out all its computers; a new
 version of the terms pauses them until it is accepted. The routes the CLI calls, `/device/start`,
 `/device/token` and `/device/logout`, take no cookie and keep only digests of the codes and
 tokens, in devices.sqlite3 in the state directory.
@@ -204,7 +206,7 @@ An interrupted upload leaves the previous copy intact.
 Choose **Files → Artifacts** to create a document, edit it or review its audience before publishing.
 The folder stays at the top of My files, even when empty. You can delete individual
 artifacts. The workspace API reserves the folder itself, so a recursive delete cannot
-remove it. Existing links and documents keep their addresses. **Browse files** opens
+remove it. Existing links and documents keep their addresses. **Open as folder** opens
 the underlying category folders. Previews and edits in Artifacts support the full
 256 KiB. For incomplete or binary files you can still make an existing link private. Changing the selection alone
 doesn’t change access. Check the file name and path before confirming deletion.
@@ -224,8 +226,8 @@ does not create a site. A draft stays in Files.
 Each hosted site is served for **12 hours** by default, up to a maximum of **3 days (72 hours)**.
 You can choose the serving duration (`1h` to `72h`) when creating, extending or resuming a site.
 Once a site expires, its link returns 404 while keeping your workspace files and stored releases
-intact. Tell Jarvis to serve the site again or choose **Resume serving** in **Sites** to bring
-it back online.
+intact. Tell Jarvis to serve the site again or choose **Put online** in **Sites** to bring
+it back.
 
 Ask for changes by title or folder. Visitors keep the last release while Jarvis works.
 A completed, verified build replaces it at the same address and keeps its audience.
@@ -234,10 +236,10 @@ choose **Sites → New site** and select the output folder containing `index.htm
 Use relative links and local assets. Bundle server-dependent features separately.
 The internal preview and its screenshots are private to the worker.
 
-**Manage site** lets you rename the site, extend or resume serving (up to 72 hours), change
-visibility, update from Files, restore the preceding release or stop hosting. Restore keeps the
-current audience. Stopping breaks the link and keeps your source files. If a release fails,
-check the folder and its entry page, then retry. Refresh before changing an outdated row.
+**Open** and **Copy link** are beside each site that is online. **Manage** lets you rename it, set how long it stays online
+counted from now (up to 72 hours), change who can open it, update from Files, restore the previous version or stop
+hosting. An update and a restore keep the audience and the time already set. Updating or restoring an expired site brings it back for 12 hours. Stopping breaks the link and keeps your source files. If a release fails,
+check the folder and its entry page, then retry.
 
 The server stores the current and preceding releases in `sites.sqlite3`. It copies
 linked static assets and embeds dependencies so sandboxed pages can load without
@@ -398,7 +400,7 @@ took.
 
 To offer Spotify, configure the Spotify app's client ID on the host, register the site's
 /spotify/callback URL in the developer dashboard, and pass --spotify. Testers connect from
-**Connections** in the sidebar and play through their own Spotify devices. Development Mode apps also
+**Settings → Connections** and play through their own Spotify devices. Development Mode apps also
 require Spotify's tester allowlist. The site's audio preference is stored for the profile.
 
 ## Workspace files
@@ -409,7 +411,8 @@ and load separately so you can open a preview right away. Jarvis skips symbolic 
 and leaves incomplete totals unavailable. Use the arrow keys to move through the list. Select a
 file to open its preview beside the list on wider screens or in place of the list on phones.
 The tab keeps up to eight previews in memory and reuses them only for matching file
-revisions in the current listing. **Reload** clears them and checks for changes.
+revisions in the current listing. Opening the folder again, or returning to the browser tab after
+a while, checks for changes.
 Back restores the folder, filter and focused entry. Timestamps use your local clock.
 
 Markdown opens in **Preview**, which uses the same sanitized renderer as chat replies
@@ -477,7 +480,7 @@ omits the installer view. Deploy the folder and start the backend with --origin 
 --page <page origin>. Register the backend's /auth/callback, /auth/google/callback and
 /spotify/callback with the providers you enable. The backend answers the page's own requests (CORS with credentials) and no other
 site's. GET /api/status tells anyone whether Jarvis can answer, without naming the model or
-any profile. The sign-in page shows availability. Open **Diagnostics** in the sidebar or phone menu for model status and request counts.
+any profile. The sign-in page says so when Jarvis cannot be reached, is starting or cannot answer. Open **Settings → Diagnostics** for model status and request counts.
 A workspace request can fail even while the model is online.
 
 ## Terms of use
@@ -752,13 +755,14 @@ or open a shortcut. The shortcuts depend on the features available to your profi
 Sending a prompt moves the conversation to the newest message and follows the reply as it grows.
 Scroll up to pause; choose **Resume scrolling** or return to the bottom to follow again. The
 composer shows the context meter at the right on desktop after a chat starts. Open it
-to see tokens used and remaining, total capacity and the number of exchanges. Each bubble has a speaker label above it, **You** or **Jarvis**.
-Below the reply, the copy and playback row lines up with the Jarvis label. The same line shows when Jarvis
+to see tokens used and remaining, total capacity and the number of exchanges.
+Below the reply, the copy and playback row lines up with the reply. The same line shows when Jarvis
 finished and the measured speed in tokens per second. Today’s replies show the time without
 a date and include the total recorded thinking time, for example `9:20 PM · 91.2 TPS · Thought for 2.1s`.
 The buttons and timing stay on one line. On narrow screens, scroll the timing details sideways. Long thinking times include hours, for example `1h 2m 3s`. Hover over the time for the full date and elapsed time. Saved replies show only the figures
 recorded for that reply.
-Your prompts appear in blue bubbles on the right and replies in neutral bubbles on the left.
+Your prompts appear in blue bubbles on the right. Replies are plain text across the page, and screen readers
+name who speaks.
 Each message you sent ends with when you sent it (`6:45 AM` today, `Yesterday 6:45 AM`, then the
 date; hover for the full date) and its own copy button, at the bubble's bottom right. Messages
 saved before send times were kept show only the button. The thinking and timing lines read in the
@@ -775,7 +779,7 @@ While Jarvis replies, **Send** or Enter interrupts the reply in this chat and st
 new message ahead of anything waiting. An active tool finishes stopping first. This works
 with text, pictures or both. For hands-free speech, **Steer** adds your words to the running
 request at the next step. If the answer is already appearing, those words go first in the queue.
-**Queue** (Ctrl+Enter, or ⌘+Enter on a Mac) holds a message until the reply's text is done;
+**Queue** (Ctrl+Enter, or Cmd+Enter on a Mac) holds a message until the reply's text is done;
 queued messages are sent one at a time, in order, and with **Speak replies** on each one's reply is
 heard after the reply before it. **Send now** interrupts generation and puts only the
 selected message first. An active tool settles before that message starts. Web runs shell
@@ -853,7 +857,7 @@ reply. Your message goes next.`
 **Stop** from a tab or after a reload that did not
 start the run says `Nothing was running.` if the run had already ended. The page then asks the server
 which run is going, so the other chat's timer stops. When a run ends while the tab is
-hidden, the tab's title says so (`● Done · Jarvis Chat`).
+hidden, the tab's title says so (`Done · Jarvis Chat`).
 
 The working line says what is waited for. A request that has had no model turn yet reads
 `Waiting for the model: Jarvis is finishing a step for someone else`, and adds `N requests
@@ -876,7 +880,7 @@ before that was kept shows a guess from its words, marked `~`. Users can also ru
 (`POST /api/chats/compact`) between replies to fold earlier turns into a structured summary
 (keeping active tasks and touched files in the prompt) without removing visible turns from the chat.
 You can also choose **Compact** in **Context window**. On a phone, open **Chat options** to find it.
-During a reply, Enter queues the command. Ctrl+Enter (⌘+Enter on a Mac) or **Interrupt and compact**
+During a reply, Enter queues the command. Ctrl+Enter (Cmd+Enter on a Mac) or **Interrupt and compact**
 in the context panel stops the reply and compacts first. The page reports the outcome without
 displaying the private summary. Jarvis can still compact automatically.
 Set `auto_compact_percent` in `[chat]` to an integer from 1 to 100 (default 80).
@@ -894,9 +898,12 @@ When a long run clears old tool outputs to make room, Jarvis saves them in the w
 step log adds one line, such as `Compacted 118k to 22k tokens`. A run that was cut by a restart and
 picked up again adds a line saying so.
 
-The run's todo list shows above the working line as a compact checklist: the task being done is
-marked and reads as what Jarvis is doing (`Running the tests`), finished tasks are struck
-through, and folded it is one line (`2 of 5 done`). Reopening a chat shows the list the run left.
+The chat's newest todo list stays pinned above the message box, in view wherever you scroll, and
+leaves once it is finished and you send another message. Folded, it is one line: what Jarvis is doing
+(`Running the tests`), a ring and a count (`2 of 5`). Open, each finished task has a check and the
+one being done a filled dot. It starts open while a reply runs in a window with room for it, and folded on a phone;
+once you fold or open it, it stays that way until you reload the page. When a run ends with tasks left, the line names the next one
+(`Unfinished: Run the tests`). Reopening a chat shows the list the run left.
 A long run's step log keeps its newest 30 steps in view and folds older ones into groups
 (`40 earlier steps`) that open on a click, so hundreds of steps stay fast.
 
@@ -921,7 +928,7 @@ the tool's name and what it was called with, such as `Fetch(docs.python.org/3/wh
 the seconds it took, and a result line under it. A dot gives the outcome: green done, red failed,
 amber not run or not confirmed, grey and blinking while it runs. A command shows the first lines
 of its output and how many more there are. The line above the message box shows the current phase,
-elapsed time and tool count. Thinking time stays below the bubble until the local day changes.
+elapsed time and tool count. Thinking time stays below the reply until the local day changes.
 Open a group of successful file reads to inspect its individual results. A failure or uncertain
 outcome gets its own line. The chat displays only accepted answer text, never a provisional draft. When Jarvis can't answer because of the service
 (the model is down, or the page can't reach it), it says it is temporarily under maintenance and
@@ -993,8 +1000,8 @@ With the chat link in focus, Shift+F10 opens the same actions. Your title takes 
 
 The default Web personality describes how Jarvis helps with research, writing, code and sites
 in the signed-in workspace. Desktop settings are separate.
-Profile settings let each tester customize Jarvis's personality (up to 4,000 characters) and jump
-to **Speech** without losing an unsaved personality. The **Speech** tab lists the
+**Settings → Personality** lets each tester say how Jarvis talks to them (up to 4,000 characters).
+Closing Settings with an unsaved personality asks first. The **Speech** page lists the
 curated local Kokoro (American and British English) and BlueTTS v3 (Hebrew and English) voices
 with model and gender filters, instant pre-generated MP3 previews (`/voice-demos/<id>.mp3`,
 defaulting to `kokoro:af_heart`), and separate primary and language-fallback voice slots. Jarvis's
@@ -1003,11 +1010,11 @@ comes across, below every other rule, never as what it is. Earlier replies in a 
 as history; the model is told that replies made under an earlier personality don't bind it, so a
 chat carries on under the current settings.
 
-**Chat**, **Memory** and **Speech** appear on every profile. Profiles with a workspace
-also have **Files** and **Sites**. Find **Artifacts** inside **Files**. On phones, the tabs move from
-the bottom bar into the side menu when you open a conversation. The menu also holds recent
-chats and account controls. Tap the conversation
-title to read it in full. In **Speech**, turn on **Speak replies** for this device.
+The sidebar lists the pages above your recent chats: **Memory** and **Speech** on every profile,
+**Files** and **Sites** with a workspace, and **Whitelist** and **Usage** for the owner. Find
+**Artifacts** inside **Files**. Below 1024 pixels wide the sidebar is closed and the menu button, at the top
+left of every page, opens it. On a desktop, **Hide sidebar** beside the name closes it, and the browser remembers that. **Settings** and
+sign-out are in the menu under your name. In **Speech**, turn on **Speak replies** for this device.
 Switching views keeps unsaved voice choices. The old `?view=voices` address still works.
 
 Back, Forward and reload restore the current destination. File and artifact paths appear
@@ -1023,12 +1030,11 @@ Charts support tap-to-inspect tooltips and
 stacked legends on narrow viewports, while tables and diagrams scroll horizontally without
 breaking cell text.
 
-**Accessibility** in the sidebar controls theme (System, Dark, Light), text size, response
-delivery (**Streamed** word-by-word or **Blocks** section-by-section, also `/display`), how to handle
-hands-free follow-ups (**Steer** to add to the reply by default, or **Queue** to send after it), the
-**Time format** for messages, file changes, sites and refresh times (**12-hour**, `4:54 PM`, by default, or **24-hour**,
-`16:54`), higher contrast, reduced motion, relaxed reading spacing, always-underlined content links, and opt-in
-**Browser notifications** for replies that finish in a background tab. While a prompt runs, the
+**Settings → Appearance** has the theme (System, Light, Dark), text size, higher contrast, reduced
+motion, wider line spacing in replies and always-underlined links. **Settings → Chat** has how replies
+appear (**Streamed** word by word or **Blocks** a section at a time, also `/display`), what speaking during
+a reply does (**Steer** joins the reply, the default, or **Queue** waits for it), the clock for the times on the
+page (`4:54 PM` by default, or `16:54`) and opt-in notifications for replies that finish in a background tab. While a prompt runs, the
 browser tab title and favicon update to show progress and mark unread replies. The message field follows the direction of your text.
 When a draft wraps, it fills the width above the buttons. Select the name and effort level below a wrapped draft, such as **Jarvis High**, to open **Chat options**. The **+** button on the left attaches
 an image when the model supports images. The attachment and voice controls stay visible when available.
@@ -1037,18 +1043,21 @@ A draft or attachment shows **Send**. Clearing the box shows
 **Stop** if Jarvis is working and neither button otherwise. Press Enter or the Send key on the phone keyboard to send a message.
 Shift+Enter inserts a new line.
 
-If Jarvis Chat can’t connect, check your connection and choose **Try again**.
-Use **Refresh** on Usage or Devices to see changes made from another computer.
+If Jarvis Chat can’t connect, check your connection and choose **Try again**. A chat that cannot be loaded stays
+open with what was already shown of it, takes no messages, and loads by itself when the connection returns. Opening
+a chat again goes back to where you were reading, unless it has new messages or the page was reloaded.
+Files, Sites, Memory, Whitelist and Usage load again when you return to the tab after 15 seconds or
+more, so changes made on another computer show without a refresh button.
 
-When a newer version of the page is published, a notice under the header says **A new version is
+When a newer version of the page is published, a notice at the top of the page says **A new version is
 ready.** without moving the page. **Reload** loads it and puts back the message you were writing,
 attached images included; the cross dismisses the notice until the next reload.
 
 The browser UI source lives in `webchat-ui/` (React, TypeScript, Tailwind CSS, Vite, managed
 with Bun) and builds into `packages/jarvis-host/src/jarvis_host/webchat/ui/` via `bun run --cwd webchat-ui build`.
 
-**Diagnostics** shows the model and its state, the line and the profile's place in it, whether
-speech is available (the speech-to-text model without host paths, the speech server's, with this PC's beneath it as the fallback; and spoken replies as Speech), the PC's processor and graphics card by name with their load, workspace
+**Settings → Diagnostics** shows the model and its state, the line and the profile's place in it, whether
+speech is available (the speech-to-text model without host paths, the speech server's, with this PC's beneath it as the fallback; and spoken replies as Speaking), the PC's processor and graphics card by name with their load, workspace
 use, the timings of the profile's last reply, the version and what is recorded. It never shows paths, keys or other profiles.
 
 ## Rename or edit a workspace file

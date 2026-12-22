@@ -2,7 +2,8 @@ import { Check, Copy, LoaderCircle, Play, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
-const control = "grid size-9 place-items-center rounded-lg text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring [@media(pointer:coarse)]:size-11";
+// The buttons touch, so the icons keep one distance and the whole strip can be pressed.
+const control = "grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:h-11 pointer-coarse:w-10";
 
 /** Copy `content` to the clipboard and keep a short spoken notice; `what` names it ("Reply", "Message"). */
 export function useReplyCopy(content: string, what = "Reply") {
@@ -34,7 +35,7 @@ export function ReplyActions({ label, copied, onCopy, copyLabel = "Copy reply", 
 }) {
   const playLabel = loading ? "Loading reply audio" : playing ? "Stop reply audio" : "Play reply aloud";
   return (
-    <div role="group" aria-label={label} className="flex shrink-0 items-center gap-0.5">
+    <div role="group" aria-label={label} className="flex shrink-0 items-center">
       <button type="button" aria-label={copyLabel} title={copied ? "Copied" : copyLabel} onClick={onCopy} className={control}>
         {copied ? <Check className="size-4 text-ok" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
       </button>

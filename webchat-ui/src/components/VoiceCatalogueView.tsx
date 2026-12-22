@@ -14,7 +14,6 @@ type AssignSlot = "primary" | "fallback";
 interface VoiceSection {
   key: string;
   title: string;
-  subtitle: string;
   engine: "kokoro" | "bluetts" | "pockettts" | "other";
   voices: VoiceInfo[];
 }
@@ -119,35 +118,30 @@ function buildSections(all: VoiceInfo[], keepIds: string[]): VoiceSection[] {
     {
       key: "kokoro-us",
       title: "Kokoro · American",
-      subtitle: "English · 24 kHz",
       engine: "kokoro",
       voices: [],
     },
     {
       key: "kokoro-uk",
       title: "Kokoro · British",
-      subtitle: "English · 24 kHz",
       engine: "kokoro",
       voices: [],
     },
     {
       key: "pockettts",
       title: "Pocket TTS · Custom voices",
-      subtitle: "24 kHz · English",
       engine: "pockettts",
       voices: [],
     },
     {
       key: "bluetts",
       title: "BlueTTS v3 · Hebrew & English",
-      subtitle: "44.1 kHz · Bilingual",
       engine: "bluetts",
       voices: [],
     },
     {
       key: "custom",
       title: "Other voices",
-      subtitle: "Installed",
       engine: "other",
       voices: [],
     },
@@ -316,7 +310,7 @@ export function VoiceCatalogueView({
           "inline-grid size-9 shrink-0 cursor-pointer place-items-center rounded-full border pointer-coarse:size-11 transition-[color,background-color,border-color,transform] duration-150 motion-safe:active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60",
           isPlaying
             ? "border-accent-border bg-primary text-primary-foreground shadow-xs"
-            : "border-border bg-surface text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
+            : "border-transparent bg-hover text-muted-foreground hover:bg-active hover:text-foreground",
         )}
       >
         {isLoading ? (
@@ -345,7 +339,7 @@ export function VoiceCatalogueView({
   if (!data) {
     return (
       <section aria-label="Speech" className="min-h-0 flex-1 overflow-y-auto bg-surface">
-        <div className="mx-auto w-full max-w-[58rem] px-3.5 py-4 sm:px-6 sm:py-6 lg:px-8">
+        <div className="page-column grid gap-4">
           {speechControl}
           {profileError ? (
             <ProfileLoadNotice error={profileError} stale={false} onRetry={onRetry} />
@@ -371,8 +365,7 @@ export function VoiceCatalogueView({
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div
           className={cn(
-            "mx-auto flex w-full max-w-[58rem] flex-col gap-4 px-3.5 py-4 sm:gap-5 sm:px-6 sm:py-6 lg:px-8",
-            "pb-5",
+            "page-column flex flex-col gap-4 sm:gap-5",
           )}
         >
           {speechControl}
@@ -390,7 +383,7 @@ export function VoiceCatalogueView({
             <div
               className={cn(
                 "flex min-w-0 flex-wrap items-center gap-1 rounded-xl border transition-colors sm:pe-2",
-                slot === "primary" ? "border-foreground/60 bg-subtle" : "border-border hover:bg-hover",
+                slot === "primary" ? "border-border-strong bg-active" : "border-border hover:bg-hover",
               )}
             >
               <button
@@ -419,7 +412,7 @@ export function VoiceCatalogueView({
             <div
               className={cn(
                 "flex min-w-0 flex-wrap items-center gap-1 rounded-xl border transition-colors sm:pe-2",
-                slot === "fallback" ? "border-foreground/60 bg-subtle" : "border-border hover:bg-hover",
+                slot === "fallback" ? "border-border-strong bg-active" : "border-border hover:bg-hover",
               )}
             >
               <button
@@ -453,7 +446,7 @@ export function VoiceCatalogueView({
                       setDraft({ primary, fallback: "" });
                       setErrorText("");
                     }}
-                    className="hit-expand inline-grid size-9 cursor-pointer place-items-center rounded-full border border-border bg-surface text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
+                    className="inline-grid size-9 cursor-pointer place-items-center rounded-full bg-hover text-muted-foreground transition-colors pointer-coarse:size-11 hover:bg-active hover:text-foreground"
                   >
                     <RotateCcw className="size-3.5" aria-hidden="true" />
                   </button>
@@ -467,7 +460,7 @@ export function VoiceCatalogueView({
             <label className="min-w-0 flex-1 sm:flex-none">
               <span className="sr-only">Filter voices by model</span>
               <select value={engineFilter} onChange={event => setEngineFilter(event.target.value as EngineFilter)}
-                className="jarvis-field min-h-10 w-full rounded-lg border px-2 text-base sm:text-sm pointer-coarse:min-h-11">
+                className="setting-select w-full">
                 <option value="all">All models</option>
                 {allSections.some(section => section.engine === "kokoro") && <option value="kokoro">Kokoro</option>}
                 {hasPocketTTS && <option value="pockettts">Pocket TTS</option>}
@@ -477,7 +470,7 @@ export function VoiceCatalogueView({
             <label className="min-w-0 flex-1 sm:flex-none">
               <span className="sr-only">Filter voices by gender</span>
               <select value={genderFilter} onChange={event => setGenderFilter(event.target.value as GenderFilter)}
-                className="jarvis-field min-h-10 w-full rounded-lg border px-2 text-base sm:text-sm pointer-coarse:min-h-11">
+                className="setting-select w-full">
                 <option value="all">All genders</option>
                 <option value="female">Female</option>
                 <option value="male">Male</option>
@@ -500,7 +493,7 @@ export function VoiceCatalogueView({
               className={cn(
                 "flex min-h-14 w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border px-3.5 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring sm:rounded-xl",
                 fallback === ""
-                  ? "border-info-border bg-elevated shadow-xs"
+                  ? "border-border-strong bg-subtle"
                   : "border-border bg-subtle hover:border-border-strong hover:bg-hover",
               )}
             >
@@ -510,7 +503,7 @@ export function VoiceCatalogueView({
                   className={cn(
                     "mt-0.5 inline-grid size-5 shrink-0 place-items-center rounded-full border sm:mt-0 sm:size-4",
                     fallback === ""
-                      ? "border-info bg-info text-primary-foreground"
+                      ? "border-primary bg-primary text-primary-foreground"
                       : "border-border-strong bg-surface",
                   )}
                 >
@@ -542,9 +535,9 @@ export function VoiceCatalogueView({
               {filteredSections.map((section) => (
                 <div key={section.key} className="grid gap-2.5">
                   <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-1 sm:px-0.5">
-                    <h2 className="m-0 font-display text-[0.875rem] font-semibold tracking-[-0.01em] text-foreground">{section.title}</h2>
+                    <h2 className="setting-group mb-0">{section.title}</h2>
                     <span className="text-xs tabular-nums text-muted-foreground">
-                      {section.subtitle} · {section.voices.length}
+                      {section.voices.length} {section.voices.length === 1 ? "voice" : "voices"}
                     </span>
                   </div>
 
@@ -557,7 +550,6 @@ export function VoiceCatalogueView({
                       const isFallback = fallback === v.id;
                       const isSelectedForSlot = slot === "primary" ? isPrimary : isFallback;
                       const lockedAsPrimary = slot === "fallback" && isPrimary;
-                      const engine = voiceEngineOf(v);
                       const gender = voiceGenderOf(v);
                       const genderLabel = gender === "female" ? "Female" : gender === "male" ? "Male" : "";
                       const description = cleanAbout(v.about);
@@ -568,7 +560,7 @@ export function VoiceCatalogueView({
                           key={v.id}
                           className={cn(
                             "flex min-w-0 items-center gap-3 rounded-xl border ps-3 pe-1 transition-colors",
-                            isSelectedForSlot ? "border-foreground/50 bg-subtle" : "border-border hover:bg-subtle",
+                            isSelectedForSlot ? "border-transparent bg-subtle" : "border-transparent hover:bg-subtle",
                           )}
                         >
                           {renderPreviewButton(v)}
@@ -590,18 +582,8 @@ export function VoiceCatalogueView({
                                 <strong className="wrap-anywhere text-[0.95rem] font-semibold text-foreground">
                                   {v.name}
                                 </strong>
-                                {isPrimary ? (
-                                  <span className="shrink-0 rounded-full border border-accent-border bg-accent-tint px-1.5 py-0.5 text-xs font-semibold leading-none text-foreground">
-                                    Primary
-                                  </span>
-                                ) : isFallback ? (
-                                  <span className="shrink-0 rounded-full border border-info-border bg-info-tint px-1.5 py-0.5 text-xs font-semibold leading-none text-info">
-                                    Fallback
-                                  </span>
-                                ) : engine === "bluetts" ? (
-                                  <span className="shrink-0 rounded-full border border-info-border bg-info-tint px-1.5 py-0.5 text-xs font-medium leading-none text-info">
-                                    עברית + EN
-                                  </span>
+                                {isPrimary || isFallback ? (
+                                  <span className="shrink-0 text-xs text-muted-foreground">{isPrimary ? "Primary" : "Fallback"}</span>
                                 ) : null}
                               </div>
                               {subtitleParts ? (
@@ -623,7 +605,7 @@ export function VoiceCatalogueView({
                                 isPrimary
                                   ? "border-primary bg-primary text-primary-foreground"
                                   : isFallback
-                                    ? "border-info bg-info text-primary-foreground"
+                                    ? "border-primary bg-primary text-primary-foreground"
                                     : "border-border-strong bg-surface",
                               )}
                             >
@@ -647,7 +629,7 @@ export function VoiceCatalogueView({
       {/* Sticky floating unsaved-changes action bar (reachable from anywhere in the list on mobile & desktop) */}
       {showFloatingBar ? (
         <div className="max-h-[45%] shrink-0 overflow-y-auto border-t border-border bg-elevated px-3.5 py-2.5 sm:px-6">
-          <div className="mx-auto flex w-full max-w-[58rem] flex-wrap items-center justify-between gap-2.5">
+          <div className="mx-auto flex w-full max-w-[51rem] flex-wrap items-center justify-between gap-2.5">
             <div className="min-w-0 basis-full sm:flex-1">
               {errorText ? (
                 <span role="alert" className="block wrap-anywhere text-xs font-medium text-error-text">
@@ -658,7 +640,7 @@ export function VoiceCatalogueView({
                   <span className="font-semibold text-foreground">Unsaved changes</span>
                   <span className="truncate text-muted-foreground">
                     {primaryObj ? primaryObj.name : "Unavailable"} ·{" "}
-                    {fallbackObj ? fallbackObj.name : "Auto fallback"}
+                    {fallbackObj ? fallbackObj.name : "Automatic"}
                   </span>
                 </div>
               )}

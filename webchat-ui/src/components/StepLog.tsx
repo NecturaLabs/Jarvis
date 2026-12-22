@@ -4,6 +4,7 @@ import { isActivityNote, STEP_RESULT, stepName } from "@/lib/operationActivity";
 import { formatDuration, languageDir, replyLabels, type ReplyLanguage } from "@/lib/replyLanguage";
 import { MODEL_BUSY_AFTER_MS, MODEL_BUSY_NOTE, elapsedWords, waitingLine } from "@/lib/runWords";
 import { foldCalls, groupLabel, type StepGroup } from "@/lib/stepFolding";
+import { copyLabel, useCopy } from "@/lib/useCopy";
 import { cn } from "@/lib/utils";
 import type { StepItem } from "@/types";
 
@@ -30,21 +31,15 @@ function secondsText(value: number | undefined): string {
 }
 
 function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false);
+  const { state, copied, copy } = useCopy();
   return (
     <button
       type="button"
       aria-label={`Copy ${label.toLowerCase()}`}
-      onClick={() => {
-        if (!navigator.clipboard?.writeText) return;
-        void navigator.clipboard.writeText(text).then(() => {
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 1500);
-        }, () => undefined);
-      }}
+      onClick={() => copy(text)}
     >
       {copied ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
-      {copied ? "Copied" : "Copy"}
+      {copyLabel(state)}
     </button>
   );
 }
@@ -103,6 +98,7 @@ const Call = memo(function Call({ step }: { step: StepItem }) {
         {(peek || (result !== status && !result.startsWith(`${status}:`))) ? (
           <span className="sr-only">{status}</span>
         ) : null}
+        {step.status === "failed" ? <span className="step-failed" aria-hidden="true">Failed</span> : null}
         {step.seconds !== undefined ? <span className="step-time">{secondsText(step.seconds)}</span> : null}
       </span>
       <span className="step-result">
@@ -256,12 +252,11 @@ export interface LiveRun {
 }
 
 /** Keep the activity line in reach even when the reader scrolls up. */
-export function RunStatus({ live, stepRunning, lang = "en", calls = 0, hasGroup, phase, reduceMotion }: {
+export function RunStatus({ live, stepRunning, lang = "en", calls = 0, phase, reduceMotion }: {
   live: LiveRun;
   stepRunning: boolean;
   lang?: ReplyLanguage;
   calls?: number;
-  hasGroup?: boolean;
   phase?: string;
   reduceMotion?: boolean;
 }) {
@@ -280,9 +275,8 @@ export function RunStatus({ live, stepRunning, lang = "en", calls = 0, hasGroup,
       <span role="status" className="min-w-0 text-sm font-medium" dir="auto" lang={localized ? lang : "en"}>{label}</span>
       <span className="inline-flex shrink-0 items-center gap-2 text-xs tabular-nums">
         <span aria-hidden="true">{elapsedWords(worked)}</span>
-        {calls > 0 && <span className="hidden border-s border-border-strong ps-2 min-[360px]:inline">{`${calls} ${calls === 1 ? "call" : "calls"}`}</span>}
+        {calls > 0 && <span className="hidden border-s border-border-strong ps-2 min-[360px]:inline">{`${calls} ${calls === 1 ? "step" : "steps"}`}</span>}
       </span>
-      {hasGroup && worked % 30 >= 20 && <span className="ms-auto hidden text-xs md:inline">Choose Show all to inspect grouped reads</span>}
     </div>
   );
 }

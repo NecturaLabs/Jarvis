@@ -58,7 +58,7 @@ export function FileBrowser({ layout, onLayoutChange, folder, entries, truncated
           <Search aria-hidden="true" className="pointer-events-none absolute start-2.5 text-muted-foreground" />
           <input ref={search} type="search" value={query} onChange={e => setQuery(e.target.value)}
             aria-label="Search this folder" placeholder="Search" autoComplete="off" spellCheck={false}
-            className="jarvis-field min-h-9 w-full rounded-lg border pe-2 ps-8 text-base sm:text-sm" />
+            className="jarvis-field min-h-9 w-full rounded-lg border pe-2 ps-8 text-base sm:text-sm pointer-coarse:min-h-11" />
         </label>
         <label className="file-order relative flex items-center">
           <ArrowUpDown aria-hidden="true" className="pointer-events-none absolute start-2.5" />

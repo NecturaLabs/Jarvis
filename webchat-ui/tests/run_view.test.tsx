@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RunStatus, StepLog } from "../src/components/StepLog";
 import { TodoList } from "../src/components/TodoList";
-import { replyTodos, runTodos } from "../src/lib/todos";
+import { pinnedTodos } from "../src/lib/todos";
 import { compactionNote, resumedNote } from "../src/lib/operationActivity";
 import { GROUP_STEPS, RECENT_STEPS } from "../src/lib/stepFolding";
 import type { StepItem, TodoItem } from "../src/types";
@@ -113,31 +113,39 @@ describe("the todo list", () => {
     { content: "Run the tests", status: "pending" },
   ];
 
+  const line = (html: string) => html.match(/<span class="todo-now">(.*?)<\/span>/)?.[1];
+
   test("says how far it has got and what is being done, in one line", () => {
-    const html = renderToStaticMarkup(<TodoList todos={todos} />);
-    expect(html).toContain("1 of 3 done");
-    expect(html).toContain('<span class="todo-now" dir="auto">Writing the fix</span>');
+    const html = renderToStaticMarkup(<TodoList todos={todos} live />);
+    expect(html).toContain('1 of 3<span class="sr-only"> done</span>');
+    expect(line(html)).toBe("<bdi>Writing the fix</bdi>");
   });
 
-  test("marks the current task, strikes the done ones through in the stylesheet, and tells a screen reader each state", () => {
-    const html = renderToStaticMarkup(<TodoList todos={todos} />);
+  test("marks the current task and tells a screen reader each state", () => {
+    const html = renderToStaticMarkup(<TodoList todos={todos} live />);
     expect(html).toContain('data-status="in_progress" aria-current="step"');
     expect(html).toContain('data-status="completed"');
     expect(html).toContain(", done");
     expect(html).toContain(", in progress");
     expect(html).toContain(", to do");
-    const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
-    expect(css).toMatch(/\.todo-list li\[data-status="completed"\] \.todo-text[^}]*line-through/);
   });
 
-  test("a running reply's list is docked above the message box, and back in the reply once it ends", () => {
+  test("a run that ended with tasks left shows none of them as being done", () => {
+    const html = renderToStaticMarkup(<TodoList todos={todos} />);
+    expect(line(html)).toBe("Unfinished: <bdi>Write the fix</bdi>");
+    expect(html).not.toContain("Writing the fix");
+    expect(html).not.toContain("in_progress");
+    expect(html).not.toContain("aria-current");
+    expect(html).not.toContain(", in progress");
+    expect(line(renderToStaticMarkup(<TodoList todos={[todos[0]]} />))).toBe("All done");
+  });
+
+  test("the list is docked above the message box while the reply runs and after it ends", () => {
     const running = { streaming: true, todos };
     const finished = { streaming: false, todos };
-    expect(runTodos([finished, running])).toBe(todos);
-    expect(replyTodos(running)).toBeUndefined();
-    expect(runTodos([finished])).toBeUndefined();
-    expect(replyTodos(finished)).toBe(todos);
-    expect(runTodos([{ streaming: true, todos: [] }])).toBeUndefined();
+    expect(pinnedTodos([finished, running])).toBe(running);
+    expect(pinnedTodos([finished])).toBe(finished);
+    expect(pinnedTodos([{ streaming: true, todos: [] }])).toBeUndefined();
     const html = renderToStaticMarkup(<TodoList todos={todos} live docked />);
     expect(html).toContain('class="todo-list todo-dock"');
     expect(html).toContain(" open=");

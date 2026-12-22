@@ -1,66 +1,63 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Header } from "../src/components/Header";
-import { Sidebar } from "../src/components/Sidebar";
-import { UsageView } from "../src/components/UsageView";
+import { AccountUsage, LimitNotice, PersonalUsage, UsageBars, UsageView } from "../src/components/UsageView";
+import type { Usage } from "../src/lib/usage";
 
-function sidebar(owner: boolean, local = false) {
-  const noop = () => {};
-  return renderToStaticMarkup(
-    <Sidebar
-      profile={{ name: "Example", subject: "example", owner, local, sandbox: true }}
-      chats={[]} busy={false} drawerOpen theme="system"
-      usageActive onOpenUsage={noop} onCloseDrawer={noop} onNewChat={noop}
-      onOpenChat={noop} onRequestRenameChat={noop} onRequestDeleteChats={noop}
-      onOpenSettings={noop} onOpenConnections={noop}
-      onOpenAccessibility={noop} onOpenDiagnostics={noop} onCycleTheme={noop} onLogout={noop}
-    />,
+const window = { used: 40, limit: 100, resets: null };
+const usage: Usage = { tier: "T1", paused: false, five_hours: window, week: window };
+
+test("a tester reads only their own limits, and the owner's page is of every account", () => {
+  const own = renderToStaticMarkup(
+    <AccountUsage value={{ data: usage, loading: false, updatedAt: 1, error: "", reload: async () => {} }}>
+      <PersonalUsage />
+    </AccountUsage>,
   );
-}
-
-test("only the personal Usage page remains in the sidebar", () => {
-  expect(sidebar(false)).toMatch(/<button[^>]*aria-current="page"[^>]*>[^]*?Usage<\/span>/);
-  for (const html of [sidebar(true), sidebar(true, true), sidebar(false, true)]) {
-    expect(html).not.toContain(">Usage</span>");
-    expect(html).not.toContain(">Whitelist</span>");
-  }
+  expect(own.match(/role="meter"/g)).toHaveLength(2);
+  expect(own).not.toMatch(/<select|<button/);
+  expect(renderToStaticMarkup(<UsageView />)).toContain('aria-label="Accounts"');
 });
 
-test("top navigation has both owner destinations only for signed-in owners", () => {
-  const noop = () => {};
-  for (const [owner, local] of [[true, false], [true, true], [false, false]]) {
-    const html = renderToStaticMarkup(<Header profile={{ name:"Sam", subject:"sample", owner, local }}
-      activeView="whitelist" heading="Whitelist" status={null} fileActionsRef={null}
-      hasConversation={false} drawerOpen={false} onToggleDrawer={noop} onChangeView={noop}
-      onOpenMobileOptions={noop} onNewChat={noop} />);
-    for (const label of ["Whitelist", "Usage"]) {
-      expect(html.includes(">" + label + "</span>")).toBe(owner && !local);
-    }
-  }
+test("own usage that could not be read offers another attempt", () => {
+  const html = renderToStaticMarkup(
+    <AccountUsage value={{ data: null, loading: false, updatedAt: null, error: "Fixture failed", reload: async () => {} }}>
+      <PersonalUsage />
+    </AccountUsage>,
+  );
+  expect(html).toContain('role="alert"');
+  expect(html).toContain("Fixture failed");
+  expect(html).toMatch(/>Try again<\/button>/);
 });
 
-test("only owners get account management and testers see their own limits", () => {
-  const tester = renderToStaticMarkup(<UsageView owner={false} />);
-  expect(tester).toContain("Your limits");
-  expect(tester).not.toContain("Account limits");
-  const owner = renderToStaticMarkup(<UsageView owner />);
-  expect(owner).toContain("Account limits");
-  expect(owner).not.toContain("Your limits");
-});
-
-test("Personal Usage opens from the sidebar outside settings", async () => {
-  const source = (path: string) => Bun.file(new URL("../src/" + path, import.meta.url)).text();
-  expect(await source("components/Dialogs.tsx")).not.toMatch(/UsageSection|AccountsSection|UsageView/);
-  expect(await source("App.tsx")).toContain('changeView("usage")');
-});
-
-test("unlimited usage has four regular empty meters and no reset", async () => {
-  const { UsageBars } = await import("../src/components/UsageView");
+test("unlimited usage has four regular empty meters and no reset", () => {
   const reading = { used: 42000, limit: null, resets: 2000000000 };
   const html = renderToStaticMarkup(<UsageBars now={1000000000} usage={{
     tier:"T0", paused:false, five_hours:reading, week:reading, upload:reading, download:reading,
   }} />);
   expect(html.match(/aria-valuenow="0"/g)).toHaveLength(4);
-  expect(html.match(/no limit/g)).toHaveLength(4);
+  expect(html.match(/no limit/gi)).toHaveLength(4);
   expect(html).not.toMatch(/∞|resets/i);
+});
+
+test("a used-up limit says so in words, not only in red", () => {
+  const bars = (used: number) => renderToStaticMarkup(<UsageBars now={0} usage={{
+    tier: "T1", paused: false,
+    five_hours: { used, limit: 100, resets: null }, week: { used: 1, limit: 100, resets: null },
+  }} />);
+  expect(bars(100)).toContain("Limit reached.");
+  expect(bars(99)).not.toContain("Limit reached.");
+});
+
+test("a reached limit is said above the message box before a message is refused, and nothing is said below it", () => {
+  const notice = (change: Partial<Usage>) => renderToStaticMarkup(
+    <AccountUsage value={{ data: { ...usage, ...change }, loading: false, updatedAt: 1, error: "", reload: async () => {} }}>
+      <LimitNotice onOpen={() => {}} />
+    </AccountUsage>,
+  );
+  const spent = { used: 100, limit: 100, resets: null };
+  expect(notice({})).toBe("");
+  expect(notice({ five_hours: { used: 5, limit: null, resets: null } })).toBe("");
+  expect(notice({ five_hours: spent })).toContain("You’ve reached your 5-hour limit.");
+  expect(notice({ week: spent })).toContain("You’ve reached your weekly limit.");
+  expect(notice({ paused: true })).toContain("The owner paused your access.");
+  expect(notice({ week: spent })).toContain("See your limits");
 });

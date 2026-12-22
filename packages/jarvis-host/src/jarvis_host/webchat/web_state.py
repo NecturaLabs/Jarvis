@@ -144,9 +144,7 @@ class WebTurn:
     mode: str = "normal"  # Read legacy mode records without switching.
     images: list[Picture] = field(default_factory=list[Picture])
     steps: StepTrace = field(default_factory=StepTrace)
-    todos: list[dict[str, str]] = field(
-        default_factory=list[dict[str, str]]
-    )  # the list it ends with
+    todos: list[dict[str, str]] | None = None  # the list it ends with; None when it wrote none
     memory: dict[str, Any] | None = None  # the turn the worker kept (`turn_memory`)
     prior_summary: dict[str, Any] | None = None  # persisted cross-turn summary loaded before turn
     summary: dict[str, Any] | None = None  # updated cross-turn summary from the worker

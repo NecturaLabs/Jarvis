@@ -27,12 +27,11 @@ export function InstallClient({ origin = SITE, gateway = API }: { origin?: strin
   if (!command || !isHttpsOrigin(gateway)) return null;
   return (
     <section aria-label="Install CLI & ACP" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-      <div className="mx-auto w-full max-w-[48rem] px-6 py-8 sm:py-12">
-        <h2 className="font-display text-2xl font-semibold tracking-tight">Install CLI &amp; ACP</h2>
-        <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          One installation connects your terminal and editor to your Jarvis account.
+      <div className="page-column pb-10">
+        <p className="text-sm leading-6 text-muted-foreground">
+          Use Jarvis in your terminal, and in any editor that supports ACP, with the same account.
         </p>
-        <ol aria-label="Installation steps" className="mt-7 grid gap-7">
+        <ol aria-label="Installation steps" className="mt-6 grid gap-7">
           <Step number={1} heading="Choose your system">
             <div role="group" aria-label="Operating system" className="inline-flex rounded-xl border border-border bg-subtle p-1">
               {["macOS / Linux", "Windows"].map((label, index) => (
@@ -54,7 +53,7 @@ export function InstallClient({ origin = SITE, gateway = API }: { origin?: strin
           </Step>
           <Step number={3} heading="Connect your account">
             <p>Open a new terminal in your project folder and run the command below.
-              The first time you sign in, follow the link and approve the matching code.</p>
+              The first time you sign in, follow the link and choose Allow if the code matches.</p>
             <InstallLine command="jarvis" label="terminal command" />
             <p className="mt-5">In an ACP editor, use this as the agent command.</p>
             <InstallLine command="jarvis acp" label="editor command" />
@@ -70,7 +69,7 @@ function Step({ number, heading, children }: { number: number; heading: string; 
     <li className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 text-sm leading-6 text-muted-foreground">
       <span aria-hidden="true" className="grid size-7 place-items-center rounded-full bg-hover font-medium text-foreground">{number}</span>
       <div>
-        <h3 className="mb-2 text-base font-semibold leading-7 text-foreground">{heading}</h3>
+        <h2 className="mb-2 text-base font-semibold leading-7 text-foreground">{heading}</h2>
         {children}
       </div>
     </li>

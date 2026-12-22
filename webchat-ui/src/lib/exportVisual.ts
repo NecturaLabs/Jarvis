@@ -47,7 +47,7 @@ export function serializeThemedSvg(svg: SVGSVGElement): { markup: string; width:
 
   // Add explicit opaque background rect matching current surface so exported files are readable anywhere.
   const rootStyle = window.getComputedStyle(document.documentElement);
-  const surface = rootStyle.getPropertyValue("--surface").trim() || "#151619";
+  const surface = rootStyle.getPropertyValue("--surface").trim() || "#171614";
   const bg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
   bg.setAttribute("x", "0");
   bg.setAttribute("y", "0");

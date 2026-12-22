@@ -1,5 +1,4 @@
 import * as React from "react";
-import { Laptop } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -9,7 +8,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ConfirmAction } from "@/components/ui/confirm-action";
-import { RefreshControls } from "@/components/ui/refresh-controls";
+import { LoadError } from "@/components/ui/load-error";
 import { call } from "@/lib/api";
 import { useRefreshable, useVisibleClock } from "@/lib/refreshable";
 import {
@@ -41,7 +40,7 @@ async function loadDevices(signal: AbortSignal): Promise<Device[]> {
 
 /** The computers signed in with `jarvis login`, each with a button that signs it out. */
 export function DevicesSection() {
-  const { data: devices, replace, loading, updatedAt, error, reload } = useRefreshable(loadDevices, "Couldn’t load your computers.");
+  const { data: devices, replace, loading, error, reload } = useRefreshable(loadDevices, "Couldn’t load your computers.");
   const [actionError, setActionError] = React.useState<{ id: string; text: string } | null>(null);
   const [busy, setBusy] = React.useState("");
   const titleRef = React.useRef<HTMLHeadingElement>(null);
@@ -62,27 +61,18 @@ export function DevicesSection() {
   };
 
   return (
-    <section aria-labelledby="devices-title" className="mt-3.5 overflow-hidden rounded-xl border border-border bg-subtle">
-      <div className="grid gap-2 border-b border-border bg-surface/60 px-4 py-3">
-        <h3 ref={titleRef} tabIndex={-1} id="devices-title" className="text-xs font-semibold text-muted-foreground">
-          Devices
-        </h3>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          Linked computers share this account’s usage limits.
-        </p>
-        <RefreshControls loading={loading} error={error} updatedAt={updatedAt}
-          disabled={Boolean(busy)} reload={() => void reload()} />
-      </div>
+    <section aria-labelledby="devices-title" className="mt-6">
+      <h4 ref={titleRef} tabIndex={-1} id="devices-title" className="setting-group">Computers</h4>
+      {error ? <LoadError text={error} retrying={loading} onRetry={() => void reload()} /> : null}
       {devices === null ? null : devices.length === 0 ? (
-        <p className="px-4 py-3 text-sm text-muted-foreground">No computer is signed in.</p>
+        <p className="setting-about">No computer is signed in to this account.</p>
       ) : (
         <ul className="divide-y divide-border">
           {devices.map((device) => {
             const target = describeDevice(device);
             return (
-              <li key={device.id} className="grid gap-2 px-4 py-3">
+              <li key={device.id} className="grid gap-2 py-3">
                 <div className="flex flex-wrap items-center gap-3">
-                  <Laptop aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
                   <div className="min-w-0 flex-1 basis-36">
                     <p className="text-sm font-medium wrap-anywhere">{target}</p>
                     <p className="text-xs text-muted-foreground">Last used {seenWords(device.seen, now)}</p>
@@ -91,7 +81,7 @@ export function DevicesSection() {
                     label="Sign out"
                     target={target}
                     title={`Sign out ${target}?`}
-                    consequence="This computer will lose access to Jarvis until it’s linked again. You’ll stay signed in on the web."
+                    consequence="This computer will lose access to Jarvis until you sign it in again. You’ll stay signed in on the web."
                     disabled={Boolean(busy) || loading}
                     onConfirm={() => void signOut(device.id)}
                   />
@@ -221,9 +211,6 @@ export function DeviceApprovalDialog({
             {waiting ? (
               <div className="rounded-lg border border-border bg-subtle px-3 py-2 text-sm">
                 <p className="font-medium">{describeDevice(waiting.device)}</p>
-                <p className="text-xs text-muted-foreground">
-                  Check that this is the computer in front of you before you allow it.
-                </p>
               </div>
             ) : null}
             {error ? (

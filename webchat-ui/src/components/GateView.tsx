@@ -1,11 +1,10 @@
 import * as React from "react";
-import { Accessibility, Contrast, Moon, Sun } from "lucide-react";
+import { Contrast } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { API } from "@/lib/api";
 import { failureText } from "@/lib/connection";
-import type { ThemeMode } from "@/types";
 
 export type GateMode = "signin" | "terms" | "maintenance" | "error";
 
@@ -17,19 +16,11 @@ interface GateViewProps {
   loginProviders?: { discord?: boolean; google?: boolean };
   statusState: "up" | "partial" | "down" | "unknown";
   statusDetail: string;
-  theme: ThemeMode;
-  onCycleTheme: () => void;
-  onOpenAccessibility: () => void;
+  onOpenAppearance: () => void;
   onAcceptTerms: () => Promise<void>;
   retrying?: boolean;
   onRetry: () => void;
 }
-
-const THEME_LABEL: Record<ThemeMode, string> = {
-  system: "Theme: System",
-  dark: "Theme: Dark",
-  light: "Theme: Light",
-};
 
 export function GateView({
   mode,
@@ -39,9 +30,7 @@ export function GateView({
   loginProviders,
   statusState,
   statusDetail,
-  theme,
-  onCycleTheme,
-  onOpenAccessibility,
+  onOpenAppearance,
   onAcceptTerms,
   retrying,
   onRetry,
@@ -52,16 +41,6 @@ export function GateView({
   const submittingRef = React.useRef(false);
   const unavailable = mode === "maintenance";
   const offline = unavailable && typeof navigator !== "undefined" && !navigator.onLine;
-
-  const ThemeIcon = theme === "dark" ? Moon : theme === "light" ? Sun : Contrast;
-  const dotClass =
-    statusState === "up"
-      ? "bg-ok"
-      : statusState === "partial"
-        ? "bg-warn"
-        : statusState === "down"
-          ? "bg-error-text"
-          : "bg-border-strong";
 
   const handleTermsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,37 +60,11 @@ export function GateView({
 
   return (
     <div className="grid h-dvh grid-rows-[auto_minmax(0,1fr)] bg-background text-foreground">
-      <header className="flex min-h-12 items-center justify-between gap-3 px-3 pt-[max(0.35rem,env(safe-area-inset-top))] pb-1.5 sm:min-h-14 sm:px-5 sm:py-2">
-        <a
-          href="/"
-          className="inline-flex min-h-9 items-center gap-2 font-display text-[0.98rem] font-semibold tracking-[-0.02em] text-foreground no-underline"
-        >
-          <img src="/mark.svg" alt="" width={26} height={26} className="block shrink-0" />
-          <span translate="no">Jarvis</span>
-        </a>
-        <div className="flex items-center gap-1">
-          {isLocal ? <Badge variant="accent">Local preview</Badge> : null}
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={onOpenAccessibility}
-            aria-label="Accessibility options"
-            title="Accessibility options"
-            className="hit-expand"
-          >
-            <Accessibility className="size-4" aria-hidden="true" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={onCycleTheme}
-            aria-label={THEME_LABEL[theme]}
-            title={THEME_LABEL[theme]}
-            className="hit-expand"
-          >
-            <ThemeIcon className="size-4" aria-hidden="true" />
-          </Button>
-        </div>
+      <header className="flex min-h-12 items-center justify-end gap-3 px-3 pt-[max(0.35rem,env(safe-area-inset-top))] pb-1.5 sm:min-h-14 sm:px-5 sm:py-2">
+        {isLocal ? <Badge variant="accent">Local preview</Badge> : null}
+        <Button variant="ghost" size="icon" onClick={onOpenAppearance} aria-label="Appearance" title="Appearance" className="hit-expand">
+          <Contrast className="size-4" aria-hidden="true" />
+        </Button>
       </header>
 
       <main
@@ -122,18 +75,13 @@ export function GateView({
         <section className="gate-stage m-auto flex w-full max-w-[33rem] flex-col items-center gap-3 px-5 py-6 text-center sm:gap-3.5 sm:py-10">
           <img src="/mark.svg" alt="" width={48} height={48} className="gate-mark block shrink-0 sm:size-14" />
           <h1 className="font-display text-[1.75rem] font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
-            {offline ? "You’re offline" : unavailable ? "Couldn’t connect to Jarvis" : title}
+            {offline ? "You’re offline" : title}
           </h1>
           <p className="max-w-[40ch] text-[0.9375rem] leading-relaxed text-muted-foreground sm:text-[0.975rem]">{offline ? "Check your internet connection and try again." : unavailable ? "Check your connection or try again in a moment." : copy}</p>
 
-          {mode === "signin" || mode === "terms" ? (
-            <p
-              role="status"
-              className="inline-flex items-center gap-2 rounded-full border border-border bg-subtle px-3.5 py-1.5 text-xs font-medium text-muted-foreground"
-            >
-              <span className={`size-2 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />
-              <span>{statusDetail}</span>
-            </p>
+          {/* Said only when it matters to someone about to sign in: Jarvis cannot be reached, is starting or cannot answer. */}
+          {(mode === "signin" || mode === "terms") && (statusState === "down" || statusState === "partial") ? (
+            <p role="status" className={statusState === "down" ? "text-sm text-error-text" : "text-sm text-warn"}>{statusDetail}</p>
           ) : null}
 
           {mode === "signin" ? (
@@ -171,28 +119,12 @@ export function GateView({
                 ) : null}
               </div>
 
-              <div className="mt-4 flex w-full max-w-96 flex-col items-center gap-1.5 border-t border-border pt-4 sm:mt-5 sm:gap-2 sm:pt-5">
-                <ul
-                  aria-label="Pilot overview"
-                  className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1.5 text-xs text-muted-foreground"
-                >
-                  <li className="rounded-full border border-border bg-subtle px-2.5 py-0.5">
-                    Local model
-                  </li>
-                  <li className="rounded-full border border-border bg-subtle px-2.5 py-0.5">
-                    Isolated profile
-                  </li>
-                  <li className="rounded-full border border-border bg-subtle px-2.5 py-0.5">
-                    Voice and coding
-                  </li>
-                </ul>
-                <a
-                  href="/terms"
-                  className="inline-link inline-flex min-h-11 items-center rounded-md px-3 text-xs font-medium text-accent-text hover:underline md:min-h-8"
-                >
-                  Terms of use
-                </a>
-              </div>
+              <a
+                href="/terms"
+                className="inline-link mt-2 inline-flex min-h-11 items-center rounded-md px-3 text-sm text-muted-foreground underline underline-offset-3 hover:text-foreground md:pointer-fine:min-h-8"
+              >
+                Terms of use
+              </a>
             </>
           ) : null}
 
@@ -208,7 +140,7 @@ export function GateView({
                 </li>
                 <li>Your voice recordings and the replies Jarvis speaks to you are kept too.</li>
                 <li>
-                  The person who runs this pilot can read them to fix and improve Jarvis. They are
+                  The person who runs this test can read them to fix and improve Jarvis. They are
                   not sold or published.
                 </li>
               </ul>
@@ -217,7 +149,7 @@ export function GateView({
                   href="/terms"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-link inline-flex min-h-11 items-center font-medium text-accent-text hover:underline sm:min-h-8"
+                  className="inline-link inline-flex min-h-11 items-center font-medium text-accent-text underline underline-offset-3 sm:pointer-fine:min-h-8"
                 >
                   Read the full terms of use
                 </a>

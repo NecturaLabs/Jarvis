@@ -1,3 +1,4 @@
+import type { TimeFormat } from "@/types";
 /** An account's usage limits (ADR 0060): the bars on the Usage section and the owner's Accounts page. */
 
 export type UsageWindow = { used: number; limit: number | null; resets: number | null };
@@ -65,11 +66,13 @@ export function waitWords(seconds: number): string {
 }
 
 /** "Resets at 18:40, in 1 h 12 min", with the day first when it is not today; "" before it starts. */
-export function resetWords(resets: number | null, nowSeconds: number, locale?: string): string {
+export function resetWords(resets: number | null, nowSeconds: number, locale?: string, clock: TimeFormat = "12h"): string {
   if (resets === null || resets <= nowSeconds) return "";
   const at = new Date(resets * 1000);
   const today = new Date(nowSeconds * 1000).toDateString() === at.toDateString();
-  const time = at.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  const time = at.toLocaleTimeString(locale, {
+    hour: clock === "24h" ? "2-digit" : "numeric", minute: "2-digit", hourCycle: clock === "24h" ? "h23" : "h12",
+  });
   const day = today ? "" : `${at.toLocaleDateString(locale, { weekday: "short" })} `;
   return `Resets ${day}at ${time}, in ${waitWords(resets - nowSeconds)}`;
 }
@@ -80,9 +83,4 @@ export function amountWords(window: UsageWindow, unit: "tokens" | "bytes"): stri
   const suffix = unit === "tokens" ? " tokens" : "";
   if (window.limit === null) return `${words(window.used)}${suffix}, no limit`;
   return `${words(window.used)} of ${words(window.limit)}${suffix}`;
-}
-
-export function usageTone(window: UsageWindow) {
-  const fraction = share(window);
-  return fraction >= 1 ? "exhausted" : fraction >= 0.8 ? "warning" : "normal";
 }

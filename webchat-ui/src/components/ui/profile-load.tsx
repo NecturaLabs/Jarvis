@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Button } from "@/components/ui/button";
+import { LoadError } from "@/components/ui/load-error";
 
 export function ProfileLoadNotice({
   error,
@@ -11,14 +11,7 @@ export function ProfileLoadNotice({
   onRetry: () => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-error-border bg-subtle px-3 py-2.5">
-      <p role="alert" className="min-w-0 text-sm text-error-text wrap-anywhere">
-        {error}{stale ? " Showing the last loaded settings." : ""}
-      </p>
-      <Button variant="outline" size="sm" onClick={onRetry} className="pointer-coarse:min-h-10">
-        Try again
-      </Button>
-    </div>
+    <LoadError text={error + (stale ? " Showing the last loaded settings." : "")} onRetry={onRetry} />
   );
 }
 

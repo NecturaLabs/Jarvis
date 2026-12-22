@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { ChartCard, type ChartSpec } from "@/components/ChartCard";
 import { downloadSvgAsPng, downloadSvgElement } from "@/lib/exportVisual";
+import { copyLabel, useCopy } from "@/lib/useCopy";
 import { cn } from "@/lib/utils";
 
 /* --- Pure, CSP-safe Mermaid Diagram Parser & Native React SVG Renderer --------------- */
@@ -1677,17 +1678,17 @@ function TimelineView({ model }: { model: TimelineModel }) {
       {model.title ? (
         <h4 className="m-0 text-sm font-semibold text-foreground">{model.title}</h4>
       ) : null}
-      <ol className="m-0 grid list-none gap-3 border-s-2 border-border-strong ps-4">
+      <ol className="m-0 grid list-none gap-3 border-s border-border-strong ps-4">
         {model.entries.map((entry, idx) => (
           <li key={idx} className="relative grid gap-1">
             <span
               aria-hidden="true"
-              className="absolute -start-[1.34rem] top-1.5 size-2.5 rounded-full border-2 border-surface bg-primary"
+              className="absolute -start-[1.3125rem] top-1.5 size-2.5 rounded-full border-2 border-surface bg-primary"
             />
             <div className="flex flex-wrap items-baseline gap-2">
               <strong className="text-xs font-semibold text-foreground">{entry.period}</strong>
               {entry.section ? (
-                <span className="rounded-full border border-border bg-subtle px-2 py-0.5 text-[0.7rem] text-muted-foreground">
+                <span className="rounded-full border border-border bg-subtle px-2 py-0.5 text-xs text-muted-foreground">
                   {entry.section}
                 </span>
               ) : null}
@@ -1709,29 +1710,19 @@ function TimelineView({ model }: { model: TimelineModel }) {
 /* --- Source view --------------------------------------------------------------------- */
 
 function CopySourceButton({ source }: { source: string }) {
-  const [copied, setCopied] = React.useState(false);
-  const handleCopy = async () => {
-    if (!navigator.clipboard?.writeText) return;
-    try {
-      await navigator.clipboard.writeText(source);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard blocked
-    }
-  };
+  const { state: copyState, copied, copy } = useCopy();
   return (
     <button
       type="button"
-      onClick={handleCopy}
-      className="pointer-coarse:min-h-10 inline-flex min-h-7.5 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+      onClick={() => copy(source)}
+      className="pointer-coarse:min-h-11 inline-flex min-h-7.5 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
     >
       {copied ? (
         <Check className="size-3.5 shrink-0 text-ok" aria-hidden="true" />
       ) : (
         <Copy className="size-3.5 shrink-0" aria-hidden="true" />
       )}
-      <span>{copied ? "Copied" : "Copy"}</span>
+      <span>{copyLabel(copyState)}</span>
     </button>
   );
 }
@@ -1805,7 +1796,7 @@ export const MermaidDiagramCard = React.memo(function MermaidDiagramCard({
           <span className="truncate text-xs font-semibold text-foreground">{label}</span>
         </div>
 
-        <div className="flex w-full flex-wrap items-center justify-between gap-1 sm:w-auto sm:justify-end">
+        <div className="flex w-full items-center justify-between gap-1 sm:w-auto sm:justify-end">
           <Tabs.List
             aria-label="Diagram view"
             className="inline-flex items-center rounded-lg border border-border bg-subtle p-0.5"
@@ -1814,12 +1805,12 @@ export const MermaidDiagramCard = React.memo(function MermaidDiagramCard({
               <Tabs.Trigger
                 key={tab}
                 value={tab}
-                className="inline-flex min-h-7.5 min-w-7.5 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=active]:bg-surface data-[state=active]:text-foreground data-[state=active]:shadow-xs pointer-coarse:min-h-10 pointer-coarse:min-w-10"
+                className="inline-flex min-h-7.5 min-w-7.5 items-center gap-1 whitespace-nowrap rounded-md px-2 max-sm:px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=active]:bg-surface data-[state=active]:text-foreground data-[state=active]:shadow-xs pointer-coarse:min-h-11 pointer-coarse:min-w-10"
               >
                 {tab === "diagram" ? (
-                  <GitBranch className="size-3 shrink-0" aria-hidden="true" />
+                  <GitBranch className="size-3 shrink-0 max-sm:hidden" aria-hidden="true" />
                 ) : (
-                  <Code2 className="size-3 shrink-0" aria-hidden="true" />
+                  <Code2 className="size-3 shrink-0 max-sm:hidden" aria-hidden="true" />
                 )}
                 <span className="capitalize">{tab}</span>
               </Tabs.Trigger>
@@ -1834,7 +1825,7 @@ export const MermaidDiagramCard = React.memo(function MermaidDiagramCard({
                   title="Download PNG"
                   aria-label="Download diagram as PNG"
                   onClick={() => svgRef.current && downloadSvgAsPng(svgRef.current, label, "diagram")}
-                  className="pointer-coarse:min-h-10 pointer-coarse:min-w-10 inline-flex min-h-7.5 min-w-7.5 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                  className="pointer-coarse:min-h-11 pointer-coarse:min-w-10 inline-flex min-h-7.5 min-w-7.5 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
                 >
                   <Download className="size-3.5 shrink-0" aria-hidden="true" />
                   <span className="hidden sm:inline">PNG</span>
@@ -1844,7 +1835,7 @@ export const MermaidDiagramCard = React.memo(function MermaidDiagramCard({
                   title="Download SVG"
                   aria-label="Download diagram as SVG"
                   onClick={() => svgRef.current && downloadSvgElement(svgRef.current, label, "diagram")}
-                  className="pointer-coarse:min-h-10 pointer-coarse:min-w-10 inline-flex min-h-7.5 min-w-7.5 items-center justify-center whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                  className="pointer-coarse:min-h-11 pointer-coarse:min-w-10 max-[24rem]:hidden inline-flex min-h-7.5 min-w-7.5 items-center justify-center whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
                 >
                   <span>SVG</span>
                 </button>

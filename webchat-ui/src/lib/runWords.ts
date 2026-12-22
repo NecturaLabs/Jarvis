@@ -53,10 +53,9 @@ export function otherRunLine(title: string, workedSeconds: number): string {
   return `Jarvis is working in ${title.trim() || "another chat"}, ${elapsedWords(workedSeconds)}`;
 }
 
-/** The meter's share of the window, and how close to full it is. */
-export function contextFigure(state: { used: number; window: number }): { pct: number; level: "" | "warn" | "high" } {
-  const pct = state.window > 0 ? Math.min(100, Math.round((state.used / state.window) * 100)) : 0;
-  return { pct, level: pct >= 90 ? "high" : pct >= 75 ? "warn" : "" };
+/** How full the context window is, in whole percent. */
+export function contextShare(state: { used: number; window: number }): number {
+  return state.window > 0 ? Math.min(100, Math.round((state.used / state.window) * 100)) : 0;
 }
 
 export type Unread = "" | "replied" | "stopped" | "failed";
@@ -68,7 +67,7 @@ export function tabTitle({ base, stage, busy, unread }: {
   base: string; stage: string; busy: boolean; unread: Unread;
 }): string {
   if (busy) return `${stage} · ${base}`;
-  if (unread) return `● ${ENDED[unread]} · ${base}`;
+  if (unread) return `${ENDED[unread]} · ${base}`;
   return base;
 }
 

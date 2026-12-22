@@ -136,8 +136,8 @@ def _extract_rehydration(
         else []
     )
     for assistant in messages[1::2]:
-        if updated := _clean_todos(assistant.get("todos")):
-            todos = updated
+        if (updated := assistant.get("todos")) is not None:
+            todos = _clean_todos(updated)
         _touched_from_memory(assistant.get("memory"), touched)
     extra: dict[str, object] = {}
     if todos:

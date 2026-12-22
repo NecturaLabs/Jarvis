@@ -1,11 +1,13 @@
 import * as React from "react";
-import { RotateCw, Search, Trash2, X } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { Search, Trash2, X } from "lucide-react";
+import { useReloadOnReturn } from "@/lib/refreshable";
+import { LoadError } from "@/components/ui/load-error";
+import { PageActions } from "@/components/ui/page-actions";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { MemoryListSkeleton } from "@/components/ui/skeleton";
 import { numberFormat } from "@/lib/api";
-import { cn, detectTextDir } from "@/lib/utils";
+import { detectTextDir } from "@/lib/utils";
 import type { MemoryItem, NoteItem } from "@/types";
 
 const MEMORY_DAY = new Intl.DateTimeFormat(undefined, {
@@ -14,20 +16,23 @@ const MEMORY_DAY = new Intl.DateTimeFormat(undefined, {
   year: "numeric",
 });
 
+/** When it was saved and how often it has helped: "Dec 13, 2026, used on 2 days". */
 function formatMeta(item: MemoryItem): string {
-  const parts = [`Saved ${MEMORY_DAY.format(new Date(item.saved))}`];
-  if (item.changed !== item.saved) {
-    parts.push(`changed ${MEMORY_DAY.format(new Date(item.changed))}`);
-  }
-  parts.push(
-    item.recalled
-      ? `recalled on ${item.recalled} day${item.recalled === 1 ? "" : "s"}`
-      : "not recalled yet",
+  const day = MEMORY_DAY.format(new Date(item.changed));
+  return item.recalled ? `${day}, used on ${item.recalled} day${item.recalled === 1 ? "" : "s"}` : day;
+}
+
+function ForgetButton({ text, disabled, onForget }: { text: string; disabled: boolean; onForget: () => void }) {
+  return (
+    <button type="button" title="Forget" aria-label={`Forget “${text.slice(0, 60)}”`} disabled={disabled}
+      onClick={onForget} className="memory-forget">
+      <Trash2 className="size-4" aria-hidden="true" />
+    </button>
   );
-  return parts.join(" · ");
 }
 
 interface MemoryViewProps {
+  actionHost?: HTMLElement | null;
   items: MemoryItem[];
   notes: NoteItem[];
   count: number;
@@ -46,58 +51,6 @@ interface MemoryViewProps {
   onToggleSelectAll: (checked: boolean) => void;
   onRequestForget: (items: MemoryItem[]) => void;
   onRequestForgetNote: (note: NoteItem) => void;
-}
-
-function InstructionList({
-  notes,
-  dimmed,
-  onRequestForget,
-}: {
-  notes: NoteItem[];
-  dimmed: boolean;
-  onRequestForget: (note: NoteItem) => void;
-}) {
-  return (
-    <section
-      aria-labelledby="instructions-heading"
-      className="grid min-w-0 gap-1.5"
-    >
-      <div className="flex items-baseline gap-2">
-        <h2 id="instructions-heading" className="m-0 text-base font-semibold text-foreground">
-          Instructions
-        </h2>
-        <p className="m-0 text-xs text-muted-foreground">All chats</p>
-      </div>
-      <ul
-        aria-label="Instructions"
-        className={cn(
-          "m-0 grid list-none divide-y divide-border rounded-xl border border-border p-0 transition-opacity",
-          dimmed && "opacity-60",
-        )}
-      >
-        {notes.map((note) => (
-          <li
-            key={`${note.number}:${note.text}`}
-            className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 px-3 py-2.5 hover:bg-subtle/70 sm:px-3.5 sm:py-3"
-          >
-            <p dir="auto" className="m-0 min-w-0 wrap-anywhere pt-1 text-[0.92rem] leading-relaxed text-foreground sm:text-[0.94rem]">
-              {note.text}
-            </p>
-            <button
-              type="button"
-              title="Forget"
-              aria-label={`Forget “${note.text.slice(0, 60)}”`}
-              disabled={dimmed}
-              onClick={() => onRequestForget(note)}
-              className="hit-expand inline-grid size-8.5 pointer-coarse:size-11 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-error-text"
-            >
-              <Trash2 className="size-4" aria-hidden="true" />
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
 }
 
 export function MemoryView({
@@ -119,9 +72,11 @@ export function MemoryView({
   onToggleSelectAll,
   onRequestForget,
   onRequestForgetNote,
+  actionHost,
 }: MemoryViewProps) {
   const [draftQuery, setDraftQuery] = React.useState(query);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
+  const [picking, setPicking] = React.useState(false);
   const searchDir = React.useMemo(() => detectTextDir(draftQuery), [draftQuery]);
 
   React.useEffect(() => {
@@ -131,13 +86,21 @@ export function MemoryView({
   const replacing = refreshing || draftQuery.trim() !== query.trim();
   const pending = loading || replacing;
   const actionsDisabled = pending || stale;
+  // The server searches what Jarvis remembers; the instructions, all loaded, are searched here.
+  const words = query.trim().toLocaleLowerCase();
+  const shownNotes = words ? notes.filter((note) => note.text.toLocaleLowerCase().includes(words)) : notes;
   const selectedCount = items.filter((it) => selectedIds.has(it.id)).length;
+  // Coming back to a selection made before shows it, still ready to act on.
+  const selecting = picking || selectedCount > 0;
   const allState: boolean | "indeterminate" =
     items.length > 0 && selectedCount === items.length
       ? true
       : selectedCount > 0
         ? "indeterminate"
         : false;
+
+  useReloadOnReturn(() => { if (!selectedCount) onReload(); });
+  const stopSelecting = () => { setPicking(false); onToggleSelectAll(false); };
 
   const clearSearch = () => {
     setDraftQuery("");
@@ -150,7 +113,14 @@ export function MemoryView({
       aria-label="Memory"
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
-      <div className="mx-auto flex w-full max-w-[58rem] items-center justify-between gap-2 px-3.5 pt-3 md:px-6 md:pt-6">
+      <PageActions host={actionHost}>
+        {items.length ? (
+          <Button variant="secondary" size="sm" disabled={pending && !selecting} onClick={() => selecting ? stopSelecting() : setPicking(true)}>
+            {selecting ? "Done" : "Select"}
+          </Button>
+        ) : null}
+      </PageActions>
+      <div className="page-column shrink-0 pb-0">
         <form
           role="search"
           dir={searchDir}
@@ -181,7 +151,7 @@ export function MemoryView({
               setDraftQuery(e.target.value);
               onSearchChange(e.target.value);
             }}
-            className="search-input min-h-9.5 min-w-0 flex-1 border-0 bg-transparent py-1 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none md:min-h-9 md:text-sm"
+            className="search-input min-h-9.5 pointer-coarse:min-h-11 min-w-0 flex-1 border-0 bg-transparent py-1 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none md:pointer-fine:min-h-9 md:text-sm"
           />
           {draftQuery ? (
             <button
@@ -195,168 +165,84 @@ export function MemoryView({
           ) : null}
         </form>
 
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="Reload memories"
-            title="Reload"
-            disabled={pending}
-            onClick={onReload}
-            className="hit-expand size-8.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 p-0 sm:h-8 sm:w-auto sm:px-2.5"
-          >
-            <RotateCw
-              className={cn("size-3.5", pending && "motion-safe:animate-spin")}
-              aria-hidden="true"
-            />
-            <span className="hidden sm:inline">Reload</span>
-          </Button>
-        </div>
       </div>
 
       {errorText && !replacing ? (
-        <p role="alert" className="border-b border-border px-4 py-2 text-sm text-error-text break-words">
-          {errorText}{stale ? " Showing the last loaded results." : ""}
-        </p>
+        <div className="page-column shrink-0 pb-0">
+          <LoadError text={errorText + (stale ? " Showing the last loaded results." : "")} onRetry={onReload} />
+        </div>
       ) : null}
 
-      <div aria-busy={pending} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-4 pb-8 md:px-6">
-        <div className="mx-auto grid min-w-0 w-full max-w-[55rem] gap-6">
-          {notes.length > 0 ? (
-            <InstructionList notes={notes} dimmed={actionsDisabled} onRequestForget={onRequestForgetNote} />
+      <div aria-busy={pending} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="page-column grid min-w-0 gap-6 pt-4 pb-8">
+          {shownNotes.length > 0 ? (
+            <section aria-labelledby="instructions-heading">
+              <h2 id="instructions-heading" className="setting-group">Instructions for every chat</h2>
+              <ul className="memory-list">
+                {shownNotes.map((note) => (
+                  <li key={`${note.number}:${note.text}`}>
+                    <p dir="auto" className="memory-text">{note.text}</p>
+                    <ForgetButton text={note.text} disabled={actionsDisabled} onForget={() => onRequestForgetNote(note)} />
+                  </li>
+                ))}
+              </ul>
+            </section>
           ) : null}
 
           {replacing || (loading && items.length === 0) ? (
             <MemoryListSkeleton />
           ) : items.length > 0 ? (
-            <div className="grid min-w-0 gap-1.5">
-              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-semibold">
-                  {query ? "Search results" : "Saved memories"}
-                  <span className="ms-2 text-sm font-normal tabular-nums text-muted-foreground">{numberFormat.format(count)}</span>
-                </h2>
-                <label className="flex min-h-8 cursor-pointer items-center gap-2.5 text-xs font-medium text-muted-foreground">
-                  <Checkbox
-                    checked={allState}
-                    disabled={actionsDisabled}
-                    onCheckedChange={(v) => onToggleSelectAll(v === true)}
-                  />
-                  <span>Select all shown</span>
-                </label>
-                {selectedCount > 0 && <Button
-                  variant="destructive-outline"
-                  size="sm"
-                  disabled={actionsDisabled}
-                  onClick={() =>
-                    onRequestForget(items.filter((it) => selectedIds.has(it.id)))
-                  }
-                  className="hit-expand-sm min-h-8"
-                >
-                  Forget selected ({selectedCount})
-                </Button>}
-              </div>
-
-              <ul
-                aria-label="Memories"
-                className={cn(
-                  "m-0 grid list-none divide-y divide-border rounded-xl border border-border p-0 transition-opacity",
-                  loading && "opacity-60",
-                )}
-              >
-                {items.map((item) => {
-                  const picked = selectedIds.has(item.id);
-                  return (
-                    <li
-                      key={item.id}
-                      className={cn(
-                        "grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 gap-y-2 px-3 py-3 transition-colors sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-3 sm:px-3.5 sm:py-3.5",
-                        picked ? "bg-accent-tint" : "hover:bg-subtle/70",
-                      )}
-                    >
-                      <div className="pt-0.5">
-                        <Checkbox
-                          checked={picked}
-                          disabled={actionsDisabled}
-                          onCheckedChange={() => onToggleSelect(item.id)}
-                          aria-label={`Select “${item.text.slice(0, 60)}”`}
-                        />
-                      </div>
-
-                      <div className="grid min-w-0 grid-cols-1 gap-1.5">
-                        <div className="flex items-start justify-between gap-2">
-                          <p dir="auto" className="min-w-0 flex-1 wrap-anywhere text-[0.92rem] leading-relaxed text-foreground sm:text-[0.94rem]">
-                            {item.text}
-                          </p>
-                          <button
-                            type="button"
-                            title="Forget"
-                            aria-label={`Forget “${item.text.slice(0, 60)}”`}
-                            disabled={actionsDisabled}
-                            onClick={() => onRequestForget([item])}
-                            className="hit-expand -mt-0.5 -mr-1 inline-grid size-8 pointer-coarse:size-11 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-error-text sm:hidden"
-                          >
-                            <Trash2 className="size-3.5" aria-hidden="true" />
-                          </button>
-                        </div>
-                        <p className="text-[0.73rem] tabular-nums text-muted-foreground sm:text-xs">
-                          {formatMeta(item)}
-                        </p>
-                        {item.topics.length > 0 || item.outside ? (
-                          <ul
-                            aria-label="Found by"
-                            className="m-0 flex list-none flex-wrap items-center gap-1.5 p-0 pt-0.5"
-                          >
-                            {item.topics.map((topic) => (
-                              <li key={topic}>
-                                <button
-                                  type="button"
-                                  title={`Filter memories by “${topic}”`}
-                                  onClick={() => {
-                                    setDraftQuery(topic);
-                                    onSearchImmediate(topic);
-                                  }}
-                                  className="inline-flex min-h-7 max-w-full wrap-anywhere pointer-coarse:min-h-10 items-center justify-center rounded-full border border-border bg-subtle px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
-                                >
-                                  {topic}
-                                </button>
-                              </li>
-                            ))}
-                            {item.outside ? (
-                              <li>
-                                <Badge
-                                  variant="warn"
-                                  className="whitespace-normal wrap-anywhere"
-                                  title="A web page, a file or a command's output was in the request that saved it."
-                                >
-                                  Saved while reading outside text
-                                </Badge>
-                              </li>
-                            ) : null}
-                          </ul>
+            <section aria-labelledby="memories-heading">
+              <h2 id="memories-heading" className="setting-group">
+                {query ? "Results" : "What Jarvis remembers"}<span className="ms-2 font-normal tabular-nums">{numberFormat.format(count)}</span>
+              </h2>
+              {selecting ? (
+                <div className="memory-selecting">
+                  <label className="flex min-h-9 cursor-pointer items-center gap-2.5 text-sm pointer-coarse:min-h-11">
+                    <Checkbox checked={allState} disabled={actionsDisabled} onCheckedChange={(v) => onToggleSelectAll(v === true)} />
+                    Select all shown
+                  </label>
+                  <Button variant="destructive-outline" size="sm" disabled={actionsDisabled || !selectedCount}
+                    onClick={() => onRequestForget(items.filter((it) => selectedIds.has(it.id)))}>
+                    {selectedCount ? `Forget ${selectedCount}` : "Forget"}
+                  </Button>
+                </div>
+              ) : null}
+              <ul aria-label="Memories" className="memory-list">
+                {items.map((item) => (
+                  <li key={item.id} data-picked={selectedIds.has(item.id) || undefined}>
+                    {selecting ? (
+                      <Checkbox className="mt-1" checked={selectedIds.has(item.id)} disabled={actionsDisabled}
+                        onCheckedChange={() => onToggleSelect(item.id)} aria-label={`Select “${item.text.slice(0, 60)}”`} />
+                    ) : null}
+                    <div className="min-w-0 flex-1">
+                      <p dir="auto" className="memory-text" onClick={selecting && !actionsDisabled ? () => onToggleSelect(item.id) : undefined}>{item.text}</p>
+                      <p className="memory-meta">
+                        <span>{formatMeta(item)}</span>
+                        {item.topics.map((topic) => (
+                          <button key={topic} type="button" title={`Show memories about “${topic}”`} onClick={() => {
+                            setDraftQuery(topic);
+                            onSearchImmediate(topic);
+                          }}>{topic}</button>
+                        ))}
+                        {item.outside ? (
+                          <span className="text-warn" title="A web page, a file or a command's output was in the request that saved it.">
+                            Saved while reading outside text
+                          </span>
                         ) : null}
-                      </div>
-
-                      <button
-                        type="button"
-                        title="Forget"
-                        aria-label={`Forget “${item.text.slice(0, 60)}”`}
-                        disabled={actionsDisabled}
-                        onClick={() => onRequestForget([item])}
-                        className="hidden size-8.5 pointer-coarse:size-11 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-error-text sm:inline-grid"
-                      >
-                        <Trash2 className="size-4" aria-hidden="true" />
-                      </button>
-                    </li>
-                  );
-                })}
+                      </p>
+                    </div>
+                    {selecting ? null : <ForgetButton text={item.text} disabled={actionsDisabled} onForget={() => onRequestForget([item])} />}
+                  </li>
+                ))}
               </ul>
-            </div>
-          ) : !pending && !errorText && (query || notes.length === 0) ? (
-            <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border px-5 py-10 text-center text-sm text-muted-foreground">
+            </section>
+          ) : !pending && !errorText && shownNotes.length === 0 ? (
+            <div className="flex flex-col items-center gap-3 px-5 py-12 text-center text-sm text-muted-foreground">
               <p>
                 {query
-                  ? `No matching memories for “${query}”.`
-                  : "Nothing kept yet. Ask Jarvis to remember something and it shows here."}
+                  ? `Nothing about “${query}”.`
+                  : "Nothing here yet. Ask Jarvis to remember something."}
               </p>
               {query ? (
                 <Button variant="secondary" size="sm" onClick={clearSearch}>

@@ -123,7 +123,7 @@ def _unlink(profile: str, body: dict[str, object], _usage: UsageStore, devices: 
         devices.revoke_profile(profile)
         return ""
     if not isinstance(computer, str) or not devices.revoke(computer, profile):
-        return "That computer is not linked to this account."
+        return "That computer is not signed in to this account."
     return ""
 
 

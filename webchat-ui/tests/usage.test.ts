@@ -29,16 +29,8 @@ describe("usage bars", () => {
     expect(resetWords(null, 100)).toBe("");
     expect(resetWords(50, 100)).toBe("");
     expect(resetWords(100 + 3600, 100)).toContain("in 1 h");
+    const at = new Date(2026, 0, 5, 3, 5).getTime() / 1000;
+    expect(resetWords(at, at - 60, "en-US")).toContain("at 3:05");
+    expect(resetWords(at, at - 60, "en-US", "24h")).toContain("at 03:05");
   });
-});
-
-test("usage warnings use unrounded percentages and distinguish unlimited accounts", async () => {
-  const { usageTone } = await import("../src/lib/usage");
-  const reading = (used: number, limit: number | null = 100) => ({used, limit, resets: null});
-  expect(usageTone(reading(79.99))).toBe("normal");
-  expect(usageTone(reading(80))).toBe("warning");
-  expect(usageTone(reading(99.99))).toBe("warning");
-  expect(usageTone(reading(100))).toBe("exhausted");
-  expect(usageTone(reading(102))).toBe("exhausted");
-  expect(usageTone(reading(110, null))).toBe("normal");
 });

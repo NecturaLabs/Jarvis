@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  contextFigure,
+  contextShare,
   elapsedWords,
   otherRunLine,
   queueHeading,
@@ -82,19 +82,14 @@ describe("a run in another chat", () => {
   });
 });
 
-describe("the context figure", () => {
-  test("is the used tokens over the window, with a rounded share", () => {
-    expect(contextFigure({ used: 12300, window: 32768 })).toEqual({ pct: 38, level: "" });
-  });
-
-  test("warns from 75 per cent and flags 90", () => {
-    expect(contextFigure({ used: 80, window: 100 }).level).toBe("warn");
-    expect(contextFigure({ used: 95, window: 100 }).level).toBe("high");
+describe("the context share", () => {
+  test("is the used tokens over the window, in whole percent", () => {
+    expect(contextShare({ used: 12300, window: 32768 })).toBe(38);
   });
 
   test("never passes 100", () => {
-    expect(contextFigure({ used: 300, window: 100 }).pct).toBe(100);
-    expect(contextFigure({ used: 3, window: 0 }).pct).toBe(0);
+    expect(contextShare({ used: 300, window: 100 })).toBe(100);
+    expect(contextShare({ used: 3, window: 0 })).toBe(0);
   });
 });
 
@@ -107,9 +102,9 @@ describe("the tab title", () => {
 
   test("says how a run ended while the tab was hidden", () => {
     const base = "Site · Jarvis Chat";
-    expect(tabTitle({ base, stage: "", busy: false, unread: "replied" })).toBe("● Done · Site · Jarvis Chat");
-    expect(tabTitle({ base, stage: "", busy: false, unread: "stopped" })).toBe("● Stopped · Site · Jarvis Chat");
-    expect(tabTitle({ base, stage: "", busy: false, unread: "failed" })).toBe("● Ended · Site · Jarvis Chat");
+    expect(tabTitle({ base, stage: "", busy: false, unread: "replied" })).toBe("Done · Site · Jarvis Chat");
+    expect(tabTitle({ base, stage: "", busy: false, unread: "stopped" })).toBe("Stopped · Site · Jarvis Chat");
+    expect(tabTitle({ base, stage: "", busy: false, unread: "failed" })).toBe("Ended · Site · Jarvis Chat");
   });
 
   test("is the plain title when nothing happened", () => {

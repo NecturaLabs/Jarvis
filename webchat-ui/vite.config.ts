@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
+import { wordlessName } from "./wordless-names";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { renderArtifact } from "./src/artifacts/render";
@@ -84,12 +85,11 @@ export default defineConfig({
   },
   base: "/",
   publicDir: "public",
-  esbuild: {
-    minifyIdentifiers: false,
-  },
   build: {
     outDir: OUT_DIR,
     emptyOutDir: true,
+    minify: "terser",
+    terserOptions: { mangle: { nth_identifier: { get: wordlessName } } },
     cssCodeSplit: false,
     // Fonts stay files: the Content-Security-Policy refuses data: fonts.
     assetsInlineLimit: (file) => (/\.woff2?$/.test(file) ? false : undefined),

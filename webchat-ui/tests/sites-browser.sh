@@ -29,8 +29,15 @@ for view in sites artifacts chat; do
   done
 done
 bun build tests/accounts.browser.tsx --outfile "${root}/site.js" --target browser --format=iife
-for scenario in consent profile reviewPending device pause usage; do
-  browser set viewport 320 568 >/dev/null
-  browser open "file://${root}/index.html?case=${scenario}" >/dev/null
-  browser eval 'window.exercise()' | grep 'passed'
-done
+run_cases() {
+  for scenario in "$@"; do
+    browser set viewport 320 568 >/dev/null
+    browser open "file://${root}/index.html?case=${scenario}" >/dev/null
+    browser eval 'window.exercise()' | grep 'passed'
+  done
+}
+run_cases consent profile reviewPending device pause usage
+# A plain script has no module address: the page only reads it for the wake-word worker, unused here.
+bun build tests/page.browser.tsx --outfile "${root}/site.js" --target browser --format=iife \
+  --define import.meta.env="{}" --define import.meta.url='"file:///"'
+run_cases windows todos chatFailure readingPlace openChat

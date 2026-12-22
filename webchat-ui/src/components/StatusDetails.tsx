@@ -1,8 +1,7 @@
 import * as React from "react";
 import { ChevronUp, X } from "lucide-react";
 import { numberFormat } from "@/lib/api";
-import { contextFigure } from "@/lib/runWords";
-import { cn } from "@/lib/utils";
+import { contextShare } from "@/lib/runWords";
 import type { ContextState, ServiceStatus } from "@/types";
 import { Button } from "./ui/button";
 
@@ -94,21 +93,18 @@ export function ContextDisclosure({ state, busy, onNewChat, onCompact, compactin
   state: ContextState; busy: boolean; onNewChat: () => void;
   onCompact: () => void; compacting?: boolean;
 }) {
-  const { pct, level } = contextFigure(state);
+  const pct = contextShare(state);
   const remaining = Math.max(0, state.window - state.used);
   return (
     <Details label={`Context usage, ${state.estimated ? "estimated " : ""}${pct}%`}
-      title="Inspect context window usage" heading="Context window"
+      title="Context window" heading="Context window"
       trigger={<>
-        <span className={cn("context-ring", level === "high" && "text-error-text", level === "warn" && "text-warn")}
-          style={{ "--usage": pct + "%" } as React.CSSProperties} />
+        <span className="context-ring" style={{ "--share": pct + "%" } as React.CSSProperties} />
         <span>Context {state.estimated ? "~" : ""}{pct}%</span>
       </>}>
       <div className="grid gap-2">
         <span className="text-sm">{state.estimated ? "Estimated " : ""}{pct}% full</span>
-        <div className="detail-track" aria-hidden="true">
-          <div data-tone={level === "high" ? "exhausted" : level === "warn" ? "warning" : "normal"} style={{width: pct + "%"}} />
-        </div>
+        <div className="usage-track" aria-hidden="true"><span style={{ width: pct + "%" }} /></div>
       </div>
       <dl className="grid gap-2 text-sm tabular-nums">
         {([["Used", state.used], ["Remaining", remaining], ["Capacity", state.window]] as const).map(([key, value]) => (
@@ -116,7 +112,7 @@ export function ContextDisclosure({ state, busy, onNewChat, onCompact, compactin
             <dt className="text-muted-foreground">{key}</dt><dd>{numberFormat.format(value)} tokens</dd>
           </div>
         ))}
-        {state.turns > 0 && <div className="flex justify-between"><dt className="text-muted-foreground">Exchanges</dt><dd>{state.turns}</dd></div>}
+        {state.turns > 0 && <div className="flex justify-between"><dt className="text-muted-foreground">Your messages</dt><dd>{state.turns}</dd></div>}
       </dl>
       <div className="grid gap-3 border-t border-border pt-3">
         <p className="text-xs text-muted-foreground">Jarvis summarizes older messages as the chat fills up.</p>

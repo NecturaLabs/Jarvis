@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { GateView } from "../src/components/GateView";
-import { ProfileSettingsDialog } from "../src/components/Dialogs";
+import { SettingsDialog, type SettingsTab } from "../src/components/SettingsDialog";
+import { DEFAULT_PREFS } from "../src/lib/preferences";
 import { DeviceApprovalDialog, DevicesSection } from "../src/components/DevicesView";
 import { UsageView } from "../src/components/UsageView";
 
@@ -16,16 +17,14 @@ const device = { id: "d1", name: "Fixture long computer", system: "Linux", versi
 const windowData = { used: 3, limit: 100, resets: null };
 const usage = { five_hours: windowData, week: windowData, tier: "T1", paused: false };
 const accounts = { accounts: [{ profile: "p1", label: "Fixture account", owner: false, usage, computers: [device] }], changes: [] };
-let usageReads = 0;
+let accountsFail = false;
 globalThis.fetch = async (input, init) => {
   const url = String(input);
   requests.push({ url, method: init?.method });
   if (url === "/api/devices/code") return new Promise<Response>(() => {});
   if (url === "/api/devices") return Response.json({ devices: [device] });
-  if (url === "/api/accounts") return Response.json(accounts);
-  if (url === "/api/usage") {
-    if (++usageReads === 1) return Response.json({ error: "Fixture 503" }, { status: 503 });
-    return Response.json({ usage });
+  if (url === "/api/accounts") {
+    return accountsFail ? Response.json({ error: "Fixture 503" }, { status: 503 }) : Response.json(accounts);
   }
   return Response.json({ error: "Fixture conflict" }, { status: 409 });
 };
@@ -46,13 +45,16 @@ const alert = () => document.querySelector('[role="alert"]');
 const assert = (value: unknown, message: string) => { if (!value) throw Error(message); };
 
 function ProfileFixture() {
-  const [open, setOpen] = useState(true);
+  const [tab, setTab] = useState<SettingsTab | null>("personality");
   const [data, setData] = useState(sample);
   return <>
-    <button onClick={() => setOpen(true)}>Reopen profile</button>
-    <ProfileSettingsDialog open={open} data={data} profileError="" onRetry={noop} onOpenChange={setOpen}
-      onSave={async (payload) => setData((prev) => ({ ...prev, ...payload }))}
-      onOpenVoices={() => { setData({ ...sample, voice: "another" }); setOpen(false); }} />
+    <button onClick={() => setTab("personality")}>Reopen settings</button>
+    <SettingsDialog tab={tab} tabs={["personality", "appearance"]} onTab={setTab} onClose={() => setTab(null)} onDirtyChange={noop}
+      prefs={DEFAULT_PREFS} onPrefs={noop}
+      personality={{ data, error: "", onRetry: noop, onSave: async (payload) => setData((prev) => ({ ...prev, ...payload })) }}
+      connections={{ loading: false, linkingProvider: null, spotifyEnabled: false, spotifyLinked: false, statusText: "",
+        statusTone: "", disconnecting: false, onLinkProvider: noop, onDisconnectSpotify: noop }}
+      diagnostics={{ data: null, errorText: "", contextState: null }} />
   </>;
 }
 
@@ -67,7 +69,7 @@ const tests = {
   },
   async consent() {
     root.render(<GateView mode="terms" title="Consent" copy="" isLocal={false} statusState="up" statusDetail=""
-      theme="system" onCycleTheme={noop} onOpenAccessibility={noop} onRetry={noop}
+      onOpenAppearance={noop} onRetry={noop}
       onAcceptTerms={async () => { if (++submits === 1) throw Error("Fixture rejection"); }} />);
     await wait(() => document.querySelector('[role="checkbox"]'), "no consent checkbox");
     document.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click();
@@ -80,24 +82,32 @@ const tests = {
   },
   async profile() {
     root.render(<ProfileFixture />);
-    await wait(() => document.querySelector("textarea"), "no profile draft field");
-    const field = document.querySelector("textarea")!;
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Fixture draft");
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-    await wait(() => document.body.textContent?.includes("Unsaved changes"), "edit setup did not set draft");
-    button(/^open speech$/i)!.click();
-    await wait(() => !dialog(), "profile did not leave for Speech");
-    button(/reopen profile/i)!.click();
-    await wait(() => document.querySelector("textarea"), "profile did not reopen");
-    assert(document.querySelector("textarea")!.value === "Fixture draft", "voice update erased personality draft");
-    button(/close profile/i)!.click();
+    const field = () => document.querySelector("textarea");
+    const section = (name: string) => Array.from(document.querySelectorAll<HTMLElement>('[role="tab"]')).find((el) => el.textContent === name)!;
+    await wait(field, "no personality field");
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field()!, "Fixture draft");
+    field()!.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(() => !button(/^Save$/)?.disabled, "the edit did not set a draft");
+    section("Appearance").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    await wait(() => !field(), "the section did not change");
+    section("Personality").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    await wait(field, "the personality section did not come back");
+    assert(field()!.value === "Fixture draft", "another section erased the personality draft");
+    button(/close settings/i)!.click();
     await wait(() => button(/keep editing/i), "no guard for deliberate close");
     button(/keep editing/i)!.click();
-    await wait(() => !button(/keep editing/i), "keep editing did not reopen profile");
-    assert(document.querySelector("textarea")!.value === "Fixture draft", "keep editing erased personality draft");
+    await wait(field, "keep editing did not return to the draft");
+    assert(field()!.value === "Fixture draft", "keep editing erased the personality draft");
+    button(/close settings/i)!.click();
+    await wait(() => button(/^Save$/), "no way to save on close");
+    button(/^Save$/)!.click();
+    await wait(() => !dialog(), "saving did not close the settings");
+    button(/reopen settings/i)!.click();
+    await wait(field, "settings did not reopen");
+    assert(field()!.value === "Fixture draft", "the saved personality was not shown");
   },
   async pause() {
-    root.render(<UsageView owner />);
+    root.render(<UsageView />);
     await wait(() => button(/^Pause( access)?( for.*)?$/), "no account pause button");
     button(/^Pause( access)?( for.*)?$/)!.click();
     await wait(() => dialog() || requests.some((request) => request.method === "POST"), "no pause response");
@@ -124,13 +134,14 @@ const tests = {
     assert(!requests.some((request) => request.method === "POST"), "cancelling sign-out sent a request");
   },
   async usage() {
-    root.render(<UsageView owner={false} />);
-    await wait(alert, "initial Usage failure was not announced");
-    const retry = button(/refresh|retry|try again/i);
-    assert(retry, "Usage had no in-place retry");
-    retry!.click();
+    accountsFail = true;
+    root.render(<UsageView />);
+    await wait(alert, "a failed first read was not announced");
+    accountsFail = false;
+    button(/try again/i)!.click();
     await wait(() => document.querySelector('[role="meter"]'), "retry did not load usage");
-    assert(document.querySelector("time"), "successful refresh had no last-updated time");
+    assert(!alert(), "the error stayed after a good read");
+    assert(document.documentElement.scrollWidth <= innerWidth, "the page scrolls sideways");
   },
 };
 

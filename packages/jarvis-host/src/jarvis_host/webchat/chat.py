@@ -1206,7 +1206,7 @@ class ChatService:
             prior_summary=chats.memory_summary(key) if key and self.sandbox is not None else None,
         )
         if resume and ticket and (job := self._runs.get(ticket.profile)) is not None:
-            job.run.restore_steps(turn.steps)
+            job.run.restore_turn(turn)
         return turn
 
     def _make_speaker(

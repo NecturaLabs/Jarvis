@@ -45,7 +45,7 @@ test("Web activity uses the existing mark and successful reads use the existing 
     stepRunning={false} calls={3} reduceMotion />);
   expect(html).toContain("step-mark");
   expect(html).not.toContain("step-mark-live");
-  expect(html).toContain("3 calls");
+  expect(html).toContain("3 steps");
   const read = { action: "read", label: "Reading file", status: "done" as const };
   const group = renderToStaticMarkup(<StepLog steps={[read, read]} />);
   expect(group).toContain("step-dot");
@@ -56,10 +56,10 @@ test("Web activity uses the existing mark and successful reads use the existing 
 test("the busy composer swaps one button between Stop and Send", async () => {
   const { ComposerAction } = await import("../src/components/ChatView");
   for (const empty of [true, false]) {
-    const html = renderToStaticMarkup(<ComposerAction busy empty={empty} label="Send message (queue)"
+    const html = renderToStaticMarkup(<ComposerAction busy empty={empty} label="Queue message"
       onStop={() => {}} onSend={() => {}} />);
     expect(html.match(/<button/g)).toHaveLength(1);
-    expect(html).toContain(empty ? "Stop reply" : "Send message (queue)");
+    expect(html).toContain(empty ? "Stop reply" : "Queue message");
     expect(html).not.toContain(empty ? "Send message" : "Stop reply");
     expect(html).toContain(empty ? "lucide-square" : "lucide-arrow-up");
     expect(html).toContain("bg-primary");
@@ -86,7 +86,7 @@ test("the empty idle box has no action and an attachment keeps Send enabled", as
 
 test("compaction diagnostics distinguish failure and omit private summary text", () => {
   const event = { type: "compacted", failed: true, before: 5000, after: 5000, elapsed_ms: 1200, summary: "private" } as const;
-  expect(compactionFacts(event)).toBe("Summary failed · ~5000 → ~5000 tokens · 1.2 s");
+  expect(compactionFacts(event)).toBe("Summary failed · about 5000 to 5000 tokens · 1.2 s");
   expect(compactionNote(5000, 5000, event).label).toContain("failed");
   expect(compactionFacts({ trimmed: true })).toBe("Trim");
 });

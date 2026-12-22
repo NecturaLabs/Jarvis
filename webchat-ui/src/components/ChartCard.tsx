@@ -10,6 +10,7 @@ import {
   Table2,
 } from "lucide-react";
 import { downloadSvgAsPng, downloadSvgElement } from "@/lib/exportVisual";
+import { copyLabel, useCopy } from "@/lib/useCopy";
 
 /* --- Strictly validated JSON chart schema & parser ----------------------------------- */
 
@@ -1126,7 +1127,7 @@ export const ChartCard = React.memo(function ChartCard({
 }) {
   const [view, setView] = React.useState("chart");
   const [tooltip, setTooltip] = React.useState<TooltipState | null>(null);
-  const [copied, setCopied] = React.useState(false);
+  const { state: copyState, copied, copy } = useCopy();
   const [cardWidth, setCardWidth] = React.useState(0);
   const cardRef = React.useRef<HTMLDivElement | null>(null);
   const svgRef = React.useRef<SVGSVGElement | null>(null);
@@ -1172,16 +1173,7 @@ export const ChartCard = React.memo(function ChartCard({
     return [header, ...rows].join("\n");
   }, [spec]);
 
-  const handleCopy = async () => {
-    if (!navigator.clipboard?.writeText) return;
-    try {
-      await navigator.clipboard.writeText(view === "source" ? rawSource : csvText);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard blocked
-    }
-  };
+  const handleCopy = () => copy(view === "source" ? rawSource : csvText);
 
   return (
     <Tabs.Root
@@ -1198,14 +1190,14 @@ export const ChartCard = React.memo(function ChartCard({
               {spec.title || "Chart"}
             </span>
             {spec.subtitle ? (
-              <span className="block truncate text-[0.72rem] text-muted-foreground">
+              <span className="block truncate text-xs text-muted-foreground">
                 {spec.subtitle}
               </span>
             ) : null}
           </div>
         </div>
 
-        <div className="flex w-full flex-wrap items-center justify-between gap-1 sm:w-auto sm:justify-end">
+        <div className="flex w-full items-center justify-between gap-1 max-[24rem]:gap-0 sm:w-auto sm:justify-end">
           <Tabs.List
             aria-label="Chart view"
             className="inline-flex items-center rounded-lg border border-border bg-subtle p-0.5"
@@ -1214,14 +1206,14 @@ export const ChartCard = React.memo(function ChartCard({
               <Tabs.Trigger
                 key={tab}
                 value={tab}
-                className="inline-flex min-h-7.5 min-w-7.5 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=active]:bg-surface data-[state=active]:text-foreground data-[state=active]:shadow-xs pointer-coarse:min-h-10 pointer-coarse:min-w-10"
+                className="inline-flex min-h-7.5 min-w-7.5 items-center gap-1 whitespace-nowrap rounded-md px-2 max-sm:px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=active]:bg-surface data-[state=active]:text-foreground data-[state=active]:shadow-xs pointer-coarse:min-h-11 pointer-coarse:min-w-10"
               >
                 {tab === "chart" ? (
-                  <BarChart3 className="size-3 shrink-0" aria-hidden="true" />
+                  <BarChart3 className="size-3 shrink-0 max-sm:hidden" aria-hidden="true" />
                 ) : tab === "data" ? (
-                  <Table2 className="size-3 shrink-0" aria-hidden="true" />
+                  <Table2 className="size-3 shrink-0 max-sm:hidden" aria-hidden="true" />
                 ) : (
-                  <Code2 className="size-3 shrink-0" aria-hidden="true" />
+                  <Code2 className="size-3 shrink-0 max-sm:hidden" aria-hidden="true" />
                 )}
                 <span className="capitalize">{tab}</span>
               </Tabs.Trigger>
@@ -1236,7 +1228,7 @@ export const ChartCard = React.memo(function ChartCard({
                   title="Download PNG"
                   aria-label="Download chart as PNG"
                   onClick={() => svgRef.current && downloadSvgAsPng(svgRef.current, spec.title || "chart", "chart")}
-                  className="pointer-coarse:min-h-10 pointer-coarse:min-w-10 inline-flex min-h-7.5 min-w-7.5 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                  className="pointer-coarse:min-h-11 pointer-coarse:min-w-10 inline-flex min-h-7.5 min-w-7.5 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
                 >
                   <Download className="size-3.5 shrink-0" aria-hidden="true" />
                   <span className="hidden sm:inline">PNG</span>
@@ -1246,7 +1238,7 @@ export const ChartCard = React.memo(function ChartCard({
                   title="Download SVG"
                   aria-label="Download chart as SVG"
                   onClick={() => svgRef.current && downloadSvgElement(svgRef.current, spec.title || "chart", "chart")}
-                  className="pointer-coarse:min-h-10 pointer-coarse:min-w-10 inline-flex min-h-7.5 min-w-7.5 items-center justify-center whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                  className="pointer-coarse:min-h-11 pointer-coarse:min-w-10 max-[24rem]:hidden inline-flex min-h-7.5 min-w-7.5 items-center justify-center whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
                 >
                   <span>SVG</span>
                 </button>
@@ -1268,14 +1260,14 @@ export const ChartCard = React.memo(function ChartCard({
               <button
                 type="button"
                 onClick={handleCopy}
-                className="pointer-coarse:min-h-10 inline-flex min-h-7.5 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                className="pointer-coarse:min-h-11 inline-flex min-h-7.5 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
               >
                 {copied ? (
                   <Check className="size-3.5 shrink-0 text-ok" aria-hidden="true" />
                 ) : (
                   <Copy className="size-3.5 shrink-0" aria-hidden="true" />
                 )}
-                <span>{copied ? "Copied" : view === "data" ? "Copy CSV" : "Copy"}</span>
+                <span>{copyLabel(copyState, view === "data" ? "Copy CSV" : "Copy")}</span>
               </button>
             )}
           </div>
@@ -1330,12 +1322,12 @@ export const ChartCard = React.memo(function ChartCard({
               ))}
             </div>
           ) : (
-            <span className="text-[0.72rem] text-muted-foreground">Focus, hover or tap a point to inspect</span>
+            null
           )}
         </div>
 
         {spec.xLabel || spec.yLabel ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[0.72rem] text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
             <span>{spec.yLabel ? `Y: ${spec.yLabel}` : ""}</span>
             <span>{spec.xLabel ? `X: ${spec.xLabel}` : ""}</span>
           </div>
