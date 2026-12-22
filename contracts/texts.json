@@ -35,6 +35,7 @@
     "delete_stale": "This file changed. Read it again before deleting.",
     "delete_invalid": "Use a valid workspace path to delete.",
     "delete_failed": "This path could not be deleted.",
+    "revision_missing": "Provide a file revision.",
     "rename": "Choose a file and enter its new name.",
     "rename_stale": "This file changed. Refresh its preview before renaming.",
     "rename_exists": "An entry with that name already exists.",
