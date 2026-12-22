@@ -99,10 +99,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   brought back online by asking Jarvis (`site_manage` `resume`) or choosing **Put online** in
   **Sites**.
 - Detailed research reports and plans now default to a local `.md` file on the user's computer in
-  the CLI (with explicit private Jarvis Web artifacts on request) and to a private one-page
-  sidebar-navigation hosted site artifact in Jarvis Web (with explicit `.md` files on request).
-  Jarvis Web ships consistent light/dark `report` and `plan` one-page sidebar HTML starter
-  templates accessible via `site_manage` (`action="template"`).
+  the CLI (with explicit private Jarvis Web artifacts on request) and to a private artifact in
+  Jarvis Web (with explicit `.md` files on request).
 - Improved live benchmark reliability across both the Rust CLI and Jarvis Web: removed the
   per-session random `TMPDIR` literal from the native system prompt to restore Strata prefix-cache
   reuse across sessions, added web-lookup stagnation detection and unread-URL hints (`web_search`,
@@ -248,6 +246,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Reports and plans that Jarvis saves as artifacts all have the same design. Jarvis gives the facts, the text and the
   numbers of charts, and `jarvis-tools` builds the page, so a small change no longer rewrites it. Any other web page
   is a Site. HTML artifacts you already have stay as they are, and **New artifact** offers Markdown and code.
+- **Terminal client: run `jarvis update` to save reports and plans.** Your server now builds their pages, so they look the
+  same as those of Jarvis Web, and changing one line no longer sends the whole page. An older client can still save
+  Markdown and code. When it tries to save a report as a page, Jarvis tells you to update.
 - Reports saved as HTML artifacts work as they were made when you preview or share them: their styles show and the
   contents list folds. Only the script of Jarvis's own reports runs; one that an artifact brings itself does not.
 - Jarvis reads the certificates for its model client once and not for each call, which took 3 to 4 ms a time: about

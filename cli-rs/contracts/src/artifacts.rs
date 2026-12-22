@@ -58,7 +58,7 @@ pub fn slug(decomposed: impl Iterator<Item = char>) -> String {
 pub fn extension(kind: &str, language: &str) -> Option<&'static str> {
     match kind {
         "markdown" => Some(MARKDOWN[0]),
-        "html" => Some(HTML[0]),
+        "html" | "report" | "plan" => Some(HTML[0]), // our code writes the page of the last two
         "code" => {
             let language = language.trim().to_lowercase();
             let known = CODE.iter().find(|(name, _)| *name == language);
