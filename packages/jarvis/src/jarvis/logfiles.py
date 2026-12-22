@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast, override
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from jarvis.bounds import DEFAULT_LOG_RECORDS
 from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW
 from jarvis.redact import redact, redact_value
 from jarvis.secretfile import private_folder
@@ -37,7 +38,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 MAX_MESSAGE_CHARS = 8000  # a longer message is cut; a traceback gets twice as much
-DEFAULT_LIMIT = 500  # the most records `read` returns: the newest
 _CUT = " [cut]"
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9_-]+")
@@ -359,7 +359,7 @@ class LogQuery:
     since: timedelta | None = None
     level: int = logging.NOTSET
     request: str | None = None
-    limit: int = DEFAULT_LIMIT
+    limit: int = DEFAULT_LOG_RECORDS
 
 
 def read(

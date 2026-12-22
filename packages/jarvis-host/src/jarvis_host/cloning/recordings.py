@@ -14,6 +14,7 @@ from jarvis.files import write_atomic_bytes
 from jarvis_host.audio.base import RATE
 from jarvis_host.audio.clean import CLEAN_RATE, resampled
 from jarvis_host.audio.vad import VAD_CHUNK
+from jarvis_host.pcm import to_int16_rounded
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
@@ -258,7 +259,7 @@ def speech_only(samples: NDArray[np.float32], rate: int, detector: Vad) -> NDArr
     decisions = []
     for offset in range(0, len(samples), rate * 8):
         small = at_16k(samples[offset : offset + rate * 8], rate)
-        pcm = np.rint(np.clip(small, -1, 1) * 32767).astype(np.int16)
+        pcm = to_int16_rounded(np.clip(small, -1, 1))
         chunks = np.pad(pcm, (0, -len(pcm) % VAD_CHUNK)).reshape(-1, VAD_CHUNK)
         decisions.extend(
             detector.speech_probability(frame) >= _SPEECH_THRESHOLD for frame in chunks

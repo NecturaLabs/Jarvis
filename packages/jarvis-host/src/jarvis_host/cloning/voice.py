@@ -67,17 +67,18 @@ def read_style(text: str) -> Style:
     return Style(ttl, dp)
 
 
-def resampled_as_trained(samples: NDArray[np.float32], rate: int) -> NDArray[np.float32]:
-    """Return `samples` at `RATE`, through the very filter BlueV3 was trained behind.
+def sinc_resampled(
+    samples: NDArray[np.float32], rate: int, to: int, *, lobes: int, beta: float
+) -> NDArray[np.float32]:
+    """Return `samples` at `to`, through a polyphase Kaiser-windowed sinc filter.
 
-    The encoder reads the faint residue the filter leaves above the recording's range: through
-    another one the same voice comes out different (upstream measured a cosine of 0.8, not 0.997).
+    `lobes` is how many zero crossings it reaches on each side, `beta` the window's shape.
+    Samples already at `to` come back as they are.
     """
-    divisor = math.gcd(rate, RATE)
-    down, up = rate // divisor, RATE // divisor
+    divisor = math.gcd(rate, to)
+    down, up = rate // divisor, to // divisor
     if down == up:
         return samples
-    lobes, beta = 64, 14.769656459379492
     base = min(down, up) * 0.9475937167399596
     width = math.ceil(lobes * down / base)
     position = np.arange(-width, width + down) / down
@@ -87,6 +88,15 @@ def resampled_as_trained(samples: NDArray[np.float32], rate: int) -> NDArray[np.
     padded = np.pad(samples, (width, width + down))
     frames = np.lib.stride_tricks.sliding_window_view(padded, taps.shape[1])[::down]
     return (frames @ taps.T).reshape(-1)[: math.ceil(up * len(samples) / down)]
+
+
+def resampled_as_trained(samples: NDArray[np.float32], rate: int) -> NDArray[np.float32]:
+    """Return `samples` at `RATE`, through the very filter BlueV3 was trained behind.
+
+    The encoder reads the faint residue the filter leaves above the recording's range: through
+    another one the same voice comes out different (upstream measured a cosine of 0.8, not 0.997).
+    """
+    return sinc_resampled(samples, rate, RATE, lobes=64, beta=14.769656459379492)
 
 
 def is_narrow(samples: NDArray[np.float32], rate: int) -> bool:

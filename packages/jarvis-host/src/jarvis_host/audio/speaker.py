@@ -22,6 +22,7 @@ import numpy as np
 
 from jarvis_host.audio.base import AudioError, AudioProgramStoppedError
 from jarvis_host.espeak import letter_a
+from jarvis_host.pcm import to_int16
 
 log = logging.getLogger(__name__)
 
@@ -52,7 +53,7 @@ def render_cue(kind: Cue, level: int = DEFAULT_CUE_LEVEL) -> bytes:
         t = np.arange(int(CUE_RATE * seconds)) / CUE_RATE
         fade = np.minimum(1.0, np.minimum(t, t[::-1]) / 0.01)
         notes.append(min(base * scale, MAX_CUE_PEAK) * np.sin(2 * np.pi * freq * t) * fade)
-    return (np.concatenate(notes) * 32767).astype(np.int16).tobytes()
+    return to_int16(np.concatenate(notes)).tobytes()
 
 
 if TYPE_CHECKING:

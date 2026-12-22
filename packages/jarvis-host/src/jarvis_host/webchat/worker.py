@@ -30,7 +30,7 @@ from jarvis.pictures import Picture
 from jarvis.transcript import SESSION_ID
 from jarvis_host.activity import progress_parts
 from jarvis_host.app import build, files_boundary
-from jarvis_host.cli.common import setup_logging
+from jarvis_host.logsetup import setup_logging
 from jarvis_host.media import watch
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.web.found import Found

@@ -11,12 +11,11 @@ import wave
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import numpy as np
-
 from jarvis.files import write_atomic, write_atomic_bytes
 from jarvis_host import voices
 from jarvis_host.audio.speaker import KOKORO_PREFIX, voice_files
 from jarvis_host.cli.common import load_config
+from jarvis_host.pcm import to_int16
 
 if TYPE_CHECKING:
     import argparse
@@ -78,7 +77,7 @@ def _voice(args: argparse.Namespace, cfg: Config) -> voices.Voice:
 
 
 def _wav_bytes(spoken: Spoken) -> bytes:
-    samples = (spoken.audio * 32767).astype(np.int16)
+    samples = to_int16(spoken.audio)
     out = io.BytesIO()
     with wave.open(out, "wb") as wav:
         wav.setnchannels(1)

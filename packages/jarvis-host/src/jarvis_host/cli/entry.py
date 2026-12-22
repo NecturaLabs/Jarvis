@@ -1,4 +1,4 @@
-"""Command-line entry point for `jarvisctl` (owner Linux/Omarchy host)."""
+"""What each `jarvisctl` command runs, and its answer for an agent (`cli.start` reads the line)."""
 
 from __future__ import annotations
 
@@ -11,13 +11,12 @@ from typing import TYPE_CHECKING, cast
 
 from jarvis import cliout, config, paths, profiles
 from jarvis.longterm import cli as memory_cli
-from jarvis_host import paths as host_paths
 from jarvis_host import pluginsync, update, voices
 from jarvis_host.cli.data import cmd_archive, cmd_forget
 from jarvis_host.cli.doctor import DoctorReport, cmd_doctor, doctor_report, launch_for_update
 from jarvis_host.cli.frontends import cmd_acp, cmd_print
 from jarvis_host.cli.lifecycle import cmd_logs, cmd_restart, cmd_start, cmd_stop
-from jarvis_host.cli.parser import build_parser, cmd_help
+from jarvis_host.cli.parser import cmd_help
 from jarvis_host.cli.profile import cmd_profile
 from jarvis_host.cli.run import cmd_run
 from jarvis_host.cli.say import cmd_say
@@ -32,6 +31,7 @@ from jarvis_host.cli.settings import (
 )
 from jarvis_host.cli.setup import cmd_setup, cmd_spotify_login
 from jarvis_host.cli.speech import cmd_speech_test
+from jarvis_host.cli.start import printed_lines
 from jarvis_host.cli.status import (
     cmd_hush,
     cmd_model,
@@ -46,7 +46,7 @@ from jarvis_host.cli.webchat_cmd import cmd_migrate_paths, cmd_webchat
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
 
     from jarvis.audit import AuditLog
     from jarvis_host.toolswitch import ToolSetting
@@ -112,13 +112,8 @@ def _live_only(command: str | None) -> bool:
     return True
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Run the `jarvisctl` host command and return its exit code."""
-    host_paths.activate()
-    words = sys.argv[1:] if argv is None else list(argv)
-    if cliout.agent_mode(asked=any(word in AGENT_FLAGS for word in words)):
-        return _agent_main(words)
-    args = build_parser().parse_args(words)
+def run(args: argparse.Namespace) -> int:
+    """Run the command of a parsed command line and return its exit code."""
     if left := profiles.start_process():
         print(f"jarvisctl: {left}", file=sys.stderr)
     if args.command is None:
@@ -134,42 +129,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
 
-AGENT_FLAGS = frozenset({"--agent", "--agent-format"})
-
-
-def _agent_main(words: list[str]) -> int:
-    """`main` for an agent: even a mistyped command line is answered in one line of JSON."""
-    out, err = io.StringIO(), io.StringIO()
-    args: argparse.Namespace | None = None
-    code = 2
-    with cliout.captured(out, err):
-        try:
-            args = build_parser().parse_args(words)
-        except SystemExit as exc:
-            code = exc.code if isinstance(exc.code, int) else 2
-    if args is not None:
-        if left := profiles.start_process():
-            print(f"jarvisctl: {left}", file=sys.stderr)
-        return answer_agent(args)
-    command = next((word for word in words if word in COMMANDS), None)
-    cliout.emit(
-        {
-            "command": command,
-            "ok": code == 0,
-            "exit": code,
-            "output": _lines(out.getvalue()),
-            "errors": _lines(err.getvalue()),
-        }
-    )
-    return code
+def run_for_agent(args: argparse.Namespace) -> int:
+    """`run` for an agent: the answer is one line of JSON."""
+    if left := profiles.start_process():
+        print(f"jarvisctl: {left}", file=sys.stderr)
+    return answer_agent(args)
 
 
 # Commands that wait on a person or follow a live stream: they have no one-line answer.
 INTERACTIVE = frozenset({"acp", "forget", "logs", "run", "speech-test", "spotify-login", "webchat"})
-
-
-def _lines(text: str) -> list[str]:
-    return [cliout.strip(line) for line in text.splitlines() if line.strip()]
 
 
 def _agent_speed(_args: argparse.Namespace) -> dict[str, object]:
@@ -292,7 +260,7 @@ def answer_agent(args: argparse.Namespace) -> int:
             code = 1
             traceback.print_exc()
     answer |= {"ok": code == 0, "exit": code}
-    printed, errors = _lines(out.getvalue()), _lines(err.getvalue())
+    printed, errors = printed_lines(out.getvalue()), printed_lines(err.getvalue())
     if name == "status" and printed:
         answer |= json.loads(printed[-1])
     elif name not in AGENT_FIELDS and name != "doctor":

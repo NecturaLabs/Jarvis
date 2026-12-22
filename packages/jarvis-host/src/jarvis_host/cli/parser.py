@@ -6,12 +6,10 @@ import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jarvis import __version__, cliout, config, logfiles
-from jarvis.longterm import cli as memory_cli
-from jarvis_host import modes
-from jarvis_host.cli.common import WAKE_SUFFIX
-from jarvis_host.cli.setup import TRAIT_SEPARATOR
-from jarvis_host.toolswitch import WORDS as TOOL_WORDS
+from jarvis import __version__, cliout
+from jarvis.bounds import DEFAULT_LOG_RECORDS, MAX_SPEECH_SPEED, MIN_SPEECH_SPEED
+from jarvis.longterm import arguments as memory_arguments
+from jarvis_host.choices import MODES, TOOL_SWITCHES, TRAIT_SEPARATOR, WAKE_SUFFIX
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -108,11 +106,15 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ),
     ),
 )
+# Every command of `jarvisctl`, by name (`jarvis_host.cli.entry.COMMANDS` runs them).
+COMMAND_NAMES = frozenset(
+    name for _group, commands in COMMAND_GROUPS for name, _summary in commands
+)
 _NAME_WIDTH = 15
 HELP_WIDTH = 80
 # What a command's own help adds to its one-line summary.
 _DETAILS = {
-    "memory": memory_cli.DETAILS,
+    "memory": memory_arguments.DETAILS,
     "logs": (
         "Shows local timestamps, service tags and severity. Press Ctrl+C to leave. "
         "Routine successful model checks are hidden. With --files it reads the JSON log files "
@@ -452,7 +454,7 @@ def build_parser() -> argparse.ArgumentParser:
     _data_options(made)
 
     made["model"].add_argument(
-        "mode", nargs="?", choices=modes.MODES, metavar="MODE", help="normal or coding"
+        "mode", nargs="?", choices=MODES, metavar="MODE", help="normal or coding"
     )
     if "spotify-login" in made:
         made["spotify-login"].add_argument(
@@ -503,13 +505,13 @@ def build_parser() -> argparse.ArgumentParser:
     tool.add_argument(
         "setting",
         nargs="?",
-        choices=[*TOOL_WORDS, "default"],
+        choices=[*TOOL_SWITCHES, "default"],
         help="on: runs; off: not offered; default: as Jarvis ships it",
     )
     if "plugins" in made:
         _plugins_options(made["plugins"])
     _uninstall_options(made["uninstall"], made.get("language"))
-    memory_cli.add_arguments(made["memory"])
+    memory_arguments.add_arguments(made["memory"])
     if "pc-audio" in made:
         _pc_audio_options(made["pc-audio"])
     return parser
@@ -646,6 +648,8 @@ def _data_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
 
 
 def _span(text: str) -> timedelta:
+    from jarvis import logfiles  # ruff: ignore[import-outside-top-level] - loads pydantic, which `--help` never needs
+
     try:
         return logfiles.parse_since(text)
     except ValueError as exc:
@@ -677,9 +681,9 @@ def _logs_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
     logs.add_argument(
         "--limit",
         type=int,
-        default=logfiles.DEFAULT_LIMIT,
+        default=DEFAULT_LOG_RECORDS,
         metavar="N",
-        help=f"at most the newest N records (with --files; default {logfiles.DEFAULT_LIMIT})",
+        help=f"at most the newest N records (with --files; default {DEFAULT_LOG_RECORDS})",
     )
 
 
@@ -729,7 +733,7 @@ def cmd_help(_args: argparse.Namespace) -> int:
     return 0
 
 
-SPEEDS = f"{config.MIN_SPEECH_SPEED:g} to {config.MAX_SPEECH_SPEED:g}"
+SPEEDS = f"{MIN_SPEECH_SPEED:g} to {MAX_SPEECH_SPEED:g}"
 
 
 def _speech_speed(text: str) -> float:
@@ -742,10 +746,8 @@ def _speech_speed(text: str) -> float:
         value = float(text)
     except ValueError:
         value = math.nan
-    if not config.MIN_SPEECH_SPEED <= value <= config.MAX_SPEECH_SPEED:  # NaN fails it too
-        msg = (
-            f"a speed from {config.MIN_SPEECH_SPEED:g} to {config.MAX_SPEECH_SPEED:g}, such as 1.25"
-        )
+    if not MIN_SPEECH_SPEED <= value <= MAX_SPEECH_SPEED:  # NaN fails it too
+        msg = f"a speed from {MIN_SPEECH_SPEED:g} to {MAX_SPEECH_SPEED:g}, such as 1.25"
         raise argparse.ArgumentTypeError(msg)
     return value
 

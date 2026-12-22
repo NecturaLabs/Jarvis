@@ -33,14 +33,13 @@ from jarvis.posixutil import (
 )
 from jarvis.statefile import StateFile
 from jarvis_host import services
+from jarvis_host.choices import MODES, Mode
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
     from jarvis.config import AgentConfig, Config
 
-type Mode = Literal["normal", "coding"]
-MODES: tuple[Mode, ...] = ("normal", "coding")
 # What each mode is for, as a model list shows it under the model's name.
 PURPOSE: dict[Mode, str] = {
     "normal": "Everyday questions, web, music, PC",

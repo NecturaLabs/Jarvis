@@ -21,6 +21,7 @@ import numpy as np
 import onnxruntime as ort
 
 from jarvis_host import espeak, voices
+from jarvis_host.pcm import to_int16
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -597,4 +598,4 @@ class BlueTTS:
         if not parts:
             return np.zeros(0, dtype=np.int16)
         audio = np.clip(np.concatenate(parts) * self._gain, -1.0, 1.0)
-        return (audio * 32767.0).astype(np.int16)
+        return to_int16(audio)

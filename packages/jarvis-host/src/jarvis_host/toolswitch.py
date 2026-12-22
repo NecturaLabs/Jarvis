@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from jarvis.config import ConfigError
 from jarvis.policy import OpClass, effective_class
 from jarvis_host.app import ALWAYS_OFFERED, CHANNEL_VIEWS, channel_limits, channel_registry
+from jarvis_host.choices import TOOL_SWITCHES
 from jarvis_host.voices import SET_VOICE, VoiceControl
 
 if TYPE_CHECKING:
@@ -21,7 +22,7 @@ if TYPE_CHECKING:
 
 LABELS = {OpClass.SAFE: "on", OpClass.DENY: "off"}
 # The words `jarvisctl tools <name> <word>` takes; `default` goes back to the shipped class.
-WORDS = {"on": OpClass.SAFE, "off": OpClass.DENY}
+WORDS = dict(zip(TOOL_SWITCHES, (OpClass.SAFE, OpClass.DENY), strict=True))
 _SUMMARY = 70  # characters of a tool's description shown beside it
 
 

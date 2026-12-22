@@ -1,0 +1,64 @@
+"""Logging set up for a host process: standard error, and the log files of a named one.
+
+Apart from the `jarvisctl` commands, so a short-lived process such as a web message's worker
+loads nothing they need.
+"""
+
+import logging
+import os
+from typing import Literal
+
+from jarvis import config, logfiles, paths
+
+log = logging.getLogger(__name__)
+
+
+MIB = 1 << 20
+# Libraries that log routine work at INFO: a line for every HTTP request (each model call and
+# readiness check) and for every wake-word model load. Their warnings and errors still show.
+QUIET_LIBRARIES = ("httpx", "livekit")
+
+
+def _log_settings() -> logfiles.LoggingConfig:
+    """Return the config's `[logging]`; the defaults when the config cannot be read."""
+    try:
+        return config.load().logging
+    except config.ConfigError:
+        return logfiles.LoggingConfig()
+
+
+def setup_logging(
+    process: str = "", *, stderr: Literal["level", "warnings", "none"] = "level"
+) -> None:
+    """Log to standard error (the journal for the services) and, for `process`, to the log files.
+
+    The level is the config's `logging.level`, or `JARVIS_LOG_LEVEL`; INFO by default. Measurements
+    and timings are DEBUG. With a `process` name (`run`, `chat`, `acp`, `ask`), every record at that
+    level also goes to a JSON line in `<state>/logs/<local date>/` (`jarvis.logfiles`), labelled
+    with the request it was made in. `stderr` says what reaches standard error: the records at the
+    level, only the warnings (`jarvisctl -p` keeps its terminal quiet) or none (the chat window
+    draws on the terminal).
+    """
+    settings = _log_settings()
+    name = os.environ.get("JARVIS_LOG_LEVEL", "").strip().upper()
+    named = logging.getLevelNamesMapping()
+    level = named.get(name) or named[settings.level.upper()]
+    if stderr != "none":
+        logging.basicConfig(format="%(levelname)s %(name)s: %(message)s")
+        if stderr == "warnings":
+            for handler in logging.getLogger().handlers:
+                if type(handler) is logging.StreamHandler:
+                    handler.setLevel(max(level, logging.WARNING))
+    logging.getLogger().setLevel(level)
+    if name and name not in named:
+        log.warning("JARVIS_LOG_LEVEL=%s is not a log level; logging at the configured level", name)
+    for library in QUIET_LIBRARIES:
+        logging.getLogger(library).setLevel(logging.WARNING)
+    if process:
+        logfiles.install(
+            paths.logs_dir(),
+            process,
+            level=level,
+            max_bytes=settings.max_file_mb * MIB,
+            keep_days=settings.keep_days,
+        )
