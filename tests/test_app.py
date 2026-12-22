@@ -1613,7 +1613,7 @@ def test_the_web_prompt_names_no_model_and_no_software_behind_jarvis() -> None:
 
 
 def test_only_the_desktop_chat_prompt_speaks_of_singing() -> None:
-    from jarvis_host.webchat.worker import UNAVAILABLE  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.webconfig import UNAVAILABLE  # ruff: ignore[import-outside-top-level]
 
     # Web chat never sings, and a rule there about not singing made the model tell people asking
     # for a song's lyrics that it can't sing.
