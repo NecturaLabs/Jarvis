@@ -75,3 +75,4 @@
 /.github/workflows/native-client.yml           @Nectura
 /.github/workflows/web-client.yml              @Nectura
 /.github/workflows/host-programs.yml           @Nectura
+/.github/workflows/rust-advisories.yml         @Nectura
