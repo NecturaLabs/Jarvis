@@ -8,8 +8,8 @@ Python uses a program of its checkout only while the checkout has the same sourc
 ([ADR 0070](../docs/adr/0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)), so
 build again after every change. A new crate or program goes on the list in `contracts/programs.json`, and a new
 crate also under `paths` in `.github/workflows/publish-host-programs.yml` when it lies outside `host-rs/`. That workflow
-publishes the programs for installs without Cargo ([ADR 0077](../docs/adr/0077-builds-of-the-rust-programs.md)). The programs share `program/`: their build scripts use `host-rs/program/src/build.rs`, and
-`host-rs/program/src/lib.rs` has the version line and a panic message that says only where.
+publishes the programs for installs without Cargo ([ADR 0077](../docs/adr/0077-builds-of-the-rust-programs.md)). The programs share `program/`: their build scripts use `host-rs/program/src/build.rs`,
+`host-rs/program/src/address.rs` knows the owner's own networks, and `host-rs/program/src/lib.rs` has the version line and a panic message that says only where.
 
 ## `web`: `jarvis-web`
 
@@ -38,6 +38,7 @@ Holds Jarvis Web's address in front of the Python server
 | `api/gateway/` | What a signed-in computer may ask with its access token, and why it is refused |
 | `socket.rs` | WebSocket frames: messages in, texts out |
 | `api/gateway/chat.rs` | The terminal client's chat socket: many model calls on one connection, and how one is cancelled |
+| `api/gateway/trust.rs` | Which certificate a model server on another machine may show |
 | `api/gateway/calls.rs`, `messages.rs`, `model.rs` | A computer's model calls: the wait for a turn, what goes to the model server and what that cost |
 | `workspace/` | What is done to those files: lists and previews, changes, and downloads as they are or as a zip |
 | `store/` | The files of accounts: access list and sessions, computers, consent, usage, settings and chats |

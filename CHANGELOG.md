@@ -34,7 +34,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too) and the owner's pages. It passes the terminal client's model
-  calls to a model server on the same PC, also those over the client's WebSocket: there the next call starts at once
+  calls to the model server, on the same PC or on your network, also those over the client's WebSocket: there the next call starts at once
   after one is cancelled, even when the model had not said a word. The Python server answers the rest, and everything without the program or with
   `server = "python"` under `[webchat]`.
 - `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for

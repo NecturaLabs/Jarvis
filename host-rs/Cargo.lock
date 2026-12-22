@@ -878,6 +878,7 @@ name = "jarvis-settings"
 version = "0.1.0"
 dependencies = [
  "fancy-regex",
+ "jarvis-program",
  "regex",
  "serde",
  "serde_json",
@@ -1033,6 +1034,7 @@ dependencies = [
  "rusqlite",
  "rustix",
  "rustls",
+ "rustls-webpki",
  "serde",
  "serde_json",
  "tokio",

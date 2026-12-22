@@ -1,21 +1,34 @@
 """Model calls of computers through the Rust program: what goes on, comes back and is counted."""
 
 import contextlib
+import datetime as dt
 import json
 import logging
 import re
 import socket
 import sqlite3
+import ssl
 import threading
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import ip_address
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+    load_pem_private_key,
+)
+from cryptography.x509.oid import NameOID
 from front_program import needs_program
 from front_sides import Side, kept_files, serving
 from test_webchat_front_gateway import ask, sign_in
@@ -102,10 +115,13 @@ class Strata:
     address: str = ""
 
     @contextmanager
-    def serving(self) -> Generator[None]:
+    def serving(self, tls: ssl.SSLContext | None = None) -> Generator[None]:
         server = ThreadingHTTPServer(("127.0.0.1", 0), type("Bound", (_Handler,), {"strata": self}))
         server.daemon_threads = True
-        self.address = f"http://127.0.0.1:{server.server_port}/v1"
+        setattr(server, "handle_error", lambda *_: None)  # ruff: ignore[setattr-with-constant] - a client that trusts nobody
+        if tls is not None:
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+        self.address = f"http{'s' if tls else ''}://127.0.0.1:{server.server_port}/v1"
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             yield
@@ -558,6 +574,139 @@ def test_a_model_server_that_is_not_there_is_told_as_not_started(tmp_path: Path)
             assert not side.site.usage_store().calls(side.kept["tester profile"])[1:]
     assert said[0] == said[1]
     assert all("Jarvis-Dispatch: not-started" in reply for reply in said[1][:2])
+
+
+def _certificate(
+    folder: Path, *, names: str = "127.0.0.1", signs: bool = True, days: int = 1, by: str = ""
+) -> tuple[Path, Path]:
+    """Make a certificate for an address, by itself or by the one named `by`, and its key."""
+    folder.mkdir(exist_ok=True)
+    name = f"{names} {signs} {days} {by}".strip()
+    key, now = ec.generate_private_key(ec.SECP256R1()), dt.datetime.now(dt.UTC)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+    issuer, signer = subject, key
+    if by:
+        issuer = x509.load_pem_x509_certificate((folder / f"{by}.pem").read_bytes()).subject
+        loaded = load_pem_private_key((folder / f"{by}.key").read_bytes(), None)
+        assert isinstance(loaded, ec.EllipticCurvePrivateKey)
+        signer = loaded
+    public = x509.SubjectKeyIdentifier.from_public_key(key.public_key())
+    signed_by = x509.AuthorityKeyIdentifier.from_issuer_public_key(signer.public_key())
+    usage = x509.KeyUsage(
+        digital_signature=True,
+        key_cert_sign=signs,
+        crl_sign=signs,
+        content_commitment=False,
+        key_encipherment=False,
+        data_encipherment=False,
+        key_agreement=False,
+        encipher_only=False,
+        decipher_only=False,
+    )
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(days=5))
+        .not_valid_after(now + dt.timedelta(days=days))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.IPAddress(ip_address(names))]), critical=False
+        )
+        .add_extension(x509.BasicConstraints(ca=signs, path_length=None), critical=True)
+        .add_extension(usage, critical=True)
+        .add_extension(public, critical=False)
+        .add_extension(signed_by, critical=False)
+        .sign(signer, hashes.SHA256())
+    )
+    files = folder / f"{name}.pem", folder / f"{name}.key"
+    files[0].write_bytes(certificate.public_bytes(Encoding.PEM))
+    files[1].write_bytes(key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
+    return files
+
+
+@contextmanager
+def _far(root: Path, *, rust: bool, shows: tuple[Path, Path], trusts: Path) -> Generator[Pair]:
+    """A model server on another machine, as far as the settings say, over TLS."""
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(*shows)
+    strata = Strata()
+    with strata.serving(tls):
+        config = ModelConfig(base_url=strata.address, model="far", request_timeout_s=5)
+        model = StrataModel(config, "the owner's key", remote=True, tls_ca=trusts)
+        with serving(root, rust=rust, model=model) as side:
+            sign_in(side, "tester")
+            yield Pair(side, strata)
+
+
+def test_a_model_server_on_another_machine_is_asked_only_when_it_shows_who_it_is(
+    tmp_path: Path,
+) -> None:
+    made = tmp_path / "made"
+    own, leaf = _certificate(made), _certificate(made, signs=False)
+    other, old = _certificate(made, names="127.0.0.2"), _certificate(made, days=-1)
+    signed = _certificate(made, signs=False, by="127.0.0.1 True 1")
+    nothing = made / "nothing.pem"
+    nothing.write_text("no certificate")
+    for name, shows, trusts, status in (
+        ("its own", own, own[0], 200),
+        ("its own, which signs nothing", leaf, leaf[0], 200),
+        ("signed by the one that is trusted", signed, own[0], 200),
+        ("the very one, whoever signed it", signed, signed[0], 200),
+        ("another", own, leaf[0], 503),
+        ("one for another address", other, other[0], 503),
+        ("one that is over", old, old[0], 503),
+        ("no file", own, made / "missing.pem", 502),
+        ("a file without one", own, nothing, 502),
+    ):
+        said: list[list[str]] = []
+        for rust in (False, True):
+            root = tmp_path / f"{name} {rust}"
+            with _far(root, rust=rust, shows=shows, trusts=trusts) as pair:
+                pair.strata.listed = b'{"data": [{"id": "m"}]}'
+                steps = [
+                    ask(COMPLETIONS, _call("plain", stream=stream)) for stream in (True, False)
+                ]
+                said.append(
+                    [_alike(pair.side.send(step(pair.side))) for step in (*steps, ask(MODELS))]
+                )
+                assert len(pair.strata.heard) == (3 if status == 200 else 0), name
+                assert not pair.side.handed_on, name
+        assert said[1] == said[0], name
+        assert f" {status} " in said[1][0].splitlines()[0], name
+
+
+def test_a_certificate_that_is_renewed_counts_at_once(tmp_path: Path) -> None:
+    made = tmp_path / "made"
+    own, leaf = _certificate(made), _certificate(made, signs=False)
+    trusted = made / "trusted.pem"
+    trusted.write_bytes(leaf[0].read_bytes())
+    step = ask(COMPLETIONS, _call("plain"))
+    with _far(tmp_path / "side", rust=True, shows=own, trusts=trusted) as pair:
+        assert b" 503 " in pair.side.send(step(pair.side))[:20]
+        trusted.write_bytes(own[0].read_bytes())
+        assert b" 200 " in pair.side.send(step(pair.side))[:20]
+        assert not pair.side.handed_on
+
+
+def test_a_model_server_elsewhere_must_be_on_a_private_network(tmp_path: Path) -> None:
+    said: list[list[str]] = []
+    for rust in (False, True):
+        # An address of the documentation's own, which nobody has.
+        config = ModelConfig(model="far", request_timeout_s=5)
+        config = config.model_copy(update={"base_url": "https://192.0.2.1/v1"})
+        model = StrataModel(config, "k", remote=True)
+        with serving(tmp_path / str(rust), rust=rust, model=model) as side:
+            sign_in(side, "tester")
+            began = time.monotonic()
+            steps = (ask(COMPLETIONS, _call("plain")), ask(MODELS))
+            said.append([_alike(side.send(step(side))) for step in steps])
+            assert time.monotonic() - began < 1.5  # nobody was called
+            assert len(side.site.usage_store().calls()) == 1
+            assert not side.handed_on
+    assert said[0] == said[1]
+    assert all(" 502 " in reply.splitlines()[0] for reply in said[1])
 
 
 def _open(pair: Pair, step: Asked) -> socket.socket:

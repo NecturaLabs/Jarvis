@@ -76,8 +76,13 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   account stands: approved, with the current terms accepted, let in during maintenance, not paused. A body is read
   only once both are fine. A computer of a revoked account is signed out. The hour's transfer limits are the same
   ones the page counts against. The rest of `/gateway/v1/` still goes to the Python server.
-- Model calls of computers go from the program to the model server, when that is on this PC. One on another machine is
-  still asked by the Python server, which checks its address and certificate for each call.
+- Model calls of computers go from the program to the model server.
+  - One on another machine must be on a private network. The program looks its name up for each new connection,
+    refuses it when any of its addresses is public, and connects to the addresses it checked and no others.
+  - Over HTTPS it believes the CA or the server certificate in `strata.tls_ca`, else the standard CAs, and reads the file
+    again when it changes. `rustls` alone refuses a certificate that a server signed for itself when it says that it may
+    sign others, as most do. `trust.rs` takes such a one when it is the very one in the owner's file, its dates hold and it
+    names the server, as Python does.
   - The Python server keeps the one line for model turns. A call asks for its turn with a socket, as for a
     workspace. The turn is free again when that closes, however the program ends, and before the computer has the
     last of its answer. So its next call never finds its own turn taken.
