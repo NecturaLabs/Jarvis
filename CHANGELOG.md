@@ -37,16 +37,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   leaves the checkout as it is. A rollback brings back the programs of before. A program built from other sources than the checkout has now is not used: Python does its work and the log says why. When your settings choose a
   program, `jarvisctl doctor` notes that it is missing and fails when it cannot be used.
 - The Rust engine can answer requests in Jarvis Web in place of the Python worker, for everyone or for
-<<<<<<< HEAD
-  the accounts you name, with the same tools and the limits you set under `[chat]`. It is off by
-  default (`engine` and `engine_accounts` under `[webchat]`).
-||||||| 80098b0a
-  the accounts you name, with the same tools. It is off by default (`engine` and `engine_accounts` under
-  `[webchat]`).
-=======
   the accounts you name, with the same tools and the limits you set under `[chat]`. For its requests `jarvis-tools`
   makes the web look-ups. It is off by default (`engine` and `engine_accounts` under `[webchat]`).
->>>>>>> 8bacc029421c9750c88872dc74264bd641293d43
 - Jarvis finds more in the terminal client without a command: files by name (`*.py`), regular expressions, exact case,
   the lines around a match, and how often each file matches. A search also reads files of up to 2 MB, not 256 KB, and
   says how many larger ones it passed over. A listing can be limited by name, shows links, and tells on request when each
