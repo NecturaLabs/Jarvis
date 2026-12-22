@@ -12,6 +12,18 @@ pub static CONTRACT: LazyLock<Contract> = LazyLock::new(|| {
         .expect("contracts/services.json is what this was built with")
 });
 
+/// Why a folder cannot be the workspace: from `contracts/files.json`, as the tools that write there
+/// say it.
+static OF_WORKSPACE: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
+    #[derive(Deserialize)]
+    struct Files {
+        workspace: HashMap<String, String>,
+    }
+    let files: Files = serde_json::from_str(include_str!("../../../contracts/files.json"))
+        .expect("contracts/files.json is what this was built with");
+    files.workspace
+});
+
 #[derive(Deserialize)]
 pub struct Contract {
     /// Lines that more than one unit has, or that a unit has only sometimes.
@@ -69,6 +81,11 @@ pub struct Profile {
 /// Why something is refused: the contract's sentence `name` about these things.
 pub fn refused(name: &str, about: &[(&str, &str)]) -> Refused {
     Refused(filled(&CONTRACT.said[name], about))
+}
+
+/// Why a folder cannot be the workspace.
+pub fn of_workspace(name: &str, about: &[(&str, &str)]) -> String {
+    filled(&OF_WORKSPACE[name], about)
 }
 
 /// The contract's sentence `name` about these things.

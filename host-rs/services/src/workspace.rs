@@ -13,7 +13,7 @@ use jarvis_settings::folders::{pure, real};
 use rustix::process::geteuid;
 use serde_json::{Map, Value};
 
-use crate::{contract::said, python::reason};
+use crate::{contract::of_workspace, python::reason};
 
 /// Others may write to a folder.
 const OPEN: u32 = 0o022;
@@ -36,9 +36,9 @@ pub fn trouble(folder: &Path) -> Option<String> {
         Ok(found) => of_folder(&found).or_else(|| of_those_above(folder)),
         Err(error) if error.kind() == ErrorKind::NotFound => match made(folder) {
             Ok(found) => of_folder(&found).or_else(|| of_those_above(folder)),
-            Err(error) => Some(said("workspace_unmade", &[("why", reason(&error))])),
+            Err(error) => Some(of_workspace("unmade", &[("why", &reason(&error))])),
         },
-        Err(error) => Some(said("workspace_unread", &[("why", reason(&error))])),
+        Err(error) => Some(of_workspace("unread_why", &[("why", &reason(&error))])),
     }
 }
 
@@ -56,17 +56,17 @@ fn made(folder: &Path) -> io::Result<Metadata> {
 /// Why a folder is not the user's alone.
 fn of_folder(found: &Metadata) -> Option<String> {
     let why = if found.is_symlink() {
-        "workspace_link"
+        "link"
     } else if !found.is_dir() {
-        "workspace_no_folder"
+        "not_folder"
     } else if found.uid() != geteuid().as_raw() {
-        "workspace_of_another"
+        "other_owner"
     } else if found.mode() & OPEN != 0 {
-        "workspace_open"
+        "others_write"
     } else {
         return None;
     };
-    Some(said(why, &[]))
+    Some(of_workspace(why, &[]))
 }
 
 /// Whether somebody else could move the folder away and put another in its place.
@@ -75,12 +75,13 @@ fn of_those_above(folder: &Path) -> Option<String> {
     folder.ancestors().skip(1).find_map(|above| {
         let found = fs::symlink_metadata(above).ok()?;
         let why = if ![0, geteuid().as_raw()].contains(&found.uid()) {
-            "workspace_above_of_another"
+            "above_owner"
         } else if found.mode() & OPEN != 0 && found.mode() & STICKY == 0 {
-            "workspace_above_open"
+            "above_write"
         } else {
             return None;
         };
-        Some(said(why, &[("folder", above.display().to_string())]))
+        let folder = above.display().to_string();
+        Some(of_workspace(why, &[("folder", &folder)]))
     })
 }

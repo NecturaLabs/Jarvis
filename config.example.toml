@@ -373,13 +373,14 @@ reddit_comments = 6
 read_ahead = 2
 read_first = 0  # results a search reads when the call does not say (up to 3)
 
-# Which side runs the web tools, the Spotify operations and videos (`media`): "rust" for the program built in
-# host-rs/, with Python where there is none, or "python" alone (docs/configuration.md). `program` names another
-# build of it.
+# Which side runs the web tools, the Spotify operations, videos (`media`) and your files (`pc`): "rust" for the
+# program built in host-rs/, with Python where there is none, or "python" alone (docs/configuration.md). `program`
+# names another build of it.
 [tools]
 web = "rust"
 spotify = "rust"
 media = "rust"
+pc = "python"
 desktop = "python"
 program = ""
 

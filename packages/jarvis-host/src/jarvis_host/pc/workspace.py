@@ -22,8 +22,12 @@ FOLDER_MODE = 0o700
 # The sandbox's own workspace (ADR 0043, amended): beside live's, never inside it, and never taken
 # from the sandbox's config, so nothing there can point it at the owner's files.
 SANDBOX_WORKSPACE = "~/Documents/Jarvis-sandbox"
-_SAID: dict[str, str] = contract.SERVICES["said"]
 _OTHERS_WRITE = stat.S_IWGRP | stat.S_IWOTH
+
+
+def _say(what: str, /, **values: object) -> str:
+    words: str = contract.FILES["workspace"][what]
+    return words.format(**values)
 
 
 def sandbox_files(config: FilesConfig) -> FilesConfig:
@@ -64,7 +68,7 @@ def workspace_problem(path: Path, *, create: bool) -> str:
     except FileNotFoundError:
         return _made(path) if create else _parents(path)
     except OSError as exc:
-        return _SAID["workspace_unread"].format(why=exc.strerror or exc)
+        return _say("unread_why", why=exc.strerror or exc)
     return folder_problem(info) or _parents(path)
 
 
@@ -123,9 +127,9 @@ def _parents(path: Path) -> str:
         except OSError:
             continue
         if info.st_uid not in {0, os.geteuid()}:
-            return _SAID["workspace_above_of_another"].format(folder=folder)
+            return _say("above_owner", folder=folder)
         if info.st_mode & _OTHERS_WRITE and not info.st_mode & stat.S_ISVTX:
-            return _SAID["workspace_above_open"].format(folder=folder)
+            return _say("above_write", folder=folder)
     return ""
 
 
@@ -136,17 +140,17 @@ def _made(path: Path) -> str:
         path.mkdir(mode=FOLDER_MODE, exist_ok=True)
         return folder_problem(os.lstat(path)) or _parents(path)
     except OSError as exc:
-        return _SAID["workspace_unmade"].format(why=exc.strerror or exc)
+        return _say("unmade", why=exc.strerror or exc)
 
 
 def folder_problem(info: os.stat_result) -> str:
     """Return why a folder that exists, as `info` describes it, is not the owner's alone."""
     if stat.S_ISLNK(info.st_mode):
-        return _SAID["workspace_link"]
+        return _say("link")
     if not stat.S_ISDIR(info.st_mode):
-        return _SAID["workspace_no_folder"]
+        return _say("not_folder")
     if info.st_uid != os.geteuid():
-        return _SAID["workspace_of_another"]
+        return _say("other_owner")
     if info.st_mode & _OTHERS_WRITE:
-        return _SAID["workspace_open"]
+        return _say("others_write")
     return ""
