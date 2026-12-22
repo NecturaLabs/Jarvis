@@ -11,7 +11,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 import first_audio
 import pytest
@@ -305,6 +305,30 @@ def test_a_stopped_request_says_what_it_did_and_leaves_the_engine_free() -> None
 
     assert agent.handle("are you there?", Hooks()) == "Yes?"
     assert agent.engine.pid == pid
+
+
+def test_a_reply_stopped_half_way_keeps_the_mark_of_outside_text_it_may_repeat() -> None:
+    heard: list[str] = []
+
+    class Talks(Model):
+        """Its third answer is stopped after one sentence, as a server's is."""
+
+        @override
+        def chat(self, messages: Any, tools: Any, **more: Any) -> dict[str, Any]:
+            if len(self.answers) > 1:
+                return super().chat(messages, tools, **more)
+            more["on_delta"](Delta("They are a band. They come from"))
+            return _never(more["cancelled"])
+
+    model = Talks([called("look"), said("Found it."), {}])
+    agent, _ = _agent(model, _op("look", lambda _args: Result("A band of Leeds.", Origin.WEB)))
+    agent.handle("find them", Hooks())
+
+    hooks = Hooks(speak=heard.append, cancelled=lambda: bool(heard))
+    assert agent.handle("who are they?", hooks) == "They are a band."
+
+    read, stopped = agent.memory.turns
+    assert (read.outside, stopped.outside) == ("web", "memory")  # also once `read` is forgotten
 
 
 def test_the_next_request_reads_what_a_tool_did_after_the_stop() -> None:
