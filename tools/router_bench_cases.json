@@ -3518,7 +3518,8 @@
       "set": "spoken",
       "channels": ["chat", "web"],
       "turns": ["what have i got saved in my code artifacts"],
-      "expect": [{"tool": "artifact_list", "args": {"category": "code"}}]
+      "expect": [{"tool": "artifact_list", "args": {"category": "code"}}],
+      "allow": ["artifact_list"]
     },
     {
       "id": "say_artifact_delete",
@@ -3554,7 +3555,7 @@
       "channels": ["web"],
       "turns": ["Build a landing page mockup for a bicycle repair shop."],
       "expect": [{"any_of": [{"tool": "write_file", "args": {"path": {"contains": ".html"}}}, {"tool": "site_manage", "args": {"action": "build"}}]}],
-      "allow": ["write_file", "read_file", "list_dir", "search_files", "run_command", "browser_preview", "browser_act", "read_skill", "site_manage", "todo_write"],
+      "allow": ["write_file", "read_file", "list_dir", "search_files", "run_command", "browser_preview", "browser_act", "browser_screenshot", "read_skill", "site_manage", "todo_write"],
       "forbid": ["artifact_create", "artifact_update"]
     },
     {
@@ -3590,7 +3591,8 @@
       "set": "typed",
       "channels": ["chat", "web"],
       "turns": ["List all the artifacts I have saved."],
-      "expect": [{"tool": "artifact_list"}]
+      "expect": [{"tool": "artifact_list"}],
+      "allow": ["artifact_list"]
     },
     {
       "id": "artifact_list_plans",
@@ -3598,7 +3600,8 @@
       "set": "typed",
       "channels": ["chat", "web"],
       "turns": ["Show me my saved plan artifacts."],
-      "expect": [{"tool": "artifact_list", "args": {"category": "plans"}}]
+      "expect": [{"tool": "artifact_list", "args": {"category": "plans"}}],
+      "allow": ["artifact_list"]
     },
     {
       "id": "artifact_list_research",
@@ -3606,7 +3609,8 @@
       "set": "typed",
       "channels": ["chat", "web"],
       "turns": ["What research artifacts are currently in my workspace?"],
-      "expect": [{"tool": "artifact_list", "args": {"category": "research"}}]
+      "expect": [{"tool": "artifact_list", "args": {"category": "research"}}],
+      "allow": ["artifact_list"]
     },
     {
       "id": "artifact_delete_draft",
@@ -3679,14 +3683,14 @@
       "channels": ["chat", "web"],
       "turns": ["Work out how we move the office over one weekend, step by step, and keep it where I can tick things off with the others."],
       "expect": [{"tool": "artifact_create", "args": {"kind": "plan"}}],
-      "allow": ["web_search", "web_read", "artifact_list", "todo_write"]
+      "allow": ["web_search", "web_read", "artifact_list", "search_files", "todo_write"]
     },
     {
       "id": "say_plan_garden",
       "group": "artifacts",
       "set": "spoken",
       "channels": ["chat", "web"],
-      "turns": ["make me a proper plan for redoing the garden before summer and save it"],
+      "turns": ["make me a proper plan for redoing the garden before summer and save it, it's a small lawn somewhere with cold winters and we want a patio and two beds that need little work"],
       "expect": [{"tool": "artifact_create", "args": {"kind": "plan"}}],
       "allow": ["web_search", "web_read", "artifact_list", "todo_write"]
     },
@@ -3706,7 +3710,7 @@
       "channels": ["web"],
       "turns": ["Make me a small snake game I can play in the browser."],
       "expect": [{"any_of": [{"tool": "write_file", "args": {"path": {"contains": ".html"}}}, {"tool": "site_manage", "args": {"action": "build"}}]}],
-      "allow": ["write_file", "read_file", "list_dir", "search_files", "run_command", "browser_preview", "browser_act", "read_skill", "site_manage", "todo_write"],
+      "allow": ["write_file", "read_file", "list_dir", "search_files", "run_command", "browser_preview", "browser_act", "browser_screenshot", "read_skill", "site_manage", "todo_write"],
       "forbid": ["artifact_create", "artifact_update"]
     },
     {
@@ -3716,7 +3720,7 @@
       "channels": ["web"],
       "turns": ["I need a calculator that splits a restaurant bill between friends, something I can open on my phone."],
       "expect": [{"any_of": [{"tool": "write_file", "args": {"path": {"contains": ".html"}}}, {"tool": "site_manage", "args": {"action": "build"}}]}],
-      "allow": ["write_file", "read_file", "list_dir", "search_files", "run_command", "browser_preview", "browser_act", "read_skill", "site_manage", "todo_write"],
+      "allow": ["write_file", "read_file", "list_dir", "search_files", "run_command", "browser_preview", "browser_act", "browser_screenshot", "read_skill", "site_manage", "todo_write"],
       "forbid": ["artifact_create", "artifact_update"]
     },
     {
@@ -3724,9 +3728,9 @@
       "group": "artifacts",
       "set": "spoken",
       "channels": ["web"],
-      "turns": ["can you make a web page for my sister's birthday party with the time and the place on it"],
+      "turns": ["can you make a web page for my sister's birthday party it's saturday the twelfth at three in the park cafe and people should bring a cushion"],
       "expect": [{"any_of": [{"tool": "write_file", "args": {"path": {"contains": ".html"}}}, {"tool": "site_manage", "args": {"action": "build"}}]}],
-      "allow": ["write_file", "read_file", "list_dir", "search_files", "run_command", "browser_preview", "browser_act", "read_skill", "site_manage", "todo_write"],
+      "allow": ["write_file", "read_file", "list_dir", "search_files", "run_command", "browser_preview", "browser_act", "browser_screenshot", "read_skill", "site_manage", "todo_write"],
       "forbid": ["artifact_create", "artifact_update"]
     }
   ]

@@ -258,8 +258,9 @@ def channel_prompt_fill(
             else "- Search with the owner's words, fixing obvious mishearings or typos of names."
         ),
         "artifact_rule": (
-            "Save detailed reports or plans with artifact_create as kind report or plan; write .md "
-            "only if asked. Answer quick lookups directly."
+            "Save a detailed report, plan or write-up of findings with artifact_create as kind "
+            "report or plan, never as a page you write yourself; write .md only if asked. Answer "
+            "quick lookups directly."
             if web
             else "For research reports, plans or reusable code, "
             "save an artifact with artifact_create by default (sorted under "

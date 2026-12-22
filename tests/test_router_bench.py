@@ -30,10 +30,12 @@ from router_bench import (
     load_cases,
     parse_case,
 )
+from rust_reports import MadeReports
 from test_agent import Clock, ScriptedModel
 from webchat_engine import PROGRAM, require_engine
 
 from jarvis import config
+from jarvis.artifacts import ArtifactOps
 from jarvis.model import ModelStatus, StrataModel
 from jarvis.operations import ArgumentError, OperationError
 from jarvis.policy import TRUSTED_ORIGINS, Origin
@@ -1534,6 +1536,32 @@ def test_saved_artifact_names_are_outside_text() -> None:
             c.kind == "spoken" and any(w.tool == tool for options in c.expect for w in options)
             for c in cases
         )
+
+
+def test_the_artifact_stub_holds_what_the_cases_name_and_answers_as_the_real_tool(
+    tmp_path: Path,
+) -> None:
+    # The stub named one file and gave every other the same two lines about a trip, so a model asked
+    # to change a parser found none and changed nothing (2026-12-23).
+    named = {
+        str(want.args["path"])
+        for case in load_cases(CASES_FILE)
+        for options in case.expect
+        for want in options
+        if want.tool in {"artifact_update", "artifact_delete"} and "path" in want.args
+    }
+    assert named <= set(router_bench.SAVED)
+
+    for path, text in router_bench.SAVED.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text, encoding="utf-8")
+    ops = {op.name: op for op in ArtifactOps.operations_for(tmp_path, MadeReports())}
+    listed, stub = ops["artifact_list"], router_bench.STUBS["artifact_list"]
+    for args in ({}, *({"category": name} for name in ("plans", "research", "notes", "code"))):
+        assert set(stub(args).text.splitlines()) == set(listed.run(args).text.splitlines())
+    for path in router_bench.SAVED:
+        if not path.endswith(".html"):  # its page is built in Rust: tests/test_artifact_reports.py
+            assert stub({"path": path}).text == listed.run({"path": path}).text
 
 
 def test_process_stub_ranks_programs_without_inventing_a_target_pid() -> None:

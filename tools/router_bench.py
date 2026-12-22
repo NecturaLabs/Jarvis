@@ -64,6 +64,7 @@ from first_audio import ENGINES_TOO_MANY, percentile
 from jarvis import config, efforts, paths, replyguard
 from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
 from jarvis.agent.constants import LOST, LOST_AFTER
+from jarvis.artifacts import artifact_kind
 from jarvis.audit import AuditLog
 from jarvis.jsonutil import obj, objs
 from jarvis.longterm.store import MemoryStore
@@ -841,21 +842,79 @@ def _process_listing(args: dict[str, Any]) -> str:
     return "\n".join([f"Running programs by {sort}:", *rows[: args.get("count", 12)]])
 
 
-# What each tool that would act on the PC, Spotify or the web answers. A tool not here and not in
-# REAL is a mistake the tests catch.
+# What the artifacts that the cases name hold, so that a change finds what it is to change. Each is
+# as long as a small real one, and what a case asks to add is not in it.
+SAVED: dict[str, str] = {
+    "artifacts/plans/trip.md": "# Trip\n\nLeave on Monday. Pack the evening before.",
+    "artifacts/plans/postgres-migration.md": (
+        "# Moving the database to Postgres\n\n"
+        "1. Create the new database and its tables.\n"
+        "2. Copy the rows at night, while nobody writes.\n"
+        "3. Compare the number of rows in each table.\n"
+        "4. Point the app at Postgres."
+    ),
+    "artifacts/plans/unused-plan.md": "# Shed\n\nPaint it in May.",
+    "artifacts/research/db-compare.md": (
+        "# SQLite and DuckDB\n\n"
+        "SQLite stores rows. It suits many small reads and writes, and it is in every language.\n\n"
+        "DuckDB stores columns. It sums a large table many times faster, and it reads Parquet and "
+        "CSV files directly.\n\n"
+        "Both keep a database in one file and need no server. For local analytics, take DuckDB."
+    ),
+    "artifacts/research/heating.html": json.dumps(
+        {
+            "kind": "report",
+            "title": "Heating",
+            "status": "Draft",
+            "sections": [
+                {
+                    "name": "Answer",
+                    "icon": "summary",
+                    "content": "> The heat pump pays off after nine years.",
+                },
+                {"name": "Costs", "icon": "findings", "content": "The gas boiler costs 3,000."},
+            ],
+        }
+    ),
+    "artifacts/notes/tickets.md": "# Tickets\n\nThe train leaves at 9:10 from platform 4.",
+    "artifacts/notes/old-draft.md": "# Draft\n\nA few lines for the club's letter.",
+    "artifacts/code/parser.py": (
+        "def parse(text):\n"
+        '    """Return the key and value of each line."""\n'
+        "    rows = {}\n"
+        "    for line in text.splitlines():\n"
+        '        key, value = line.split("=", 1)\n'
+        "        rows[key.strip()] = value.strip()\n"
+        "    return rows\n"
+    ),
+    "artifacts/html/mockup.html": "<h1>Mockup</h1>",
+}
+
+
 def _artifacts(args: dict[str, Any]) -> str:
-    """Return the saved artifacts, or what the one at `path` holds."""
-    path = str(args.get("path", ""))
-    if not path:
-        return "- artifacts/plans/postgres-migration.md (markdown, 1,024 bytes)"
-    if not path.endswith(".html"):
-        return "# Draft\n\nLeave on Monday. Pack the evening before."
-    section = {"name": "Answer", "icon": "summary", "content": "> The first one pays off."}
-    return json.dumps(
-        {"kind": "report", "title": "Which one", "status": "Draft", "sections": [section]}
+    """Return the saved artifacts, or what the one at `path` holds, as `ArtifactOps` words it."""
+    if path := args.get("path"):
+        return SAVED.get(path, f"{path} was not found. Call artifact_list to see saved artifacts.")
+    under = f"artifacts/{args.get('category', '')}"
+    return "\n".join(
+        f"- {path} ({artifact_kind(path)}, {len(text.encode()):,} bytes)"
+        for path, text in SAVED.items()
+        if path.startswith(under)
     )
 
 
+def _sites(args: dict[str, Any]) -> str:
+    """Return no Sites, or that the change is prepared, as `SiteTools` words it."""
+    if args.get("action") == "list":
+        return "[]"
+    return (
+        "Staged. The server adds the result and link to this same reply. Describe the work and "
+        "checks only. Omit hosting status, internal steps and promises."
+    )
+
+
+# What each tool that would act on the PC, Spotify or the web answers. A tool not here and not in
+# REAL is a mistake the tests catch.
 STUBS: dict[str, Stub] = {
     "spotify_play": _of(
         lambda a: f"Playing {a.get('query') or 'your liked songs'} ({a.get('kind')})."
@@ -932,7 +991,7 @@ STUBS: dict[str, Stub] = {
     "artifact_update": _of(
         lambda a: f"Updated artifact {a.get('path', 'artifacts/notes/doc.md')}."
     ),
-    "site_manage": _say("No hosted sites."),
+    "site_manage": _of(_sites),
     "workspace_download": _say("Saved the download in Files."),
     "artifact_list": _of(_artifacts, Origin.FILE),
     "artifact_delete": _of(
