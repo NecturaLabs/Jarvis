@@ -111,7 +111,7 @@ into the contract, the Python model, `docs/configuration.md` and `config.example
 A library for `jarvisctl`, which does not use it yet: Python's `services.py` still writes these files. Both write from
 `contracts/services.json`, and answer the cases in `contracts/cases/services.json` with the same bytes. Those in
 `lifecycle.json` hold `start`, `stop` and `restart` to the same calls, words and exit codes, with a script in the place
-of `systemctl`.
+of `systemctl`. Those in `setup.json` do so for `setup`, and compare each file and folder it leaves behind.
 
 | File | Holds |
 |---|---|
@@ -121,6 +121,7 @@ of `systemctl`.
 | `services/src/engine.rs` | What is installed of Strata: paths moved to the version in use, the picture reader |
 | `services/src/strata.rs`, `place.rs` | `[strata]` in both modes, and where Jarvis's files are |
 | `services/src/lifecycle.rs` | `start`, `stop` and `restart` |
+| `services/src/setup.rs` | `setup` in its three roles: all of Jarvis here, only the model server, or a client of one |
 | `services/src/loading.rs` | The line on a terminal while the model loads |
 | `services/src/systemd.rs` | `systemctl --user`: calls, states and when a unit started |
 | `services/src/memory.rs`, `mode.rs` | Whether the model fits in the free memory; the mode and the locks it shares with Python |

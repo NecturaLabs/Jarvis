@@ -895,6 +895,7 @@ dependencies = [
  "jiff",
  "regex",
  "rustix",
+ "rustls",
  "serde",
  "serde_json",
  "tempfile",

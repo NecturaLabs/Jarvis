@@ -18,6 +18,7 @@ mod python;
 pub mod record;
 mod runconfig;
 pub mod saving;
+pub mod setup;
 mod strata;
 pub mod systemd;
 pub mod terminal;

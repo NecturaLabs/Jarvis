@@ -34,16 +34,12 @@ struct Said {
 }
 
 impl Talk for Said {
-    fn say(&mut self, line: &str) {
-        self.say_of("jarvis", line);
+    fn line(&mut self, line: &str) {
+        self.out.push_str(&format!("{line}\n"));
     }
 
     fn warn(&mut self, line: &str) {
         self.err.push_str(&format!("jarvis: {line}\n"));
-    }
-
-    fn say_of(&mut self, who: &str, line: &str) {
-        self.out.push_str(&format!("{who}: {line}\n"));
     }
 }
 

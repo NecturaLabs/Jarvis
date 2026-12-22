@@ -47,6 +47,14 @@ impl Systemd<'_> {
         }
     }
 
+    /// Runs `systemctl` with `args` for what it does, whether it can or not, and shows nothing.
+    pub fn run_unseen(&self, args: &[&str]) {
+        let mut command = self.command(args);
+        command.stdin(Stdio::null()).stdout(Stdio::null());
+        let started = command.stderr(Stdio::null()).spawn();
+        let _ = started.and_then(|child| within(child, CHANGE));
+    }
+
     /// What `systemctl` prints. `None` when it takes too long or cannot be started.
     fn asked(&self, args: &[&str]) -> Option<String> {
         let mut command = self.command(args);

@@ -26,14 +26,22 @@ use crate::{
     units::{self, JARVIS, SPEECH, STRATA},
 };
 
-/// Where a command says what it did. Each line is said for `jarvis`.
+/// Where a command says what it did.
 pub trait Talk {
-    /// Prints a line of the answer.
-    fn say(&mut self, line: &str);
-    /// Prints a line about something that went wrong.
+    /// Prints a line of the answer as it is.
+    fn line(&mut self, line: &str);
+    /// Prints a line about something that went wrong, for `jarvis`.
     fn warn(&mut self, line: &str);
-    /// Prints a line of the answer that is about something else than `jarvis`.
-    fn say_of(&mut self, who: &str, line: &str);
+
+    /// Prints a line of the answer, for `jarvis`.
+    fn say(&mut self, line: &str) {
+        self.say_of("jarvis", line);
+    }
+
+    /// Prints a line of the answer that is about something else.
+    fn say_of(&mut self, who: &str, line: &str) {
+        self.line(&format!("{who}: {line}"));
+    }
 }
 
 /// Writes one event to the audit log: its name and what it holds.
