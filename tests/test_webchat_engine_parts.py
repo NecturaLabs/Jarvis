@@ -19,13 +19,15 @@ from jarvis.model import Delta, ModelCancelledError, ModelContextError
 from jarvis.operations import Heard, Request
 from jarvis_host import enginelink
 from jarvis_host.cli import doctor
-from jarvis_host.webchat import engine, engine_sandbox
+from jarvis_host.webchat import engine, engine_sandbox, engine_shut
 from jarvis_host.webchat.engine_chat import chat_data, kept_summary, kept_turn
 from jarvis_host.webchat.engine_model import Call, ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import NAME, CommandNetwork
 from jarvis_host.webchat.engine_receipts import Receipts
+from jarvis_host.webchat.engine_shut import SCRATCH
 from jarvis_host.webchat.engine_tools import Described, HostTools, fingerprint
 from jarvis_host.webchat.engine_turn import read_by_engine
+from jarvis_host.webchat.shell import WORKSPACE
 from jarvis_host.webchat.turns import TurnRelay
 from jarvis_host.webchat.workspaces import WorkspaceError
 
@@ -59,6 +61,82 @@ def test_the_engines_sandbox_holds_nothing_of_the_profile_but_its_own_folder(
         assert str(tmp_path) not in json.dumps(commands)
         assert (shared / "filter").read_bytes()
     assert not shared.exists()
+
+
+def _masked(deny: list[str], workspace: Path) -> dict[str, list[str]]:
+    masks, whole = engine_shut.Shut.of(deny, workspace).masks(workspace)
+    assert whole
+    found: dict[str, list[str]] = {}
+    while masks:
+        end = next(i for i, part in enumerate(masks) if part.startswith((WORKSPACE, SCRATCH)))
+        found[masks[end]] = masks[:end]
+        masks = masks[end + 1 :]
+    return found
+
+
+def test_what_the_user_shut_is_masked(tmp_path: Path) -> None:
+    for name in ("a.KEY", "notes", "tax/2026/b.txt", "home/tax", ".tmp/c.key", "keys/d.key/e"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).touch()
+    (tmp_path / "link.key").symlink_to("notes")
+    (tmp_path / "away").symlink_to(tmp_path / "keys")
+    file, folder = ["--ro-bind", "/dev/null"], ["--perms", "0000", "--tmpfs"]
+    assert _masked(["*.key", "/workspace/t[a]x", "~/docs/notes", ".tmp"], tmp_path) == {
+        "/workspace/a.KEY": file,
+        "/workspace/tax": folder,
+        "/workspace/keys/d.key": folder,
+        "/workspace/.tmp/c.key": file,
+        f"{SCRATCH}/c.key": file,
+    }
+    assert _masked(["~/docs/notes"], tmp_path) == {}
+    assert set(_masked(["/work*"], tmp_path)) >= {"/workspace/notes", "/workspace/tax"}
+
+
+def test_a_folder_that_cannot_be_looked_into_is_masked_whole(tmp_path: Path) -> None:
+    (tmp_path / "keys").mkdir()
+    (tmp_path / "keys" / "door.key").touch()
+    (tmp_path / "keys").chmod(0o311)
+    try:
+        assert set(_masked(["*.key"], tmp_path)) == {"/workspace/keys"}
+    finally:
+        (tmp_path / "keys").chmod(0o700)
+
+
+def test_what_a_shut_path_leads_to_is_shut_too(tmp_path: Path) -> None:
+    (tmp_path / "private" / "2026").mkdir(parents=True)
+    (tmp_path / "docs").symlink_to("/workspace/private")
+    (tmp_path / "out").symlink_to("/etc")
+    (tmp_path / "round").symlink_to("round")
+    deny = ["/workspace/docs/2026", "/workspace/out/a", "/workspace/round", "/workspace/.tmp/x"]
+    shut = engine_shut.Shut.of(deny, tmp_path)
+    assert shut.told()["paths"] == [*deny, "/workspace/private/2026", f"{SCRATCH}/x"]
+    assert set(_masked(deny, tmp_path)) == {"/workspace/private/2026"}
+    (tmp_path / "docs").unlink()
+    (tmp_path / "docs").symlink_to("../workspace/./private")  # out and in again
+    assert set(_masked(["/workspace/docs/20*"], tmp_path)) == {"/workspace/private/2026"}
+    # Nobody can tell where this one leads, so the folder that hides it is shut.
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "way").symlink_to("../private")
+    (tmp_path / "a").chmod(0o600)
+    try:
+        assert set(_masked(["/workspace/a/way"], tmp_path)) == {"/workspace/a"}
+    finally:
+        (tmp_path / "a").chmod(0o700)
+
+
+def test_no_command_runs_when_not_all_can_be_masked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(engine_shut, "MOST_MASKS", 1)
+    monkeypatch.setattr(engine_sandbox, "view", list)
+    for name in ("a.key", "b.key"):
+        (tmp_path / name).touch()
+    shut = engine_shut.Shut.of(["*.key"], tmp_path)
+    masks, whole = shut.masks(tmp_path)
+    assert (len(masks), whole) == (3, False)
+    (profile := tmp_path / "p1").mkdir()
+    with engine_sandbox.prepared(tmp_path / "engine", profile, tmp_path, shut) as ready:
+        assert not ready.commands
 
 
 def test_a_link_in_place_of_the_engines_folder_is_refused(tmp_path: Path) -> None:

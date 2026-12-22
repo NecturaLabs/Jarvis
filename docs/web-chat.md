@@ -492,7 +492,10 @@ click-to-enlarge lightbox. The preview accepts UTF-8 and UTF-16 files with a byt
 mark. Use Download for other formats. The Files tab also supports revision-checked editing of UTF-8 text. Appending preserves a UTF-16 file's byte order and refuses files detected as binary.
 
 Jarvis can read, search and edit any file in the workspace, whatever its name: `password-reset.tsx`,
-`secrets.py`, `.env` or `.npmrc`. Only the owner's `files.deny` closes a name. A preview and a hosted
+`secrets.py`, `.env` or `.npmrc`. Only the owner's `files.deny` closes a name. With the Rust engine,
+commands cannot read what it closes either, if it was there when the request began. When more than 500 files and
+folders match, no command runs. An entry that is a path follows that path only: a command that moves a folder above it
+takes the file out of the rule, so prefer a name. A preview and a hosted
 site never serve credential files (`.env`, `.npmrc`, `.netrc`, private keys, `.ssh`, `.git`, and data
 files such as `secrets.yaml`),
 and a site that links to one does not publish.

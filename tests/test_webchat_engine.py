@@ -4,6 +4,7 @@ import io
 import json
 import logging
 import os
+import threading
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -101,6 +102,83 @@ def test_a_stop_ends_the_command_and_keeps_what_was_done(
     assert kept is not None
     assert kept["unfinished"] == "stopped"
     assert "run_command" in kept["actions"]
+
+
+def test_a_file_that_only_an_error_names_may_be_mended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sandbox, profile = engine_sandbox(tmp_path, monkeypatch), tmp_path / "profiles" / "p1"
+    profile.mkdir(parents=True)
+    workspace = sandbox.workspaces.mount("p1")
+    (workspace / "total.py").write_text("def total(a, b):\n    return a - b\n")
+    (workspace / "check.sh").write_text('echo "total.py, line 2: 3 is not 7"; exit 1\n')
+    model = ListModel(
+        [
+            called("run_command", command="sh check.sh"),
+            called("read_file", path="total.py"),
+            called("write_file", path="total.py", mode="edit", find="a - b", content="a + b"),
+            said("It adds now."),
+        ]
+    )
+    steps: list[dict[str, Any]] = []
+    sandbox.reply(
+        profile,
+        with_model(monkeypatch, model),
+        [],
+        "The check fails. Find out why and fix it.",
+        cancelled=lambda: False,
+        draft=lambda _text: None,
+        session="s1",
+        web_turn=WebTurn(run_id="ab" * 16),
+        step=steps.append,
+    )
+    assert (workspace / "total.py").read_text() == "def total(a, b):\n    return a + b\n"
+    ended = [step["outcome"] for step in steps if step["kind"] == "tool_done"]
+    assert ended == ["failed", "done", "done"]
+
+
+def test_a_reply_cut_in_its_words_is_written_again_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server went away before the first step ended, and no tool had been called."""
+    sandbox, profile = engine_sandbox(tmp_path, monkeypatch), tmp_path / "profiles" / "p1"
+    profile.mkdir(parents=True)
+    saved: list[dict[str, object]] = []
+    gone = threading.Event()
+
+    def cut(_messages: object) -> dict[str, Any]:
+        gone.set()
+        raise ModelCancelledError
+
+    words = "Tell me of the tides."
+    more: dict[str, Any] = {"draft": lambda _text: None, "session": "s1"}
+    with pytest.raises(ModelCancelledError):
+        sandbox.reply(
+            profile,
+            with_model(monkeypatch, ListModel([cut])),
+            [],
+            words,
+            cancelled=gone.is_set,
+            web_turn=WebTurn(run_id="ab" * 16),
+            checkpoint=lambda snapshot: saved.append(json.loads(json.dumps(snapshot))),
+            **more,
+        )
+    assert not any('"role": "assistant"' in json.dumps(snapshot) for snapshot in saved)
+    kept = clean_checkpoint(saved[-1])
+    assert kept is not None
+    second = ListModel([said("They follow the moon.")])
+    reply = sandbox.reply(
+        profile,
+        with_model(monkeypatch, second),
+        [],
+        words,
+        cancelled=lambda: False,
+        web_turn=WebTurn(run_id="ab" * 16, recovering=True),
+        resume=kept,
+        **more,
+    )
+    assert reply == "They follow the moon."
+    assert words in json.dumps(second.asked[0])
 
 
 def test_a_cut_request_goes_on_from_its_checkpoint(

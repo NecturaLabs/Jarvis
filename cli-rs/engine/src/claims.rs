@@ -605,7 +605,14 @@ fn refused_early(result: &Value) -> bool {
         && result["uncertain"] != true
         && matches!(
             result["reason"].as_str(),
-            Some("invalid_arguments" | "invalid" | "stale" | "duplicate" | "read_required")
+            Some(
+                "invalid_arguments"
+                    | "invalid"
+                    | "review"
+                    | "stale"
+                    | "duplicate"
+                    | "read_required"
+            )
         )
 }
 

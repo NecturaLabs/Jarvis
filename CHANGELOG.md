@@ -37,12 +37,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   leaves the checkout as it is. A rollback brings back the programs of before. A program built from other sources than the checkout has now is not used: Python does its work and the log says why. When your settings choose a
   program, `jarvisctl doctor` notes that it is missing and fails when it cannot be used.
 - The Rust engine can answer requests in Jarvis Web in place of the Python worker, for everyone or for
-  the accounts you name, with the same tools. It is off by default (`engine` and `engine_accounts` under
-  `[webchat]`).
+  the accounts you name, with the same tools and the limits you set under `[chat]`. It is off by
+  default (`engine` and `engine_accounts` under `[webchat]`).
 - Jarvis finds more in the terminal client without a command: files by name (`*.py`), regular expressions, exact case,
   the lines around a match, and how often each file matches. A search also reads files of up to 2 MB, not 256 KB, and
   says how many larger ones it passed over. A listing can be limited by name, shows links, and tells on request when each
   file changed.
+- In the terminal client Jarvis reads, searches and changes UTF-16 files that begin with a byte order mark, and every
+  file keeps its encoding. Text in another encoding can be read but not changed.
+- After many large edits in one session, the oldest texts kept for undo now go first. Before, Jarvis stopped editing.
 - The interactive CLI shows each tool call with its command, file or address and
   the start of the result. Edits show the changed lines. Ctrl+O shows the rest. Words
   Jarvis writes between calls now appear, and the task list stays under the
@@ -1249,6 +1252,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   good update back for it. Its last check looked in the terminal client's folder instead of the server's.
 - Jarvis Web answers again when Spotify's operations run in Rust, which is the default. Every message ended in the
   words about maintenance.
+- When Jarvis is asked to send a whole-file change again to confirm it, the second try goes through instead of being
+  refused as a repeat.
 - When the model stops answering after Jarvis already did something, Jarvis Web says what was done and that it is
   under maintenance. Before, it gave the desktop's words about the model.
 - Words you say over an answer that Jarvis gave on the last step of a request, or after its time ran out, are answered.

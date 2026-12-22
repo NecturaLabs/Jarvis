@@ -2081,6 +2081,38 @@ fn a_defined_tool_can_look_again_once_something_changed() {
 }
 
 #[test]
+fn the_other_side_sets_how_long_a_result_and_a_fruitless_search_may_be() {
+    let mut other = Other::new(false);
+    other.hello();
+    let offer = definition("tide_table", false, json!({}));
+    let limits = json!({"no_progress_calls":2,"tool_text_chars":500});
+    other.start(
+        "r1",
+        "When is low tide",
+        json!({"tools":[offer],"limits":limits}),
+    );
+    let mut call = other.next("model_call");
+    for port in ["Hull", "Deal"] {
+        other.asks_for(&call, "tide_table", &json!({"query":port}));
+        let ask = other.next("tool_call");
+        let none = json!({"result":{"ok":false,"text":"no table ".repeat(400)}});
+        other.answer(&ask, "tool_result", none);
+        call = other.next("model_call");
+    }
+    let messages = call["body"]["messages"].as_array().unwrap();
+    let result = messages.iter().find(|m| m["role"] == "tool").unwrap();
+    let told = result["content"].as_str().unwrap().chars().count();
+    assert!((500..1000).contains(&told), "{told}");
+    let last = messages.last().unwrap()["content"].as_str().unwrap();
+    assert!(
+        last.contains("last 2 model calls made nothing new"),
+        "{last}"
+    );
+    other.says(&call, "I found no table.");
+    assert_eq!(other.next("finish")["outcome"], "completed");
+}
+
+#[test]
 fn a_defined_tool_can_look_again_after_new_words() {
     let mut other = Other::new(false);
     other.hello();

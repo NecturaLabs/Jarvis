@@ -34,6 +34,7 @@ from jarvis_host.webchat.engine_model import ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import CommandNetwork
 from jarvis_host.webchat.engine_sandbox import prepared
 from jarvis_host.webchat.engine_scope import Lookups, RequestLimits
+from jarvis_host.webchat.engine_shut import Shut
 from jarvis_host.webchat.engine_tools import FINISH_S, Described, HostTools, fingerprint, named
 from jarvis_host.webchat.engine_turn import HERE, EngineLines, Kept
 from jarvis_host.webchat.memories import recalled
@@ -152,9 +153,7 @@ class EngineSandbox:
         window: int | None = None,
     ) -> str:
         """Run one request and return its reply. The parameters are those of `Sandbox.reply`."""
-        if not self.takes(profile.name, web_turn, resume) or (
-            resume is None and settings_of(profile).files.deny  # only the worker keeps those shut
-        ):
+        if not self.takes(profile.name, web_turn, resume):
             return self.python.reply(
                 profile, model, history, words,
                 cancelled=cancelled, draft=draft, session=session, vision=vision,
@@ -238,7 +237,7 @@ class EngineSandbox:
         prior = turn.prior_summary if turn is not None else None
         run.window = window or config.Config().strata.context
         run.session, run.words, run.effort = session, words, effort
-        run.lookups = Lookups(budgets.max_lookups, budgets.thorough_lookups)
+        run.lookups = Lookups.of(budgets, run.window)
         folded = prior.get("folded") if isinstance(prior, dict) else 0
         unfolded = history[folded * 2 :] if type(folded) is int and folded > 0 else history
         waiting = run.steers if run.resume is not None and not run.resumed() else []
@@ -276,6 +275,8 @@ class EngineSandbox:
                     ),
                     max_steps=budgets.max_steps,
                     max_tool_calls=budgets.max_tool_calls,
+                    no_progress_calls=budgets.no_progress_calls,
+                    tool_text_chars=budgets.tool_text_chars,
                     memory_tokens=budgets.memory_tokens,
                     max_seconds=budgets.max_seconds or NO_LIMIT_S,
                     compact_percent=budgets.auto_compact_percent,
@@ -404,11 +405,13 @@ class _Run:
         request = Request(
             foreign=False, typed=self.words, steered=self.steers, cancelled=self.cancelled
         )
+        shut = Shut.of(settings_of(self.profile).files.deny, workspace)
+        start["shut"] = shut.told()
         wake = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
         with (
             contextlib.closing(_Wake(wake)) as bell,
             self._records() as kept,
-            prepared(self.sandbox.program, self.profile, workspace) as ready,
+            prepared(self.sandbox.program, self.profile, workspace, shut) as ready,
             CommandNetwork(ready.shared, request),
             ChildLog(NAME, trusted=False, labels=logfiles.current()) as said,
             open_sandbox(ready.command, said, ready.keep) as process,
@@ -446,6 +449,7 @@ class _Run:
                 steers=self.steers,
                 chat=self.chat,
                 lookups=self.lookups,
+                commands=ready.commands,
             )
             for mark in marks(self.chat):
                 request.saw(mark)
@@ -593,6 +597,8 @@ class _Run:
         site = (staged or pages or lines.seen.get("built") is True) and (
             SITES in tools.names and lines.outcome == "completed"
         )
+        if staged and not site:  # the request failed, so nobody can say that the site is done
+            reply += INCOMPLETE
         if not site and lines.asked.isdisjoint(WRITERS | CHECKS):
             return lines.receipts.told(reply), None
         try:
