@@ -1,10 +1,9 @@
 #[path = "compaction_tests.rs"]
 mod compaction;
-#[path = "../../tests/support/gateway.rs"]
-mod gateway;
 #[path = "shell_tests.rs"]
 mod shell;
 use super::*;
+use crate::scripted as gateway;
 use std::{fs, time::Duration};
 
 struct Chat {

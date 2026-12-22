@@ -6,13 +6,13 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use jarvis_engine::{
-    Abilities, Call, Clock, Conversation, Host, Model, ModelError, Original, SearchLimits,
+    Abilities, Call, Clock, Conversation, Given, Host, Model, ModelError, Original, SearchLimits,
     Settings, Store, Submission, Tools, Workspace,
 };
-use jarvis_gateway::Gateway;
+use jarvis_gateway::{Gateway, callers};
 use jarvis_local::Local;
 use jarvis_media::Media;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     any::Any,
     path::PathBuf,
@@ -32,6 +32,8 @@ pub struct Client {
     approved_site: bool,
     identity: String,
     access: bool,
+    /// The people in a call ask, not the user (ADR 0078).
+    for_callers: bool,
 }
 pub type Runtime = jarvis_engine::agent::Runtime<Client>;
 
@@ -136,6 +138,7 @@ pub fn open(
         approved_site: false,
         identity,
         access,
+        for_callers: false,
     };
     Ok(Runtime::new(host, abilities(channel), mode, effort))
 }
@@ -160,9 +163,34 @@ pub fn submission(attachments: &[Value]) -> Result<Submission> {
     })
 }
 
+fn not_for_callers() -> Value {
+    json!({"ok":false,"reason":"blocked","text":callers::refusal()})
+}
+
+/// Work for the people in a call from now on. There is no way back.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the mode that begins it comes with the next change"
+    )
+)]
+pub fn serve_callers(rt: &mut Runtime) -> Result<()> {
+    rt.given = Given::new(callers::definitions()).map_err(anyhow::Error::msg)?;
+    rt.host.for_callers = true;
+    rt.host.gateway.serve_callers();
+    Ok(())
+}
+
 impl Host for Client {
     fn settings(&self) -> Settings {
-        self.p.agent()
+        let mut settings = self.p.agent();
+        if self.for_callers {
+            settings
+                .denied
+                .extend(callers::refused().map(str::to_owned));
+        }
+        settings
     }
     fn active(&self) -> bool {
         self.session.retained()
@@ -273,6 +301,10 @@ impl Tools for Client {
         cancel: &AtomicBool,
         approve: &mut dyn FnMut(Value) -> String,
     ) -> Result<Value> {
+        // They were not shown the rest. A model that names it anyway gets this.
+        if self.for_callers && !callers::may(call.name, call.args) {
+            return Ok(not_for_callers());
+        }
         if tools::media(call.name) {
             return Ok(self.preview(&call, cancel, approve));
         }
@@ -384,12 +416,21 @@ impl Workspace for Client {
         self.local.interrupted_changes()
     }
     fn preferences(&self) -> Value {
+        if self.for_callers {
+            return Value::Null;
+        }
         self.local.preferences()
     }
     fn saved_notes(&self) -> String {
+        if self.for_callers {
+            return String::new();
+        }
         self.local.saved_notes()
     }
     fn remember(&mut self, args: &Value, seen: &[String]) -> Value {
+        if self.for_callers {
+            return not_for_callers();
+        }
         self.local.remember_note(args, seen)
     }
     fn has_scratch(&self) -> bool {
@@ -449,9 +490,10 @@ impl Clock for Client {
 }
 
 #[cfg(test)]
+mod callers_tests;
+#[cfg(test)]
 pub mod tests {
     use super::*;
-    use serde_json::json;
     use std::{fs, path::Path};
 
     /// A signed-in chat in a trusted folder.

@@ -8,6 +8,9 @@ mod audio;
 mod help;
 mod host;
 mod interactive;
+#[cfg(test)]
+#[path = "../tests/support/gateway.rs"]
+mod scripted;
 mod sessions;
 mod settings;
 use std::io::{self, IsTerminal, Read};

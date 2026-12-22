@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::{Value, json};
 
 use crate::{
-    Gateway, SearchLimits,
+    Gateway, SearchLimits, callers,
     http::{Failure, Result},
     outlook,
 };
@@ -107,7 +107,7 @@ impl Gateway {
         };
         let result = if cancel.load(Ordering::Acquire) {
             Err(Failure::new("cancelled", "Request cancelled."))
-        } else if self.disabled.contains(name) {
+        } else if self.disabled.contains(name) || self.for_callers && !callers::may(name, args) {
             Err(disabled())
         } else if !args.is_object() {
             Err(invalid_args())
@@ -156,7 +156,11 @@ impl Gateway {
         let result = self.session.json(
             "POST",
             "/gateway/v1/spotify/action",
-            &json!({"op":name,"args":args}),
+            &if self.for_callers {
+                json!({"op":name,"args":args,"callers":true})
+            } else {
+                json!({"op":name,"args":args})
+            },
             cancel,
         )?;
         let text = result["text"].as_str().ok_or_else(Failure::invalid)?;

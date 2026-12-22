@@ -16,6 +16,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis.config import SpotifyConfig
+from jarvis.contract import CALLERS
 from jarvis.operations import ArgumentError, OperationError, UncertainOutcomeError, validate_args
 from jarvis.policy import Origin
 from jarvis_host.spotify.auth import authorize_callback, make_pkce
@@ -202,6 +203,22 @@ class SpotifyGateway:
         return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "No such route.")
 
 
+def _callers_may(op: str, args: object) -> bool:
+    """Whether the people in a call may have `op` done with `args` (ADR 0078).
+
+    The client keeps to the same list, and this holds where its check fails. A client that does
+    not say that callers ask acts for the user who signed it in.
+    """
+    if op not in CALLERS["tools"] or not isinstance(args, dict):
+        return False
+    values: dict[str, list[object]] = CALLERS["values"].get(op, {})
+    return all(
+        any(type(args[name]) is type(value) and args[name] == value for value in allowed)
+        for name, allowed in values.items()
+        if name in args
+    )
+
+
 def _disconnect(link: SpotifyLink, root: Path) -> workspace_api.Answer:
     try:
         link.disconnect(root)
@@ -219,4 +236,11 @@ def _action(
         return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Invalid request.")
     if not isinstance(body, dict) or not isinstance(body.get("op"), str):
         return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Invalid request.")
-    return _run_spotify_op(link, root, body["op"], body.get("args") or {})
+    args = body.get("args") or {}
+    # Anything but a plain false is a request of callers: what is unclear gets the short list.
+    if body.get("callers", False) is not False and not _callers_may(body["op"], args):
+        return workspace_api.Answer(
+            HTTPStatus.OK,
+            {"ok": False, "text": CALLERS["refusal"], "origin": Origin.TOOL_STATUS.value},
+        )
+    return _run_spotify_op(link, root, body["op"], args)

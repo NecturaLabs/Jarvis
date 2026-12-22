@@ -28,7 +28,8 @@ on Linux with PipeWire.
 
 **What is heard.** Only the playing streams of the named apps, each recorded by a recorder tied to it. A recorder's
 sound counts only after PipeWire shows that nothing else feeds it. The microphone is never used, and what Jarvis
-itself plays is left out. Speech goes to the signed-in server, as it does for hands-free listening. Speech without the
+itself plays is left out. In a private PipeWire 1.6.12 on 2026-12-22, a recorder tied this way ignored an order to move to
+another stream, and one without the tie moved. Speech goes to the signed-in server, as it does for hands-free listening. Speech without the
 wake word is dropped there. The client says so before the first start, and that the people in the call should know.
 
 **Fixed at the start.** No other mode, resumed chat, one-shot request or command leads in or out. The chat is saved as its own
@@ -39,7 +40,8 @@ answer and quits.
 10 seconds of an answer. Requests run one after another, within the account's limits.
 
 **What a caller can do** is a list of tool names in `contracts/`: answer, calculate, time, weather, web search and
-reading, and on Spotify playback, the queue, what plays now and the names of the playlists. Every other tool is missing from what the
+reading, and on Spotify playback, the queue, what plays now and the names of the playlists. Two of them do less than for
+the user: nobody can play the liked songs, or learn the device, the queue or the volume. Every other tool is missing from what the
 model sees **and** refused when a call names it, in the client and again in the server's Spotify route.
 A test takes the whole catalog and fails when a new tool is on neither side.
 
@@ -56,8 +58,8 @@ Discord says that on Wayland its users "have to choose between sharing audio for
 all" ([Discord, 2026-11-12](https://discord.com/blog/discord-linux-a-year-of-upgrades)). So a shared screen with sound
 carries Jarvis's voice, together with everything else that plays.
 
-Its Linux build 1.0.176 records each playing stream by itself, and only its own process is left out. Those calls were
-repeated against the client's player in a private PipeWire 1.6.12 on 2026-12-22. The first 30 ms of
+Its Linux build 1.0.176 records each playing stream by itself, and only its own process is left out. This was read out of
+the public program, without running it. A small program of our own then made the same calls against the client's player in a private PipeWire 1.6.12 on 2026-12-22. The first 30 ms of
 an answer were missing, and sometimes the last 30 ms. With 200 ms of silence before and after it, nothing was. The mode adds
 that silence.
 

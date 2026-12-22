@@ -26,6 +26,7 @@ from jarvis import config
 from jarvis.client.research import ROUTES
 from jarvis.config import Config, ModelConfig, SpotifyConfig, ToolsConfig
 from jarvis.config_testers import TierLimits
+from jarvis.contract import CALLERS
 from jarvis.efforts import Routing
 from jarvis.model import StrataModel
 from jarvis.secretfile import write_private
@@ -48,12 +49,12 @@ from jarvis_host.webchat.profile import SpotifyLink, spotify_path
 from jarvis_host.webchat.server import Handler, Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.usage import Spent, UsageStore
+from jarvis_host.webchat.workspace_api import Answer
 
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
-    from jarvis_host.webchat.workspace_api import Answer
 
 ACCOUNT = "1300"
 TESTER = Identity(ACCOUNT, "Tester", email="tester@example.com")
@@ -501,6 +502,48 @@ def test_the_later_of_two_limits_holds_a_testers_spotify(tmp_path: Path, served:
     assert 3590 < held[0] <= 3600
     assert held[1]
     assert link.held(tmp_path / "another") is None
+
+
+def test_callers_get_only_the_music_that_is_theirs(
+    served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link = SpotifyLink("client", served.store)
+    gateway = music.SpotifyGateway(served.site.computers(), served.site.root, link, served.origin)
+    ran: list[tuple[str, object]] = []
+
+    def run(_link: object, _root: object, op: str, args: object) -> Answer:
+        ran.append((op, args))
+        return Answer(HTTPStatus.OK, {"ok": True, "text": "Done.", "origin": "spotify"})
+
+    monkeypatch.setattr(music, "_run_spotify_op", run)
+    headers = Message()
+    headers["Authorization"] = f"Bearer {served.access}"
+
+    def runs(op: str, args: object = None, **who: object) -> bool:
+        ran.clear()
+        body = json.dumps({"op": op, "args": args, **who}).encode()
+        said = gateway.serve_post(headers, music.ACTION_ROUTE, lambda _: body, lambda _: "ok")
+        assert said.body is not None
+        assert said.body["ok"] is bool(ran)
+        return bool(ran)
+
+    listed = set(CALLERS["tools"])
+    api = SpotifyApi(TokenStore("client", served.site.root / "token.json"))
+    names = [op.name for op in SpotifyOps(api, SpotifyConfig()).operations()]
+    assert listed.intersection(names)
+    for name in [*names, *CALLERS["refused"], "no_such_tool", "Spotify_play", ""]:
+        assert runs(name, callers=True) is (name in listed), name
+        assert runs(name), name  # the account's own requests are as before
+        assert runs(name, callers=False), name
+    # What is unclear counts as callers.
+    for unclear in (1, 0, None, "false", [], {}):
+        assert not runs("spotify_like", callers=unclear), unclear
+    assert runs("spotify_play", {"kind": "playlist", "query": "focus"}, callers=True)
+    assert not runs("spotify_play", {"kind": "liked"}, callers=True)
+    assert runs("spotify_now_playing", {"more": False}, callers=True)
+    for more in (True, 1, 0, "false", None):
+        assert not runs("spotify_now_playing", {"more": more}, callers=True), more
+    assert not runs("spotify_pause", ["more"], callers=True)
 
 
 def test_a_testers_spotify_waits_as_spotify_asked_and_its_words_are_marked(
