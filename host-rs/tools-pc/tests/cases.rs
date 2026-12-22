@@ -201,6 +201,7 @@ fn a_costly_repeat_does_not_hide_behind_a_comment_or_an_open_count() {
     ] {
         assert!(Matcher::new(costly, false).is_err(), "{costly}");
     }
+    assert!(Matcher::new("(?x)a # b\\", false).is_err()); // nothing stands behind the backslash
     for cheap in ["((?#c)a|(?#d)b)+", "a{,}b", "(a+)(?#+\\)+)b", "a{}"] {
         assert!(Matcher::new(cheap, false).is_ok(), "{cheap}");
     }

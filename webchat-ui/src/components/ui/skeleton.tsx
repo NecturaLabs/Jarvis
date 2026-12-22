@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowUp, ArrowUpDown, FolderOpen, LayoutGrid, ListFilter, Search } from "lucide-react";
+import { ArrowUp, ArrowUpDown, FolderOpen, LayoutGrid, ListFilter, Search } from "@/lib/icons";
 import { rowsOf } from "@/lib/shape";
 import { cn } from "@/lib/utils";
 import type { ActiveView } from "@/types";

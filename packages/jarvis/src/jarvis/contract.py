@@ -59,3 +59,5 @@ SERIOUS: Final[dict[str, Any]] = _read("serious")
 MEDIA: Final[dict[str, Any]] = _read("media")
 # What is said of a file that is not read, the same in Python and in Rust.
 FILES: Final[dict[str, Any]] = _read("files")
+# What the host writes for systemd and Strata, and says of it, the same in Python and in Rust.
+SERVICES: Final[dict[str, Any]] = _read("services")

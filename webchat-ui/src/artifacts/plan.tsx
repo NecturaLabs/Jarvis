@@ -1,4 +1,4 @@
-import { Target, Layers, ListTree, Files, ShieldAlert, ClipboardCheck, CircleHelp } from "lucide-react";
+import { Target, Layers, ListTree, Files, ShieldAlert, ClipboardCheck, CircleHelp } from "../lib/icons";
 import { Callout, CodeBlock, Comparison, Phase, type ArticleData } from "./Article";
 
 export const plan: ArticleData = {

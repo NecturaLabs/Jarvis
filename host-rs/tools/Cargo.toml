@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 anyhow = "=1.0.105"
+jarvis-filter = { path = "../filter" }
 jarvis-program = { path = "../program" }
 jarvis-system = { path = "../system" }
 jarvis-tools-media = { path = "../tools-media" }

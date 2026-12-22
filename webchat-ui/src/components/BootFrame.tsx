@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowLeft, AudioLines, Mic, Plus, Search } from "lucide-react";
+import { ArrowLeft, AudioLines, Mic, Plus, Search } from "@/lib/icons";
 import { InstallClient, hasInstaller, onDesktop } from "@/components/InstallClient";
 import { HomeGreeting, HomePanels } from "@/components/ChatHome";
 import { Header } from "@/components/Header";

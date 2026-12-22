@@ -14,6 +14,7 @@ import io
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -24,7 +25,7 @@ from jarvis.posixutil import O_NOFOLLOW
 # serves (`services._vision`). Measured 2026-12-09 (#160, tools/picture_bench.py): 300 and 768
 # missed 14-pixel text in a screenshot; 4,096, with the picture at `MAX_SIDE`, read every case
 # (a 2560x1440 screenshot is 3,602 tokens, about 8 s on the card's reader).
-PICTURE_TOKENS = 4096
+PICTURE_TOKENS: Final[int] = contract.SERVICES["profile"]["picture_tokens"]
 PATCH_PIXELS = 32  # one image token covers a square this many pixels wide (16-pixel patches, 2x2)
 MAX_SIDE = 2560  # pixels on the longest side: a 1440p screenshot at its own size
 MAX_PIXELS = 40_000_000  # refused before decoding: a small file can claim a huge picture

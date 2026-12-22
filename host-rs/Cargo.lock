@@ -796,8 +796,11 @@ version = "0.1.0"
 name = "jarvis-ctl"
 version = "0.1.0"
 dependencies = [
+ "fancy-regex",
  "jarvis-program",
  "jarvis-settings",
+ "rustix",
+ "serde",
  "serde_json",
  "tempfile",
 ]
@@ -843,6 +846,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-filter"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "jarvis-local"
 version = "0.1.0"
 dependencies = [
@@ -884,6 +895,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-services"
+version = "0.1.0"
+dependencies = [
+ "jarvis-program",
+ "jarvis-settings",
+ "jarvis-system",
+ "regex",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "jarvis-settings"
 version = "0.1.0"
 dependencies = [
@@ -911,6 +936,7 @@ name = "jarvis-tools"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "jarvis-filter",
  "jarvis-program",
  "jarvis-system",
  "jarvis-tools-media",
