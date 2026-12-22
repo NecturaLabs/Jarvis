@@ -47,6 +47,23 @@ pub enum Message {
         id: String,
         pages: Vec<Page>,
     },
+    /// What the other side says of an edit or command that would run here.
+    Checked {
+        request: String,
+        id: String,
+        /// Without it nothing runs, and `text` says why.
+        ok: bool,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        reason: String,
+        /// A command can change nothing in the folder.
+        #[serde(default)]
+        read_only: bool,
+        /// The only folder that a command can change, by its path from the project.
+        #[serde(default)]
+        folder: Option<String>,
+    },
     /// The checkpoint before an action is stored, so the action may begin.
     Saved {
         request: String,
@@ -182,6 +199,9 @@ pub struct Start {
     pub instructions: Texts,
     #[serde(default)]
     pub notes: Notes,
+    /// Ask the other side before each edit and command here (`check`).
+    #[serde(default)]
+    pub checks: bool,
     /// Where the user is, such as `Europe/Paris`.
     #[serde(default)]
     pub timezone: Option<String>,

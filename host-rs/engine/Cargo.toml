@@ -1,0 +1,21 @@
+[package]
+name = "jarvis-engine-program"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "The engine as the program that Jarvis Web starts for a request"
+publish = false
+
+[[bin]]
+name = "jarvis-engine"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+jarvis-engine-process = { path = "../../cli-rs/process" }
+
+[build-dependencies]
+jarvis-program = { path = "../program" }

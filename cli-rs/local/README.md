@@ -84,7 +84,9 @@ an ID in a different project fails. Keep state outside the project.
 
 Commands run with the current account's access. Cancellation targets the
 launched process group on Unix and asks Windows to stop the PID tree.
-A detached process may survive. File tools reject symlinks, junctions, binary
+A detached process may survive, except where
+`Local::confinement` is set (`confined.rs`, Linux): each command then has a sandbox and a process list of its
+own, which ends with it. The client does not set it. File tools reject symlinks, junctions, binary
 text and multiply linked file contents. A local edit can restore a matching
 preimage for 24 hours. No shell operation has an automatic undo.
 

@@ -410,7 +410,12 @@ pub fn local(start: &Start, place: &Place, unattended: bool) -> Result<jarvis_lo
     )
     .map_err(anyhow::Error::msg)
     .context("The folder cannot be used")?;
+    #[cfg(target_os = "linux")]
+    {
+        local.confinement.clone_from(&place.confinement);
+    }
     local.set_one_shot(unattended);
+    local.commands_checked = start.checks;
     let _ = local.bind_scratch(&std::env::temp_dir(), &start.session);
     Ok(local)
 }

@@ -1,4 +1,4 @@
-"""How this process starts Jarvis's own Rust programs, built in `host-rs/` (ADR 0070, ADR 0072).
+"""How this process starts Jarvis's own Rust programs, built in `host-rs/` (ADR 0070, 0072, 0073).
 
 A program gets nothing of this process but one end of a private pair of sockets, as its standard
 input. When either end closes, the other reads its end, so neither outlives the other.
@@ -24,18 +24,23 @@ type Process = subprocess.Popen[bytes]  # a program that was started
 
 CHECKOUT = Path(__file__).parents[4]
 BUILT = CHECKOUT / "host-rs" / "target" / "release"
-NAMES: Final = ("jarvis-tools", "jarvis-web")  # what `host-rs/` builds
+NAMES: Final = ("jarvis-engine", "jarvis-tools", "jarvis-web")  # what `host-rs/` builds
 # What they are built from, seen from the checkout, and the names below that are left out. They are
 # `HOST` and `LEFT_OUT` in host-rs/program/src/build.rs.
 SOURCES: Final = (
     "host-rs/Cargo.lock",
     "host-rs/Cargo.toml",
+    "host-rs/engine",
     "host-rs/program",
     "host-rs/tools",
     "host-rs/tools-web",
     "host-rs/web",
     "cli-rs/Cargo.toml",
     "cli-rs/contracts",
+    "cli-rs/engine",
+    "cli-rs/local",
+    "cli-rs/process",
+    "cli-rs/secrets",
     "contracts",
 )
 MOST_LINKS: Final = 40  # on one path, as in Linux itself

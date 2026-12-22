@@ -30,6 +30,9 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.proof import Proof
 
 
+INCOMPLETE = "\n\nSites made no change. Final verification is incomplete."
+
+
 class SiteTools:
     """One profile snapshot and at most one staged change per turn."""
 
@@ -237,7 +240,7 @@ class SiteTools:
                 return reply + "\n\nSites made no change. Completion was not verified."
             output["site_change"] = proposal
             return reply
-        return reply + "\n\nSites made no change. Final verification is incomplete."
+        return reply + INCOMPLETE
 
     def finish(self) -> dict[str, object]:
         """Discard intermediate proposals after edits, failed checks or steering."""

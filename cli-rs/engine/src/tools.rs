@@ -134,6 +134,8 @@ pub fn checkable(spec: &Value) -> bool {
             .iter()
             .any(|kind| value == kind),
         "description" => value.is_string(),
+        // A word for the model about what happens without the argument, and no rule.
+        "default" => true,
         "enum" => value.is_array(),
         "required" => value
             .as_array()
@@ -261,10 +263,12 @@ pub fn schemas(
         {
             continue;
         }
-        // Direct discovery still requires permission to load optional tools.
-        if group == "core" || (name == "read_guide" && !settings.denies("use_tools")) {
+        // Direct discovery still requires permission to load optional tools. A tool that the other side
+        // defines waits for that only if it can be loaded.
+        let loads = !settings.denies("use_tools");
+        if group == "core" || (name == "read_guide" && loads) || (!own && !loads) {
             active.push(tool["schema"].clone());
-        } else if !settings.denies("use_tools") {
+        } else if loads {
             if !groups.contains(&group) {
                 groups.push(group);
             }

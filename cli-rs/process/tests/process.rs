@@ -1814,6 +1814,23 @@ fn a_tool_of_the_other_side_is_offered_checked_and_run_there() {
 }
 
 #[test]
+fn a_defined_tool_of_an_optional_group_needs_no_loading_where_nothing_loads() {
+    let mut other = Other::new(false);
+    other.hello();
+    let look = definition("browser_look", false, json!({"group":"preview"}));
+    other.start("r1", "Look at the page", json!({"tools":[&look]}));
+    let call = other.reply("Fine.");
+    assert!(offered(&call).contains(&"browser_look"));
+    other.next("finish");
+    let tools = json!([look, {"name":"use_tools","runs":"here"}]);
+    other.start("r2", "Look at the page", json!({"tools":tools}));
+    let call = other.reply("Fine.");
+    assert!(!offered(&call).contains(&"browser_look"));
+    assert!(offered(&call).contains(&"use_tools"));
+    other.next("finish");
+}
+
+#[test]
 fn a_defined_tool_follows_the_same_boundaries() {
     let mut other = Other::new(false);
     other.hello();

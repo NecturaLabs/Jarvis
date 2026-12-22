@@ -1,5 +1,7 @@
 //! Commands are ordinary local processes. Only direct checks use argument vectors.
 use crate::Local;
+#[cfg(target_os = "linux")]
+use crate::confined;
 use serde_json::{Value, json};
 use std::io::{self, Read};
 #[cfg(unix)]
@@ -254,6 +256,8 @@ struct Exit {
     started: bool,
     uncertain: bool,
     truncated: bool,
+    /// What the program on the other side says about it, never output of the command.
+    note: Option<String>,
 }
 
 impl Exit {
@@ -276,6 +280,7 @@ impl Exit {
             started,
             uncertain: started,
             truncated: false,
+            note: None,
         }
     }
 
@@ -303,6 +308,7 @@ impl Exit {
             started: true,
             uncertain: false,
             truncated: stdout.len() > STREAM || stderr.len() > STREAM,
+            note: None,
         }
     }
 }
@@ -376,9 +382,46 @@ impl Local {
         if Instant::now() >= deadline {
             return Exit::stopped("timeout", false);
         }
-        let Ok(mut cmd) = stage.command() else {
-            return Exit::stopped("launch_failed", false);
+        #[cfg(target_os = "linux")]
+        let mut confined = None;
+        #[cfg(target_os = "linux")]
+        if let Some(rules) = &self.confinement {
+            match rules.command(stage, deadline.duration_since(Instant::now()), &self.reach) {
+                Ok(ready) => confined = Some(ready),
+                Err(_) => {
+                    let mut exit = Exit::stopped("launch_failed", false);
+                    exit.text = "The sandbox for this command did not start.".into();
+                    if let Some(folder) = &self.reach.folder {
+                        let folder = folder.display();
+                        exit.text = format!("{} Create {folder} first.", exit.text);
+                    }
+                    return exit;
+                }
+            }
+        }
+        #[cfg(target_os = "linux")]
+        let result = match &mut confined {
+            Some(ready) => self.launch(&mut ready.command, deadline, cancel),
+            None => self.launch_here(stage, deadline, cancel),
         };
+        #[cfg(not(target_os = "linux"))]
+        let result = self.launch_here(stage, deadline, cancel);
+        #[cfg(target_os = "linux")]
+        let result = Exit {
+            note: self.reach.said(confined.and_then(confined::Confined::end)),
+            ..result
+        };
+        result
+    }
+
+    fn launch_here(&mut self, stage: &Stage, deadline: Instant, cancel: &AtomicBool) -> Exit {
+        match stage.command() {
+            Ok(mut cmd) => self.launch(&mut cmd, deadline, cancel),
+            Err(_) => Exit::stopped("launch_failed", false),
+        }
+    }
+
+    fn launch(&mut self, cmd: &mut Command, deadline: Instant, cancel: &AtomicBool) -> Exit {
         cmd.current_dir(&self.root)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -433,6 +476,7 @@ impl Local {
         let mut output = String::new();
         let mut truncated = false;
         let mut codes = vec![];
+        let mut notes: Vec<String> = vec![];
         for (idx, stage) in stages.iter().enumerate() {
             let result = self.run_one(stage, deadline, cancel);
             let ok = result.code == Some(0);
@@ -445,6 +489,7 @@ impl Local {
             if let Some(code) = result.code {
                 codes.push(code);
             }
+            notes.extend(result.note.filter(|note| !notes.contains(note)));
             let too_long = output.len() + text.len() + 1 > OUTPUT;
             truncated |= result.truncated || too_long;
             let last = idx + 1 == stages.len();
@@ -456,7 +501,8 @@ impl Local {
             }
             output.truncate(output.floor_char_boundary(OUTPUT));
             if !ok || last {
-                return json!({"ok":ok,"test_tail":result.test_tail,"text":output.trim_end(),"exit_code":result.code,"exit_codes":codes,
+                let note = (!notes.is_empty()).then(|| notes.join("\n"));
+                return json!({"ok":ok,"note":note,"test_tail":result.test_tail,"text":output.trim_end(),"exit_code":result.code,"exit_codes":codes,
                     "elapsed":start.elapsed().as_secs_f64(),"reason":result.reason,"origin":"shell",
                     "dispatched":started,"acted":started,"truncated":truncated,"uncertain":result.uncertain,
                     "category":if result.uncertain{"uncertain"}else if result.reason=="launch_failed"{"failed"}else{result.reason}});

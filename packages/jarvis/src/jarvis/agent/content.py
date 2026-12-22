@@ -7,13 +7,22 @@ from jarvis import wording
 from jarvis.agent.constants import NAME_CHARS, PICTURE_NOTE, SCREENSHOT_NOTE
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import CHARS_PER_TOKEN, message_tokens
-from jarvis.operations import Result, inert, one_line
+from jarvis.operations import (
+    REMEMBERED,
+    REMEMBERED_LISTING,
+    REMEMBERED_OWN,
+    REMEMBERED_PRIVATE,
+    Result,
+    inert,
+    one_line,
+)
 from jarvis.pictures import Picture, tokens_of
-from jarvis.policy import ON_THE_PC
+from jarvis.policy import ON_THE_PC, Origin
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from jarvis.memory import Conversation
     from jarvis.operations import Operation
 
 log = logging.getLogger(__name__)
@@ -80,6 +89,27 @@ def message_cost(message: Mapping[str, Any]) -> int:
 
 
 ON_THE_PC_VALUES = frozenset(origin.value for origin in ON_THE_PC)
+
+
+def remembered_marks(memory: Conversation) -> list[str]:
+    """Return what a request notes of the outside text the conversation it starts from holds.
+
+    Process listings alone are noted apart (`REMEMBERED_LISTING`), so a program listed earlier
+    can still be stopped; a summary of outside text counts in full, whatever its origin.
+    """
+    marks: list[str] = []
+    if memory.holds_outside_text_but(*ON_THE_PC_VALUES):
+        marks.append(REMEMBERED)
+    elif memory.holds_outside_text_but(Origin.PROCESS.value):
+        # Only the PC's own text (files, command output, skills): marked apart, so a command
+        # is not asked about for it (`coding_shell.serious`); every other guard counts it.
+        marks.append(REMEMBERED_OWN)
+    elif memory.holds_outside_text:
+        marks.append(REMEMBERED_LISTING)
+    if memory.holds_private_text:
+        # Kept apart, so a job it sets up still treats what it carries as private (ADR 0011).
+        marks.append(REMEMBERED_PRIVATE)
+    return marks
 
 
 def failed_note(text: str) -> bool:

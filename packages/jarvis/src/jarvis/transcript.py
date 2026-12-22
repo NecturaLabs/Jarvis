@@ -1139,6 +1139,16 @@ class Index:
     text: str = ""
     sessions: frozenset[str] = frozenset()
 
+    def for_web(self) -> Index:
+        """Return it in the words of the web chat, whose user knows chats and no sessions."""
+        _, found, body = self.text.partition('<data origin="transcript">')
+        if not found:
+            return self
+        return Index(
+            "\n\nEarlier chats by tag. Use only on explicit reference.\n" + found + body,
+            self.sessions,
+        )
+
 
 def index_note(
     folder: Path,

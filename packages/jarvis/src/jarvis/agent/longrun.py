@@ -68,7 +68,7 @@ if TYPE_CHECKING:
 
     from jarvis.agent.hooks import Hooks
     from jarvis.agent.turn import TurnState
-    from jarvis.operations import Operation, Result
+    from jarvis.operations import Operation, Request, Result
 
 log = logging.getLogger(__name__)
 
@@ -223,7 +223,23 @@ def _line(name: str, args: str, *, ok: bool) -> str:
     return f"{name} {args}".strip()[:LEDGER_LINE] + ("" if ok else " (failed)")
 
 
-def _heard(row: dict[str, Any]) -> Heard:
+def heard_row(heard: Heard, *, structural: bool = True) -> dict[str, object]:
+    """Return an outside text as a checkpoint keeps it; `heard_again` reads it.
+
+    `structural` says that a listing's names were kept apart from its text.
+    """
+    row: dict[str, object] = {
+        "origin": heard.origin,
+        "text": heard.text,
+        "listing": heard.listing,
+    }
+    if structural and heard.listing:
+        row.update(entries=[list(ref) for ref in heard.entries], prose=heard.prose)
+    return row
+
+
+def heard_again(row: dict[str, Any]) -> Heard:
+    """Return the outside text of a row `heard_row` wrote, or of an older one."""
     origin, text = str(row.get("origin", "")), str(row.get("text", ""))
     entries = row.get("entries")
     if not isinstance(entries, list) or not isinstance(row.get("prose"), str):
@@ -244,6 +260,17 @@ def _heard(row: dict[str, Any]) -> Heard:
             return Heard(origin, text)
         refs.append(FileReference(*ref))
     return Heard(origin, text, bool(row.get("listing")), tuple(refs), row["prose"])
+
+
+def take_in(request: Request, heard: Heard) -> None:
+    """Note outside text that another part of the request's work read."""
+    request.saw(
+        heard.origin,
+        heard.text,
+        printed=() if heard.listing else None,
+        entries=heard.entries,
+        prose=heard.prose,
+    )
 
 
 def clear_tool_result(
@@ -919,21 +946,12 @@ class AgentLongRun(AgentUsage):
         ADR 0042), so a checkpoint is as private as the conversation: never logged.
         """
         request = turn.request
+        structural = request is not None and not request.printed
         held = {
             "outside": sorted(request.outside) if request else [],
             "first_outside": list(request.first_outside) if request else [],
             "heard": [
-                {
-                    "origin": h.origin,
-                    "text": h.text,
-                    "listing": h.listing,
-                    **(
-                        {"entries": [list(ref) for ref in h.entries], "prose": h.prose}
-                        if h.listing and request and not request.printed
-                        else {}
-                    ),
-                }
-                for h in (request.heard_text if request else [])
+                heard_row(h, structural=structural) for h in (request.heard_text if request else [])
             ],
             "printed": sorted(request.printed) if request else [],
             "before": request.before if request else {},
@@ -942,6 +960,8 @@ class AgentLongRun(AgentUsage):
         }
         if self._registry.web_root:
             held.update(switched=self._switched, tried=turn.tried)
+            if turn.won:  # so a reply after a restart may say what was done
+                held.update(won=sorted(turn.won), wins=turn.wins)
         if request and request.lost_sources:
             held["lost_sources"] = sorted(request.lost_sources)
         return copy.deepcopy(held)
@@ -993,7 +1013,7 @@ class AgentLongRun(AgentUsage):
         request.first_outside.extend(
             o for o in texts("first_outside") if o not in request.first_outside
         )
-        request.heard_text.extend(_heard(h) for h in objs(marks.get("heard")))
+        request.heard_text.extend(heard_again(h) for h in objs(marks.get("heard")))
         request.lost_sources.update(texts("lost_sources"))
         request.printed.update(texts("printed"))
         for tool, calls in obj(marks.get("before")).items():
@@ -1031,6 +1051,10 @@ class AgentLongRun(AgentUsage):
             marks = obj(snapshot.get("provenance"))
             self._switched = marks.get("switched") is not False
             turn.tried = marks.get("tried") is not False
+            turn.won.update(name for name in _strings(marks.get("won")))
+            turn.succeeded = bool(turn.won)
+            wins = marks.get("wins")
+            turn.wins = wins if type(wins) is int else len(turn.won)
         turn.todo_rows = self._restored_rows(snapshot.get("todos"))
         turn.open_tasks = sum(
             1 for r in turn.todo_rows if r.get("status") != Status.COMPLETED.value

@@ -52,9 +52,10 @@ from jarvis.todos import Status
 from jarvis.toolgroups import USE_TOOLS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Sequence
 
     from jarvis.agent.hooks import Hooks
+    from jarvis.model import Thinking
     from jarvis.operations import Operation, Request
 
 _UNKNOWN = "unknown operation"
@@ -159,6 +160,36 @@ def _caught(
     except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - raised again in the agent's thread
         outcome = exc
     return _Caught(outcome, time.monotonic() - began)
+
+
+def think_harder(
+    result: Result, now: Thinking | None, raised: Sequence[Thinking]
+) -> tuple[Result, Thinking | None]:
+    """Return what the model reads of a `think_harder` call, and the new effort when it rose.
+
+    `result` is what the call returned and `now` how hard the model thinks. It never thinks less
+    hard than before. Only the efforts the limits offer (`raised`) are taken; asking again is
+    answered, not treated as a stuck loop; a refused or rejected call is reported as it is. The
+    next request starts again at the configured effort.
+    """
+    if result is REPEATED:
+        if now is None:
+            return Result("Thinking was not raised; go on with the request.", ok=False), None
+        return Result(f"Already thinking at {now.effort} effort; go on with the request."), None
+    if not result.effort:
+        return result, None
+    wanted = next((t for t in raised if t.effort == result.effort), None)
+    if wanted is None:
+        offered = ", ".join(level.effort for level in raised) or "none"
+        msg = f"Not run: effort must be one of {offered}. Call it again with one of them."
+        return Result(msg, ok=False), None
+    if now is not None and THINKING.index(now.effort) >= THINKING.index(wanted.effort):
+        return Result(f"Already thinking at {now.effort} effort; go on with the request."), None
+    told = Result(
+        f"From now on in this request you think at {wanted.effort} effort. Work the request "
+        "out again, then call the tools it needs or answer."
+    )
+    return told, wanted
 
 
 class AgentCalls(AgentGate):
@@ -521,34 +552,12 @@ class AgentCalls(AgentGate):
         ]
 
     def _think_harder(self, turn: TurnState, result: Result) -> Result:
-        """Raise how hard the model thinks for the rest of the request; never lower it.
-
-        `result` is what the `think_harder` call returned. Only the efforts the limits offer are
-        taken; asking again is answered, not treated as a stuck loop; a refused or rejected call
-        is reported as it is. The next request starts again at the configured effort.
-        """
-        now = turn.thinking
-        if result is REPEATED:
-            if now is None:
-                return Result("Thinking was not raised; go on with the request.", ok=False)
-            return Result(f"Already thinking at {now.effort} effort; go on with the request.")
-        if not result.effort:
-            return result
-        wanted = next((t for t in self._limits.raised if t.effort == result.effort), None)
-        if wanted is None:
-            offered = ", ".join(level.effort for level in self._limits.raised) or "none"
-            return Result(
-                f"Not run: effort must be one of {offered}. Call it again with one of them.",
-                ok=False,
-            )
-        if now is not None and THINKING.index(now.effort) >= THINKING.index(wanted.effort):
-            return Result(f"Already thinking at {now.effort} effort; go on with the request.")
-        turn.thinking = wanted
-        self._audit.record("thinking_raised", effort=wanted.effort, tokens=wanted.tokens)
-        return Result(
-            f"From now on in this request you think at {wanted.effort} effort. Work the request "
-            "out again, then call the tools it needs or answer."
-        )
+        """Raise how hard the model thinks for the rest of the request (`think_harder`)."""
+        result, wanted = think_harder(result, turn.thinking, self._limits.raised)
+        if wanted is not None:
+            turn.thinking = wanted
+            self._audit.record("thinking_raised", effort=wanted.effort, tokens=wanted.tokens)
+        return result
 
     def _deepen(self, turn: TurnState, op: Operation | None, call: dict[str, Any]) -> None:
         """Give the rest of the request the thorough ceilings `call` asked `op` for (#120).
