@@ -640,18 +640,6 @@ class _PcInput:
             with self._lock:
                 self._open()
 
-    def reload(self) -> bool:
-        """Apply the saved switch. The already running input is kept when it still matches."""
-        with self._lock:
-            enabled = config.load().audio.listen_to_pc
-            if enabled == (self._release is not None):
-                return False
-            if enabled:
-                self._open()
-            else:
-                self._close()
-            return True
-
     def close(self) -> None:
         """Detach the PC listener and wake its watcher if it was waiting for one."""
         with self._lock:
@@ -935,8 +923,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         prime_conversation=jarvis.agent.prime_conversation,
         remote_status=_remote_status(cfg, jarvis.model),
         songs=songs,
-        mutes=mutes.Mutes(mic, pc_mute),
-        reload_pc_audio=pc_input.reload,
+        mutes=mutes.Mutes(mic),
         reload_speech=reload_speech,
     )
     _start_model_worker(

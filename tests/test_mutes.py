@@ -1,16 +1,16 @@
-"""The owner's mutes (`jarvis_host.mutes`): kept across restarts, one input at a time."""
+"""The owner's mute of the microphone (`jarvis_host.mutes`), kept across restarts."""
 
 import json
 import logging
 from typing import TYPE_CHECKING
 
-import pytest
-
 from jarvis_host import mutes
-from jarvis_host.mutes import MuteError, Mutes, PcMute, Saved
+from jarvis_host.mutes import Mutes, PcMute, Saved
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    import pytest
 
 
 class Mic:
@@ -81,16 +81,16 @@ def test_a_restart_mutes_again_what_the_owner_had_muted() -> None:
     mutes.save(Saved(mic=True, pc=True))
     mic = Mic()
 
-    pc = mutes.restore(mic, hears_pc=True)
+    mutes.restore(mic, hears_pc=True)
 
     assert mic.muted
-    assert pc.on
 
 
 def test_a_restart_with_nothing_kept_mutes_nothing() -> None:
     mic = Mic()
 
-    assert not mutes.restore(mic, hears_pc=True).on
+    mutes.restore(mic, hears_pc=True)
+
     assert not mic.muted
 
 
@@ -115,29 +115,25 @@ def test_a_mute_starts_on_when_kept_so() -> None:
     assert not PcMute(on=True).heard_since(None)
 
 
-def test_each_change_is_kept_with_both_mutes_and_a_repeat_is_not() -> None:
+def test_each_change_is_kept_and_a_repeat_is_not() -> None:
     kept: list[Saved] = []
-    mic, pc = Mic(), PcMute()
-    muting = Mutes(mic, pc, keep=kept.append)
+    muting = Mutes(Mic(), keep=kept.append)
 
-    assert muting.set("mic", on=True)
-    assert muting.set("pc", on=True)
-    assert not muting.set("pc", on=True)
-    assert muting.set("mic", on=False)
+    assert muting.set(on=True)
+    assert not muting.set(on=True)
+    assert muting.set(on=False)
 
-    assert kept == [Saved(mic=True), Saved(mic=True, pc=True), Saved(mic=False, pc=True)]
-    assert muting.status() == {"mic_muted": False, "pc_muted": True, "hears_pc": True}
+    assert kept == [Saved(mic=True), Saved(mic=False)]
+    assert muting.status()["mic_muted"] is False
 
 
-def test_pc_audio_jarvis_does_not_listen_to_cannot_be_muted() -> None:
-    kept: list[Saved] = []
-    pc = PcMute(enabled=False)
-    muting = Mutes(Mic(), pc, keep=kept.append)
+def test_an_earlier_releases_mute_of_pc_audio_stays_in_the_file() -> None:
+    # So going back to that release does not have it listen to what the owner had muted.
+    mutes.save(Saved(mic=False, pc=True))
 
-    with pytest.raises(MuteError, match="listen_to_pc"):
-        muting.set("pc", on=True)
-    assert not pc.on
-    assert kept == []
+    Mutes(Mic()).set(on=True)
+
+    assert mutes.read() == Saved(mic=True, pc=True)
 
 
 def test_a_mute_that_cannot_be_kept_still_holds(caplog: pytest.LogCaptureFixture) -> None:
@@ -145,9 +141,9 @@ def test_a_mute_that_cannot_be_kept_still_holds(caplog: pytest.LogCaptureFixture
         raise OSError("read-only file system")
 
     mic = Mic()
-    muting = Mutes(mic, PcMute(), keep=broken)
+    muting = Mutes(mic, keep=broken)
 
     with caplog.at_level(logging.WARNING, logger="jarvis_host.mutes"):
-        assert muting.set("mic", on=True)
+        assert muting.set(on=True)
     assert mic.muted
-    assert "could not keep the mutes" in caplog.text
+    assert "could not keep the mute" in caplog.text

@@ -71,7 +71,7 @@ from jarvis_host.cli import speech as cli_speech
 from jarvis_host.cli import status as cli_status
 from jarvis_host.cli import units as cli_units
 from jarvis_host.logview import LogView, format_entry
-from jarvis_host.pc.hearing import Listening, PcAudioAuthority, saved_authority
+from jarvis_host.pc.hearing import Listening
 from jarvis_host.services import strata_profile_file
 from jarvis_host.spotify.auth import SCOPES
 from jarvis_host.voice import PcListener
@@ -489,155 +489,33 @@ def test_archive_keeps_each_new_ask_in_its_own_transcript(
         assert transcript.count("Owner: ") == 1
 
 
-def test_pc_audio_settings_are_saved_without_restarting_the_service(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    restarts: list[bool] = []
-    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: restarts.append(True) or True)
-
-    assert main(["pc-audio", "on"]) == 0
-    assert config.load().audio.listen_to_pc
-    assert config.load().audio.pc_audio_apps == ["discord"]
-
-    assert main(["pc-audio", "off"]) == 0
-    assert not config.load().audio.listen_to_pc
-    assert restarts == []
-    assert "off" in capsys.readouterr().out.splitlines()[-1]
-
-
-def test_turning_pc_audio_on_lifts_the_mute_kept_from_before(
+@pytest.mark.parametrize(
+    "old",
+    [
+        [],
+        ["on"],
+        ["off"],
+        ["--authority", "on"],
+        ["--apps", "discord,firefox"],
+        ["on", "--all-output"],
+    ],
+)
+def test_the_old_pc_audio_command_names_what_replaced_it_and_changes_nothing(
+    home: Path,
+    old: list[str],
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    at_reload: list[mutes.Saved] = []
-
-    def send(command: str, *, timeout: float = 10.0) -> dict[str, object] | None:
-        del timeout
-        if command == control.RELOAD_PC_AUDIO:
-            at_reload.append(mutes.read())
-            return {"ok": True}
-        return None  # no live unmute, so the command lifts the saved mute
-
-    monkeypatch.setattr(control, "send", send)
-    mutes.save(mutes.Saved(mic=True, pc=True))
-
-    assert main(["pc-audio", "on"]) == 0
-
-    assert at_reload == [mutes.Saved(mic=True, pc=False)]
-
-
-def test_a_failed_pc_audio_reload_is_reported_without_restarting(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    def send(command: str, *, timeout: float = 10.0) -> dict[str, object]:
-        del timeout
-        return (
-            {"ok": False, "error": "reload failed"}
-            if command == control.RELOAD_PC_AUDIO
-            else {"ok": True}
-        )
-
-    monkeypatch.setattr(control, "send", send)
-    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: pytest.fail("no restart"))
-
-    assert main(["pc-audio", "on"]) == 1
-    assert config.load().audio.listen_to_pc
-    assert "reload failed" in capsys.readouterr().err
-
-
-def test_a_pc_audio_mute_that_cannot_be_lifted_is_said(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    def full(_saved: mutes.Saved) -> None:
-        raise OSError(28, "No space left on device")
-
-    mutes.save(mutes.Saved(pc=True))
-    monkeypatch.setattr(mutes, "save", full)
-
-    assert main(["pc-audio", "on"]) == 1
-    assert "could not lift PC audio's mute" in capsys.readouterr().err
-
-
-def test_pc_audio_authority_is_turned_on_and_off_and_lasts_until_changed(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    restarts: list[bool] = []
-    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: restarts.append(True) or True)
-    assert main(["pc-audio", "--authority", "on"]) == 0
-    assert "authority on, for when listening is on" in capsys.readouterr().out
-    assert main(["pc-audio", "on"]) == 0
-
-    audio = config.load().audio
-    assert saved_authority(audio, paths.audio_authority_file())
-    assert "authority on" in capsys.readouterr().out.splitlines()[-1]
-    restored = PcAudioAuthority(
-        audio, paths.audio_authority_file(), AuditLog(None), clock=lambda: 5
-    )
-    assert restored.allows(6)  # the restarted service takes what it hears after it starts
-
-    assert main(["pc-audio", "--authority", "off"]) == 0
-
-    assert not saved_authority(config.load().audio, paths.audio_authority_file())
-    # Changed on purpose (owner, 2026-12-02: never ask): no yes to last any more.
-    assert "callers may change nothing" in capsys.readouterr().out.splitlines()[-1]
-    assert len(restarts) == 2
-    events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
-    granted = [e["granted"] for e in events if e["event"] == "pc_audio_authority"]
-    assert granted == [True, False]
-
-
-def test_pc_audio_without_arguments_changes_nothing(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: pytest.fail("no restart"))
-
-    assert main(["pc-audio"]) == 0
-    assert not (home / "config" / "jarvis-host" / "config.toml").exists()
-
-
-def test_pc_audio_apps_are_one_comma_separated_value() -> None:
-    assert main(["pc-audio", "--apps", " discord , Firefox "]) == 0
-
-    assert config.load().audio.pc_audio_apps == ["discord", "Firefox"]
-
-
-def test_listening_to_all_pc_output_needs_the_explicit_flag(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert main(["pc-audio", "on"]) == 0
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: pytest.fail("no restart"))
+    monkeypatch.setattr(control, "send", lambda *_a, **_k: pytest.fail("the service is not asked"))
 
-    assert main(["pc-audio", "--all-output"]) == 0
+    assert main(["pc-audio", *old]) == 2
 
-    saved = config.load().audio
-    assert saved.pc_audio_apps == []
-    assert saved.listen_to_pc
-    assert "all PC audio" in capsys.readouterr().out.splitlines()[-1]
-
-
-def test_a_second_app_name_is_not_taken_as_a_list(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit) as exit_info:
-        main(["pc-audio", "--apps", "discord", "firefox"])
-
-    assert exit_info.value.code == 2
-    assert "invalid choice: 'firefox'" in capsys.readouterr().err
-    assert not config.load().audio.listen_to_pc
-
-
-@pytest.mark.parametrize("value", ["", " ", ",", "discord,", ",discord", "a,,b"])
-def test_an_empty_apps_value_is_refused(value: str, capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit) as exit_info:
-        main(["pc-audio", "--apps", value])
-
-    assert exit_info.value.code == 2
-    assert "--all-output" in capsys.readouterr().err
-    assert config.load().audio.pc_audio_apps == ["discord"]
-
-
-def test_apps_and_all_output_together_are_refused(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit) as exit_info:
-        main(["pc-audio", "--apps", "discord", "--all-output"])
-
-    assert exit_info.value.code == 2
-    assert "not allowed with" in capsys.readouterr().err
+    said = capsys.readouterr()
+    assert not said.out
+    assert len(said.err.splitlines()) == 1
+    assert "`jarvis --pc-audio`" in said.err
+    assert not (home / "config" / "jarvis-host" / "config.toml").exists()
 
 
 def test_the_model_client_follows_the_strata_port(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2957,42 +2835,6 @@ def test_after_a_suspend_the_run_loads_a_failed_model_again(
     assert code == 0
 
 
-def test_pc_audio_switch_changes_the_running_services_listener_over_control(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: pytest.fail("no restart"))
-
-    def body(run: _Run, should_stop: Callable[[], bool]) -> None:
-        assert "AppAudio" not in run.kinds
-        assert main(["pc-audio", "on"]) == 0
-        (first,) = run.kinds["AppAudio"]
-        (first_graph,) = run.kinds["GraphWatch"]
-        assert first_graph.started
-        report = control.send("status")
-        assert report is not None
-        assert report["hears_pc"]
-        assert not report["pc_muted"]
-
-        assert main(["pc-audio", "off"]) == 0
-        assert first.stopped.is_set()
-        assert first_graph.stopped.is_set()
-        report = control.send("status")
-        assert report is not None
-        assert not report["hears_pc"]
-
-        assert main(["pc-audio", "on"]) == 0
-        _, second = run.kinds["AppAudio"]
-        assert not second.stopped.is_set()
-        (mic,), (speaker,) = run.kinds["Microphone"], run.kinds["Speaker"]
-        assert not mic.stopped.is_set()
-        assert not speaker.stopped.is_set()
-        assert not should_stop()
-        assert len(run.loops) == 1
-
-    _, code = _cmd_run(monkeypatch, body)
-    assert code == 0
-
-
 def test_voice_and_speed_replace_the_running_synthesis_without_restarting(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3542,7 +3384,7 @@ def test_every_help_page_is_plain_text_within_80_columns_on_a_wide_colour_termin
     [
         ("restart", "model server"),
         ("spotify-login", "waits"),
-        ("pc-audio", "with no argument"),
+        ("pc-audio", "changes nothing"),
         ("wake", "with no argument"),
     ],
 )
@@ -4768,12 +4610,11 @@ def test_every_setting_command_saves_only_its_change(monkeypatch: pytest.MonkeyP
         ["speed", "1.5"],
         ["voice", "af_heart"],
         ["tools", "reddit_search", "off"],
-        ["pc-audio", "on"],
         ["wake", "--words", "hey_jarvis"],
     ):
         assert main(argv) == 0, argv
 
-    assert bases == [True] * 5  # each passes the config it began from
+    assert bases == [True] * 4  # each passes the config it began from
 
 
 def test_a_command_whose_settings_save_times_out_says_so_without_a_traceback(

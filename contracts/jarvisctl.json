@@ -285,29 +285,13 @@
           ]
         },
         "pc-audio": {
-          "summary": "let Jarvis take requests from PC audio (Discord by default)",
-          "details": "With no argument and no option, shows the settings. --apps and --all-output change which audio is heard without turning listening on or off. --authority stays as set until changed, by this command or by asking Jarvis; changing the apps turns it off.",
+          "summary": "gone: a call talks to `jarvis --pc-audio` now",
+          "details": "The voice service listens to the microphone only. For the people in a call, name their app in the settings of the terminal client and start `jarvis --pc-audio`. This command changes nothing.",
           "arguments": [
-            {"name": "state", "takes": "optional", "choices": ["on", "off"], "help": "turn listening on or off"},
-            {
-              "options": ["--authority"],
-              "takes": "one",
-              "choices": ["on", "off"],
-              "help": "on: people heard in PC audio may use Jarvis's tools under the owner's usual rules until turned off (serious actions are still refused); off: they may change nothing"
-            },
-            {
-              "options": ["--apps"],
-              "takes": "one",
-              "type": "app_names",
-              "shown": "A,B",
-              "one_of": 1,
-              "help": "apps to listen to, comma-separated, by process or app name (--apps discord,firefox)"
-            },
-            {
-              "options": ["--all-output"],
-              "one_of": 1,
-              "help": "listen to all PC audio, not only named apps (anything playing can speak to Jarvis)"
-            }
+            {"name": "state", "takes": "optional", "hidden": true},
+            {"options": ["--authority"], "takes": "one", "hidden": true},
+            {"options": ["--apps"], "takes": "one", "hidden": true},
+            {"options": ["--all-output"], "hidden": true}
           ]
         },
         "plugins": {

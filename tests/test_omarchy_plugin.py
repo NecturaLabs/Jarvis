@@ -101,14 +101,13 @@ def test_every_text_the_plugin_draws_is_plain_text() -> None:
         assert "textFormat: Text.PlainText" in block.split("\n\n")[0], block[:200]
 
 
-def test_the_panel_can_turn_on_listening_to_pc_audio_without_restarting() -> None:
-    # The owner, 2026-12-10: PC audio has its switch in Setup, also when it was never on.
-    command = re.search(r'jarvis\("pcAudio", (\[[^]]+\])\)', PANEL)
-    assert command
-    assert parser.build_parser().parse_args(json.loads(command.group(1))).state == "on"
+def test_the_panels_setup_mutes_the_microphone_and_nothing_else() -> None:
     setup = PANEL[PANEL.index('strings.t("section.setup")') :]
-    assert "onPressed: root.toggleMute(modelData.input)" in setup  # the whole row
-    assert "visible: root.laidOut" in setup[setup.index("id: muteRow") :][:500]
+    row = setup[setup.index("id: muteRow") :][:500]
+    assert "onPressed: root.toggleMute()" in row  # the whole row
+    assert "visible: root.laidOut" in row
+    assert re.findall(r'"((?:un)?mute_\w+)"', PANEL) == ["mute_mic", "unmute_mic"]
+    assert "pc-audio" not in PANEL
 
 
 def test_the_panel_runs_the_quick_checks_every_minute_out_of_the_way() -> None:

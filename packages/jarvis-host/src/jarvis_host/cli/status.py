@@ -13,7 +13,6 @@ from jarvis_host.cli import performance
 from jarvis_host.cli.common import load_config, probe_fields, probe_strata, strata_client
 from jarvis_host.cli.doctor import spotify_login
 from jarvis_host.cli.lifecycle import cmd_logs, load_bar
-from jarvis_host.cli.settings import pc_audio_summary
 from jarvis_host.cli.units import StrataUnits, unit_state
 from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT
 
@@ -264,7 +263,6 @@ def cmd_overview(args: argparse.Namespace) -> int:
     shown = (_UNIT_SHOWN.get(unit, unit) for unit in (voice, server))
     print("jarvis: {}   model server: {}".format(*shown), end="")
     print(f"   model: {state}" if state else "")
-    print(f"pc audio: {pc_audio_summary(cfg.audio)}")
     ok, login, fix = spotify_login(cfg)
     print(login if ok else f"{login}: run {fix}")
     print("All commands: jarvisctl help")

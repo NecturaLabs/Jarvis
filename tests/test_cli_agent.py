@@ -107,12 +107,12 @@ def test_tools_give_an_agent_every_tool_with_its_whole_description(
 def test_a_command_without_its_own_fields_still_answers_in_one_json_line(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert main(["pc-audio", "--agent"]) == 0
+    assert main(["wake", "--agent"]) == 0
 
     answer = _answer(capsys)
-    assert answer["command"] == "pc-audio"
+    assert answer["command"] == "wake"
     assert answer["ok"] is True
-    assert answer["output"][0].startswith("pc audio: ")
+    assert answer["output"]
     assert answer["errors"] == []
 
 
@@ -165,9 +165,9 @@ def test_a_command_that_crashes_still_answers_with_its_traceback(
         message = "the config could not be read"
         raise RuntimeError(message)
 
-    monkeypatch.setitem(cli.COMMANDS, "pc-audio", crash)
+    monkeypatch.setitem(cli.COMMANDS, "speed", crash)
 
-    assert main(["pc-audio", "--agent"]) == 1
+    assert main(["speed", "--agent"]) == 1
 
     answer = _answer(capsys)
     assert answer["ok"] is False

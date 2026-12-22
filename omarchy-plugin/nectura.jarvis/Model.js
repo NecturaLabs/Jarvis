@@ -85,14 +85,13 @@ function stepIndex(state) {
 }
 
 // The status a stream line carries, as the panel shows it: every field
-// checked, `state` one of STATES or "unreadable". The mutes are the owner's
-// switches: `micMuted` and `pcMuted`, and `hearsPc` for whether Jarvis
-// listens to PC audio at all.
+// checked, `state` one of STATES or "unreadable". `micMuted` is the owner's
+// switch for the microphone.
 function normalizeStatus(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return {
       state: "unreadable", paused: false, model: "", mode: "", profile: "",
-      micMuted: false, pcMuted: false, hearsPc: false
+      micMuted: false
     }
   }
   var state = value.ok === false ? "unavailable" : oneOf(value.state, STATES)
@@ -102,20 +101,15 @@ function normalizeStatus(value) {
     model: oneOf(value.model, MODELS),
     mode: oneOf(value.mode, MODES),
     profile: oneOf(value.profile, PROFILES),
-    micMuted: value.mic_muted === true,
-    pcMuted: value.pc_muted === true,
-    hearsPc: value.hears_pc === true
+    micMuted: value.mic_muted === true
   }
 }
 
 // What a status line changes in `state` (Store.js). A Jarvis asked to restart still answers on
-// the connection it was asked on until it goes: what it says there neither ends the restart nor
-// takes back that PC audio was just turned on.
+// the connection it was asked on until it goes: what it says there does not end the restart.
 function statusUpdate(state, status) {
   var going = state.starting && state.startingFrom === state.connection
-  var shown = going && state.status
-    ? Object.assign({}, status, { hearsPc: state.status.hearsPc, pcMuted: state.status.pcMuted }) : status
-  return { link: "up", status: shown, starting: going }
+  return { link: "up", status: status, starting: going }
 }
 
 // What a running Jarvis is shown doing: its state, or "muted" while the

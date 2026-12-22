@@ -7,11 +7,10 @@ from typing import TYPE_CHECKING
 
 from jarvis import cliout, config, paths
 from jarvis.audit import AuditLog
-from jarvis_host import control, languages, mutes, voices
+from jarvis_host import control, languages, voices
 from jarvis_host.app import spotify_operations
 from jarvis_host.cli.common import WAKE_DIR, WAKE_SUFFIX, load_config
 from jarvis_host.cli.units import restart_if_running
-from jarvis_host.pc.hearing import save_authority, saved_authority
 from jarvis_host.toolswitch import WORDS as TOOL_WORDS
 from jarvis_host.toolswitch import ToolSetting, tool_settings, with_class
 
@@ -19,20 +18,6 @@ if TYPE_CHECKING:
     import argparse
 
     from jarvis.policy import OpClass
-
-
-def pc_audio_summary(audio: config.AudioConfig) -> str:
-    """Return one line on PC audio: on or off, which apps, and whether callers have authority."""
-    try:
-        granted = saved_authority(audio, paths.audio_authority_file())
-    except OSError, ValueError, RecursionError:
-        granted = False
-    if not audio.listen_to_pc:
-        return "off (authority on, for when listening is on)" if granted else "off"
-    apps = ", ".join(audio.pc_audio_apps) or "all PC audio"
-    if granted:
-        return f"on ({apps}; authority on: callers may use the tools until it is turned off)"
-    return f"on ({apps}; authority off: callers may change nothing)"
 
 
 def cmd_speed(args: argparse.Namespace) -> int:
@@ -183,80 +168,14 @@ def cmd_tools(args: argparse.Namespace) -> int:
     return 0
 
 
-def apply_pc_audio() -> None:
-    """Ask the voice service to take the saved listening switch."""
-    _apply_saved(control.RELOAD_PC_AUDIO, "PC audio setting")
-
-
-def _unmute_pc() -> None:
-    """Lift a PC mute in the running service, or in its saved state while stopped.
-
-    Raises:
-        OSError: The mute could not be lifted.
-    """
-    reply = control.send("unmute_pc")
-    if reply is None:
-        kept = mutes.read()
-        if kept.pc:
-            mutes.save(mutes.Saved(mic=kept.mic))
-    elif reply.get("ok") is not True:
-        msg = str(reply.get("error") or "voice service refused the unmute")
-        raise OSError(msg)
-
-
-def _lift_pc_mute() -> bool:
-    """Lift any PC mute when explicitly turning PC audio on."""
-    try:
-        _unmute_pc()
-    except OSError as exc:
-        print(f"jarvis: could not lift PC audio's mute: {exc}", file=sys.stderr)
-        return False
-    return True
-
-
-def cmd_pc_audio(args: argparse.Namespace) -> int:
-    """Show or set whether Jarvis takes requests heard in PC audio, and from which apps."""
-    cfg = load_config()
-    if args.state is None and args.apps is None and not args.all_output and not args.authority:
-        print(f"pc audio: {pc_audio_summary(cfg.audio)}")
-        return 0
-    update: dict[str, object] = {}
-    if args.state is not None:
-        update["listen_to_pc"] = args.state == "on"
-    if args.apps is not None:
-        update["pc_audio_apps"] = args.apps
-    elif args.all_output:
-        update["pc_audio_apps"] = []
-    new = cfg.model_copy(update={"audio": cfg.audio.model_copy(update=update)})
-    if update:
-        config.save(config.Config.model_validate(new.model_dump()), base=cfg)
-    if args.state == "on" and not _lift_pc_mute():
-        return 1
-    if args.authority is not None and not _set_authority(new, args.authority):
-        return 1
-    print(f"pc audio: {pc_audio_summary(new.audio)}")
-    if args.apps is not None or args.all_output or args.authority is not None:
-        return 0 if restart_if_running() else 1
-    try:
-        apply_pc_audio()
-    except config.ConfigError as exc:
-        print(f"jarvis: {exc}", file=sys.stderr)
-        return 1
-    return 0
-
-
-def _set_authority(new: config.Config, authority: str) -> bool:
-    """Keep and audit the requested PC-audio authority setting."""
-    granted = authority == "on"
-    try:
-        save_authority(new.audio, paths.audio_authority_file(), granted=granted)
-    except OSError as exc:
-        print(f"jarvis: could not save PC audio authority: {exc}", file=sys.stderr)
-        return False
-    AuditLog(paths.audit_file(), privacy=new.privacy).record(
-        "pc_audio_authority", granted=granted, source=new.audio.pc_audio_source, via="cli"
+def cmd_pc_audio(_args: argparse.Namespace) -> int:
+    """Say what replaced this command of earlier releases; it changes nothing."""
+    print(
+        "jarvis: Jarvis no longer listens to PC audio here. For the people in a call, start "
+        "`jarvis --pc-audio`. Nothing was changed.",
+        file=sys.stderr,
     )
-    return True
+    return 2
 
 
 def cmd_wake(args: argparse.Namespace) -> int:

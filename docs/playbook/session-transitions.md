@@ -96,7 +96,7 @@ Each command in `jarvisctl --help` crossed with each transition. A cell says how
   before the current handling, so the handling itself is not yet seen.
 - **U**: not tested at all; the lists below say what is missing.
 - **-**: the command does not read or change what the transition changes, so there is nothing to test.
-  `setup`, `spotify-login`, `logs`, `wake` and `pc-audio` are `-` in every column: they
+  `setup`, `spotify-login`, `logs` and `wake` are `-` in every column: they
   write the config or show a log.
 
 "Strata down" is the model server stopped, crashed or restarting with its model file present.

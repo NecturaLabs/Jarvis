@@ -66,9 +66,8 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `cli/settings.py`
 
-**Owns.** `jarvisctl speed`, `voice`, `tools`, `pc-audio` and `wake`. The PC-audio listening switch applies
-over the control socket as `reload_pc_audio`. Voice and speed changes update the running speaker through
-`reload_speech`. Changes to tools, the wake word, or the PC-audio sources or authority restart the service.
+**Owns.** `jarvisctl speed`, `voice`, `tools`, `wake` and `language`, and what `pc-audio` of earlier releases says now. Voice and speed changes update the
+running speaker through `reload_speech`. Changes to tools or the wake word restart the service.
 
 **Must not.** Write a value the config refuses.
 
@@ -207,9 +206,9 @@ The output omits prompts, answers and tool arguments.
 
 ### `mutes.py`
 
-**Owns.** The owner's mutes, one input at a time: `mutes.json` (0600, version 1; missing or damaged is no mute) read at the voice service's start and written at each change, `PcMute` (on or off, and `heard_since`: whether PC audio was heard all along since a moment) and `Mutes`, which the control socket's mute commands act through (`mute_mic`, `unmute_mic`, `mute_pc`, `unmute_pc`; the status adds `mic_muted`, `pc_muted` and `hears_pc`). A muted microphone (`PausableMic.mute`) ends its capture and gives silent frames at the capture's pace, so the voice loop still serves reminders, PC audio, songs and watches; no wake word is looked for in them, no follow-up window opens, and a request being said as the microphone is muted is dropped. Muted PC audio holds no stream, as while paused: queued PC requests are dropped and `pc_audio_listen` is refused. A microphone request made while PC audio was muted is not echo-checked and is the owner's ([ADR 0056](../adr/0056-no-refusal-without-an-echo-check.md)). A PC audio mute is refused while `listen_to_pc` is off.
+**Owns.** The owner's mute of the microphone: `mutes.json` (0600, version 1; missing or damaged is no mute) read at the voice service's start and written at each change, and `Mutes`, which the control socket's `mute_mic` and `unmute_mic` act through (the status adds `mic_muted`, and for the panel of an earlier release `pc_muted` and `hears_pc`, both false). A muted microphone (`PausableMic.mute`) ends its capture and gives silent frames at the capture's pace, so the voice loop still serves reminders, songs and watches; no wake word is looked for in them, no follow-up window opens, and a request being said as the microphone is muted is dropped. An earlier release's mute of PC audio stays in the file as it was.
 
-**Must not.** Unload or load the model, pause Jarvis, or change the other input.
+**Must not.** Unload or load the model, or pause Jarvis.
 
 ### `recording.py`
 

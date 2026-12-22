@@ -23,7 +23,7 @@ var state = {
   doctor: null, // Model.doctorSummary of the last `jarvisctl doctor`
   doctorAt: 0, // when it finished, seconds since the epoch
   checking: false, // `jarvisctl doctor` is running
-  pending: "", // the `jarvisctl` command under way: "start", "restart", "stop", "mode", "voice", "speed" or "pcAudio"
+  pending: "", // the `jarvisctl` command under way: "start", "restart", "stop", "mode", "voice" or "speed"
   pendingMode: "", // the mode a switch under way goes to
   failure: "", // the i18n key of the last command that failed, shown for a while
   silent: false // Jarvis said it sends a line at least every 30 s, and has sent none for longer

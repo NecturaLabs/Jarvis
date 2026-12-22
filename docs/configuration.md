@@ -67,7 +67,7 @@ to disable the model’s command tool in every permission mode.
 
 | What | Where (default) | Set by |
 |---|---|---|
-| Config file | `~/.config/jarvis-host/config.toml` (`$XDG_CONFIG_HOME/jarvis-host/`); the folder is mode 0700 and Jarvis's files in it 0600 | `jarvisctl setup`, `jarvisctl pc-audio`, or by hand |
+| Config file | `~/.config/jarvis-host/config.toml` (`$XDG_CONFIG_HOME/jarvis-host/`); the folder is mode 0700 and Jarvis's files in it 0600 | `jarvisctl setup`, `jarvisctl wake`, or by hand |
 | The profile in use: `live` or `sandbox` | `~/.local/state/jarvis-host/profile`, one word; default `live` | `jarvisctl profile`, or ask Jarvis |
 | The sandbox's own config and state | `~/.config/jarvis-host/sandbox/` and `~/.local/state/jarvis-host/sandbox/`, both mode 0700 ([ADR 0043](adr/0043-sandbox-environment.md)) | made when the sandbox is first chosen |
 | Strata profile (generated) | `~/.config/jarvis-host/strata-profile.json` | `jarvisctl setup` |
@@ -172,16 +172,13 @@ current file. The running voice service reads it once, when it starts.
   `jarvisctl doctor` fails a saved URL on another port than Strata's.
 - A command that saves a setting restarts a running voice service itself, except where the service can take
   the setting while it runs:
-  - The PC-audio switch in the Omarchy panel and the chat, and `jarvisctl pc-audio on` or `off`, apply during
-    a run. They start or stop the PC listener and update the voice model's tools and instructions.
   - `jarvisctl voice` and `speed` update the running speaker. A speed change keeps the voice converter.
-  - `jarvisctl tools`, `wake`, and changes to the PC-audio sources or authority restart a
-    running voice service. The chat restarts the service once for settings that need it, when you close the
+  - `jarvisctl tools` and `wake` restart a running voice service. The chat restarts the service once for settings that need it, when you close the
     panel and the service is idle.
   - `jarvisctl setup` with units enabled, `jarvisctl restart` and `jarvisctl update --apply` restart it too, the update
     only when idle.
 
-A command that saves a setting (`jarvisctl setup`, `pc-audio`, `wake`) changes only that setting in the file and keeps the rest as you wrote it, comments included. It
+A command that saves a setting (`jarvisctl setup`, `wake`) changes only that setting in the file and keeps the rest as you wrote it, comments included. It
 never writes a default the file does not already hold, and takes out a key set back to its default, so a
 changed default in a later version reaches you. Each writes only what it changed, on top of the file as it is
 then, so two saving at once keep both changes, down to single entries of a table such as
@@ -1816,7 +1813,7 @@ Left click opens the panel, right click pauses or resumes, middle click hushes J
 | Announcements | The latest reminders and alerts Jarvis announced, with how long ago; a long one shows whole on hover. |
 | Services | The voice service, the microphone, the model server (with whether the model is in memory), the web chat and automatic updates when they are installed, each with its state; the checks `jarvisctl doctor` makes, run every minute, list what failed with its fix, and **Check** runs them in full. **Restart** and **Stop** act on the service; Stop asks for a second click, and Restart is the highlighted button when something needs it. |
 | Setup | Normal or coding mode, the voice (searchable) and the speaking speed. Voice and speed changes apply to the running speaker, as `jarvisctl voice` and `jarvisctl speed` do. The mark on the speed track is the default, and the button beside the value (or Enter on the row) goes back to it. |
-| Setup: Microphone, PC audio | One switch each, at the bottom: off mutes that input alone. The model stays loaded, and the other input, reminders, announcements and the chat go on. A muted microphone is closed. Turning PC audio on when `listen_to_pc` is off turns that setting on, as `jarvisctl pc-audio on` does, which also lifts a mute kept from before. Enabling the listener takes effect while the voice service runs. The mutes outlast a restart (`~/.local/state/jarvis-host/mutes.json`). |
+| Setup: Microphone | A switch at the bottom: off mutes the microphone alone. The model stays loaded, and reminders, announcements and the chat go on. A muted microphone is closed. The mute outlasts a restart (`~/.local/state/jarvis-host/mutes.json`). |
 
 With Jarvis stopped, the panel offers **Start Jarvis**, the chat and the log, the services, the checks and the voice
 settings. When Jarvis turns the bar away (it runs for another profile, or eight followers already are), the panel says so
@@ -1825,7 +1822,7 @@ instead of offering a start, and tries again every few seconds. A Jarvis that st
 Restart as the main button.
 
 Keys, once the panel is open: `j`/`k` or the arrows move between rows, `h`/`l` along a row or change its setting,
-Enter or Space acts, `p` pauses or resumes, `m` mutes or unmutes the microphone, `a` PC audio, `s` hushes,
+Enter or Space acts, `p` pauses or resumes, `m` mutes or unmutes the microphone, `s` hushes,
 `c` opens the chat, `o` the log, Escape closes. To open
 the panel from a key of your own, bind `omarchy-shell nectura.jarvis toggle` in `~/.config/hypr/bindings.lua`.
 

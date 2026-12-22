@@ -35,14 +35,6 @@ _NAME_WIDTH = 15
 HELP_WIDTH = 80
 
 
-def _app_names(value: str) -> list[str]:
-    names = [name.strip() for name in value.split(",")]
-    if not all(names):
-        msg = "name at least one app and no empty names (to hear all PC audio use --all-output)"
-        raise argparse.ArgumentTypeError(msg)
-    return names
-
-
 def _wake_names(value: str) -> list[str]:
     names = [name.strip().removesuffix(WAKE_SUFFIX) for name in value.split(",")]
     if not all(names):
@@ -91,7 +83,6 @@ def _span(text: str) -> timedelta:
 
 # What a value on the line is read as; one it cannot be raises `ArgumentTypeError` with the reason.
 TYPES: Final[dict[str, Callable[[str], object]]] = {
-    "app_names": _app_names,
     "count": _count,
     "days": _days,
     "int": int,
