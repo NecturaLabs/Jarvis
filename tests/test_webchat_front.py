@@ -502,7 +502,7 @@ def test_without_a_usable_program_the_python_server_serves(
     assert why in front.problem(path)
     with pytest.raises(FrontError, match=why):
         front.serve_http(path, 0, _site(tmp_path))
-    settings = WebchatConfig(server="rust", program=str(path))
+    settings = WebchatConfig(program=str(path))
     with entry.listener(0, _site(tmp_path), None, settings) as running:
         assert isinstance(running, Server)
     said = caplog.text
@@ -548,17 +548,20 @@ def test_the_program_is_named_by_its_whole_path_and_told_nothing_of_the_server(
     )
 
 
-def test_python_alone_is_what_no_setting_gives(tmp_path: Path) -> None:
-    with entry.listener(0, _site(tmp_path), None, WebchatConfig()) as running:
+def test_the_python_server_serves_alone_when_it_is_chosen(tmp_path: Path) -> None:
+    with entry.listener(0, _site(tmp_path), None, WebchatConfig(server="python")) as running:
         assert isinstance(running, Server)
+
+
+def test_without_a_setting_the_program_is_the_one_of_the_checkout() -> None:
     assert front.program(WebchatConfig()) == front.BUILT
     assert front.BUILT.parents[2] == Path(__file__).parents[1] / "host-rs"
 
 
 @needs_program
-def test_the_setting_puts_the_program_at_the_address(tmp_path: Path) -> None:
+def test_the_program_holds_the_address_unless_python_is_chosen(tmp_path: Path) -> None:
     assert not front.problem(program())
-    settings = WebchatConfig(server="rust", program=str(program()))
+    settings = WebchatConfig(program=str(program()))
     with entry.listener(0, _site(tmp_path), None, settings) as running:
         assert isinstance(running, FrontServer)
 
@@ -579,7 +582,8 @@ def test_doctor_says_whether_the_program_can_hold_the_address(tmp_path: Path) ->
     assert not checks
     assert note.startswith("note Jarvis Web's Rust program: there is no program at")
     assert note.endswith("so Python does this")
-    assert doctor.web_program_check(Config()) == ([], [])
+    alone = Config(webchat=WebchatConfig(server="python"))
+    assert doctor.web_program_check(alone) == ([], [])
 
 
 @needs_program

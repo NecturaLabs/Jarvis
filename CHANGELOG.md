@@ -25,10 +25,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis-tools` also does everything Jarvis does on Spotify, for you and for the accounts connected to your
   server. It shares the saved login with Python, and neither loses it when both renew it at once. Python does it all
   without the program, and always with `spotify = "python"` under `[tools]`.
-- A Rust program, `jarvis-web`, can hold Jarvis Web's address. It serves the page's files and the public
+- A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats and the
-  owner's pages. The Python server answers the rest. It is off by default: set
-  `server = "rust"` under `[webchat]`.
+  owner's pages. The Python server answers the rest, and everything without the program or with
+  `server = "python"` under `[webchat]`.
 - `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for
   x64 Linux and uses it only if its SHA-256 and GitHub's attestation are right, which needs `gh`
   (`sudo pacman -S github-cli`). Without a usable build it uses Cargo, and without Cargo it refuses the update and
