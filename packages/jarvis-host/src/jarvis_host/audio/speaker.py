@@ -702,6 +702,11 @@ class Speaker:
         return self._pending > dropped or playing or self._held
 
     @property
+    def sounding(self) -> bool:
+        """Whether a player of Jarvis's is open now: a reply, a song, a cue or a line."""
+        return self._proc is not None or bool(self._chimes)
+
+    @property
     def interruptible(self) -> bool:
         """False while a sentence that would trigger the wake word by itself is playing."""
         with self._lock:

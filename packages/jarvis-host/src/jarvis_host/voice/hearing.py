@@ -4,15 +4,18 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from jarvis_host.echo import echo_of
 from jarvis_host.voice.base import VoiceBase
 from jarvis_host.voice.capture import (
     capture_utterance,
 )
 from jarvis_host.voice.constants import (
+    ECHO,
     FRAME_S,
     MIN_FOLLOW_UP_SPEECH_S,
     MIN_REQUEST_SPEECH_S,
 )
+from jarvis_host.voice.parts import Utterance
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -21,9 +24,6 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from jarvis.config import AudioConfig
-    from jarvis_host.voice.parts import (
-        Utterance,
-    )
 
 log = logging.getLogger(__name__)
 
@@ -64,6 +64,8 @@ class VoiceHearing(VoiceBase):
             if window.woke_at is not None:
                 self._keep_clip(window.woke_at)
                 return window.woke_at, None
+            if heard.reason == ECHO:
+                continue
             if heard.samples is None:
                 return None, None
             if heard.speech_s >= MIN_FOLLOW_UP_SPEECH_S:
@@ -80,21 +82,50 @@ class VoiceHearing(VoiceBase):
         min_speech_s: float,
         may_start: Callable[[], bool] = lambda: True,
     ) -> Utterance:
-        """Capture a request at the microphone, transcribing it early when it may (`may_start`)."""
+        """Capture a request at the microphone, transcribing it early when it may (`may_start`).
+
+        What the PC played is no request: `reason` is `ECHO` then, and it has no samples.
+        """
         early = self._early if self._cfg.transcribe_early else None
         if early is not None:
             early.begin(min_speech_s, may_start)
-        heard = capture_utterance(
-            frames,
-            self._vad,
-            cfg,
-            lead_frames=lead,
-            on_pause=None if early is None else early.pause,
-            on_resume=None if early is None else early.resumed,
-        )
+        playing = None if self._playing is None else self._playing.record()
+        played = None
+        try:
+            heard = capture_utterance(
+                frames,
+                self._vad,
+                cfg,
+                lead_frames=lead,
+                on_pause=None if early is None else early.pause,
+                on_resume=None if early is None else early.resumed,
+            )
+        finally:
+            if playing is not None:
+                played = playing.stop()
+        if played is not None:
+            heard = self._unless_played(heard, played)
         if early is not None:
             early.settle(heard)
         return heard
+
+    def _unless_played(self, heard: Utterance, played: NDArray[np.int16]) -> Utterance:
+        """Return `heard`, or no request when it is what the PC `played` through the speakers."""
+        if heard.samples is None:
+            return heard
+        found = echo_of(heard.samples, played)
+        if not found.echo:
+            log.debug("not what the PC plays (peak %.1f, share %.2f)", found.peak, found.share)
+            return heard
+        log.info("dropped a request: the PC played it")
+        if self._audit is not None:
+            self._audit.record(
+                "echo_dropped",
+                peak=round(found.peak, 1),
+                share=round(found.share, 2),
+                lag_s=found.lag_s,
+            )
+        return Utterance(None, ECHO)
 
     def _window_frames(self, window: _Window) -> Iterator[NDArray[np.int16]]:
         """The mic's frames until the window is stopped, paused, slept through or woken."""
@@ -163,6 +194,9 @@ class VoiceHearing(VoiceBase):
                 self._drop_clip(self._mic_wake.at)
                 self._drop_recording(self._mic_wake.at)
             return None
+        if heard.reason == ECHO and self._mic_wake is not None:  # the voices in it are callers'
+            self._drop_clip(self._mic_wake.at)
+            self._drop_recording(self._mic_wake.at)
         if slept[0]:
             log.info("the PC slept after the wake word; dropping the request and listening afresh")
             return None

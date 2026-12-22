@@ -49,6 +49,7 @@ SCREEN_LOCK_MAX_S = 60.0  # the longest it is kept while the screen stays locked
 SORRY_INTERNAL = "Something went wrong on my side, so that request stopped."
 UNHEARD = "I can't reach what turns speech into text."
 NO_SPEECH = "no speech"  # why a capture that timed out before any speech ended
+ECHO = "the PC played it"  # why a capture that is what the speakers played is no request
 END_OF_SPEECH = "end of speech"  # why a capture that ended on trailing silence ended
 WAKING = "One moment, waking up."
 STILL_WAITING = "Still loading the model."

@@ -48,7 +48,8 @@ holds transcripts too: the same rule applies.
   2026-12-02; older ones in the log are from before. Words said over a running request are `steered` (with
   their `origin`) or `steer_refused` (PC audio over the owner's request, `reason` `owner_request`, or refused by
   the agent), `taken_over` marks a request PC audio began that the owner's words made theirs, and
-  `answer_set_aside` counts answers they stopped (ADR 0008, 2026-12-03).
+  `answer_set_aside` counts answers they stopped (ADR 0008, 2026-12-03) `echo_dropped` is a request that the PC itself played,
+  while `jarvis --pc-audio` ran (ADR 0078).
 - **Memory:** `memory_summarized`, `memory_trimmed`, `memory_cleared`, `conversation_read`,
   `conversation_merged`, `request_too_long`.
 

@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from jarvis.agent import Hooks
     from jarvis.config import AudioConfig
     from jarvis_host.audio import Detection
+    from jarvis_host.playing import Playing
     from jarvis_host.schedule import Due, Job, Outcome
     from jarvis_host.sing.handover import SongQueue
     from jarvis_host.voice.acklines import Acknowledgements
@@ -148,6 +149,7 @@ class VoiceBase:
         songs: SongQueue | None = None,
         acknowledgements: Acknowledgements | None = None,
         library: VoiceLibrary | None = None,
+        playing: Playing | None = None,
     ) -> None:
         """Wire the loop to its parts.
 
@@ -229,6 +231,7 @@ class VoiceBase:
         self._meeting = meeting
         self._media_playing = media_playing
         self._audit = audit
+        self._playing = playing  # what the PC plays, to tell a caller's voice from the owner's
         self._paused = paused
         self._until_resumed = until_resumed
         self._mic_muted = mic_muted

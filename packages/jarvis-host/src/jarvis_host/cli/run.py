@@ -651,6 +651,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         screen_locked,
     )
     from jarvis_host.audio.speechserver import speech_server  # ruff: ignore[import-outside-top-level] - as above
+    from jarvis_host.playing import Playing  # ruff: ignore[import-outside-top-level] - imports jarvis_host.audio, which loads numpy and ONNX Runtime
     from jarvis_host.voice import VoiceLoop  # ruff: ignore[import-outside-top-level] - imports jarvis_host.audio, which loads numpy and ONNX Runtime
 
     start.phase("imports")
@@ -769,6 +770,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         songs=songs,
         acknowledgements=_acknowledgements(cfg, speaker),
         library=library,
+        playing=Playing(lambda: speaker.sounding),
     )
     start.phase("loop")
 

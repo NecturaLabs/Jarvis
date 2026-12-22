@@ -67,7 +67,8 @@ refusal below says otherwise. What exists today and what is in scope:
   release still counts as theirs. It changes nothing. A reply language changes only when the owner's own words name it.
   A serious call from a scheduled request is refused. Known limit: a voice from the speakers that says the wake word is
   obeyed, a serious call included
-  ([ADR 0056](docs/adr/0056-no-refusal-without-an-echo-check.md)). Headphones or PipeWire echo cancellation
+  ([ADR 0056](docs/adr/0056-no-refusal-without-an-echo-check.md)). Only while `jarvis --pc-audio` runs on the same PC does the voice
+  service drop a request that is what the PC plays. Headphones or PipeWire echo cancellation
   ([docs/configuration.md](docs/configuration.md), "Speakers and other apps' speech") close that gap.
 - **The sandbox.** [ADR 0043](docs/adr/0043-sandbox-environment.md): a second environment with its own
   config and state folders, switched to only by the owner's own request (never a scheduled job or a request that

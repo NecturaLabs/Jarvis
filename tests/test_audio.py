@@ -588,6 +588,24 @@ def test_a_stop_while_the_player_is_starting_still_ends_it(tmp_path: Path) -> No
         _end(pid_file)
 
 
+def test_the_speaker_says_when_a_player_of_its_own_is_open(tmp_path: Path) -> None:
+    done = tmp_path / "done"
+    until_done = ["sh", "-c", f"cat > /dev/null; until [ -e {done} ]; do sleep 0.01; done"]
+    for play in (lambda speaker: speaker.say("hello"), lambda speaker: speaker.chime()):
+        done.unlink(missing_ok=True)
+        speaker = _speaker(until_done)
+        assert not speaker.sounding
+        playing = threading.Thread(target=play, args=(speaker,), daemon=True)
+        playing.start()
+        try:
+            assert wait_until(lambda now=speaker: now.sounding)
+        finally:
+            done.touch()
+        assert _finishes(playing, 5)
+        assert wait_until(lambda now=speaker: not now.sounding)
+        speaker.stop()
+
+
 def test_a_stopped_speaker_says_nothing_more(tmp_path: Path) -> None:
     heard = tmp_path / "heard.raw"
     speaker = _speaker(["sh", "-c", f"cat > {heard}"])

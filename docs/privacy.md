@@ -107,7 +107,9 @@ Jarvis stops is not written.
 The voice library is the other exception you choose: `audio.keep_request_audio` is off by default, and on, it
 saves every activation keyword heard at the microphone, with the request
 after it and the words Jarvis made of it, until its size cap; see the table above.
-The voice service records nothing that the PC plays. The people in a call talk to `jarvis --pc-audio`, whose chats are
+The voice service hears nothing that the PC plays, with one exception. While `jarvis --pc-audio` runs on this PC, it
+records the default output during each request at the microphone, to drop a request that your speakers played. That
+recording stays in memory, is compared once and is gone with the request. The people in a call talk to `jarvis --pc-audio`, whose chats are
 the "CLI calls" of the table above.
 
 `JARVIS_DEBUG_AUDIO_DIR` saves the owner's microphone requests there

@@ -18,6 +18,7 @@ from jarvis_host.voice.capture import (
 )
 from jarvis_host.voice.constants import (
     BARGE_SPEECH_S,
+    ECHO,
     FRAME_S,
     MIN_REQUEST_SPEECH_S,
     RESUME_AFTER_S,
@@ -267,7 +268,8 @@ class VoiceWatch(VoiceHearing):
 
     def _end_held_clip(self, heard: Utterance | Literal["failed"] | None, wake_at: float) -> None:
         """End the clip of a wake whose held speech brought no request."""
-        if heard is None:  # dictation took what was said: its audio is dictation
+        # Dictation took what was said, or the PC played it: the audio is not said to Jarvis.
+        if heard is None or (isinstance(heard, Utterance) and heard.reason == ECHO):
             self._drop_clip(wake_at)
             self._drop_recording(wake_at)
         else:

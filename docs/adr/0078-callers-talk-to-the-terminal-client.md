@@ -78,7 +78,7 @@ Discord is working on sound per app, which may change all of this.
 **The voice service on the same PC** must not take a caller's voice from the speakers for the user at the microphone. So the
 client holds a file in the runtime folder locked (`running` in `contracts/callers.json`) while the mode runs. The kernel
 lets go of the lock when the client ends, even when it is killed. Where the file cannot be locked, the mode does not start.
-The voice service asks for it once PC audio has left it.
+The voice service asks for it before it hears a request (below).
 
 ## Consequences
 
@@ -113,3 +113,9 @@ The voice service hears the microphone and nothing the PC plays. These went:
 **What stays.** `Origin.PC_AUDIO` and its refusals stay in the gate. A job that a caller scheduled through an earlier release runs
 as theirs, and session transcripts and recordings from then are read as someone else's words. So what ADR 0003 and 0031
 say about whose words count holds. What they say about listening and the grant is history, as is all of ADR 0015.
+
+**A caller's voice from the speakers.** While the mode runs on this PC, the voice service records the default output during a
+request at the microphone and compares the two. A request that the PC played is dropped with the low note. While the mode does
+not run, nothing is recorded or compared, and [ADR 0056](0056-no-refusal-without-an-echo-check.md) holds as before. Jarvis's own voice is
+silence in that recording, so the owner can talk over it. A bare wake word is still greeted, since there is no request to compare.
+A friend's microphone that sends the owner's own voice back into the call could make a request look like an echo.

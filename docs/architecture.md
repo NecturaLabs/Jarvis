@@ -52,7 +52,7 @@ See [Voice and audio](reference/voice-and-audio.md).
 | `voice/`: `loop.py`, `constants.py`, `parts.py`, `capture.py`, `base.py`, `hearing.py`, `watch.py`, `speech.py`, `acknowledge.py`, `acklines.py`, `request.py`, `steer.py`, `serve.py`, `due.py`, `screens.py` | `VoiceLoop` in layers: states, steering, acks, due jobs, screen watch | Decide what an operation may do; touch a device directly. |
 | `audio/`: `speaker.py`, `base.py`, `graph.py`, `mic.py`, `wake.py`, `vad.py`, `warm.py`, `cardroom.py`, `stt.py`, `speechserver.py`, `textlang.py`, `clean.py`, `fbank.py`; `audioerror.py` | Mic, wake words, VAD, denoising, speech-to-text, speaker. | Edit Voxtype's config or drive its daemon. |
 | `azure_wake_helper.py` | The Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
-| `echo.py` | Whether a microphone request is PC audio the speakers played; its last 10 s in RAM (#86). | Write or transcribe audio. |
+| `echo.py`, `playing.py` | Whether a microphone request is what the speakers played, while `jarvis --pc-audio` runs. | Write or transcribe audio; record at any other time. |
 | `wakeclips.py`, `voicelibrary.py` | If set: wake clips (ADR 0038), requests (ADR 0044). | Hold up the voice loop. |
 | `espeak.py` | espeak-ng: phonemes for Kokoro, how a name sounds. | Call espeak without Piper's lock. |
 | `kokoro.py`, `wordtimes.py`, `bluetts.py`, `pockettts.py`, `pocket_tone.py`, `speakable.py`, `vendor/renikud_onnx.py`, `pcm.py` | Synthesis, voice EQ, sayable words. | Play audio; download. |

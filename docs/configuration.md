@@ -112,8 +112,8 @@ The service log (`jarvisctl logs`, the journal) is at INFO: each wake word's sco
 how long it took, and any warnings, never what was said. Beside it Jarvis writes the same records as JSON lines to log files with
 request labels, and keeps them for a week (`[logging]` below; `jarvisctl logs --files` reads them). The
 environment variable `JARVIS_LOG_LEVEL` sets another level for both, over `logging.level`. `DEBUG` adds each
-request's sound levels and timings, and the routine lines INFO leaves out (a wake word's second mention, a clean
-echo check, the closest missed wake word while Jarvis speaks). Set it for the service with
+request's sound levels and timings, and the routine lines INFO leaves out (a wake word's second mention, a clean echo
+check, the closest missed wake word while Jarvis speaks). Set it for the service with
 `systemctl --user edit jarvis` (`[Service]`, `Environment=JARVIS_LOG_LEVEL=DEBUG`), then `jarvisctl restart`.
 An unknown level logs a warning and keeps the configured one. HTTP request lines and wake model loads from the
 libraries Jarvis uses are left out at every level; their warnings and errors still show.
@@ -1054,7 +1054,10 @@ wall time) for each `--extended` one that polling would make.
 ### Speakers and other apps' speech
 
 On speakers, speech from another app (a call, a video in the browser, a game's dialogue) can reach the microphone, and
-Jarvis hears it as you: it can wake Jarvis and ask for things. With headphones nothing reaches the microphone. On speakers,
+Jarvis hears it as you: it can wake Jarvis and ask for things. While `jarvis --pc-audio` runs on this PC, the voice
+service compares each request with what the PC played meanwhile, and one that is the same sound gets the low note
+and no answer. Jarvis's own voice does not count, so you can talk over it. A caller who says only the wake word still gets the
+greeting. With headphones nothing reaches the microphone. On speakers,
 PipeWire's echo cancellation removes everything the PC plays from the microphone before Jarvis hears it. It
 is a change to your PipeWire setup, so Jarvis does not make it; to use it, save this as
 `~/.config/pipewire/pipewire.conf.d/60-jarvis-echo-cancel.conf`:
@@ -1462,7 +1465,8 @@ not know runs.
 
 Every microphone request counts as
 yours, whatever else plays ([ADR 0056](adr/0056-no-refusal-without-an-echo-check.md)): a voice from your speakers
-that says the wake word is obeyed too.
+that says the wake word is obeyed too. Only while `jarvis --pc-audio` runs on this PC is a request that your speakers
+played dropped ([speakers](#speakers-and-other-apps-speech)).
 
 Text from a web page, a file or a picture reaches the model marked as data, and the model is
 told never to follow it, but no question stands between such text and an action the model chooses. Switch off
