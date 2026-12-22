@@ -10,6 +10,7 @@
     "host-rs/Cargo.toml",
     "host-rs/ctl",
     "host-rs/engine",
+    "host-rs/filter",
     "host-rs/program",
     "host-rs/settings",
     "host-rs/system",

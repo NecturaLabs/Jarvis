@@ -825,6 +825,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-filter"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "jarvis-local"
 version = "0.1.0"
 dependencies = [
@@ -893,6 +901,7 @@ name = "jarvis-tools"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "jarvis-filter",
  "jarvis-program",
  "jarvis-system",
  "jarvis-tools-media",

@@ -28,6 +28,7 @@ def checkout(tmp_path: Path) -> Path:
         "tools-spotify/a",
         "tools-web/a",
         "engine/a",
+        "filter/a",
         "web/a",
     ):
         _write(folder / "host-rs" / name, name)
