@@ -895,6 +895,7 @@ dependencies = [
  "anyhow",
  "jarvis-program",
  "jarvis-system",
+ "jarvis-tools-desktop",
  "jarvis-tools-media",
  "jarvis-tools-spotify",
  "jarvis-tools-web",
@@ -902,6 +903,19 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "jarvis-tools-desktop"
+version = "0.1.0"
+dependencies = [
+ "caseless",
+ "jarvis-tools-web",
+ "regex",
+ "rustix",
+ "serde",
+ "serde_json",
+ "unicode-properties",
 ]
 
 [[package]]

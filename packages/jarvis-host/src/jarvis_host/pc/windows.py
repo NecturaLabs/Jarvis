@@ -25,9 +25,9 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, NoReturn, Protocol
+from typing import TYPE_CHECKING, Any, Final, NoReturn, Protocol
 
-from jarvis import wording
+from jarvis import contract, wording
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -48,16 +48,19 @@ from jarvis_host.pc.spawned import SPAWNS, CallerSpawns, WindowId
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-MAX_LISTED = 30
-MAX_TITLE = 80
-MAX_APP = 40
+_LIMITS: Final = contract.DESKTOP["limits"]
+_PLACE: Final[dict[str, str]] = contract.DESKTOP["said"]["place"]
+_SAID: Final[dict[str, str]] = contract.DESKTOP["said"]["windows"]
+MAX_LISTED: Final[int] = _LIMITS["listed"]
+MAX_TITLE: Final[int] = _LIMITS["title"]
+MAX_APP: Final[int] = _LIMITS["app"]
 VERIFY_S = 1.5  # how long an action is read back before it is said not to have shown
 CLOSE_WAIT_S = 3.0
 POLL_S = 0.1
-_ADDRESS = re.compile(r"0x[0-9a-f]{1,16}")
+_ADDRESS: Final = re.compile(contract.DESKTOP["address"])
 STABLE_ID = hyprland.STABLE_ID
 ACTIONS = ("focus", "move", "fullscreen_on", "fullscreen_off", "float_on", "float_off")
-UNREADABLE = f"the window list could not be read. {wording.TELL_OWNER}"
+UNREADABLE: Final = _SAID["unreadable"]
 FULLSCREEN_SAFE = frozenset({"focus", "fullscreen_off"})  # all that may be done to a fullscreen one
 
 
@@ -84,7 +87,7 @@ class Win:
     @property
     def app(self) -> str:
         """The program's class as it may be said or shown: printable and bounded."""
-        return printable(self.klass, MAX_APP) or "unnamed"
+        return printable(self.klass, MAX_APP) or _SAID["unnamed"]
 
     @property
     def identity(self) -> WindowId:
@@ -231,8 +234,7 @@ class HyprlandDesktop:
         found = hyprland.listing(b"j/monitors")
         monitors = [m for m in map(_monitor, found or []) if m is not None]
         if not found or len(monitors) != len(found):
-            msg = f"the screens could not be read. {wording.TELL_OWNER}"
-            raise OperationError(msg)
+            raise OperationError(_SAID["screens"])
         return monitors
 
     @staticmethod
@@ -263,8 +265,9 @@ def place(workspace: str) -> str:
 
 def where(workspace: str) -> str:
     """Return `workspace` in words: "on workspace 2" or "in the background"."""
-    named = place(workspace)
-    return "in the background" if named == BACKGROUND else f"on workspace {named}"
+    if workspace == SPECIAL:
+        return _PLACE["background"]
+    return _PLACE["workspace"].format(workspace=workspace)
 
 
 def shown(window: Win, monitors: list[Monitor]) -> bool:
@@ -297,6 +300,26 @@ def _order(window: Win) -> tuple[int, int, int, int]:
     named = place(window.workspace)
     number = int(named) if named.isdigit() else 99
     return number, window.monitor, window.y, window.x
+
+
+def _row(number: int, w: Win, monitors: list[Monitor]) -> str:
+    """Return the line of the list for a window: its number, program, title, place and state."""
+    marks = [where(w.workspace), _SAID["shown" if shown(w, monitors) else "hidden"]]
+    flags = (("focused", w.focused), ("fullscreen", w.fullscreen), ("floating", w.floating))
+    marks += [_SAID[word] for word, on in flags if on]
+    title = printable(w.title, MAX_TITLE)
+    return _SAID["row"].format(number=number, app=w.app, title=title, marks=", ".join(marks))
+
+
+@dataclass(frozen=True, slots=True)
+class Seen:
+    """What `pc_windows` found: the answer, and the window and row of each number in it."""
+
+    text: str
+    note: str
+    rows: list[str]
+    windows: list[Win]
+    open: list[WindowId]  # every window, on any workspace
 
 
 @dataclass(slots=True)
@@ -336,40 +359,35 @@ class WindowOps:
         Each listing replaces the one before it in the request: its numbers are the ones that
         count.
         """
-        wanted = args.get("workspace")
-        windows = sorted(self.desktop.windows(), key=_order)
-        self._spawns.keep_only(w.identity for w in windows)
-        if wanted is not None:
-            target = SPECIAL if wanted == BACKGROUND else str(wanted)
-            windows = [w for w in windows if w.workspace == target]
-        monitors = self.desktop.monitors()
-        listed = dict(enumerate(windows[:MAX_LISTED], start=1))
+        seen = self.look(args)
+        self._spawns.keep_only(seen.open)
+        listed = dict(enumerate(seen.windows, start=1))
         request = current_request()
         with self._lock:
             message = request.message if request is not None else 0
             self._listed = record = _Listed(request, message, listed)
+        rows = dict(zip(listed, seen.rows, strict=True))
+        reached = self._reached(record, rows) if rows else None
+        return Result(seen.text, Origin.PROCESS, delivered=reached, note=seen.note)
+
+    def look(self, args: dict[str, Any]) -> Seen:
+        """Read the windows, those of `workspace` if the call names one, and write their list."""
+        wanted = args.get("workspace")
+        windows = sorted(self.desktop.windows(), key=_order)
+        everything = [w.identity for w in windows]
+        target = SPECIAL if wanted == BACKGROUND else str(wanted)
+        if wanted is not None:
+            windows = [w for w in windows if w.workspace == target]
+        monitors = self.desktop.monitors()
+        listed = windows[:MAX_LISTED]
         if not listed:
-            scope = f" {where(SPECIAL if wanted == BACKGROUND else str(wanted))}" if wanted else ""
-            return Result(f"No windows are open{scope}.", Origin.PROCESS)
-        lines = ["Open windows:"]
-        for number, w in listed.items():
-            marks = [where(w.workspace), "on screen" if shown(w, monitors) else "not on screen"]
-            flags = ((w.focused, "focused"), (w.fullscreen, "fullscreen"), (w.floating, "floating"))
-            marks += [word for on, word in flags if on]
-            title = printable(w.title, MAX_TITLE)
-            lines.append(f'{number}. {w.app}: "{title}" ({", ".join(marks)})')
-        rows = dict(zip(listed, lines[1:], strict=True))
+            scope = f" {where(target)}" if wanted else ""
+            return Seen(_SAID["none"].format(scope=scope), "", [], [], everything)
+        rows = [_row(number, w, monitors) for number, w in enumerate(listed, start=1)]
+        lines = [_SAID["heading"], *rows]
         if len(windows) > len(listed):
-            lines.append(f"{len(windows) - len(listed)} more are not listed; name a workspace.")
-        return Result(
-            "\n".join(lines),
-            Origin.PROCESS,
-            delivered=self._reached(record, rows),
-            note=(
-                "Use these numbers with pc_window, pc_window_close and pc_screenshot. The owner "
-                "does not know them: name a window by its program and title."
-            ),
-        )
+            lines.append(_SAID["more"].format(count=len(windows) - len(listed)))
+        return Seen("\n".join(lines), _SAID["note"], rows, listed, everything)
 
     def _reached(self, record: _Listed, rows: dict[int, str]) -> Callable[[str], None]:
         """Return what keeps only the numbers whose whole row reached the model.

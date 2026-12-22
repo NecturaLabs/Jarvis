@@ -72,6 +72,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Start a program, act on a window that is neither in the latest listing the model read nor the one window of a program named, or touch a fullscreen game or its workspace beyond focusing the game, taking it out of fullscreen (once an action was tried in the request, the model is first told, once, to do so only if the owner asked for it) and moving it on the owner's own words.
 
+### `pc/rustdesktop.py`
+
+**Owns.** `RustWindows`: `pc_windows` with `jarvis-tools` asking Hyprland and writing the list, when `[tools] desktop` is `rust` (`window_ops` chooses), and `installed_programs`: what `open_app` may open beyond `[apps]`, from the program or from `pc/desktopapps.py` and `pc/steamgames.py`. Each call tells the program Hyprland's socket or the folders to read, and it keeps nothing. The numbers of a listing, and what PC audio opened, stay in `WindowOps`. These calls only read: when the program is missing, ends or hangs, Python does them. That Hyprland did not answer the program is an error, and Python does not ask again. `host-rs/tools-desktop/` holds the rules, with the same cases as Python (`contracts/cases/desktop.json`).
+
+**Must not.** Act on the desktop, or take a list Hyprland did not give for an empty one.
+
 ### `pc/screenshot.py`
 
 **Owns.** `ScreenshotOps`: `pc_screenshot` (`safe`): the screen, a workspace, a listed window or the focused one, taken by `grim` (a window by its Hyprland id, so one off screen is taken without showing it; a workspace off screen, or under a shown special workspace, is made from its windows at the monitor's full resolution). Requires the owner's own request, or one heard in PC audio under the owner's grant (`may_act_for_owner`); PC audio without the grant is refused. Saved as `screenshot-<date>_<time>.png` (0600) where Omarchy saves screenshots, copied with `wl-copy`, shown in the chat; where the model can see pictures it is also given the picture in the next message (`Result.look`, shrunk to `MAX_SIDE`) as outside data, so the request is tainted like a shared picture and the conversation keeps its name only (`Agent._show_looks`, `kept_work`). Read-only toward the desktop.

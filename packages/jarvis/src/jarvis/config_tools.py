@@ -11,8 +11,8 @@ class ToolsConfig(BaseModel):
     """With `rust` the program `jarvis-tools` makes a group's requests, and Python without it.
 
     `web` is web search, pages, Reddit, the weather and the time elsewhere, `spotify` every Spotify
-    operation, and `media` downloading and watching videos. Empty `program`: the one built in the
-    checkout's `host-rs/`.
+    operation, `media` downloading and watching videos, and `desktop` the open windows and installed
+    programs. Empty `program`: the one built in the checkout's `host-rs/`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -20,9 +20,10 @@ class ToolsConfig(BaseModel):
     web: Literal["python", "rust"] = "rust"
     spotify: Literal["python", "rust"] = "rust"
     media: Literal["python", "rust"] = "rust"
+    desktop: Literal["python", "rust"] = "python"
     program: Annotated[str, AfterValidator(whole_path)] = ""
 
     @classmethod
     def without_program(cls) -> ToolsConfig:
         """Return the settings of a place that does not hold the program: Python does it all."""
-        return cls(web="python", spotify="python", media="python")
+        return cls(web="python", spotify="python", media="python", desktop="python")
