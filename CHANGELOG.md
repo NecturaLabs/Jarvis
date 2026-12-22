@@ -1264,6 +1264,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Removed
 
+- `jarvisctl uninstall` has no `--remove-config`, `--remove-data` and `--remove-models` any more. It never deletes your
+  settings, memory, transcripts, recordings, keys, models or voices, and says at the end where they are. With one of the
+  old options it stops, exits 2 and removes nothing. `--remove-models` could delete model files of your own that lay in
+  Jarvis's model folder.
 - The Python version of the terminal client, with its wheel. The native client replaced it.
 - `/trust`, `/steps`, `/sources` and `/recovery` are gone from the interactive CLI. `jarvis trust` still
   manages trusted folders, and Ctrl+O shows each result.
