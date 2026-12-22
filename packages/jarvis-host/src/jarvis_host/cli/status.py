@@ -213,30 +213,30 @@ def _split_status(cfg: config.Config, *, as_json: bool) -> int:
 
 
 def _control(command: str, done: Callable[[dict[str, object]], str]) -> int:
-    reply = control.send(command)
+    reply, line = control.send(command), control.SAID["line"]
     if reply is None:
-        print("jarvis: not running (start it with `jarvisctl start`)")
+        print(line.format(said=control.SAID["not_running"]))
         return 1
     if not reply.get("ok"):
-        print(f"jarvis: {reply.get('error', 'the command failed')}")
+        print(line.format(said=reply.get("error", control.SAID["failed"])))
         return 1
-    print(f"jarvis: {done(reply)}")
+    print(line.format(said=control.SAID[done(reply)]))
     return 0
 
 
 def cmd_pause(_args: argparse.Namespace) -> int:
     """Let go of the microphone and free the model until `resume`."""
-    return _control("pause", lambda r: "paused" if r.get("changed") else "already paused")
+    return _control("pause", lambda r: "pause" if r.get("changed") else "pause_same")
 
 
 def cmd_resume(_args: argparse.Namespace) -> int:
     """Listen again after `pause`."""
-    return _control("resume", lambda r: "listening again" if r.get("changed") else "was not paused")
+    return _control("resume", lambda r: "resume" if r.get("changed") else "resume_same")
 
 
 def cmd_hush(_args: argparse.Namespace) -> int:
     """Stop Jarvis speaking now."""
-    return _control("hush", lambda _r: "hushed")
+    return _control("hush", lambda _r: "hush")
 
 
 def cmd_unload(_args: argparse.Namespace) -> int:

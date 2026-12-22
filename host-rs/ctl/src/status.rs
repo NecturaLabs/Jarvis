@@ -109,13 +109,7 @@ pub fn settings() -> Option<Map<String, Value>> {
 
 /// Asks the service for its status. `Some(None)` when none runs, `None` when Python has to ask.
 fn ask() -> Option<Option<Map<String, Value>>> {
-    let runtime = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-    let runtime = runtime
-        .filter(|folder| folder.is_absolute())
-        .unwrap_or_else(|| {
-            PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw()))
-        });
-    let Some(mut service) = connect(&runtime.join("jarvis-host/control.sock")) else {
+    let Some(mut service) = service() else {
         return Some(None);
     };
     let end = Instant::now() + ANSWER;
@@ -140,6 +134,17 @@ fn ask() -> Option<Option<Map<String, Value>>> {
     serde_json::from_slice(read.split(|&byte| byte == b'\n').next()?)
         .ok()
         .map(Some)
+}
+
+/// The running voice service, at its socket. `None` when none runs.
+pub fn service() -> Option<UnixStream> {
+    let runtime = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let runtime = runtime
+        .filter(|folder| folder.is_absolute())
+        .unwrap_or_else(|| {
+            PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw()))
+        });
+    connect(&runtime.join("jarvis-host/control.sock"))
 }
 
 /// Opens the service's socket without a wait, which has no end when too many wait there already.

@@ -200,7 +200,7 @@ def test_a_program_of_other_sources_leaves_all_to_python(environment: Path) -> N
 def test_without_any_python_the_reason_is_said(environment: Path) -> None:
     (environment / "bin" / "python").unlink()
 
-    done = _ask(environment, "pause")  # one that Python always answers
+    done = _ask(environment, "unload")  # one that Python always answers
 
     assert done.returncode == 127
     assert "cannot be started" in done.stderr
@@ -1140,13 +1140,104 @@ def test_a_setting_is_shown_and_never_changed_here(
 
 
 @pytest.mark.usefixtures("state")
-def test_an_app_name_that_breaks_a_line_is_told_to_an_agent_by_python(
+def test_an_app_name_that_breaks_a_line_is_told_to_an_agent_in_two(
     environment: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _set_audio('listen_to_pc = true\npc_audio_apps = ["a\u2028b"]\n')
 
     assert "a\u2028b" in _same(environment, capsys, "pc-audio").stdout
-    assert _ask(environment, "pc-audio", "--agent").returncode == 7
+    told = json.loads(_same(environment, capsys, "pc-audio", "--agent").stdout)
+    assert [line[-1] for line in told["output"]] == ["a", ")"]
+
+
+@contextlib.contextmanager
+def _acting(reply: bytes | None) -> Generator[list[bytes]]:
+    """The voice service: notes each line it is sent, then answers, or hangs up with `None`."""
+    paths.runtime_dir().mkdir(parents=True, exist_ok=True)
+    place = paths.runtime_dir() / "control.sock"
+    asked: list[bytes] = []
+    with socket.socket(socket.AF_UNIX) as door:
+        door.bind(str(place))
+        door.listen()
+
+        def serve() -> None:
+            with contextlib.suppress(OSError):
+                while True:
+                    asking, _ = door.accept()
+                    with asking, contextlib.suppress(BrokenPipeError):
+                        if reply is None:
+                            asked.append(asking.recv(5))  # what is left unread cuts the line
+                            continue
+                        asked.append(asking.recv(4096))
+                        asking.sendall(reply)
+
+        threading.Thread(target=serve, daemon=True).start()
+        try:
+            yield asked
+        finally:
+            door.shutdown(socket.SHUT_RDWR)
+            place.unlink()
+
+
+@pytest.mark.usefixtures("state")
+@pytest.mark.parametrize("command", ["pause", "resume", "hush"])
+@pytest.mark.parametrize(
+    ("reply", "code"),
+    [
+        (b'{"ok": true, "changed": true}\n', 0),
+        (b'{"ok": true, "changed": false}\nmore', 0),
+        (b'{"ok": 1}', 0),
+        (b'{"ok": false, "error": "busy \\u05e9\\n\\u001b[31mnow"}\n', 1),
+        (b'{"ok": false, "error": null}\n', 1),
+        (b'{"error": ["it\'s", 1.0]}\n', 1),
+        (b"{}\n", 1),
+        (b"[1]\n", 1),
+        (b"no\n", 1),
+        (b"", 1),
+        (None, 1),
+    ],
+)
+def test_the_voice_service_is_told_once_and_python_never_says_it_again(
+    environment: Path,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    reply: bytes | None,
+    *,
+    code: int,
+) -> None:
+    with _acting(reply) as asked:
+        got = _ask(environment, command)
+        assert got.returncode == code
+        assert asked == [f'{{"command": "{command}"}}\n'.encode()[: 5 if reply is None else None]]
+        assert _same(environment, capsys, command).stdout == got.stdout
+        told = json.loads(_same(environment, capsys, command, "--agent").stdout)
+        assert (told["ok"], told["exit"]) == (code == 0, code)
+        assert len(asked) == 5  # one for each time either program was asked
+
+
+@pytest.mark.usefixtures("state")
+@pytest.mark.parametrize("command", ["pause", "resume", "hush"])
+def test_no_voice_service_is_told_so(
+    environment: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    assert "not running" in _same(environment, capsys, command).stdout
+    assert _same(environment, capsys, "--agent", command).returncode == 1
+    assert _ask(environment, command, "now").returncode == 7
+
+
+@pytest.mark.usefixtures("state")
+def test_a_voice_service_that_hangs_is_given_up_after_the_same_wait(environment: Path) -> None:
+    """`control.send` waits ten seconds."""
+    paths.runtime_dir().mkdir(parents=True, exist_ok=True)
+    with socket.socket(socket.AF_UNIX) as door:
+        door.bind(str(paths.runtime_dir() / "control.sock"))
+        door.listen()
+        began = time.monotonic()
+
+        done = _ask(environment, "pause")
+
+        assert 9.5 < time.monotonic() - began < 13
+    assert (done.stdout, done.returncode) == ("jarvis: Jarvis did not answer in time\n", 1)
 
 
 def _set_audio(lines: str) -> None:

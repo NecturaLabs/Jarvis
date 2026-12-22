@@ -1,6 +1,8 @@
 //! The program behind `jarvisctl`. It answers what it can and leaves the rest to Python (`door`).
 //! For Python it also reads the settings (`jarvis_host/settingscheck.py`).
 
+mod agent;
+mod control;
 mod door;
 mod help;
 mod journal;

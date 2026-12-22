@@ -9,23 +9,24 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 use crate::{
+    agent,
     line::{LINE, filled},
     overview, status,
 };
 
 /// What a command says, or `None` for Python.
-pub fn answer(name: &str, agent: bool, state: &Path) -> Option<String> {
+pub fn answer(name: &str, for_agent: bool, state: &Path) -> Option<String> {
     let settings = status::settings()?;
     let audio = &settings["audio"];
     let lines = match name {
         "speed" => {
             let speed = &audio["speech_speed"];
-            if agent {
+            if for_agent {
                 let default = DEFINITION.settings.at("audio.speech_speed")?;
                 let mut fields = Map::new();
                 fields.insert("speech_speed".into(), speed.clone());
                 fields.insert("default".into(), default.default.clone()?);
-                return Some(for_an_agent(name, fields, None));
+                return Some(agent::fields(name, fields));
             }
             vec![said("speed", &[("speed", &general(speed.as_f64()?, 6))])]
         }
@@ -36,28 +37,11 @@ pub fn answer(name: &str, agent: bool, state: &Path) -> Option<String> {
         "wake" => wake(audio, Path::new(settings["data_dir"].as_str()?))?,
         _ => return None,
     };
-    if !agent {
-        return Some(lines.join("\n") + "\n");
-    }
-    // Python takes colours out and breaks a line where a letter of the user's says so.
-    let plain = lines.iter().all(|line| {
-        !line.contains(|letter: char| letter.is_control() || "\u{2028}\u{2029}".contains(letter))
-    });
-    plain.then(|| for_an_agent(name, Map::new(), Some(lines)))
-}
-
-/// One line of JSON: the fields of a command that has some, or else the lines it says.
-fn for_an_agent(name: &str, fields: Map<String, Value>, lines: Option<Vec<String>>) -> String {
-    let mut whole = Map::new();
-    whole.insert("command".into(), name.into());
-    whole.extend(fields);
-    whole.insert("ok".into(), true.into());
-    whole.insert("exit".into(), 0.into());
-    if let Some(lines) = lines {
-        whole.insert("output".into(), lines.into());
-        whole.insert("errors".into(), Value::Array(Vec::new()));
-    }
-    pyjson::dumps_letters(&Value::Object(whole)) + "\n"
+    let lines = lines.join("\n");
+    Some(match for_agent {
+        true => agent::lines(name, &lines, 0),
+        false => lines + "\n",
+    })
 }
 
 fn said(name: &str, about: &[(&str, &str)]) -> String {

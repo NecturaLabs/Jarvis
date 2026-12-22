@@ -17,6 +17,8 @@ pub struct Line {
     pub no_model: HashMap<String, String>,
     pub overview: Overview,
     pub shown: Shown,
+    /// What `pause`, `resume` and `hush` say.
+    pub control: HashMap<String, String>,
     pub groups: Vec<Group>,
     /// The last lines of the list of commands.
     pub closing: Vec<String>,

@@ -45,6 +45,18 @@
       "log": "live log (Ctrl+C to leave; Jarvis keeps running):"
     }
   },
+  "control": {
+    "line": "jarvis: {said}",
+    "not_running": "not running (start it with `jarvisctl start`)",
+    "no_answer": "Jarvis did not answer in time",
+    "unreadable": "Jarvis's answer could not be read",
+    "failed": "the command failed",
+    "pause": "paused",
+    "pause_same": "already paused",
+    "resume": "listening again",
+    "resume_same": "was not paused",
+    "hush": "hushed"
+  },
   "shown": {
     "wake_folder": "wake",
     "wake_suffix": ".onnx",
