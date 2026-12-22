@@ -76,11 +76,11 @@ from jarvis_host.webchat.images import (
     image_id,
 )
 from jarvis_host.webchat.memories import Answer, forget_notes_reply, forget_reply, list_reply
-from jarvis_host.webchat.pagefiles import ASSET_DIR, ASSETS, UI_BUILD
+from jarvis_host.webchat.pagefiles import ASSET_DIR, ASSETS
 from jarvis_host.webchat.profile import SpotifyLink, change, preferences
 from jarvis_host.webchat.run_control import Sender
 from jarvis_host.webchat.runs import BUSY_ELSEWHERE, RESTARTING
-from jarvis_host.webchat.services import ServiceMonitor
+from jarvis_host.webchat.services import ServiceMonitor, public_status
 from jarvis_host.webchat.site_store import SiteStore
 from jarvis_host.webchat.speech import (
     MAX_AUDIO_BYTES,
@@ -112,6 +112,7 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 SPOTIFY_COOKIE = "jarvis-spotify"
+MAX_CONNECTIONS = 32 + gateway_socket.MAX_SOCKETS + MAX_DICTATIONS + MAX_WAKE_SESSIONS  # at once
 MAX_BODY = 64_000
 MAX_EDIT_BODY = MAX_EDIT_BYTES * 2 + 4096
 # Base64 of a 16 MiB document plus a bounded path and JSON envelope.
@@ -187,9 +188,7 @@ class Server(ThreadingHTTPServer):
         site.chat.queue_refusal = lambda p, k, o: run_control.queue_refusal(self.site, p, k, o)
         site.chat.hosting = site_relay.SiteRelay(lambda: self.site)
         self.alt_svc: str | None = None
-        self._connections = threading.BoundedSemaphore(
-            32 + gateway_socket.MAX_SOCKETS + MAX_DICTATIONS + MAX_WAKE_SESSIONS
-        )
+        self._connections = threading.BoundedSemaphore(MAX_CONNECTIONS)
         super().__init__(("127.0.0.1", port), Handler, bind_and_activate=bind)
         if not bind:
             self.socket.close()
@@ -293,20 +292,6 @@ class Handler(HttpHandler):
     def _consented(self, user: Identity) -> bool:
         return self._site.terms().accepted(self._profile(user))
 
-    def _status(self) -> dict[str, object]:
-        """Report, to anyone, whether Jarvis can answer now: no names, paths or profiles."""
-        chat = self._site.chat
-        status = chat.model_status()
-        line = chat.line("")
-        return {
-            "online": True,
-            "model": {"reachable": status.reachable, "state": status.state},
-            "line": {key: line[key] for key in ("slots", "running", "waiting")},
-            "speech": chat.speech is not None,
-            "version": __version__,
-            "ui_build": UI_BUILD,
-        }
-
     def _diagnostics(self) -> dict[str, object]:
         """Report what a tester may see of the service: no names, paths, keys or other profiles."""
         chat = self._site.chat
@@ -377,7 +362,7 @@ class Handler(HttpHandler):
 
     def _dispatch_other_get(self, path: str, query: str) -> bool:
         if path == "/api/status":
-            self._json(self._status())
+            self._json(public_status(self._site.chat))
             return True
         if path == "/api/listen":
             self._listen(request=query == "request=1")
@@ -443,7 +428,7 @@ class Handler(HttpHandler):
         except ValueError:
             params = {}
         if params.get("init") == ["1"]:
-            payload["status"] = self._status()
+            payload["status"] = public_status(self._site.chat)
             if user is not None and consented:
                 payload.update(
                     self._initial_workspace(
@@ -471,7 +456,7 @@ class Handler(HttpHandler):
         account = self._profile(user)
         if path == "/api/usage" and query == "status=1":
             extra: dict[str, object] = {
-                "status": self._status(),
+                "status": public_status(self._site.chat),
                 "subject": self._subject(user),
                 "preferences": webprefs.read(self._history(account).file.parent),
             }

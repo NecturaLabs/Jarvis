@@ -1,6 +1,6 @@
 # ADR: Serve HTTPS for browser chat and bound profile tools' egress
 
-**Status:** accepted 2026-12-08 as built
+**Status:** accepted 2026-12-08 as built; amended by [ADR 0070](0070-the-web-server-moves-to-rust.md) (a Rust program may hold the address)
 **Date:** 2026-12-05
 **Amends:** [ADR 0046](0046-browser-chat-profiles.md)
 

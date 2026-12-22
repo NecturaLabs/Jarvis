@@ -11,6 +11,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The voice service and Jarvis Web can share one copy of the speech models. Turn on `audio.speech_process`
   and run `jarvisctl setup`: `jarvis-speech.service` then holds the voices, the noise removal and the web's
   listening models. It is off by default.
+- A Rust program, `jarvis-web`, can hold Jarvis Web's address. It serves the page's files and the public
+  status and hands the rest to the Python server. It is off by default: build it and set
+  `server = "rust"` under `[webchat]`.
 - The interactive CLI shows each tool call with its command, file or address and
   the start of the result. Edits show the changed lines. Ctrl+O shows the rest. Words
   Jarvis writes between calls now appear, and the task list stays under the
