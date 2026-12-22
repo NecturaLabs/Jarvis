@@ -584,6 +584,8 @@
   button, a, input, textarea, [role="radio"], [role="switch"], [role="tab"] {
     forced-color-adjust: auto;
   }
+  /* These are known by their fill alone, which is taken away here. */
+  :is(button, a):is(.bg-primary, .bg-destructive) { border: 1px solid; }
 }
 
 @layer base {

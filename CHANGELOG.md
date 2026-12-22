@@ -215,6 +215,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- During maintenance, and when the page cannot reach the server, Jarvis Web shows people who are signed out the
+  maintenance screen, not the sign-in page. The screen has no button to try again: it goes on by itself when Jarvis
+  is back. An account without access gets a page that says so. The sign-in page shows only the ways to sign in.
 - With `audio.speech_server` set, only that server turns speech into text: Voxtype on this PC no longer takes
   over when it fails, and its settings and model are left alone. A recording is sent again once after a failed
   connection or a 5xx, and waits up to 20 s for a busy server. When that fails too, Jarvis says it can't reach
