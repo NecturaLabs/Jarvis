@@ -165,6 +165,7 @@ jobs:
       - name: The web server's tests, with the program in front
         env:
           JARVIS_WEB_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-web
+          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
           PYTHONPATH: tests
         run: |
           set -euo pipefail
