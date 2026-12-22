@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 caseless = "=0.2.2"
 fancy-regex = "=0.22.0"
+getrandom = "=0.4.4"
 jarvis-program = { path = "../program" }
 jarvis-system = { path = "../system" }
 jarvis-tools-web = { path = "../tools-web" }

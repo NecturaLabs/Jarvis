@@ -22,26 +22,31 @@ language is a hole.
 Chosen option: 1. With option 2 a path would be judged in one process and opened in another, and with option 3 nobody
 could say what had changed.
 
-- `host-rs/tools-pc` is the library. The rules for serious commands (`serious.rs`) and for which files are open
-  (`boundary.rs`) came first, then listing, reading and searching files; nothing calls them yet. Writing files comes
-  next, then the shell tools.
+- `host-rs/tools-pc` is the library and `jarvis-tools` serves it. `[tools] pc` is `python` or `rust`, with `python` as the
+  default. It covers the file tools now: `list_dir`, `read_file`, `search_files` and `write_file`. The rules for serious
+  commands (`serious.rs`) are there too, for the shell tools that come next; nothing calls them yet.
 - **The names, limits and words are shared** in `contracts/files.json` and `contracts/serious.json`. Python reads them
   too. `contracts/cases/pc_files.json` and `serious.json` hold both sides to the same verdicts.
+- **Each call carries the whole boundary**: the folders that may be read and written, the owner's own patterns, the folders
+  that are never touched and the workspace. The program keeps nothing between two calls, so no setting there can be old.
+- **A write that got no answer is not made again.** It may have been done, and Jarvis says so. What only reads is done
+  again in Python.
 - **A regular expression runs in a process of its own**, as in Python: the program starts itself again as
   `jarvis-tools match` and kills that when the search's time is up. The engine, `fancy-regex`, counts its steps back, and a
   line that takes too many is passed over, which the answer says. That count alone is not enough: some expressions go on
   for minutes without a step back. Each is read as Python reads it and written anew for the engine.
+- Python keeps the pictures that `read_file` shows the model, the operations' schemas and how a write is said aloud.
 
 ## Consequences
 
-- **Good:** 180,000 generated commands and 100,000 paths got the same verdict from both. The comparison and the reviews found eight mistakes
-  in Python, which are fixed there as well.
-- **Bad:** two copies until Python's is removed.
+- **Good:** 180,000 generated commands and 100,000 paths got the same verdict from both, and 20,000 file calls the same
+  answer. The comparison and the reviews found eight mistakes in Python, which are fixed there as well.
+- **Bad:** two copies until Python's is removed. The web chat, the shell and the sites still use Python's boundary.
 - A few expressions differ. Rust also accepts a look-behind whose length varies, and it does not know `\N{…}`. The reason
   it gives for a wrong expression can be worded differently.
 
 ## Related
 
-- [ADR 0025](0025-workspace-folder.md): the workspace; [ADR 0033](0033-serious-actions-and-coding-commands.md): serious commands; [ADR 0041](0041-nothing-asks-before-an-action.md): nothing asks
+- [ADR 0025](0025-workspace-folder.md): the workspace; [ADR 0041](0041-nothing-asks-before-an-action.md): nothing asks
 - [ADR 0068](0068-one-contract-folder.md): where the shared words and limits live
-- `host-rs/tools-pc/`, `pc/boundary.py`, `pc/serious.py`
+- `host-rs/tools-pc/`, `pc/rustfiles.py`, `pc/boundary.py`, `pc/serious.py`

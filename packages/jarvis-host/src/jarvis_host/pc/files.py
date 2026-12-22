@@ -1350,7 +1350,7 @@ def _bind_old(bound: dict[str, Any], path: Path, shown: str, *, single: bool) ->
     """
     try:
         old = path.stat(follow_symlinks=False)
-    except FileNotFoundError, NotADirectoryError:
+    except OSError:  # none that can be reached: the write says why
         bound["old_size"] = bound["old_file"] = None
     else:
         if single and old.st_nlink > 1:

@@ -67,11 +67,12 @@ from jarvis_host.pc import hearing
 from jarvis_host.pc.apps import AppOps, PageOps
 from jarvis_host.pc.coding_shell import CodingShell
 from jarvis_host.pc.desktopapps import application_dirs, installed_apps
-from jarvis_host.pc.files import MAX_CONTENT, Boundary, FileOps
+from jarvis_host.pc.files import MAX_CONTENT, Boundary
 from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
 from jarvis_host.pc.media import MediaOps
 from jarvis_host.pc.power import PowerOps
 from jarvis_host.pc.processes import ProcessOps
+from jarvis_host.pc.rustfiles import file_ops
 from jarvis_host.pc.screenshot import ScreenshotOps, save_folder
 from jarvis_host.pc.shell import ShellOps
 from jarvis_host.pc.stats import StatsOps
@@ -730,7 +731,8 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
         ).operations(),
         *VolumeOps(_wpctl).operations(),
         *MediaOps(_playerctl).operations(),
-        *FileOps(
+        *file_ops(
+            config.tools,
             boundary,
             max_chars=limits.tool_text_chars,
             part_chars=write_part_chars(limits),

@@ -799,14 +799,15 @@ def test_a_root_must_be_absolute_or_under_home(root: str) -> None:
         FilesConfig(read_roots=[root])
 
 
-def test_a_name_that_became_a_link_inside_the_root_is_refused_too(home: Path) -> None:
+@pytest.mark.parametrize("mode", ["create", "replace", "append"])
+def test_a_name_that_became_a_link_inside_the_root_is_refused_too(home: Path, mode: str) -> None:
     op = _op(_ops(home), "write_file")
-    args = validate_args(op, {"path": "~/Documents/plan.md", "content": "x", "mode": "replace"})
+    args = validate_args(op, {"path": "~/Documents/plan.md", "content": "x", "mode": mode})
     assert op.prepare is not None
     bound = op.prepare(args)
     (home / "Documents" / "plan.md").symlink_to(home / "Documents" / "todo.md")
 
-    with pytest.raises(OperationError, match="changed"):
+    with pytest.raises(OperationError, match="changed just before"):
         op.run(bound)
     assert "milk" in (home / "Documents" / "todo.md").read_text(encoding="utf-8")
 
@@ -1211,10 +1212,14 @@ def test_a_folder_with_a_link_to_itself_is_listed(home: Path) -> None:
     assert "- loop (link)" in _list(_ops(home), "~/Documents")
 
 
+@pytest.mark.parametrize("through", ["todo.md", "loop"])
 @pytest.mark.parametrize("mode", ["create", "replace", "append", "edit"])
-def test_a_path_through_a_file_is_refused_in_words(home: Path, mode: str) -> None:
+def test_a_path_through_a_file_or_an_endless_link_is_refused_in_words(
+    home: Path, mode: str, through: str
+) -> None:
+    (home / "Documents" / "loop").symlink_to("loop")
     op = _op(_ops(home), "write_file")
-    args = {"path": "~/Documents/todo.md/new.md", "content": "x", "mode": mode, "find": "a"}
+    args = {"path": f"~/Documents/{through}/new.md", "content": "x", "mode": mode, "find": "a"}
 
     prepare = op.prepare
     assert prepare is not None

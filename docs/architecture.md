@@ -202,7 +202,7 @@ See [PC operations](reference/pc-tools.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `pc/workspace.py` | Jarvis's own folder and the record of files it made (ADR 0025). | Take a file it did not make. |
-| `pc/files.py`, `pc/boundary.py`, `pc/filereport.py` | File operations, boundaries and result metadata. | Go outside the roots or follow a link. |
+| `pc/files.py`, `rustfiles.py`, `boundary.py`, `filereport.py` | File operations, boundaries, result metadata. | Go outside the roots or follow a link. |
 | `pc/hyprland.py` | Hyprland's socket: clients, monitors, dispatch. | Start a program; wait without a timeout. |
 | `pc/apps.py` | `open_app`: a program from `[apps]` or installed. `open_url`: an address in the owner's browser. | Start an unlisted program; pick a workspace; open an address for others. |
 | `pc/desktopapps.py`, `pc/steamgames.py` | Desktop entries, Steam games. | Run an `Exec` line. |

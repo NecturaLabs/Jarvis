@@ -1,11 +1,11 @@
 //! What a text file holds. UTF-8 and UTF-16 with its mark are read, nothing is guessed from a name.
 
 /// How much of a file is looked at to tell text from other data, which has a zero byte early.
-const LOOKED_AT: usize = 8192;
+pub const LOOKED_AT: usize = 8192;
 const UTF_32: [[u8; 4]; 2] = [[0xff, 0xfe, 0, 0], [0, 0, 0xfe, 0xff]];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Encoding {
+pub enum Encoding {
     Utf8,
     Utf16Little,
     Utf16Big,
@@ -13,7 +13,7 @@ enum Encoding {
 
 impl Encoding {
     /// Which one a file is in, or nothing when it is no text that can be read.
-    fn of(data: &[u8]) -> Option<Self> {
+    pub fn of(data: &[u8]) -> Option<Self> {
         if UTF_32.iter().any(|mark| data.starts_with(mark)) {
             None
         } else if data.starts_with(&[0xff, 0xfe]) {
@@ -22,6 +22,15 @@ impl Encoding {
             Some(Self::Utf16Big)
         } else {
             (!has_zero(data)).then_some(Self::Utf8)
+        }
+    }
+
+    /// The bytes for `text`, without a mark.
+    pub fn written(self, text: &str) -> Vec<u8> {
+        match self {
+            Self::Utf8 => text.as_bytes().to_vec(),
+            Self::Utf16Little => text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            Self::Utf16Big => text.encode_utf16().flat_map(u16::to_be_bytes).collect(),
         }
     }
 }
@@ -84,4 +93,10 @@ fn is_end(c: char) -> bool {
 pub fn without_end(line: &str) -> &str {
     let line = line.strip_suffix("\r\n").unwrap_or(line);
     line.strip_suffix(is_end).unwrap_or(line)
+}
+
+/// Whether the start of a file is no UTF-8. A character cut off at its end is none only in a `whole`
+/// file.
+pub fn has_broken_start(data: &[u8], whole: bool) -> bool {
+    std::str::from_utf8(data).is_err_and(|error| whole || error.error_len().is_some())
 }

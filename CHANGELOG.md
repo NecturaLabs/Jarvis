@@ -27,6 +27,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   without the program, and always with `spotify = "python"` under `[tools]`.
 - `jarvis-tools` also downloads and watches videos, in the same sandbox as before, for you and for Jarvis Web's
   accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
+- `jarvis-tools` can also list, read, search and write your files, within the same folders and with the same files kept
+  shut. It is off by default: set `pc = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats and the
   owner's pages. The Python server answers the rest, and everything without the program or with
@@ -1256,8 +1258,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   deep nesting no longer takes long to judge or fails: Jarvis takes it as serious.
 - A search refuses a regular expression that could take forever also when a space or a comment stands before the repeat.
   A comment alone no longer gets one refused.
-- Jarvis says what is wrong when you change a file by a path that leads through another file, and lists a folder that
-  holds a link to itself. Before, both ended in an error without a reason.
+- Jarvis says what is wrong when you change a file by a path through another file or an endless link, and lists a folder
+  that holds a link to itself. Before, both ended in an error without a reason.
 - Words you say over an answer that Jarvis gave on the last step of a request, or after its time ran out, are answered.
   Before, that request never ended.
 - Jarvis Web always says that a file is too large when it is. Before, it could report another error, depending on timing.

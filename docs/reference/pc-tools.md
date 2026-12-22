@@ -22,6 +22,14 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Read or write outside the roots, follow a link anywhere on the way, open a pipe or device, start a program to search (no `rg`; the regex child only matches lines it is sent), write a hidden file, make a file executable or a folder the call was not bound to, or pass file text on as trusted.
 
+### `pc/rustfiles.py`
+
+**Owns.** `RustFiles`: the operations of `FileOps` with `jarvis-tools` doing the work, when `[tools] pc` is `rust`
+([ADR 0080](../adr/0080-the-pc-tools-move-to-rust.md)). `file_ops` chooses. Each call carries the whole `Boundary`. Python
+shows pictures, and does everything when there is no program.
+
+**Must not.** Make a write again that the program had when it ended.
+
 ### `pc/filereport.py`
 
 **Owns.** File results with structural path references and outside prose. The same size limit determines the displayed rows and their metadata.

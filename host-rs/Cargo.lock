@@ -900,6 +900,7 @@ version = "0.1.0"
 dependencies = [
  "caseless",
  "fancy-regex",
+ "getrandom 0.4.4",
  "jarvis-program",
  "jarvis-system",
  "jarvis-tools-web",

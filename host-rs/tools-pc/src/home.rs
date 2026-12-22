@@ -1,7 +1,11 @@
 //! A made-up home folder for the tests in this crate.
 #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
-use std::{env, fs, ops::Deref, path::PathBuf};
+use std::{
+    env, fs,
+    ops::Deref,
+    path::{Path, PathBuf},
+};
 
 use jarvis_system::folder::Private;
 use serde_json::{Value, json};
@@ -68,4 +72,13 @@ impl Deref for Home {
 /// The arguments of a call.
 pub fn asked<T: serde::de::DeserializeOwned>(args: Value) -> T {
     read(args).unwrap()
+}
+
+pub fn names(folder: &Path) -> Vec<String> {
+    let all = fs::read_dir(folder).unwrap();
+    let mut names: Vec<_> = all
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
 }

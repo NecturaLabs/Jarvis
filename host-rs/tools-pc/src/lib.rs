@@ -16,6 +16,8 @@ mod plaintext;
 pub mod search;
 pub mod serious;
 mod words;
+mod workspace;
+pub mod write;
 
 use std::path::Path;
 
@@ -25,7 +27,13 @@ use serde_json::{Value, json};
 
 use crate::{failed::Failed, files::Files};
 
-const TOOLS: [&str; 3] = ["list_dir", "read_file", "search_files"];
+const TOOLS: [&str; 5] = [
+    "list_dir",
+    "read_file",
+    "search_files",
+    "bind_file",
+    "write_file",
+];
 
 pub fn knows(name: &str) -> bool {
     TOOLS.contains(&name)
@@ -39,6 +47,8 @@ pub fn call(name: &str, args: Value, setting: Value, program: &Path, stop: &Stop
         "list_dir" => answer(files.list(&read(args)?).map(Some)),
         "read_file" => answer(files.read(&read(args)?)),
         "search_files" => answer(files.search(&read(args)?, program, stop).map(Some)),
+        "bind_file" => answer(files.bind(&read(args)?)),
+        "write_file" => answer(files.write(&read(args)?).map(Some)),
         _ => None,
     }
 }
