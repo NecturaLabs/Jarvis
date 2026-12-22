@@ -32,6 +32,7 @@ start if that fails. Linux only.
 | `links` | Links by their place, such as `"/bin": "usr/bin"` |
 | `unreadable` | Files under `/proc` that a command cannot read |
 | `environment` | Its whole environment |
+| `one_folder` | Variables that change where a command may write in one folder only |
 | `filter` | The path of a compiled seccomp filter, as `bwrap --seccomp` reads it |
 | `open_files` | How many files a program may have open |
 | `network` | Optional: the path of a Unix socket where the other side opens a way out |
@@ -61,6 +62,7 @@ To the engine:
 | `tool_result` | `id`, `result` | `result` has at least `ok` and `text` |
 | `pages` | `id`, `pages` | Answers `read_results` with a list of `url` and `text` |
 | `approval` | `id`, `hash`, `answer` | One of the action's `choices`. Anything else is a no |
+| `checked` | `id`, `ok`, `text`, `reason`, `read_only`, `folder` | Answers `check`. Without `ok` nothing runs and the model reads `text`. `read_only` lets a command change nothing, `folder` only that one, by its path from the project. `text` then follows the command's output |
 | `saved` | `id` | The checkpoint is stored. Answers a `checkpoint` that has an `id` |
 | `steer` | `id`, `text` | Words the user adds while it works. Never text of any other origin |
 | `stop` | | Stop now |
@@ -73,6 +75,7 @@ From the engine:
 | `hello` | `version`, `engine` | The version in use |
 | `model_call` | `id`, `body`, `timeout_ms` | Get a reply from the model |
 | `tool_call` | `id`, `call`, `name`, `args`, `approved`, `outside`, `reviewed`, `automatic` | Run a tool. `approved` lists the hashes of the approvals given for it, as a hint: only a yes you recorded yourself counts. `outside` holds what was read since the last call from the web, Spotify, previews, remote files and parts that are not the user's, but no ordinary result of a file tool or command. For `remember` it holds everything the request and the chat have read, files and commands included |
+| `check` | `id`, `name`, `args` | With `checks` in `start`: may this edit or command begin here? Asked before every `write_file` and `run_command` that runs here |
 | `read_results` | `id`, `found`, `query`, `count` | Open the first pages of a search |
 | `approve` | `id`, `call`, `hash`, `action` | Ask the user about exactly this action. `hash` is the SHA-256, in lowercase hex, of its JSON in UTF-8 with sorted keys, no spaces between tokens and no escapes for letters outside ASCII |
 | `cancel` | `id` | The answer is no longer needed. Stop the work. A tool has two seconds to say how it ended |
@@ -101,7 +104,7 @@ came first, `finish` says so instead, and nothing may take the request up again.
 
 `start` needs `request`, `session`, `parts`, `tools`, `mode`, `effort`, `window` (the model's context in tokens) and
 `abilities.outside`, one word for what text from outside is called in the saved chat. The rest is in
-[`messages.rs`](src/messages.rs): `pictures`, `model`, `vision`, `limits`, `chat`, `instructions`, `notes`, `timezone` and `resume`.
+[`messages.rs`](src/messages.rs): `pictures`, `model`, `vision`, `limits`, `chat`, `instructions`, `notes`, `checks`, `timezone` and `resume`.
 
 - **Parts.** Each has `text` and `origin`. Only `user` counts as the user's own words. `own` is for words of the
   other side itself beside the request, such as the names of attached files: they follow the request unchanged and are

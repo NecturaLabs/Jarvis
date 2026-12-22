@@ -77,12 +77,25 @@ impl Place {
         let mut engine = Engine { process, lines };
         engine.say(json!({"type":"hello","versions":[1]}));
         engine.next("hello");
-        engine.say(json!({"type":"start","request":"r1","session":"s1",
-            "parts":[{"text":"Try it","origin":"user"}],"mode":"yolo","effort":"low","window":32768,
-            "tools":[{"name":"run_command","runs":"here"}],
-            "abilities":{"channel":"web","outside":"web"}}));
+        engine.say(start(false));
         engine
     }
+    /// The same, where this side decides on each edit and command first.
+    fn start_checked(&self) -> Engine {
+        let mut process = self.command().spawn().unwrap();
+        let lines = BufReader::new(process.stdout.take().unwrap());
+        let mut engine = Engine { process, lines };
+        engine.say(json!({"type":"hello","versions":[1]}));
+        engine.say(start(true));
+        engine
+    }
+}
+
+fn start(checks: bool) -> Value {
+    json!({"type":"start","request":"r1","session":"s1",
+        "parts":[{"text":"Try it","origin":"user"}],"mode":"yolo","effort":"low","window":32768,
+        "tools":[{"name":"run_command","runs":"here"},{"name":"write_file","runs":"here"}],
+        "checks":checks,"abilities":{"channel":"web","outside":"web"}})
 }
 
 struct Engine {
@@ -395,4 +408,108 @@ fn a_command_reaches_the_network_only_through_its_own_way_out() {
         assert!(head.starts_with("GET http://sea.example/ "), "{head}");
         assert!(head.to_lowercase().contains(&key.to_lowercase()), "{head}");
     }
+}
+
+/// Run a command that this side allows with `answer`, and return what the model is told.
+fn checked(engine: &mut Engine, command: &str, answer: Value) -> String {
+    engine.wants(json!({"command":command}));
+    let asked = engine.next("check");
+    assert_eq!(asked["name"], "run_command");
+    assert_eq!(asked["args"]["command"], command);
+    let mut answer = answer;
+    answer["type"] = json!("checked");
+    answer["request"] = json!("r1");
+    answer["id"] = asked["id"].clone();
+    engine.say(answer);
+    let call = engine.next("model_call");
+    let messages = call["body"]["messages"].as_array().unwrap();
+    let said = messages.last().unwrap()["content"].as_str().unwrap();
+    let said = said.to_owned();
+    engine.say(
+        json!({"type":"model_error","request":"r1","id":call["id"],"text":"again","passing":true}),
+    );
+    said
+}
+
+#[test]
+fn the_other_side_decides_what_a_command_may_change() {
+    if !sandboxes() {
+        return;
+    }
+    let mut place = Place::new();
+    place.commands["one_folder"] = json!({"HOME":"/tmp"});
+    std::fs::create_dir_all(place.at("project/shop/inner")).unwrap();
+    std::os::unix::fs::symlink("..", place.at("project/up")).unwrap();
+    std::os::unix::fs::symlink(place.at("tmp"), place.at("project/out")).unwrap();
+    let mut engine = place.start_checked();
+    let write = "echo x > all; echo x > shop/one; echo x > /tmp/$RANDOM.txt; echo \"home $HOME\"";
+    let files = || {
+        ["project/all", "project/shop/one"].map(|name| {
+            let path = place.at(name);
+            let there = path.exists();
+            let _ = std::fs::remove_file(path);
+            there
+        })
+    };
+    let kept = || {
+        // The engine keeps files of its own there, too.
+        let all = std::fs::read_dir(place.at("tmp")).unwrap().flatten();
+        all.filter(|file| file.path().extension().is_some_and(|kind| kind == "txt"))
+            .count()
+    };
+
+    let said = checked(
+        &mut engine,
+        write,
+        json!({"ok":true,"read_only":true,"text":"Read-only."}),
+    );
+    assert!(said.contains("Read-only file system"), "{said}");
+    let (_, after) = said.split_once("</data>").unwrap();
+    assert!(after.contains("Read-only."), "{said}");
+    assert_eq!((files(), kept()), ([false, false], 0));
+
+    // The engine does not repeat a command, so each has a number.
+    let command = format!("{write}; : 2");
+    let said = checked(&mut engine, &command, json!({"ok":true,"folder":"shop"}));
+    assert!(said.contains("home /tmp"), "{said}");
+    assert_eq!((files(), kept()), ([false, true], 1));
+
+    drop(engine);
+
+    // Neither a link nor a way up leads out of the project or to all of it.
+    for folder in ["up", "out", "shop/../..", "/", "", ".", "missing"] {
+        let mut engine = place.start_checked();
+        let command = format!("{write}; : {folder:?}");
+        let said = checked(&mut engine, &command, json!({"ok":true,"folder":folder}));
+        drop(engine);
+        assert!(said.contains("did not start"), "{folder}: {said}");
+        assert_eq!((files(), kept()), ([false, false], 1), "{folder}");
+    }
+
+    let mut engine = place.start_checked();
+    let said = checked(
+        &mut engine,
+        "echo x > all; true",
+        json!({"ok":false,"text":"The user asked for no commands."}),
+    );
+    assert!(said.contains("asked for no commands"), "{said}");
+    assert_eq!(files(), [false, false]);
+    checked(&mut engine, "echo y > all", json!({"ok":true}));
+    assert_eq!(files(), [true, false]);
+}
+
+#[test]
+fn a_stop_while_the_other_side_decides_runs_nothing() {
+    if !sandboxes() {
+        return;
+    }
+    let place = Place::new();
+    let mut engine = place.start_checked();
+    engine.wants(json!({"command":"touch began"}));
+    let asked = engine.next("check");
+    engine.say(json!({"type":"stop","request":"r1"}));
+    assert_eq!(engine.next("finish")["outcome"], "stopped");
+    engine.say(json!({"type":"checked","request":"r1","id":asked["id"],"ok":true}));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!place.at("project/began").exists());
 }

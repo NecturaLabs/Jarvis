@@ -93,7 +93,8 @@
           "steers": [
             "In blue"
           ]
-        }
+        },
+        "checks": true
       }
     },
     "model_delta": {
@@ -144,6 +145,19 @@
         ]
       },
       "optional": {}
+    },
+    "checked": {
+      "required": {
+        "request": "r1",
+        "id": "q1",
+        "ok": true
+      },
+      "optional": {
+        "text": "Only shop can be changed.",
+        "reason": "scope",
+        "read_only": true,
+        "folder": "shop"
+      }
     },
     "saved": {
       "required": {
@@ -214,6 +228,15 @@
         ],
         "reviewed": false,
         "automatic": false
+      },
+      "optional": {}
+    },
+    "check": {
+      "required": {
+        "request": "r1",
+        "id": "q1",
+        "name": "write_file",
+        "args": {}
       },
       "optional": {}
     },

@@ -386,11 +386,15 @@ impl Local {
         let mut confined = None;
         #[cfg(target_os = "linux")]
         if let Some(rules) = &self.confinement {
-            match rules.command(stage, deadline.duration_since(Instant::now())) {
+            match rules.command(stage, deadline.duration_since(Instant::now()), &self.reach) {
                 Ok(ready) => confined = Some(ready),
                 Err(_) => {
                     let mut exit = Exit::stopped("launch_failed", false);
                     exit.text = "The sandbox for this command did not start.".into();
+                    if let Some(folder) = &self.reach.folder {
+                        let folder = folder.display();
+                        exit.text = format!("{} Create {folder} first.", exit.text);
+                    }
                     return exit;
                 }
             }
@@ -404,7 +408,7 @@ impl Local {
         let result = self.launch_here(stage, deadline, cancel);
         #[cfg(target_os = "linux")]
         let result = Exit {
-            note: confined.and_then(confined::Confined::end),
+            note: self.reach.said(confined.and_then(confined::Confined::end)),
             ..result
         };
         result

@@ -29,6 +29,8 @@ const BRIDGE: &str = "/run/bridge";
 const ANSWER: Duration = Duration::from_secs(10);
 const LONGEST_ANSWER: u64 = 16 * 1024;
 const LONGEST_FILE: u64 = 4 * 1024 * 1024;
+/// Bytes a command that may change nothing can write where its scratch folder was.
+const SCRATCH: &str = "134217728";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,12 +56,26 @@ struct Settings {
     #[serde(default)]
     unreadable: Vec<PathBuf>,
     environment: BTreeMap<String, String>,
+    /// What replaces a variable for a command that may write in one folder only.
+    #[serde(default)]
+    one_folder: BTreeMap<String, String>,
     /// A compiled seccomp filter, as `bwrap --seccomp` reads it.
     filter: PathBuf,
     open_files: u32,
     /// A socket where the other side opens a way out for one command. Without it there is none.
     #[serde(default)]
     network: Option<PathBuf>,
+}
+
+/// Where one command may write. The program on the other side decides it before the command starts.
+#[derive(Clone, Debug, Default)]
+pub struct Reach {
+    /// Nothing in the project can be changed, and what the command writes elsewhere is gone after it.
+    pub read_only: bool,
+    /// The only folder of the project that can be changed, by its path from the project.
+    pub folder: Option<PathBuf>,
+    /// What the model is told of it, after the output.
+    pub note: String,
 }
 
 /// How every command of this process starts.
@@ -75,7 +91,7 @@ pub(crate) struct Confined {
     pub command: Command,
     way_out: Option<WayOut>,
     /// Open while the command starts, and read by it.
-    _filter: File,
+    _open: Vec<File>,
 }
 
 fn invalid(text: impl Into<String>) -> io::Error {
@@ -115,7 +131,8 @@ impl Confinement {
         if touches(&self.folder, state) {
             return Err(invalid("The project and the private folder overlap."));
         }
-        for (name, value) in &self.settings.environment {
+        let variables = &self.settings;
+        for (name, value) in variables.environment.iter().chain(&variables.one_folder) {
             if name.is_empty() || name.contains(['=', '\0']) || value.contains('\0') {
                 return Err(invalid(format!("Invalid variable {name:?} for commands.")));
             }
@@ -174,7 +191,7 @@ impl Confinement {
 
     /// A command that does nothing, so a sandbox that cannot start is known before any request.
     fn probe(&self) -> io::Result<()> {
-        let mut nothing = self.base(Duration::from_secs(10), &[])?;
+        let mut nothing = self.base(Duration::from_secs(10), &[], &Reach::default())?;
         let done = nothing.command.arg("/usr/bin/true").output()?;
         if done.status.success() {
             return Ok(());
@@ -187,11 +204,13 @@ impl Confinement {
     }
 
     /// Everything before the command itself.
-    fn base(&self, limit: Duration, more: &[OsString]) -> io::Result<Confined> {
+    fn base(&self, limit: Duration, more: &[OsString], reach: &Reach) -> io::Result<Confined> {
         use rustix::io::{FdFlags, fcntl_setfd};
         use std::os::fd::AsRawFd;
         let filter = File::open(&self.settings.filter)?;
         fcntl_setfd(&filter, FdFlags::empty())?;
+        let mut open = vec![];
+        let folder = reach.folder.as_deref().filter(|_| !reach.read_only);
         let mut command = Command::new(PRLIMIT);
         command
             .env_clear()
@@ -205,6 +224,10 @@ impl Confinement {
             .arg("--seccomp")
             .arg(filter.as_raw_fd().to_string());
         for mount in &self.settings.mounts {
+            if mount.write && reach.read_only {
+                command.args(["--size", SCRATCH, "--tmpfs"]).arg(&mount.to);
+                continue;
+            }
             command
                 .arg(match (mount.write, mount.optional) {
                     (true, true) => "--bind-try",
@@ -224,22 +247,60 @@ impl Confinement {
         command
             .args(["--dev", "/dev", "--tmpfs", "/run"])
             .args(more)
-            .arg("--bind")
-            .args([&self.folder, &self.folder])
-            .arg("--chdir")
-            .arg(&self.folder);
-        for (name, value) in &self.settings.environment {
+            .arg(if reach.read_only || folder.is_some() {
+                "--ro-bind"
+            } else {
+                "--bind"
+            })
+            .args([&self.folder, &self.folder]);
+        if let Some(folder) = folder {
+            let only = self.only(folder)?;
+            fcntl_setfd(&only, FdFlags::empty())?;
+            command
+                .arg("--bind-fd")
+                .arg(only.as_raw_fd().to_string())
+                .arg(self.folder.join(folder));
+            open.push(only);
+        }
+        command.arg("--chdir").arg(&self.folder);
+        let variables = &self.settings;
+        let changed = variables.one_folder.iter().filter(|_| folder.is_some());
+        for (name, value) in variables.environment.iter().chain(changed) {
             command.args(["--setenv", name, value]);
         }
         command.arg("--");
+        open.push(filter);
         Ok(Confined {
             command,
             way_out: None,
-            _filter: filter,
+            _open: open,
         })
     }
+    /// Open a folder of the project by its names, so that a link in it leads nowhere else.
+    fn only(&self, folder: &Path) -> io::Result<File> {
+        use rustix::fs::{Mode, OFlags, open, openat};
+        let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::PATH | OFlags::CLOEXEC;
+        let mut found = open(&self.folder, flags, Mode::empty())?;
+        let mut deeper = false;
+        for part in folder.components() {
+            let Component::Normal(name) = part else {
+                return Err(invalid("This is no folder of the project."));
+            };
+            found = openat(&found, name, flags, Mode::empty())?;
+            deeper = true;
+        }
+        if !deeper {
+            return Err(invalid("This is no folder of the project."));
+        }
+        Ok(found.into())
+    }
 
-    pub(crate) fn command(&self, stage: &Stage, limit: Duration) -> io::Result<Confined> {
+    pub(crate) fn command(
+        &self,
+        stage: &Stage,
+        limit: Duration,
+        reach: &Reach,
+    ) -> io::Result<Confined> {
         let way_out = self.settings.network.as_deref().map(WayOut::open);
         let way_out = way_out.transpose()?;
         let mut more: Vec<OsString> = vec![];
@@ -249,7 +310,7 @@ impl Confinement {
             let program = self.program.clone().into();
             more.extend(["--ro-bind".into(), program, BRIDGE.into()]);
         }
-        let mut confined = self.base(limit, &more)?;
+        let mut confined = self.base(limit, &more, reach)?;
         confined.way_out = way_out;
         if confined.way_out.is_some() {
             confined.command.args([BRIDGE, "--bridge", DOOR, KEY, "--"]);
@@ -262,6 +323,19 @@ impl Confinement {
             }
         };
         Ok(confined)
+    }
+}
+
+impl Reach {
+    /// Whether it leaves the whole project open.
+    pub fn everything(&self) -> bool {
+        !self.read_only && self.folder.is_none()
+    }
+    /// What the model reads after the output of a command with this reach.
+    pub(crate) fn said(&self, connections: Option<String>) -> Option<String> {
+        let own = (!self.note.is_empty()).then(|| self.note.clone());
+        let notes: Vec<_> = [own, connections].into_iter().flatten().collect();
+        (!notes.is_empty()).then(|| notes.join("\n"))
     }
 }
 

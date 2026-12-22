@@ -234,6 +234,9 @@ pub struct Local {
     /// How commands start where another program of the same user must not reach this one.
     #[cfg(target_os = "linux")]
     pub confinement: Option<std::sync::Arc<confined::Confinement>>,
+    /// Where the next command may write, among what `confinement` allows.
+    #[cfg(target_os = "linux")]
+    pub reach: confined::Reach,
     timeout: Duration,
     budget: usize,
 }
@@ -264,6 +267,8 @@ impl Local {
             supervisor: None,
             #[cfg(target_os = "linux")]
             confinement: None,
+            #[cfg(target_os = "linux")]
+            reach: confined::Reach::default(),
             root,
             project,
             identity,
