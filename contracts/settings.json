@@ -131,7 +131,9 @@
       "thinking_max": {"type": "choice", "of": ["none", "low", "medium", "high"], "default": "high", "about": "Most the model may raise its own effort to during a request."},
       "thinking_raised_tokens": {"type": "int", "min": 32, "max": 32768, "default": 768, "about": "Most tokens a call may think after a raise."},
       "browser": {"type": "bool", "default": false, "about": "Offer the headless browser tools, when agent-browser is installed."},
-      "tools": {"type": "choice", "of": ["all", "routed"], "default": "all", "about": "Offer every tool on every call, or the core ones first and the rest when asked for."}
+      "tools": {"type": "choice", "of": ["all", "routed"], "default": "all", "about": "Offer every tool on every call, or the core ones first and the rest when asked for."},
+      "engine": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "What works out your own requests, spoken and typed: the Python agent or the Rust engine."},
+      "engine_program": {"type": "text", "rules": ["whole_path"], "default": "", "about": "Another build of `jarvis-engine`; empty: the checkout's."}
     }},
     "chat": {"type": "section", "called": "ChatConfig", "rules": ["ceiling_above_start"], "keys": {
       "max_steps": {"type": "int", "min": 1, "max": 100, "default": 30, "about": "Most model calls in one request."},
@@ -390,6 +392,7 @@
       "web": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side runs the web, weather and time tools."},
       "spotify": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side runs the Spotify operations."},
       "media": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side downloads and watches videos."},
+      "pc": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side lists, reads, searches and writes your files."},
       "desktop": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side lists the open windows and the installed programs."},
       "program": {"type": "text", "rules": ["whole_path"], "default": "", "about": "Another build of `jarvis-tools`; empty: the checkout's."}
     }},

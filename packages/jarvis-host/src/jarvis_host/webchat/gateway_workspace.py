@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Final
 from urllib.parse import urlsplit
 
 from jarvis_host.webchat import maintenance, site_api, workspace_api
-from jarvis_host.webchat.gateway import STANDING_REFUSALS, bearer, error
+from jarvis_host.webchat.gateway import STANDING_REFUSALS, TEXTS, bearer, error
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -87,7 +87,7 @@ def authenticate(
     if computer is None:
         return workspace_api.Answer(
             HTTPStatus.UNAUTHORIZED,
-            error("Sign in again with jarvis login.", "invalid_token"),
+            error(TEXTS["sign_in"], "invalid_token"),
             extra=(("WWW-Authenticate", 'Bearer error="invalid_token"'),),
         )
     state = standing(computer.profile)

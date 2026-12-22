@@ -51,6 +51,7 @@ if TYPE_CHECKING:
     from jarvis.agent.hooks import Hooks
     from jarvis.agent.turn import TurnState
     from jarvis.model import Delta
+    from jarvis.operations import Notice
 
 log = logging.getLogger(__name__)
 
@@ -202,31 +203,37 @@ class AgentSteps(AgentCalls):
         for item in hooks.steer():
             self._take_steer(turn, item if isinstance(item, Steer) else Steer(item))
         for notice in hooks.notices():
-            if not notice.text.strip():
+            if not self._take_notice(turn, notice):
                 continue
-            self._audit.record(
-                "notice",
-                kind=notice.kind,
-                origin=notice.origin.value,
-                text=notice.text[:MAX_AUDIT_TEXT],
-                **({"outside": sorted(notice.outside)} if notice.outside else {}),
-            )
-            hold_outside(turn, notice.outside)  # a question written after outside text
             turn.messages.append({"role": "user", "content": f"{NOTED} {notice.text}"})
-            if self._transcript is not None:  # kept as the model read it; `words` are the owner's
-                self._transcript.user(
-                    turn.session,
-                    f"{NOTED} {notice.text}",
-                    origin=notice.origin.value,
-                    words="" if turn.foreign else notice.words,
-                    steering=True,
-                    how={"noted": notice.kind},
-                )
-            turn.noted.append(notice.text)  # the note is not the owner's words, but `words` are
-            if notice.words and turn.request is not None and not turn.foreign:
-                turn.request.added(notice.words)
             turn.stuck = False
             turn.repeated = turn.idle = 0
+
+    def _take_notice(self, turn: TurnState, notice: Notice) -> bool:
+        """Note Jarvis's own words that join the request; whether there are any."""
+        if not notice.text.strip():
+            return False
+        self._audit.record(
+            "notice",
+            kind=notice.kind,
+            origin=notice.origin.value,
+            text=notice.text[:MAX_AUDIT_TEXT],
+            **({"outside": sorted(notice.outside)} if notice.outside else {}),
+        )
+        hold_outside(turn, notice.outside)  # a question written after outside text
+        if self._transcript is not None:  # kept as the model read it; `words` are the owner's
+            self._transcript.user(
+                turn.session,
+                f"{NOTED} {notice.text}",
+                origin=notice.origin.value,
+                words="" if turn.foreign else notice.words,
+                steering=True,
+                how={"noted": notice.kind},
+            )
+        turn.noted.append(notice.text)  # the note is not the owner's words, but `words` are
+        if notice.words and turn.request is not None and not turn.foreign:
+            turn.request.added(notice.words)
+        return True
 
     def _take_steer(self, turn: TurnState, steer: Steer) -> None:
         """Add one `Steer` to the request as whose words they are, or refuse it."""

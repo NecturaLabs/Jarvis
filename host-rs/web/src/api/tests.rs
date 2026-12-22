@@ -1,0 +1,126 @@
+//! What needs a whole `Api`, with this test in the place of the Python server.
+
+use std::{
+    io::{Read as _, Write as _},
+    os::unix::net::UnixStream,
+    time::Duration,
+};
+
+use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
+
+use super::*;
+use crate::{door::Call, link::Hello};
+
+/// An `Api` whose accounts all have the workspace `folder`, and no database.
+async fn serving(folder: &std::path::Path) -> Arc<Api> {
+    let (ours, theirs) = socketpair(
+        AddressFamily::UNIX,
+        SocketType::SEQPACKET,
+        SocketFlags::CLOEXEC,
+        None,
+    )
+    .unwrap();
+    let mut python = UnixStream::from(theirs);
+    let file = |name: &str| folder.join(name).display().to_string();
+    std::fs::write(file("authorities"), "").unwrap();
+    let tier = json!({"five_hours": null, "week": null});
+    let hello = json!({
+        "protocol": crate::link::PROTOCOL,
+        "hosts": [], "page": "", "content_security_policy": "", "permissions_policy": "",
+        "assets": {}, "connections": 8, "largest_body": 1, "tls": null, "log_level": "INFO",
+        "accounts": {
+            "profiles": folder, "access": file("a"), "consent": file("c"), "devices": file("d"),
+            "usage": file("u"), "maintenance": file("m"), "terms": "",
+            "shown": {"private": [], "receipt_label": "", "receipt": ""},
+            "limits": {
+                "t1": tier, "t2": tier, "t3": tier, "upload_bytes_per_hour": 1,
+                "download_bytes_per_hour": 1, "warn_at": 1.0, "reply_tokens": 1,
+                "cached_weight": 1.0,
+            },
+            "settings": {},
+            "patterns": {"email": "", "discord_id": ""}, "discord": null, "google": null,
+            "discord_pictures": "", "google_issuers": [], "google_pictures": "",
+            "certificates": file("authorities"), "user_agent": "", "model": null,
+        },
+    });
+    python.write_all(hello.to_string().as_bytes()).unwrap();
+    let (link, hello, _) = Link::open(&ours).await.unwrap();
+    let link = Arc::new(link);
+    let folder = folder.to_owned();
+    std::thread::spawn(move || {
+        let mut asked = [0; 4096];
+        while let Ok(read @ 1..) = python.read(&mut asked) {
+            let asked: Value = serde_json::from_slice(&asked[..read]).unwrap();
+            let answer = match asked["what"].as_str() {
+                Some("workspaces") => json!(true),
+                Some("workspace") => json!({"folder": folder}),
+                _ => Value::Null,
+            };
+            let answer = format!("{} {answer}", asked["ask"]);
+            python.write_all(answer.as_bytes()).unwrap(); // one packet
+        }
+    });
+    let listening = Arc::clone(&link);
+    tokio::spawn(async move { listening.listen().await });
+    let Hello { accounts, .. } = hello;
+    Arc::new(Api::new(accounts.unwrap(), String::new(), 8, link).unwrap())
+}
+
+/// What `profile` hears that asks for all of its workspace, from the page or a computer. Once the
+/// folder is walked the answer needs a database, and is an error here.
+async fn all_of_it(api: &Arc<Api>, path: &str, profile: &'static str) -> Option<StatusCode> {
+    let api = Arc::clone(api);
+    let call = Call {
+        query: "format=zip&check=1".to_owned(),
+        origin: String::new(),
+        cookies: None,
+        agent: String::new(),
+        bearer: String::new(),
+        request: String::new(),
+        is_from_elsewhere: false,
+        navigates: false,
+        head: 0,
+        length: None,
+    };
+    let wanted = Wanted {
+        path: path.to_owned(),
+        secure: true,
+        from_page: false,
+        call: Some(Box::new(call.clone())),
+    };
+    let asked = spawn_blocking(move || {
+        let asked = Asked {
+            wanted: &wanted,
+            call: &call,
+            body: Map::new(),
+            request: "",
+            account: &OnceCell::new(),
+        };
+        api.download(&asked, profile).ok().map(|said| said.status)
+    });
+    asked.await.unwrap()
+}
+
+#[tokio::test]
+async fn an_accounts_page_and_computers_walk_one_folder_at_a_time() {
+    let folder =
+        std::env::temp_dir().join(format!("jarvis-web-{}", crate::store::token().unwrap()));
+    std::fs::create_dir(&folder).unwrap();
+    let api = serving(&folder).await;
+    let (page, computer) = ("/api/download", "/gateway/v1/workspace/download");
+    let walking = api.walks.begin("one", Duration::ZERO).unwrap();
+    let both = tokio::join!(
+        all_of_it(&api, page, "one"),
+        all_of_it(&api, computer, "one")
+    );
+    let busy = Some(StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(both, (busy, busy));
+    assert_eq!(all_of_it(&api, computer, "another").await, None);
+    drop(walking);
+    let both = tokio::join!(
+        all_of_it(&api, page, "one"),
+        all_of_it(&api, computer, "one")
+    );
+    assert_eq!(both, (None, None));
+    std::fs::remove_dir_all(&folder).unwrap();
+}

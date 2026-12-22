@@ -754,12 +754,24 @@ def engine_program_check(cfg: config.Config) -> _Checks:
     return _program_check(what, path, enginelink.problem(path))
 
 
+def agent_program_check(cfg: config.Config) -> _Checks:
+    """Say whether the Rust engine can answer the owner's requests (ADR 0071)."""
+    if cfg.agent.engine != "rust":
+        return [], []
+
+    from jarvis_host import enginelink  # ruff: ignore[import-outside-top-level] - as above
+
+    path = enginelink.program(cfg.agent.engine_program)
+    return _program_check("the Rust engine for your requests", path, enginelink.problem(path))
+
+
 def tools_program_check(cfg: config.Config) -> _Checks:
     """Say whether the program that is to run some of the tools can (ADR 0072), if one is."""
     chosen = {
         "web tools": cfg.tools.web,
         "Spotify": cfg.tools.spotify,
         "videos": cfg.tools.media,
+        "files": cfg.tools.pc,
         "windows and programs": cfg.tools.desktop,
     }
     which = [name for name, side in chosen.items() if side == "rust"]
@@ -794,7 +806,12 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     cfg = load_config()
     checks, notes = essential_checks(cfg)
     checks.append(privacy.doctor_check())
-    programs = (web_program_check(cfg), engine_program_check(cfg), tools_program_check(cfg))
+    programs = (
+        agent_program_check(cfg),
+        web_program_check(cfg),
+        engine_program_check(cfg),
+        tools_program_check(cfg),
+    )
     checks.extend(check for found, _ in programs for check in found)
     notes.extend(note for _, noted in programs for note in noted)
     if cfg.strata.mode != "backend":

@@ -362,7 +362,7 @@ def test_every_event_is_in_the_contract_and_every_one_there_is_logged() -> None:
     # names an event is chosen from stand in a table (`_NAMES`) or beside `or`.
     kinds = (
         "engine|program|logs|agent|tools?|model|web|front|sandbox|gateway|voice|spotify|media"
-        "|settings|services"
+        "|settings|services|files"
     )
     names = rf'"((?:{kinds})\.[a-z_]+(?:\.[a-z_]+)?)"'
     said = set(

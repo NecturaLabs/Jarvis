@@ -57,6 +57,8 @@ thinking_temperature = "model"  # a call that thinks: the model card's sampling;
 # raise that itself for the rest of a request, up to thinking_max (set it equal to thinking to never
 # raise). After a raise it thinks up to thinking_raised_tokens per call ([chat] too).
 [agent]
+engine = "python"  # or "rust": the program jarvis-engine works out your requests
+engine_program = ""  # empty: the one built in the checkout
 max_steps = 16
 max_lookups = 5
 # A request the model makes thorough (it searches with depth "thorough" when you want a deep look):
@@ -373,13 +375,14 @@ reddit_comments = 6
 read_ahead = 2
 read_first = 0  # results a search reads when the call does not say (up to 3)
 
-# Which side runs the web tools, the Spotify operations and videos (`media`): "rust" for the program built in
-# host-rs/, with Python where there is none, or "python" alone (docs/configuration.md). `program` names another
-# build of it.
+# Which side runs the web tools, the Spotify operations, videos (`media`) and your files (`pc`): "rust" for the
+# program built in host-rs/, with Python where there is none, or "python" alone (docs/configuration.md). `program`
+# names another build of it.
 [tools]
 web = "rust"
 spotify = "rust"
 media = "rust"
+pc = "python"
 desktop = "python"
 program = ""
 

@@ -5,7 +5,10 @@ use http::StatusCode;
 use jarvis_program::log::Outcome;
 use serde_json::{Value, json};
 
-use super::{AfterChange as _, Answer, Api, Asked, Halt, SESSION_COOKIE, SIGN_IN_FIRST, Said};
+use super::{
+    AfterChange as _, Answer, Api, Asked, Halt, SESSION_COOKIE, SIGN_IN_FIRST, Said,
+    gateway::Standing,
+};
 use crate::{
     link::Provider,
     query::Query,
@@ -245,19 +248,16 @@ impl Api {
     fn refresh(&self, asked: &Asked<'_>, token: &str) -> Answer {
         if let Some((computer, profile)) = self.devices.holder(token)? {
             asked.account.get_or_init(|| profile.clone());
-            if !self.access.approved(&profile)? {
-                self.devices.end(&computer)?;
-                let words = TEXTS.at("revoked").words();
-                return Ok(refused(StatusCode::BAD_REQUEST, "invalid_grant", words));
-            }
-            let words = if !self.consent.accepted(&profile)? {
-                TEXTS.at("terms").words()
-            } else if self.turns_away(&profile)? {
-                super::MAINTENANCE
-            } else if self.usage.paused(&profile)? {
-                TEXTS.at("paused").words()
-            } else {
-                ""
+            let words = match self.standing(&profile)? {
+                Standing::Revoked => {
+                    self.devices.end(&computer)?;
+                    let words = TEXTS.at("revoked").words();
+                    return Ok(refused(StatusCode::BAD_REQUEST, "invalid_grant", words));
+                }
+                Standing::Terms => TEXTS.at("terms").words(),
+                Standing::Maintenance => super::MAINTENANCE,
+                Standing::Paused => TEXTS.at("paused").words(),
+                Standing::Ok => "",
             };
             if !words.is_empty() {
                 return Ok(refused(StatusCode::FORBIDDEN, "access_denied", words));
