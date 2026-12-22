@@ -231,7 +231,7 @@ See [Support, threads and state](reference/support-and-state.md).
 |---|---|---|
 | `paths.py` | XDG paths. | |
 | `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `writes.py`, `auth.py`, `chat.py`, `chaterrors.py`, `weblog.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
-| `webchat/`: `sandbox.py`, `worker.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `outside_host.py`, `seccomp.py`, `usrview.py`, `profile.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `wire.py` | Isolated workers | |
+| `webchat/`: `sandbox.py`, `worker.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `outside_host.py`, `seccomp.py`, `usrview.py`, `profile.py`, `profilefiles.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `wire.py` | Isolated workers | |
 | `webchat/`: `engine.py`, `engine_sandbox.py`, `engine_network.py`, `engine_model.py`, `engine_turn.py`, `engine_chat.py`, `engine_scope.py`, `engine_tools.py`, `engine_receipts.py`, `toolhost.py` | Rust, ADR 0073 | |
 | `webchat/`: `speech.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, images, health | |
 | `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `maintenance.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `site_relay.py`, `download.py`, `gateway_socket.py` | Gateway, limits, sites | [Testers](testers.md) |
@@ -265,7 +265,7 @@ The Omarchy service and `jarvisctl acp` use the host model directly. The inline 
 
 ## Where state lives
 
-`paths.py` knows the folders: config in `~/.config/jarvis-host/`, state in `~/.local/state/jarvis-host/`, models in `data_dir` (the sandbox's in them). JSON state goes through `statefile.py`; each file and its version: [where state lives](reference/support-and-state.md#where-state-lives).
+`paths.py` knows the folders: config in `~/.config/jarvis-host/`, state in `~/.local/state/jarvis-host/`, models in `data_dir` (the sandbox's in them). JSON state goes through `statefile.py`; each file: [where state lives](reference/support-and-state.md#where-state-lives).
 
 ## Security-sensitive code
 

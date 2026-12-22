@@ -49,8 +49,8 @@ from jarvis.filedefaults import (
     SYSTEM_FOLDER_NAMES,
     deny_pattern,
 )
-from jarvis.files import write_atomic
-from jarvis.posixutil import flock_exclusive
+from jarvis.files import read_text, write_atomic
+from jarvis.posixutil import O_NOFOLLOW, flock_exclusive
 from jarvis.secretfile import private_folder
 from jarvis.voiceconfig import (
     BlueTtsConfig,
@@ -1350,8 +1350,8 @@ class ConfigError(Exception):
     """The config file is unreadable or invalid."""
 
 
-def load(path: Path | None = None) -> Config:
-    """Read and validate the config; a missing file gives the defaults.
+def load(path: Path | None = None, *, links: bool = True) -> Config:
+    """Read and validate the config; a missing file gives the defaults, a link is read with `links`.
 
     Raises:
         ConfigError: the file is not valid TOML, has an unknown or newer schema version or fails
@@ -1359,7 +1359,7 @@ def load(path: Path | None = None) -> Config:
     """
     path = path or paths.config_file()
     try:
-        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+        raw = tomllib.loads(read_text(path, links=links))
     except FileNotFoundError:
         return Config()
     except tomllib.TOMLDecodeError as exc:
@@ -1465,7 +1465,9 @@ def _lock(fd: int, target: Path) -> None:
             return
 
 
-def save(config: Config, path: Path | None = None, *, base: Config | None = None) -> None:
+def save(
+    config: Config, path: Path | None = None, *, base: Config | None = None, links: bool = True
+) -> None:
     """Write the config file in one step, so a reader never sees half of it.
 
     The file is private (0600) in a private folder (0700), whatever it was before: it names the
@@ -1475,22 +1477,22 @@ def save(config: Config, path: Path | None = None, *, base: Config | None = None
     is written, on top of what the file says now, so another command's save in between (a tool
     switched off, say) is not undone. The file is read, checked and written under one lock. Without
     `base`, the file says exactly `config`; with it, a file that is not valid is refused as `load`
-    refuses it.
+    refuses it. `links` is as in `load`.
     """
     target = path or paths.config_file()
     private_folder(target.parent)
-    fd = os.open(lock_file(target), os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(lock_file(target), os.O_RDWR | os.O_CREAT | O_NOFOLLOW, 0o600)
     try:
         _lock(fd, target)
         try:
-            text = target.read_text(encoding="utf-8")
+            text = read_text(target, links=links)
         except FileNotFoundError:
             text = ""
         if text.strip():
             _keep_older(target, text)
         if base is not None:
             # Checked again whole: two saves may each be valid alone and not together.
-            merged = changed_since(load(target), base, config)
+            merged = changed_since(load(target, links=links), base, config)
             config = Config.model_validate(merged.model_dump())
         write_atomic(target, dumps(config, text), 0o600)
     finally:

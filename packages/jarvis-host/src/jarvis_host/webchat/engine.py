@@ -33,11 +33,13 @@ from jarvis_host.webchat import toolhost
 from jarvis_host.webchat.engine_chat import chat_data, marks
 from jarvis_host.webchat.engine_model import ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import CommandNetwork
-from jarvis_host.webchat.engine_sandbox import held, prepared
+from jarvis_host.webchat.engine_sandbox import prepared
 from jarvis_host.webchat.engine_scope import Lookups, RequestLimits
 from jarvis_host.webchat.engine_tools import FINISH_S, Described, HostTools, fingerprint, named
 from jarvis_host.webchat.engine_turn import HERE, LONGEST_LINE, EngineLines, Kept
 from jarvis_host.webchat.memories import recalled
+from jarvis_host.webchat.profile import settings
+from jarvis_host.webchat.profilefiles import checked, held
 from jarvis_host.webchat.proof import CHECKS, TRANSIENT, WRITERS
 from jarvis_host.webchat.runs import state_folder, transcript_folder
 from jarvis_host.webchat.sandbox import (
@@ -107,9 +109,17 @@ def settings_of(profile: Path) -> config.Config:
         WorkspaceError: they cannot be read. No request starts on settings nobody chose.
     """
     try:
-        return config.load(profile / "config" / "jarvis" / "config.toml")
+        return settings(profile)
     except (config.ConfigError, OSError) as exc:
         raise WorkspaceError from exc
+
+
+def earlier(profile: Path, session: str) -> str:
+    """Return what the prompt says of the profile's earlier sessions but `session`.
+
+    A folder of them that is a link is a `WorkspaceError`.
+    """
+    return index_note(checked(profile, transcript_folder(profile)), session).for_web().text
 
 
 def timezone() -> str:
@@ -581,8 +591,8 @@ class _Run:
                 if (name := obj(obj(definition.get("schema")).get("function")).get("name"))
             ),
         ]
-        earlier = index_note(transcript_folder(self.profile), self.session).for_web()
-        start["instructions"] = {"system": f"{said.get('prompt', '')}{earlier.text}"}
+        told = earlier(self.profile, self.session)
+        start["instructions"] = {"system": f"{said.get('prompt', '')}{told}"}
         if self.resumed():
             return  # the checkpoint holds what stood beside the words
         beside = [attachment_note(workspace, self.pictures)]

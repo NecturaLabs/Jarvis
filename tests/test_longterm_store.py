@@ -564,14 +564,43 @@ def test_a_file_swapped_after_its_check_is_not_used(
     planted = tmp_path / "other" / "state" / "memory.sqlite"
     connect = sqlite3.connect
 
-    def swapped(target: Path, **kwargs: float | None) -> sqlite3.Connection:
+    def swapped(target: str, **kwargs: float | None) -> sqlite3.Connection:
         planted.replace(path)  # between the check and SQLite's open
-        return connect(target, timeout=kwargs["timeout"] or 5.0, isolation_level=None)
+        return connect(target, timeout=kwargs["timeout"] or 5.0, isolation_level=None, uri=True)
 
     monkeypatch.setattr(store_module.sqlite3, "connect", swapped)
 
     with pytest.raises(StoreError, match="changed"):
         store.newest()
+
+
+@pytest.mark.parametrize("write", [False, True])
+def test_another_file_opened_by_a_link_is_not_used_while_another_request_has_the_right_one_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, write: bool
+) -> None:
+    store, other = _store(tmp_path), _store(tmp_path / "other")
+    store.save("The owner's bike is red.")
+    other.save("Planted.")
+    path, theirs = (root / "state" / "memory.sqlite" for root in (tmp_path, tmp_path / "other"))
+    before = theirs.read_bytes()
+    connect = sqlite3.connect
+
+    def swapped(target: str, **kwargs: float | None) -> sqlite3.Connection:
+        path.rename(aside := path.with_name("aside"))
+        path.symlink_to(theirs)
+        try:  # SQLite follows the link here, and the name is as it was when it is looked at again
+            return connect(target, timeout=kwargs["timeout"] or 5.0, isolation_level=None, uri=True)
+        finally:
+            path.unlink()
+            aside.rename(path)
+
+    with path.open("rb"):  # as another request of the same process holds it
+        monkeypatch.setattr(store_module.sqlite3, "connect", swapped)
+        with pytest.raises(StoreError, match="changed"):
+            store.save("Another fact.") if write else store.newest()
+    monkeypatch.undo()
+    assert theirs.read_bytes() == before
+    assert _texts(store.newest()) == ["The owner's bike is red."]
 
 
 def test_a_descriptor_another_thread_reuses_during_the_check_is_not_taken_for_a_swap(
@@ -616,9 +645,9 @@ def test_a_file_swapped_after_its_check_is_not_used_through_a_linked_or_dotted_p
     planted = tmp_path / "other" / "state" / "memory.sqlite"
     connect = sqlite3.connect
 
-    def swapped(target: Path, **kwargs: float | None) -> sqlite3.Connection:
+    def swapped(target: str, **kwargs: float | None) -> sqlite3.Connection:
         planted.replace(real / "state" / "memory.sqlite")
-        return connect(target, timeout=kwargs["timeout"] or 5.0, isolation_level=None)
+        return connect(target, timeout=kwargs["timeout"] or 5.0, isolation_level=None, uri=True)
 
     monkeypatch.setattr(store_module.sqlite3, "connect", swapped)
 
@@ -862,8 +891,10 @@ def test_recall_looks_up_only_so_many_words_of_a_long_request(
     looked: list[str] = []
     connect = sqlite3.connect
 
-    def traced(path: Path, *, timeout: float, isolation_level: None) -> sqlite3.Connection:
-        db = connect(path, timeout=timeout, isolation_level=isolation_level)
+    def traced(
+        path: str, *, timeout: float, isolation_level: None, uri: bool
+    ) -> sqlite3.Connection:
+        db = connect(path, timeout=timeout, isolation_level=isolation_level, uri=uri)
         # Each word looked up is one read of the index's vocabulary.
         db.set_trace_callback(
             lambda sql: looked.append(sql) if "FROM memory_vocab" in sql else None
@@ -1017,9 +1048,15 @@ def _count_rows_read(monkeypatch: pytest.MonkeyPatch) -> None:
     connect = sqlite3.connect
     _CountedCursor.rows = 0
 
-    def counted(path: Path, *, timeout: float, isolation_level: None) -> sqlite3.Connection:
+    def counted(
+        path: str, *, timeout: float, isolation_level: None, uri: bool
+    ) -> sqlite3.Connection:
         return connect(
-            path, timeout=timeout, isolation_level=isolation_level, factory=_CountedConnection
+            path,
+            timeout=timeout,
+            isolation_level=isolation_level,
+            uri=uri,
+            factory=_CountedConnection,
         )
 
     monkeypatch.setattr(store_module.sqlite3, "connect", counted)
