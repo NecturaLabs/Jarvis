@@ -67,7 +67,7 @@ class EngineAgent(EngineTold):
     engine: EngineProgram
     _busy: threading.Lock  # one request at a time is all an engine takes
     _read: Sequence[dict[str, Any]] = ()  # the tools the model last read in a request
-    _left: TurnState | None = None  # the request that no engine has ended
+    _left: TurnState | None = None  # the last request whose engine was lost
 
     def use_engine(self, path: Path) -> None:
         """Have the engine at `path` answer from now on. It starts at once and stays."""
@@ -82,7 +82,6 @@ class EngineAgent(EngineTold):
     def _converse(self, hooks: Hooks, turn: TurnState) -> str:
         if turn.foreign or turn.pc_words:  # the engine knows no words of another than the owner
             return super()._converse(hooks, turn)
-        self._left = turn
         if hooks.cancelled():
             turn.stopped = True
             return stopped_words(turn, hooks)
@@ -102,6 +101,8 @@ class EngineAgent(EngineTold):
             what = "the engine was lost during a request" if started else "no engine for a request"
             log.error(what)  # ruff: ignore[logging-error-instead-of-exception] - the audit has it
             self._audit.record("engine_lost", started=started)
+            if not request.late:
+                self._left = turn
             return self._lost(turn, hooks, late=request.late, started=started)
         finally:
             self._busy.release()
@@ -110,7 +111,6 @@ class EngineAgent(EngineTold):
             return ""
         _tell_ends(objs(obj(finish.get("turn")).get("work")), request.ended_after)
         reply = self._ended(finish, work)
-        self._left = turn if request.late else None
         return self._lost(turn, hooks, late=True) if request.late else reply
 
     @staticmethod
@@ -145,7 +145,7 @@ class EngineAgent(EngineTold):
     @override
     def _steered_over(self, reply: str, hooks: Hooks, turn: TurnState) -> bool:
         # The engine asked whether its answer was heard (`_heard_out`) before it ended. Words said
-        # over a request that no engine ended are the next request: this one, begun again, might
+        # over a request whose engine was lost are the next request: this one, begun again, might
         # find no engine for ever, and would do again what it had done.
         over = not turn.said and super()._steered_over(reply, hooks, turn)
         return over and turn is not self._left
