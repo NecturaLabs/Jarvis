@@ -134,12 +134,17 @@ class HostTools:
             WorkspaceError: it did not start.
         """
         self.setup["describe"] = True
-        self._started()
+        self.warm()
         if not self._ready.wait(START_S) or not self._said:
             raise WorkspaceError
         return self._said
 
-    def _started(self) -> None:
+    def warm(self) -> None:
+        """Start the host, unless it runs: a call of it is about to come.
+
+        Raises:
+            WorkspaceError: it did not start.
+        """
         if self._process is not None:
             return
         command = self.command()
@@ -201,7 +206,7 @@ class HostTools:
         if text:
             self._over(question, failed(text, started=False, reason=reason))
             return
-        self._started()
+        self.warm()
         with self._lock:
             gone = self._gone
         if gone:  # a call begun before it ended is answered by `_read`
@@ -238,7 +243,7 @@ class HostTools:
 
         `finished` returns it.
         """
-        self._started()
+        self.warm()
         self.write({"finish": reply, "complete": complete, "site": site})
 
     def finished(self, seconds: float) -> dict[str, Any] | None:

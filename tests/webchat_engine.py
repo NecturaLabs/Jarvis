@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
     from jarvis_host.webchat.workspaces import Workspaces
 
+REFUSED = "This web request was refused, and nothing was sent."
 PROGRAM = Path(os.environ.get("JARVIS_ENGINE_PROGRAM", BUILT))
 TOOLS = Path(os.environ.get("JARVIS_TOOLS_PROGRAM", toolprogram.BUILT))
 
@@ -93,6 +94,9 @@ class ListModel:
     asked: list[list[dict[str, Any]]] = field(default_factory=list)
     given: list[dict[str, Any]] = field(default_factory=list)
     missing: list[dict[str, Any]] = field(default_factory=list)  # asked with no answer left
+    # What it says of requests to the web, by what they send, and the questions about them.
+    refuses: Callable[[list[str]], str | Exception] = field(default=lambda _sent: "allow")
+    judged: list[dict[str, Any]] = field(default_factory=list)
 
     def chat(
         self, messages: list[dict[str, Any]], tools: list[Any], **more: object
@@ -107,6 +111,13 @@ class ListModel:
             return called("workspace_intent", "scope", **self.scope) | {"content": None}
         if more.get("require_tool") == "site_completion":
             return called("site_completion", "vote", complete=True) | {"content": None}
+        if more.get("require_tool") == "judge":
+            asked = json.loads(messages[0]["content"])
+            self.judged.append(asked)
+            verdict = self.refuses([request["sends"] for request in asked["requests"]])
+            if isinstance(verdict, Exception):
+                raise verdict
+            return said(verdict)
         self.asked.append(messages)
         self.given.append({"tools": tools, **more})
         if cast("Callable[[], bool]", more["cancelled"])():
@@ -115,6 +126,31 @@ class ListModel:
         if isinstance(answer, Exception):
             raise answer
         return cast("dict[str, Any]", answer(messages) if callable(answer) else answer)
+
+
+@dataclass
+class FilterProgram:
+    """In place of `jarvis-tools`: the question is what was asked, the answer the one word said."""
+
+    told: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    gives: dict[str, Any] | None = None  # to every call, instead of an answer
+
+    def call(self, name: str, args: dict[str, Any], **_more: object) -> dict[str, Any] | None:
+        """Answer as the program does."""
+        self.told.append((name, args))
+        if self.gives is not None:
+            return self.gives
+        if name == "filter_question":
+            asked = {key: args[key] for key in ("requests", "user")}
+            tool = {"type": "function", "function": {"name": "judge", "parameters": {}}}
+            words = [{"role": "user", "content": json.dumps(asked)}]
+            return {"messages": words, "tool": tool, "max_tokens": 64}
+        word = args["message"]["content"]
+        if word == "allow":
+            return {"allowed": True}
+        if word == "refuse":
+            return {"allowed": False, "filter": "tides", "says": REFUSED}
+        return {"allowed": None}
 
 
 @dataclass
@@ -157,7 +193,8 @@ def engine_sandbox(
     folders = cast("Workspaces", Folders(root / "workspaces"))
     browser = Path(__file__).with_name("webchat_browser.py")
     python = Sandbox(folders, agent_browser=browser, search_url=search_url)
-    return EngineSandbox(python, PROGRAM, tools=tools or ToolsConfig.without_program())
+    tools = tools or ToolsConfig.without_program()
+    return EngineSandbox(python, PROGRAM, tools=tools, filters=FilterProgram())
 
 
 def with_model(monkeypatch: pytest.MonkeyPatch, model: ListModel) -> StrataModel:

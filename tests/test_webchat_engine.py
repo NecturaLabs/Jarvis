@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Literal, override
 import pytest
 from PIL import Image
 from webchat_engine import (
+    REFUSED,
     TOOLS,
     ListModel,
     called,
@@ -335,6 +336,29 @@ def _search() -> Generator[tuple[str, list[str]]]:
         yield f"http://127.0.0.1:{server.server_port}", askers
         server.shutdown()
         thread.join()
+
+
+def test_a_refused_search_reaches_nobody_and_the_next_one_works(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, search: tuple[str, list[str]]
+) -> None:
+    url, askers = search
+    sandbox = engine_sandbox(tmp_path, monkeypatch, search_url=url)
+    profile = tmp_path / "profiles" / "p1"
+    profile.mkdir(parents=True)
+    both = called("web_search", "a", query="high tide")
+    both["tool_calls"] += called("web_search", "b", query="low tide")["tool_calls"]
+    model = ListModel(
+        [called("web_search", query="bad tide"), both, said("At noon.")],
+        refuses=lambda sent: "refuse" if "bad" in sent[0] else "allow",
+    )
+    reply, steps, _ = _ask(sandbox, profile, with_model(monkeypatch, model), "When is high tide?")
+    assert reply == "At noon."
+    results = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+    assert REFUSED in results[0]
+    assert all("High at noon." in result for result in results[1:]), results
+    assert len(askers) == 2
+    ends = [step["outcome"] for step in steps if step["kind"] == "tool_done"]
+    assert ends == ["blocked", "done", "done"]
 
 
 @pytest.mark.parametrize("web", ["rust", "python"])

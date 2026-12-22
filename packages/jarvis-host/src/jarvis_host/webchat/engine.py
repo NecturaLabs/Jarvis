@@ -57,6 +57,7 @@ from jarvis_host.webchat.site_tools import INCOMPLETE
 from jarvis_host.webchat.turns import TurnRelay
 from jarvis_host.webchat.videos import TurnVideos
 from jarvis_host.webchat.web_state import clean_web_state
+from jarvis_host.webchat.webfilter import Asks, Checks, Judge
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
 from jarvis_host.webchat.worker import (
     UNREAD_PICTURES,
@@ -127,6 +128,7 @@ class EngineSandbox:
     others: frozenset[str] = frozenset()  # the profiles the other one answers
     known: Described = field(default_factory=Described)
     tools: config.ToolsConfig = field(default_factory=config.ToolsConfig.without_program)
+    filters: Asks | None = None  # what judges requests to the web; none: `jarvis-tools`
     looked: _Program = field(init=False)  # `with_engine` looked at it just before
 
     def __post_init__(self) -> None:
@@ -200,6 +202,14 @@ class EngineSandbox:
             turns=turns,
             model_wait=model_wait,
         )
+
+    def checks(self, own: OwnCalls, request: Request, wake: Callable[[], None]) -> Checks:
+        """Return what judges what a request of anybody but the owner sends to the web."""
+        program = self.filters or toolprogram.shared(toolprogram.chosen(self.tools))
+        judge = Judge(
+            program, own.model, own.turn, lambda: "\n".join((request.typed, *request.steered))
+        )
+        return Checks(judge, wake)
 
     def tool_program(self) -> Path | None:
         """Return the program for the web look-ups, or None when Python makes them.
@@ -421,6 +431,10 @@ class _Run:
             if not write_within(process.stdin.fileno(), line, WRITE_S):
                 process.kill()
 
+    def _owner(self) -> bool:
+        turn = self.events.web_turn
+        return turn is not None and turn.web_owner
+
     def answer(self, message: Mapping[str, object]) -> None:
         """Send one line of this request."""
         self.write({"request": self.id, **message})
@@ -487,6 +501,7 @@ class _Run:
                 chat=self.chat,
                 lookups=self.lookups,
                 commands=ready.commands,
+                checks=None if self._owner() else self.sandbox.checks(own, request, bell.ring),
             )
             for mark in marks(self.chat):
                 request.saw(mark)
@@ -578,7 +593,7 @@ class _Run:
                 "effort": self.effort,
                 "run_id": self.id,
                 "web_state": turn.previous if turn is not None else "",
-                "web_owner": turn is not None and turn.web_owner,
+                "web_owner": self._owner(),
                 "sites": turn.sites if turn is not None else [],
                 "words": "\n".join((self.words, *self.steers)),
             },

@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from webchat_engine import Folders, ListModel, called, said, with_model
+from webchat_engine import REFUSED, FilterProgram, Folders, ListModel, called, said, with_model
 
 from jarvis import config
 from jarvis.agent.constants import LOOKED_ENOUGH, MAINTENANCE
@@ -125,6 +125,7 @@ class Line:
     engine: str = "rust"
     commands: bool = True
     limits: Limits = field(default_factory=lambda: Limits.from_config(config.Config()))
+    filters: FilterProgram = field(default_factory=FilterProgram)
 
     def ask(
         self,
@@ -152,7 +153,10 @@ class Line:
         self.monkeypatch.setattr(engine, "worker_command", lambda *_a, **_k: beside)
         folders = cast("Workspaces", Folders(self.root / "workspaces"))
         return EngineSandbox(
-            Sandbox(folders, limits=self.limits), self.root / "engine.py", self.engine
+            Sandbox(folders, limits=self.limits),
+            self.root / "engine.py",
+            self.engine,
+            filters=self.filters,
         ).reply(
             profile,
             with_model(self.monkeypatch, model or ListModel([])),
@@ -516,6 +520,124 @@ def test_outside_text_is_told_to_the_next_tool_that_runs(line: Line) -> None:
     _, _, heard, marks = json.loads(third)
     assert [row["text"] for row in heard] == [first]
     assert marks == {"outside": ["memory", "web"], "first": ["web"], "lost": []}
+
+
+def _asks(key: str, name: str = "tide_table", **args: object) -> dict[str, Any]:
+    return {"type": "tool_call", "id": key, "call": key, "name": name, "args": args}
+
+
+def _ran(line: Line) -> dict[str, dict[str, Any]]:
+    return {m["id"]: m["result"] for m in line.told("tool_result")}
+
+
+def test_nothing_goes_to_the_web_without_a_yes(line: Line) -> None:
+    wait = {"wait": "tool_result"}
+
+    def refuses(sent: list[str]) -> str | Exception:
+        if "timeout" in sent[0]:
+            return ModelError("The server did not answer.")
+        return "refuse" if "bad" in sent[0] else "maybe" if "unclear" in sent[0] else "allow"
+
+    model = ListModel([], refuses=refuses)
+    names = ("good", "bad", "unclear", "timeout")
+    asked = [part for name in names for part in (_asks(name, where=name), wait)]
+    line.ask(*asked, DONE, model=model)
+    ran = _ran(line)
+    assert json.loads(ran["good"]["text"])[1] == {"where": "good"}
+    assert ran["bad"] == {
+        "ok": False,
+        "started": False,
+        "uncertain": False,
+        "reason": "blocked",
+        "text": REFUSED,
+        "origin": "own",
+    }
+    for name in ("unclear", "timeout"):
+        assert (ran[name]["reason"], ran[name]["started"]) == ("incomplete", False)
+        assert "can be tried again" in ran[name]["text"]
+    assert model.judged[0] == {
+        "requests": [{"about_to": "use the tool tide_table", "sends": '{"where": "good"}'}],
+        "user": "When is high water?",
+    }
+    logged = (line.root / "profiles/p1/state/jarvis/audit.jsonl").read_text()
+    assert "bad" not in logged
+
+
+@pytest.mark.parametrize("gives", [{}, {"too_long": True}, {"messages": "no"}])
+def test_nothing_goes_to_the_web_when_it_cannot_be_asked_about(
+    line: Line, gives: dict[str, Any]
+) -> None:
+    line.filters.gives = gives
+    model = ListModel([])
+    line.ask(_asks("q1"), {"wait": "tool_result"}, DONE, model=model)
+    result = _ran(line)["q1"]
+    assert not result["started"]
+    assert "nothing was sent" in result["text"]
+    assert not model.judged
+
+
+def test_the_owners_own_requests_are_not_judged(line: Line) -> None:
+    line.turn.web_owner = True
+    line.ask(_asks("q1"), {"wait": "tool_result"}, DONE)
+    assert _ran(line)["q1"]["ok"]
+    assert not line.filters.told
+
+
+def test_what_waits_together_is_judged_together_and_alone_after_a_no(line: Line) -> None:
+    first = threading.Event()
+
+    def refuses(sent: list[str]) -> str:
+        if "one" in sent[0]:
+            first.wait(2)  # the others come meanwhile
+        return "refuse" if any("bad" in text for text in sent) else "allow"
+
+    model = ListModel([], refuses=refuses)
+    calls = [_asks(name, where=name) for name in ("one", "two", "bad", "four")]
+    line.ask(*calls, *[{"wait": "tool_result"}] * 4, DONE, model=model)
+    ran = _ran(line)
+    assert {name for name, result in ran.items() if result["ok"]} == {"one", "two", "four"}
+    assert [len(asked["requests"]) for asked in model.judged] == [1, 3, 1, 1, 1]
+
+
+def test_a_call_withdrawn_while_it_is_judged_never_runs(line: Line) -> None:
+    waits = threading.Event()
+
+    def refuses(_sent: list[str]) -> str:
+        waits.wait(0.5)
+        return "allow"
+
+    model = ListModel([], refuses=refuses)
+    line.ask(
+        _asks("q1"),
+        {"type": "cancel", "id": "q1"},
+        {"wait": "tool_result"},
+        _asks("q2"),
+        {"wait": "tool_result"},
+        DONE,
+        model=model,
+    )
+    ran = _ran(line)
+    assert (ran["q1"]["reason"], ran["q1"]["started"]) == ("cancelled", False)
+    assert ran["q2"]["ok"]
+
+
+def test_words_the_user_adds_are_judged_too(line: Line) -> None:
+    steering = _added("At the pier.")
+    model = ListModel([])
+    took = {"type": "steered", "ids": ["1"]}
+    line.ask(
+        {"wait": "steer"},
+        _asks("q1"),
+        {"wait": "tool_result"},
+        took,
+        _asks("q2"),
+        {"wait": "tool_result"},
+        DONE,
+        model=model,
+        steering=steering,
+    )
+    words = [asked["user"] for asked in model.judged]
+    assert words == ["When is high water?", "When is high water?\nAt the pier."]
 
 
 def test_a_check_that_fails_is_a_no(line: Line, monkeypatch: pytest.MonkeyPatch) -> None:

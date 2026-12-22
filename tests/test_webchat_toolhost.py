@@ -4,6 +4,7 @@ import itertools
 import json
 import os
 import queue
+import shutil
 import threading
 import time
 from dataclasses import dataclass, field, replace
@@ -21,7 +22,7 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.policy import Origin
-from jarvis_host.webchat import download, toolhost, worker
+from jarvis_host.webchat import download, toolhost, webfilter, worker
 from jarvis_host.webchat.proof import Proof
 
 if TYPE_CHECKING:
@@ -113,6 +114,36 @@ def test_what_a_request_is_offered_leaves_out_the_engines_own_tools(
     assert set(said["described"]) == set(toolhost.SAME_ARGUMENTS)
     effects = {tool["schema"]["function"]["name"]: tool["effect"] for tool in said["tools"]}
     assert (effects["create_document"], effects["time_now"]) == (True, False)
+
+
+def test_every_tool_is_known_to_reach_the_web_or_not(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(worker.TokenStore, "has_login", lambda _self: True)
+    monkeypatch.setattr(shutil, "which", lambda name, *_a, **_k: f"/usr/bin/{name}")
+    setup = {"videos": True, "vision": True, "spotify": "ab" * 16, "effort": "low"}
+    said = serve(describe=True, **setup).next("ready")
+    functions = {(f := tool["schema"]["function"])["name"]: f for tool in said["tools"]}
+    unknown = set(functions) - set(webfilter.ROADS) - webfilter.STAY
+    assert not unknown, "say in webchat/webfilter.py what these tools send"
+    assert set(webfilter.ROADS) <= set(functions)
+    # What does not leave is named, so an argument that comes later is judged.
+    leaves = {
+        name: set(functions[name]["parameters"]["properties"]) - road.stays
+        for name, road in webfilter.ROADS.items()
+    }
+    assert leaves == {
+        "web_search": {"query"},
+        "image_search": {"query"},
+        "reddit_search": {"query", "subreddit"},
+        "web_read": {"url"},
+        "reddit_read": {"post_id"},
+        "see_pictures": {"url"},
+        "show_image": set(),
+        "browser_open": {"url", "link"},
+        "workspace_download": {"url"},
+        "watch_video": {"source"},
+    }
 
 
 def test_a_tool_the_profile_shuts_is_named_for_the_engine_too(

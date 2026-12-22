@@ -66,13 +66,18 @@ and a preview of a site reaches only that site, so they are not checked.
 
 - **Good:** the words decide nothing by themselves, and the two purposes are refused in any language the model knows.
 - **Good:** a filter can be added, changed or switched off without touching a tool.
-- **Bad:** each check is a model call. Its time and its mistakes on the cases are not measured yet (`tools/filter_bench.py`).
+- **Bad:** each check is a model call. On 2026-12-22 the first wording took 0.93 s at the median on a
+  busy PC and judged all 68 cases right (`tools/filter_bench.py`).
 - **Bad:** the model can be wrong in both directions, and somebody who hides the purpose well gets through.
 - **Bad:** over HTTPS the server sees which site a command contacts, not what it asks for there. For a script, the filter
   has the command, the site and the user's words.
 - **Bad:** a dangerous subject without a sign of its purpose is allowed, because weapons are not one of the two uses.
 
-So far this is the library and its files. No road asks it yet.
+**Where it is asked so far:** the tools of Jarvis Web's Rust engine (`webchat/webfilter.py`), beside the server's work, before a tool gets
+its call. A table says what each tool sends; a tool that is not in it is judged with all it was given, and a test fails until it is.
+An address or post that an allowed search listed is not judged again. The Python worker, which only answers while the
+engine cannot, has no web at all for anybody but the owner. Not asked yet: commands, links followed in the browser, the
+terminal client and `jarvis --pc-audio`.
 
 ## Related
 

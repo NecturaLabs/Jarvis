@@ -61,6 +61,11 @@
     "reddit": "Reddit archive is unavailable. Use indexed results and note any missing comments.",
     "reddit_thread": "Reddit thread is not archived yet. Check indexed results for this post."
   },
+  "filter": {
+    "unchecked": "This web request could not be checked, so nothing was sent. It can be tried again.",
+    "no_web": "The web cannot be used right now, so nothing was sent. Tell the user so in one sentence.",
+    "too_long": "This is too long to be checked, so nothing was sent. Send it in shorter parts."
+  },
   "web_note": {
     "unknown_url": "Note: that URL was not in the search results. Open a returned URL from web_search with web_read instead of guessing links.",
     "same_results": "Note: this search returned the same results as before. Open an unread URL from the search results with web_read instead of repeating web_search."

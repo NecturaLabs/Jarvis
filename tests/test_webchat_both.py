@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 from PIL import Image
-from webchat_engine import ListModel, called, engine_sandbox, said
+from webchat_engine import REFUSED, ListModel, called, engine_sandbox, said
 
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, StrataModel
@@ -29,6 +29,7 @@ from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
 from jarvis_host.webchat.videos import VideoHost
 from jarvis_host.webchat.web_state import WebTurn
+from jarvis_host.webchat.webfilter import NO_WEB
 from jarvis_host.webchat.wire import clean_checkpoint
 
 if TYPE_CHECKING:
@@ -147,7 +148,9 @@ class Program:
 
     def ask(self, model: ListModel, words: str, **more: Any) -> Told:  # ruff: ignore[any-type] - whatever `reply` takes
         """Send one request and return what came of it. `told` is filled also when it fails."""
-        told: Told = more.pop("told", None) or Told(WebTurn(run_id="ab" * 16))
+        # The Python worker has the web for the owner only.
+        turn = WebTurn(run_id="ab" * 16, web_owner=more.pop("owner", self.name == "python"))
+        told: Told = more.pop("told", None) or Told(turn)
         with _served(model) as url:
             told.reply = self.sandbox.reply(
                 self.profile(more.pop("who", "p1")),
@@ -185,6 +188,20 @@ def _web(
 
 def _results(model: ListModel) -> list[str]:
     return [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+
+
+def test_nobody_but_the_owner_reaches_the_web_unjudged(web: Program) -> None:
+    fetch = "curl -sS --max-time 5 https://tides.example/ && echo it came"
+    asks = [web.called("web_search", query="high tide")]
+    if web.name == "python":
+        asks.append(web.called("run_command", command=fetch))
+    model = ListModel([*asks, said("At noon.")], refuses=lambda _sent: "refuse")
+    web.ask(model, "When is high tide?", owner=False)
+    results = _results(model)
+    assert len(results) == len(asks)
+    why = NO_WEB if web.name == "python" else REFUSED
+    assert all(why in result for result in results), results
+    assert "it came" not in results[-1]
 
 
 def test_files_are_listed_found_read_written_and_changed(web: Program) -> None:
