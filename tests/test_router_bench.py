@@ -7,8 +7,8 @@ prompt and the tool schemas under test are Jarvis's own.
 import json
 import math
 import os
-from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, override
 
 import httpx
 import pytest
@@ -31,6 +31,7 @@ from router_bench import (
     parse_case,
 )
 from test_agent import Clock, ScriptedModel
+from webchat_engine import PROGRAM, require_engine
 
 from jarvis import config
 from jarvis.model import ModelStatus, StrataModel
@@ -659,6 +660,34 @@ def test_a_variant_sends_a_warm_up_first_and_leaves_it_out() -> None:
     assert len(lines) == 2
     assert lines[0].startswith("chat/all plain_knowledge: right")
     assert not model.replies
+
+
+def test_the_rust_engine_answers_the_cases_when_it_is_named() -> None:
+    require_engine()
+    cases = [c for c in load_cases(CASES_FILE) if c.id in {"plain_knowledge", "say_joke"}]
+    answers = [_say("366."), _say("Eight."), _say("Why did the chicken...")]
+    asked: list[object] = []
+
+    @dataclass
+    class Model(ScriptedModel):
+        @override
+        def chat(self, *args: Any, **more: Any) -> dict[str, Any]:
+            asked.append(more.pop("cancelled", None))
+            return super().chat(*args, **more)
+
+    results = router_bench.run_variant(
+        cases, config.Config(), Model(answers), Variant("chat", "all", engine=PROGRAM)
+    )
+
+    assert [r.outcome for r in results] == ["right", "right"]
+    assert len(asked) == 3
+    assert None not in asked  # only the engine calls a model call off
+
+
+def test_an_engine_that_cannot_be_used_is_refused_before_anything_runs(tmp_path: Path) -> None:
+    args = ["--base-url", "http://127.0.0.1:9", "--key", "k", "--out", str(tmp_path)]
+
+    assert router_bench.main([*args, "--engine", str(tmp_path / "none")]) == 2
 
 
 def test_a_case_leaves_nothing_of_the_environment_behind(tmp_path: Path) -> None:

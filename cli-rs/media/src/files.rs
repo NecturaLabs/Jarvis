@@ -377,7 +377,7 @@ pub fn in_the_way(root: &Path, path: &str, public: bool, refusal: &str) -> Optio
 }
 
 pub fn digest(data: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(data))
+    jarvis_contracts::words::hex(&Sha256::digest(data))
 }
 
 /// Match the sorted, ASCII-escaped JSON manifest used by the original CLI.

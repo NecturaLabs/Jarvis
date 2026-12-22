@@ -11,6 +11,7 @@ import time
 import weakref
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
+from functools import cache
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 from urllib.parse import urlsplit
 
@@ -242,6 +243,12 @@ def _model_status(listed: object, latency_ms: int) -> ModelStatus:
 def tls_context(ca_file: Path) -> ssl.SSLContext:
     """Trust a specific CA or self-signed server certificate, with hostname verification."""
     return ssl.create_default_context(cafile=str(ca_file))
+
+
+@cache
+def _public_tls() -> ssl.SSLContext:
+    """Trust the public CAs. Reading them takes milliseconds, which each new client would spend."""
+    return httpx.create_ssl_context()
 
 
 @dataclass(frozen=True, slots=True)
@@ -660,7 +667,7 @@ class StrataModel:
             )
             if self.remote
             else timeout,
-            verify=tls_context(self.tls_ca) if self.tls_ca is not None else True,
+            verify=_public_tls() if self.tls_ca is None else tls_context(self.tls_ca),
             trust_env=False,
             transport=self.transport,
         )

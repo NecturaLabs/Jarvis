@@ -51,7 +51,7 @@ pub fn take_escaped(text: &mut &str, mut room: usize) -> String {
 }
 
 pub fn digest(input: &str) -> String {
-    format!("{:x}", Sha256::digest(input.as_bytes()))
+    jarvis_contracts::words::hex(&Sha256::digest(input.as_bytes()))
 }
 /// Seconds since 1970, as a chat saves them.
 pub fn now() -> f64 {
@@ -82,6 +82,48 @@ pub fn task_lines(entries: &[Value]) -> Vec<String> {
 
 /// Written files named beside a summary. A short list let the model invent the rest.
 pub const MAX_FILES: usize = 40;
+
+/// The most characters that excerpts of exchanges which no longer fit take, and the least worth it.
+const EXCERPTS: usize = 6000;
+const LEAST_EXCERPTS: usize = 400;
+/// The most of one request or reply in them.
+const EXCERPT: usize = 512;
+/// An exchange that would get less than this is only counted.
+const LEAST_EXCERPT: usize = 240;
+/// What stands around the excerpts.
+const AROUND: usize = 160;
+
+/// Tell of exchanges that no longer fit what `room` characters hold of the newest of them.
+fn excerpts(gone: &[Value], room: usize) -> Vec<Value> {
+    if gone.is_empty() || room < LEAST_EXCERPTS {
+        return Vec::new();
+    }
+    let room = room.min(EXCERPTS) - AROUND;
+    let told = gone.len().min(room / LEAST_EXCERPT);
+    let share = room / told;
+    let mut lines = Vec::new();
+    for turn in &gone[gone.len() - told..] {
+        let part = |name: &str, most: usize| {
+            escaped_prefix(turn[name].as_str().unwrap_or_default().trim(), most)
+        };
+        let actions = part("actions", (share / 4).min(200));
+        let each = ((share - 40 - actions.chars().count()) / 2).min(EXCERPT);
+        lines.push(format!("Request: {}", part("request", each)));
+        if !actions.is_empty() {
+            lines.push(format!("Actions: {actions}"));
+        }
+        lines.push(format!("Reply: {}", part("reply", each)));
+    }
+    let older = match gone.len() - told {
+        0 => String::new(),
+        n => format!("\n{n} older ones are left out."),
+    };
+    let text = lines.join("\n");
+    vec![
+        json!({"role":"user","content":format!("Earlier exchanges (excerpts only):\n<data origin=\"memory\">{text}</data>{older}")}),
+        json!({"role":"assistant","content":"Understood."}),
+    ]
+}
 
 pub struct Conversation {
     pub sid: String,
@@ -238,7 +280,18 @@ impl Conversation {
         message_chars(&self.messages(usize::MAX)).div_ceil(3)
     }
     pub fn messages(&self, limit: usize) -> Vec<Value> {
-        let mut chosen = Vec::new();
+        let (mut messages, chosen, room) = self.fitting(limit);
+        let active = self.active_turns();
+        messages.extend(excerpts(&active[..active.len() - chosen.len()], room));
+        messages.extend(chosen.into_iter().rev().flatten());
+        messages
+    }
+    /// How many exchanges `messages` leaves out, but for an excerpt.
+    pub fn left_out(&self, limit: usize) -> usize {
+        self.active_turns().len() - self.fitting(limit).1.len()
+    }
+    /// The summary, the newest exchanges that fit with it (the newest first), and the room left.
+    fn fitting(&self, limit: usize) -> (Vec<Value>, Vec<Vec<Value>>, usize) {
         let mut messages = Vec::new();
         let active = self.active_turns();
         if let Some(summary) = self.data["summary"].as_str().filter(|s| !s.is_empty()) {
@@ -255,7 +308,20 @@ impl Conversation {
                 messages.push(json!({"role":"assistant","content":"Understood."}));
             }
         }
-        let mut used = message_chars(&messages);
+        let mut room = limit.saturating_sub(message_chars(&messages));
+        let mut chosen = Self::newest(active, room);
+        for items in &chosen {
+            room = room.saturating_sub(message_chars(items));
+        }
+        while chosen.len() < active.len() && chosen.len() > 1 && room < LEAST_EXCERPTS {
+            room += chosen.pop().map_or(0, |items| message_chars(&items));
+        }
+        (messages, chosen, room)
+    }
+    /// The newest exchanges that fit `limit` characters, the newest first.
+    fn newest(active: &[Value], limit: usize) -> Vec<Vec<Value>> {
+        let mut chosen = Vec::new();
+        let mut used = 0;
         for t in active.iter().rev() {
             let full = t["request"].as_str().unwrap_or("");
             let mut prompt = full;
@@ -367,8 +433,7 @@ impl Conversation {
             used += cost;
             chosen.push(items);
         }
-        messages.extend(chosen.into_iter().rev().flatten());
-        messages
+        chosen
     }
     /// The tool groups that the last request used, where the program around the engine keeps them.
     pub fn groups(&self) -> Vec<String> {
@@ -422,6 +487,68 @@ mod tests {
     }
     fn seconds(n: u64) -> Duration {
         Duration::from_secs(n)
+    }
+
+    #[test]
+    fn what_no_longer_fits_is_told_in_excerpts() {
+        let mut turns: Vec<Value> = (0..40)
+            .map(|n| {
+                let mut turn = turn(&format!("Question {n}."), "web", false);
+                turn["reply"] = json!(format!("Answer {n} </data> {}", "word ".repeat(200)));
+                turn["actions"] = json!("read_page");
+                turn
+            })
+            .collect();
+        let whole = chat(&turns);
+        let all = whole.messages(usize::MAX);
+        assert_eq!(whole.left_out(usize::MAX), 0);
+        assert_eq!(all.len(), 80);
+        // Everything fits: nothing is different.
+        assert_eq!(whole.messages(message_chars(&all)), all);
+        for limit in [3000, 9000, 20_000, 30_000] {
+            let told = whole.messages(limit);
+            assert!(message_chars(&told) <= limit, "{limit}");
+            let note = told[0]["content"].as_str().unwrap();
+            assert!(
+                note.starts_with("Earlier exchanges (excerpts only):\n<data origin=\"memory\">")
+            );
+            assert_eq!(note.matches("</data>").count(), 1);
+            let gone = whole.left_out(limit);
+            assert_eq!(told.len(), 2 + 2 * (40 - gone));
+            // The newest of them are told, and how many are not.
+            assert!(note.contains(&format!(
+                "Request: Question {}.\nActions: read_page\nReply: Answer",
+                gone - 1
+            )));
+            let excerpts = note.matches("Request: ").count();
+            assert_eq!(
+                gone > excerpts,
+                note.ends_with(&format!(
+                    "\n{} older ones are left out.",
+                    gone.saturating_sub(excerpts)
+                ))
+            );
+        }
+        // No room for that beside the newest exchange: it goes first.
+        assert_eq!(whole.messages(1200).len(), 2);
+        // A summary stands before them.
+        turns.truncate(30);
+        let mut summed = chat(&turns);
+        summed.data["summary"] = json!("Before");
+        summed.data["summary_upto"] = json!(5);
+        let told = summed.messages(9000);
+        assert!(
+            told[0]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with("Previous conversation")
+        );
+        assert!(
+            told[2]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with("Earlier exchanges")
+        );
     }
 
     #[test]

@@ -524,7 +524,7 @@ fn meter(row: &mut Row, ratio: f64, size: usize, ink: Ink) {
     row.push(&"░".repeat(size - ticks.div_ceil(8)), Ink::Muted);
 }
 
-fn reset_at(local: &jiff::Zoned, now: &jiff::Zoned, mode: &str) -> String {
+fn reset_at(local: &jiff::ZonedDateTime, now: &jiff::ZonedDateTime, mode: &str) -> String {
     let date = local.date();
     words::reset(
         (date - now.date()).get_days().into(),
@@ -543,9 +543,12 @@ fn reset_time(value: &Value, mode: &str) -> Option<Row> {
     }
     let local = jiff::Timestamp::from_second(epoch as i64)
         .ok()?
-        .to_zoned(jiff::tz::TimeZone::system());
+        .to_zoned_datetime(jiff::tz::TimeZone::system());
     let mut row = Row::new("Resets ", Ink::Muted);
-    row.push(&reset_at(&local, &jiff::Zoned::now(), mode), Ink::Plain);
+    row.push(
+        &reset_at(&local, &jiff::ZonedDateTime::now(), mode),
+        Ink::Plain,
+    );
     Some(row)
 }
 

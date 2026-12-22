@@ -178,14 +178,15 @@ def _seed(side: Side) -> None:
 
 
 @contextmanager
-def serving(root: Path, *, rust: bool) -> Generator[Side]:
+def serving(root: Path, *, rust: bool, model: StrataModel | None = None) -> Generator[Side]:
     """Run one server on accounts of its own, behind the Rust program or not."""
 
     def respond(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"data": [{"id": "m", "status": {"value": "loaded"}}]})
 
     config = ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias")
-    chat = ChatService(StrataModel(config, "k", transport=httpx.MockTransport(respond)))
+    mocked = StrataModel(config, "k", transport=httpx.MockTransport(respond))
+    chat = ChatService(model or mocked)
     store = AuthStore(root / "access.sqlite3")
     auth = DiscordAuth("2000", "a secret", f"{SITE}/auth/callback", store)
     google = GoogleAuth("fixture.apps.googleusercontent.com", "s%&", f"{SITE}/x", store)

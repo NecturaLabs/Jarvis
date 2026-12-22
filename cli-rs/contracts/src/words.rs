@@ -22,6 +22,11 @@ pub fn bytes(count: u64) -> String {
     }
 }
 
+/// Bytes as lowercase hexadecimal, such as a digest: "00ff".
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// How much of a limit is used, in percent: "<1%", "33%", "120%".
 pub fn used(percent: f64) -> String {
     if percent > 0. && percent < 1. {
@@ -79,4 +84,9 @@ fn numbers_and_sizes_read_as_on_the_page() {
         let share = case[0].as_f64().unwrap() / case[1].as_f64().unwrap();
         assert_eq!(used(share * 100.), case[2]);
     }
+}
+
+#[test]
+fn bytes_are_two_lowercase_digits_each() {
+    assert_eq!(hex(&[0x00, 0x0f, 0xa0, 0xff]), "000fa0ff");
 }

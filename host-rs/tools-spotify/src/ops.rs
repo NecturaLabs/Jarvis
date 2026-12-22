@@ -7,7 +7,7 @@ use std::{
 };
 
 use http::Method;
-use jarvis_tools_web::text::is_space;
+use jarvis_tools_web::text::{is_printable, is_space};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -258,7 +258,7 @@ fn quoted(text: &str) -> String {
             ('\n', _) => shown.push_str("\\n"),
             ('\r', _) => shown.push_str("\\r"),
             ('\t', _) => shown.push_str("\\t"),
-            (c, _) if names::is_printable(c) => shown.push(c),
+            (c, _) if is_printable(c) => shown.push(c),
             (_, code @ ..=0xff) => shown += &format!("\\x{code:02x}"),
             (_, code @ ..=0xffff) => shown += &format!("\\u{code:04x}"),
             (_, code) => shown += &format!("\\U{code:08x}"),
