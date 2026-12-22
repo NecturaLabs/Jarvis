@@ -69,6 +69,8 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   - A body larger than any other (64,000 bytes) is read only for an account that may use the site now.
   - Such a body is held whole until its answer begins, and takes room as it comes, not by the size it says. One
     account has room for 72 MiB of files, from the page and its computers together, and all accounts for 216 MiB.
+    The owner has another 72 MiB that nobody else can fill. What is left of a body must come at 128 KB a second,
+    with 15 seconds to spare, so nobody keeps a place by holding back the end.
     Without room the answer is 429. Model calls have a room of their own, with one large call of an account at a
     time. A second one gets the busy answer it knows, after which its computer tries again.
   - Of such a body only the known fields are read: as values, many small ones would take many times its bytes.
@@ -85,10 +87,11 @@ to compare the two halves in use. Option 4 adds a program to install and configu
     last of its answer. So its next call never finds its own turn taken.
   - The program gets the owner's key in the first message, as the client secrets, and never logs it.
   - What a call cost is counted before the line that reports it goes on. A call whose computer leaves ends at once,
-    also while the model still reads, and is charged by a guess. One that never reached the model server costs nothing.
+    also while the model still reads, and is charged by a guess, and so is one that the model server never answers. One that never reached it costs nothing.
     When the cost cannot be kept, the rest of the answer is withheld, as in the Python server.
   - A call is made anew from the fields that `contracts/limits.json` lists. The model server may open a path or an
-    address in a message by itself, so a picture is there as its own bytes and nothing unknown goes on. Both
+    address in a message by itself, so a picture is there as its own bytes and nothing unknown goes on. Each field has
+    one type. The model server streams for `"stream": 1`, which here would be no stream and cost next to nothing. Both
     servers must answer `contracts/cases/model_calls.json` alike.
 - The program keeps who may see an account's saved artifacts, in the `artifacts.sqlite3` that the Python server
   makes, with that server's rules. A new file starts private even where a shared one had its name. An edited one
@@ -97,8 +100,26 @@ to compare the two halves in use. Option 4 adds a program to install and configu
 - The program writes the pages of shared artifacts and signs visitors in for them alone. Such a sign-in has its
   own cookie and its own table, opens no account, and is good for seven days. The pages are templates in
   `contracts/pages.json` for both servers, and `contracts/cases/artifact_page.json` holds both to the same HTML
-  for a Markdown text. A shared page of HTML is shown in a frame without rights. The log names a shared address
-  without its ID.
+  for a Markdown text. The log names a shared address without its ID.
+- An HTML artifact is a document of its own at `/a/<id>/document`, or `/api/artifact/preview` for its account,
+  shown in a frame. An artifact is a report that Jarvis fills in from its own template, and anything else is a
+  site (owner, 2026-12-22). So the document's header lets only the scripts of those templates run.
+  - `contracts/pages.json` lists their SHA-256. A new version is added and the old ones stay, so that older
+    reports keep working. An artifact from before that rule is shown with its styles and without its scripts.
+  - The document has no origin, loads nothing, sends no form and cannot move the page around it. Links may open
+    new tabs, which are ordinary ones, since most sites do not work without an origin.
+  - A hash also lets a script from any address run that names it in `integrity`, and the browser asks for that
+    address first, which could carry data out. So the header has a second policy that allows only scripts written
+    in the document, and a script has to pass both.
+  - No policy stops a browser from connecting to a host that a `<link>` names, or from looking up the host of a
+    refresh. Such tags, and frames, which could hold them, are sent as comments: the `closed` list in
+    `contracts/pages.json`. The templates use none of them.
+  - The page around a document reads the file only when it changed after it was shared, and that counts as a
+    download, too.
+  - Opened outside a frame, no script runs. A browser that does not say what it asks for counts as that.
+  - Only the page itself may frame it, and that page may frame nothing else. It loads from an address rather than
+    from the page's own text, because such text would run under the page's rules.
+  - The preview names the version it wants, and says so when the file has changed since.
 - During maintenance the program turns the same people away in the same words. It looks for the site's
   `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client

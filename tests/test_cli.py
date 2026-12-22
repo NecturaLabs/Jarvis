@@ -1915,7 +1915,8 @@ def test_the_update_health_step_starts_each_modes_expert_profile(
     seed.write_bytes(b"routing")
     run, coder = _coder_with_expert_profile(home, str(seed))
     strata = config.StrataConfig(run_config=run, coding_run_config=coder, vram_reserve_mib=12000)
-    config.save(config.Config(strata=strata))
+    python = config.AgentConfig(engine="python")  # no engine is needed then
+    config.save(config.Config(strata=strata, agent=python))
 
     def coding_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], list[str]]:
         return cli_doctor._coding_checks(cfg), []  # the part under test

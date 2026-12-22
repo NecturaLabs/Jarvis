@@ -15,6 +15,7 @@ import contextlib
 import json
 import logging
 import math
+import re
 import select
 import socket
 import threading
@@ -51,6 +52,7 @@ USAGE = "/gateway/v1/usage"
 TEXTS: dict[str, str] = contract.TEXTS["gateway"]
 GATEWAY_ROUTES = frozenset({MODELS, COMPLETIONS, USAGE, *WEB_ROUTES})
 _CALL: Final = contract.LIMITS["model_call"]
+_PICTURE: Final = re.compile(rf"data:image/(?:{'|'.join(_CALL['pictures'])});base64,")
 MAX_CALL_BODY: int = _CALL["bytes"]  # a conversation with its pictures
 BODY_S = 60.0  # the whole body arrives within this
 WRITE_S = 30.0
@@ -248,13 +250,48 @@ def _is_object(value: object) -> bool:
     return isinstance(value, dict)
 
 
+def _is_word(value: object) -> bool:
+    return isinstance(value, str)
+
+
+def _is_integer(value: object) -> bool:
+    return type(value) is int and -(2**63) <= value < 2**63
+
+
+# What each field of a call may be. A model server may take another type for something else: it
+# streams for `"stream": 1`, which this server would not count as a stream.
+_IS: Final[dict[str, Callable[[Any], bool]]] = {
+    "messages": lambda value: isinstance(value, list),
+    "yes_no": lambda value: isinstance(value, bool),
+    "integer": _is_integer,
+    "number": lambda value: isinstance(value, float) or _is_integer(value),
+    "word": _is_word,
+    "words": lambda value: (
+        _is_word(value) or (isinstance(value, list) and all(map(_is_word, value)))
+    ),
+    "choice": lambda value: _is_word(value) or _is_object(value),
+    "object": _is_object,
+    "objects": lambda value: isinstance(value, list) and all(map(_is_object, value)),
+}
+_FIELDS: Final = {name: _IS[kind] for kind, names in _CALL["fields"].items() for name in names}
+
+
+def _can_be_sent(call: dict[str, Any]) -> bool:
+    """Whether each number of it is finite and each letter whole."""
+    try:
+        json.dumps(call, ensure_ascii=False, allow_nan=False).encode()
+    except ValueError:
+        return False
+    return True
+
+
 def _is_part(part: object) -> bool:
     """Whether it is a text, or a picture that is here itself."""
     match part:
         case {"type": "text", "text": str(), **more}:
             return not more
         case {"type": "image_url", "image_url": {"url": str(url), **beside}, **more}:
-            return url.startswith("data:image/") and not beside and not more
+            return bool(_PICTURE.match(url)) and not beside and not more
         case _:
             return False
 
@@ -378,15 +415,15 @@ class Gateway:
     def prepared(self, body: dict[str, Any]) -> dict[str, Any] | None:
         """The call as it goes to Strata: the owner's model, nothing set of Strata, a capped reply.
 
-        None when it is no chat completion at all, or holds what the model server might open.
+        None when it is no chat completion at all, or holds what the model server might open or
+        take for something else.
         """
-        messages = _messages(body.get("messages"))
-        if messages is None:
+        sent = {name: body[name] for name in _FIELDS if body.get(name) is not None}
+        messages = _messages(sent.get("messages"))
+        if messages is None or not all(_FIELDS[name](value) for name, value in sent.items()):
             return None
-        sent = {name: body[name] for name in _CALL["fields"] if name in body}
         sent["messages"] = messages
-        if (chosen := sent.get("chat_template_kwargs")) is not None:
-            known = chosen if isinstance(chosen, dict) else {}
+        if (known := sent.get("chat_template_kwargs")) is not None:
             fields = _CALL["template_fields"]
             sent["chat_template_kwargs"] = {
                 name: known[name] for name in fields if isinstance(known.get(name), bool)
@@ -404,7 +441,7 @@ class Gateway:
                 sent[key] = cap
         if sent.get("stream") is True:
             sent["stream_options"] = {"include_usage": True}
-        return sent
+        return sent if _can_be_sent(sent) else None
 
     def _complete(self, exchange: CompletionExchange, computer: Computer, used: Usage) -> None:
         try:
@@ -475,20 +512,22 @@ class Gateway:
                 (("Retry-After", str(BUSY_RETRY_S)), ("Jarvis-Dispatch", "not-started")),
             )
             return
-        except ModelError, OSError:
+        except (ModelError, OSError) as exc:
             LOG.warning("a gateway call could not reach the model server")
+            if isinstance(exc, RelayError):  # it was sent, and may have been worked on
+                count(_counted_guess(body, 0))
             exchange.answer(HTTPStatus.BAD_GATEWAY, error(TEXTS["model_silent"], "upstream"))
             return
         if not self._passed(exchange, answer):
             return
-        try:
-            reply = json.loads(content)
-            usage = reply.get("usage")
-        except ValueError, AttributeError:
-            usage = None
-        else:
-            content = _unnamed(reply).encode()
+        reply = _parse_event(content)
+        usage = None if reply is None else reply.get("usage")
         count(Spent.from_usage(usage) if usage is not None else _counted_guess(body, 0))
+        if reply is None:  # nobody knows what it says, such as the model's real name
+            LOG.warning("the model server answered a gateway call with no answer of a model")
+            exchange.answer(HTTPStatus.BAD_GATEWAY, error(TEXTS["model_failed"], "upstream"))
+            return
+        content = _unnamed(reply).encode()
         exchange.head(answer.status, extra, length=len(content))
         exchange.write(content)
 
@@ -592,8 +631,8 @@ def _pass_on(exchange: CompletionExchange, answer: Relayed, tally: _Tally) -> No
         exchange.chunk(shown.encode() + b"\n")
 
 
-def _parse_event(data: str) -> dict[str, Any] | None:
-    """Read one SSE JSON object; None when it is none."""
+def _parse_event(data: str | bytes) -> dict[str, Any] | None:
+    """Read one JSON object of the model server; None when it is none."""
     try:
         event = json.loads(data)
     except ValueError, RecursionError:

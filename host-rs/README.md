@@ -93,6 +93,10 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-pc/src/pattern.rs`, `plaintext.rs` | Python's regular expressions, and which files are text |
 | `tools-pc/src/workspace.rs`, `found.rs` | Why the workspace cannot be written in, and what a result holds |
 | `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
+| `reports/src/lib.rs` | A report or plan as fields: its limits, its page, and what a page was made from ([ADR 0085](../docs/adr/0085-artifacts-are-filled-templates.md)). No tool uses it yet. |
+| `reports/src/page.rs`, `style.css`, `script.js`, `icons.rs` | The page around the sections. The servers allow the script by its hash. |
+| `reports/src/markdown.rs`, `code.rs`, `chart.rs`, `html.rs` | A section's Markdown, code in colour, charts, and text that cannot become markup |
+| `reports/examples/page.rs` | Writes the page of a JSON file, for looking at a change of the design |
 | `system/src/scope.rs` | A program in a systemd scope: its time, its output and its end |
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
 | `system/src/workspace.rs` | Whether Jarvis's folder among the user's files is safe to write in |
@@ -111,8 +115,8 @@ The program `jarvis-ctl`, behind the command `jarvisctl`. Nothing starts it that
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
   the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent, Python), `logs` of the
-  journal and the log files, and `status` while the voice service runs. For every other line, for a log line or setting that Python may read otherwise, and
-  when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
+  journal and the log files, and `status` with a model server on this computer. For every other line, for a log line, setting or answer
+  that Python may read otherwise, and when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
 - `jarvis-ctl settings check` takes the text of a `config.toml` on its standard input and prints every setting as JSON, or
   why the file is refused and which keys are wrong. The long-running Python programs compare that with their own reading when they start
   ([ADR 0081](../docs/adr/0081-one-definition-of-the-settings.md), `settingscheck.py`).
@@ -121,7 +125,8 @@ The program `jarvis-ctl`, behind the command `jarvisctl`. Nothing starts it that
 |---|---|
 | `ctl/src/door.rs` | Which commands it answers, and the way to Python |
 | `ctl/src/line.rs`, `help.rs`, `wrap.rs` | The command line, and its help laid out as `argparse` and `textwrap` do it |
-| `ctl/src/logs.rs`, `journal.rs`, `status.rs` | `jarvisctl logs` on the log files and on the journal, and `status` of a running service |
+| `ctl/src/logs.rs`, `journal.rs`, `status.rs` | `jarvisctl logs` on the log files and on the journal, and `status` |
+| `ctl/src/strata.rs`, `performance.rs` | What the model server says of its model and of its last request |
 | `settings/src/definition.rs` | `contracts/settings.json` as types |
 | `settings/src/check.rs` | A file held against it: types, limits, defaults |
 | `settings/src/rules.rs`, `address.rs` | The rules that are code, by their name in the contract |
@@ -184,6 +189,7 @@ uv run pytest tests/test_spotify_program.py
 uv run pytest -p rust_media_plugin tests/test_media_download.py tests/test_media_watch.py
 uv run pytest -p rust_pc_plugin tests/test_pc_files.py tests/test_workspace.py
 uv run pytest tests/test_rustfiles_program.py
+uv run python tools/engine_tests.py
 ~~~
 
 The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify,
@@ -191,6 +197,13 @@ the media tools and the file tools with `jarvis-tools` doing the work. `test_spo
 moments. `test_rustfiles_program.py` stops the program with a write and lets it go on later. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
 (`tests/test_spotify_cases.py`), and `contracts/cases/web_*.json` holds what both languages must do with addresses,
 redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py` run it.
-`contracts/cases/sources.json` holds the digest to one rule in both. The `Host programs` workflow
+`contracts/cases/sources.json` holds the digest to one rule in both.
+
+`tools/engine_tests.py` runs every test of the Python agent with `jarvis-engine` working out the requests
+(`tests/on_engine.py`), in four parts side by side. `tests/on_engine_differs.json` names the tests where the engine is
+meant to do something else, with the reason and the tests that cover what it does. Those have to fail here, so take a
+test off the list once it passes.
+
+The `Host programs` workflow
 (`.github/workflows/host-programs.yml`) runs both, the first on every test file that starts a server. The `Rust
 advisories` workflow looks up known vulnerabilities in the locked crates, as `tools/check.sh` does with `cargo-deny`.

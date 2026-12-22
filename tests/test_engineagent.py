@@ -11,7 +11,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 import first_audio
 import pytest
@@ -21,7 +21,7 @@ from webchat_engine import PROGRAM, called, require_engine, said
 from jarvis import paths
 from jarvis.agent import Hooks, Limits, Steer
 from jarvis.agent.claims import model_failure
-from jarvis.agent.constants import LOST, NO_ACTION, STOPPED_REPLY, TOO_LONG
+from jarvis.agent.constants import LOST, NO_ACTION, NO_ENGINE, STOPPED_REPLY, TOO_LONG
 from jarvis.audit import AuditLog
 from jarvis.config import EFFORTS, AgentConfig, Config
 from jarvis.longterm.store import MemoryStore
@@ -307,6 +307,30 @@ def test_a_stopped_request_says_what_it_did_and_leaves_the_engine_free() -> None
     assert agent.engine.pid == pid
 
 
+def test_a_reply_stopped_half_way_keeps_the_mark_of_outside_text_it_may_repeat() -> None:
+    heard: list[str] = []
+
+    class Talks(Model):
+        """Its third answer is stopped after one sentence, as a server's is."""
+
+        @override
+        def chat(self, messages: Any, tools: Any, **more: Any) -> dict[str, Any]:
+            if len(self.answers) > 1:
+                return super().chat(messages, tools, **more)
+            more["on_delta"](Delta("They are a band. They come from"))
+            return _never(more["cancelled"])
+
+    model = Talks([called("look"), said("Found it."), {}])
+    agent, _ = _agent(model, _op("look", lambda _args: Result("A band of Leeds.", Origin.WEB)))
+    agent.handle("find them", Hooks())
+
+    hooks = Hooks(speak=heard.append, cancelled=lambda: bool(heard))
+    assert agent.handle("who are they?", hooks) == "They are a band."
+
+    read, stopped = agent.memory.turns
+    assert (read.outside, stopped.outside) == ("web", "memory")  # also once `read` is forgotten
+
+
 def test_the_next_request_reads_what_a_tool_did_after_the_stop() -> None:
     stopped = threading.Event()
 
@@ -555,25 +579,28 @@ def _editor(engine: str, mode: Mode) -> Any:  # ruff: ignore[any-type] - either 
 
 
 def test_the_engine_answers_only_where_it_is_chosen() -> None:
-    assert not isinstance(app.build(_config()).agent, EngineAgent)
+    assert not isinstance(app.build(_config(engine="python")).agent, EngineAgent)
 
-    chosen = _config(engine="rust", engine_program=str(PROGRAM))
+    chosen = _config(engine_program=str(PROGRAM))
     assert isinstance(app.build(chosen).agent, EngineAgent)
     assert not isinstance(app.build(chosen, via=WEB_VIA).agent, EngineAgent)
 
 
-def test_an_engine_that_cannot_be_used_leaves_python_answering(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+def test_nobody_answers_for_an_engine_that_cannot_be_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    missing = _config(engine="rust", engine_program=str(tmp_path / "none"))
+    _serves(monkeypatch, Model([]))
+    missing = _config(engine_program=str(tmp_path / "none"))
 
-    assert not isinstance(app.build(missing).agent, EngineAgent)
+    assert app.build(missing).agent.handle("hello", Hooks()) == NO_ENGINE
 
-    assert "The Rust engine does not answer" in caplog.text
-    _, [note] = doctor.agent_program_check(missing)
-    assert note.startswith("note the Rust engine for your requests: ")
-    assert note.endswith("so Python does this")
-    assert doctor.agent_program_check(_config()) == ([], [])
+    [(ready, what, fix)], notes = doctor.agent_program_check(missing)
+    assert not ready
+    assert not notes
+    assert what.startswith("the Rust engine for your requests: there is no program at ")
+    assert what.endswith("so Jarvis answers none of them")
+    assert "jarvisctl update --apply" in fix
+    assert doctor.agent_program_check(_config(engine="python")) == ([], [])
 
 
 @pytest.mark.parametrize(

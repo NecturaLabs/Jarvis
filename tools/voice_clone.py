@@ -26,6 +26,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import re
 import sys
 from pathlib import Path
@@ -133,6 +134,19 @@ def _voice_file(data_dir: Path, name: str, engine: str = "bluetts") -> Path:
         raise CloneError(msg)
     suffix = ".npz" if engine == "pockettts" else ".json"
     return data_dir / CLONED / f"{name}{suffix}"
+
+
+def _new_voice(data_dir: Path, name: str, engine: str = "bluetts") -> Path:
+    """Return the file of a voice to make; one that is there is never written over.
+
+    Raises:
+        CloneError: there is a voice of that name, or a link that leads nowhere.
+    """
+    target = _voice_file(data_dir, name, engine)
+    if os.path.lexists(target):
+        msg = f"voice already exists: {name}"
+        raise CloneError(msg)
+    return target
 
 
 def _resolve_voice(data_dir: Path, name: str, engine: str | None) -> tuple[Path, str]:
@@ -279,7 +293,7 @@ def _build_pocket(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ig
     """Make a Pocket TTS `.npz` voice from recordings and save it."""
     from jarvis_host import pockettts
 
-    target = _voice_file(data_dir, args.name, "pockettts")
+    target = _new_voice(data_dir, args.name, "pockettts")
     detector = _detector(args, data_dir)
     _needs(
         data_dir,
@@ -370,6 +384,7 @@ def _build_pocket(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ig
         meta["referee"] = round(mark.referee, 4)
         meta["natural"] = round(mark.natural, 3)
     private_folder(target.parent)
+    _new_voice(data_dir, args.name, "pockettts")  # the build took a while
     pockettts.save_voice_npz(target, emb, meta)
     print(
         f"wrote {target}, clips used: {len(used)} ({emb.shape[1]} frames, gain_db={gain_db:+.2f})"
@@ -413,7 +428,7 @@ def build(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignore[too
     if args.engine == "pockettts":
         _build_pocket(args, data_dir)
         return
-    target = _voice_file(data_dir, args.name)
+    target = _new_voice(data_dir, args.name)
     detector = _detector(args, data_dir)
     _needs(
         data_dir,
@@ -512,6 +527,7 @@ def build(args: argparse.Namespace, data_dir: Path) -> None:  # ruff: ignore[too
     saved["speech_only"] = args.speech_only
     saved["clean_keep"] = 1.0 if args.no_clean else args.clean_keep
     private_folder(target.parent)
+    _new_voice(data_dir, args.name)  # the build took a while
     write_private(target, json.dumps(saved))
     print(f"wrote {target}, clips used: {len(used)} (gain_db={gain_db:+.2f})")
 
@@ -539,10 +555,7 @@ def tune(args: argparse.Namespace, data_dir: Path) -> None:
     from jarvis_host import pockettts
 
     source = _voice_file(data_dir, args.name, "pockettts")
-    target = _voice_file(data_dir, args.output, "pockettts")
-    if target.exists():
-        msg = f"voice already exists: {args.output}"
-        raise CloneError(msg)
+    target = _new_voice(data_dir, args.output, "pockettts")
     emb, meta = pockettts.load_voice_npz(source)
     previous = meta.get("source_sha256", [])
     if not isinstance(previous, list) or not all(isinstance(item, str) for item in previous):

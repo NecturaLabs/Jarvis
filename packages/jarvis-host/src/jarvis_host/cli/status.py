@@ -5,7 +5,7 @@ import json
 import sys
 from typing import TYPE_CHECKING
 
-from jarvis import config, paths, profiles
+from jarvis import config, contract, paths, profiles
 from jarvis.audit import AuditLog
 from jarvis_host import control, modes, ramguard, services
 from jarvis_host.app import voice_busy, with_remote_metadata
@@ -136,10 +136,7 @@ def cmd_model(args: argparse.Namespace) -> int:
 
 
 # How a model server that cannot be reached is named to the owner.
-_MODEL_SHOWN = {
-    "unreachable": "server unreachable",
-    "missing": "file missing (is its drive mounted?)",
-}
+_MODEL_SHOWN: dict[str, str] = contract.jarvisctl()["no_model"]
 
 
 def cmd_status(args: argparse.Namespace) -> int:

@@ -5,20 +5,24 @@ by name, the environment the installer synced and the `jarvisctl` command link i
 from before the record falls back on the names Jarvis installs under and the installer's default
 checkout, each printed before it goes.
 
+The environment goes only when all that is in it came with Jarvis. A file that no package lists,
+that Python did not compile and that `uv` does not make is somebody's own, and then all of it stays.
+That is looked at before anything is stopped and once more right before it goes.
+
 Nothing here deletes the settings, a model, a voice or the owner's data (memory, transcripts,
 recordings, the audit log, keys), whatever is asked: the end of the command says where they are, for
 a person to delete by hand. Never touched either: the source checkout, the workspace and Strata.
 """
 
-import json
+import csv
+import os
 import re
-import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jarvis import cliout, config, paths
+from jarvis import cliout, config, contract, paths
 from jarvis_host import installed, services, update
 from jarvis_host.cli.units import RUNNING, reset_failed, systemctl, unit_state
 from jarvis_host.pc.workspace import workspace_path
@@ -30,11 +34,9 @@ if TYPE_CHECKING:
 # Stopped in this order: the timer before the update it starts, the voice before its model server.
 UNITS = (update.TIMER, update.JOB, JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT)
 CONFIRM = "yes"
-# What `uv` and packages make at the top of an environment. Anything else there is somebody's own.
-VENV_FOLDERS = frozenset({"bin", "lib", "lib64", "include", "share", "etc"})
-VENV_FILES = frozenset(
-    {"pyvenv.cfg", ".gitignore", ".lock", "CACHEDIR.TAG", "CMakeLists.txt", "COPYING"}
-)
+VENV_MARK = "pyvenv.cfg"  # what makes a folder a Python environment
+# What `uv` makes in an environment, beside the files of the packages.
+UV_FILE = re.compile(contract.SERVICES["uv_files"])
 # Options of earlier releases that deleted these (`contracts/jarvisctl.json` has them hidden).
 OLD_OPTIONS = ("config", "data", "models")
 
@@ -54,6 +56,8 @@ class Plan:
     keep: list[tuple[Path, str]] = field(default_factory=list[tuple[Path, str]])
     notes: list[str] = field(default_factory=list[str])
     left: list[tuple[str, Path]] = field(default_factory=list[tuple[str, Path]])  # the last lines
+    venv: Path | None = None  # when it goes
+    link: tuple[Path, Path] | None = None  # when it goes, with the environment it must lead into
 
 
 def _exists(path: Path) -> bool:
@@ -100,6 +104,76 @@ def _venv(record: installed.Installed | None, notes: list[str]) -> Path | None:
         notes.append(said("gone_no_venv", path=candidate))
         return None
     return candidate
+
+
+def _raise(error: OSError) -> None:
+    raise error
+
+
+def _of_packages(venv: Path) -> set[str]:
+    """Return the files in `venv` that its packages list as theirs, as they are named from there.
+
+    A list that cannot be read raises `OSError` or `ValueError`.
+    """
+    found: set[str] = set()
+    for packages in venv.glob("lib/python3*/site-packages"):
+        place = packages.relative_to(venv)
+        for package in packages.iterdir():  # `glob` would pass over a folder it cannot read
+            listed = package / "RECORD"
+            if package.name.endswith(".dist-info") and os.path.lexists(listed):
+                with listed.open(encoding="utf-8", newline="") as rows:
+                    names = [row[0] for row in csv.reader(rows) if row]
+                found.update(os.path.normpath(place / name) for name in names)
+    return found
+
+
+def _is_ours(name: str, packaged: set[str]) -> bool:
+    return name in packaged or name.endswith(".pyc") or UV_FILE.fullmatch(name) is not None
+
+
+def _why_it_stays(venv: Path) -> str:
+    """Return why the environment `venv` must not go, or "" when all that is in it is Jarvis's.
+
+    No link in it is followed. One that nothing lists is somebody's own, too.
+    """
+    if venv.is_symlink() or not (venv / VENV_MARK).is_file():
+        return said("venv_changed")
+    try:
+        packaged = _of_packages(venv)
+        for folder, folders, files in venv.walk(on_error=_raise):
+            folders.sort()  # so that the same file is named each time
+            for file in sorted(files):
+                name = str((folder / file).relative_to(venv))
+                if not _is_ours(name, packaged):
+                    return said("venv_own_file", file=repr(name))
+    except (OSError, ValueError, csv.Error) as exc:
+        return said("venv_unread", why=exc)
+    return ""
+
+
+def _delete_environment(venv: Path) -> None:
+    """Delete what is Jarvis's in `venv`, and then the folders that are empty.
+
+    So a file that somebody puts there meanwhile stays, with its folder. `pyvenv.cfg` goes last, and
+    only when nothing else is left: without it a second run would not know what this is.
+
+    Raises:
+        OSError: something in it is somebody's own, or cannot be deleted.
+    """
+    if why := _why_it_stays(venv):
+        raise OSError(why)
+    packaged = _of_packages(venv)
+    for folder, _folders, files in venv.walk(top_down=False, on_error=_raise):
+        for path in [folder / file for file in sorted(files)]:
+            name = str(path.relative_to(venv))
+            if name != VENV_MARK and _is_ours(name, packaged):
+                path.unlink()
+        if folder != venv:
+            folder.rmdir()
+    if [path.name for path in venv.iterdir()] != [VENV_MARK]:
+        raise OSError(said("venv_filled"))
+    (venv / VENV_MARK).unlink()
+    venv.rmdir()
 
 
 def _points_into(link: Path, folder: Path) -> bool:
@@ -154,7 +228,8 @@ def build_plan() -> Plan:
     venv = _venv(record, notes)
     if Path(sys.prefix).name == ".venv" and venv != Path(sys.prefix):
         notes.append(said("gone_runs_from", path=sys.prefix))
-    if (link := _link(record, notes)) is not None:
+    if (link := _link(record, notes)) is not None and record is not None and record.venv:
+        plan.link = (link, record.venv)
         plan.remove.append((link, "the jarvisctl command link"))
     plan.left = _owners(cfg)
     plan.keep = [(path, what) for what, path in plan.left]
@@ -163,64 +238,15 @@ def build_plan() -> Plan:
     for checkout in dict.fromkeys(p.parent for p in (venv, default_checkout() / ".venv") if p):
         if (checkout / ".git").exists():
             plan.keep.append((checkout, said("keeps_checkout")))
-    if venv is not None and (why := _may_hold_own_files(venv, cfg)):
+    if venv is not None and (why := _why_it_stays(venv)):
         notes.append(said("gone_venv_stays", path=venv, why=why))
         return plan  # the record stays too, for a second run
     if venv is not None:
+        plan.venv = venv
         plan.remove.append((venv, "Jarvis's Python environment"))
     if _exists(installed.record_file()):
         plan.remove.append((installed.record_file(), "the install record"))
     return plan
-
-
-def _may_hold_own_files(venv: Path, cfg: config.Config | None) -> str:
-    """Return why the owner's files may be in the environment, or "" when nothing says so."""
-    if cfg is None:
-        return said("venv_unknown")
-    if why := _named_in(venv.resolve(), cfg):
-        return why
-    try:
-        parts = sorted(venv.iterdir())
-    except OSError as exc:
-        return str(exc)
-    for path in parts:
-        usual = VENV_FOLDERS if path.is_dir() else VENV_FILES
-        if not path.is_symlink() and path.name not in usual:
-            return said("venv_other_part", part=path.name)
-    return ""
-
-
-def _named_in(place: Path, cfg: config.Config) -> str:
-    """Return why the settings or a run config may name something in `place`, or ""."""
-    kept = (
-        cfg.data_dir,
-        workspace_path(cfg.files, Path.home()),
-        paths.config_dir(),
-        paths.state_dir(),
-    )
-    if any(path.resolve().is_relative_to(place) for path in kept):
-        return said("venv_holds_own")
-    named: list[object] = [cfg.model_dump(mode="json")]
-    for run in (cfg.strata.run_config, cfg.strata.coding_run_config):
-        if run == Path():
-            continue
-        try:
-            named.append(json.loads(run.read_text(encoding="utf-8")))
-        except OSError, ValueError, RecursionError:
-            return said("venv_run_unknown", path=run)
-    if any(_names_a_part_of(place, value) for value in named):
-        return said("venv_holds_own")
-    return ""
-
-
-def _names_a_part_of(place: Path, value: object) -> bool:
-    """Whether a text in `value`, settings or a run config, has the path of something in `place`."""
-    return any(
-        Path(part).resolve().is_relative_to(place)
-        for text in services.texts_in(value)
-        for part in (text, *re.split(r"[,=]", text))  # `--mmproj=/a`, `/a:0.5,/b:1`
-        if part.startswith("/") and "\0" not in part
-    )
 
 
 def _answer(plan: Plan) -> dict[str, object]:
@@ -280,11 +306,20 @@ def _refused(args: argparse.Namespace) -> int | None:
     return None
 
 
-def _delete(path: Path) -> None:
-    if path.is_symlink() or not path.is_dir():
-        path.unlink(missing_ok=True)
+def _delete(path: Path, plan: Plan) -> None:
+    """Delete one thing of the plan; what was put in its place since the plan was made stays.
+
+    Raises:
+        OSError: it is no longer what the plan says, or cannot be deleted.
+    """
+    if path == plan.venv:
+        _delete_environment(path)
+    elif plan.link and path == plan.link[0] and _exists(path):
+        if not path.is_symlink() or not _points_into(*plan.link):
+            raise OSError(said("link_changed"))
+        path.unlink()
     else:
-        shutil.rmtree(path)
+        path.unlink(missing_ok=True)
 
 
 def _run(plan: Plan, answer: dict[str, object]) -> list[dict[str, str]]:
@@ -308,7 +343,7 @@ def _run(plan: Plan, answer: dict[str, object]) -> list[dict[str, str]]:
         if path == installed.record_file() and failed:
             continue  # kept, so a second run knows what is left
         try:
-            _delete(path)
+            _delete(path, plan)
         except OSError as exc:
             failed.append({"what": str(path), "why": str(exc)})
             continue

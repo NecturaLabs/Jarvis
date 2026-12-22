@@ -34,6 +34,8 @@ const MAX_FOCUS_CHARS: usize = jarvis_contracts::LIMITS
 const SUMMARY_ARG_CHARS: usize = 300;
 const SUMMARY_RESULT_CHARS: usize = 700;
 const SUMMARY_NOTE_CHARS: usize = 600;
+/// The arguments of an action no summary covers, and as much of its result.
+const ACTION_CHARS: usize = 160;
 
 fn summary_system(words: usize, stricter: bool) -> String {
     let extra = if stricter {
@@ -204,6 +206,44 @@ pub(super) fn format_work_lines(work: &[Value], result_chars: usize) -> Vec<Stri
             }
         } else if !trimmed.is_empty() {
             lines.push(format!("note: {}", excerpt(trimmed, SUMMARY_NOTE_CHARS)));
+        }
+    }
+    lines
+}
+
+/// Each action in the work on a line of its own, with what came of it.
+pub(super) fn action_lines(work: &[Value], acts: impl Fn(&str) -> bool) -> Vec<String> {
+    let line = |text: &str, limit: usize| {
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        excerpt(&words, limit)
+    };
+    let mut lines = Vec::new();
+    for (at, item) in work.iter().enumerate() {
+        for call in item["tool_calls"].as_array().into_iter().flatten() {
+            let name = call["function"]["name"].as_str().unwrap_or("tool");
+            if !acts(name) {
+                continue;
+            }
+            // Ids can come again in another step.
+            let result = work[at + 1..]
+                .iter()
+                .take_while(|row| !has_calls(row))
+                .find(|row| row["role"] == "tool" && row["tool_call_id"] == call["id"])
+                .and_then(|row| row["content"].as_str())
+                .unwrap_or("not known");
+            // What stands for the work is data as a whole.
+            let result = result
+                .strip_prefix("<data origin=\"")
+                .and_then(|rest| rest.split_once('>'))
+                .map_or(result, |(_, inner)| {
+                    inner.strip_suffix("</data>").unwrap_or(inner)
+                });
+            let args = call["function"]["arguments"].as_str().unwrap_or("");
+            lines.push(format!(
+                "- call {name}({}), result: {}",
+                line(args, ACTION_CHARS),
+                line(result, ACTION_CHARS)
+            ));
         }
     }
     lines
