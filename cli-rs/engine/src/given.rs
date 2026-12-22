@@ -48,6 +48,10 @@ pub struct Definition {
     /// outside came in it runs only if the user said it or the request did it before.
     #[serde(default)]
     pub by_effect: bool,
+    /// The other side compares every call itself with all that the request read, and refuses or runs
+    /// it. The engine then neither refuses one for text from outside nor asks for it.
+    #[serde(default)]
+    pub checked: bool,
     /// Amounts: a number past either end of its range is no mistake, and the other side brings it to
     /// that end.
     #[serde(default)]
@@ -283,6 +287,7 @@ fn entry(name: &str, definition: Definition) -> Result<Value, String> {
         "targets":definition.targets,"verbatim":definition.verbatim,"origin":definition.origin,
         "concurrent":definition.concurrent,"narrated":definition.narrated,
         "partial":definition.partial,"alone":definition.alone,"cut":definition.cut,
+        "checked":definition.checked,
         "by_effect":definition.by_effect,"later":definition.later}),
     )
 }

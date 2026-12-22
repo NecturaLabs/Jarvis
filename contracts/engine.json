@@ -59,7 +59,7 @@
               "narrated": true,
               "partial": false,
               "alone": null, "cut": null,
-              "by_effect": false, "clamped": [],
+              "by_effect": false, "checked": false, "clamped": [],
               "later": {
                 "argument": "query",
                 "when": {

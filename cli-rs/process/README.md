@@ -152,6 +152,8 @@ process cannot start with its arguments, plain text after the line says why and 
 - **`acted: true`** in the result of a defined tool that failed says that it changed something all the same, so a look-up may be made again.
 - **`retry: true`** in the result of a defined tool says that the call never ran and may be made once more as it is, such as one you only
   wanted the model to think about again.
+- **`checked: true`** in a definition says that you compare every call of it with all that the request read, and refuse or run it yourself.
+  The engine then refuses none for text from outside, and asks nobody.
 - **Once text from outside came in**, a picture included, an action needs more than an unnamed target. `by_effect` marks one whose effect
   is all there is to compare, such as turning the computer off: it runs only if the user said its numbers and choices, or the request did
   the same before that text came. Without arguments it has nothing to compare and runs, so guard such a tool yourself. In a request that
