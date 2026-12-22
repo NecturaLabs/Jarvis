@@ -69,6 +69,57 @@ def test_one_request_has_only_so_many_questions(monkeypatch: pytest.MonkeyPatch)
     assert len(model.judged) == webfilter.MOST_QUESTIONS
 
 
+def _bad(sent: list[str]) -> str:
+    return "refuse" if any("bad" in text for text in sent) else "allow"
+
+
+@pytest.mark.parametrize(
+    ("asked", "first", "again"),
+    [
+        (["a"], 1, 0),
+        (["a", "b", "c"], 1, 0),
+        (["bad"], 1, 1),
+        (["a", "bad", "c"], 4, 1),
+        (["bad"] * 8, 9, 8),
+    ],
+)
+def test_the_second_look_comes_only_after_a_refusal_and_each_look_counts(
+    monkeypatch: pytest.MonkeyPatch, asked: list[str], first: int, again: int
+) -> None:
+    model = ListModel([], refuses=_bad)
+    judge = _judge(monkeypatch, model)
+    answers = judge.links([f"{PAGE}/{word}" for word in asked])
+    assert [bool(why) for why in answers] == ["bad" in word for word in asked]
+    assert (len(model.judged), len(model.looked_again)) == (first, again)
+    assert judge.looks == first + again
+
+
+def test_what_the_model_is_asked_has_an_end_within_one_question(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(webfilter, "MOST_QUESTIONS", 5)
+    model = ListModel([], refuses=_bad, second=lambda _sent: "allow")
+    judge = _judge(monkeypatch, model)
+    # Together, then the first two alone and again: then nothing is left for the third.
+    assert judge.links([f"{PAGE}/bad{n}" for n in range(3)]) == ["", "", webfilter.TOO_MANY.text]
+    assert len(model.judged) + len(model.looked_again) == 5
+    assert judge.refusal([HERONS]) == [None]  # what a call names is not among these
+
+
+def test_a_refusal_holds_where_no_second_look_is_left(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(webfilter, "MOST_QUESTIONS", 1)
+    model = ListModel([], refuses=_bad, second=lambda _sent: "allow")
+    assert _judge(monkeypatch, model).links([f"{PAGE}/bad"]) == [REFUSED]
+    assert not model.looked_again
+
+
+def test_addresses_without_a_site_count_each_on_their_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    judge = _judge(monkeypatch, ListModel([]))
+    for number in range(webfilter.MOST_SITES):
+        assert judge.links([f"blob:{number}"]) == [""]
+    assert judge.links(["blob:more"]) == [webfilter.TOO_MANY.text]
+
+
 def test_every_road_is_shut_where_nobody_judges() -> None:
     ran: list[str] = []
 

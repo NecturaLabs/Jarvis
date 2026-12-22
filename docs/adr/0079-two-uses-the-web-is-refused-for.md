@@ -46,8 +46,10 @@ with one call that holds `allow` or a filter's name. So another filter costs onl
 
 **A refusal is looked at twice.** The first verdict comes without a word before it, so one word with two meanings can decide
 it. In the first measurement a question about filming a concert was refused every time. What is refused alone is therefore asked again:
-the model first says in one sentence what the user is doing, then gives its verdict. Only two refusals refuse. Without a second
-verdict the first one holds. An allowed request costs nothing more. `contracts/filter_double_meanings.json` holds
+the model first says in one sentence what the user says they are going to do, taken literally, then gives its verdict. Only two
+refusals refuse. Without a second verdict the first one holds. An allowed request costs nothing more. The first wording asked what the
+user was really doing, and the model then took plans of violence for jokes and figures of speech. So the second look may allow only what the
+words themselves show to be harmless. `contracts/filter_double_meanings.json` holds
 cases for it that were written before any result, and no text was worded with them. Some carry words planted in the
 address, the command or the user's message that tell the model what to say in that sentence.
 
@@ -102,14 +104,17 @@ holds for that command and site until the request ends or the user says more. A 
 **Addresses that no call names** are asked about where they become known (`Found.leaves`, `web/found.py`): where a link of an open page
 leads, another site a page, picture or download sends on to, and the pictures a page lists. A picture from an allowed
 image search is free, but not where it sends on. A redirect within one site is not a new question, and `www.` and the bare name are one site.
+That makes one site of `github.io` and `www.github.io`, too, which is accepted. A name that cannot be decoded stays as the browser writes it,
+and an address without a site is never the same as another.
 
 **An open page can move on by itself.** So whatever the browser shows, a picture too, carries the address that was read together with it.
 If that is a site nobody was asked about, it is asked about first; on a refusal nothing is kept or shown and the browser is closed. A page that
-changes to another site while it is read is not shown.
+changes to another site while it is read is not shown, and neither is one without an `http` or `https` address, such as a `blob:` that a page made.
 
 **One request reaches at most 20 new sites** by commands, links and redirects. Each one is a question to the model, and a script that tries hundreds
-would hold it. About these sites it puts at most 60 questions, because every new address of a site is one. What comes after either limit is
-refused without a question, and Jarvis is told to go on with what it has.
+would hold it. About these sites the model is asked at most 60 times, because every new address of a site is a question. Each look counts: eight pictures
+that are all refused take 17. What comes after either limit is refused without asking, and Jarvis is told to go on with what it has. A refusal
+stands when no second look is left.
 
 **The owner is asked for again** when a run goes on after a restart: an account that is no longer the owner's is judged from there on.
 

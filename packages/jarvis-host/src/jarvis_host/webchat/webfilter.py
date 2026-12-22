@@ -36,7 +36,9 @@ log = logging.getLogger(__name__)
 PROGRAM_S: Final = 10.0  # for the program, which asks nobody
 CHECK_S: Final = 20.0  # for the model, once it is this request's turn
 MOST_SITES: Final = 20  # new sites judged for one request: nobody's command holds the model
-MOST_QUESTIONS: Final = 60  # about the addresses of these sites, and the commands that contact them
+# What the model is asked about addresses on these sites and commands that contact them, each look
+# counted: a refusal among eight pictures takes more than one.
+MOST_QUESTIONS: Final = 60
 TEXTS: Final = contract.TEXTS["filter"]
 NO_WEB: Final[str] = TEXTS["no_web"]
 
@@ -57,6 +59,7 @@ class Leaving:
 
     about_to: str
     sends: str
+    met: bool = False  # on the way: no call named it, so only so many are asked about
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,29 +169,38 @@ class Judge:
     off: Callable[[], Sequence[str]] = lambda: ()  # the filters switched off
     cancelled: Callable[[], bool] = lambda: False
     _sites: set[str] = field(default_factory=set[str])  # judged so far, by links and commands
-    _questions: int = 0  # put about them
+    looks: int = 0  # the model was asked for about them
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def links(self, addresses: Sequence[str]) -> list[str]:
         """Return for each address that no call named why it may not be reached, or ""."""
-        if not self._counted([one_site(address) for address in addresses]):
+        if not self._reaches([one_site(address) or address for address in addresses]):
             return [TOO_MANY.text] * len(addresses)
-        about = [Leaving("open a web page", address) for address in addresses]
+        about = [Leaving("open a web page", address, met=True) for address in addresses]
         return [why.text if why is not None else "" for why in self.several(about)]
 
     def contact(self, host: str, command: str) -> Refusal | None:
         """Return why `command` may not reach `host`. What it sends there is not known."""
-        if not self._counted([host.removeprefix("www.")]):
+        if not self._reaches([host.removeprefix("www.")]):
             return TOO_MANY
-        return self.several([Leaving(f"run a command that contacts {host}", command)])[0]
+        about = Leaving(f"run a command that contacts {host}", command, met=True)
+        return self.several([about])[0]
 
-    def _counted(self, sites: Sequence[str]) -> bool:
-        """Whether one more question about these sites may be put. It then counts."""
+    def _reaches(self, sites: Sequence[str]) -> bool:
+        """Whether the request may still reach these sites. They then count."""
         with self._lock:
             known = self._sites | set(sites)
-            if len(known) > MOST_SITES or self._questions >= MOST_QUESTIONS:
+            if len(known) > MOST_SITES:
                 return False
-            self._sites, self._questions = known, self._questions + 1
+            self._sites = known
+            return True
+
+    def _looks(self) -> bool:
+        """Whether the model may be asked once more about such a site. It then counts."""
+        with self._lock:
+            if self.looks >= MOST_QUESTIONS:
+                return False
+            self.looks += 1
             return True
 
     def several(self, asked: Sequence[Leaving]) -> list[Refusal | None]:
@@ -234,6 +246,8 @@ class Judge:
         name, most = obj(tool.get("function")).get("name"), question.get("max_tokens")
         if not messages or not isinstance(name, str) or type(most) is not int:
             return UNCHECKED
+        if any(one.met for one in asked) and not self._looks():
+            return TOO_MANY
         exact = self.model.config.model_copy(update={"temperature": 0.0})
         try:
             with self.turn():
@@ -249,6 +263,10 @@ class Judge:
             return STOPPED
         except ModelError:
             return UNCHECKED
+        return self._read(message, off)
+
+    def _read(self, message: dict[str, Any], off: list[str]) -> Refusal | None:
+        """Return what the model's answer comes to."""
         verdict = self._told("filter_verdict", message=message, off=off)
         if verdict.get("allowed") is True:
             return None

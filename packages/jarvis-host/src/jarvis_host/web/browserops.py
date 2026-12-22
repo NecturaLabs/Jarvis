@@ -33,7 +33,7 @@ from jarvis_host.web.browser import (
     Element,
     UncertainActionError,
 )
-from jarvis_host.web.found import one_site
+from jarvis_host.web.found import on_one_of, one_site
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -302,7 +302,7 @@ class BrowserOps:
         A page can move on by itself at any time, so whatever is shown comes by here with the
         address it has then. A preview reaches only its own server.
         """
-        if self._preview is None and one_site(address) not in self._allowed:
+        if self._preview is None and not on_one_of(address, self._allowed):
             self._ask(address)
 
     def _reached(self, address: str, *, link: bool) -> View:

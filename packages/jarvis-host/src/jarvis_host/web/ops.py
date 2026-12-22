@@ -66,6 +66,7 @@ from jarvis_host.web.found import (
     Listing,
     NotSentError,
     Numbered,
+    on_one_of,
     one_site,
 )
 from jarvis_host.web.openmeteo import OpenMeteo, Place, WeatherUnavailableError
@@ -378,7 +379,7 @@ class WebOps:
                     if conversation == self._found.conversation:
                         self._found.browser_blocked.append(host)
             raise failed from exc
-        if one_site(page.url) != one_site(url) and (why := self._found.why_not(page.url)):
+        if not on_one_of(page.url, {one_site(url)}) and (why := self._found.why_not(page.url)):
             raise NotSentError(why)
         self._keep(url, page, conversation)
         return page

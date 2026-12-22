@@ -281,16 +281,26 @@ def canonical(url: str) -> str:
     return f"{scheme}://{netloc}{path}{query}"
 
 
+_WRITTEN_HOST = re.compile(
+    r"https?://([a-z0-9._-]+)(?::[0-9]*)?(?:[/?#].*)?", re.IGNORECASE | re.DOTALL | re.ASCII
+)
+
+
 def site_of(url: str) -> str:
     """Return the host `url` reaches, as one spelling of its site, or "" when it has none.
 
     IDNA-decoded as the request itself sends it, so `xn--` and Unicode names and the ideographic
-    and fullwidth dots are one site, in lower case and without a fully qualified name's dot.
+    and fullwidth dots are one site, in lower case and without a fully qualified name's dot. A
+    browser opens names that cannot be decoded (`xn--n3h`), which stay as it writes them: "" would
+    make one site of them all. "" is no site, so it is never the same as another.
     """
     try:
         return httpx.URL(url).host.rstrip(".")
-    except httpx.InvalidURL, ValueError, TypeError:
+    except TypeError:
         return ""
+    except httpx.InvalidURL, ValueError:
+        written = _WRITTEN_HOST.fullmatch(url)
+        return written[1].lower().rstrip(".") if written else ""
 
 
 def check_url(url: str) -> str:

@@ -22,7 +22,7 @@ from jarvis.web.page import Page, PageReader
 from jarvis_host.web.arctic import ArcticShift
 from jarvis_host.web.browser import Shot
 from jarvis_host.web.browserops import BrowserOps
-from jarvis_host.web.found import Found
+from jarvis_host.web.found import Found, NotSentError
 from jarvis_host.web.openmeteo import OpenMeteo
 from jarvis_host.web.ops import Clients, WebOps
 from jarvis_host.web.searxng import Searxng
@@ -236,6 +236,8 @@ def test_the_browser_shows_nothing_of_a_site_that_may_not_be_reached(
 
 
 OTHER = "https://other.example/more"
+# Names a browser opens and httpx cannot decode: a snowman, and an i with a heart.
+SNOWMAN, HEART = "https://xn--n3h.example/", "https://xn--i-7iq.example/"
 
 
 @pytest.mark.parametrize("shot", [(START, AWAY), (AWAY, START), (AWAY, AWAY)])
@@ -267,6 +269,45 @@ def test_a_picture_carries_the_address_the_page_has_now(tmp_path: Path) -> None:
     browser.reset()  # a forgotten conversation keeps no yes
     browser.screenshot({})
     assert net.asked == [OTHER, START, OTHER]
+
+
+def test_a_yes_for_a_name_nobody_can_decode_is_no_yes_for_another(tmp_path: Path) -> None:
+    net, tab = Net(refused=HEART), Tab()
+    browser = _browser(tab, net, shown=PictureCache(tmp_path))
+    browser.open({"url": START})
+    tab.shot = (SNOWMAN, SNOWMAN)
+    for _ in range(2):
+        assert browser.screenshot({}).caption == "Birds · xn--n3h.example"
+    assert net.asked == [SNOWMAN]
+    tab.shot = (SNOWMAN, HEART)
+    with pytest.raises(OperationRefusedError, match=WHY):
+        browser.screenshot({})
+    assert net.asked == [SNOWMAN, HEART]
+    assert tab.closed
+
+
+def test_a_redirect_between_two_such_names_is_asked_about() -> None:
+    net = Net(refused=HEART)
+    refuse = net.found.followed(SNOWMAN, lambda _url: False)
+    assert not refuse(f"{SNOWMAN}more")
+    assert not net.asked
+    with pytest.raises(NotSentError, match=WHY):
+        refuse(HEART)
+    assert net.asked == [HEART]
+
+
+@pytest.mark.parametrize("nowhere", ["blob:https://away.example/1", "about:blank", ""])
+def test_an_address_without_a_site_is_never_known(tmp_path: Path, nowhere: str) -> None:
+    net, tab = Net(), Tab()
+    browser = _browser(tab, net, shown=PictureCache(tmp_path))
+    browser.open({"url": START})
+    tab.shot = (nowhere, START)
+    for _ in range(2):
+        browser.screenshot({})
+    assert net.asked == [nowhere] * 2
+    refuse = net.found.followed(nowhere, lambda _url: False)
+    refuse(nowhere)
+    assert net.asked == [nowhere] * 3
 
 
 def test_what_is_read_on_is_asked_about_when_it_is_another_sites() -> None:

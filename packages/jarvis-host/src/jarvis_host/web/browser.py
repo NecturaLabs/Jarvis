@@ -692,6 +692,7 @@ class Browser:
         ):
             msg = "that address is not a public web address, so it isn't opened"
             raise BrowserError(msg)
+        _web_address(address)
         if site_of(_field(before, "url")) != site_of(address):
             msg = "the page moved on to another site while it was read; open the page you want"
             raise BrowserError(msg)
@@ -1017,7 +1018,7 @@ class Browser:
             return Shot(
                 data,
                 _one_line(_field(rows[-2], "title"), 160),
-                (_field(rows[0], "url"), _field(rows[-1], "url")),
+                (_web_address(_field(rows[0], "url")), _web_address(_field(rows[-1], "url"))),
             )
 
 
@@ -1096,6 +1097,19 @@ def _time_for_batch() -> float:
     request = current_request()
     left = request.time_left() if request is not None else BATCH_LIMIT_S + RESERVE_S
     return min(BATCH_LIMIT_S, left - RESERVE_S)
+
+
+def _web_address(address: str) -> str:
+    """Return the address of an open page, when it is one on the web.
+
+    Raises:
+        BrowserError: a page made it (`blob:`, `data:`) or nothing is open there, so nobody can
+            say whose words it shows.
+    """
+    if not address.lower().startswith(("http://", "https://")):
+        msg = "that page has no web address, so it isn't shown"
+        raise BrowserError(msg)
+    return address
 
 
 def _port(port: int | None, scheme: str) -> int:
