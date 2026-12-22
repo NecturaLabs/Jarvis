@@ -236,6 +236,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Opening a chat that no longer exists in Jarvis Web shows the home page, without a message.
 - When a step is refused or fails, the terminal client's model is told which one, why, and what it may do next. An
   answer that claims more than what worked is corrected with the names of the actions that did not.
 - During maintenance, and when the page cannot reach the server, Jarvis Web shows people who are signed out the

@@ -1259,7 +1259,7 @@ export function App() {
           setChatFailure(null);
           renderLoadedChat(null);
           window.history.replaceState(null, "", "/");
-          setErrorText("This chat no longer exists.");
+          setErrorText(""); // the home page says enough
           return;
         }
         if (!cached && activeChatIdRef.current !== id) {
