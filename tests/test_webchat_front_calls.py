@@ -5,12 +5,14 @@ import json
 import logging
 import re
 import socket
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
@@ -28,7 +30,6 @@ from jarvis_host.webchat.usage import Spent
 
 if TYPE_CHECKING:
     from collections.abc import Generator
-    from pathlib import Path
 
 pytestmark = needs_program
 REAL_NAME = "example4-teacher-v3-30B"
@@ -330,7 +331,7 @@ SENT: list[dict[str, object]] = [
     _call("plain", reasoning_effort=None),
     {
         "messages": [
-            {"role": "user", "content": [{"text": 'é \u2028 😀 \\ "'}]},
+            {"role": "user", "content": [{"type": "text", "text": 'é \u2028 😀 \\ "'}]},
             {"role": "user", "content": "plain"},
         ],
         "x": 1.5,
@@ -366,6 +367,101 @@ def test_the_model_server_is_sent_the_same(pairs: tuple[Pair, Pair]) -> None:
     _alike_on_both(pairs, "said twice", ask(COMPLETIONS, twice), handed_on=False)
     python, rust = (pair.strata.heard for pair in pairs)
     assert rust == python
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_call_names_no_file_or_address_to_the_model_server(
+    pairs: tuple[Pair, Pair], *, stream: bool
+) -> None:
+    """The model server opens those by itself, on the owner's PC."""
+    held = {"type": "image_url", "image_url": {"url": "data:image/png;base64,eA=="}}
+    text = {"type": "text", "text": "Look"}
+    said = {"role": "user", "content": "plain"}
+
+    def body(content: object, **more: object) -> dict[str, object]:
+        messages = [{"role": "user", "content": content}, said]
+        return {"messages": messages, "stream": stream, **more}
+
+    for content in (None, "words", [], [held], [text, held]):
+        _alike_on_both(pairs, repr(content), ask(COMPLETIONS, body(content)), handed_on=False)
+        python, rust = (pair.strata.heard.pop() for pair in pairs)
+        assert rust == python
+        assert rust[2]["messages"][0]["content"] == content
+    for content in ([text, {"type": "image_url", "image_url": {"url": "/home/me/x.png"}}], 5):
+        said_no = _alike_on_both(
+            pairs, repr(content), ask(COMPLETIONS, body(content)), handed_on=False
+        )
+        assert " 400 " in said_no.splitlines()[0]
+    # What is said twice is read in one way by one server and in another by the next.
+    outside, inside = '{"url": "/home/me/x.png"}', json.dumps(held["image_url"])
+    for one, other in ((outside, inside), (inside, outside)):
+        for name in ("image_url", "image\\u005furl"):
+            part = f'{{"type": "image_url", "{name}": {one}, "image_url": {other}}}'
+            words = f'{{"messages": [{{"role": "user", "content": [{part}]}}]}}'
+            rust = pairs[1].side
+            assert b"HTTP/1.1 400 " in rust.send(ask(COMPLETIONS, words)(rust))
+    assert not any(pair.strata.heard for pair in pairs)
+    own = {"strata_prefix": 1, "strata_mcp": True, "strata_tune": {"a": 1}}
+    _alike_on_both(pairs, "its own", ask(COMPLETIONS, body("x", **own)), handed_on=False)
+    for pair in pairs:
+        assert not [name for name in pair.strata.heard[-1][2] if name.startswith("strata_")]
+
+
+def test_a_call_that_nests_too_deep_is_refused(pairs: tuple[Pair, Pair]) -> None:
+    rust = pairs[1].side
+    for depth, status in ((100, 200), (200, 400), (1_000_000, 400)):
+        deep = "[" * depth + "]" * depth
+        said_before = '{"role": "user", "content": "[[["}, {"role": "user", "content": "plain"}'
+        words = f'{{"tools": {deep}, "messages": [{said_before}]}}'
+        said = rust.send(ask(COMPLETIONS, words)(rust))
+        assert said.startswith(f"HTTP/1.1 {status} ".encode()), depth
+    assert not rust.handed_on
+    assert len(pairs[1].strata.heard) == 1
+
+
+def _peak(side: Side) -> int:
+    assert side.front is not None
+    status = Path(f"/proc/{side.front.pid}/status").read_text(encoding="ascii")
+    return int(re.findall(r"VmHWM:\s+(\d+) kB", status)[0]) // 1024
+
+
+@pytest.mark.parametrize("ends", ["]}", "}"])  # and one that is no JSON at its very end
+def test_many_small_values_take_no_more_memory_than_the_body(
+    pairs: tuple[Pair, Pair], ends: str
+) -> None:
+    rust = pairs[1].side
+    before = _peak(rust)
+    size = 8 * 1024 * 1024
+    many = '{"":0},' * (size // 7)
+    said = '{"role": "user", "content": "no usage"}'
+    call = f'{{"messages": [{said}], "tools": [{many} 0{ends}'
+    status = 200 if ends == "]}" else 400
+    assert f" {status} ".encode() in rust.send(ask(COMPLETIONS, call)(rust))[:20]
+    named = ",".join(f'"{number}":0' for number in range(size // 12))
+    assert b" 400 " in rust.send(ask(COMPLETIONS, f"{{{named}}}")(rust))[:20]
+    calls = f'[{{"role": "assistant", "tool_calls": [{many} {{}}]}}, {said}]'
+    guessed = f'{{"stream": true, "messages": {calls}}}'  # what it cost is a guess
+    assert b" 200 " in rust.send(ask(COMPLETIONS, guessed)(rust))[:20]
+    assert not rust.handed_on
+    assert _peak(rust) - before < 80
+
+
+def test_a_call_that_cannot_be_counted_is_not_given_away(pairs: tuple[Pair, Pair]) -> None:
+    for pair in pairs:
+        with contextlib.closing(sqlite3.connect(pair.side.site.root / "usage.sqlite3")) as db:
+            (table,) = db.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE '%completion%'"
+            ).fetchone()
+            db.execute(
+                f"CREATE TRIGGER full BEFORE INSERT ON {table} "
+                "BEGIN SELECT RAISE(ABORT, 'full'); END"
+            )
+            db.commit()
+        whole = pair.side.send(ask(COMPLETIONS, _call("plain"))(pair.side))
+        assert b" you" not in whole
+        streamed = pair.side.send(ask(COMPLETIONS, _call("plain", stream=True))(pair.side))
+        assert b"[DONE]" not in streamed
+        assert b"usage" not in streamed
 
 
 def test_what_is_no_call_is_refused_and_not_sent(pairs: tuple[Pair, Pair]) -> None:
