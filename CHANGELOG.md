@@ -1245,6 +1245,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvisctl update --apply` no longer reports that the voice service is not answering when it is, and no longer takes a
+  good update back for it. Its last check looked in the terminal client's folder instead of the server's.
 - Jarvis Web answers again when Spotify's operations run in Rust, which is the default. Every message ended in the
   words about maintenance.
 - When the model stops answering after Jarvis already did something, Jarvis Web says what was done and that it is

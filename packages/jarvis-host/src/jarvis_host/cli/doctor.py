@@ -35,6 +35,7 @@ from jarvis_host import (
     toolprogram,
     update,
 )
+from jarvis_host import paths as host_paths
 from jarvis_host.cli.common import (
     VAD_MODEL,
     WAKE_DIR,
@@ -972,6 +973,7 @@ def _write_service_files(cfg: config.Config) -> None:
 
 def finish_update() -> int:
     """Run one phase of an update in the checkout's newly synced environment."""
+    host_paths.activate()  # it runs as `python -c`, not through `jarvisctl`
     cfg = load_config()
     match sys.argv[1]:
         case "health":
