@@ -1,13 +1,12 @@
 ---
 name: merge-to-dev
-description: The CI-first way a finished Jarvis topic branch reaches `dev` - review first, merge `dev` into the topic, push the topic, wait for its CI run on that exact commit, then push the same commit to `dev`, and what to do when CI fails or `dev` moves meanwhile. Use when a reviewed change is ready to land, and before pushing anything to `dev` or `main`.
+description: The CI-first way a finished Jarvis topic branch reaches `dev` - review first, merge `dev` into the topic, push the topic, wait for its CI run on that exact commit, then push the same commit to `dev`, and what to do when CI fails or `dev` moves meanwhile. Use when a reviewed change is ready to land, and before pushing anything to `dev`.
 ---
 
 # Merge a topic branch into dev
 
-`dev` and `main` take only a commit that already passed CI (rulesets "CI for dev" and "CI for main"), so the merge
-commit is made on the topic branch and tested there first (`AGENTS.md`, Git). `main` is the release branch: merge
-to it only when the owner asks.
+`dev` takes only a commit that already passed CI (ruleset "CI for dev"), so the merge commit is made on the topic
+branch and tested there first (`AGENTS.md`, Git). Releases are cut from `dev`. Leave `main` alone.
 
 1. **Ready.** A behavioural change has had the `jarvis-reviewer` agent and every blocking finding is answered;
    changed docs and PR text had `jarvis-slop-check`. Docs and `CHANGELOG.md` changed in the same commits as the

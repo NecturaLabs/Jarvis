@@ -18,8 +18,8 @@ privately, as [SECURITY.md](SECURITY.md) says, never in a public issue.
    `chore/`, for example `bugfix/wake-timeout`).
 4. Make the change with its tests, run the [checks](#checks), and commit with
    [Conventional Commits](#commit-messages) and a sign-off (`git commit -s`).
-5. Open a pull request against `dev`, fill in the template and link the issue. `dev` is the default branch
-   and takes all work; `main` only takes `dev` when a release is cut. Only the maintainer merges.
+5. Open a pull request against `dev`, fill in the template and link the issue. `dev` is the default branch.
+   It takes all work, and releases are cut from it. Only the maintainer merges.
 
 Questions about using Jarvis go to [Discussions](https://github.com/NecturaLabs/Jarvis/discussions)
 ([SUPPORT.md](SUPPORT.md)).

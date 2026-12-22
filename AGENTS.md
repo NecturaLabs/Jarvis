@@ -98,16 +98,14 @@ These hold on the maintainer's machine; elsewhere, use your own folders and keep
 
 ## Git
 
-- `feature/`, `bugfix/`, `docs/`, `chore/` … branches merge into `dev` (the working branch). `main` is the
-  release branch: merge and push to it only when the owner asks. A pull request only when the owner asks for one.
+- `feature/`, `bugfix/`, `docs/`, `chore/` … branches merge into `dev`, which also carries the releases.
+  `main` is not used: never merge or push to it. A pull request only when the owner asks for one.
 - Here “prod” means the live local checkout on `dev`. When asked to merge to dev and prod, land on
-  `dev` and fast-forward that checkout. Updating `main`, tagging or publishing a release each needs
-  an explicit request.
+  `dev` and fast-forward that checkout. Tagging or publishing a release needs an explicit request.
 - Conventional Commits; push every commit on a non-release branch at once. Commits are signed (the repository's
   local git config holds the SSH signing key).
-- `dev` and `main` take only a commit that already passed CI (rulesets "CI for dev" and "CI for main"). Make the
-  merge commit locally, push it to the topic branch first (`git push origin HEAD:<topic>`), wait for CI there,
-  then push the same commit to `dev`.
+- `dev` takes only a commit that already passed CI (ruleset "CI for dev"). Make the merge commit locally, push it
+  to the topic branch first (`git push origin HEAD:<topic>`), wait for CI there, then push the same commit to `dev`.
 
 ## Open source
 
