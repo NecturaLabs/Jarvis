@@ -2,4 +2,5 @@
 //!
 //! Python still does this: nothing here is called yet, so its parts are built for their tests alone.
 
+mod chat;
 mod told;
