@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import threading
 from http import HTTPStatus
@@ -16,6 +17,7 @@ from jarvis_host.webchat.auth import (
     cookie,
     read_cookie,
 )
+from jarvis_host.webchat.browsers import COOKIE_AGE
 from jarvis_host.webchat.pagefiles import CSP
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.workspaces import WorkspaceStaleError
@@ -102,13 +104,15 @@ class HttpHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(length))
         self.end_headers()
 
-    def _send(self, status: int, kind: str, data: bytes) -> None:
-        self._headers(status, kind, len(data))
+    def _send(self, status: int, kind: str, data: bytes, cookies: tuple[str, ...] = ()) -> None:
+        self._headers(status, kind, len(data), cookies=cookies)
         write_in_pieces(self.wfile, data)
         self.wfile.flush()
 
-    def _json(self, data: object, status: int = HTTPStatus.OK) -> None:
-        self._send(status, "application/json", json.dumps(data).encode())
+    def _json(
+        self, data: object, status: int = HTTPStatus.OK, cookies: tuple[str, ...] = ()
+    ) -> None:
+        self._send(status, "application/json", json.dumps(data).encode(), cookies)
 
     def _error(self, status: int, message: str) -> None:
         self._json({"error": message}, status)
@@ -164,6 +168,18 @@ class HttpHandler(BaseHTTPRequestHandler):
 
     def _set_cookie(self, name: str, value: str = "", age: int = 0) -> str:
         return cookie(name, value, age, secure=self._secure())
+
+    def _session_key(self) -> str:
+        """Hash the current session cookie so requests bind to this exact browser session."""
+        token = self._cookie(SESSION_COOKIE)
+        return hashlib.sha256(token.encode()).hexdigest() if token else ""
+
+    def _kept_cookie(self) -> tuple[str, ...]:
+        """Return the cookie of this signed-in browser again, when it may soon drop it."""
+        store = self._site.auth_store
+        if store is None or not store.cookie_due(self._session_key()):
+            return ()
+        return (self._set_cookie(SESSION_COOKIE, self._cookie(SESSION_COOKIE), COOKIE_AGE),)
 
     def _identity(self) -> Identity | None:
         site = self._site

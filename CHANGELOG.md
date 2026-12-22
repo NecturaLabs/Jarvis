@@ -218,6 +218,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Jarvis Web signs you out only after 14 days without using it. Before, a sign-in ended 14 days after it was made,
+  however often you came back. With more than 12 browsers on one login, the one unused longest is signed out, not the oldest.
 - With `audio.speech_server` set, only that server turns speech into text: Voxtype on this PC no longer takes
   over when it fails, and its settings and model are left alone. A recording is sent again once after a failed
   connection or a 5xx, and waits up to 20 s for a busy server. When that fails too, Jarvis says it can't reach

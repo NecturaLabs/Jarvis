@@ -40,7 +40,6 @@ from jarvis_host.webchat import (
 from jarvis_host.webchat.artifact_store import VIEWER_AGE, VIEWER_COOKIE, ArtifactStore
 from jarvis_host.webchat.auth import (
     FLOW_AGE,
-    SESSION_AGE,
     SESSION_COOKIE,
     VIEWER_FLOW_PREFIX,
     AuthError,
@@ -48,6 +47,7 @@ from jarvis_host.webchat.auth import (
     GoogleAuth,
     Identity,
 )
+from jarvis_host.webchat.browsers import COOKIE_AGE
 from jarvis_host.webchat.chat import (
     ChatBusyError,
     ChatDrainingError,
@@ -272,7 +272,7 @@ class Handler(HttpHandler):
         else:
             auth.store.close(self._cookie(SESSION_COOKIE))
             self._redirect(
-                self._back("/"), expired, self._set_cookie(SESSION_COOKIE, token, SESSION_AGE)
+                self._back("/"), expired, self._set_cookie(SESSION_COOKIE, token, COOKIE_AGE)
             )
 
     @staticmethod
@@ -285,11 +285,6 @@ class Handler(HttpHandler):
         if user is None:
             return None
         return hashlib.sha256(f"web-ui:{user.profile}".encode()).hexdigest()[:16]
-
-    def _session_key(self) -> str:
-        """Hash the current session cookie so requests bind to this exact browser session."""
-        token = self._cookie(SESSION_COOKIE)
-        return hashlib.sha256(token.encode()).hexdigest() if token else ""
 
     def _consented(self, user: Identity) -> bool:
         return self._site.terms().accepted(self._profile(user))
@@ -427,8 +422,10 @@ class Handler(HttpHandler):
             "terms": TERMS_VERSION,
             "consented": consented,
         }
+        cookies: tuple[str, ...] = ()
         if user is not None and (store := self._site.auth_store):
             store.saw_browser(self._session_key(), self.headers.get("User-Agent", ""))
+            cookies = self._kept_cookie()
         if user is not None and consented:
             root = self._history(self._profile(user)).file.parent
             payload["preferences"] = webprefs.read(root)
@@ -452,7 +449,7 @@ class Handler(HttpHandler):
                         user, params.get("chat", []), paged=params.get("paged") == ["1"]
                     )
                 )
-        self._json(payload)
+        self._json(payload, cookies=cookies)
 
     def _initial_workspace(
         self, user: Identity, keys: list[str], *, paged: bool = False
@@ -477,7 +474,8 @@ class Handler(HttpHandler):
                 "subject": self._subject(user),
                 "preferences": webprefs.read(self._history(account).file.parent),
             }
-            self._json(*accounts.usage_page(self._site.usage_store(), account, extra))
+            page = accounts.usage_page(self._site.usage_store(), account, extra)
+            self._json(*page, cookies=self._kept_cookie())
             return
         if path in accounts.READS:
             self._json(*accounts.read(self._site, user, account, path))
