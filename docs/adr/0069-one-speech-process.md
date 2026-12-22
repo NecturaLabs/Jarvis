@@ -85,8 +85,8 @@ the private file Voxtype reads, as before.
 ## Consequences
 
 - **Good:** one copy of each voice. With the four voices and the noise removal in use, all processes together held
-  2,962 MiB before and 1,913 MiB after (proportional set size, 2026-12-22); the first sound of each voice comes within
-  17 ms of when it did. The web server loads no NumPy or ONNX Runtime with the setting on. Either
+  2,962 MiB before and 1,913 MiB after (proportional set size, 2026-12-22); the first sound comes no later than it did.
+  One start of a process differs from the next by up to 50 ms, more than the socket adds. The web server loads no NumPy or ONNX Runtime with the setting on. Either
   side can be replaced by a program in another language. A crash in a speech model no longer takes the voice loop or
   the web server with it.
 - **Bad:** one more process and unit. A crash there now silences voice and web together until it is back. Both sides
