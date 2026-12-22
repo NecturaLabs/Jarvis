@@ -35,13 +35,11 @@ curl --http3-only --cacert /path/to/preview-state/tls/cert.pem \
 ### The Rust front
 
 Jarvis Web's server is moving to Rust one group of addresses at a time
-([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). The program `jarvis-web` can hold the address
-today. It serves the page's files and `/api/status`. It signs people and their computers in and out,
-and answers for their settings, devices and usage and for the owner's access and accounts pages. It lists and
-opens saved chats, and renames and deletes them. Every other request goes to the Python server, and so does
-one it cannot read with certainty. `jarvisctl update --apply` brings the program, or you build it in the checkout
-with the command below. Then set `server = "rust"` under `[webchat]` in the
-[configuration](configuration.md#webchat-the-programs-behind-jarvis-web) and start the server as before:
+([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). The program `jarvis-web` holds the address. It serves the
+page's files and `/api/status`. It signs people and their computers in and out, and answers for their
+settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
+renames and deletes them. Every other request goes to the Python server, and so does one it cannot read with
+certainty. `jarvisctl update --apply` brings the program, or you build it in the checkout:
 
 ~~~sh
 cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target
@@ -52,8 +50,8 @@ it matches the checkout's sources ([ADR 0070](adr/0070-the-web-server-moves-to-r
 `jarvisctl update --apply` brings a new one, also after a `git pull`, or you run the command above. Then restart the
 server. `jarvisctl doctor` says whether the program can be used. If the program crashes it starts again, and connections made
 meanwhile wait. After five crashes in a minute, or without a usable program, the Python server
-serves the address alone. The log names each of these. To go back, set `server = "python"` and restart
-the server.
+serves the address alone. The log names each of these. To have it serve alone always, set `server = "python"` under
+`[webchat]` in the [configuration](configuration.md#webchat-the-programs-behind-jarvis-web) and restart the server.
 
 ### The Rust engine
 

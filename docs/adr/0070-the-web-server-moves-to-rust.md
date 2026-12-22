@@ -28,7 +28,8 @@ to compare the two halves in use. Option 4 adds a program to install and configu
 - `host-rs/` is a Cargo workspace of its own for programs of the host. `cli-rs/` stays free of
   host code (ADR 0061), and a change to the server does not build the client on six systems. Both
   may use the crates that hold shared facts.
-- `[webchat] server` is `python` or `rust`, with `python` as the default. `webchat/front.py` starts
+- `[webchat] server` is `python` or `rust`, with `rust` as the default since the program answers for accounts
+  and saved chats. `webchat/front.py` starts
   `jarvis-web` with an empty environment and one private socket pair as its standard
   input. The socket pair has no name, so nothing else can connect to it.
 - The Python server opens the listening sockets and passes them over the pair, with what the program

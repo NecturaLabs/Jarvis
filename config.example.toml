@@ -14,7 +14,7 @@ auto = false
 # Which server holds Jarvis Web's address: "python", or "rust" for the program built in host-rs/
 # (docs/web-chat.md). `program` names another build of it.
 [webchat]
-server = "python"
+server = "rust"
 program = ""
 
 # Skill plugins from marketplaces in the Claude Code format. Nothing is downloaded until a plugin is
