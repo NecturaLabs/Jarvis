@@ -1,4 +1,5 @@
-//! `contracts/services.json`: the units, the numbers and the words Python has too.
+//! `contracts/services.json` and `contracts/updates.json`: the units, the numbers and the words
+//! Python has too.
 
 use std::{collections::HashMap, sync::LazyLock};
 
@@ -23,6 +24,39 @@ static OF_WORKSPACE: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
         .expect("contracts/files.json is what this was built with");
     files.workspace
 });
+
+/// `contracts/updates.json`: what an update needs to know, and what it says.
+pub static UPDATES: LazyLock<Updates> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../contracts/updates.json"))
+        .expect("contracts/updates.json is what this was built with")
+});
+
+#[derive(Deserialize)]
+pub struct Updates {
+    pub programs: Programs,
+    said: HashMap<String, String>,
+}
+
+/// Where the builds of the Rust programs are published and by which workflow, and their limits.
+#[derive(Deserialize)]
+pub struct Programs {
+    pub repository: String,
+    pub workflow: String,
+    pub branch: String,
+    /// The only kind of processor that builds are published for.
+    pub machine: String,
+    pub archive: String,
+    /// Of the archive, and of each program in it.
+    pub most_bytes: u64,
+    /// Of the two files beside it.
+    pub small_bytes: u64,
+    pub export_s: u64,
+    /// For the download of a published build and its checks.
+    pub published_s: u64,
+    pub build_s: u64,
+    /// What Git writes out of a commit, to build from.
+    pub folders: Vec<String>,
+}
 
 #[derive(Deserialize)]
 pub struct Contract {
@@ -86,6 +120,11 @@ pub fn refused(name: &str, about: &[(&str, &str)]) -> Refused {
 /// Why a folder cannot be the workspace.
 pub fn of_workspace(name: &str, about: &[(&str, &str)]) -> String {
     filled(&OF_WORKSPACE[name], about)
+}
+
+/// A sentence of an update about these things.
+pub fn of_updates(name: &str, about: &[(&str, &str)]) -> String {
+    filled(&UPDATES.said[name], about)
 }
 
 /// The contract's sentence `name` about these things.

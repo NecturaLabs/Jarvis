@@ -57,15 +57,7 @@ impl Systemd<'_> {
 
     /// What `systemctl` prints. `None` when it takes too long or cannot be started.
     fn asked(&self, args: &[&str]) -> Option<String> {
-        let mut command = self.command(args);
-        command.stdin(Stdio::null()).stderr(Stdio::null());
-        let mut child = command.stdout(Stdio::piped()).spawn().ok()?;
-        // A few words, which the pipe holds until they are read.
-        let mut out = child.stdout.take()?;
-        within(child, ASK).ok()??;
-        let mut text = String::new();
-        out.read_to_string(&mut text).ok()?;
-        Some(text)
+        printed(&mut self.command(args), ASK).map(|(_, text)| text)
     }
 
     /// The state of a unit, such as `active`. `unknown` when it cannot be told.
@@ -117,6 +109,19 @@ fn moment(text: &str) -> Option<SystemTime> {
     let text = text.strip_suffix(" UTC")?;
     let time = DateTime::strptime("%a %Y-%m-%d %H:%M:%S%.f", text).ok()?;
     TimeZone::UTC.to_timestamp(time).ok()?.try_into().ok()
+}
+
+/// Runs a program that prints a few words, and returns how it ended with them. `None` when it takes
+/// longer than `most` or cannot be started.
+pub(crate) fn printed(command: &mut Command, most: Duration) -> Option<(ExitStatus, String)> {
+    command.stdin(Stdio::null()).stderr(Stdio::null());
+    let mut child = command.stdout(Stdio::piped()).spawn().ok()?;
+    // The pipe holds a few words until they are read.
+    let mut out = child.stdout.take()?;
+    let status = within(child, most).ok()??;
+    let mut text = String::new();
+    out.read_to_string(&mut text).ok()?;
+    Some((status, text))
 }
 
 /// Waits for a program to end. One that takes longer is stopped and gives `None`.

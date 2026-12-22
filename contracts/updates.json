@@ -1,0 +1,38 @@
+{
+  "programs": {
+    "repository": "NecturaLabs/Jarvis",
+    "workflow": "NecturaLabs/Jarvis/.github/workflows/publish-host-programs.yml",
+    "branch": "refs/heads/dev",
+    "machine": "x86_64",
+    "archive": "jarvis-host-programs-x86_64-linux.tar.zst",
+    "most_bytes": 209715200,
+    "small_bytes": 1048576,
+    "export_s": 60,
+    "published_s": 900,
+    "build_s": 1800,
+    "folders": ["host-rs", "cli-rs", "contracts"]
+  },
+  "said": {
+    "getting": "getting the Rust programs",
+    "compiling": "{why}. Building them with Cargo instead, which can take some minutes",
+    "no_cargo": "{why}, and there is no Cargo to build them with",
+    "compile_failed": "cargo build failed ({why})",
+    "compiled_other": "cargo did not build {names} from these sources",
+    "no_sources": "Git could not read the sources of the Rust programs ({why})",
+    "other_machine": "no build of the Rust programs is published for {machine} computers",
+    "no_gh": "the published build of the Rust programs cannot be checked without GitHub's gh (sudo pacman -S github-cli)",
+    "no_curl": "the Rust programs cannot be downloaded without curl",
+    "too_long": "getting the published build of the Rust programs took too long",
+    "not_published": "no build of the Rust programs of this version is published (one comes some minutes after a change)",
+    "not_downloaded": "the Rust programs could not be downloaded ({why})",
+    "not_whole": "the published build did not arrive whole (its SHA-256 is another)",
+    "refused": "the published build was refused: its attestation did not pass ({why})",
+    "not_unpacked": "the build could not be unpacked",
+    "no_program": "the build has no usable {program}",
+    "not_of_sources": "the build is not one of these sources, or does not run on this PC",
+    "not_there": "the build {digest} of the Rust programs is not there",
+    "not_put": "the programs in {folder} are not the ones put there",
+    "not_placed": "the Rust programs could not be put in place ({why})",
+    "silent": "it did not say why"
+  }
+}

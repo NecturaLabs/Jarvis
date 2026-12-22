@@ -143,7 +143,7 @@ A library for `jarvisctl`, which does not use it yet: Python's `services.py` sti
 `contracts/services.json`, and answer the cases in `contracts/cases/services.json` with the same bytes. Those in
 `lifecycle.json` hold `start`, `stop` and `restart` to the same calls, words and exit codes, with a script in the place
 of `systemctl`. Those in `setup.json` and `uninstall.json` do so for `setup` and `uninstall`, and compare what they
-leave behind.
+leave behind. Those in `builds.json` do so for the programs an update brings, whose words are in `contracts/updates.json`.
 
 | File | Holds |
 |---|---|
@@ -163,6 +163,7 @@ leave behind.
 | `services/src/workspace.rs` | Makes Jarvis's folder among the user's files, or says why it cannot be used |
 | `services/src/uninstall.rs` | What an uninstall stops, removes and keeps |
 | `services/src/record.rs` | The record of what an install made, for `uninstall` |
+| `services/src/builds.rs` | The builds of the Rust programs an update puts into a checkout: published ones after their checks, or Cargo's |
 | `services/src/python.rs` | Numbers and errors as Python writes them |
 | `services/examples/compare.rs` | Says whether an installed Jarvis has the same units and profile. It only reads. |
 

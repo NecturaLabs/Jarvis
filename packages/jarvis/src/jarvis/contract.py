@@ -63,5 +63,7 @@ DESKTOP: Final[dict[str, Any]] = _read("desktop")
 FILES: Final[dict[str, Any]] = _read("files")
 # What the host writes for systemd and Strata, and says of it, the same in Python and in Rust.
 SERVICES: Final[dict[str, Any]] = _read("services")
+# What an update brings and says, the same in Python and in Rust.
+UPDATES: Final[dict[str, Any]] = _read("updates")
 # The pages the web server writes itself, in lines; {names} are filled in, once and with safe HTML.
 PAGES: Final[dict[str, dict[str, list[str]]]] = _read("pages")

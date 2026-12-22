@@ -4,6 +4,7 @@
 //! The lines of each unit and the words of each refusal are in `contracts/services.json`, for both.
 //! The cases in `contracts/cases/services.json` hold both to the same bytes.
 
+pub mod builds;
 mod contract;
 mod engine;
 pub mod files;
