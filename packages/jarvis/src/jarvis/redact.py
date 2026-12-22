@@ -36,10 +36,11 @@ def _pattern(text: str) -> re.Pattern[str]:
     _URL_LOGIN,
     _BEARER,
     _TOKEN,
-    _SMALL_KEY_ID,
+    _KEY_ID,
     _JWT,
     _TOKEN_OR_WORD,
-    _COLOUR,
+    _KEY_BEGINS,
+    _WORD_ENDS,
     _NO_SECRET,
     _FIELD,
 ) = (
@@ -49,10 +50,11 @@ def _pattern(text: str) -> re.Pattern[str]:
         "url_login",
         "bearer",
         "token",
-        "small_key_id",
+        "key_id",
         "jwt",
         "token_or_word",
-        "colour",
+        "key_begins",
+        "word_ends",
         "no_secret",
         "field",
     )
@@ -60,15 +62,17 @@ def _pattern(text: str) -> re.Pattern[str]:
 _NAMED = _pattern(f"{_SECRETS['named']}(?P<value>{_SECRETS['value']})")
 _UNSEEN = re.compile(contract.MASKS["unseen"])
 _RUN = re.compile(rf"[A-Za-z0-9]{{{_SECRETS['token_run']},}}")
-_COLOUR_CHARS = 32  # looked at before a token for the end of a colour
+_LONG_RUN = _SECRETS["long_token_run"]
+_NEAR = 32  # characters looked at before a key for a colour or an escape
 _DIGIT = re.compile(r"[0-9]")
-_KINDS = (re.compile(r"[a-z]"), re.compile(r"[A-Z]"), _DIGIT)
-_GLUED = re.compile(r"[A-Za-z0-9_-]")
+_SMALL, _CAPITAL = re.compile(r"[a-z]"), re.compile(r"[A-Z]")
+_LETTER, _GLUED = re.compile(r"[A-Za-z]"), re.compile(r"[A-Za-z0-9_-]")
 
 _INPUT = contract.MASKS["password_input"]
 _SUDO, _PASSWORD_OPTION = (_pattern(_INPUT[name]) for name in ("sudo", "option"))
 _SHORT_VALUE = frozenset(_INPUT["short_with_value"])
 _LONG_VALUE = frozenset(_INPUT["long_with_value"])
+_LONGEST_COMMAND = _INPUT["longest"]
 
 
 def _sudo_option(word: str) -> tuple[bool, bool]:
@@ -86,8 +90,9 @@ def _sudo_option(word: str) -> tuple[bool, bool]:
 
 
 def _sudo_stdin(args: str) -> bool:
-    if any(char in args for char in "$`<>()\\"):
-        # Shell expansion and redirections can change which words sudo receives.
+    if len(args) > _LONGEST_COMMAND or any(char in args for char in "$`<>()\\"):
+        # Shell expansion and redirections can change which words sudo receives. A very long line
+        # is not split into words, which takes `shlex` seconds.
         return bool(_PASSWORD_OPTION.search(args))
     try:
         words = iter(shlex.split(args))
@@ -113,21 +118,39 @@ def credential_input(text: str) -> bool:
     return any(_sudo_stdin(match[1]) for match in _SUDO.finditer(text))
 
 
+def _follows(found: re.Match[str], letters: re.Pattern[str]) -> bool:
+    """Whether a match goes on from one of `letters`, so that it can be the end of a word.
+
+    No word goes on after a terminal's colour or a line break written as an escape, whose last
+    letter is none of a word's.
+    """
+    text, start = found.string, found.start()
+    if not start or not letters.match(text, start - 1):
+        return False
+    return not _WORD_ENDS.search(text, max(0, start - _NEAR), start)
+
+
 def _is_word(found: re.Match[str]) -> bool:
     """Whether a match is the end of an ordinary word, as in "risk-assessment", and no token.
 
-    One that follows a letter, a digit, `_` or `-` counts only with a long run in it of at least two
-    of small letters, capitals and digits. The `n` of a line break written as an escape is not such
-    a letter, nor is the `m` that ends a terminal's colour.
+    One that follows a letter counts only with a run in it that no word has:
+    small letters, capitals and digits together, or a very long one of digits and one of the others.
     """
-    text, start = found.string, found.start()
-    if not start or not _GLUED.match(text, start - 1):
+    if not _follows(found, _LETTER):
         return False
-    escaped = text[start - 1] in "nrt" and text[start - 2 : start - 1] == "\\"
-    if escaped or _COLOUR.search(text, max(0, start - _COLOUR_CHARS), start):
+    for run in _RUN.findall(found[0]):
+        letters = [_SMALL.search(run), _CAPITAL.search(run)]
+        if _DIGIT.search(run) and (all(letters) or (any(letters) and len(run) >= _LONG_RUN)):
+            return False
+    return True
+
+
+def _is_key_id(found: re.Match[str]) -> bool:
+    """Whether a match is a key's ID, and not a part of a word such as "southeastasia…"."""
+    capitals = found[0][0] == "A"
+    if not capitals and not _DIGIT.search(found[0]):
         return False
-    runs = _RUN.findall(found[0])
-    return not any(sum(kind.search(run) is not None for kind in _KINDS) > 1 for run in runs)
+    return not _follows(found, _CAPITAL if capitals else _SMALL)
 
 
 def redact(text: str) -> str:
@@ -140,7 +163,7 @@ def redact(text: str) -> str:
     text = _URL_LOGIN.sub(rf"\g<before>{MARK}\g<after>", text)
     text = _BEARER.sub(rf"\g<before>{MARK}", text)
     text = _TOKEN.sub(MARK, text)
-    text = _SMALL_KEY_ID.sub(lambda m: MARK if _DIGIT.search(m[0]) else m[0], text)
+    text = _KEY_ID.sub(lambda m: MARK if _is_key_id(m) else m[0], text)
     text = _JWT.sub(lambda m: MARK if m["signed"] else m[0], text)
     text = _TOKEN_OR_WORD.sub(lambda m: m[0] if _is_word(m) else MARK, text)
     return _NAMED.sub(
@@ -153,14 +176,25 @@ def visible(text: str) -> str:
 
     A terminal's sequences go whole, such as a colour. Line breaks and tabs stay, and so do the
     joiners within an emoji or a word. Taken out before `redact`, since one of them in the middle
-    of a key hides it from the patterns and not from the reader.
+    of a key hides it from the patterns and not from the reader. Where one stood between a word and
+    a key, a space takes its place: the key would look like the end of that word.
     """
-    return _UNSEEN.sub("", text)
+    parts = _UNSEEN.split(text)
+    if len(parts) == 1:
+        return text
+    clean = "".join(parts)
+    shown, start, at = [], 0, 0
+    for part in parts[:-1]:
+        at += len(part)
+        if at > start and _GLUED.match(clean, at - 1) and _KEY_BEGINS.match(clean, at):
+            shown += [clean[start:at], " "]
+            start = at
+    return "".join([*shown, clean[start:]])
 
 
 def is_secret_field(name: str) -> bool:
     """Whether a field of this name holds a password or key: its value alone may not look so."""
-    return _FIELD.search(name) is not None
+    return _FIELD.search(visible(name)) is not None
 
 
 def redact_value(value: object) -> object:

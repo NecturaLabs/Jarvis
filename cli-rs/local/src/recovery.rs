@@ -156,6 +156,14 @@ impl Ledger {
         self.actions = recent;
     }
 
+    /// Lets go of the undo of the file changed longest ago. False: there is none.
+    fn forget_oldest(&mut self) -> bool {
+        let oldest = (self.undo.iter())
+            .min_by(|a, b| a.1.at.total_cmp(&b.1.at))
+            .map(|(path, _)| path.clone());
+        oldest.is_some_and(|path| self.undo.remove(&path).is_some())
+    }
+
     fn blobs(&self) -> BTreeSet<String> {
         self.actions
             .iter()
@@ -287,11 +295,19 @@ impl Journal {
             || used + MAX_STATE + extra > MAX_BYTES
         {
             proposed.compact();
-            let keep = proposed.blobs();
-            for (key, size) in &stored {
-                if !keep.contains(key) {
-                    used -= size;
-                    remove.push(key);
+            loop {
+                let keep = proposed.blobs();
+                stored.retain(|key, size| {
+                    let kept = keep.contains(key);
+                    if !kept {
+                        used -= *size;
+                        remove.push(key.clone());
+                    }
+                    kept
+                });
+                // An old text to go back to is worth less than the next change.
+                if used + MAX_STATE + extra <= MAX_BYTES || !proposed.forget_oldest() {
+                    break;
                 }
             }
             encoded = serde_json::to_vec(&proposed).map_err(|_| unavailable())?;
@@ -310,7 +326,7 @@ impl Journal {
         self.data = proposed;
         self.saved = Some(digest(encoded));
         for name in remove {
-            let _ = dir.remove(name);
+            let _ = dir.remove(&name);
         }
         Ok(())
     }
@@ -320,8 +336,8 @@ impl Journal {
         op: &str,
         key: &str,
         path: &str,
-        before: Option<&str>,
-        after: Option<&str>,
+        before: Option<&[u8]>,
+        after: Option<&[u8]>,
     ) -> Result<()> {
         self.ready(Some(key), path)?;
         let previous = self.data.clone();
@@ -346,7 +362,7 @@ impl Journal {
                 after: after.map(digest).unwrap_or_default(),
             },
         });
-        if let Err(e) = self.save(before.map(str::as_bytes)) {
+        if let Err(e) = self.save(before) {
             self.data = previous;
             return Err(e);
         }
@@ -369,7 +385,7 @@ impl Journal {
         Ok(())
     }
 
-    pub fn restore(&self, path: &str, current: &str) -> Result<String> {
+    pub fn restore(&self, path: &str, current: &[u8]) -> Result<Vec<u8>> {
         let missing =
             || Error::invalid("No matching preimage. Read the current file and review the change.");
         let candidate = self
@@ -387,13 +403,13 @@ impl Journal {
         {
             return Err(missing());
         }
-        let bytes = storage::read(&self.path.join(&candidate.before), crate::LIMIT)
+        let bytes = storage::read(&self.path.join(&candidate.before), crate::EDIT)
             .map_err(|_| missing())?
             .0;
         if digest(&bytes) != candidate.before {
             return Err(missing());
         }
-        String::from_utf8(bytes).map_err(|_| missing())
+        Ok(bytes)
     }
 
     pub fn invalidate(&mut self) {
@@ -459,7 +475,7 @@ impl Local {
             }
             if let Ok(path) = self.resolve(&row.item.path)
                 && path.starts_with(&self.root)
-                && let Ok((bytes, _)) = storage::read(&path, crate::LIMIT)
+                && let Ok((bytes, _)) = storage::read(&path, crate::EDIT)
                 && digest(bytes) == row.item.after
                 && self.allowed()
             {

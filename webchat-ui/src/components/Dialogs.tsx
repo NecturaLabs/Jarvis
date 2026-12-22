@@ -11,7 +11,7 @@ import {
   X,
   ZoomIn,
   ZoomOut,
-} from "lucide-react";
+} from "@/lib/icons";
 import { Badge } from "@/components/ui/badge";
 import { LoadError } from "@/components/ui/load-error";
 import { PageActions } from "@/components/ui/page-actions";

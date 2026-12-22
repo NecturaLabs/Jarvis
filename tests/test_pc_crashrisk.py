@@ -92,3 +92,24 @@ def test_a_window_hyprland_lists_as_a_game_is_spared_whatever_its_class(
 @pytest.mark.parametrize("tags", [None, "game", [], ["game-launcher*", 3]])
 def test_other_tags_mark_no_game(tags: object) -> None:
     assert not marked_game({"tags": tags, "contentType": "none"})
+
+
+def test_a_renamed_workspace_is_known_by_its_number(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Hyprland 0.57 lists a workspace by its address, and `name` is what the owner called it.
+    # Read by name, a fullscreen game there was missed and a window could be moved beside it.
+    place = {"address": "3", "id": 3, "type": "normal", "name": "play"}
+    game: dict[str, object] = {"class": "a_game", "address": "0x1", "mapped": True, "fullscreen": 2}
+    game["workspace"] = place
+    monitor: dict[str, object] = {"id": 0, "name": "DP-1", "x": 0, "y": 0, "width": 9, "height": 9}
+    monitor |= {"scale": 1.0, "activeWorkspace": place, "specialWorkspace": {"address": ""}}
+    answers = {b"j/clients": [game], b"j/monitors": [monitor]}
+    monkeypatch.setattr(hyprland, "listing", lambda request, *_: answers[request])
+    monkeypatch.setattr(hyprland, "socket_path", lambda: tmp_path)
+
+    assert [window.workspace for window in HyprlandCompositor.windows()] == ["3"]
+    assert [window.workspace for window in HyprlandDesktop.windows()] == ["3"]
+    assert [window.workspace for window in hyprland_windows()] == ["3"]
+    assert HyprlandCompositor.showing() == {"3"}
+    assert [(m.workspace, m.special) for m in HyprlandDesktop.monitors()] == [("3", "")]

@@ -116,6 +116,16 @@ def test_an_exception_that_holds_no_words_keeps_its_message(root: Path) -> None:
     assert logread.read(root)[0]["msg"] == "BuildError: built from other sources"
 
 
+def test_a_login_at_the_cut_is_masked_first(root: Path) -> None:
+    text = "x" * (childlog.TEXT_CHARS - 30) + " postgres://admin:hunter2secret@db.example.com/app"
+    run(f"import sys; print({text!r}, file=sys.stderr)", ChildLog("jarvis-tools", trusted=True))
+
+    (entry,) = logread.read(root)
+    assert "hunter2" not in entry["msg"]
+    assert "admin" not in entry["msg"]
+    assert len(entry["msg"]) <= childlog.TEXT_CHARS
+
+
 def test_the_causes_of_an_exception_are_told_without_their_messages() -> None:
     def fail() -> None:
         nothing: dict[str, str] = {}
@@ -360,7 +370,10 @@ def test_every_event_is_in_the_contract_and_every_one_there_is_logged() -> None:
     text = "\n".join(file.read_text(encoding="utf-8").split("#[cfg(test)]")[0] for file in code)
     # `event(log, "a.b", ...)`, `{"event": "a.b"}` and Rust's `Event::new(level, "a.b", ...)`; the
     # names an event is chosen from stand in a table (`_NAMES`) or beside `or`.
-    kinds = "engine|program|logs|agent|tools?|model|web|front|sandbox|gateway|voice|spotify|media"
+    kinds = (
+        "engine|program|logs|agent|tools?|model|web|front|sandbox|gateway|voice|spotify|media"
+        "|settings|services|files"
+    )
     names = rf'"((?:{kinds})\.[a-z_]+(?:\.[a-z_]+)?)"'
     said = set(
         re.findall(

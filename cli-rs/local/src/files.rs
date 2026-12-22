@@ -1,9 +1,12 @@
 use crate::{
-    Error, LIMIT, Local, MISSING, NO_ACCESS, Result, SCAN, action_hash, digest, inert,
+    EDIT, Error, LIMIT, Local, MISSING, NO_ACCESS, Result, SCAN, action_hash, digest,
+    encoding::{Encoding, decode},
+    inert,
     storage::{self, Dir, Info, absent, split},
     trust,
 };
 use jarvis_contracts::TEXTS;
+use regex::Regex;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -12,13 +15,6 @@ use std::{
 };
 
 pub const SKIP: [&str; 4] = [".git", ".venv", "node_modules", "__pycache__"];
-
-pub(crate) fn text(bytes: Vec<u8>) -> Result<String> {
-    if bytes.contains(&0) {
-        return Err(Error::invalid("Binary files are unsupported."));
-    }
-    String::from_utf8(bytes).map_err(|_| Error::invalid("Choose a UTF-8 text file."))
-}
 
 pub(crate) fn size(n: u64) -> String {
     if n >= 1_000_000 {
@@ -58,8 +54,27 @@ pub(crate) fn page_note(revision: &str, offset: usize, more: bool, op: &str) -> 
 
 pub struct Inspection {
     pub revision: String,
+    /// How far it was read without a gap from its start.
     pub end: usize,
     pub message: u64,
+    /// The parts that were read: the start and end of each, and in which message.
+    pages: Vec<(usize, usize, u64)>,
+}
+
+impl Inspection {
+    /// Whether the messages before this one read all of a part.
+    fn shows(&self, from: usize, to: usize, message: u64) -> bool {
+        let mut at = from;
+        while at < to {
+            let holds =
+                |page: &&(usize, usize, u64)| page.0 <= at && at < page.1 && page.2 < message;
+            match self.pages.iter().filter(holds).map(|page| page.1).max() {
+                Some(end) => at = end,
+                None => return false,
+            }
+        }
+        true
+    }
 }
 
 impl Local {
@@ -133,7 +148,7 @@ impl Local {
         if args.get("revision").is_some_and(|v| v != &info.revision) {
             return Err(mismatch("read_file"));
         }
-        let content = text(bytes)?;
+        let (content, encoding) = decode(&bytes)?;
         let mut start = args["offset"].as_u64().unwrap_or(0) as usize;
         let from = args["from_line"].as_u64().unwrap_or(1) as usize;
         if from > 1 {
@@ -179,26 +194,33 @@ impl Local {
         let line = content[..byte].bytes().filter(|&b| b == b'\n').count() + 1;
         let more = end < content.len();
         let label = self.label(path);
-        let seen = self.turn.inspections.get(&label);
-        if byte == 0 || seen.is_some_and(|s| s.end == byte && s.revision == info.revision) {
-            self.turn.inspections.insert(
-                label.clone(),
-                Inspection {
-                    revision: info.revision.clone(),
-                    end,
-                    message: self.turn.message,
-                },
-            );
-        } else if seen.is_some_and(|s| s.revision != info.revision) {
+        let seen = self.turn.inspections.remove(&label);
+        let known = seen.is_some();
+        let mut seen = seen.filter(|s| s.revision == info.revision);
+        let mut pages = seen
+            .as_mut()
+            .map_or(vec![], |s| std::mem::take(&mut s.pages));
+        pages.push((byte, end, self.turn.message));
+        if byte == 0 || seen.as_ref().is_some_and(|s| s.end == byte) {
+            seen = Some(Inspection {
+                revision: info.revision.clone(),
+                end,
+                message: self.turn.message,
+                pages,
+            });
+        } else if let Some(seen) = &mut seen {
+            seen.pages = pages;
+        } else if known || self.hosted {
             // A page from the middle shows the file as it is now, though not all of it.
-            self.turn.inspections.insert(
-                label.clone(),
-                Inspection {
-                    revision: info.revision.clone(),
-                    end: 0,
-                    message: self.turn.message,
-                },
-            );
+            seen = Some(Inspection {
+                revision: info.revision.clone(),
+                end: 0,
+                message: self.turn.message,
+                pages,
+            });
+        }
+        if let Some(seen) = seen {
+            self.turn.inspections.insert(label.clone(), seen);
         }
         let own = self
             .turn
@@ -208,6 +230,12 @@ impl Local {
         let mut result = json!({"ok":true,"text":page,"path":label,"origin":"file",
             "note":page_note(&info.revision,offset,more,"read_file"),"revision":info.revision,
             "next_offset":offset,"truncated":more,"reference":format!("{label} · line {line} · revision {}",&info.revision[..12])});
+        if encoding == Encoding::Unknown {
+            let note = result["note"].as_str().unwrap_or_default();
+            result["note"] = json!(format!(
+                "{note} This is no UTF-8 text. What could not be read shows as \u{fffd}, and the file cannot be changed here."
+            ));
+        }
         if self.in_tool_results(path) {
             result["persisted_output"] = json!(true);
         }
@@ -263,8 +291,57 @@ fn normalized(args: &Value, path: &str, automatic: bool, before: Option<&str>) -
 /// A replacement of a file this long by less than half as many lines is questioned once.
 const SHRINK_LINES: usize = 40;
 
+/// What the lines of a file may hold that is easily lost with them.
+const PARTS: [(&str, &str); 5] = [
+    ("controls", r"<(?:button|input|select|textarea|a)\b"),
+    ("handlers", r"\bon[A-Z]\w*|addEventListener"),
+    ("assets", r"\b(?:src|href|url|import)\b"),
+    ("fields", r#"name=|[\w"']:"#),
+    ("tests", r"\b(?:test\w*|assert|expect|it)\b"),
+];
+
+/// Say what a whole new text would take from a file, if anything.
+fn loses(before: &str, after: &str) -> Option<String> {
+    let mut left: HashMap<&str, usize> = HashMap::new();
+    for line in after.lines() {
+        *left.entry(line).or_default() += 1;
+    }
+    let gone: Vec<&str> = before
+        .lines()
+        .filter(|line| match left.get_mut(line) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                false
+            }
+            _ => true,
+        })
+        .collect();
+    let text = gone.join("\n");
+    let parts: Vec<&str> = PARTS
+        .iter()
+        .filter(|(_, sign)| Regex::new(sign).is_ok_and(|sign| sign.is_match(&text)))
+        .map(|(name, _)| *name)
+        .collect();
+    let parts = if parts.is_empty() {
+        "what the file does now".into()
+    } else {
+        parts.join(", ")
+    };
+    let lines = if gone.len() == 1 { "line" } else { "lines" };
+    (!gone.is_empty()).then(|| {
+        format!(
+            "Not written. This removes or changes {} {lines}. Check {parts}. To change a part use mode=edit. If the whole file should become this, send it again.",
+            gone.len()
+        )
+    })
+}
+
 /// Say why an edit fits nowhere, and where the text may be now: a formatter often moved it.
 fn not_found(text: &str, find: &str) -> String {
+    let literal = find.replace("&lt;", "<").replace("&gt;", ">");
+    if literal != find && text.contains(&literal) {
+        return "Not written. The file has < and > where find has &lt; and &gt;. Write them as < and > in find and in content.".into();
+    }
     let first = find.lines().map(str::trim).find(|line| line.len() > 2);
     let near = first.and_then(|line| text.lines().position(|l| l.trim() == line));
     let near = near.map_or(String::new(), |i| {
@@ -278,8 +355,8 @@ fn not_found(text: &str, find: &str) -> String {
 struct Edit {
     target: PathBuf,
     chain: Vec<storage::Identity>,
-    before: Option<(String, Info)>,
-    after: String,
+    before: Option<(Vec<u8>, Info)>,
+    after: Vec<u8>,
 }
 
 impl Edit {
@@ -300,7 +377,7 @@ impl Edit {
             return Err(Error::stale());
         }
         let mode = self.before.as_ref().map_or(0o600, |(_, i)| i.mode);
-        let staged = dir.stage(self.after.as_bytes(), mode, || {
+        let staged = dir.stage(&self.after, mode, || {
             if cancel.load(Ordering::Relaxed) {
                 return Err(std::io::ErrorKind::Interrupted.into());
             }
@@ -310,8 +387,8 @@ impl Edit {
             return Err(Error::stale());
         }
         if let Some((old, info)) = &self.before {
-            let (data, current) = dir.read(leaf, LIMIT).map_err(|_| Error::stale())?;
-            if current != *info || data != old.as_bytes() {
+            let (data, current) = dir.read(leaf, EDIT).map_err(|_| Error::stale())?;
+            if current != *info || data != *old {
                 return Err(Error::stale());
             }
         } else if absent(dir.metadata(leaf))?.is_some() {
@@ -322,8 +399,8 @@ impl Edit {
         if dir.sync().is_err()
             || !trust::chain(parent).is_ok_and(|c| c == chain)
             || !dir
-                .read(leaf, LIMIT)
-                .is_ok_and(|(data, _)| data == self.after.as_bytes())
+                .read(leaf, EDIT)
+                .is_ok_and(|(data, _)| data == self.after)
         {
             return Err(Error::uncertain());
         }
@@ -350,10 +427,20 @@ impl Local {
         }
         let (parent, _) = split(path)?;
         let chain = trust::chain(parent)?;
-        let before = absent(storage::read(path, LIMIT))?
-            .map(|(bytes, info)| text(bytes).map(|s| (s, info)))
-            .transpose()?;
-        let old = before.as_ref().map(|(s, _)| s.as_str());
+        // Who reviews each change is shown it whole.
+        let room = if self.hosted { EDIT } else { LIMIT };
+        let before = absent(storage::read(path, room))?;
+        let (was, encoding) = before
+            .as_ref()
+            .map(|(bytes, _)| decode(bytes))
+            .transpose()?
+            .unzip();
+        let (old, encoding) = (was.as_deref(), encoding.unwrap_or_default());
+        if encoding == Encoding::Unknown {
+            return Err(Error::invalid(
+                "This file is no UTF-8 text, so it cannot be changed here.",
+            ));
+        }
         let automatic = !self.editor && (self.mode.automatic() || self.mode == crate::Mode::Auto);
         let mut normalized = normalized(args, &label, automatic, old)?;
         // Whoever read the file knows it exists, so a whole new text is meant to replace it.
@@ -370,7 +457,7 @@ impl Local {
         let own = old.is_some_and(|s| self.turn.created.get(&label) == Some(&digest(s)));
         let replace = old.is_some() && mode == "write";
         let mut known = own;
-        let mut ready = !self.editor && own && matches!(mode, "append" | "edit");
+        let mut ready = !self.editor && own && (self.hosted || matches!(mode, "append" | "edit"));
         if !ready {
             let current = before.as_ref().map(|(_, i)| &i.revision);
             if let Some(seen) = self.turn.inspections.get(&label) {
@@ -387,7 +474,13 @@ impl Local {
                         "Only part of this file was read. Read the rest before replacing it, or change one part with mode=edit.",
                     ));
                 }
-                ready = known && seen.message < self.turn.message;
+                let passage = normalized["find"].as_str().unwrap_or_default();
+                let shown = self.hosted
+                    && mode == "edit"
+                    && current_read
+                    && (old.and_then(|s| s.find(passage)))
+                        .is_some_and(|at| seen.shows(at, at + passage.len(), self.turn.message));
+                ready = shown || known && seen.message < self.turn.message;
             } else if let Some(rev) = self.turn.entries.get(&label)
                 && Some(rev) != current
             {
@@ -397,6 +490,7 @@ impl Local {
         if before.as_ref().is_some_and(|(_, i)| i.mode & 0o222 == 0) {
             return Err(Error::invalid("File is read-only."));
         }
+        let mut restored = None;
         let mut after = match (old, mode) {
             (None, "create" | "write") => content.to_owned(),
             (None, _) => return Err(Error::invalid("Read an existing file first.")),
@@ -405,7 +499,13 @@ impl Local {
                     "File exists. Read it first. Then replace it with mode=write, or change one part with mode=edit.",
                 ));
             }
-            (Some(s), "restore") if content.is_empty() => self.journal.restore(&label, s)?,
+            (Some(_), "restore") if content.is_empty() => {
+                let bytes = &before.as_ref().unwrap().0;
+                let bytes = self.journal.restore(&label, bytes)?;
+                let text = decode(&bytes)?.0;
+                restored = Some(bytes);
+                text
+            }
             (Some(s), "append") => {
                 // Sections rarely end with a line break. Two joined on one line can change the code.
                 let split =
@@ -424,14 +524,38 @@ impl Local {
                     ));
                 }
                 let (lines, kept) = (s.lines().count(), content.lines().count());
+                let reviewed = self.hosted && !own;
+                if reviewed
+                    && ready
+                    && let Some(why) = loses(s, content)
+                {
+                    let asked = digest(
+                        json!([before.as_ref().map(|(_, i)| &i.revision), content]).to_string(),
+                    );
+                    let now = self.turn.message;
+                    let before = self
+                        .turn
+                        .reviews
+                        .insert(label.clone(), (asked.clone(), now));
+                    // The same text twice in one message is no answer to the question.
+                    if before.is_none_or(|(text, at)| text != asked || at >= now) {
+                        return Err(Error::new("invalid", "review", why));
+                    }
+                }
                 if automatic
+                    && !reviewed
                     && lines >= SHRINK_LINES
                     && kept * 2 < lines
-                    && self.turn.shrunk.insert(label.clone())
+                    && *(self.turn.shrunk.entry(label.clone())).or_insert(self.turn.message)
+                        >= self.turn.message
                 {
-                    return Err(Error::invalid(&format!(
-                        "Not written. This would replace {lines} lines with {kept}. To change a part use mode=edit, to add to the end use mode=append. If the whole file really shrinks to this, send it again."
-                    )));
+                    return Err(Error::new(
+                        "invalid",
+                        "review",
+                        format!(
+                            "Not written. This would replace {lines} lines with {kept}. To change a part use mode=edit, to add to the end use mode=append. If the whole file really shrinks to this, send it again."
+                        ),
+                    ));
                 }
                 content.to_owned()
             }
@@ -484,12 +608,14 @@ impl Local {
         {
             after.push('\n');
         }
-        if after.len() > LIMIT || after.contains('\0') {
-            return Err(Error::invalid(
-                "Choose UTF-8 text within the 256 KiB write limit.",
-            ));
+        let stored = restored.unwrap_or_else(|| encoding.encode(&after));
+        if stored.len() > room || after.contains('\0') {
+            let room = if self.hosted { "4 MiB" } else { "256 KiB" };
+            return Err(Error::invalid(&format!(
+                "Choose UTF-8 text within the {room} write limit."
+            )));
         }
-        if old == Some(&after) {
+        if before.as_ref().is_some_and(|(bytes, _)| *bytes == stored) {
             return Err(Error::new("stale", "stale", "Already matches. No change."));
         }
         if self.one_shot && self.mode == crate::Mode::Ask && replace {
@@ -502,7 +628,8 @@ impl Local {
         let review = self.editor || self.mode == crate::Mode::Ask && !self.one_shot;
         let needs_read = old.is_some()
             && !ready
-            && (self.editor && !replace
+            && (self.hosted
+                || self.editor && !replace
                 || !self.editor
                     && !review
                     && !self.mode.unrestricted()
@@ -511,7 +638,11 @@ impl Local {
             return Err(Error::new(
                 "stale",
                 "read_required",
-                "Read the whole current file before editing.",
+                if self.hosted && mode == "edit" {
+                    "Read the part of the current file that holds this passage before changing it."
+                } else {
+                    "Read the whole current file before editing."
+                },
             ));
         }
         let append = mode == "append";
@@ -531,13 +662,14 @@ impl Local {
             ));
         }
         self.check(cancel)?;
+        let raw = before.as_ref().map(|(bytes, _)| bytes.as_slice());
         self.journal
-            .begin("write_file", &key, &label, old, Some(&after))?;
+            .begin("write_file", &key, &label, raw, Some(&stored))?;
         let edit = Edit {
             target: path.into(),
             chain,
             before,
-            after,
+            after: stored,
         };
         let result = edit.publish(self, cancel);
         let uncertain = result.as_ref().is_err_and(|e| e.category == "uncertain");
@@ -553,22 +685,24 @@ impl Local {
         }
         result?;
         if own || edit.before.is_none() {
-            self.turn.created.insert(label.clone(), digest(&edit.after));
+            self.turn.created.insert(label.clone(), digest(&after));
         }
         // Its own write is no change by someone else: the next one starts from here.
         let known = known || replace || edit.before.is_none();
         self.turn.entries.remove(&label);
         self.turn.inspections.remove(&label);
+        self.turn.reviews.remove(&label);
         if !self.editor
-            && let Ok((data, info)) = storage::read(path, LIMIT)
-            && data == edit.after.as_bytes()
+            && let Ok((data, info)) = storage::read(path, EDIT)
+            && data == edit.after
         {
             self.turn.inspections.insert(
                 label.clone(),
                 Inspection {
                     revision: info.revision,
-                    end: if known { data.len() } else { 0 },
+                    end: if known { after.len() } else { 0 },
                     message: 0,
+                    pages: vec![],
                 },
             );
         }
@@ -578,10 +712,9 @@ impl Local {
         } else {
             ""
         };
-        let old = edit.before.map_or_else(String::new, |(s, _)| s);
         Ok(
             json!({"ok":true,"text":format!("Wrote local {label} ({bytes} bytes)."),"path":label,"bytes":bytes,
-            "note":note,"acted":true,"changes":1,"changed":[label],"change":[old,edit.after]}),
+            "note":note,"acted":true,"changes":1,"changed":[label],"change":[was.unwrap_or_default(),after]}),
         )
     }
 }

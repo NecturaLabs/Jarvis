@@ -33,15 +33,13 @@ impl Turn {
                     .any(|part| LINTER.is_match(part) && !SETUP.is_match(part));
                 if ran && result["category"] == "denied" {
                     self.lint_asks = 3;
-                } else if ran {
-                    self.lint_moved = true;
-                    // After a pipe or a semicolon the exit code belongs to another program. Exit 3
-                    // from the shared check script means it passed with a tool missing.
-                    if !command.contains(['|', ';'])
-                        && matches!(result["exit_code"].as_i64(), Some(0 | 3))
-                    {
-                        self.unlinted = false;
-                    }
+                } else if ran && !command.contains(['|', ';']) {
+                    // After a pipe or a semicolon the exit code belongs to another program, and only
+                    // the model has read how the linter ended: it is asked again after new code.
+                    // Exit 3 from the shared check script means it passed with a tool missing.
+                    let passed = matches!(result["exit_code"].as_i64(), Some(0 | 3));
+                    self.unlinted &= !passed;
+                    self.lint_moved |= !passed;
                 }
             }
             _ => {}

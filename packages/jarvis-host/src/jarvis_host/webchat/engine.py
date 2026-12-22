@@ -9,7 +9,6 @@ request never changes from one to the other while it runs.
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import os
 import threading
@@ -19,12 +18,13 @@ from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import config, logfiles
 from jarvis.audit import AuditLog
-from jarvis.jsonutil import obj, objs
+from jarvis.jsonutil import json_line, obj, objs
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.operations import Request
 from jarvis.policy import Origin
 from jarvis.ratelimit import ActionRate
 from jarvis.transcript import PICTURES, Transcript, index_note
+from jarvis_host import enginelink, hostprogram, toolprogram
 from jarvis_host.childlog import ChildLog
 from jarvis_host.enginelink import LONGEST_LINE, NAME, PROTOCOL, data_url, timezone
 from jarvis_host.hostprogram import log_level
@@ -34,6 +34,7 @@ from jarvis_host.webchat.engine_model import ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import CommandNetwork
 from jarvis_host.webchat.engine_sandbox import prepared
 from jarvis_host.webchat.engine_scope import Lookups, RequestLimits
+from jarvis_host.webchat.engine_shut import Shut
 from jarvis_host.webchat.engine_tools import FINISH_S, Described, HostTools, fingerprint, named
 from jarvis_host.webchat.engine_turn import HERE, EngineLines, Kept
 from jarvis_host.webchat.memories import recalled
@@ -108,6 +109,14 @@ def earlier(profile: Path, session: str) -> str:
     return index_note(checked(profile, transcript_folder(profile)), session).for_web().text
 
 
+@dataclass(slots=True)
+class _Program:
+    """The engine's file as it was last looked at, and why it cannot be used, or ""."""
+
+    file: tuple[int, ...] = ()
+    why: str = ""
+
+
 @dataclass(frozen=True, slots=True)
 class EngineSandbox:
     """Answers with the engine or, by the settings, with the Python worker of `python`."""
@@ -117,6 +126,12 @@ class EngineSandbox:
     engine: str = "rust"  # what answers a profile, or "python"
     others: frozenset[str] = frozenset()  # the profiles the other one answers
     known: Described = field(default_factory=Described)
+    tools: config.ToolsConfig = field(default_factory=config.ToolsConfig.without_program)
+    looked: _Program = field(init=False)  # `with_engine` looked at it just before
+
+    def __post_init__(self) -> None:
+        """Remember the file the engine is started from now."""
+        object.__setattr__(self, "looked", _Program(hostprogram.as_it_is(self.program)))
 
     @property
     def workspaces(self) -> Workspaces:
@@ -152,9 +167,7 @@ class EngineSandbox:
         window: int | None = None,
     ) -> str:
         """Run one request and return its reply. The parameters are those of `Sandbox.reply`."""
-        if not self.takes(profile.name, web_turn, resume) or (
-            resume is None and settings_of(profile).files.deny  # only the worker keeps those shut
-        ):
+        if not self.takes(profile.name, web_turn, resume) or not self.usable():
             return self.python.reply(
                 profile, model, history, words,
                 cancelled=cancelled, draft=draft, session=session, vision=vision,
@@ -188,6 +201,19 @@ class EngineSandbox:
             model_wait=model_wait,
         )
 
+    def tool_program(self) -> Path | None:
+        """Return the program for the web look-ups, or None when Python makes them.
+
+        It is checked here, for its sandbox has no sources to compare it with.
+        """
+        if self.tools.web != "rust":
+            return None
+        path = toolprogram.chosen(self.tools)
+        if why := toolprogram.problem(path):
+            log.warning("Python makes the web look-ups: %s.", hostprogram.nameless(why, path))
+            return None
+        return path
+
     def described(self, tools: HostTools, profile: Path) -> dict[str, Any]:
         """Return the instructions and tools of a request, from the profile's own Jarvis."""
         key = fingerprint(profile, tools.setup)
@@ -197,6 +223,16 @@ class EngineSandbox:
         tools.names = named(said.get("tools"))
         tools.acting = named(said.get("tools"), acting=True)
         return said
+
+    def usable(self) -> bool:
+        """Whether the engine can be started. It is looked at again when its file has changed."""
+        if (file := hostprogram.as_it_is(self.program)) != self.looked.file or not file:
+            why = enginelink.problem(self.program)
+            if why and why != self.looked.why:
+                shown = hostprogram.nameless(why, self.program)
+                log.error("The Rust engine does not answer: %s. The Python worker does.", shown)
+            self.looked.file, self.looked.why = file, why
+        return not self.looked.why
 
     def takes(
         self, profile: str, web_turn: WebTurn | None, resume: Mapping[str, object] | None
@@ -238,7 +274,7 @@ class EngineSandbox:
         prior = turn.prior_summary if turn is not None else None
         run.window = window or config.Config().strata.context
         run.session, run.words, run.effort = session, words, effort
-        run.lookups = Lookups(budgets.max_lookups, budgets.thorough_lookups)
+        run.lookups = Lookups.of(budgets, run.window)
         folded = prior.get("folded") if isinstance(prior, dict) else 0
         unfolded = history[folded * 2 :] if type(folded) is int and folded > 0 else history
         waiting = run.steers if run.resume is not None and not run.resumed() else []
@@ -276,6 +312,8 @@ class EngineSandbox:
                     ),
                     max_steps=budgets.max_steps,
                     max_tool_calls=budgets.max_tool_calls,
+                    no_progress_calls=budgets.no_progress_calls,
+                    tool_text_chars=budgets.tool_text_chars,
                     memory_tokens=budgets.memory_tokens,
                     max_seconds=budgets.max_seconds or NO_LIMIT_S,
                     compact_percent=budgets.auto_compact_percent,
@@ -378,7 +416,7 @@ class _Run:
         process = self.process
         if process is None or process.stdin is None:
             return
-        line = json.dumps(message, ensure_ascii=False).encode() + b"\n"
+        line = json_line(message)
         with self._writing, contextlib.suppress(OSError, ValueError):
             if not write_within(process.stdin.fileno(), line, WRITE_S):
                 process.kill()
@@ -404,11 +442,13 @@ class _Run:
         request = Request(
             foreign=False, typed=self.words, steered=self.steers, cancelled=self.cancelled
         )
+        shut = Shut.of(settings_of(self.profile).files.deny, workspace)
+        start["shut"] = shut.told()
         wake = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
         with (
             contextlib.closing(_Wake(wake)) as bell,
             self._records() as kept,
-            prepared(self.sandbox.program, self.profile, workspace) as ready,
+            prepared(self.sandbox.program, self.profile, workspace, shut) as ready,
             CommandNetwork(ready.shared, request),
             ChildLog(NAME, trusted=False, labels=logfiles.current()) as said,
             open_sandbox(ready.command, said, ready.keep) as process,
@@ -446,6 +486,7 @@ class _Run:
                 steers=self.steers,
                 chat=self.chat,
                 lookups=self.lookups,
+                commands=ready.commands,
             )
             for mark in marks(self.chat):
                 request.saw(mark)
@@ -481,6 +522,7 @@ class _Run:
                 tools.close()
                 self._end(process)
                 limits.ended(complete=finished)
+                lines.lost()
             took = time.monotonic() - began
             kept.audit.record("reply", text=reply, seconds=round(took, 2))
             kept.transcript.reply(self.session, reply, seconds=took)
@@ -520,7 +562,11 @@ class _Run:
         browser = find_agent_browser(python.agent_browser)
         tools = HostTools(
             lambda: worker_command(
-                self.profile, workspace, agent_browser=browser, module=toolhost.__name__
+                self.profile,
+                workspace,
+                agent_browser=browser,
+                module=toolhost.__name__,
+                tool_program=self.sandbox.tool_program(),
             ),
             {
                 "spotify": python.spotify_client_id,
@@ -593,6 +639,8 @@ class _Run:
         site = (staged or pages or lines.seen.get("built") is True) and (
             SITES in tools.names and lines.outcome == "completed"
         )
+        if staged and not site:  # the request failed, so nobody can say that the site is done
+            reply += INCOMPLETE
         if not site and lines.asked.isdisjoint(WRITERS | CHECKS):
             return lines.receipts.told(reply), None
         try:

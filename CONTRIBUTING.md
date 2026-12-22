@@ -110,7 +110,9 @@ Give each remaining `time.sleep` call a one-line reason, including sleeps in gen
 The pre-commit hook runs lint and selects non-local tests from staged paths: the tests that reach a changed
 file through imports, however many modules away, and a few fast contract tests every time. It skips pytest
 when only CI-only files (`tests/conftest.py`, `pyproject.toml`, `uv.lock`) are staged. To see the selection and
-the number of files, run `uv run python tools/affected_tests.py --staged`.
+the number of files, run `uv run python tools/affected_tests.py --staged`. On a topic branch you push at once,
+`JARVIS_TESTS=github git commit` leaves the tests to GitHub, which runs all of them for each push. Nothing merges
+into `dev` before that run is green.
 CI splits the full non-local suite across three Linux runners. Each worker prints its ten slowest test
 phases. The [playbook](docs/playbook/README.md#reproduce-a-ci-failure) explains how to rerun a partition.
 CI prints the merged table and fails when the combined statement and branch coverage of the

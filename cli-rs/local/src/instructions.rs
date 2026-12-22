@@ -32,8 +32,11 @@ impl Local {
         let user = Folders::of_user()
             .map(|user| load(&user.config.join("jarvis"), "user"))
             .unwrap_or_default();
-        let project = if self.trusted() && !self.protected(&self.root) {
-            let text = load(&self.root.join(".jarvis"), "project");
+        let folder = self.root.join(".jarvis");
+        let shut =
+            self.protected(&self.root) || self.shut.holds(&self.root, &folder.join("AGENTS.md"));
+        let project = if self.trusted() && !shut {
+            let text = load(&folder, "project");
             if self.trusted() { text } else { String::new() }
         } else {
             String::new()

@@ -18,6 +18,7 @@ from jarvis_host.cli.common import load_config
 from jarvis_host.cli.status import switch_model
 from jarvis_host.cli.units import StrataUnits
 from jarvis_host.logsetup import log_start, setup_logging
+from jarvis_host.settingscheck import compare_in_background
 
 if TYPE_CHECKING:
     import argparse
@@ -257,20 +258,29 @@ class _CodingSession:
         return self._agent.handle(text, hooks, pictures=pictures)
 
 
+def acp_session(
+    cfg: config.Config, session_id: str, coding: _CodingFirst | None
+) -> acp.AgentSession:
+    """Return a conversation of an editor: in Normal, or in Coding once `coding` made it ready."""
+    if coding is None:
+        return _NormalSession(cfg, session_id)
+    return _CodingSession(cfg, session_id, coding)
+
+
 def cmd_acp(args: argparse.Namespace) -> int:
     """Speak the Agent Client Protocol on standard input and output, directly on local Strata."""
     cfg = load_config()
     setup_logging("acp")
     log_start()
+    compare_in_background()
     first = _CodingFirst()
     coding = paths.profile() != paths.SANDBOX
     default: modes.Mode = "coding" if args.coding and coding else "normal"
 
     def make(session_id: str, model: str = "") -> acp.AgentSession:
         try:
-            if (model or default) == "coding" and coding:
-                return _CodingSession(cfg, session_id, first)
-            return _NormalSession(cfg, session_id)
+            in_coding = (model or default) == "coding" and coding
+            return acp_session(cfg, session_id, first if in_coding else None)
         except SetupError as exc:
             raise acp.StartError(str(exc)) from exc
 

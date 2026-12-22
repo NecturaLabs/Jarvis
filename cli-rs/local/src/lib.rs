@@ -7,6 +7,7 @@ mod calc;
 mod checks;
 #[cfg(target_os = "linux")]
 pub mod confined;
+mod encoding;
 mod files;
 mod find;
 mod folders;
@@ -18,6 +19,7 @@ mod process;
 mod provenance;
 mod recovery;
 mod scratch;
+mod shut;
 mod storage;
 mod trust;
 
@@ -34,6 +36,7 @@ pub use trust::{
 use auditlog::AuditLog;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+pub use shut::Shut;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
@@ -43,10 +46,12 @@ pub use storage::Dir as ProfileDir;
 use storage::{Dir, Identity};
 
 const LIMIT: usize = 256 * 1024;
+/// The longest file that is changed where nobody has to look the change over.
+const EDIT: usize = 4 * 1024 * 1024;
 const SCAN: usize = 16 * 1024 * 1024;
 
 fn digest(data: impl AsRef<[u8]>) -> String {
-    format!("{:x}", Sha256::digest(data.as_ref()))
+    jarvis_contracts::words::hex(&Sha256::digest(data.as_ref()))
 }
 fn valid_digest(s: &str) -> bool {
     s.len() == 64
@@ -202,8 +207,10 @@ struct Turn {
     entries: HashMap<String, String>,
     created: HashMap<String, String>,
     refused: HashSet<String>,
-    /// Files whose replacement by a much shorter text was questioned once.
-    shrunk: HashSet<String>,
+    /// Files whose replacement by a much shorter text was questioned, and in which message.
+    shrunk: HashMap<String, u64>,
+    /// The replacements that were questioned, each by its file, and in which message.
+    reviews: HashMap<String, (String, u64)>,
     edit_denied: bool,
     command_stop: bool,
     seen: HashMap<String, u64>,
@@ -243,6 +250,12 @@ pub struct Local {
     pub commands_checked: bool,
     /// What the user's settings say of the audit log.
     pub audit_rules: auditlog::Rules,
+    /// Works as in Jarvis Web, where nobody sees a change before it is made: reading a part of a
+    /// file is enough to change that part. Replacing a whole file takes having read all of it, and
+    /// is questioned once.
+    pub hosted: bool,
+    /// Files and folders that none of its tools reads, lists or changes.
+    pub shut: shut::Shut,
     /// Where the user is, for the times that a listing tells.
     pub zone: jiff::tz::TimeZone,
     timeout: Duration,
@@ -279,6 +292,8 @@ impl Local {
             reach: confined::Reach::default(),
             commands_checked: false,
             audit_rules: auditlog::Rules::default(),
+            hosted: false,
+            shut: shut::Shut::default(),
             zone: jiff::tz::TimeZone::system(),
             root,
             project,

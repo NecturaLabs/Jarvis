@@ -3,7 +3,7 @@
 use std::{
     fs::File,
     io::{self, ErrorKind, Read as _},
-    os::unix::fs::MetadataExt as _,
+    os::{fd::OwnedFd, unix::fs::MetadataExt as _},
     path::Path,
 };
 
@@ -44,17 +44,26 @@ impl Refusal {
     }
 }
 
+/// Opens the folder at `path`, an absolute one, to read what is in it. It follows no link on the way.
+pub fn open_folder(path: &Path) -> Result<OwnedFd, Errno> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    openat2(CWD, path, flags, Mode::empty(), ResolveFlags::NO_SYMLINKS)
+}
+
+/// Whether a folder was not opened because a name on the way became a link or a file.
+pub fn is_swapped(error: Errno) -> bool {
+    matches!(error, Errno::LOOP | Errno::NOTDIR)
+}
+
 /// Opens the file at `path`, an absolute one, for reading. It follows no link on the way and never
-/// waits for a pipe. With `single`, a file with a second name on disk is refused.
+/// waits for a pipe. The folder it is in must be one that may be listed, as in Python. With `single`, a file with a second name on disk is refused.
 pub fn open_regular(path: &Path, single: bool) -> Result<File, Refusal> {
-    let (Some(name), Some(folder)) = (path.file_name(), path.parent()) else {
+    let (Some(name), Some(within)) = (path.file_name(), path.parent()) else {
         return Err(Refusal::Folder);
     };
-    let way = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
-    let folder = openat2(CWD, folder, way, Mode::empty(), ResolveFlags::NO_SYMLINKS);
-    let folder = folder.map_err(|error| match error {
+    let folder = open_folder(within).map_err(|error| match error {
         Errno::NOENT => Refusal::Missing,
-        Errno::LOOP | Errno::NOTDIR => Refusal::Swapped,
+        error if is_swapped(error) => Refusal::Swapped,
         _ => Refusal::Unopened,
     })?;
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;

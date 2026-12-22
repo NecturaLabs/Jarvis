@@ -65,6 +65,7 @@ pub fn everything() -> Abilities {
         documents: true,
         serves_sites: true,
         pictures: true,
+        lints: true,
         cites: true,
         streams: true,
         progress: true,

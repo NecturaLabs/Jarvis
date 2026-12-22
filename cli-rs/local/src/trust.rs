@@ -230,7 +230,9 @@ impl Local {
         self.bound() && (self.mode.automatic() && !self.editor || stored(&self.root, &self.state))
     }
     pub(crate) fn protected(&self, path: &Path) -> bool {
-        reserved(path) || self.protected.iter().any(|dir| under(path, dir))
+        reserved(path)
+            || self.protected.iter().any(|dir| under(path, dir))
+            || self.shut.holds(&self.root, path)
     }
     pub(crate) fn label(&self, path: &Path) -> String {
         let rel = path.strip_prefix(&self.root).unwrap_or(path);
@@ -324,6 +326,11 @@ impl Local {
             return Err(Error::invalid("Use a full local path with a drive letter."));
         }
         let path = absolute(&self.root.join(path))?;
+        if self.shut.holds(&self.root, &path) {
+            return Err(Error::invalid(
+                "The user's settings keep this file or folder shut (files.deny).",
+            ));
+        }
         if self.protected(&path) {
             return Err(Error::invalid(
                 "Agent configuration and private state are unavailable.",

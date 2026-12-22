@@ -4,7 +4,10 @@ import codecs
 import os
 import stat
 
+from jarvis import contract
+
 BINARY_PROBE = 8192
+_SAID: dict[str, str] = contract.FILES["append"]  # after the name of the file
 
 
 def text_encoding(data: bytes) -> tuple[str, int] | None:
@@ -51,38 +54,33 @@ def _append_bytes(fd: int, info: os.stat_result, data: bytes, limit: int) -> byt
     """
     probe = os.pread(fd, BINARY_PROBE, 0)
     detected = text_encoding(probe)
-    unsupported = "is not supported text, so nothing was added."
     if detected is None:
-        raise TextWriteError(unsupported)
+        raise TextWriteError(_SAID["unsupported"])
     encoding, bom = detected
     if bom:
         if info.st_size > limit:
-            msg = "is too large to check before adding UTF-16 text."
-            raise TextWriteError(msg)
+            raise TextWriteError(_SAID["large"])
         old = os.pread(fd, info.st_size, 0)
         if (
             len(old) != info.st_size
             or preview_text(old) is None
             or _state(os.fstat(fd)) != _state(info)
         ):
-            msg = "is not intact UTF-16 text, or changed before the write."
-            raise TextWriteError(msg)
+            raise TextWriteError(_SAID["utf16"])
         return data.decode("utf-8").encode(encoding)
     try:
         codecs.getincrementaldecoder(encoding)().decode(probe, final=len(probe) >= info.st_size)
     except UnicodeDecodeError as exc:
-        raise TextWriteError(unsupported) from exc
+        raise TextWriteError(_SAID["unsupported"]) from exc
     return data
 
 
 def _target_info(fd: int, *, single: bool) -> os.stat_result:
     info = os.fstat(fd)
     if not stat.S_ISREG(info.st_mode):
-        msg = "is not a regular file, so it was not written."
-        raise TextWriteError(msg)
+        raise TextWriteError(_SAID["not_regular"])
     if single and info.st_nlink > 1:
-        msg = "has another name on disk (a hard link), so it was not written."
-        raise TextWriteError(msg)
+        raise TextWriteError(_SAID["linked"])
     return info
 
 

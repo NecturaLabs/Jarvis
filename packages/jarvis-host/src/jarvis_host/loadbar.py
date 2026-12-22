@@ -16,7 +16,9 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Any, Final, Self
+
+from jarvis import contract
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -29,15 +31,9 @@ TICK_S = 0.25
 TIME_CAP = 0.95  # a bar moved only by time never shows full before the load ends
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
-_LAYER = re.compile(r"copied cache complement through layer (\d+)/(\d+)")
-_STAGES = (
-    ("starting the engine", "Starting the engine"),
-    ("loading the experts", "Reading the model into memory"),
-    ("filling the GPU's expert cache", "Filling the graphics card's cache"),
-    ("allocating", "Setting memory aside"),
-    ("almost ready", "Almost ready"),
-    ("session is up", "Ready"),
-)
+_LOADING: Final[dict[str, Any]] = contract.SERVICES["loading"]
+_LAYER = re.compile(_LOADING["counted"])
+_STAGES: Final[list[list[str]]] = _LOADING["steps"]  # what a line has in it, and what is shown
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,10 +49,11 @@ def stage(line: str) -> Stage | None:
     if found := _LAYER.search(line):
         layer, layers = int(found[1]), int(found[2])
         if layers > 0:
-            return Stage(f"Copying experts, layer {layer} of {layers}", min(layer / layers, 1.0))
+            words = _LOADING["counted_step"].format(layer=layer, layers=layers)
+            return Stage(words, min(layer / layers, 1.0))
     lowered = line.lower()
     for marker, text in _STAGES:
-        if marker.lower() in lowered:
+        if marker in lowered:
             return Stage(text)
     return None
 
@@ -70,7 +67,7 @@ def render(step: Stage | None, seconds: float, expected: float | None, frame: in
     else:
         done = None
     spin = SPINNER[frame % len(SPINNER)]
-    words = step.text if step is not None else "Loading the model"
+    words = step.text if step is not None else _LOADING["unnamed_step"]
     took = f"{seconds:.0f} s" + (f" of about {expected:.0f} s" if expected else "")
     if done is None:
         return f"{spin} {words} · {took}"

@@ -3,12 +3,14 @@
 //! Each message is one packet. The first comes from the Python server: JSON (`Hello`), with the
 //! sockets to serve. This program says it is ready, then sends a packet with one socket and an ID for
 //! each request the Python server is to answer, or a question with a number. The answer is that
-//! number, a space and JSON. When either end goes, the other reads the end of the socket.
+//! number, a space and JSON. Two questions come with a socket instead (`Link::hold`).
+//! When either end goes, the other reads the end of the socket.
 
 use std::{
     collections::HashMap,
-    io::{self, IoSlice, IoSliceMut},
+    io::{self, IoSlice, IoSliceMut, Read as _},
     mem::MaybeUninit,
+    net::Shutdown,
     os::fd::{AsFd, OwnedFd},
     os::unix::net::UnixStream as StdUnixStream,
     path::PathBuf,
@@ -26,20 +28,29 @@ use rustix::net::{
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
 };
 use serde::{Deserialize, Serialize};
-use tokio::{io::Interest, net::UnixStream, sync::oneshot, time::timeout};
+use serde_json::Value;
+use tokio::{
+    io::{AsyncReadExt as _, AsyncWriteExt as _, Interest},
+    net::UnixStream,
+    runtime::Handle,
+    sync::oneshot,
+    time::timeout,
+};
 
 use crate::{
+    api::gateway::model,
     shown::Told,
     store::{settings::Choices, usage::Limits},
     words::Written,
 };
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `webchat/front.py`.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 7;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
 const LONGEST_ANSWER: Duration = Duration::from_secs(30);
+const RELEASE: Duration = Duration::from_secs(1);
 const LARGEST_PACKET: usize = 256 * 1024;
 
 /// What the Python server says once, before anything else.
@@ -55,7 +66,7 @@ pub struct Hello {
     pub assets: HashMap<String, (PathBuf, String)>,
     /// The most connections at once over plain HTTP.
     pub connections: usize,
-    /// The most bytes a request may send over HTTP/2 or HTTP/3.
+    /// The most bytes a request that only Python answers may send over HTTP/2 or HTTP/3.
     pub largest_body: usize,
     pub tls: Option<Certificate>,
     /// The least severe lines to log, as Python logs.
@@ -94,6 +105,8 @@ pub struct Accounts {
     pub certificates: PathBuf,
     /// What the providers are told is asking.
     pub user_agent: String,
+    /// The model server, when it is on this PC.
+    pub model: Option<model::Told>,
 }
 
 /// A provider people sign in with. It has no `Debug`, which would show the secret.
@@ -152,6 +165,20 @@ pub enum Question<'a> {
         chat: &'a str,
         cold: Option<&'a str>,
     },
+    /// Whether accounts have workspaces. The model server is not asked for that.
+    Workspaces,
+    /// Where an account's workspace is, and how much is in it when that `counts`.
+    Workspace { profile: &'a str, counts: bool },
+    /// Where it is, to change it: asked with a socket, which `Link::hold` explains.
+    WorkspaceChange { profile: &'a str },
+    /// The next turn of the model for a computer's call, asked with a socket too (`Link::turn`). The
+    /// answer has the model's name, and its own word for the effort.
+    ModelTurn {
+        profile: &'a str,
+        effort: Option<&'a str>,
+    },
+    /// A place for a large download of an account, also asked with a socket.
+    LargeDownload { profile: &'a str },
     /// Whether an account has a request in line or running.
     Holds { profile: &'a str },
     /// Forgets what waits in deleted chats. The answer names those where something did.
@@ -173,6 +200,31 @@ struct Asked<'a> {
 struct Round {
     under_way: bool,
     next: Vec<Answer>,
+}
+
+/// What the Python server keeps for this program until this is dropped: a workspace to change, or
+/// a place for a large download.
+pub struct Held(StdUnixStream);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // The next request may come at once, so this waits until the Python server let go.
+        if self.0.shutdown(Shutdown::Write).is_ok() {
+            let _ = self.0.read(&mut [0]);
+        }
+    }
+}
+
+/// A turn of the model, given back when this is dropped.
+pub struct Turn(UnixStream);
+
+impl Turn {
+    /// Gives it back, and waits a moment until the Python server has it.
+    pub async fn over(mut self) {
+        if self.0.shutdown().await.is_ok() {
+            let _ = timeout(RELEASE, self.0.read(&mut [0])).await;
+        }
+    }
 }
 
 pub struct Link {
@@ -239,6 +291,45 @@ impl Link {
         };
         lock(&self.open).remove(&ask); // it is still there when no answer came
         answer.ok()?.ok().filter(|answer| answer != "null")
+    }
+
+    /// Asks for what is held until it is given back: an account's workspace, for one change while no
+    /// request of the account runs, or a place for a large download. The answer comes on a socket that
+    /// both ends keep meanwhile, so that it is free again however this program ends. Called on a
+    /// thread that may wait.
+    pub fn hold(&self, question: Question<'_>) -> anyhow::Result<(Value, Held)> {
+        let (ours, theirs) = StdUnixStream::pair()?;
+        ours.set_read_timeout(Some(LONGEST_ANSWER))?;
+        let words = serde_json::to_vec(&Asked { ask: 0, question })?;
+        Handle::current().block_on(self.send(&words, Some(&theirs)))?;
+        drop(theirs);
+        let mut held = Held(ours);
+        let mut said = Vec::new();
+        // The answer ends in a line feed.
+        while said.last() != Some(&b'\n') {
+            let mut piece = [0; 4096];
+            let read = held.0.read(&mut piece)?;
+            anyhow::ensure!(read > 0, "no answer from the Python server");
+            said.extend_from_slice(&piece[..read]);
+        }
+        Ok((serde_json::from_slice(&said)?, held))
+    }
+
+    /// Waits in line for a turn of the model, for as long as that takes. Whoever stops waiting gives
+    /// the place up.
+    pub async fn turn(&self, question: Question<'_>) -> anyhow::Result<(Value, Turn)> {
+        let (ours, theirs) = StdUnixStream::pair()?;
+        ours.set_nonblocking(true)?;
+        let words = serde_json::to_vec(&Asked { ask: 0, question })?;
+        self.send(&words, Some(&theirs)).await?;
+        drop(theirs);
+        let mut turn = Turn(UnixStream::from_std(ours)?);
+        let mut said = Vec::new();
+        while said.last() != Some(&b'\n') {
+            let read = turn.0.read_buf(&mut said).await?;
+            anyhow::ensure!(read > 0, "no answer from the Python server");
+        }
+        Ok((serde_json::from_slice(&said)?, turn))
     }
 
     /// The public status as JSON, or `None` when the Python server could not tell it.

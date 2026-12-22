@@ -69,7 +69,8 @@ from jarvis.policy import Origin
 from jarvis.secretfile import read_api_key
 from jarvis.toolgroups import CORE, GROUPS
 from jarvis.transcript import Transcript, TranscriptSearch
-from jarvis_host import app, services
+from jarvis_host import app, enginelink, services
+from jarvis_host.engineagent import EngineAgent
 from jarvis_host.osskills import OsSkill
 from jarvis_host.pc.screenshot import ScreenshotOps
 from jarvis_host.pc.watch import ScreenWatch
@@ -104,6 +105,7 @@ P90 = 0.9
 MIN_CHOICES = 2  # an `any_of` lists at least two calls
 EXIT_REFUSED = 2
 EXIT_ERRORS = 3
+ENGINES_TOO_MANY = "That needed more steps than one request may take"  # `agent/steps.rs`
 WARM_UP = "How many days are there in a leap year?"  # sent first, so the server holds the prompt
 LEFT_OUT = ("switch_model",)  # off in every variant: a mode switch needs the mode machinery
 # Omarchy's guides as this benchmark offers them, the same on every machine.
@@ -573,8 +575,10 @@ class Probe:
         max_tokens: int | None = None,
         load_s: float = 0.0,
         thinking: Thinking | None = None,
+        cancelled: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
-        """Send the call to the wrapped model and note it."""
+        """Send the call to the wrapped model and note it. Only the Rust engine calls one off."""
+        off = {} if cancelled is None else {"cancelled": cancelled}
         began = self._clock()
         message = self._inner.chat(
             messages,
@@ -585,6 +589,7 @@ class Probe:
             max_tokens=max_tokens,
             load_s=load_s,
             thinking=thinking,
+            **off,
         )
         usage, timings = obj(message.get("usage")), obj(message.get("timings"))
         asked = [
@@ -658,7 +663,7 @@ def failure(reply: str, events: Sequence[Mapping[str, object]]) -> str:
         return "the model did not answer"
     if reply == TOO_LONG:
         return "ran out of time"
-    if reply == TOO_MANY_STEPS:
+    if reply == TOO_MANY_STEPS or reply.startswith(ENGINES_TOO_MANY):
         return "ran out of steps"
     if "reply_limit" in names:
         return "reply cut at the token limit"
@@ -1063,6 +1068,7 @@ class Variant:
     mode: ToolMode
     thinking: str = ""  # "": as configured
     context: int = 0  # tokens; 0: as configured
+    engine: Path | None = None  # the Rust engine that works the requests out; None: Python
 
 
 def settings_for(base: config.Config, variant: Variant) -> config.Config:
@@ -1231,7 +1237,7 @@ def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its m
     registry = stubbed(built, ran, planted)
     probe = Probe(model, clock)
     audit = AuditLog(None)
-    agent = Agent(
+    agent = (Agent if variant.engine is None else EngineAgent)(
         probe,
         registry,
         app.system_prompt(cfg, channel, registry=registry),
@@ -1243,6 +1249,8 @@ def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its m
         earlier=TranscriptSearch(root / "transcripts").index,
         today=lambda: BENCH_DAY,
     )
+    if variant.engine is not None:
+        cast("EngineAgent", agent).use_engine(variant.engine)
     return Session(agent, registry, probe, ran, audit, channel, clock)
 
 
@@ -1444,6 +1452,7 @@ class Report:
     context: int = 0
     temperature: float | None = None  # None: the server's own
     thinking_temperature: float | Literal["model"] = "model"  # "model": the server's own
+    engine: Literal["python", "rust"] = "python"  # what worked the requests out
 
 
 def temperature_of(report: Report) -> str:
@@ -1473,7 +1482,8 @@ def markdown(
     intro = (
         f"Router benchmark of {report.label}, {report.day}: {len(cases)} requests"
         f" ({typed} typed, {spoken} spoken-style), {times} each,"
-        f" thinking `{report.thinking or 'as configured'}`, {temperature_of(report)}{window}."
+        f" thinking `{report.thinking or 'as configured'}`, {temperature_of(report)}{window}"
+        f"{', on the Rust engine' if report.engine == 'rust' else ''}."
         " A case is right when it called what it needed and nothing else."
     )
     columns = (
@@ -1688,6 +1698,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="the server's context window in tokens (default: what it reports)",
     )
     parser.add_argument(
+        "--engine",
+        type=Path,
+        help="a `jarvis-engine` program: have it work the requests out instead of Python",
+    )
+    parser.add_argument(
         "--timeout", type=float, default=240.0, help="seconds one model call may take"
     )
     parser.add_argument(
@@ -1730,6 +1745,9 @@ def main(
 ) -> int:
     """Run the benchmark and return the exit status: 0 measured, 2 refused, 3 with errors."""
     args = build_parser().parse_args(argv)
+    if args.engine is not None and (why := enginelink.problem(args.engine)):
+        print(f"router_bench: {args.engine}: {why}", file=sys.stderr)
+        return EXIT_REFUSED
     try:
         key = key_of(args)
         cases = load_cases(args.cases)
@@ -1759,6 +1777,7 @@ def main(
         context,
         base.model.temperature,
         base.model.thinking_temperature,
+        "python" if args.engine is None else "rust",
     )
     by_variant: dict[tuple[str, str], list[CaseResult]] = {}
     summaries: list[Summary] = []
@@ -1767,7 +1786,7 @@ def main(
         for mode in args.tools or MODES:
             if not chosen:
                 continue
-            variant = Variant(channel, mode, args.thinking, context)
+            variant = Variant(channel, mode, args.thinking, context, args.engine)
             results = run_variant(
                 chosen,
                 base,

@@ -752,6 +752,55 @@ def test_nonstreaming_reply_lost_after_headers_is_not_a_connect_failure(
     assert "Jarvis-Dispatch" not in answer.headers
 
 
+def _shows(url: object, **more: object) -> list[dict[str, object]]:
+    return [{"type": "text", "text": "Look"}, {"type": "image_url", "image_url": url, **more}]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        _shows({"url": "/home/me/private.png"}),
+        _shows({"url": "file:///home/me/private.png"}),
+        _shows({"url": "http://127.0.0.1:9/x"}),
+        _shows({"url": "https://example.com/x.png"}),
+        _shows({"url": "data:text/plain;base64,eA=="}),
+        _shows({"url": ["data:image/png;base64,eA=="]}),
+        _shows("data:image/png;base64,eA=="),
+        _shows(None),
+        [{"type": "text", "text": "Look", "image_url": {"url": "/home/me/private.png"}}],
+        [{"type": "input_audio", "input_audio": {"data": "/home/me/private.wav"}}],
+        [{"type": "video_url", "video_url": {"url": "/home/me/private.mp4"}}],
+        [{"type": ["image_url"], "image_url": {"url": "/home/me/private.png"}}],
+        {"type": "image_url", "image_url": {"url": "/home/me/private.png"}},
+        ["/home/me/private.png"],
+        5,
+    ],
+)
+def test_a_call_shows_the_model_only_pictures_it_holds(served: Served, content: object) -> None:
+    """The model server opens a path or an address by itself, on the owner's PC."""
+    said_before = {"role": "user", "content": _shows({"url": "data:image/png;base64,eA=="})}
+    for role in ("user", "tool"):
+        messages = [said_before, {"role": role, "content": content}]
+        with served.computer().http() as cli:
+            answer = cli.post(COMPLETIONS, json={"messages": messages})
+        assert answer.status_code == 400
+        assert answer.json()["error"]["type"] == "invalid_request"
+    assert not served.strata.sent
+    with served.computer().http() as cli:
+        messages = [said_before, {"role": "assistant", "content": None}]
+        assert cli.post(COMPLETIONS, json={"messages": messages}).status_code == 200
+    assert served.strata.body()["messages"] == messages
+
+
+def test_a_call_sets_nothing_of_the_model_server_itself(served: Served) -> None:
+    own = {"strata_prefix": {"messages": 1}, "strata_mcp": True, "strata_tune": {"a": 1}}
+    with served.computer().http() as cli:
+        cli.post(COMPLETIONS, json=generate(1)["body"] | own | {"seed": 7})
+    sent = served.strata.body()
+    assert sent["seed"] == 7
+    assert not [name for name in sent if name.startswith("strata_")]
+
+
 def test_model_steps_reuse_one_chat_socket(served: Served, monkeypatch: pytest.MonkeyPatch) -> None:
     upgrades = 0
     actual = Handler.do_GET

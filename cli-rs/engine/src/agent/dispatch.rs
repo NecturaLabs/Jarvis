@@ -1,5 +1,6 @@
 //! The checks before one tool call, and the call itself.
 use super::*;
+use crate::given::KEPT;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -143,7 +144,7 @@ impl<H: Host> Runtime<H> {
         if name == "todo_write" {
             return t.plan(args, ui);
         }
-        if name == "remember" {
+        if name == KEPT && self.given.defined(name).is_none() {
             if t.results_cut && args["action"] != "forget" {
                 return Ok(
                     self.blocked("Not saved: this request read more than can be compared. Ask the user to say what to remember in a message of their own."),
@@ -171,7 +172,8 @@ impl<H: Host> Runtime<H> {
             return Ok(self.host.remember(args, &seen));
         }
         let outside = &t.outside;
-        if t.outside_cut && self.unnamed(name, args) {
+        let checked = self.given.marked(name, "checked");
+        if t.outside_cut && !checked && self.unnamed(name, args) {
             let mut refused = self.blocked("Not done: this request read more text from outside than can be compared, so it can act only on what the user named. Ask the user to name the target or command in a message of their own.");
             refused["started"] = json!(false);
             refused["reason"] = json!("outside_target");
@@ -305,7 +307,7 @@ impl<H: Host> Runtime<H> {
                 self.blocked("Not done: this request read text from outside. Ask the user to say which site to publish in a message of their own."),
             );
         }
-        if spec["effect"] == true {
+        if spec["effect"] == true && !checked {
             let mut targets = tools::targets(spec, args).into_iter();
             let path = args["path"].as_str();
             let from_a_list = |text: &str| {

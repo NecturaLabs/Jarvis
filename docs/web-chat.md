@@ -38,8 +38,10 @@ Jarvis Web's server is moving to Rust one group of addresses at a time
 ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). The program `jarvis-web` holds the address. It serves the
 page's files and `/api/status`. It signs people and their computers in and out, and answers for their
 settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
-renames and deletes them. Every other request goes to the Python server, and so does one it cannot read with
-certainty. `jarvisctl update --apply` brings the program, or you build it in the checkout:
+renames and deletes them. It lists, reads, changes and downloads the files of a workspace, for the page and
+for the terminal client, whose model calls it passes to a model server on this PC. Every other request goes to the
+Python server, and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
+you build it in the checkout:
 
 ~~~sh
 cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target
@@ -55,18 +57,18 @@ serves the address alone. The log names each of these. To have it serve alone al
 
 ### The Rust engine
 
-A request is answered by a Python worker or by the Rust engine, the agent of the terminal client
-([ADR 0073](adr/0073-jarvis-web-on-the-rust-engine.md)). The engine reads, writes, searches and runs commands itself, and the profile's
-other tools run beside it in the worker's sandbox. Its replies are not measured on the served model yet, so keep
-it to a test account. `jarvisctl update --apply` brings it, or you build it as below. Name the
-account in `engine_accounts` under `[webchat]` and restart the server:
+The Rust engine, the agent of the terminal client, answers the requests
+([ADR 0073](adr/0073-jarvis-web-on-the-rust-engine.md)). It reads, writes, searches and runs commands itself, and the profile's
+other tools run beside it in a sandbox of their own. `jarvisctl update --apply` brings it, or you build it in the checkout:
 
 ~~~sh
 cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target
 ~~~
 
-`jarvisctl doctor` checks the program and says whom it answers. To go back, empty the list and restart. Chats
-go on with either, and a request that the restart cut is finished by the program that began it.
+`jarvisctl doctor` checks the program and says whom it answers. Without a usable one a Python worker answers, and the
+log says why. To have the worker answer always, set `engine = "python"` under `[webchat]` and restart the server. For
+single accounts, name them in `engine_accounts`. Chats go on with either, and a request that the restart cut is
+finished by the program that began it.
 
 ### Discord sign-in
 
@@ -228,7 +230,7 @@ on every call that the account is still approved, has accepted the current terms
 The call waits in the model's line like a web chat request; a second call from the same account
 while one runs gets 409 with Retry-After. The server sends it to Strata with the owner's model and
 key, maps the client’s effort to the served model’s [effort levels](models.md),
-drops `strata_prefix` and `n`, and caps the reply at `[testers] reply_tokens`. The gateway
+drops `n` and every `strata_*` field, refuses a picture named by a path or an address, and caps the reply at `[testers] reply_tokens`. The gateway
 keeps no conversation text: it records each call's token counts, in usage.sqlite3 in the state
 directory, against the account's usage limits, which the web chat shares. Over a limit the call
 gets 429 with the time it resets, and the web chat refuses a message with the same words.
@@ -492,7 +494,10 @@ click-to-enlarge lightbox. The preview accepts UTF-8 and UTF-16 files with a byt
 mark. Use Download for other formats. The Files tab also supports revision-checked editing of UTF-8 text. Appending preserves a UTF-16 file's byte order and refuses files detected as binary.
 
 Jarvis can read, search and edit any file in the workspace, whatever its name: `password-reset.tsx`,
-`secrets.py`, `.env` or `.npmrc`. Only the owner's `files.deny` closes a name. A preview and a hosted
+`secrets.py`, `.env` or `.npmrc`. Only the owner's `files.deny` closes a name. With the Rust engine,
+commands cannot read what it closes either, if it was there when the request began. When more than 500 files and
+folders match, no command runs. An entry that is a path follows that path only: a command that moves a folder above it
+takes the file out of the rule, so prefer a name. A preview and a hosted
 site never serve credential files (`.env`, `.npmrc`, `.netrc`, private keys, `.ssh`, `.git`, and data
 files such as `secrets.yaml`),
 and a site that links to one does not publish.
@@ -618,7 +623,9 @@ The next request reads it with a note that you stopped it there and what it had 
 with how it ended, and the calls and results up to the run's last checkpoint, as Jarvis read them. For later
 steps it reads what they were about and that their results were not kept. Text it had read from outside, or may have, stays marked as data. One stopped before any of that is
 not saved. A run a restart cut is not saved at all: it resumes, and its one turn is saved when it
-ends. `GET /api/chat?chat=<id>` says `running: {started_at, seq}` when that chat has a run going on,
+ends. A request that failed after a step began is saved too, with what the page said of the failure as its reply and
+each step without a known end marked unconfirmed, so the next request knows what may have been done.
+`GET /api/chat?chat=<id>` says `running: {started_at, seq}` when that chat has a run going on,
 and `/api/me` says `run: {chat, title, started_at}` when any chat of the profile does. A run belongs
 to its profile: another profile's follow, stop or chat load finds nothing. A stream that falls more
 than 8 MiB behind is let go; the page follows again from the last number it read.
@@ -938,16 +945,16 @@ sleep or a lost connection does not stop it: the page asks for the run again fro
 it has (`POST /api/run/follow`, each event carries a `seq`), waits longer between tries while the
 server cannot be reached, and shows no error. Opening a chat whose run is still going shows the
 working line with its time (`Working, 42 min`) and follows it the same way. **Stop** still works
-while following. A reply you stop stays on the page with its steps, in its chat, and is marked
-**Stopped** under it, also when the chat is opened again; one stopped before it made anything is not
-kept. If the box and queue are empty, its words return to the box and the line above it says `Stopped before Jarvis
-wrote anything. Your message is back in the box.` A stop starts the chat's next queued message, or
-else another chat's, and the line above the box says so: `Stopped. Sending your next message.` or
-`Stopped. Jarvis is now working in <chat title>.`; when the message that starts is in the chat you
-have open it says `Sending your next message.` instead. A stop with nothing to start clears an
-earlier `Sending your next message.` instead of leaving it. A steer the reply could not take (its
-answer had begun, or it was ending) says `Jarvis is finishing its
-reply. Your message goes next.`
+while following. A reply you stop stays on the page with its steps, in its chat, and is marked **Stopped**
+under it, also when the chat is opened again; one stopped before it made anything is not kept, unless you sent
+another message in its place: then yours stays in the chat, marked **Stopped**. If the box and queue are
+empty, its words return to the box and the line above it says `Stopped before Jarvis wrote anything. Your
+message is back in the box.` A stop starts the chat's next queued message, or else another chat's, and the
+line above the box says so: `Stopped. Sending your next message.` or `Stopped. Jarvis is now working in <chat
+title>.`; when the message that starts is in the chat you have open it says `Sending your next message.`
+instead. A stop with nothing to start clears an earlier `Sending your next message.` instead of leaving it. A
+steer the reply could not take (its answer had begun, or it was ending) says `Jarvis is finishing its reply.
+Your message goes next.`
 **Stop** from a tab or after a reload that did not
 start the run says `Nothing was running.` if the run had already ended. The page then asks the server
 which run is going, so the other chat's timer stops. When a run ends while the tab is

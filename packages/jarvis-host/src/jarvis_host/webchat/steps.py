@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from jarvis import config, contract, paths
 from jarvis.jsonutil import obj
-from jarvis.redact import MARK, redact, visible
+from jarvis.redact import MARK, redact, redact_value, visible
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, MutableMapping, Sequence
@@ -481,6 +481,8 @@ class OperationSteps:
         if op in {"create_document", "edit_document", "redact_docx", "redact_xlsx", "redact_pdf"}:
             args = None
         if args is not None:
+            # By the names of the arguments first: a password alone has no shape that shows it.
+            args = cast("dict[str, object]", redact_value(dict(args)))
             payload["call"] = shown(_call(args), MAX_CALL)
             payload["input"] = shown(_input(args), MAX_INPUT)
         if blocked:

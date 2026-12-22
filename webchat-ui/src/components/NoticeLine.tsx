@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Info, Undo2 } from "lucide-react";
+import { Info, Undo2 } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import type { Notice } from "@/types";
 

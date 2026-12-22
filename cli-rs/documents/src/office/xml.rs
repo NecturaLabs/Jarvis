@@ -29,6 +29,7 @@ impl Node {
             roxmltree::ParsingOptions {
                 allow_dtd: false,
                 nodes_limit: *budget,
+                entity_resolver: None,
             },
         )?;
         *budget = budget
@@ -229,4 +230,11 @@ pub(super) fn escape(s: &str) -> String {
         .replace('\r', "&#13;")
         .replace('\n', "&#10;")
         .replace('\t', "&#9;")
+}
+
+#[test]
+fn an_xml_part_nested_too_deep_is_refused_not_a_crash() {
+    let deep = 100_000;
+    let xml = "<a>".repeat(deep) + &"</a>".repeat(deep);
+    assert!(Node::parse(&xml, &mut 200_000).is_err());
 }

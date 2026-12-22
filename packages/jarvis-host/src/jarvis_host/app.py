@@ -1,10 +1,12 @@
 """Builds Jarvis from its config: model, operations, prompt, audit log and agent."""
 
+import functools
 import logging
 import os
 import re
 import shutil
 from dataclasses import dataclass, replace
+from functools import partial
 from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -47,8 +49,8 @@ from jarvis.toolgroups import USE_TOOLS
 from jarvis.transcript import Index, Transcript, TranscriptSearch
 from jarvis.web.guard import public_client
 from jarvis.web.page import PageReader
-from jarvis_host import modes as mode_state
 from jarvis_host import (
+    enginechoice,
     osskills,
     plugins,
     privacy,
@@ -58,6 +60,7 @@ from jarvis_host import (
     skills,
     voices,
 )
+from jarvis_host import modes as mode_state
 from jarvis_host.about import AboutOps
 from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
 from jarvis_host.media import download, rustmedia
@@ -66,19 +69,18 @@ from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc import hearing
 from jarvis_host.pc.apps import AppOps, PageOps
 from jarvis_host.pc.coding_shell import CodingShell
-from jarvis_host.pc.desktopapps import application_dirs, installed_apps
-from jarvis_host.pc.files import MAX_CONTENT, Boundary, FileOps
+from jarvis_host.pc.files import MAX_CONTENT, Boundary
 from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
 from jarvis_host.pc.media import MediaOps
 from jarvis_host.pc.power import PowerOps
 from jarvis_host.pc.processes import ProcessOps
+from jarvis_host.pc.rustdesktop import installed_programs, window_ops
+from jarvis_host.pc.rustfiles import file_ops
 from jarvis_host.pc.screenshot import ScreenshotOps, save_folder
 from jarvis_host.pc.shell import ShellOps
 from jarvis_host.pc.stats import StatsOps
-from jarvis_host.pc.steamgames import steam_games, steam_roots
 from jarvis_host.pc.volume import VolumeOps
 from jarvis_host.pc.watch import ScreenWatch
-from jarvis_host.pc.windows import WindowOps
 from jarvis_host.pc.workspace import (
     files_in_use,
     workspace_in_use,
@@ -121,7 +123,8 @@ from jarvis_host.web.searxng import Searxng
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
 
-    from jarvis.config import AppConfig, ChatConfig, Config, FormatConfig, PrivacyConfig
+    from jarvis.config import ChatConfig, Config, FormatConfig, PrivacyConfig
+    from jarvis.config_tools import ToolsConfig
     from jarvis.model import ModelStatus
     from jarvis_host.spotify.ops import SpotifyOps
     from jarvis_host.voices import VoiceControl
@@ -314,14 +317,6 @@ def fill_template(template: str, fill: Mapping[str, str]) -> str:
         return template
     keys = "|".join(re.escape(key) for key in fill)
     return re.sub(r"\{(" + keys + r")\}", lambda found: fill[found.group(1)], template)
-
-
-def installed_programs() -> dict[str, AppConfig]:
-    """Return what `open_app` may open beyond `[apps]`: desktop entries, then Steam's games.
-
-    A desktop entry wins over a game of the same name: it is the shortcut the owner made for it.
-    """
-    return {**steam_games(steam_roots()), **installed_apps(application_dirs())}
 
 
 _OFFERED = re.compile(r"^- \[\[(?P<tools>[a-z_,]+)\]\] ")
@@ -722,7 +717,7 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
     Jarvis's own state (its tokens and keys) is never read or written, whatever the roots say.
     """
     boundary = files_boundary(config, home)
-    windows = WindowOps() if watching is None else watching.windows
+    windows = window_ops(config.tools) if watching is None else watching.windows
     processes = ProcessOps() if watching is None else watching.processes
     return [
         *StatsOps(
@@ -730,7 +725,8 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
         ).operations(),
         *VolumeOps(_wpctl).operations(),
         *MediaOps(_playerctl).operations(),
-        *FileOps(
+        *file_ops(
+            config.tools,
             boundary,
             max_chars=limits.tool_text_chars,
             part_chars=write_part_chars(limits),
@@ -743,7 +739,11 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
         *([] if watching is None else watching.operations()),
         *AppOps(
             config.apps.programs,
-            installed=installed_programs if config.apps.installed else None,
+            installed=(
+                functools.partial(installed_programs, config.tools)
+                if config.apps.installed
+                else None
+            ),
         ).operations(),
         *([] if address is None else PageOps(address).operations()),
         *PowerOps().operations(),
@@ -1364,9 +1364,9 @@ def _tagged_audit(via: str | None, session: str, privacy: PrivacyConfig) -> Audi
     return AuditLog(audit_file(), tags=tags or None, privacy=privacy)
 
 
-def _screen_watch(audit: AuditLog) -> ScreenWatch:
+def _screen_watch(tools: ToolsConfig, audit: AuditLog) -> ScreenWatch:
     """Return the voice service's screen watches, over the window tools and the screen capture."""
-    windows = WindowOps()
+    windows = window_ops(tools)
     shots = ScreenshotOps(windows, save_folder(Path.home(), os.environ))
     return ScreenWatch(windows, shots, ProcessOps(), audit=audit)
 
@@ -1432,7 +1432,9 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     channel: Channel = "chat" if via in WRITTEN else "voice"
     from jarvis_host.activity import VOICE_VIA  # ruff: ignore[import-outside-top-level] - a plain tool import loads no activity module
 
-    watch = _screen_watch(audit) if via in {None, VOICE_VIA} else None  # only the voice service
+    watch = (
+        _screen_watch(config.tools, audit) if via in {None, VOICE_VIA} else None
+    )  # only the voice's
     elsewhere = via in {*WRITTEN, "ask"}  # the voice service says reminders; is one running?
     shared_profile = mode is not None and not mode_state.own_model(config)
     todos = TodoList() if via in SHOWS_TODOS else None  # both modes share them: one conversation
@@ -1553,7 +1555,9 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         )
     start = mode or conversation_mode
     normal = agent_modes.setup(start or "normal") if agent_modes is not None else setup("normal")
-    agent = Agent(
+    # Jarvis Web chooses what works out its requests by itself (`[webchat] engine`).
+    made = Agent if web_turn else partial(enginechoice.agent_for, config.agent)
+    agent = made(
         # A fixed mode talks to the server as that mode's config sets it, not as the mode file says.
         (normal.model or model) if mode is not None and not model.remote else model,
         normal.registry,

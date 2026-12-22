@@ -1034,7 +1034,7 @@ def test_pc_requests_are_taken_even_within_the_old_cooldown() -> None:
         Speaker(),
         pc=pc,
         clock=clock,
-        cfg=CFG.model_copy(update={"pc_audio_cooldown_s": 5.0}),
+        cfg=CFG,
     )
     holder.append(loop)
 

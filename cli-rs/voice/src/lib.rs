@@ -5,7 +5,8 @@
 //! Use a fresh cancellation flag per worker and leave it set until the worker
 //! returns. Cancellation drops the socket and discards any pending result.
 //!
-//! Linux uses a raw PCM pipe to `pw-cat` or `pacat`. Windows and macOS use
+//! Linux uses a raw PCM pipe to `pw-cat` or `pacat`. There it can also listen to what named
+//! apps play instead of the microphone (ADR 0078). Windows and macOS use
 //! the default device via WASAPI and CoreAudio. Only wake listening loads
 //! Silero, which runs locally in RTen after its SHA-256 check.
 #![forbid(unsafe_code)]
@@ -20,11 +21,23 @@ use serde_json::{Value, json};
 use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
 };
 
 const RATE: usize = LIMITS.at("audio").at("rate_hz").whole();
 const SAMPLES: usize = LIMITS.at("speech_detector").at("chunk_samples").whole();
 type Frame = [u8; SAMPLES * 2];
+
+/// What is listened to.
+#[derive(Clone, Copy)]
+pub enum Sound<'a> {
+    Microphone,
+    /// What the apps with these names play, on Linux with PipeWire. Without a name, nothing is.
+    Apps(&'a [String]),
+}
+
+/// The silence around an answer that a screen share carries.
+const SHARED: Duration = Duration::from_millis(200);
 
 fn set(flag: &AtomicBool) -> bool {
     flag.load(Ordering::Acquire)
@@ -48,6 +61,15 @@ fn unless_cancelled<T: Default>(
 /// Synthesize with the account voice and play PCM WAV. A muted environment,
 /// empty text or cancellation is a no-op.
 pub fn speak(g: &Gateway, text: &str, cancel: &AtomicBool) -> Result<(), String> {
+    say(g, text, Duration::ZERO, cancel)
+}
+
+/// Speak for listeners who hear this computer through a shared screen.
+pub fn speak_shared(g: &Gateway, text: &str, cancel: &AtomicBool) -> Result<(), String> {
+    say(g, text, SHARED, cancel)
+}
+
+fn say(g: &Gateway, text: &str, silence: Duration, cancel: &AtomicBool) -> Result<(), String> {
     if audio::muted() {
         return Ok(());
     }
@@ -56,7 +78,7 @@ pub fn speak(g: &Gateway, text: &str, cancel: &AtomicBool) -> Result<(), String>
             text,
             cancel,
             |body| g.request_bytes("POST", "/gateway/v1/speech", body, cancel),
-            |wav| audio::play(wav, cancel),
+            |wav| audio::play(wav, silence, cancel),
         )
     })
 }
@@ -95,25 +117,31 @@ pub fn dictate(g: &Gateway, stop: &AtomicBool, cancel: &AtomicBool) -> Result<St
             return Ok(String::new());
         }
         // Start capture before the handshake so early syllables are not lost.
-        audio::capture(stop, cancel, |frames| {
+        audio::capture(Sound::Microphone, stop, cancel, |frames| {
             let mut socket = g.voice_socket("/gateway/v1/listen", cancel)?;
             stream::dictate(&mut socket, frames, stop, cancel)
         })
     })
 }
 
-/// Listen until cancelled. `vad` is the full cache file path, typically
+/// Listen to a sound until cancelled. `vad` is the full cache file path, typically
 /// `vad/silero_vad.onnx`. Events are `wake` (phrase), `final` (nonempty text),
 /// and `error` (error). Errors marked `fatal` are also returned to the caller.
 /// Forward events promptly. The callback runs on the audio processing thread.
 pub fn listen(
     g: &Gateway,
     vad: &Path,
+    sound: Sound<'_>,
     cancel: &AtomicBool,
     notify: &mut dyn FnMut(Value),
 ) -> Result<(), String> {
     let result = unless_cancelled(cancel, || {
         audio::check_input()?;
+        if let Sound::Apps(names) = sound
+            && names.iter().all(|name| name.trim().is_empty())
+        {
+            return Err("No app is named, so there is nothing to listen to.".into());
+        }
         let info = g.request("GET", "/gateway/v1/wake", &Value::Null, cancel)?;
         if info["available"] != true {
             return Err("Wake listening is unavailable on this server.".into());
@@ -127,8 +155,8 @@ pub fn listen(
         }
         let detector = vad::Silero::load(bytes)?;
         let mut socket = g.voice_socket("/gateway/v1/wake-listen", cancel)?;
-        let mut wake = stream::Wake::new(detector, gate);
-        audio::capture(cancel, cancel, |frames| {
+        let mut wake = stream::Wake::new(detector, gate, sound);
+        audio::capture(sound, cancel, cancel, |frames| {
             wake.listen(&mut socket, frames, cancel, notify)
         })
     });

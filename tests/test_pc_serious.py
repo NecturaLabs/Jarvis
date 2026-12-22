@@ -788,3 +788,36 @@ def test_a_changed_word_after_an_option_of_a_package_runner_is_the_price_of_fail
 )
 def test_both_executables_can_act_on_the_computer(command: str) -> None:
     assert serious_command(command)
+
+
+def test_only_the_digits_bash_reads_as_a_number_are_one() -> None:
+    """`3>x` names an open file, so `reboot` is the command; bash runs a program called `٣`."""
+    assert serious_command("3>x reboot")
+    assert not serious_command("\N{ARABIC-INDIC DIGIT THREE}>x reboot")
+    assert not serious_command("python\N{ARABIC-INDIC DIGIT THREE} -c 'import os'")
+
+
+@pytest.mark.parametrize("module", ["pdm", "poetry", "uv"])
+@pytest.mark.parametrize("option", ["-m", "-Im", "-m "])
+def test_a_runner_started_as_a_python_module_is_read(module: str, option: str) -> None:
+    # `-mpdm` was read as the module `` with `pdm` for an option, so what it ran went unseen.
+    assert serious_command(f"python {option}{module} run sudo reboot")
+    assert not serious_command(f"python {option}{module} run pytest")
+
+
+def test_a_command_that_nests_too_deep_or_too_wide_is_not_read() -> None:
+    # Each wrapper's words are judged again as a command: thirty of them took hours, and commands
+    # in one another ended in a RecursionError.
+    wrapped = " ".join(["env"] * 40)
+
+    assert serious_command(f"{wrapped} ls") == "it could not be read for certain"
+    assert serious_command("$(" * 600 + "ls" + ")" * 600) == "it could not be read for certain"
+    assert not serious_command("env env env ls")
+    assert not serious_command("ls " + " ".join(f"file-{n}" for n in range(5000)))
+
+
+@pytest.mark.parametrize(
+    "command", ["echo forget --everything | xargs jarvisctl", "jarvisctl status $more"]
+)
+def test_jarvis_with_words_from_elsewhere_is_serious(command: str) -> None:
+    assert serious_command(command)

@@ -22,10 +22,11 @@ def merge_toml(
 
     A section is merged key by key, since loading fills what it lacks from the defaults. Any
     other value, a mapping included (`apps.programs`), is written whole, since it is read whole.
+    A key in `keep` stays when it goes back to its default, or when `model` does not know it.
     """
     values = model.model_dump(mode="json")
     defaults = default.model_dump(mode="json")
-    for key in [key for key in table if key not in values]:
+    for key in [key for key in table if key not in values and key not in keep]:
         del table[key]  # a key this version no longer has
     for key, value in values.items():
         section = getattr(model, key)

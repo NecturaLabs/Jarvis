@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from jarvis.redact import credential_input, redact, redact_value, visible
+from jarvis.redact import credential_input, is_secret_field, redact, redact_value, visible
 
 CASES = json.loads(Path("contracts/cases/masks.json").read_text(encoding="utf-8"))
 
@@ -40,6 +40,12 @@ def test_values_are_masked_as_the_shared_cases_say() -> None:
     ]
 
 
+def test_fields_that_hold_a_secret_are_told_apart_as_the_shared_cases_say() -> None:
+    fields = CASES["fields"]
+    assert [name for name in fields["yes"] if not is_secret_field(name)] == []
+    assert [name for name in fields["no"] if is_secret_field(name)] == []
+
+
 def test_commands_that_read_a_password_are_told_apart_as_the_shared_cases_say() -> None:
     commands = CASES["password_input"]
     assert [command for command in commands["yes"] if not credential_input(command)] == []
@@ -57,8 +63,25 @@ def test_commands_that_read_a_password_are_told_apart_as_the_shared_cases_say() 
         "eyJ" * 40_000,
         "eyJabcdefgh." * 10_000,
         "\x1bP" * 40_000,
+        "\x07sk-" * 40_000,
+        "a\x07sk-abcdefghij " * 20_000,
+        "sudo " + "x" * 500_000,
+        "sudo '" + "x " * 250_000,
     ],
-    ids=["blank lines", "spaces", "both", "addresses", "quotes", "JWTs", "dots", "escapes"],
+    ids=[
+        "blank lines",
+        "spaces",
+        "both",
+        "addresses",
+        "quotes",
+        "JWTs",
+        "dots",
+        "escapes",
+        "cuts",
+        "keys",
+        "word",
+        "words",
+    ],
 )
 def test_long_runs_are_masked_in_no_time(text: str) -> None:
     before = time.process_time()

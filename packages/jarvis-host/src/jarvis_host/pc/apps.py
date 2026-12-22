@@ -23,11 +23,10 @@ import re
 import shlex
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Final, Protocol
 from urllib.parse import urlsplit
 
-from jarvis import wording
-from jarvis.jsonutil import obj
+from jarvis import contract, wording
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -51,7 +50,7 @@ if TYPE_CHECKING:
 
 WORKSPACES = tuple(str(number) for number in range(1, 11))
 BACKGROUND = "background"
-SPECIAL = "special:jarvis"  # the background: a special workspace, shown only when toggled
+SPECIAL: Final[str] = contract.DESKTOP["background"]  # a special workspace, shown only when toggled
 DEFAULT_WORKSPACE = "1"  # where a program opens when the owner named no place
 OPEN_WAIT_S = 15.0
 SETTLE_S = 1.0
@@ -127,13 +126,13 @@ class HyprlandCompositor:
         placed: list[Placed] = []
         for client in clients:
             address, klass, title = client.get("address"), client.get("class"), client.get("title")
-            name, stable = obj(client.get("workspace")).get("name"), client.get("stableId")
+            stable = client.get("stableId")
             full = [client.get(key) for key in ("fullscreen", "fullscreenClient")]
             # An odd field takes a harmless default: a fullscreen window is never missed.
             placed.append(
                 Placed(
                     address if isinstance(address, str) else "",
-                    name if isinstance(name, str) else "",
+                    hyprland.workspace_of(client.get("workspace")) or "",
                     klass if isinstance(klass, str) else "",
                     title if isinstance(title, str) else "",
                     fullscreen=any(isinstance(f, int) and f > 0 for f in full),
@@ -159,9 +158,8 @@ class HyprlandCompositor:
         shown: set[str] = set()
         for monitor in monitors:
             for key in ("activeWorkspace", "specialWorkspace"):
-                name = obj(monitor.get(key)).get("name")
-                if isinstance(name, str) and name:
-                    shown.add(name)
+                if workspace := hyprland.workspace_of(monitor.get(key)):
+                    shown.add(workspace)
         return shown
 
     @staticmethod
