@@ -62,6 +62,8 @@ class _Sandbox:
         folder = Path(argv[-3])
         self.job = json.loads((folder / "job.json").read_text(encoding="utf-8"))
         self.url = (folder / "url.txt").read_text(encoding="utf-8").strip()
+        for name in ("job.json", "url.txt"):
+            assert (folder / name).stat().st_mode & 0o777 == 0o600
         if self.status == 0:
             made = folder / self.name
             made.write_bytes(b"video")
@@ -257,6 +259,21 @@ def test_a_link_left_in_place_of_the_file_is_not_moved_in(tmp_path: Path) -> Non
     assert (tmp_path / "secret.txt").stat().st_mode & 0o777 == 0o600
 
 
+def test_what_a_sandbox_left_is_read_only_when_it_is_a_file(tmp_path: Path) -> None:
+    (tmp_path / "file").write_bytes(b"words")
+    (tmp_path / "link").symlink_to(tmp_path / "file")
+    (tmp_path / "folder").mkdir()
+    os.mkfifo(tmp_path / "pipe")
+    before = len(list(Path("/proc/self/fd").iterdir()))
+
+    assert download.read_regular(tmp_path / "file", 5) == b"words"
+    assert download.read_regular(tmp_path / "file", 4) is None
+    for name in ("link", "folder", "pipe", "none"):
+        assert download.read_regular(tmp_path / name, 5) is None
+
+    assert len(list(Path("/proc/self/fd").iterdir())) == before
+
+
 @pytest.mark.parametrize("name", ["url.txt", "job.json"])
 def test_a_job_is_never_written_through_a_link(tmp_path: Path, name: str) -> None:
     owned, folder = tmp_path / "settings", tmp_path / "job"
@@ -279,8 +296,9 @@ def test_a_job_is_never_written_through_a_link(tmp_path: Path, name: str) -> Non
     assert owned.read_text(encoding="utf-8") == "the owner's\n"
 
 
+@pytest.mark.parametrize("kind", ["pipe", "folder"])
 @pytest.mark.parametrize("left", ["the list", "the video"])
-def test_a_pipe_left_in_place_of_a_file_is_not_waited_for(tmp_path: Path, left: str) -> None:
+def test_what_is_no_file_in_place_of_one_is_not_taken(tmp_path: Path, left: str, kind: str) -> None:
     said: list[str] = []
 
     class _Swapping(_Sandbox):
@@ -289,7 +307,10 @@ def test_a_pipe_left_in_place_of_a_file_is_not_waited_for(tmp_path: Path, left: 
             ran = super().__call__(argv, unit, timeout_s, keep)
             file = Path(argv[-3]) / ("done.txt" if left == "the list" else self.name)
             file.unlink()
-            os.mkfifo(file)
+            if kind == "pipe":  # never waited for
+                os.mkfifo(file)
+            else:
+                file.mkdir()
             return ran
 
     made, _proxy = _downloads(tmp_path, _Swapping(), said)

@@ -35,8 +35,8 @@ from jarvis.operations import (
 )
 from jarvis.pictures import Picture, PictureError, prepare
 from jarvis.policy import Origin
+from jarvis.web.page import is_one_word
 from jarvis_host.media import watch
-from jarvis_host.media.download import is_one_word
 from jarvis_host.speechproc import backend
 from jarvis_host.webchat.workspaces import WorkspaceError
 

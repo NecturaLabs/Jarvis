@@ -248,6 +248,14 @@ def _spelled(text: str) -> str:
     return _ESCAPE.sub(one, text)
 
 
+def is_one_word(url: str) -> bool:
+    """Return whether an address holds no space, line break or other control character.
+
+    `urlsplit` reads over some of them, so one can stand in an address that looks right.
+    """
+    return url.isprintable() and not any(char.isspace() for char in url)
+
+
 def canonical(url: str) -> str:
     """Return `url` with the spellings that name one resource written one way.
 

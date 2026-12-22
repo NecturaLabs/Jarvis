@@ -54,6 +54,7 @@ from jarvis.operations import (
 )
 from jarvis.pictures import Picture, PictureError, prepare
 from jarvis.policy import Origin
+from jarvis.web.page import is_one_word
 from jarvis_host.audioerror import AudioError
 from jarvis_host.media import download
 from jarvis_host.pc.files import FileRefusalError, open_regular
@@ -129,6 +130,7 @@ MILLION = 1_000_000
 WATCHING = threading.Lock()  # one video at a time in this process, whichever channel asks
 LOCK_FILE = ".watching"  # and in the work folder, across Jarvis and the web chat's server
 RELAY: Callable[[dict[str, Any]], Result] | None = None  # set by the web chat worker only
+NOT_WATCHED = "only a web address (http or https) or a video file on this PC can be watched."
 BUSY = "another video is being watched; one is watched at a time. Ask again after it."
 TOO_LONG = (
     "That video is {length} long; I watch at most an hour of one at a time. Say which part "
@@ -537,14 +539,15 @@ class Watcher:
         """
         source = str(args["source"]).strip()
         link = urlsplit(source).scheme in {"http", "https"}
-        if ("://" in source and not link) or (link and not download.is_one_word(source)):
-            msg = "only a web address (http or https) or a video file on this PC can be watched."
-            raise OperationRefusedError(msg)
+        if ("://" in source and not link) or (link and not is_one_word(source)):
+            raise OperationRefusedError(NOT_WATCHED)
         # A download and minutes of the PC's time: only for the owner, never PC audio alone.
         refuse_unless_owner(
             current_request(), "watch a video", allow_delegated=True, allow_scheduled=True
         )
         url = self._admit(source) if link else ""
+        if not is_one_word(url):  # it may be written as it was met before
+            raise OperationRefusedError(NOT_WATCHED)
         path = None if link else self._readable(source)
         began = time.monotonic()
         try:

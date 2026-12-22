@@ -43,6 +43,7 @@ from jarvis.operations import (
     Result,
     current_request,
 )
+from jarvis.web.page import is_one_word
 from jarvis_host import announce
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
 from jarvis_host.pc.shell import SETPRIV, SYSTEMD_RUN, run_in_scope
@@ -281,21 +282,17 @@ def move_in(made: Path, folder: Path) -> Path:
         return target
 
 
-def is_one_word(url: str) -> bool:
-    """Return whether an address holds no space, line break or other control character."""
-    return url.isprintable() and not any(char.isspace() for char in url)
-
-
 def read_regular(path: Path, limit: int) -> bytes | None:
     """Return a file that sandboxed code wrote, or None when it is a link, a pipe or too large."""
     try:
         fd = os.open(path, _READ)
     except OSError:
         return None
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+        os.close(fd)
+        return None
     with os.fdopen(fd, "rb") as handle:
-        info = os.fstat(handle.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
-            return None
         return handle.read(limit)
 
 
@@ -342,7 +339,8 @@ def owner_address(args: dict[str, Any]) -> str:
         current_request(), "download that", allowed_outside=frozenset(), allow_overlap=False
     )
     url = str(args["url"]).strip()
-    if urlsplit(url).scheme not in {"http", "https"} or url not in written_addresses(request):
+    given = is_one_word(url) and url in written_addresses(request)
+    if urlsplit(url).scheme not in {"http", "https"} or not given:
         raise OperationRefusedError(NOT_GIVEN)
     return url
 

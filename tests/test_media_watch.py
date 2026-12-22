@@ -6,6 +6,7 @@ import io
 import json
 import os
 import tempfile
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -592,6 +593,51 @@ def test_an_address_is_one_word(tmp_path: Path, source: str) -> None:
 
     assert not admitted
     assert not programs.calls
+
+
+def test_an_address_met_before_is_one_word_as_well(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    programs = _Programs()
+    watcher, _ = _watcher(tmp_path, programs)
+    monkeypatch.setattr(watcher, "_admit", lambda url: f"{url}#\nhttps://second.example/x")
+
+    with pytest.raises(OperationRefusedError, match="only a web address"):
+        _op(watcher).run({"source": URL})
+
+    assert not programs.calls
+
+
+@pytest.mark.parametrize("name", ["facts.json", "sound.raw", "cuts.txt", "frame-0.png"])
+def test_a_link_left_in_place_of_what_was_found_is_not_read(tmp_path: Path, name: str) -> None:
+    programs = _Programs(probe=_probe(30.0))
+    kept, one_at_a_time = tmp_path / "kept", threading.Lock()
+
+    def linking(
+        argv: list[str],
+        unit: str,
+        timeout_s: float,
+        keep: int,
+        *,
+        pass_fds: tuple[int, ...] = (),
+    ) -> Ran:
+        ran = programs(argv, unit, timeout_s, keep, pass_fds=pass_fds)
+        with one_at_a_time:  # the frames are taken beside the sound
+            for made in (tmp_path / "state" / "video").glob(f"watch-*/{name}"):
+                if not made.is_symlink():
+                    made.rename(kept)
+                    made.symlink_to(kept)
+        return ran
+
+    watcher, _ = _watcher(tmp_path, linking)
+
+    result = _op(watcher).run({"source": URL})
+
+    assert kept.stat().st_size
+    assert ("Launch day" in result.text) is (name != "facts.json")
+    assert ("words for" in result.text) is (name != "sound.raw")
+    assert ("0 cuts" in result.text) is (name == "cuts.txt")
+    assert len(result.looks) == (FRAMES - 1 if name == "frame-0.png" else FRAMES)
 
 
 def test_a_bot_check_asked_twice_says_so(tmp_path: Path) -> None:
