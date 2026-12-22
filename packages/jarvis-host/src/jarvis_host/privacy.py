@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import TYPE_CHECKING
 
-from jarvis import logfiles, paths
+from jarvis import contract, logfiles, paths
 from jarvis.audit import GENERATIONS, AuditLog
 from jarvis.statefile import set_aside_copies
 from jarvis_host import acpstore
@@ -247,12 +247,13 @@ def kept() -> list[Kept]:
             "long-term memory",
             # SQLite keeps a journal beside the file while a change is being written; the log
             # and its index are another journal mode's, which the store does not use but a
-            # program that opened the file may have left.
+            # program that opened the file may have left. The copy is the Rust store's, from
+            # before its first change (ADR 0084).
             (
                 paths.memory_file(),
                 *(
                     paths.memory_file().with_name(f"{paths.memory_file().name}{end}")
-                    for end in ("-journal", "-wal", "-shm")
+                    for end in ("-journal", "-wal", "-shm", contract.MEMORY["backup"])
                 ),
             ),
         ),

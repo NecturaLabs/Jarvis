@@ -19,6 +19,7 @@ from urllib.parse import parse_qs
 from jarvis.audit import AuditLog
 from jarvis.longterm.ops import MemoryOps
 from jarvis.longterm.store import MAX_ITEMS, ChangedError, MemoryStore, StoreError
+from jarvis_host.memoryprogram import store as chosen_store
 from jarvis_host.notes import MAX_NOTE, MAX_NOTES, NotesStore
 from jarvis_host.persona import PersonaStore
 from jarvis_host.webchat.profilefiles import checked
@@ -27,6 +28,7 @@ from jarvis_host.webchat.runs import state_folder
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from jarvis.config import ToolsConfig
     from jarvis.longterm.ops import Recalled
     from jarvis.longterm.store import Memory
 
@@ -46,10 +48,10 @@ def memory_store(root: Path) -> MemoryStore:
     return MemoryStore(_state(root) / "memory.sqlite")
 
 
-def recalled(root: Path, words: str) -> Recalled:
+def recalled(root: Path, words: str, tools: ToolsConfig) -> Recalled:
     """Return what the profile's memory holds on the user's words, as its Jarvis looks it up."""
     language = PersonaStore(_state(root) / "persona.json").language
-    store = MemoryStore(_state(root) / "memory.sqlite", language=language)
+    store = chosen_store(_state(root) / "memory.sqlite", tools, language=language)
     return MemoryOps(store, web=True, person="user").recall(words, include_outside=False)
 
 
@@ -129,6 +131,9 @@ def forget(store: MemoryStore, root: Path, items: list[Held]) -> dict[str, objec
     """Forget each memory still as it was listed; return which went and which were kept.
 
     The forgotten numbers go to the profile's audit log, never their words.
+
+    Raises:
+        StoreError: the file cannot be used, or a copy from before could not be deleted.
     """
     gone: list[int] = []
     kept: list[int] = []
@@ -144,6 +149,8 @@ def forget(store: MemoryStore, root: Path, items: list[Held]) -> dict[str, objec
     if gone:
         log = AuditLog(_state(root) / "audit.jsonl", tags={"via": "web"})
         log.record("memory_forgotten", source="web", ids=gone)
+        if left := store.drop_copy():  # not all of it is gone, and the page says so
+            raise StoreError(left)
     return {"forgotten": gone, "changed": kept, "count": store.count()}
 
 

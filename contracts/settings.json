@@ -394,6 +394,7 @@
       "media": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side downloads and watches videos."},
       "pc": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side lists, reads, searches and writes your files."},
       "desktop": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side lists the open windows and the installed programs."},
+      "memory": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side keeps and finds long-term memories."},
       "program": {"type": "text", "rules": ["whole_path"], "default": "", "about": "Another build of `jarvis-tools`; empty: the checkout's."}
     }},
     "browser": {"type": "section", "called": "BrowserConfig", "keys": {

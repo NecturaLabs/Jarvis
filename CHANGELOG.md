@@ -31,6 +31,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   shut. It is off by default: set `pc = "rust"` under `[tools]`.
 - `jarvis-tools` can also list the open windows, and find the installed programs and Steam games that Jarvis can open. It
   is off by default: set `desktop = "rust"` under `[tools]`.
+- `jarvis-tools` can also keep, find and forget long-term memories, in the same file and with the same answers
+  (`[tools] memory = "rust"`; the default stays Python). Before its first change it leaves a private copy of the file,
+  which goes with the first memory you correct or forget, or after 30 days. A request waits at most a quarter of a
+  second for its memories.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too) and the owner's pages. It passes the terminal client's model

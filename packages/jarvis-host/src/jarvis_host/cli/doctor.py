@@ -773,6 +773,7 @@ def tools_program_check(cfg: config.Config) -> _Checks:
         "videos": cfg.tools.media,
         "files": cfg.tools.pc,
         "windows and programs": cfg.tools.desktop,
+        "long-term memory": cfg.tools.memory,
     }
     which = [name for name, side in chosen.items() if side == "rust"]
     if not which:
