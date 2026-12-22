@@ -246,7 +246,8 @@ def run_failed(run: Run | None, exc: Exception) -> None:
 
 def run_ended(run: Run, began: float, timings: Mapping[str, float] | None, *, cut: bool) -> None:
     """Log how the answer to a message ended, with what it waited for."""
-    outcome = "cut" if cut else {"done": "ok", "error": "failed"}.get(run.outcome, "stopped")
+    done = "failed" if run.failure else "ok"
+    outcome = "cut" if cut else {"done": done, "error": "failed"}.get(run.outcome, "stopped")
     event(
         log,
         "web.run.ended",

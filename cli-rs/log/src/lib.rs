@@ -453,7 +453,6 @@ mod tests {
 
     const FAILS: &str = "JARVIS_TEST_FAILS";
 
-    /// A child process fails here, since the hook is the whole process's.
     #[test]
     fn a_file_is_named_without_the_folder_it_was_built_in() {
         for (built, named) in [
@@ -472,6 +471,7 @@ mod tests {
         }
     }
 
+    /// A child process fails here, since the hook is the whole process's.
     #[test]
     fn a_panic_says_where_and_not_what() -> std::io::Result<()> {
         if std::env::var_os(FAILS).is_some() {

@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """`run_command`: a sandboxed shell in one project folder, for coding work (ADR 0033)."""
 
+import errno
 import io
+import os
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
@@ -31,21 +33,35 @@ from jarvis_host.pc.coding_shell import (
     CodingShell,
 )
 from jarvis_host.pc.files import Boundary
-from jarvis_host.pc.shell import SETPRIV, SYSTEMD_RUN, Ran
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from jarvis_host.pc.shell import SETPRIV, SYSTEMD_RUN, Ran, run_in_scope
 
 
 @dataclass
 class FakeRunner:
     ran: Ran = field(default_factory=lambda: Ran(0, "ok\n"))
     calls: list[list[str]] = field(default_factory=list[list[str]])
+    opened: list[dict[str, int]] = field(default_factory=list[dict[str, int]])
 
-    def __call__(self, argv: list[str], unit: str, timeout_s: float, keep: int) -> Ran:
+    def __call__(
+        self,
+        argv: list[str],
+        unit: str,
+        timeout_s: float,
+        keep: int,
+        *,
+        pass_fds: tuple[int, ...] = (),
+    ) -> Ran:
         del unit, timeout_s, keep
         self.calls.append(argv)
+        self.opened.append(_mounted(argv, pass_fds))
         return self.ran
+
+
+def _mounted(argv: list[str], given: tuple[int, ...]) -> dict[str, int]:
+    """Return the inode mounted at each path by an open file; those are all that is given."""
+    named = [(argv[i + 2], int(argv[i + 1])) for i, a in enumerate(argv) if a.endswith("bind-fd")]
+    assert sorted(fd for _, fd in named) == sorted(given)
+    return {path: os.fstat(fd).st_ino for path, fd in named}
 
 
 @pytest.fixture
@@ -89,8 +105,11 @@ def test_a_command_runs_in_the_project_folder_inside_the_sandbox(home: Path) -> 
     assert "--share-net" in argv
     assert "--die-with-parent" in argv
     assert "--clearenv" in argv
-    binds = [argv[i + 1 : i + 3] for i, part in enumerate(argv) if part == "--bind"]
-    assert binds == [[str(project), str(project)]]  # the only place it can write (no .git here)
+    assert "--bind" not in argv
+    assert _mounts(argv, "--bind-fd") == [str(project)]  # the only place it can write
+    bun = home / "tools" / "bun"
+    assert _mounts(argv, "--ro-bind-fd") == [str(bun)]
+    assert runner.opened == [{str(path): path.stat().st_ino for path in (project, bun)}]
     usr, home_at = argv.index("/usr"), argv.index("HOME")
     assert argv[usr - 1 : usr + 2] == ["--ro-bind", "/usr", "/usr"]
     assert argv[home_at - 1 : home_at + 2] == ["--setenv", "HOME", SANDBOX_HOME]
@@ -116,7 +135,8 @@ def _repository(project: Path) -> Path:
 
 
 def _mounts(argv: list[str], kind: str) -> list[str]:
-    return [argv[i + 1] for i, part in enumerate(argv) if part == kind]
+    at = 2 if kind.endswith("-fd") else 1
+    return [argv[i + at] for i, part in enumerate(argv) if part == kind]
 
 
 def test_gits_own_configuration_and_hooks_are_read_only_in_the_sandbox(home: Path) -> None:
@@ -126,10 +146,12 @@ def test_gits_own_configuration_and_hooks_are_read_only_in_the_sandbox(home: Pat
     git = _repository(project)
     shell = _shell(home, FakeRunner())
 
-    argv = shell.command_line("git commit -m x", project, "unit")
+    with shell.command_line("git commit -m x", project, "unit") as (argv, files):
+        opened = _mounted(argv, files)
 
-    assert str(git) in _mounts(argv, "--bind")  # a mount point: it cannot be renamed away
-    read_only = _mounts(argv, "--ro-bind")
+    assert opened == {path: Path(path).stat().st_ino for path in opened}
+    assert str(git) in _mounts(argv, "--bind-fd")  # a mount point: it cannot be renamed away
+    read_only = _mounts(argv, "--ro-bind-fd")
     for gitdir in (git, git / "modules" / "lib" / "core", git / "worktrees" / "side"):
         assert str(gitdir / "config") in read_only
         assert str(gitdir / "hooks") in read_only
@@ -137,15 +159,170 @@ def test_gits_own_configuration_and_hooks_are_read_only_in_the_sandbox(home: Pat
     assert argv.index(str(project)) < argv.index(str(git / "config"))  # laid over the project
 
 
+def test_a_git_folder_whose_head_is_a_link_is_guarded_too(home: Path) -> None:
+    project = home / "Projects" / "game"
+    lib = _repository(project) / "modules" / "lib" / "core"
+    (lib / "HEAD").unlink()
+    (lib / "HEAD").symlink_to("refs/heads/main")  # git's older way to name the branch
+
+    with _shell(home, FakeRunner()).command_line("ls", project, "unit") as (argv, _):
+        read_only = _mounts(argv, "--ro-bind-fd")
+
+    assert {str(lib / "config"), str(lib / "hooks")} <= set(read_only)
+
+
+def test_a_tool_folder_is_mounted_as_opened_through_the_owners_links_alone(home: Path) -> None:
+    project, bun = home / "Projects" / "game", home / "tools" / "bun"
+    managed, code = home / "tools" / "latest", home / "code"
+    managed.symlink_to("bun")  # a tool manager's
+    code.symlink_to(home / "Projects")
+    inside = project / "node_modules" / ".bin"
+    inside.mkdir(parents=True)
+    linked = code / "game" / "node_modules" / ".bin"
+    paths = [managed, bun, bun, f"{bun}/", inside, linked]
+    shell = _shell(home, FakeRunner(), tool_paths=[str(path) for path in paths])
+
+    with shell.command_line("ls", project, "unit") as (argv, files):
+        opened = _mounted(argv, files)  # each open file is mounted: none stays open in the command
+        assert opened[str(managed)] == opened[str(bun)] == bun.stat().st_ino
+        assert opened[str(linked)] == opened[str(inside)] == inside.stat().st_ino
+
+    inside.rmdir()
+    inside.symlink_to(home / "tools")  # what a command in the project can do
+    with shell.command_line("ls", project, "unit") as (argv, files):
+        opened = _mounted(argv, files)
+        assert str(managed) in opened
+        assert not {str(inside), str(linked)} & {*opened, *_mounts(argv, "--ro-bind")}
+        assert argv[argv.index("PATH") + 1].startswith(f"{managed}:{bun}:/")
+
+
+@pytest.mark.parametrize("target", ["loop", "../nowhere"])
+def test_a_tool_folder_that_leads_nowhere_is_left_out(home: Path, target: str) -> None:
+    tool = home / "tools" / "loop"
+    shell = _shell(home, FakeRunner(), tool_paths=[str(tool)])
+    tool.mkdir()
+    assert shell.tools() == [tool]
+    tool.rmdir()
+    tool.symlink_to(target)
+
+    assert shell._followed(tool) in {tool, home / "nowhere"}
+
+
+def test_nothing_runs_when_no_more_files_can_be_opened(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, runner = home / "Projects" / "game", FakeRunner()
+    git = _repository(project)
+    before, real = len(list(Path("/proc/self/fd").iterdir())), os.open
+
+    def full(path: str, flags: int, *args: int, dir_fd: int | None = None) -> int:
+        if path == "worktrees":
+            raise OSError(errno.EMFILE, os.strerror(errno.EMFILE))
+        return real(path, flags, *args, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", full)
+    with pytest.raises(OperationError, match="could not be started"):
+        _run(_shell(home, runner), "ls", str(project))
+    monkeypatch.undo()
+
+    assert git.is_dir()
+    assert runner.calls == []
+    assert len(list(Path("/proc/self/fd").iterdir())) == before
+
+
 def test_a_missing_hooks_folder_is_made_read_only_and_empty(home: Path) -> None:
     project = home / "Projects" / "game"
     git = _repository(project)
     (git / "hooks").rmdir()
 
-    argv = _shell(home, FakeRunner()).command_line("ls", project, "unit")
+    with _shell(home, FakeRunner()).command_line("ls", project, "unit") as (argv, _):
+        assert str(git / "hooks") in _mounts(argv, "--tmpfs")
+        assert str(git / "hooks") in _mounts(argv, "--remount-ro")
 
-    assert str(git / "hooks") in _mounts(argv, "--tmpfs")
-    assert str(git / "hooks") in _mounts(argv, "--remount-ro")
+
+def test_a_link_among_gits_folders_is_not_followed(home: Path) -> None:
+    project = home / "Projects" / "game"
+    git = _repository(project)
+    (git / "worktrees" / "side").rename(git / "worktrees" / "real")
+    (git / "worktrees" / "side").symlink_to(home / "tools")
+    (git / "modules" / "lib" / "keys").symlink_to(home / "tools")
+    (git / "config.worktree").symlink_to(home / "Projects" / "notes.txt")
+
+    with _shell(home, FakeRunner()).command_line("ls", project, "unit") as (argv, files):
+        opened = _mounted(argv, files)
+
+    assert str(git / "worktrees" / "real" / "config") in opened
+    assert not [path for path in opened if "side" in path or "keys" in path]
+    assert str(git / "config.worktree") not in opened
+
+
+def _swapped(project: Path, victim: Path) -> None:
+    """Do what a command that still runs in the folder above can do at any moment."""
+    project.rename(project.with_name("moved"))
+    project.symlink_to(victim)
+
+
+@pytest.mark.parametrize("background", [False, True])
+def test_a_folder_swapped_for_a_link_after_the_check_is_not_opened(
+    home: Path, monkeypatch: pytest.MonkeyPatch, *, background: bool
+) -> None:
+    project, victim = home / "Projects" / "game", home / "tools"
+    shell, runner = _shell(home, FakeRunner()), FakeRunner()
+    monkeypatch.setattr(shell, "_runner", runner)
+    monkeypatch.setattr(shell, "_starter", lambda *_: pytest.fail("it was started"))
+    checked = shell.folder
+
+    def folder(raw: str) -> Path:
+        found = checked(raw)
+        if swap:
+            _swapped(project, victim)
+        return found
+
+    monkeypatch.setattr(shell, "folder", folder)
+    op, swap = shell.operations()[0], False
+    with request_scope(foreign=False, words="build it"):
+        assert op.prepare is not None
+        bound = op.prepare({"command": "ls", "folder": str(project), "background": background})
+        swap = True
+        with pytest.raises(OperationError, match="folder changed after the command was checked"):
+            op.run(bound)
+
+    assert runner.calls == []
+
+
+@pytest.mark.local
+def test_a_folder_swapped_as_its_sandbox_starts_leads_nowhere_else(tmp_path: Path) -> None:
+    project, victim = tmp_path / "Projects" / "game", tmp_path / "private"
+    project.mkdir(parents=True)
+    victim.mkdir()
+    (victim / "key").write_text("secret", encoding="utf-8")
+    files = FilesConfig(read_roots=[str(tmp_path)], write_roots=[str(tmp_path / "Projects")])
+
+    def run(
+        argv: list[str],
+        unit: str,
+        timeout_s: float,
+        keep: int,
+        *,
+        pass_fds: tuple[int, ...] = (),
+    ) -> Ran:
+        _swapped(project, victim)
+        return run_in_scope(argv, unit, timeout_s, keep, pass_fds=pass_fds)
+
+    shell = CodingShell(
+        CodingShellConfig(tool_paths=[]),
+        Boundary.of(files, tmp_path, workspace=False),
+        max_chars=4000,
+        runner=run,
+    )
+
+    result = _run(shell, "ls /proc/$$/fd; ls; echo made > made", str(project))
+
+    assert result.ok, result.text
+    assert "key" not in result.text
+    assert result.text.split() == ["Exit", "status", "0.", "0", "1", "2"]  # nothing left open
+    assert [path.name for path in victim.iterdir()] == ["key"]
+    assert (project.with_name("moved") / "made").is_file()
 
 
 def test_a_command_after_outside_text_is_serious(home: Path) -> None:
@@ -467,7 +644,8 @@ def _background_shell(
     bwrap.write_text("", encoding="utf-8")
     started: list[list[str]] = []
 
-    def start(argv: list[str]) -> Process:
+    def start(argv: list[str], given: tuple[int, ...]) -> Process:
+        _mounted(argv, given)
         started.append(argv)
         return FakeProcess()
 

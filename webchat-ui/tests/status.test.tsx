@@ -41,11 +41,12 @@ test("the context window pairs manual compaction with New chat", () => {
   }
 });
 
-test("a closed or silent service is under maintenance, not the visitor's fault", () => {
+test("a silent service is under maintenance, not the visitor's fault", () => {
+  expect(deriveStatus(null)).toEqual({ label: "Under maintenance", detail: MAINTENANCE });
+});
+
+test("/status tells an owner how the service itself is during maintenance", () => {
   const open = { model: { reachable: true, state: "ready" }, line: { running: 0, waiting: 0, slots: 2 } };
-  expect(deriveStatus(open).state).toBe("up");
-  expect(deriveStatus({ ...open, maintenance: true })).toEqual({
-    state: "partial", label: "Under maintenance", detail: MAINTENANCE,
-  });
-  expect(deriveStatus(null)).toEqual({ state: "down", label: "Under maintenance", detail: MAINTENANCE });
+  expect(deriveStatus({ ...open, maintenance: true })).toEqual(deriveStatus(open));
+  expect(deriveStatus(open)).toEqual({ label: "Available", detail: "Answering 0 of 2 requests at once. 0 waiting." });
 });

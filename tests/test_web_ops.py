@@ -1574,6 +1574,13 @@ def test_another_spelling_of_a_search_result_reads_the_address_the_search_listed
     assert "https://wiki.example/page/" not in [str(r.url) for r in net.seen]
 
 
+def test_a_spelling_with_a_line_break_does_not_stand_for_the_clean_one() -> None:
+    ops = _ops(Net())
+    ops.admit("https://kettles.example/a#\nhttps://second.example/x")
+
+    assert ops.admit("https://kettles.example/a") == "https://kettles.example/a"
+
+
 @pytest.mark.parametrize(
     "words",
     [

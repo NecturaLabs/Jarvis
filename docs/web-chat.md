@@ -102,7 +102,10 @@ uv run jarvisctl webchat maintenance --state-dir /path/to/private-state on
 ~~~
 
 The page and the terminal client then say that Jarvis is under maintenance. Nobody is signed out, a message Jarvis already
-took is still answered, and the messages waiting in a chat's queue are not started. The sign-in page stays up and says so too.
+took is still answered, and the messages waiting in a chat's queue are not started. Someone signed out gets the same screen
+instead of the sign-in page. An owner who is signed out can still sign in: open `/auth/start` (Discord) or
+`/auth/google/start` (Google) on the backend's address. The maintenance screen asks again every 15 seconds and goes on by
+itself when Jarvis is back.
 Shared artifacts and sites stay online. `off` opens it again, and without either word the command says which it is.
 It works at once, needs no restart and stays on through one.
 
@@ -557,7 +560,7 @@ omits the installer view. Deploy the folder and start the backend with --origin 
 --page <page origin>. Register the backend's /auth/callback, /auth/google/callback and
 /spotify/callback with the providers you enable. The backend answers the page's own requests (CORS with credentials) and no other
 site's. GET /api/status tells anyone whether Jarvis can answer, without naming the model or
-any profile. The sign-in page says so when Jarvis cannot be reached, is starting or cannot answer.
+any profile. When the backend cannot be reached, the maintenance screen takes the place of the sign-in page.
 A workspace request can fail even while the model is online.
 
 ## Terms of use
@@ -1143,9 +1146,10 @@ A draft or attachment shows **Send**. Clearing the box shows
 **Stop** if Jarvis is working and neither button otherwise. Press Enter or the Send key on the phone keyboard to send a message.
 Shift+Enter inserts a new line.
 
-If Jarvis Chat can’t connect, check your connection and choose **Try again**. A chat that cannot be loaded stays
-open with what was already shown of it, takes no messages, and loads by itself when the connection returns. Opening
-a chat again goes back to where you were reading, unless it has new messages or the page was reloaded.
+If Jarvis can't be reached when you open the page, you get the maintenance screen until the connection returns. A chat
+that cannot be loaded stays open with what was already shown of it, takes no messages, and loads by itself when the
+connection returns. Opening a chat again goes back to where you were reading, unless it has new messages or the page was
+reloaded.
 Files, Sites, Memories, Whitelist and Usage load again when you return to the tab after 15 seconds or
 more, so changes made on another computer show without a refresh button.
 A page you open again shows its last contents at once, then updates them. These are kept only in the open

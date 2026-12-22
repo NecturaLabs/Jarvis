@@ -289,7 +289,7 @@ impl Program {
 
     fn start(self: &Arc<Self>, call: Call) {
         let (request, id) = (call.request.clone(), call.id.clone());
-        let mut told = Told::new(&call.request, &call.name);
+        let told = Told::new(&call.request, &call.name);
         let mut running = lock(&self.running);
         let program = self.clone();
         let work = tokio::spawn(async move { program.answer(call).await });
@@ -368,37 +368,84 @@ impl Told {
         }
     }
 
-    fn ended(&mut self, result: &Result<Value, JoinError>) {
-        let (level, outcome, error) = match result {
-            // Python answers it: this program lacks the tool or its data, or cannot read the call.
-            Ok(Value::Null) => (Level::Info, Outcome::Refused, "left-to-python"),
-            Ok(result) if result["ok"] == true => (Level::Info, Outcome::Ok, ""),
-            Ok(_) => (Level::Info, Outcome::Failed, ""),
-            Err(error) if error.is_cancelled() => (Level::Info, Outcome::Stopped, ""),
-            Err(_) => (Level::Error, Outcome::Failed, "panicked"),
-        };
-        let mut line = Event::new(level, "tools.call.ended", "The tool program did a call")
+    fn ended(&self, result: &Result<Value, JoinError>) {
+        let end = End::of(result);
+        let mut line = Event::new(end.level, "tools.call.ended", "The tool program did a call")
             .request(&self.request)
             .code("tool", &self.tool)
-            .outcome(outcome)
+            .outcome(end.outcome)
             .took(self.began.elapsed());
-        if !error.is_empty() {
-            line = line.error(error);
+        if !end.error.is_empty() {
+            line = line.error(end.error);
         }
-        if let Ok(result) = result {
-            // The status a site answered with, how much a search found, and that the archive is busy.
-            if let Some(status) = result["status"].as_u64() {
-                line = line.count("status", status);
-            }
-            if let Some(found) = result["found"].as_array() {
-                line = line.count("found", found.len() as u64);
-            }
-            if result["busy"] == true {
-                line = line.flag("busy", true);
-            }
+        if let Some(status) = end.status {
+            line = line.count("status", status);
+        }
+        if let Some(found) = end.found {
+            line = line.count("found", found);
         }
         line.write();
     }
+}
+
+/// What the log says of how a call ended: codes and numbers, and none of the answer's words.
+struct End {
+    level: Level,
+    outcome: Outcome,
+    error: String,
+    /// The status a site or Spotify answered with.
+    status: Option<u64>,
+    /// How much a search or the archive found.
+    found: Option<u64>,
+}
+
+impl End {
+    fn of(result: &Result<Value, JoinError>) -> Self {
+        let (level, outcome, error) = match result {
+            // Python answers it: this program lacks the tool or its data, or cannot read the call.
+            Ok(Value::Null) => (Level::Info, Outcome::Refused, "left-to-python"),
+            Ok(result) => match failure(result) {
+                Some(error) => (Level::Info, Outcome::Failed, error),
+                None => (Level::Info, Outcome::Ok, ""),
+            },
+            Err(error) if error.is_cancelled() => (Level::Info, Outcome::Stopped, ""),
+            Err(_) => (Level::Error, Outcome::Failed, "panicked"),
+        };
+        let result = result.as_ref().unwrap_or(&Value::Null);
+        let found = &result["found"];
+        let found = [found, &found["hits"], &found["pictures"]];
+        Self {
+            level,
+            outcome,
+            error: error.to_owned(),
+            status: [&result["status"], &result["failed"]["status"]]
+                .into_iter()
+                .find_map(Value::as_u64),
+            found: found
+                .into_iter()
+                .find_map(Value::as_array)
+                .map(|found| found.len() as u64),
+        }
+    }
+}
+
+/// The kind of failure an answer tells of, "" when it names none, or `None` when it tells of none.
+/// The web's answers and Spotify's `answer` have `ok`; what Spotify could not do is under `failed`.
+fn failure(result: &Value) -> Option<&str> {
+    if let Some(failed) = result.get("failed") {
+        return Some(failed["kind"].as_str().unwrap_or_default());
+    }
+    if result.get("artists").is_some_and(Value::is_null) {
+        return Some("no-library"); // no part of it came
+    }
+    if result["ok"] == false || result["answer"]["ok"] == false {
+        return Some(if result["busy"].is_number() {
+            "busy"
+        } else {
+            ""
+        });
+    }
+    None
 }
 
 /// Asks Python back for one call.
@@ -494,6 +541,10 @@ mod tests {
     }
 
     async fn result_of(name: &str, args: Value) -> Value {
+        answer_of(name, args, Value::Null).await
+    }
+
+    async fn answer_of(name: &str, args: Value, setting: Value) -> Value {
         let (say, mut lines) = mpsc::unbounded_channel();
         let program = Arc::new(Program {
             web: Web::new(Arc::new(Fails), "/nonexistent"),
@@ -510,7 +561,7 @@ mod tests {
             name: name.into(),
             args,
             session: "s".into(),
-            setting: Value::Null,
+            setting,
         });
         lines.recv().await.unwrap().said["result"].take()
     }
@@ -523,6 +574,97 @@ mod tests {
         assert_eq!(result_of("no such call", json!({})).await, Value::Null);
     }
 
+    /// Every shape `jarvis_tools_web` and `jarvis_tools_spotify` answer in.
+    #[test]
+    fn how_a_call_ended_is_read_from_its_answer() {
+        let ends = |result: Value| {
+            let end = End::of(&Ok(result));
+            (end.outcome, end.error)
+        };
+        let failed = |kind: &str| {
+            let failed = json!({
+                "kind": kind, "text": "A name", "outside": true, "status": 502, "reason": "", "note": "",
+            });
+            json!({"failed": failed, "kept": {"blocked": null, "queued": []}})
+        };
+        let answer = |ok: bool| json!({"answer": {"ok": ok, "text": "A name", "acted": !ok}});
+        for (result, outcome, error) in [
+            (Value::Null, Outcome::Refused, "left-to-python"),
+            // The web's.
+            (json!({"ok": true, "text": "It's noon."}), Outcome::Ok, ""),
+            (
+                json!({"ok": true, "found": [{"id": "a"}], "pause": 1.0}),
+                Outcome::Ok,
+                "",
+            ),
+            (
+                json!({"ok": false, "text": "No such place."}),
+                Outcome::Failed,
+                "",
+            ),
+            (
+                json!({"ok": false, "status": 404, "url": "a"}),
+                Outcome::Failed,
+                "",
+            ),
+            (
+                json!({"ok": false, "busy": 3.0, "why": ""}),
+                Outcome::Failed,
+                "busy",
+            ),
+            (
+                json!({"ok": false, "busy": null, "why": "down"}),
+                Outcome::Failed,
+                "",
+            ),
+            // Spotify's.
+            (
+                json!({"args": {"query": "A name"}, "kept": {}}),
+                Outcome::Ok,
+                "",
+            ),
+            (json!({"args": {}}), Outcome::Ok, ""),
+            (answer(true), Outcome::Ok, ""),
+            (answer(false), Outcome::Failed, ""),
+            (json!({"artists": ["A name"], "kept": {}}), Outcome::Ok, ""),
+            (json!({"artists": []}), Outcome::Ok, ""),
+            (json!({"artists": null}), Outcome::Failed, "no-library"),
+            (failed("operation"), Outcome::Failed, "operation"),
+            (failed("no_device"), Outcome::Failed, "no_device"),
+            (failed("uncertain"), Outcome::Failed, "uncertain"),
+        ] {
+            assert_eq!(
+                ends(result.clone()),
+                (outcome, error.to_owned()),
+                "{result}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_status_and_a_count_are_read_wherever_an_answer_holds_them() {
+        let counts = |result: Value| {
+            let end = End::of(&Ok(result));
+            (end.status, end.found)
+        };
+        assert_eq!(
+            counts(json!({"ok": false, "status": 404})),
+            (Some(404), None)
+        );
+        assert_eq!(
+            counts(json!({"failed": {"status": 502}})),
+            (Some(502), None)
+        );
+        assert_eq!(counts(json!({"failed": {"status": null}})), (None, None));
+        for found in [
+            json!([1, 2]),
+            json!({"hits": [1, 2], "answers": []}),
+            json!({"pictures": [1, 2]}),
+        ] {
+            assert_eq!(counts(json!({"ok": true, "found": found})), (None, Some(2)));
+        }
+    }
+
     const SAYS: &str = "JARVIS_TEST_SAYS";
 
     /// A child process does the calls, since what is logged goes to the whole process's output.
@@ -532,6 +674,13 @@ mod tests {
             let args = json!({"url": "http://secret-plan.example/", "limit": 10});
             result_of("fetch", args).await;
             result_of("no such call", json!({"query": "secret-plan"})).await;
+            let setting = json!({
+                "client_id": "secret-plan", "file": "/nonexistent/secret-plan", "device_name": "",
+                "close_match": 0.9, "loose_match": 0.6, "queue_max": 1, "search_pages": 1,
+                "library_refresh_s": 1.0,
+            });
+            let step = json!({"step": "run", "args": {}});
+            answer_of("spotify_refresh", step, setting).await;
             return;
         }
         let name = "tests::each_call_has_a_line_that_says_how_it_ended_and_not_what_it_asked";
@@ -559,6 +708,7 @@ mod tests {
             [
                 ["0f3c5a7e", "fetch", "failed", "panicked"],
                 ["0f3c5a7e", "not-a-code", "refused", "left-to-python"],
+                ["0f3c5a7e", "spotify_refresh", "failed", "auth"],
             ]
         );
     }

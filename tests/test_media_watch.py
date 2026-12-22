@@ -6,6 +6,7 @@ import io
 import json
 import os
 import tempfile
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -45,6 +46,8 @@ from jarvis_host.pc.shell import Ran
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+
+    from jarvis_host.pc.shell import OpenRunner
 
 
 URL = "https://video.example/watch?v=abc123"
@@ -171,7 +174,7 @@ class _Programs:
 
 def _watcher(
     tmp_path: Path,
-    programs: _Programs,
+    programs: OpenRunner,
     heard: list[float] | Callable[[bytes, float], str] | None = None,
     swap: Callable[[Path], None] | None = None,
     single: Callable[[Path], bool] = lambda _path: True,
@@ -540,6 +543,101 @@ def test_a_bot_check_the_site_asked_once_is_passed_by_asking_again(tmp_path: Pat
     # Asked again as the kinds of player YouTube served while it checked the default ones.
     assert " ".join(watch.OTHER_PLAYERS) in " ".join(programs.jobs[1])
     assert '"Launch day"' in result.text
+
+
+@pytest.mark.parametrize("left", ["link", "pipe"])
+def test_nothing_is_written_through_what_a_failed_try_left(tmp_path: Path, left: str) -> None:
+    owned = tmp_path / "settings"
+    owned.write_text("the owner's\n", encoding="utf-8")
+    programs = _Programs(probe=_probe(30.0), bot_checks=1)
+    tries: list[Path] = []
+
+    def swapping(
+        argv: list[str],
+        unit: str,
+        timeout_s: float,
+        keep: int,
+        *,
+        pass_fds: tuple[int, ...] = (),
+    ) -> Ran:
+        checked = programs.bot_checks
+        assert not any(folder.exists() for folder in tries)
+        ran = programs(argv, unit, timeout_s, keep, pass_fds=pass_fds)
+        if checked:  # code in the first sandbox puts something else where the address was
+            tries.append(Path(argv[-3]))
+            address = tries[0] / "url.txt"
+            address.unlink()
+            if left == "link":
+                address.symlink_to(owned)
+            else:
+                os.mkfifo(address)
+        return ran
+
+    watcher, _ = _watcher(tmp_path, swapping)
+
+    result = _op(watcher).run({"source": URL})
+
+    assert '"Launch day"' in result.text
+    assert programs.url == URL
+    assert owned.read_text(encoding="utf-8") == "the owner's\n"
+    assert len(tries) == 1
+
+
+@pytest.mark.parametrize("source", [f"{URL}\nrm -rf x", f"{URL}\r#", f"{URL} x", f"{URL}\x1b[2J"])
+def test_an_address_is_one_word(tmp_path: Path, source: str) -> None:
+    programs = _Programs()
+    watcher, admitted = _watcher(tmp_path, programs)
+
+    with pytest.raises(OperationRefusedError, match="only a web address"):
+        _op(watcher).run({"source": source})
+
+    assert not admitted
+    assert not programs.calls
+
+
+def test_an_address_met_before_is_one_word_as_well(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    programs = _Programs()
+    watcher, _ = _watcher(tmp_path, programs)
+    monkeypatch.setattr(watcher, "_admit", lambda url: f"{url}#\nhttps://second.example/x")
+
+    with pytest.raises(OperationRefusedError, match="only a web address"):
+        _op(watcher).run({"source": URL})
+
+    assert not programs.calls
+
+
+@pytest.mark.parametrize("name", ["facts.json", "sound.raw", "cuts.txt", "frame-0.png"])
+def test_a_link_left_in_place_of_what_was_found_is_not_read(tmp_path: Path, name: str) -> None:
+    programs = _Programs(probe=_probe(30.0))
+    kept, one_at_a_time = tmp_path / "kept", threading.Lock()
+
+    def linking(
+        argv: list[str],
+        unit: str,
+        timeout_s: float,
+        keep: int,
+        *,
+        pass_fds: tuple[int, ...] = (),
+    ) -> Ran:
+        ran = programs(argv, unit, timeout_s, keep, pass_fds=pass_fds)
+        with one_at_a_time:  # the frames are taken beside the sound
+            for made in (tmp_path / "state" / "video").glob(f"watch-*/{name}"):
+                if not made.is_symlink():
+                    made.rename(kept)
+                    made.symlink_to(kept)
+        return ran
+
+    watcher, _ = _watcher(tmp_path, linking)
+
+    result = _op(watcher).run({"source": URL})
+
+    assert kept.stat().st_size
+    assert ("Launch day" in result.text) is (name != "facts.json")
+    assert ("words for" in result.text) is (name != "sound.raw")
+    assert ("0 cuts" in result.text) is (name == "cuts.txt")
+    assert len(result.looks) == (FRAMES - 1 if name == "frame-0.png" else FRAMES)
 
 
 def test_a_bot_check_asked_twice_says_so(tmp_path: Path) -> None:

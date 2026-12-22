@@ -10,6 +10,7 @@ import io
 import json
 import sqlite3
 import threading
+import time
 from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, cast, override
@@ -366,6 +367,26 @@ def test_only_so_many_actions_run_in_a_while(web: Program) -> None:
         (line["limit"], line["window_s"]) for line in told if line["event"] == "action_limit"
     ]
     assert limited == [(2, 60.0)] * 3
+
+
+def test_a_change_may_be_made_once_there_is_room_again(web: Program) -> None:
+    settings = web.profile() / "config" / "jarvis" / "config.toml"
+    settings.parent.mkdir()
+    settings.write_text("[boundaries]\nmax_actions = 1\nactions_window_s = 2\n")
+
+    def write(key: str) -> dict[str, Any]:
+        return web.called("write_file", key, path="log", content=f"{key}\n", mode="create")
+
+    def later(_messages: object) -> dict[str, Any]:
+        time.sleep(2.1)
+        return write("third")
+
+    first = web.called("run_command", "first", command="true")
+    model = ListModel([first, write("second"), later, said("Written.")])
+    web.ask(model, "Write a log.")
+    _, refused, _ = _results(model)
+    assert "Refused: 1 actions in 2 seconds" in refused
+    assert (web.files() / "log").read_text() == "third\n"
 
 
 def test_only_a_command_that_said_nothing_leaves_no_outside_text(web: Program) -> None:

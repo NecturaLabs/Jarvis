@@ -50,6 +50,7 @@ from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+    from pathlib import Path
 
     from jarvis.audit import AuditLog
     from jarvis.operations import Request
@@ -133,6 +134,7 @@ class Kept:
     audit: AuditLog
     session: str
     actions: ActionRate
+    checks: Path
     ended: bool = False
     _lock: threading.Lock = field(default_factory=threading.Lock)
 

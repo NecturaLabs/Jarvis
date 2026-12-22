@@ -11,7 +11,7 @@ import httpx
 import pytest
 from PIL import Image
 
-from jarvis.agent.constants import STOPPED
+from jarvis.agent.constants import MAINTENANCE, STOPPED
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis_host.webchat import runs
@@ -25,8 +25,10 @@ from jarvis_host.webchat.chat import (
 from jarvis_host.webchat.queue import Queued
 from jarvis_host.webchat.runs import BUSY_ELSEWHERE, NO_RUN, Run, runs_folder
 from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.site_tools import INCOMPLETE
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.terms import TERMS_VERSION
+from jarvis_host.webchat.verification import with_notes
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -162,6 +164,23 @@ def test_a_suspended_run_makes_no_more_events_and_ends_every_stream() -> None:
     assert not run.finished
     assert [json.loads(line)["seq"] for line in sub.stream(ping_s=0.05) if line] == [1]
     assert run.seq == 1
+
+
+@pytest.mark.parametrize(
+    ("reply", "failure"),
+    [
+        (MAINTENANCE, "ModelError"),
+        (with_notes(MAINTENANCE, ["One file was read."]), "ModelError"),
+        (f"Note saved. {MAINTENANCE}", "ModelError"),
+        (MAINTENANCE + INCOMPLETE, "ModelError"),
+        ("Ready.", ""),
+        (f"It says: {MAINTENANCE} That is all.", ""),
+    ],
+)
+def test_a_reply_that_no_model_gave_is_known_as_a_failure(reply: str, failure: str) -> None:
+    run = Run("p", "c" * 32, "r" * 32)
+    run.emit("done", text=reply)
+    assert (run.outcome, run.failure) == ("done", failure)
 
 
 def test_a_run_file_is_bounded_but_keeps_the_events_that_matter(

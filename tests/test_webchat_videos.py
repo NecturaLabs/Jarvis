@@ -179,6 +179,7 @@ def test_the_server_reads_a_workspace_file_from_that_workspace_only(tmp_path: Pa
         "workspace/a.mp4",
         "file:///etc/passwd",
         "https:///no-host",
+        f"{URL}\nrm -rf x",
     ],
 )
 def test_the_server_refuses_what_is_neither_a_link_nor_in_the_workspace(

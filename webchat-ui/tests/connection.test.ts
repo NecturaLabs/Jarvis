@@ -11,6 +11,24 @@ describe("initial chat connection", () => {
     await expect(result).rejects.not.toThrow("NetworkError");
   });
 
+  test("a server that never answers reports maintenance, and the question is given up", async () => {
+    let given: AbortSignal | undefined;
+    const request = (signal: AbortSignal) => new Promise<Response>((_resolve, reject) => {
+      given = signal;
+      signal.addEventListener("abort", () => reject(signal.reason));
+    });
+    await expect(loadInitialProfile(request, 5)).rejects.toBeInstanceOf(ServiceUnavailableError);
+    expect(given?.aborted).toBe(true);
+  });
+
+  test("an answer that came in time may take longer to read", async () => {
+    let given: AbortSignal | undefined;
+    const slow = { status: 200, ok: true, json: async () => { await Bun.sleep(20); return { name: null }; } } as Response;
+    const result = loadInitialProfile(async (signal) => { given = signal; return slow; }, 5);
+    await expect(result).resolves.toEqual({ name: null } as never);
+    expect(given?.aborted).toBe(false);
+  });
+
   for (const status of [502, 503, 504, 521, 522, 523, 524, 530]) {
     test(`HTTP ${status} reports maintenance without parsing the proxy body`, async () => {
       const response = new Response("Untrusted proxy body", { status });
