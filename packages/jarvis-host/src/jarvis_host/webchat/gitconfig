@@ -1,0 +1,18 @@
+# Git's defaults inside a web chat command (/etc/gitconfig there, ADR 0067). Nothing of the PC's own
+# Git settings is shown. The user overrides these with `git config`, for one repository or --global.
+[user]
+    name = Jarvis Web
+    email = web@jarvis.invalid
+[init]
+    defaultBranch = main
+[core]
+    # No editor or pager: nobody is at a terminal. `git merge` keeps its own message, and
+    # `git commit` without -m stops with an error.
+    editor = true
+    pager = cat
+[safe]
+    # Every file here is the same user's, whatever owner the workspace image shows.
+    directory = *
+[gc]
+    # The sandbox ends with the command and would cut background work short.
+    autoDetach = false

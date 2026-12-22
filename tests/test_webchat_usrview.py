@@ -239,12 +239,17 @@ def test_usrview_trims_disallowed_tools_and_includes_supported_toolchains(tmp_pa
     (usr / "lib" / "rustlib").mkdir(parents=True)
     (usr / "lib" / "go").mkdir(parents=True)
     (usr / "lib" / "git-core").mkdir(parents=True)
+    (usr / "share" / "git-core").mkdir(parents=True)
     (usr / "lib" / "perl5").mkdir(parents=True)
     (usr / "lib" / "ruby").mkdir(parents=True)
 
     shown = _shown(usrview.build(usr, records))
 
     for kept in (
+        "bin/git",
+        "lib/git-core",
+        "share/git-core",
+        "bin/sqlite3",
         "bin/dotnet",
         "bin/rustc",
         "bin/cargo",
@@ -261,12 +266,9 @@ def test_usrview_trims_disallowed_tools_and_includes_supported_toolchains(tmp_pa
     ):
         assert str(usr / kept) in shown
     for trimmed in (
-        "bin/git",
         "bin/perl",
         "bin/ruby",
         "bin/gem",
-        "bin/sqlite3",
-        "lib/git-core",
         "lib/perl5",
         "lib/ruby",
     ):
@@ -339,6 +341,50 @@ with request_scope(foreign=False, words="inspect the sample"):
     )
     assert done.returncode == 0, done.stdout + done.stderr
     assert '"format":"elf"' in done.stdout
+
+
+@pytest.mark.local
+def test_git_and_sqlite_work_inside_the_nested_web_shell(tmp_path: Path) -> None:
+    profile, workspace = tmp_path / "profile", tmp_path / "workspace"
+    (profile / "home").mkdir(parents=True)
+    workspace.mkdir()
+    command = sandbox.worker_command(profile, workspace)
+    script = """
+from jarvis.operations import request_scope
+from jarvis_host.webchat.shell import operation
+
+with request_scope(foreign=False, words="work on the project"):
+    result = operation().run({"command": '''
+        set -e
+        git init app && cd app
+        echo one > a.txt && git add . && git commit -m first
+        git switch -c topic && echo two >> a.txt && git commit -am second
+        git switch main && echo b > b.txt && git add . && git commit -m third
+        git merge topic
+        echo dirty >> a.txt && git diff | grep dirty && git stash && git stash pop
+        git log -1 --format="author %an"
+        git config --global user.name "Someone Else"
+        git commit -qam fourth && git log -1 --format="author %an"
+        cd .. && git clone -q app copy && test -f copy/b.txt
+        sqlite3 t.db "create table t(a); insert into t values(42); select a from t;"
+        ! git clone git@example.com:a/b.git
+        ! git clone http://127.0.0.1:9/x.git
+    '''})
+    print(result.text)
+    assert result.ok
+"""
+    done = subprocess.run(
+        [*command[: command.index("-m")], "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "author Jarvis Web" in done.stdout
+    assert "author Someone Else" in done.stdout
+    assert "42" in done.stdout
+    assert "cannot run ssh" in done.stdout
 
 
 def test_profile_includes_pdf_readers_but_excludes_unrelated_programs(tmp_path: Path) -> None:

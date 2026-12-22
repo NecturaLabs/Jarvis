@@ -27,6 +27,7 @@ import secrets
 import selectors
 import socket
 import socketserver
+import ssl
 import threading
 import time
 from collections import deque
@@ -70,8 +71,59 @@ _AUTHORITY = re.compile(r"(\[[0-9A-Fa-f:.]+\]|[^\s/?#@\[\]:]+):([0-9]{1,5})")
 _MAX_PORT = 65535
 
 
+MAX_HOST = 253  # a DNS name is never longer
+
+
 class RefusedError(Exception):
     """A request the proxy does not pass on; the message is the reason, for the refusal line."""
+
+
+class _SiteAsked:
+    """Holds a tunnel's first bytes back until its TLS greeting shows which site it asks for.
+
+    A shared server picks the site by that name, not by the address the tunnel was opened to. What
+    OpenSSL cannot read as a greeting, unencrypted HTTP included, is refused: a plain request goes
+    through `_forwarded_head` instead. A name inside the encrypted request is not seen here.
+    """
+
+    def __init__(self, refuse: Callable[[str], str]) -> None:
+        super().__init__()
+        self._held = bytearray()
+        self._greeted = False
+        self._site = ""
+        self._refuse = refuse
+        self._incoming = ssl.MemoryBIO()
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.sni_callback = self._greeting
+        self._tls = context.wrap_bio(self._incoming, ssl.MemoryBIO(), server_side=True)
+
+    def _greeting(self, _tls: object, name: str | None, _context: object) -> None:
+        self._greeted = True
+        self._site = name or ""
+
+    def take(self, data: bytes) -> bytes:
+        """Return what may be sent on: b"" until the site is known, then everything held.
+
+        Raises:
+            RefusedError: the site is one `refuse` gives a reason for, or this is no greeting.
+        """
+        self._held += data
+        self._incoming.write(data)
+        waits = False
+        try:
+            self._tls.do_handshake()  # it has no certificate, so it stops after the greeting
+        except ssl.SSLWantReadError:
+            waits = True
+        except ssl.SSLError:
+            pass
+        if self._greeted:
+            if self._site and (reason := self._refuse(self._site)):
+                raise RefusedError(reason)
+            return bytes(self._held)
+        if waits and len(self._held) <= MAX_HEAD:
+            return b""
+        msg = "only TLS goes through a tunnel here"
+        raise RefusedError(msg)
 
 
 def _connect(address: str, port: int, timeout: float) -> socket.socket:
@@ -154,17 +206,18 @@ def _head(sock: socket.socket) -> tuple[bytes, bytes]:
 
 def _forwarded_head(
     lines: list[bytes],
-    method: bytes,
     path: str,
-    version: bytes,
+    site: str,
     extra: tuple[str, str] | None = None,
 ) -> bytes:
     """Return a plain-HTTP request head for the site: origin-form, no proxy or hop headers.
 
+    `Host` is `site`, the address asked for, whatever the client wrote there (RFC 9112, 3.2.2).
     `extra` (a name and a value) is added, and any header of that name the browser sent dropped.
     """
-    out = [b" ".join((method, path.encode("ascii", "strict"), version))]
-    dropped = {*_HOP_HEADERS, *([extra[0].lower().encode()] if extra else [])}
+    method, _target, version = lines[0].split(b" ")
+    out = [b" ".join((method, path.encode("ascii", "strict"), version)), f"Host: {site}".encode()]
+    dropped = {b"host", *_HOP_HEADERS, *([extra[0].lower().encode()] if extra else [])}
     for line in lines[1:]:
         name = line.split(b":", 1)[0].strip().lower()
         if name not in dropped:
@@ -327,6 +380,7 @@ class EgressProxy:
         local_port: int | None = None,
         local_header: tuple[str, str] | None = None,
         unix_socket: Path | None = None,
+        refuse: Callable[[str], str] | None = None,
     ) -> None:
         """Resolve with `resolve` and connect with `connect` (both real by default; for tests).
 
@@ -334,11 +388,14 @@ class EgressProxy:
         that port, in place of any the browser sent: the preview's server answers only those.
         With `unix_socket`, the proxy listens on that private `0600` Unix domain socket instead
         of a TCP port so an `--unshare-net` sandbox can reach it through a bind mount.
+        `refuse` is asked about each host before it is looked up, and about the site a tunnel asks
+        for inside it. It returns why that stays shut, or "".
         """
         super().__init__()
         self._local_port = local_port
         self._local_header = local_header
         self._unix_socket = unix_socket
+        self._refuse = refuse
         self._resolve = resolve
         self._connect = connect
         self._budget = _Budget(max_bytes)
@@ -495,6 +552,9 @@ class EgressProxy:
                 return
             try:
                 self._pass_on(client, upstream, first, rest, slots.moved)
+            except RefusedError:  # told by `refuse`: the tunnel's answer was sent already
+                with self._lock:
+                    self._refused += 1
             finally:
                 self._untrack(upstream)
 
@@ -516,13 +576,21 @@ class EgressProxy:
         rest: bytes,
         moved: Callable[[socket.socket], None],
     ) -> None:
-        """Answer a tunnel `200` (or send a plain request on), then relay both ways."""
+        """Answer a tunnel `200` (or send a plain request on), then relay both ways.
+
+        A `RefusedError` says that the tunnel asks for a site that `refuse` keeps shut.
+        """
+        asked: _SiteAsked | None = None
         if first is None:
             client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             first = rest
+            if self._refuse is not None:
+                asked = _SiteAsked(self._refuse)
+                if first and (first := asked.take(first)):
+                    asked = None
         if first and self._budget.take(len(first)):
             upstream.sendall(first)
-        self._relay(client, upstream, moved)
+        self._relay(client, upstream, moved, asked)
 
     def _open(self, head: bytes, rest: bytes) -> tuple[socket.socket, bytes | None]:
         """Connect to the checked destination of a request head.
@@ -536,11 +604,14 @@ class EgressProxy:
             RefusedError: a malformed request, another method or scheme, or no address answered.
         """
         lines = head.split(b"\r\n")
+        if any(line[:1] in b" \t" or b"\r" in line or b"\n" in line for line in lines):
+            msg = "a header is folded or has a stray line break"  # two servers may read it two ways
+            raise RefusedError(msg)
         words = lines[0].split(b" ")
         if len(words) != _REQUEST_LINE_WORDS or not words[2].startswith(b"HTTP/1."):
             msg = "not an HTTP/1 request"
             raise RefusedError(msg)
-        method, target, version = words
+        method, target, _version = words
         try:
             text = target.decode("ascii", "strict")
         except UnicodeDecodeError as exc:
@@ -562,15 +633,20 @@ class EgressProxy:
         if parts.query:
             path += f"?{parts.query}"
         upstream = self._reach(host, port)
-        return upstream, _forwarded_head(lines, method, path, version, self._local_header) + rest
+        return upstream, (_forwarded_head(lines, path, parts.netloc, self._local_header) + rest)
 
     def _reach(self, host: str, port: int) -> socket.socket:
         """Connect to the first checked public address of `host` that answers.
 
         Raises:
             BlockedDestinationError: the host or port is not allowed.
-            RefusedError: no address answered.
+            RefusedError: no host name, `refuse` gave a reason, or no address answered.
         """
+        if len(host) > MAX_HOST:
+            msg = "not a host name"
+            raise RefusedError(msg)
+        if self._refuse is not None and (reason := self._refuse(host)):
+            raise RefusedError(reason)
         try:
             addresses = self._allowed(host, port)
         except BlockedDestinationError:
@@ -619,11 +695,17 @@ class EgressProxy:
         raise BlockedDestinationError(msg)
 
     def _relay(
-        self, client: socket.socket, upstream: socket.socket, moved: Callable[[socket.socket], None]
+        self,
+        client: socket.socket,
+        upstream: socket.socket,
+        moved: Callable[[socket.socket], None],
+        asked: _SiteAsked | None,
     ) -> None:
         """Move bytes both ways until either side closes, goes quiet or the budget runs out.
 
         `moved` hears each time bytes move, so a quiet tunnel can give up its slot at the cap.
+        `asked` holds the client's first bytes back until it knows the site they ask for. Its
+        `RefusedError` comes through.
         """
         moved(client)
         client.setblocking(False)  # ruff: ignore[boolean-positional-value-in-call] - socket's own API
@@ -646,6 +728,10 @@ class EgressProxy:
                         continue
                     if not data or not self._budget.take(len(data)):
                         return
+                    if asked is not None and source is client:
+                        if not (data := asked.take(data)):
+                            continue
+                        asked = None
                     _send_all(peer[source], data)
                     moved(client)
 

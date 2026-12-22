@@ -1,6 +1,6 @@
 # ADR: Use one Web workspace and release verified sites at a stable link
 
-**Status:** proposed
+**Status:** proposed; amended by [ADR 0067](0067-the-workspace-is-the-limit.md)
 **Date:** 2026-12-20
 **Amends:** [ADR 0042](0042-outside-text-steers-no-side-effect.md) and [ADR 0051](0051-webchat-switches-coding-mode-itself.md)
 

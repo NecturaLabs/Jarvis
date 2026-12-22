@@ -5,8 +5,9 @@ cannot lead out of it, and a link to a secret is refused as the secret. Some thi
 read or written whatever the roots say: keys, tokens, password stores, browser profiles and
 Jarvis's own state (`SECRET_NAMES`, `SECRET_PATHS`, plus the owner's `files.deny`). Hidden files
 and folders under home stay shut unless `files.hidden_allow` opens them; inside the workspace a
-hidden name is no bar (only secrets and version-control folders are). Opening a path, one name at
-a time, is `jarvis_host.pc.files`'s.
+hidden name is no bar (only secrets and version-control folders are). In a web chat's sandbox no
+name is (`Boundary.opens_every_name`). Opening a path, one name at a time, is
+`jarvis_host.pc.files`'s.
 """
 
 import fnmatch
@@ -27,8 +28,9 @@ if TYPE_CHECKING:
 
     from jarvis.config import FilesConfig
 
-# Names never read, listed or written, wherever they are (shell-style, matched case-blind).
-SECRET_NAMES = (
+# Files that hold a key, a token or a login, by names nothing else uses (shell-style, matched
+# case-blind). Never served to others, even from a workspace whose every name opens.
+CREDENTIAL_NAMES = (
     ".ssh",
     ".gnupg",
     ".password-store",
@@ -60,16 +62,41 @@ SECRET_NAMES = (
     "id_dsa*",
     "id_ecdsa*",
     "id_ed25519*",
+    "credentials.json",
+    "client_secret*.json",
+    "*.token",
+    ".*history",
+    ".histfile",
+    "cookies.sqlite*",
+    "login data*",
+)
+# Data files that hold logins by their usual names. A page or a script may well be called that, so
+# only what is served to others is measured against these.
+_DATA = ("cfg", "conf", "csv", "db", "env", "ini", "json", "sqlite", "toml", "txt", "yaml", "yml")
+_CREDENTIAL_DATA = (
+    # `secrets.yaml`, `app-secrets.json` and `secrets.local.yaml`, not `password-reset.json`.
+    *(
+        f"{before}{name}{between}{ending}"
+        for name in ("secrets", "passwords", "credentials", "service[-_]account", "serviceaccount")
+        for before in ("", "*[-_.]")
+        for between in (".", ".*.")
+        for ending in _DATA
+    ),
+    # One of them alone also names a dialog, a translation or an animation (`reset-password.json`).
+    *(f"{name}.{ending}" for name in ("secret", "password", "credential") for ending in _DATA),
+    "*client[-_]secret*.json",
+    "*.tfstate",
+    "*.tfstate.*",
+)
+# Names never read, listed or written, wherever they are. The patterns below also match ordinary
+# project files (`password-reset.tsx`), which open where `Boundary.opens_every_name` is set.
+SECRET_NAMES = (
+    *CREDENTIAL_NAMES,
     "*credential*",
     "*secret*",
     "*password*",
-    "*.token",
     "*_history",
-    ".*history",
-    ".histfile",
     "cookies",
-    "cookies.sqlite*",
-    "login data*",
 )
 # Folders under the home folder that hold secrets: keyrings, logins and browser profiles.
 SECRET_PATHS = (
@@ -93,7 +120,7 @@ SECRET_PATHS = (
 
 
 SYSTEM_FOLDERS = tuple(Path(name) for name in SYSTEM_FOLDER_NAMES)
-# Folders whose contents run programs (hooks): never written, even in the workspace.
+# Folders whose contents run programs (hooks): never written, even in the workspace on the PC.
 VERSION_CONTROL = frozenset({".git", ".hg", ".svn"})
 
 
@@ -147,6 +174,17 @@ def _starts_with(path: Path, pattern: str) -> bool:
     return len(path.parts) >= depth and fnmatch.fnmatch(str(Path(*path.parts[:depth])), pattern)
 
 
+def _named(names: Iterable[str], patterns: Iterable[str]) -> bool:
+    """Return whether one of the names matches one of the patterns, case-blind."""
+    folded = [name.casefold() for name in names]
+    return any(fnmatch.fnmatchcase(name, p.casefold()) for p in patterns for name in folded)
+
+
+def credential_file(parts: Iterable[str]) -> bool:
+    """Return whether a path, given by its parts, is a credential file or version-control data."""
+    return _named(parts, (*CREDENTIAL_NAMES, *_CREDENTIAL_DATA, *VERSION_CONTROL))
+
+
 @dataclass(frozen=True, slots=True)
 class Boundary:
     """Where Jarvis may read and write, resolved through links once when it is made."""
@@ -160,6 +198,9 @@ class Boundary:
     hidden_allow: tuple[str, ...] = ()
     workspace: Path | None = None  # Jarvis's own folder: in both roots, hidden names allowed
     workspace_given: Path | None = None  # ... as the config writes it, links not followed
+    # A web chat's sandbox holds only its user's own files: every name there opens but `deny`'s
+    # (ADR 0067). What is served to others leaves credential files out all the same (`unserved`).
+    opens_every_name: bool = False
 
     @classmethod
     def of(
@@ -201,6 +242,7 @@ class Boundary:
             tuple(config.hidden_allow),
             folder,
             workspace_path(config, home) if workspace else None,
+            opens_every_name=config.opens_every_name,
         )
 
     def workspace_trouble(self) -> str:
@@ -273,10 +315,8 @@ class Boundary:
             return True
         base = self._base(path)
         below = path.relative_to(base).parts if base is not None else path.parts
-        names = [part.casefold() for part in below]
-        for pattern in (*SECRET_NAMES, *self.deny):
-            if any(fnmatch.fnmatchcase(name, pattern.casefold()) for name in names):
-                return True
+        if _named(below, self.deny) or (not self.opens_every_name and _named(below, SECRET_NAMES)):
+            return True
         if any(_starts_with(path, pattern) for pattern in self.deny_paths):
             return True
         if base != self.home:
@@ -286,6 +326,12 @@ class Boundary:
             if len(below) >= depth and fnmatch.fnmatch("/".join(below[:depth]), pattern):
                 return True
         return False
+
+    def unserved(self, path: Path) -> bool:
+        """Return whether a preview or a site must leave a resolved path out."""
+        base = self._base(path)
+        below = path.relative_to(base).parts if base is not None else path.parts
+        return self.secret(path) or credential_file(below)
 
     def hidden_closed(self, path: Path, *, folder: bool = False) -> bool:
         """Return whether a path is hidden under home and `files.hidden_allow` keeps it shut.
@@ -401,7 +447,7 @@ class Boundary:
         root = max(roots, key=lambda root: len(root.parts))
         below = path.relative_to(root).parts
         if root == self.workspace:
-            if VERSION_CONTROL.intersection(part.casefold() for part in below):
+            if not self.opens_every_name and _named(below, VERSION_CONTROL):
                 msg = (
                     f"{self.show(path)} is inside a version-control folder, so it was not written."
                 )

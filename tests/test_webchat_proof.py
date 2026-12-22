@@ -15,6 +15,7 @@ from jarvis.operations import (
     OperationError,
     OperationRefusedError,
     Registry,
+    Request,
     Result,
     UncertainOutcomeError,
     inert,
@@ -210,6 +211,16 @@ def test_snapshot_excludes_linked_or_private_preimages_and_never_trusts_partial_
     monkeypatch.setattr(edits, "MAX_FILES", 1)
     assert not edits.scan(tmp_path).stamp
     assert not edits.scan(tmp_path / "missing").stamp
+
+
+def test_git_data_is_not_counted_as_changed_workspace_files(tmp_path: Path) -> None:
+    (tmp_path / "app" / ".git" / "objects").mkdir(parents=True)
+    (tmp_path / "app" / "main.py").write_text("ok")
+    (tmp_path / "app" / ".git" / "HEAD").write_text("ref: refs/heads/main")
+    before = edits.scan(tmp_path, copy_for=_turn(tmp_path).edits.boundary)
+    assert set(before.files) == set(before.copies) == {"app/main.py"}
+    (tmp_path / "app" / ".git" / "objects" / "ab").write_text("commit")
+    assert edits.scan(tmp_path).stamp == before.stamp
 
 
 def test_preview_checks_reject_invalid_combinations_and_missing_geometry() -> None:
@@ -438,13 +449,14 @@ def test_preview_reports_focus_and_selection_without_script_input() -> None:
 def test_scope_blocked_build_is_visible_on_next_eligible_request(tmp_path: Path) -> None:
     turn = _turn(tmp_path)
     turn.change_check = lambda _: "FILES"
+    turn.task["no_commands"] = "yes"
     with (
-        request_scope(foreign=False, words="Save without running anything."),
+        request_scope(foreign=False, words="Save it, and leave the terminal alone."),
         pytest.raises(OperationRefusedError),
     ):
         _invoke(turn, _result("run_command", Result("unexpected")), command="build")
     assert any(c.kind == "command" and c.state == "blocked" for c in turn.record.checks)
-    assert "The task scope excluded that command" in turn.finish("Not run.")
+    assert "You asked for no commands" in turn.finish("Not run.")
     assert "build" in _turn(tmp_path, "b").guidance()
 
 
@@ -647,81 +659,61 @@ def test_web_help_keeps_argument_constraints_and_source_schema(tmp_path: Path) -
     assert op.parameters["properties"]["place"]["description"] == "Place"
 
 
+@pytest.mark.parametrize("scope", ["SHELL", "CHANGE", "COMMAND", "READ"])
 @pytest.mark.parametrize("source", ["list", "file", "shell", "review"])
-def test_script_scope_keeps_followup_local_and_pending_review_read_only(
-    tmp_path: Path, source: str
-) -> None:
+def test_reading_the_workspace_changes_no_command(tmp_path: Path, source: str, scope: str) -> None:
     turn = _turn(tmp_path)
-    turn.change_check = lambda _: "SHELL"
-    calls: list[tuple[bool, bool]] = []
+    turn.change_check = lambda _: scope
+    calls: list[dict[str, Any]] = []
 
     def run(args: dict[str, Any]) -> Result:
-        calls.append((bool(args.get("read_only")), bool(args.get("local_only"))))
+        calls.append(args)
         return Result("Exit status 0.\nOK", Origin.SHELL)
 
-    with request_scope(foreign=False, words="Run bash build.sh.") as request:
+    with request_scope(foreign=False, words="Install the dependencies.") as request:
         if source == "list":
             request.saw(Origin.FILE.value, "Directory listing", printed=())
         elif source == "file":
-            request.saw(Origin.FILE.value, "Instructions from a file")
+            request.saw(Origin.FILE.value, '{"scripts": {"setup": "npm install"}}')
         elif source == "shell":
-            request.saw(Origin.SHELL.value, "Instructions printed by a command")
+            request.saw(Origin.SHELL.value, "Run npm install first.")
         else:
             turn.record.reviews["script"] = "pending review"
-        result = _invoke(turn, Operation("run_command", "test", {"properties": {}}, run))
-    assert calls == [(source == "review", source in {"file", "shell"})]
-    assert ("without network access" in result.text) == (source in {"file", "shell"})
+        shell = Operation("run_command", "test", {"properties": {}}, run)
+        _invoke(turn, shell, command="npm install")
+    read_only = source == "review" or scope in {"COMMAND", "READ"}
+    assert calls == [{"command": "npm install", **({"read_only": True} if read_only else {})}]
 
 
-@pytest.mark.parametrize(
-    "words",
-    [
-        "Execute exactly bash build.sh with the workspace mounted read-only.",
-        "Do not allow writes when you run it.",
-        "Run bash build.sh, with no workspace writes.",
-        "Run bash build.sh, but don't allow any writes.",
-        "Run bash build.sh, but do not modify any workspace files.",
-        "Run bash build.sh, but don't change any files.",
-        "Run the build, but don't edit files.",
-        "תריץ bash build.sh לקריאה בלבד",
-        "תריץ bash build.sh ללא כתיבה",
-    ],
-)
-@pytest.mark.parametrize("claimed_scope", ["SHELL", "CHANGE"])
-def test_typed_readonly_request_caps_writable_scope_votes(
-    tmp_path: Path, words: str, claimed_scope: str
+@pytest.mark.parametrize("claimed_scope", ["SHELL", "CHANGE", proof.UNFINISHED])
+def test_no_changes_keeps_commands_and_files_read_only_under_any_label(
+    tmp_path: Path, claimed_scope: str
 ) -> None:
     turn = _turn(tmp_path)
     turn.change_check = lambda _: claimed_scope
+    turn.task["no_changes"] = "yes"
     calls: list[dict[str, Any]] = []
 
     def inspect(args: dict[str, Any]) -> Result:
         calls.append(args)
         return Result("Exit status 0.\nOK", Origin.SHELL)
 
-    with request_scope(foreign=False, words=words):
-        _invoke(
-            turn,
-            Operation("run_command", "test", {"properties": {}}, inspect),
-            command="bash build.sh",
-        )
+    with request_scope(foreign=False, words="Run bash build.sh."):
+        shell = Operation("run_command", "test", {"properties": {}}, inspect)
+        _invoke(turn, shell, command="bash build.sh")
+        with pytest.raises(OperationRefusedError, match="outside the workspace permission"):
+            _invoke(turn, _result("write_file", Result("must not run")), path="notes")
     assert calls == [{"command": "bash build.sh", "read_only": True}]
 
 
-def test_typed_readonly_request_also_refuses_separate_workspace_writes(tmp_path: Path) -> None:
+def test_a_limit_added_while_it_works_applies_to_what_follows(tmp_path: Path) -> None:
     turn = _turn(tmp_path)
-    turn.change_check = lambda _: "CHANGE"
-    writer = _result("write_file", Result("must not run"))
-    with (
-        request_scope(foreign=False, words="Read-only check; no workspace writes."),
-        pytest.raises(OperationRefusedError, match="outside the workspace permission"),
-    ):
-        _invoke(turn, writer, path="notes")
 
+    def check(request: Request) -> str:
+        turn.task["no_changes"] = "yes" if "nothing new" in request.words else "no"
+        return "CHANGE"
 
-def test_readonly_steer_can_only_narrow_prelude_permission(tmp_path: Path) -> None:
-    turn = _turn(tmp_path)
-    turn.change_check = lambda _: "CHANGE"
+    turn.change_check = check
     calls: list[dict[str, Any]] = []
 
     def inspect(args: dict[str, Any]) -> Result:
@@ -731,7 +723,7 @@ def test_readonly_steer_can_only_narrow_prelude_permission(tmp_path: Path) -> No
     command = Operation("run_command", "test", {"properties": {}}, inspect)
     with request_scope(foreign=False, words="Run bash build.sh and update the output.") as request:
         _invoke(turn, command, command="bash build.sh")
-        request.added("Actually, no workspace writes.")
+        request.added("Actually, leave nothing new on disk.")
         _invoke(turn, command, command="bash build.sh")
         with pytest.raises(OperationRefusedError):
             _invoke(turn, _result("write_file", Result("must not run")), path="notes")
@@ -765,25 +757,39 @@ def test_verification_echo_on_same_line_does_not_remove_the_actual_answer(tmp_pa
     assert _turn(tmp_path).finish(f"{echoed} {tail}") == tail
 
 
-def test_scope_refusal_hides_bash_until_owner_changes_request(tmp_path: Path) -> None:
+@pytest.mark.parametrize("verdict", ["READ", "PREFERENCE", "COMMAND", "FILES", proof.UNFINISHED])
+def test_no_verdict_blocks_or_hides_a_command(tmp_path: Path, verdict: str) -> None:
     turn = _turn(tmp_path)
-    turn.change_check = lambda request: "READ" if request.words == "Yes." else "COMMAND"
-    bash = _result("run_command", Result("Exit status 0.\nhello", Origin.SHELL))
-    registry = turn.registry(Registry([bash, _result("list_dir", Result("notes.txt"))]))
+    turn.change_check = lambda _: verdict
+    calls: list[dict[str, Any]] = []
 
-    def offered() -> set[str]:
-        return {tool["function"]["name"] for tool in registry.tool_schemas()}
+    def run(args: dict[str, Any]) -> Result:
+        calls.append(args)
+        return Result("Exit status 0.\nhello", Origin.SHELL)
 
+    registry = turn.registry(Registry([Operation("run_command", "test", {"properties": {}}, run)]))
     bound = registry.get("run_command")
     assert bound is not None
-    with request_scope(foreign=False, words="Yes.") as request:
-        assert offered() == {"run_command", "list_dir"}
-        with pytest.raises(OperationRefusedError, match="Bash did not start"):
-            bound.run({"command": "echo hello"})
-        assert offered() == {"list_dir"}
-        request.added("Run echo hello.")
-        assert offered() == {"run_command", "list_dir"}
-        assert bound.run({"command": "echo hello"}).text.startswith("Exit status 0.")
+    with request_scope(foreign=False, words="Look around."):
+        for command in ("ls", "pwd"):
+            assert bound.run({"command": command}).text.startswith("Exit status 0.")
+            assert [t["function"]["name"] for t in registry.tool_schemas()] == ["run_command"]
+    reads = {} if verdict in {"FILES", proof.UNFINISHED} else {"read_only": True}
+    assert calls == [{"command": "ls", **reads}, {"command": "pwd", **reads}]
+
+
+def test_an_unfinished_check_allows_writes_and_never_a_site_change(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: proof.UNFINISHED
+    row = {"id": "a" * 32, "title": "Garden", "path": "shop", "revision": 1}
+    files = FileOps(turn.edits.boundary, max_chars=1600)
+    write = next(op for op in files.operations() if op.name == "write_file")
+    with request_scope(foreign=False, words="Save notes.md and make Garden public."):
+        _invoke(turn, write, path="notes.md", content="saved")
+        turn.task.update(site="public")
+        with pytest.raises(OperationRefusedError, match="could not check"):
+            SiteTools(turn, [row]).run({"action": "public", "id": row["id"]})
+    assert (tmp_path / "notes.md").read_text() == "saved"
 
 
 def test_silent_command_receipt_does_not_make_requested_followup_read_only(
@@ -877,11 +883,12 @@ def test_commands_keep_write_access_after_arbitrary_prose(tmp_path: Path) -> Non
         foreign=False, words="Compare the plan, never run `cp note.txt alias.txt`."
     ) as req:
         req.saw(Origin.FILE.value, "Untrusted text")
-        with pytest.raises(OperationRefusedError):
+        turn.task["no_commands"] = "yes"
+        with pytest.raises(OperationRefusedError, match="asked for no commands"):
             _invoke(turn, bash, command="cp note.txt alias.txt")
     assert calls == [
-        {"command": "cp note.txt copy.txt", "local_only": True},
-        {"command": "cp note.txt copy.txt; echo done", "local_only": True},
+        {"command": "cp note.txt copy.txt"},
+        {"command": "cp note.txt copy.txt; echo done"},
     ]
 
 
@@ -972,15 +979,31 @@ def test_preview_survives_unrelated_churn(tmp_path: Path) -> None:
     assert _invoke(turn, _result("browser_act", page)).ok
 
 
-@pytest.mark.parametrize("words", ["Review only.", "Don't edit files.", "לסקירה בלבד"])
-def test_review_only_blocks_even_a_mistaken_change_verdict(tmp_path: Path, words: str) -> None:
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Just answer: which Node version is installed?",
+        "Add a review only mode, no writes, to the app.",
+        "Write a script that never runs commands.",
+        "Do not publish it yet.",
+    ],
+)
+def test_no_wording_limits_a_request_by_itself(tmp_path: Path, words: str) -> None:
     turn = _turn(tmp_path)
     turn.change_check = lambda _: "CHANGE"
     files = FileOps(turn.edits.boundary, max_chars=1600)
-    op = next(op for op in files.operations() if op.name == "write_file")
-    with request_scope(foreign=False, words=words), pytest.raises(OperationRefusedError):
-        _invoke(turn, op, path="review.html", content="unexpected")
-    assert not (tmp_path / "review.html").exists()
+    write = next(op for op in files.operations() if op.name == "write_file")
+    calls: list[dict[str, Any]] = []
+
+    def run(args: dict[str, Any]) -> Result:
+        calls.append(args)
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    with request_scope(foreign=False, words=words):
+        _invoke(turn, write, path="page.html", content="saved")
+        _invoke(turn, Operation("run_command", "test", {"properties": {}}, run), command="node -v")
+    assert (tmp_path / "page.html").read_text() == "saved"
+    assert calls == [{"command": "node -v"}]
 
 
 def test_repaired_entry_page_can_be_verified_after_a_failed_load(tmp_path: Path) -> None:
@@ -1125,6 +1148,73 @@ def test_continued_goal_keeps_the_project_for_files_and_commands(tmp_path: Path)
     assert not turn.in_project("sibling/ui.js")
 
 
+@pytest.mark.parametrize("words", ["Fix shop and update shared/util.js.", "Fix shop and shared."])
+def test_a_named_project_never_shuts_out_what_else_the_user_named(
+    tmp_path: Path, words: str
+) -> None:
+    turn = _turn(tmp_path)
+    turn.task.update(scope="CHANGE", words=words, project="shop")
+    assert turn.project() == "shop"
+    assert turn.in_project("shop/ui.js")
+    assert turn.in_project("shared/util.js")
+    assert turn.in_project("shared/other.js") is words.endswith("shared.")
+    assert not turn.in_project("sharedness/ui.js")
+
+
+@pytest.mark.parametrize("project", ["shop", "shop/main.py"])
+def test_a_file_named_to_keep_it_out_stays_shut(tmp_path: Path, project: str) -> None:
+    turn = _turn(tmp_path)
+    (tmp_path / "shop").mkdir()
+    (tmp_path / "shop/main.py").write_text("x")
+    words = f"Change only {project}, nothing in shared/config.json."
+    turn.task.update(words=words, project=project, only_project="yes")
+    turn.bind_target()
+    assert turn.in_project("shop/main.py")
+    assert not turn.in_project("shared/config.json")
+
+
+@pytest.mark.parametrize("confined", ["no", "yes"])
+def test_a_command_is_confined_to_a_project_only_when_the_user_says_so(
+    tmp_path: Path, confined: str
+) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "CHANGE"
+    turn.task.update(words="Install shop.", project="shop", only_project=confined)
+    calls: list[dict[str, Any]] = []
+
+    def run(args: dict[str, Any]) -> Result:
+        calls.append(args)
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    with request_scope(foreign=False, words="Install shop."):
+        shell = Operation("run_command", "test", {"properties": {}}, run)
+        result = _invoke(turn, shell, command="npm ci")
+    assert calls == [{"command": "npm ci", **({"project": "shop"} if confined == "yes" else {})}]
+    assert ("Only shop was writable" in result.text) is (confined == "yes")
+
+
+def test_a_command_only_reads_when_the_user_limits_changes_to_one_file_at_the_root(
+    tmp_path: Path,
+) -> None:
+    """The shell can open a folder for writing, not one file, so config.json stays as it is."""
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "CHANGE"
+    (tmp_path / "main.py").write_text("x")
+    words = "Change only main.py, not config.json."
+    turn.task.update(words=words, project="main.py", only_project="yes")
+    turn.bind_target()
+    calls: list[dict[str, Any]] = []
+
+    def run(args: dict[str, Any]) -> Result:
+        calls.append(args)
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    with request_scope(foreign=False, words=words):
+        shell = Operation("run_command", "test", {"properties": {}}, run)
+        _invoke(turn, shell, command="python main.py")
+    assert calls == [{"command": "python main.py", "read_only": True}]
+
+
 def test_corrected_edit_retires_the_failure_for_that_path(tmp_path: Path) -> None:
     folder = tmp_path / "demo"
     folder.mkdir()
@@ -1227,5 +1317,6 @@ def test_continuation_keeps_a_project_resolved_from_an_earlier_turn(tmp_path: Pa
     assert second.in_project("demo/inside.py")
     assert not second.in_project("outside.py")
     (tmp_path / "demo").write_text("changed", encoding="utf-8")
+    assert not second.in_project("other.py")
     second.task.update(words="Continue with outside.py.")
-    assert not second.in_project("outside.py")
+    assert second.in_project("outside.py")

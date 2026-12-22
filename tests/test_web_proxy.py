@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import itertools
 import socket
+import ssl
 import stat
 import threading
 import time
@@ -615,3 +617,144 @@ def test_a_tunnel_in_use_is_not_closed_for_a_new_connection(
         egress.stop()
 
     assert answer.startswith(b"HTTP/1.1 503")
+
+
+def test_a_refused_host_is_never_looked_up(upstream: Upstream) -> None:
+    looked: list[str] = []
+
+    def resolve(host: str, port: int, **options: object) -> list[tuple[Any, ...]]:
+        looked.append(host)
+        return _resolve(host, port, **options)
+
+    def connect(_address: str, _port: int, timeout: float) -> socket.socket:
+        return socket.create_connection(("127.0.0.1", upstream.port), timeout=timeout)
+
+    egress = EgressProxy(
+        resolve=resolve,
+        connect=connect,
+        refuse=lambda host: "Nobody asked for it." if host == "shut.example" else "",
+    )
+    egress.start()
+    try:
+        for host, status in (("shut.example", b"403"), ("site.example", b"200")):
+            answer = _ask(egress, f"GET http://{host}/ HTTP/1.1\r\nHost: {host}\r\n\r\n".encode())
+            assert answer.split(b" ")[1] == status
+            assert (b"Nobody asked for it." in answer) is (status == b"403")
+        assert "shut.example" not in looked
+    finally:
+        egress.stop()
+
+
+def test_the_site_gets_the_host_that_was_asked_for(proxy: EgressProxy, upstream: Upstream) -> None:
+    """A shared server picks the site by `Host`, so that is the address that was checked."""
+    head = b"GET http://site.example/in HTTP/1.1\r\nHost: other.example\r\nhost: third.example"
+    _ask(proxy, head + b"\r\n\r\n")
+    (got,) = upstream.received
+    assert b"other.example" not in got
+    assert [x for x in got.split(b"\r\n") if x.lower().startswith(b"host")] == [
+        b"Host: site.example"
+    ]
+
+
+def _greeting(name: str) -> bytes:
+    """Return a real TLS client's first bytes to the site `name`."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    out = ssl.MemoryBIO()
+    client = context.wrap_bio(ssl.MemoryBIO(), out, server_hostname=name)
+    with contextlib.suppress(ssl.SSLWantReadError):
+        client.do_handshake()
+    return out.read()
+
+
+def _through(egress: EgressProxy, upstream: Upstream, pieces: list[bytes]) -> bytes:
+    """Send `pieces` through a tunnel to site.example, and return what reached it."""
+    request = _signed(egress, b"CONNECT site.example:443 HTTP/1.1\r\n\r\n")
+    with socket.create_connection(("127.0.0.1", egress.port), timeout=5) as client:
+        client.sendall(request)
+        assert b" 200 " in client.recv(4096)
+        with contextlib.suppress(OSError):  # a refused tunnel is closed before all was sent
+            for piece in pieces:
+                client.sendall(piece)
+                settle(0.05)
+            client.shutdown(socket.SHUT_WR)
+            while client.recv(4096):
+                pass
+    wait_until(lambda: len(upstream.received) == 1)
+    return upstream.received[0]
+
+
+def _old_greeting(name: str) -> bytes:
+    """Return a TLS 1.1 greeting, which some servers still answer and OpenSSL here does not."""
+    body = b"\x03\x02" + bytes(32) + b"\0" + b"\0\x02\xc0\x13" + b"\x01\0"
+    host = name.encode()
+    entry = b"\0" + len(host).to_bytes(2) + host
+    names = len(entry).to_bytes(2) + entry
+    extension = b"\0\0" + len(names).to_bytes(2) + names
+    body += len(extension).to_bytes(2) + extension
+    hello = b"\x01" + len(body).to_bytes(3) + body
+    return b"\x16\x03\x01" + len(hello).to_bytes(2) + hello
+
+
+@pytest.mark.parametrize(
+    ("said", "opens"),
+    [
+        (_greeting("site.example"), True),
+        (_greeting("shut.example"), False),
+        (_greeting("SHUT.example"), False),
+        (_old_greeting("shut.example"), False),
+        (b"\x16\x03\x01\0\x05hello", False),
+        (b"GET /in HTTP/1.1\r\nHost: site.example\r\n\r\n", False),
+        (b"\r\nGET /in HTTP/1.1\r\nHost: shut.example\r\n\r\n", False),
+        (b"get http://shut.example/in HTTP/1.1\r\nHost: site.example\r\n\r\n", False),
+    ],
+)
+@pytest.mark.parametrize("cuts", [(), (1,), (3, 40)])
+def test_a_tunnel_to_an_open_host_does_not_reach_a_shut_site(
+    upstream: Upstream, said: bytes, opens: bool, cuts: tuple[int, ...]
+) -> None:
+    egress = EgressProxy(
+        resolve=_resolve,
+        connect=lambda _a, _p, timeout: socket.create_connection(
+            ("127.0.0.1", upstream.port), timeout=timeout
+        ),
+        refuse=lambda host: "Nobody asked for it." if host.lower() == "shut.example" else "",
+    )
+    egress.start()
+    edges = [0, *cuts, len(said)]
+    pieces = [said[a:b] for a, b in itertools.pairwise(edges)]
+    try:
+        assert _through(egress, upstream, pieces) == (said if opens else b"")
+        assert egress.refused == (0 if opens else 1)
+    finally:
+        egress.stop()
+
+
+def test_a_name_too_long_for_a_host_is_refused_before_anyone_is_asked() -> None:
+    asked: list[str] = []
+    egress = EgressProxy(resolve=_resolve, refuse=lambda host: asked.append(host) or "")
+    egress.start()
+    try:
+        answer = _ask(egress, f"CONNECT {'a.' * 130}example:443 HTTP/1.1\r\n\r\n".encode())
+        assert answer.split(b" ")[1] == b"403"
+        assert not asked
+    finally:
+        egress.stop()
+
+
+def test_without_a_rule_a_tunnel_carries_any_protocol(
+    proxy: EgressProxy, upstream: Upstream
+) -> None:
+    said = b"GET /chat HTTP/1.1\r\nHost: site.example\r\nUpgrade: websocket\r\n\r\n"
+    assert _through(proxy, upstream, [said]) == said
+
+
+@pytest.mark.parametrize(
+    "header",
+    [b"X: y\nHost: other.example", b"X: y\rHost: other.example", b"Host:\r\n other.example"],
+)
+def test_a_header_two_servers_may_read_two_ways_is_refused(
+    proxy: EgressProxy, upstream: Upstream, header: bytes
+) -> None:
+    answer = _ask(proxy, b"GET http://site.example/ HTTP/1.1\r\n" + header + b"\r\n\r\n")
+    assert answer.split(b" ")[1] == b"403"
+    assert not upstream.received

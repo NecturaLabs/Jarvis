@@ -6,7 +6,7 @@ import time
 import tomllib
 from ipaddress import ip_address
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Annotated, Any, Literal, Self, cast
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Self, cast
 from urllib.parse import urlsplit
 
 import tomlkit
@@ -880,14 +880,13 @@ def workspace_refusal(workspace: str, home: Path, protected: Iterable[Path]) -> 
 class FilesConfig(_Section):
     """The folders Jarvis may read and write (`~` is the owner's home).
 
-    The roots are the whole PC. Omarchy's own folder (`/usr/share/omarchy`: its skills and docs)
-    is never written. Secrets (keys, tokens, browser profiles, Jarvis's own state) are never read
-    or written, whatever the roots; `deny` adds names, paths under home or absolute paths to
-    that list (shell-style patterns such as `diary*`, `~/.config/app` or `/data/finance`). Hidden
-    files and folders under home (shell history, app logins and caches live there) are not read
-    unless `hidden_allow` names them; by default it opens the desktop's own settings. Writing
-    never touches a hidden file or folder. The `workspace` is Jarvis's own folder, always
-    readable and writable (ADR 0025): what Jarvis makes without a path goes there.
+    The roots are the whole PC. Omarchy's own folder (`/usr/share/omarchy`) is never written.
+    Secrets (keys, tokens, browser profiles, Jarvis's own state) are never read or written,
+    whatever the roots; `deny` adds names, paths under home or absolute paths to that list
+    (patterns such as `diary*`, `~/.config/app` or `/data/finance`). Hidden files and folders
+    under home (shell history, app logins, caches) are never written, and read only if
+    `hidden_allow` names them; by default it opens the desktop's own settings. The `workspace`
+    (ADR 0025) is Jarvis's own folder, always open: what it makes without a path goes there.
     """
 
     read_roots: list[RootPath] = Field(default_factory=lambda: ["/"])
@@ -895,6 +894,7 @@ class FilesConfig(_Section):
     deny: list[DenyEntry] = Field(default_factory=list[str])
     hidden_allow: list[SafeText] = Field(default_factory=lambda: list(DESKTOP_SETTINGS))
     workspace: RootPath = DEFAULT_WORKSPACE
+    opens_every_name: ClassVar[bool] = False  # no setting: a web chat's sandbox alone (ADR 0067)
 
     @model_validator(mode="after")
     def _workspace_is_not_protected(self) -> Self:

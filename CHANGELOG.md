@@ -198,6 +198,23 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- In Jarvis Web, commands keep network access after Jarvis reads files, command output or web
+  pages. Only a connection to a host that a web page or other outside text named, and you did not, is
+  refused. Jarvis names that host, and you can ask for it in your next message.
+- In Jarvis Web, file tools open every file in the workspace, including names such as
+  `password-reset.tsx`, `secrets.py`, `.env` and `.npmrc`. Previews and sites still leave out
+  credential files.
+- Node's own `fetch` and `http` reach the internet from Jarvis Web's workspace. They had no network before.
+- A command in Jarvis Web's workspace can reach a server it started, by `localhost` or address. The proxy
+  refused both.
+- Jarvis Web's workspace has Git and the SQLite command line. Git clones over HTTPS, without SSH.
+  Commits use a neutral author until you set your own with `git config`.
+- Jarvis Web's check of what you asked for no longer blocks commands or hides Bash. If you asked for no
+  changes, a command runs with a read-only workspace. If the check cannot finish, commands
+  and file changes go ahead within the limits it already found, but no site changes. Naming a project no longer keeps commands from writing outside
+  it, unless you say nothing else may change.
+- Jarvis Web understands "run no commands" and "change no files" in any wording or language. Fixed
+  phrases such as "just answer" no longer switch anything off.
 - In Web, **Artifacts** is laid out like the rest of **Files**: one list with columns, search, sorting and
   a filter by type, and a **Public** or **Shared** label on artifacts other people can open. The forms for
   creating and sharing look like those on **Sites**.
@@ -338,15 +355,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   gateways still work over HTTP. Terminal progress distinguishes a new model step
   from a retry.
 
-- Web Bash commands proposed from file or command output keep workspace write access; only
-  network access stays disconnected. The exact-command-only rule from the previous change is gone.
+- Web Bash commands proposed from file or command output keep workspace write access. The
+  exact-command-only rule from the previous change is gone.
 
 - Web Bash commands now run for up to 300 seconds by default (was 180); `--command-seconds` still
   sets the limit.
 
 - Jarvis Web no longer adds a verification banner for routine command success or resurfaces
   old command failures in new replies. Steps keeps the command results.
-- Short diagnostic follow-ups can run locally without writes or network access.
 - Browser replies change lasting instructions only when the user asks for a standing preference
   for future chats. Directions for one conversation stay in that conversation. A removal or
   replacement must be explicitly requested by instruction number.
@@ -359,8 +375,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis Web no longer keeps commands read-only after a file change fails or is refused.
   Such a change fails on its own; commands keep the write access the request allowed, and
   only a pending replacement review holds them read-only.
-- Jarvis Web stops offering Bash for the rest of an unchanged request after a scope
-  refusal. The reply distinguishes a command that never started from a Bash failure.
+- The reply distinguishes a command that never started from a Bash failure.
 
 - Jarvis Web shows one verification summary per reply instead of repeating it in chat.
 - Jarvis Web no longer automatically brings outside-derived memories into isolated workspace

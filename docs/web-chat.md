@@ -306,8 +306,7 @@ for partial results and refusals.
 When a proposed edit would duplicate the surrounding file, Jarvis can
 retry with just the replacement text. A correction to one file leaves
 unresolved attempts on other files visible. The workspace permission check
-requests a quote only for public sharing. A missing or truncated decision
-still grants no write access.
+requests a quote only for public sharing.
 
 A verification screen can arrive with a successful HTTP status. If Jarvis
 recognizes one, it marks the page unreadable for that conversation and can
@@ -319,15 +318,18 @@ Every Web chat has one workspace and one set of tools, including older conversat
 The effort you choose applies throughout the chat. Ask for a review to leave files
 alone, or request an implementation to include related edits, tests and rebuilds.
 Running an existing script allows its workspace outputs. Request separate edits if
-you need those too. Explicit limits such as “no workspace writes” still apply.
-The worker checks what you requested. Material it reads cannot grant permission.
+you need those too. Tell Jarvis in any words or language to run no commands or change no files, and
+the check that reads your request enforces it. If the first check cannot finish, only the model follows
+it. The worker checks what you requested. Material it reads cannot grant permission.
 When Jarvis did nothing but ask you something, your answer continues your own earlier request, so it may do
 what that request asked for. What Jarvis offered in its question never counts.
 
 Commands run for up to 300 seconds by default (`--command-seconds`, 1 to 3600).
-After research, file reads or command output, Jarvis can still run local checks
-and builds. Commands using outside content lose network access. To bring a public
-file into the workspace, Jarvis can download a supplied URL or a search result
+Commands keep network access after Jarvis reads files, command output or web pages.
+A connection to a host that only a web page, an earlier transcript or Spotify text named is refused,
+and the result names the host. The command's other connections work. Public code hosts, such as PyPI,
+npm and GitHub, are never refused. Ask for the host in your next message to allow it. To bring a
+public file into the workspace, Jarvis can download a supplied URL or a search result
 to a new file. Automatic recall omits memories saved while reading outside text.
 Explicit memory search returns them as outside text.
 
@@ -337,8 +339,10 @@ namespace and the proxy refuses private, loopback and LAN destinations. Commands
 a browser chat, see only the workspace and the
 programs Web Chat offers (when installed under `/usr`): the shell and common command-line tools,
 Python, Node and npm, .NET, Rust, Go, the C and C++ compilers, make, CMake, language formatters
-and linters, jq, curl and the Poppler PDF readers, with the libraries and headers those use (no Git, Perl, Ruby or SQLite
-CLI). The rest of what the PC has installed stays out of sight, and commands cannot
+and linters, Git, the SQLite command line, jq, curl and the Poppler PDF readers, with the libraries and headers
+those use (no Perl or Ruby). Git clones and fetches over HTTPS and never asks for a password. There is no SSH.
+Commits are made as `Jarvis Web <web@jarvis.invalid>` until you set your own name with `git config`. None of the
+PC's Git settings or credentials are visible. The rest of what the PC has installed stays out of sight, and commands cannot
 read the PC's hardware details under /proc. A seccomp filter refuses kernel interfaces no command
 needs and kernel exploits keep using: io_uring, the key rings, BPF, userfaultfd, perf events, `AF_VSOCK`
 sockets and new user namespaces; threads, child processes and ordinary sockets work as usual. Each workspace is an independent 10 GB ext4 image on
@@ -375,8 +379,8 @@ Closing stdout early does not end the time limit or disable Stop.
 
 Open the output directory, including its assets. The worker checks the files against a
 manifest on every request. The folder can contain up to 10,000 entries and 128 MiB of
-eligible assets. Hidden files, dependencies under `node_modules`, links and private files
-stay out. The preview URL is private. A changed build needs a new preview.
+eligible assets. Hidden files, dependencies under `node_modules`, links and credential files
+such as `server.pem` or `id_rsa` stay out. The preview URL is private. A changed build needs a new preview.
 
 In a preview, `browser_act` accepts a fresh element reference, a key, horizontal and vertical
 wheel deltas, a viewport size, reload or an observation. A check compares the requested
@@ -432,23 +436,34 @@ image files (PNG, JPEG, WebP, GIF, BMP, up to 10 MB) preview directly in the bro
 click-to-enlarge lightbox. The preview accepts UTF-8 and UTF-16 files with a byte-order
 mark. Use Download for other formats. The Files tab also supports revision-checked editing of UTF-8 text. Appending preserves a UTF-16 file's byte order and refuses files detected as binary.
 
+Jarvis can read, search and edit any file in the workspace, whatever its name: `password-reset.tsx`,
+`secrets.py`, `.env` or `.npmrc`. Only the owner's `files.deny` closes a name. A preview and a hosted
+site never serve credential files (`.env`, `.npmrc`, `.netrc`, private keys, `.ssh`, `.git`, and data
+files such as `secrets.yaml`),
+and a site that links to one does not publish.
+
 ### Conditional changes
 
 All chats in a profile use the same workspace. A targeted edit needs its exact unique passage
 in a delivered page of the current file. Appending, replacing or deleting an existing file still
 requires a complete read. When the model first proposes a write or
-command, the worker checks the request with the same model. The model identifies the permitted actions, named project and any explicit request for sharing.
+command, the worker checks the request with the same model. The model identifies the requested actions, named project and any explicit request for sharing.
 The check cannot use workspace tools and does not see file contents or web results. It uses a
 temperature of zero for this decision, leaving reply settings alone. After you steer the request, the worker checks again before the next proposed
-action. Each check counts toward usage. An incomplete intent check blocks the action. A diagnostic follow-up can run without writes
-or network access, unless the request rules out commands.
-After an intent check refuses a command, Jarvis stops offering Bash until you change the request.
+action. Each check counts toward usage.
+
+The check blocks a command only if you asked for none. If you asked for no change, a command runs with a
+read-only workspace, and Jarvis creates or edits no file. If the check cannot finish, commands and file
+changes go ahead within the limits it already found, but no site changes.
+
+Naming a project folder limits file edits to it and to whatever else you name. Commands may write
+anywhere in the workspace, because package managers and Git also write outside the folder they run in. Say
+that nothing outside the folder may change to confine commands to it as well.
 A direct follow-up such as “Extract” can authorize the action without repeating an archive name.
 Already requested steps do not need another approval. A suggestion does not queue anything. Steps records routine command exits; chat notices report
 current failures or preview observations, not unrelated earlier checks.
 When you ask only to run checks, the command sees a read-only workspace and gets its
-own temporary folder. A file-only request cannot start a command. A refused file change
-fails on its own and leaves commands under the permission your request granted. Commands
+own temporary folder. A refused file change fails on its own and leaves commands alone. Commands
 also see a read-only workspace while any replacement awaits review.
 
 Before replacing a whole file, the model receives a summary of removals and must

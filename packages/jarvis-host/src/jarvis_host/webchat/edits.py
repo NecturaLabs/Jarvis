@@ -186,6 +186,8 @@ def _walk(
         parent = Path(folder)
         if parent == root:
             dirs[:] = [name for name in dirs if name not in {".tmp", "lost+found"}]
+        # A commit writes many objects and changes no project file, so Git's own data is left out.
+        dirs[:] = [name for name in dirs if name != ".git"]
         remaining -= len(dirs) + len(names)
         if remaining < 0 or len(parent.relative_to(root).parts) > MAX_DEPTH:
             tree.complete = False
