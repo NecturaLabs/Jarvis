@@ -32,6 +32,7 @@ Holds Jarvis Web's address in front of the Python server
 | `api/own.rs`, `owner.rs` | What an account sees and changes of itself, and the owner's pages |
 | `api/chats.rs` | The list of chats, one chat as the page opens it, and changes to them |
 | `api/files.rs` | The workspace's files as the page lists, reads, changes and downloads them, and how much an hour allows |
+| `api/gateway/` | What a signed-in computer may ask with its access token, and why it is refused |
 | `workspace/` | What is done to those files: lists and previews, changes, and downloads as they are or as a zip |
 | `store/` | The files of accounts: access list and sessions, computers, consent, usage, settings and chats |
 | `store/inside.rs` | The folders of a profile or workspace opened without following a link |

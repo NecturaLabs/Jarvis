@@ -5,6 +5,7 @@
 
 mod chats;
 mod files;
+mod gateway;
 mod oauth;
 mod own;
 mod owner;
@@ -185,6 +186,20 @@ fn cookie<'a>(cookies: &'a str, name: &str, secure: bool) -> &'a str {
 }
 
 impl Asked<'_> {
+    /// Whether a computer asks with its access token, and not the page.
+    fn is_from_computer(&self) -> bool {
+        gateway::is_of_it(&self.wanted.path)
+    }
+
+    /// Where the use of an account is counted.
+    fn channel(&self) -> &'static str {
+        if self.is_from_computer() {
+            "cli"
+        } else {
+            "web"
+        }
+    }
+
     fn words(&self, name: &str) -> Option<&str> {
         self.body.get(name).and_then(Value::as_str)
     }
@@ -228,6 +243,8 @@ enum Route {
     Anyone(fn(&Api, &Asked<'_>) -> Answer),
     /// Someone signed in who accepted the terms.
     Member(fn(&Api, &Asked<'_>, &Identity) -> Answer),
+    /// A signed-in computer whose account may use Jarvis now.
+    Computer(fn(&Api, &Asked<'_>, &str) -> Answer),
 }
 
 fn route(is_post: bool, path: &str) -> Option<Route> {
@@ -250,13 +267,19 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (false, "/api/usage") => Member(Api::usage),
         (false, "/api/chats") => Member(|api, _, user| api.chats(user)),
         (false, "/api/chat") => Member(Api::chat),
-        (false, "/api/files") => Member(|api, asked, user| api.files(asked, user, true)),
-        (false, "/api/file") => Member(|api, asked, user| api.files(asked, user, false)),
-        (false, "/api/download") => Member(Api::download),
-        (true, "/api/files/create") => Member(Api::create_file),
-        (true, "/api/files/save") => Member(Api::save_file),
-        (true, "/api/files/rename") => Member(Api::rename_file),
-        (true, "/api/files/delete") => Member(Api::delete_file),
+        (false, "/api/files") => Member(|api, asked, user| api.files(asked, &user.profile, true)),
+        (false, "/api/file") => Member(|api, asked, user| api.files(asked, &user.profile, false)),
+        (false, "/api/download") => Member(|api, asked, user| api.download(asked, &user.profile)),
+        (true, "/api/files/create") => {
+            Member(|api, asked, user| api.create_file(asked, &user.profile))
+        }
+        (true, "/api/files/save") => Member(|api, asked, user| api.save_file(asked, &user.profile)),
+        (true, "/api/files/rename") => {
+            Member(|api, asked, user| api.rename_file(asked, &user.profile))
+        }
+        (true, "/api/files/delete") => {
+            Member(|api, asked, user| api.delete_file(asked, &user.profile))
+        }
         (false, "/api/reply-image") => Member(Api::reply_image),
         (true, "/api/chats/rename") => Member(Api::rename_chat),
         (true, "/api/chats/effort") => Member(Api::chat_effort),
@@ -282,13 +305,27 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
             | "/api/accounts/pause"
             | "/api/accounts/unlink",
         ) => Member(Api::change_account),
-        _ => return None,
+        _ => return gateway::route(is_post, path),
     })
 }
 
 /// Whether `path` is asked by the terminal client, which has no cookie and no page.
 pub fn is_for_computers(path: &str) -> bool {
-    path.starts_with("/device/")
+    path.starts_with("/device/") || gateway::is_of_it(path)
+}
+
+/// Whether an answer has only the headers a computer needs.
+pub fn is_bare(path: &str) -> bool {
+    path == gateway::USAGE
+}
+
+/// How long a body of `length` bytes may take.
+pub fn time_for_body(path: &str, length: usize) -> Duration {
+    if gateway::is_of_it(path) {
+        gateway::time_for_body(length)
+    } else {
+        Duration::from_secs(10)
+    }
 }
 
 /// The most bytes a request for `path` may send, or `None` when this program does not answer it.
@@ -296,6 +333,7 @@ pub fn largest_body(is_post: bool, path: &str) -> Option<usize> {
     route(is_post, path).map(|_| match path {
         "/api/files/save" => LARGEST_EDIT,
         "/api/files/create" => LARGEST_FILE,
+        _ if gateway::is_of_it(path) => gateway::LARGEST_BODY,
         _ if is_for_computers(path) => LARGEST_DEVICE_BODY,
         _ => LARGEST_BODY,
     })
@@ -305,7 +343,7 @@ pub fn largest_body(is_post: bool, path: &str) -> Option<usize> {
 pub fn unreadable(path: &str) -> Said {
     let words = match path {
         "/api/files/create" => "Invalid workspace upload.",
-        _ if is_for_computers(path) => "invalid_request",
+        _ if path.starts_with("/device/") => "invalid_request",
         _ => "Invalid request.",
     };
     Said::error(StatusCode::BAD_REQUEST, words)
@@ -379,14 +417,19 @@ impl Api {
         })
     }
 
-    /// Whether to read a body this large: only for someone who is signed in. The Python server says
-    /// what is wrong otherwise, and does not read it either.
+    /// Whether to read a body this large, or any of a computer: only for someone who is signed in.
+    /// The Python server says what is wrong otherwise, and does not read it either.
     pub async fn takes(self: &Arc<Self>, wanted: &Wanted, length: usize) -> bool {
-        if length <= LARGEST_BODY {
+        let is_from_computer = gateway::is_of_it(&wanted.path);
+        if length == 0 || length <= LARGEST_BODY && !is_from_computer {
             return true;
         }
         let (api, wanted) = (Arc::clone(self), wanted.clone());
         let known = spawn_blocking(move || {
+            if is_from_computer {
+                let call = wanted.call.as_ref();
+                return call.is_some_and(|call| api.may_use(&call.bearer).unwrap_or(false));
+            }
             let session = wanted.call.as_ref().map(|call| {
                 let cookies = call.cookies.as_deref().unwrap_or_default();
                 hashed(self::cookie(cookies, SESSION_COOKIE, wanted.secure))
@@ -447,6 +490,10 @@ impl Api {
         };
         match route {
             Route::Anyone(answer) => answer(self, &asked),
+            Route::Computer(answer) => match self.computer(&asked)? {
+                Ok(computer) => answer(self, &asked, &computer.profile),
+                Err(refused) => Ok(refused),
+            },
             Route::Member(answer) => {
                 let Some(user) = self.identity(&asked)? else {
                     return Ok(Said::error(StatusCode::UNAUTHORIZED, SIGN_IN_FIRST));

@@ -59,12 +59,17 @@ to compare the two halves in use. Option 4 adds a program to install and configu
     gives the workspace back.
   - Each file and folder is opened with `openat2` below the workspace's own folder and worked on
     through that descriptor. A request's worker may put a link anywhere in it at any moment, and none is followed.
-  - A large download takes one of the places the Python server counts, asked for in the same way, because an
-    account's computers still download through that server.
+  - A large download takes one of the places the Python server counts, asked for in the same way, because that
+    server sends the ones this program has no thread for.
   - A download is read while it is sent. One that cannot end, because the file changed meanwhile, is cut
     short so that the browser does not take it for whole.
   - A body larger than any other (64,000 bytes) is read only for someone who is signed in.
   - Pictures for a message stay with the Python server until messages move.
+- The program answers an account's computers, too: what the account used, and the files of its workspace. A computer
+  shows its access token, and a cookie counts for nothing there. The program checks the token and then how the
+  account stands: approved, with the current terms accepted, let in during maintenance, not paused. A body is read
+  only once both are fine. A computer of a revoked account is signed out. The hour's transfer limits are the same
+  ones the page counts against. Model calls and the rest of `/gateway/v1/` still go to the Python server.
 - During maintenance the program turns the same people away in the same words. It looks for the site's
   `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client

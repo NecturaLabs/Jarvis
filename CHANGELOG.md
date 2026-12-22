@@ -28,7 +28,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   without the program, and always with `spotify = "python"` under `[tools]`.
 - A Rust program, `jarvis-web`, can hold Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
-  and the owner's pages. The Python server answers the rest. It is off by default: build it and set
+  (the terminal client's requests for them, too) and the owner's pages. The Python server answers the rest. It is off by default: build it and set
   `server = "rust"` under `[webchat]`.
 - `jarvisctl update --apply` builds these Rust programs when Cargo is installed. A program built from other sources
   than the checkout has now is not used: Python does its work and the log says why. When your settings choose a

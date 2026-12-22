@@ -1,10 +1,10 @@
 """Let the Rust program `jarvis-web` hold Jarvis Web's address (ADR 0070).
 
 The program serves the page's files, the public status and what an account sees and changes of
-itself: signing in and out, its devices, settings, use, saved chats and files, and the owner's
-pages. Every other request comes back here on a socket of its own and is answered as if its client
-had connected to it. The two talk over a private pair of sockets: when either ends, the other reads
-its end.
+itself: signing in and out, its devices, settings, use, saved chats and files (for its computers,
+too), and the owner's pages. Every other request comes back here on a socket of its own and is
+answered as if its client had connected to it. The two talk over a private pair of sockets: when
+either ends, the other reads its end.
 
 The listening sockets stay open here. While the program is started again, new connections wait in
 them, and when it cannot be started the Python server serves the same address.

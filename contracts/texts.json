@@ -44,7 +44,17 @@
     "download_failed": "This path could not be downloaded.",
     "download_format": "Unsupported download format.",
     "download_busy": "Another large download is running. Try again after it.",
-    "download_elsewhere": "Start this download from Jarvis."
+    "download_elsewhere": "Start this download from Jarvis.",
+    "update_stale": "This file changed. Read it again before updating.",
+    "update_failed": "This file could not be updated.",
+    "revision_missing": "Provide a file revision.",
+    "upload_large": "This file is too large (50 MB limit)."
+  },
+  "gateway": {
+    "sign_in": "Sign in again with jarvis login.",
+    "revoked": "This account no longer has access. Ask the owner, then run jarvis login.",
+    "terms": "Accept the terms of use in the web chat first, then try again.",
+    "paused": "The owner paused this account for now."
   },
   "run": {
     "none": "No run is going on in this chat."

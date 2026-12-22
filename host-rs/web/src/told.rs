@@ -228,6 +228,23 @@ fn new_id() -> String {
     )
 }
 
+/// A limit or a rule said no: `what` was asked for, and the code of the reason.
+pub fn refused(request: &str, account: Option<&String>, what: &str, why: &str) {
+    let line = Event::new(
+        Level::Info,
+        "web.refused",
+        "A limit or a rule refused something",
+    )
+    .request(request)
+    .code("what", what)
+    .code("reason", why)
+    .outcome(Outcome::Refused);
+    match account {
+        Some(account) => line.code("account", account).write(),
+        None => line.write(),
+    }
+}
+
 /// What there may be so many of at once and no more.
 #[derive(Clone, Copy, Debug)]
 pub enum Full {

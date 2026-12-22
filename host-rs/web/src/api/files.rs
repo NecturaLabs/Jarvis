@@ -21,11 +21,11 @@ use tokio::{
 };
 use unicode_normalization::UnicodeNormalization as _;
 
-use super::{AfterChange as _, Answer, Api, Asked, Content, Halt, Said};
+use super::{AfterChange as _, Answer, Api, Asked, Content, Halt, Said, gateway};
 use crate::{
     link::{Held, Question},
     query::Query,
-    store::{access::Identity, clock, inside::Inside, usage::Way},
+    store::{clock, inside::Inside, usage::Way},
     workspace::{
         self, LARGEST_PREVIEW, Wrong, change,
         download::{self, Download, PIECE, WORKSPACE},
@@ -98,6 +98,10 @@ impl Words {
     }
 }
 
+const TOO_LARGE: (u16, &str) = (413, text("upload_large"));
+/// The largest file a request may make.
+const LARGEST_UPLOAD: usize = 50 * 1024 * 1024;
+
 const SAVING: Words = Words {
     stale: (409, text("save_stale")),
     exists: (404, text("save_failed")),
@@ -111,6 +115,13 @@ const CREATING: Words = Words {
     value: (400, text("create_invalid")),
     large: NEVER,
     other: (400, text("create_failed")),
+};
+const UPDATING: Words = Words {
+    stale: (409, text("update_stale")),
+    exists: (404, text("update_failed")),
+    value: (400, text("create_invalid")),
+    large: NEVER,
+    other: (404, text("update_failed")),
 };
 const DELETING: Words = Words {
     stale: (409, text("delete_stale")),
@@ -230,31 +241,42 @@ impl Api {
     }
 
     /// The account's workspace to read, and the bytes in use there when that `counts`.
-    fn workspace(&self, user: &Identity, counts: bool) -> anyhow::Result<(Access, Value)> {
-        let profile = &user.profile;
+    fn workspace(&self, profile: &str, counts: bool) -> anyhow::Result<(Access, Value)> {
         let mut told = self.ask(Question::Workspace { profile, counts })?;
         Ok((access(&told, None)?, told["used"].take()))
     }
 
     /// The account's workspace to change, for this one request alone.
-    fn hold(&self, user: &Identity) -> anyhow::Result<Access> {
-        let profile = &user.profile;
+    fn hold(&self, profile: &str) -> anyhow::Result<Access> {
         let (told, held) = self.link.hold(Question::WorkspaceChange { profile })?;
         access(&told, Some(held))
+    }
+
+    /// Notes that the account changed its files on the page.
+    fn edited(&self, asked: &Asked<'_>, profile: &str) -> anyhow::Result<()> {
+        if asked.is_from_computer() {
+            return Ok(());
+        }
+        self.access.did(profile, EDITED)
     }
 
     /// Counts what is read or written, and the answer when that is too much for this hour.
     fn meter(
         &self,
-        user: &Identity,
+        asked: &Asked<'_>,
+        profile: &str,
         way: Way,
         bytes: i64,
         counts: bool,
     ) -> anyhow::Result<Option<Said>> {
-        let is_owner = || self.access.is_owner(&user.profile);
-        let over = self
-            .usage
-            .transfer(&user.profile, way, bytes, counts, is_owner)?;
+        let is_owner = || self.access.is_owner(profile);
+        let over = self.usage.transfer(
+            profile,
+            way,
+            bytes,
+            counts.then(|| asked.channel()),
+            is_owner,
+        )?;
         Ok(over.map(|(words, resets)| {
             let limit = match way {
                 Way::Up => "upload",
@@ -275,7 +297,7 @@ impl Api {
     }
 
     /// A folder's files, or the start of one file.
-    pub(super) fn files(&self, asked: &Asked<'_>, user: &Identity, lists: bool) -> Answer {
+    pub(super) fn files(&self, asked: &Asked<'_>, profile: &str, lists: bool) -> Answer {
         if !self.has_workspaces()? {
             return Ok(shown(asked, no(UNAVAILABLE)));
         }
@@ -286,7 +308,9 @@ impl Api {
         let Some((path, totals)) = fields else {
             return Ok(shown(asked, no(UNREADABLE)));
         };
-        let (access, used) = self.workspace(user, lists && totals != "1")?;
+        // Only the page asks for the sizes of folders.
+        let totals = if asked.is_from_computer() { "" } else { totals };
+        let (access, used) = self.workspace(profile, lists && totals != "1")?;
         let root = match access {
             Access::Folder(root, _) => root,
             Access::Refused(why) => return Ok(shown(asked, no(why))),
@@ -311,26 +335,30 @@ impl Api {
             let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
             let is_whole = read["truncated"] == json!(false) && read["binary"] == json!(false);
             read.insert("complete".to_owned(), is_whole.into());
-            if let Some(refused) = self.meter(user, Way::Down, bytes, true)? {
+            if let Some(refused) = self.meter(asked, profile, Way::Down, bytes, true)? {
                 return Ok(shown(asked, refused));
             }
         }
         read.insert("versions".to_owned(), json!([1, 2]));
+        if asked.is_from_computer() && read.contains_key("revision") {
+            read.insert("conditional_delete".to_owned(), true.into());
+        }
         Ok(Said::json(StatusCode::OK, &read.into()))
     }
 
     /// Makes one change to the account's workspace. The words `bytes` counts are its upload.
     fn change_files(
         &self,
-        user: &Identity,
+        asked: &Asked<'_>,
+        profile: &str,
         bytes: usize,
         words: &Words,
         must_be_whole: Option<&str>,
         change: impl FnOnce(&Inside) -> workspace::Done<Map<String, Value>>,
     ) -> Answer {
-        let access = self.hold(user)?;
+        let access = self.hold(profile)?;
         let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
-        if let Some(refused) = self.meter(user, Way::Up, bytes, true)? {
+        if let Some(refused) = self.meter(asked, profile, Way::Up, bytes, true)? {
             return Ok(refused);
         }
         let (root, _held) = match access {
@@ -352,8 +380,8 @@ impl Api {
         }
     }
 
-    pub(super) fn save_file(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
-        self.access.did(&user.profile, EDITED)?;
+    pub(super) fn save_file(&self, asked: &Asked<'_>, profile: &str) -> Answer {
+        self.edited(asked, profile)?;
         if let Err(said) = contract(&asked.body, false) {
             return Ok(shown(asked, said));
         }
@@ -369,7 +397,7 @@ impl Api {
             _ if !has_workspaces => no(UNAVAILABLE),
             None => no((400, text("save"))),
             Some((path, words, revision)) => {
-                self.change_files(user, words.len(), &SAVING, Some(path), |root| {
+                self.change_files(asked, profile, words.len(), &SAVING, Some(path), |root| {
                     change::save(root, path, words, revision, LARGEST_PREVIEW)
                 })?
             }
@@ -377,8 +405,8 @@ impl Api {
         Ok(shown(asked, said))
     }
 
-    pub(super) fn create_file(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
-        self.access.did(&user.profile, EDITED)?;
+    pub(super) fn create_file(&self, asked: &Asked<'_>, profile: &str) -> Answer {
+        self.edited(asked, profile)?;
         if !self.has_workspaces()? {
             return Ok(shown(asked, no(UNAVAILABLE)));
         }
@@ -395,14 +423,17 @@ impl Api {
         let Some((path, overwrite, content)) = fields else {
             return Ok(shown(asked, no(NO_SUCH_CONTENT)));
         };
-        let said = self.change_files(user, content.len(), &CREATING, None, |root| {
+        if content.len() > LARGEST_UPLOAD {
+            return Ok(shown(asked, no(TOO_LARGE)));
+        }
+        let said = self.change_files(asked, profile, content.len(), &CREATING, None, |root| {
             change::create(root, path, &content, overwrite)
         })?;
         Ok(shown(asked, said))
     }
 
-    pub(super) fn delete_file(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
-        self.access.did(&user.profile, EDITED)?;
+    /// Puts new content in place of a file, as computers do it.
+    pub(super) fn update_file(&self, asked: &Asked<'_>, profile: &str) -> Answer {
         if !self.has_workspaces()? {
             return Ok(shown(asked, no(UNAVAILABLE)));
         }
@@ -410,7 +441,34 @@ impl Api {
             Ok(is_second) => is_second,
             Err(said) => return Ok(shown(asked, said)),
         };
-        let revision = asked.body.get("revision").filter(|said| !said.is_null());
+        let (Some(path), Some(content)) = (asked.words("path"), content(&asked.body)) else {
+            return Ok(shown(asked, no(NO_SUCH_CONTENT)));
+        };
+        if content.len() > LARGEST_UPLOAD {
+            return Ok(shown(asked, no(TOO_LARGE)));
+        }
+        let whole: String = path.nfc().collect();
+        let whole = is_second.then_some(whole.as_str());
+        let bytes = content.len();
+        let said = self.change_files(asked, profile, bytes, &UPDATING, whole, |root| {
+            change::update(root, path, &content, asked.words("revision"))
+        })?;
+        Ok(shown(asked, said))
+    }
+
+    pub(super) fn delete_file(&self, asked: &Asked<'_>, profile: &str) -> Answer {
+        self.edited(asked, profile)?;
+        if !self.has_workspaces()? {
+            return Ok(shown(asked, no(UNAVAILABLE)));
+        }
+        let is_second = match contract(&asked.body, false) {
+            Ok(is_second) => is_second,
+            Err(said) => return Ok(shown(asked, said)),
+        };
+        let revision = asked.words("revision");
+        if asked.wanted.path == gateway::DELETE_IF_CURRENT && revision.is_none() {
+            return Ok(shown(asked, no((400, text("revision_missing")))));
+        }
         let fields = asked
             .words("path")
             .and_then(|path| Some((path, flag(&asked.body, "recursive")?)));
@@ -420,14 +478,14 @@ impl Api {
         };
         let whole: String = path.nfc().collect();
         let whole = is_second.then_some(whole.as_str());
-        let said = self.change_files(user, 0, &DELETING, whole, |root| {
-            change::delete(root, path, recursive, revision.and_then(Value::as_str))
+        let said = self.change_files(asked, profile, 0, &DELETING, whole, |root| {
+            change::delete(root, path, recursive, revision)
         })?;
         Ok(shown(asked, said))
     }
 
-    pub(super) fn rename_file(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
-        self.access.did(&user.profile, EDITED)?;
+    pub(super) fn rename_file(&self, asked: &Asked<'_>, profile: &str) -> Answer {
+        self.edited(asked, profile)?;
         let has_workspaces = self.has_workspaces()?;
         let fields = (|| {
             Some((
@@ -440,7 +498,7 @@ impl Api {
             _ if !has_workspaces => no(UNAVAILABLE),
             None => no((400, text("rename"))),
             Some((path, name, revision)) => {
-                self.change_files(user, 0, &RENAMING, None, |root| {
+                self.change_files(asked, profile, 0, &RENAMING, None, |root| {
                     let path = change::rename(root, path, name, revision)?;
                     Ok(Map::from_iter([("path".to_owned(), path.into())]))
                 })?
@@ -451,8 +509,8 @@ impl Api {
 
     /// One file, or a folder as a zip. What is read for it is counted before the first byte, so
     /// that a download which starts can end. `check=1` only asks.
-    pub(super) fn download(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
-        if asked.call.is_from_elsewhere {
+    pub(super) fn download(&self, asked: &Asked<'_>, profile: &str) -> Answer {
+        if asked.call.is_from_elsewhere && !asked.is_from_computer() {
             // Another site could point a signed-in browser here and spend the hour's allowance.
             return Ok(shown(asked, no((403, text("download_elsewhere")))));
         }
@@ -470,7 +528,7 @@ impl Api {
         if !matches!(format, "" | "raw" | "zip") {
             return Ok(shown(asked, no((400, text("download_format")))));
         }
-        let root = match self.workspace(user, false)?.0 {
+        let root = match self.workspace(profile, false)?.0 {
             Access::Folder(root, _) => root,
             Access::Refused(why) => return Ok(shown(asked, no(why))),
         };
@@ -486,8 +544,7 @@ impl Api {
         };
         let mut place = None;
         if found.size > LARGE_BYTES || found.files > LARGE_FILES {
-            // The Python server counts them all: computers download through it.
-            let profile = &user.profile;
+            // The Python server counts them all: it sends those this program has no thread for.
             let (told, held) = self.link.hold(Question::LargeDownload { profile })?;
             if told["why"] == json!("busy") {
                 let words = text("download_busy");
@@ -500,7 +557,7 @@ impl Api {
         let thread = Arc::clone(&self.downloads).try_acquire_owned();
         let thread = thread.map_err(|_| Halt::HandOn)?;
         let asks = check == "1";
-        if let Some(refused) = self.meter(user, Way::Down, found.size, !asks)? {
+        if let Some(refused) = self.meter(asked, profile, Way::Down, found.size, !asks)? {
             return Ok(shown(asked, refused));
         }
         if asks {
@@ -524,7 +581,7 @@ fn access(told: &Value, held: Option<Held>) -> anyhow::Result<Access> {
 
 /// What a browser gets that asked for a page of its own: a refusal must not take the place of the
 /// page, and with it what is being written there.
-fn shown(asked: &Asked<'_>, said: Said) -> Said {
+pub(super) fn shown(asked: &Asked<'_>, said: Said) -> Said {
     if asked.call.navigates && said.status != StatusCode::OK {
         Said::empty(StatusCode::NO_CONTENT, Vec::new())
     } else {

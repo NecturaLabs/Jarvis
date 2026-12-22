@@ -11,10 +11,10 @@ use tokio::{
 };
 
 use crate::{
-    api::Content,
+    api::{self, Content},
     door::{Answered, Door, Look, Reply},
     head::{self, Framing, LARGEST_HEAD, ReplyHead},
-    plain::{BODY_PAUSE, Gathered, WHOLE_BODY},
+    plain::{BODY_PAUSE, Gathered},
     told::{Told, Via},
 };
 
@@ -136,7 +136,8 @@ async fn answer_here(
         if !door.takes(&wanted, length).await {
             return Answered::HandOn;
         }
-        match gather(body, length).await {
+        let time = api::time_for_body(&wanted.path, length);
+        match gather(body, length, time).await {
             Gathered::Whole => {}
             Gathered::Short => return Answered::HandOn,
             Gathered::Slow => return Answered::Reply(door.too_slow(&wanted, told)),
@@ -145,9 +146,9 @@ async fn answer_here(
     door.answer(&wanted, body.first.clone(), told).await
 }
 
-/// Reads a body of `length` bytes into its first part.
-async fn gather(body: &mut Replayed<'_, impl Body>, length: usize) -> Gathered {
-    let end = Instant::now() + WHOLE_BODY;
+/// Reads a body of `length` bytes into its first part, for `time` at most.
+async fn gather(body: &mut Replayed<'_, impl Body>, length: usize, time: Duration) -> Gathered {
+    let end = Instant::now() + time;
     let mut read = BytesMut::with_capacity(length);
     let gathered = loop {
         if read.len() >= length {

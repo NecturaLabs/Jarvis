@@ -165,6 +165,23 @@ pub fn create(root: &Inside, path: &str, data: &[u8], overwrite: bool) -> Done<M
     written(&folder, &parts)
 }
 
+/// Puts `data` in place of a file, one that is still as `expected` when that is said.
+pub fn update(
+    root: &Inside,
+    path: &str,
+    data: &[u8],
+    expected: Option<&str>,
+) -> Done<Map<String, Value>> {
+    let parts = to_write(path)?;
+    if expected.is_some_and(|expected| !is_revision(expected)) {
+        return Err(Wrong::Value);
+    }
+    let (name, above) = parts.split_last().ok_or(Wrong::Value)?;
+    let folder = open(root, above)?;
+    replace(&folder, name, data, expected)?;
+    written(&folder, &parts)
+}
+
 /// Keeps edited text in a file that is still the one that was read.
 pub fn save(
     root: &Inside,

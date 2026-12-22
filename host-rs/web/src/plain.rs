@@ -19,7 +19,7 @@ use tokio::{
 };
 
 use crate::{
-    api::Content,
+    api::{self, Content},
     door::{Answered, Door, Look, Reply},
     head::{Framing, LARGEST_HEAD, ReplyHead},
     streams::CUT,
@@ -28,8 +28,7 @@ use crate::{
 
 /// How long a client may stay silent before its request is whole.
 const SILENCE: Duration = Duration::from_secs(10);
-/// How long the body of a request may take that this program answers, and pause.
-pub const WHOLE_BODY: Duration = Duration::from_secs(10);
+/// How long the body of a request may pause that this program answers.
 pub const BODY_PAUSE: Duration = Duration::from_secs(5);
 /// How long a client may take nothing of its reply.
 pub const STALL: Duration = Duration::from_secs(60);
@@ -94,7 +93,10 @@ where
     if let Some(wanted) = wanted {
         let (head, length) = wanted.body().unwrap_or_default();
         let gathered = if door.takes(&wanted, length).await {
-            gather(&mut client, &mut read, head + length).await?
+            {
+                let time = api::time_for_body(&wanted.path, length);
+                gather(&mut client, &mut read, head + length, time).await?
+            }
         } else {
             Gathered::Short
         };
@@ -134,13 +136,14 @@ pub enum Gathered {
     Slow,
 }
 
-/// Reads on until there are `whole` bytes.
+/// Reads on until there are `whole` bytes, for `time` at most.
 async fn gather(
     client: &mut (impl AsyncRead + Unpin),
     read: &mut BytesMut,
     whole: usize,
+    time: Duration,
 ) -> io::Result<Gathered> {
-    let end = Instant::now() + WHOLE_BODY;
+    let end = Instant::now() + time;
     while read.len() < whole {
         let left = end.saturating_duration_since(Instant::now());
         match timeout(left.min(BODY_PAUSE), client.read_buf(read)).await {

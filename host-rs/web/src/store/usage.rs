@@ -32,6 +32,8 @@ pub struct Limits {
     t3: Tier,
     upload_bytes_per_hour: i64,
     download_bytes_per_hour: i64,
+    /// The share of a limit from which people are warned.
+    pub warn_at: f64,
 }
 
 pub struct Usage {
@@ -129,14 +131,14 @@ impl Usage {
         })
     }
 
-    /// Counts `amount` bytes of a transfer, or only asks. `Some` says why they are too many now, and
+    /// Counts `amount` bytes of a transfer `by` the page or a computer, or only asks. `Some` says why they are too many now, and
     /// when the hour ends: then nothing is counted.
     pub fn transfer(
         &self,
         profile: &str,
         way: Way,
         amount: i64,
-        counts: bool,
+        by: Option<&str>,
         is_owner: impl FnOnce() -> anyhow::Result<bool>,
     ) -> anyhow::Result<Option<(String, Option<f64>)>> {
         if amount <= 0 {
@@ -186,12 +188,12 @@ impl Usage {
                 };
                 return Ok(Some((words, resets)));
             }
-            if counts {
+            if let Some(by) = by {
                 db.execute(sql, params![profile, start.unwrap_or(now), used + amount])?;
                 db.execute(
                     "INSERT INTO transfer (at, profile, direction, bytes, source) \
                      VALUES (?, ?, ?, ?, ?)",
-                    params![now, profile, name, amount, "web"],
+                    params![now, profile, name, amount, by],
                 )?;
             }
             Ok(None)
@@ -326,7 +328,7 @@ mod tests {
         let limits = json!({
             "t1": {"five_hours": 10, "week": 100}, "t2": {"five_hours": null, "week": 5},
             "t3": {"five_hours": null, "week": null},
-            "upload_bytes_per_hour": 7, "download_bytes_per_hour": 8,
+            "upload_bytes_per_hour": 7, "download_bytes_per_hour": 8, "warn_at": 0.8,
         });
         Usage {
             db: kept.db(),

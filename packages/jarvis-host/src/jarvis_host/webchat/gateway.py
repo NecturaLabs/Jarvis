@@ -48,6 +48,7 @@ LOG = logging.getLogger(__name__)
 MODELS = "/gateway/v1/models"
 COMPLETIONS = "/gateway/v1/chat/completions"
 USAGE = "/gateway/v1/usage"
+TEXTS: dict[str, str] = contract.TEXTS["gateway"]
 GATEWAY_ROUTES = frozenset({MODELS, COMPLETIONS, USAGE, *WEB_ROUTES})
 MAX_CALL_BODY: int = contract.LIMITS["model_call"]["bytes"]  # a conversation with its pictures
 BODY_S = 60.0  # the whole body arrives within this
@@ -61,12 +62,12 @@ STANDING_REFUSALS: dict[str, tuple[int, str, str]] = {
     "revoked": (
         HTTPStatus.UNAUTHORIZED,
         "invalid_token",
-        "This account no longer has access. Ask the owner, then run jarvis login.",
+        TEXTS["revoked"],
     ),
     "terms": (
         HTTPStatus.FORBIDDEN,
         "terms",
-        "Accept the terms of use in the web chat first, then try again.",
+        TEXTS["terms"],
     ),
     "paused": (HTTPStatus.FORBIDDEN, "paused", PAUSED),
     "maintenance": (HTTPStatus.SERVICE_UNAVAILABLE, "maintenance", maintenance.WORDS),
@@ -263,7 +264,7 @@ class Gateway:
         if computer is None:
             return (
                 HTTPStatus.UNAUTHORIZED,
-                error("Sign in again with jarvis login.", "invalid_token"),
+                error(TEXTS["sign_in"], "invalid_token"),
                 (("WWW-Authenticate", 'Bearer error="invalid_token"'),),
             )
         state = standing(computer.profile)
