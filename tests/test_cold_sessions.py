@@ -94,6 +94,14 @@ def test_a_session_still_in_use_is_left_as_it_is(tmp_path: Path) -> None:
     assert clip.exists()
 
 
+def _restored(clip: Path) -> bool:
+    folder = os.open(clip.parent, os.O_RDONLY)
+    try:
+        return restore_recording(folder, clip.name)
+    finally:
+        os.close(folder)
+
+
 # A stand-in for FFmpeg: it writes the file its last argument names, as FFmpeg writes its output.
 _FAKE_FFMPEG = 'for a in "$@"; do last=$a; done; printf converted > "$last"'
 
@@ -109,7 +117,7 @@ def test_a_quiet_session_is_compressed_and_each_recording_comes_back_when_played
     (opus,) = folder.glob("*.opus")
     assert opus.name == "reply-0123456789abcdef.24000.opus"  # its sample rate kept in the name
     assert not clip.exists()
-    assert restore_recording(clip)
+    assert _restored(clip)
     assert clip.read_bytes() == b"converted"
     assert not opus.exists()
     assert freeze_quiet_sessions(tmp_path / "profiles") == 0  # restored just now: in use again
@@ -129,7 +137,7 @@ def test_the_real_opus_round_trip_is_small_and_keeps_the_recording_s_shape(tmp_p
     assert freeze_quiet_sessions(tmp_path / "profiles") == 1
     (opus,) = folder.glob("*.opus")
     assert opus.stat().st_size * 5 < size
-    assert restore_recording(clip)
+    assert _restored(clip)
     with wave.open(str(clip)) as back:
         assert (back.getframerate(), back.getnchannels(), back.getsampwidth()) == (24_000, 1, 2)
         assert abs(back.getnframes() - 24_000) < 2_400

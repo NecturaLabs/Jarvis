@@ -22,6 +22,7 @@ from jarvis.longterm.ops import MemoryOps
 from jarvis.longterm.store import MAX_ITEMS, ChangedError, MemoryStore, StoreError
 from jarvis_host.notes import MAX_NOTE, MAX_NOTES, NotesStore
 from jarvis_host.persona import PersonaStore
+from jarvis_host.webchat.profilefiles import checked
 from jarvis_host.webchat.runs import state_folder
 
 if TYPE_CHECKING:
@@ -37,21 +38,25 @@ MAX_QUERY = 200  # characters of a search
 _STAMP_CHARS = 64
 
 
+def _state(root: Path) -> Path:
+    return checked(root, state_folder(root))
+
+
 def memory_store(root: Path) -> MemoryStore:
     """Return the store of the profile kept in `root`."""
-    return MemoryStore(state_folder(root) / "memory.sqlite")
+    return MemoryStore(_state(root) / "memory.sqlite")
 
 
 def recalled(root: Path, words: str) -> Recalled:
     """Return what the profile's memory holds on the user's words, as its Jarvis looks it up."""
-    language = PersonaStore(state_folder(root) / "persona.json").language
-    store = MemoryStore(state_folder(root) / "memory.sqlite", language=language)
+    language = PersonaStore(_state(root) / "persona.json").language
+    store = MemoryStore(_state(root) / "memory.sqlite", language=language)
     return MemoryOps(store, web=True, person="user").recall(words, include_outside=False)
 
 
 def notes_store(root: Path) -> NotesStore:
     """Return the standing instructions of the profile kept in `root` (`remember`)."""
-    return NotesStore(state_folder(root) / "notes.json", person="user")
+    return NotesStore(_state(root) / "notes.json", person="user")
 
 
 def _when(seconds: float) -> str:
@@ -152,7 +157,7 @@ def forget(store: MemoryStore, root: Path, items: list[Held]) -> dict[str, objec
         else:
             gone.append(item.id)
     if gone:
-        log = AuditLog(state_folder(root) / "audit.jsonl", tags={"via": "web"})
+        log = AuditLog(_state(root) / "audit.jsonl", tags={"via": "web"})
         log.record("memory_forgotten", source="web", ids=gone)
     return {"forgotten": gone, "changed": kept, "count": store.count()}
 
@@ -188,7 +193,7 @@ def forget_notes(notes: NotesStore, root: Path, items: list[tuple[int, str]]) ->
     """
     gone, kept = notes.forget_listed(items)
     if gone:
-        log = AuditLog(state_folder(root) / "audit.jsonl", tags={"via": "web"})
+        log = AuditLog(_state(root) / "audit.jsonl", tags={"via": "web"})
         log.record("notes_forgotten", source="web", numbers=gone)
     return {"forgotten": gone, "changed": kept}
 
@@ -215,7 +220,7 @@ def list_reply(root: Path, query: str) -> Answer:
         return Answer(status=HTTPStatus.BAD_REQUEST, error="Invalid memory listing.")
     try:
         return Answer(listing(memory_store(root), words, offset, notes_store(root)))
-    except StoreError:
+    except StoreError, OSError:
         LOG.exception("Could not read a profile's memories.")
         return Answer(
             status=HTTPStatus.INTERNAL_SERVER_ERROR, error="Jarvis couldn't read its memories."
@@ -230,7 +235,7 @@ def forget_reply(root: Path, body: dict[str, object]) -> Answer:
         return Answer(status=HTTPStatus.BAD_REQUEST, error="Choose the memories to forget.")
     try:
         return Answer(forget(memory_store(root), root, items))
-    except StoreError:
+    except StoreError, OSError:
         LOG.exception("Could not change a profile's memories.")
         return Answer(
             status=HTTPStatus.INTERNAL_SERVER_ERROR, error="Jarvis couldn't forget those memories."

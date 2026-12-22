@@ -1,6 +1,6 @@
 # ADR: Isolated profiles for browser chat
 
-**Status:** accepted 2026-12-08 as built; amended by 0048; amended 2026-12-09 (videos); amended by [ADR 0052](0052-long-runs.md) (runs that outlive the page)
+**Status:** accepted 2026-12-08 as built; amended by 0048; amended 2026-12-09 (videos) and 2026-12-22 (links); amended by [ADR 0052](0052-long-runs.md) (runs that outlive the page)
 **Date:** 2026-12-04
 **Amends:** [ADR 0043](0043-sandbox-environment.md)
 
@@ -53,6 +53,19 @@ while one runs breaks the relay, and a worker that stops reading its input ends 
 video is watched at a time across the PC. A profile's watch tells the owner's own request to ask
 again after it, as any second watch is told, and the owner's `deny` for `watch_video` switches it
 off in the web chat too. The worker still has no access to the desktop or its credentials.
+
+## Amendment (2026-12-22): the server follows no link in a profile
+
+The worker had its whole profile mounted writable, and the server works on the same files outside
+the sandbox. A worker that was taken over could leave a link there and have the server read, change
+or delete another account's files, or the owner's. Now the worker sees only `home/`, `data/`,
+`config/` and `state/`, so not its profile's chats, and the folders below them that the server works
+in are mounts of their own, which cannot be renamed or replaced from inside. The server refuses a
+link in every path it opens in a profile (`webchat/profilefiles.py`).
+
+Opening each folder without following a link and working through the descriptor was considered as
+the only measure. SQLite works out a database's real path by itself, so it would not hold there,
+and the program that reads the Spotify login is another process with no such descriptor.
 
 ## Related
 

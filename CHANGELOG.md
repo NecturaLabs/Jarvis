@@ -1878,6 +1878,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Security
 
+- Jarvis Web follows no link inside a profile. A profile's worker that was taken over could have left one in place of
+  a file or folder, so that the server, which works outside the sandbox, read, changed or deleted another account's
+  chats, memories, settings, transcripts, recordings or Spotify login. The worker also no longer sees its profile's
+  chats, and cannot replace the folders the server works in.
 - The CLI no longer deletes a remote file, changes a site or plays music under a name that only a web page or another
   outside text gave, not even after a yes. Say the name yourself and it does. Jarvis on the PC already worked this way.
 - The CLI saves no note from a request with a picture unless you wrote the note's words yourself, because the words in a

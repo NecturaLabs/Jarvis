@@ -1233,6 +1233,12 @@ six hours): its transcript becomes `<session>.jsonl.zst` (Zstandard) and each re
 recordings stay WAV). Nothing waits on it: Jarvis searches and reads a compressed transcript as it
 is, opening the chat restores its transcript, and playing a reply restores only that recording.
 
+A profile's worker can write the folders `home/`, `data/`, `config/` and `state/` of its profile and
+sees nothing else of it: not `chat.sqlite3`, which holds its chats. The folders the server works in
+are mounted by themselves, so a worker cannot put anything in their place, and the server follows no
+link in a profile (`webchat/profilefiles.py`). It refuses one instead: memories, settings and the
+Spotify login behind it are not read or changed, and a transcript or recording stays where it is.
+
 Transcripts cannot be turned off for a profile, and deleting a chat keeps its transcript. The
 terms of use say so.
 

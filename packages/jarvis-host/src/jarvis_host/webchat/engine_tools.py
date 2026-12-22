@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import queue
+import stat
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -28,6 +29,7 @@ from jarvis.model import ModelCancelledError
 from jarvis_host.childlog import ChildLog
 from jarvis_host.hostprogram import log_level
 from jarvis_host.webchat.engine_scope import ACTION_LIMIT
+from jarvis_host.webchat.profilefiles import held
 from jarvis_host.webchat.sandbox import WRITE_S, ended, open_sandbox, write_within
 from jarvis_host.webchat.workspaces import WorkspaceError
 
@@ -76,13 +78,17 @@ def fingerprint(profile: Path, setup: Mapping[str, object]) -> str:
     """Return a mark that changes with the day, the server's settings and the profile's files."""
     marks: list[object] = [profile.name, datetime.now().astimezone().date().isoformat()]
     marks.append({k: v for k, v in setup.items() if k not in REQUEST_ONLY})
-    state = profile / "state" / "jarvis"
-    files = [*(profile / "config").rglob("*"), *(state.iterdir() if state.is_dir() else ())]
-    for file in sorted(files):
-        if file.suffix in {".jsonl", ".lock", ".log"} or not file.is_file():
-            continue
-        found = file.stat()
-        marks.append([str(file.relative_to(profile)), found.st_mtime_ns, found.st_size])
+    for part, below in (("config", True), ("state/jarvis", False)):
+        with (
+            contextlib.suppress(FileNotFoundError),
+            held(profile, profile / part, make=False) as at,
+        ):
+            for file in sorted(at.rglob("*") if below else at.iterdir()):
+                found = file.lstat()
+                if file.suffix in {".jsonl", ".lock", ".log"} or not stat.S_ISREG(found.st_mode):
+                    continue
+                name = f"{part}/{file.relative_to(at)}"
+                marks.append([name, found.st_mtime_ns, found.st_size])
     return sha256(json.dumps(marks, sort_keys=True, default=str).encode()).hexdigest()
 
 

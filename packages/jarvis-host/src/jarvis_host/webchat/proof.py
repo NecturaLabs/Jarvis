@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import json
+import os
 import re
 from dataclasses import replace
 from functools import partial
@@ -395,7 +396,9 @@ class Proof:
             self.reconcile = recovering
             return
         try:
-            with self.file.open("rb") as source:
+            with open(
+                self.file, "rb", opener=lambda path, flags: os.open(path, flags | os.O_NOFOLLOW)
+            ) as source:
                 prior = Record.model_validate_json(source.read(MAX_RECORD + 1))
         except FileNotFoundError:
             self.reconcile = recovering
