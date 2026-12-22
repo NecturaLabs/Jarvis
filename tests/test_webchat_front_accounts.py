@@ -1,8 +1,6 @@
 """Accounts through the Rust program: what each answers, asks a provider and keeps is the same."""
 
-import base64
 import hashlib
-import json
 import logging
 import os
 import re
@@ -12,295 +10,64 @@ import sqlite3
 import ssl
 import threading
 import time
-from collections import Counter
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
-from dataclasses import dataclass, field, replace
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Any, override
-from urllib.parse import parse_qs, urlsplit
+from contextlib import closing
+from dataclasses import replace
+from typing import TYPE_CHECKING
 
-import httpx
 import pytest
 from front_program import needs_program, program
+from front_sides import (
+    AGENT,
+    OWNER,
+    PAGE,
+    SECOND,
+    SITE,
+    TESTER,
+    Line,
+    Providers,
+    Side,
+    Step,
+    alike,
+    alike_lines,
+    both,
+    get,
+    kept_files,
+    post,
+    remember,
+    serving,
+    stand_ins,
+    told,
+)
 from waiting import wait_until
 
 from jarvis import logfiles
-from jarvis.config import ModelConfig
-from jarvis.model import StrataModel
 from jarvis_host.webchat import front, maintenance, webprefs
-from jarvis_host.webchat.auth import AuthStore, DiscordAuth, GoogleAuth, Identity
+from jarvis_host.webchat.auth import GoogleAuth
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import MAX_COMPUTERS, Tokens
-from jarvis_host.webchat.front import FrontServer
-from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.transport import ensure_self_signed_cert
-from jarvis_host.webchat.usage import Spent, UsageStore
 
 if TYPE_CHECKING:
+    from collections import Counter
     from collections.abc import Generator
     from pathlib import Path
 
 pytestmark = needs_program
 
-SITE = "https://chat.example.test"
-PAGE = "https://page.example.test"
-OWNER, TESTER, SECOND = "owner@example.com", "tester@example.com", "second@example.com"
-AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140 Safari/537.36"
-
-
-class Providers(ThreadingHTTPServer):
-    """Google and Discord on loopback: a code names who comes back, and `heard` what they got."""
-
-    def __init__(self) -> None:
-        self.heard: list[tuple[str, ...]] = []
-        super().__init__(("127.0.0.1", 0), _Provider)
-
-
-class _Provider(BaseHTTPRequestHandler):
-    @override
-    def log_message(self, format: str, *args: object) -> None:
-        pass
-
-    def _answer(self, body: object, status: int = 200) -> None:
-        words = body if isinstance(body, bytes) else json.dumps(body).encode()
-        self.send_response(status)
-        self.send_header("Content-Length", str(len(words)))
-        self.end_headers()
-        self.wfile.write(words)
-
-    def _hear(self, body: str = "") -> None:
-        names = ("Authorization", "Content-Type", "User-Agent", "Accept", "Cookie")
-        said = (str(self.headers.get(name)) for name in names)
-        assert isinstance(self.server, Providers)
-        self.server.heard.append((self.command, self.path, *said, body))
-
-    def do_POST(self) -> None:
-        body = self.rfile.read(int(self.headers["Content-Length"])).decode()
-        self._hear(body)
-        form = {name: values[0] for name, values in parse_qs(body).items()}
-        code = form["code"]
-        if code == "refused":
-            self._answer({"error": "invalid_grant"}, 400)
-        elif code == "moved":
-            self.send_response(302)
-            self.send_header("Location", "/elsewhere")
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-        elif code == "no-json":
-            self._answer(b"<html>")
-        elif self.path == "/discord":
-            self._answer({"access_token": code})
-        else:
-            nonce = hashlib.sha256(f"nonce:{form['code_verifier']}".encode()).hexdigest()
-            claims = {
-                "iss": "https://accounts.google.com",
-                "aud": form["client_id"],
-                "nonce": "wrong" if code == "replayed" else nonce,
-                "exp": int(time.time()) + 60,
-                "sub": f"subject of {code}".replace(" ", "-"),
-                "email": f"{code}@example.com",
-                "email_verified": True,
-                "hd": "example.com",
-                "name": f"  {code}\u00a0É  of\tGoogle ",
-                "picture": "https://lh3.googleusercontent.com/a/picture_1",
-            }
-            part = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
-            self._answer({"id_token": f"head.{part}.signature"})
-
-    def do_GET(self) -> None:
-        self._hear()
-        who = self.headers["Authorization"].removeprefix("Bearer ")
-        number = str(int(hashlib.sha256(who.encode()).hexdigest()[:12], 16))
-        self._answer(
-            {
-                "id": "1" if who == "one" else number,
-                "username": who,
-                "global_name": None,
-                "avatar": None,
-                "email": f"{who}@example.test",
-                "verified": who != "unverified",
-            }
-        )
-
-
-@dataclass
-class Side:
-    """One server with a state folder of its own, and what a browser there would remember."""
-
-    port: int
-    site: Site
-    handed_on: list[bytes]
-    kept: dict[str, str] = field(default_factory=dict)
-    front: FrontServer | None = None
-
-    def send(self, request: str) -> bytes:
-        with socket.create_connection(("127.0.0.1", self.port), timeout=8) as client:
-            client.sendall(request.encode())
-            reply = b""
-            while part := client.recv(65536):
-                reply += part
-        return reply
-
-    @property
-    def store(self) -> AuthStore:
-        assert self.site.auth_store is not None
-        return self.site.auth_store
-
-
-def _identity(email: str, principal: str) -> Identity:
-    if not principal.isdigit():
-        principal = "google:" + hashlib.sha256(f"google:{principal}".encode()).hexdigest()
-    return Identity(principal, principal[-6:], email=email)
-
-
-def _seed(side: Side) -> None:
-    """Make the accounts everything starts from: the owner, two testers and one revoked."""
-    store, site = side.store, side.site
-    store.allow(OWNER, permitted=True, owner=True)
-    store.allow_discord("77", permitted=True)
-    for name, email, principal in (
-        ("owner", OWNER, "subject-of-owner"),
-        ("tester", TESTER, "subject-of-tester"),
-        ("second", SECOND, "subject-of-second"),
-        ("gone", "gone@example.com", "subject-of-gone"),
-        ("discord", "d@example.test", "77"),
-    ):
-        if name not in {"owner", "discord"}:
-            store.allow(email, permitted=True)
-        user = _identity(email, principal)
-        token = store.grant(user)
-        assert token is not None
-        side.kept[name] = token
-        side.kept[f"{name} profile"] = user.profile
-        if name != "second":
-            site.terms().accept(user.profile, TERMS_VERSION)
-        (site.root / "profiles" / user.profile).mkdir(parents=True)
-    store.revoke_entry("google", "gone@example.com")
-    usage, now = site.usage_store(), time.time()
-    replace(usage, clock=lambda: now).record(side.kept["tester profile"], Spent(1234, 56, 1000))
-    usage.record_transfer(side.kept["tester profile"], "upload", 5000)
-    damaged = site.root / "profiles" / side.kept["discord profile"] / "web-preferences.json"
-    damaged.write_text('{"theme": "dark", "version": 9}')
-    damaged.chmod(0o600)
-
-
-@contextmanager
-def _serving(root: Path, *, rust: bool) -> Generator[Side]:
-    def respond(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"data": [{"id": "m", "status": {"value": "loaded"}}]})
-
-    config = ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias")
-    chat = ChatService(StrataModel(config, "k", transport=httpx.MockTransport(respond)))
-    store = AuthStore(root / "access.sqlite3")
-    auth = DiscordAuth("2000", "a secret", f"{SITE}/auth/callback", store)
-    google = GoogleAuth("fixture.apps.googleusercontent.com", "s%&", f"{SITE}/x", store)
-    usage = UsageStore(root / "usage.sqlite3", owner=store.is_owner)
-    backend = Server(0, Site(SITE, root, chat, auth, page=PAGE, google=google, usage=usage))
-    port = backend.server_address[1]
-    backend.site = replace(backend.site, loopback=f"http://127.0.0.1:{port}")
-    side = Side(port, backend.site, [])
-    take = backend.process_request
-
-    def counted(request: socket.socket, address: tuple[str, int]) -> None:
-        side.handed_on.append(request.recv(200, socket.MSG_PEEK))
-        take(request, address)
-
-    if rust:
-        backend.process_request = counted  # ty: ignore[invalid-assignment] - for this test alone
-    _seed(side)
-    running = FrontServer(program(), backend, [backend.socket]) if rust else backend
-    side.front = running if isinstance(running, FrontServer) else None
-    with running:
-        thread = threading.Thread(target=running.serve_forever, daemon=True)
-        thread.start()
-        try:
-            yield side
-        finally:
-            running.shutdown()
-            thread.join(5)
-
 
 @pytest.fixture
 def providers(monkeypatch: pytest.MonkeyPatch) -> Generator[Providers]:
-    with Providers() as server:
-        at = f"http://127.0.0.1:{server.server_address[1]}"
-        monkeypatch.setattr(DiscordAuth, "exchange_url", f"{at}/discord")
-        monkeypatch.setattr(DiscordAuth, "user_url", f"{at}/me")
-        monkeypatch.setattr(GoogleAuth, "exchange_url", f"{at}/google")
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+    with stand_ins(monkeypatch) as server:
         yield server
-        server.shutdown()
 
 
 @pytest.fixture
 def sides(tmp_path: Path, providers: Providers) -> Generator[tuple[Side, Side]]:
     del providers
-    with (
-        _serving(tmp_path / "python", rust=False) as python,
-        _serving(tmp_path / "rust", rust=True) as rust,
-    ):
-        yield python, rust
-
-
-type Step = Callable[[Side], str]
-
-
-def _head(
-    line: str, who: str, side: Side, *, extra: str = "", cookies: str = "", host: str = ""
-) -> str:
-    jar = [f"__Host-jarvis-chat={side.kept[who]}"] if who else []
-    jar += [cookies] if cookies else []
-    cookie = f"Cookie: {'; '.join(jar)}\r\n" if jar else ""
-    host = host or urlsplit(SITE).netloc
-    return f"{line} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {AGENT}\r\n{cookie}{extra}\r\n"
-
-
-def get(path: str, who: str = "", *, extra: str = "", cookies: str = "") -> Step:
-    """Ask for a page as `who`; `{name}` in the path and cookies is what the browser remembers."""
-    return lambda side: _head(
-        f"GET {path.format(**side.kept)}",
-        who,
-        side,
-        extra=extra,
-        cookies=cookies.format(**side.kept),
-    )
-
-
-def post(path: str, body: object, who: str = "", *, origin: str = SITE, extra: str = "") -> Step:
-    """Send JSON as `who`; a string in it that starts with `$` is what the browser remembers."""
-
-    def filled(value: object, side: Side) -> object:
-        if isinstance(value, dict):
-            return {name: filled(item, side) for name, item in value.items()}
-        if isinstance(value, str) and value.startswith("$"):
-            return side.kept[value[1:]]
-        return value
-
-    def step(side: Side) -> str:
-        words = body if isinstance(body, str) else json.dumps(filled(body, side))
-        head = f"Origin: {origin}\r\n" if origin else ""
-        head += f"Content-Type: application/json\r\nContent-Length: {len(words.encode())}\r\n"
-        return _head(f"POST {path}", who, side, extra=head + extra.format(**side.kept)) + words
-
-    return step
-
-
-def _remember(side: Side, name: str, reply: str) -> None:
-    """Keep what a browser or a computer would keep of a reply, under the step's name."""
-    if found := re.search(r"[?&]state=([\w-]+)", reply):
-        side.kept["state"] = found[1]
-    if found := re.search(r"__Host-jarvis-chat=([\w-]{43})", reply):
-        side.kept[name] = found[1]
-    for key in ("device_code", "user_code", "refresh_token", "access_token", "subject"):
-        if found := re.search(rf'"{key}": "([^"]+)"', reply):
-            side.kept[key] = found[1]
-    if (found := re.search(r'"id": "(web-\w+)", (?:[^{}]*)"current": false', reply)) and name:
-        side.kept["other browser"] = found[1]
-    if found := re.search(r'"id": "([0-9a-f]{16})", "name"', reply):
-        side.kept["computer"] = found[1]
+    with both(tmp_path) as servers:
+        yield servers
 
 
 def _gone(side: Side) -> Side:
@@ -319,26 +86,6 @@ def _pin(side: Side) -> None:
     with closing(sqlite3.connect(side.store.file, timeout=5)) as db, db:
         db.execute("UPDATE email_account SET last_seen_at = 1900000000 + rowid")
         db.execute("UPDATE session_browser SET seen = 1900000000 + rowid")
-
-
-def _alike(words: str) -> str:
-    """Take out what differs between runs: secrets, their hashes, and the time to the minute."""
-
-    def from_now(found: re.Match[str]) -> str:
-        return f"NOW{round((float(found[0]) - time.time()) / 60):+}"
-
-    for pattern, name in (
-        (r"\r\nDate: [^\r]+", ""),
-        (r"\b190000000\d\b", "PINNED"),
-        (r"web-[0-9a-f]{16}", "BROWSER"),
-        (r"(code_challenge|nonce|state)=[\w-]+", r"\1=SECRET"),
-        (r'"(?:access_token|refresh_token|device_code)": "[\w-]{43}"', "TOKEN"),
-        (r"__Host-[\w-]+=[\w-]{43}", "COOKIE"),
-        (r"\b[A-Z]{4}-[A-Z]{4}\b", "CODE"),
-        (r'"(id|device)": "[0-9a-f]{16}"', r"\1"),
-    ):
-        words = re.sub(pattern, name, words)
-    return re.sub(r"\b1[78]\d{8}(\.\d+)?\b", from_now, words)
 
 
 def _google(code: str, **more: str) -> Step:
@@ -581,35 +328,6 @@ STEPS: list[tuple[str, Step]] = [
 ]
 
 
-def _kept(root: Path) -> dict[str, str]:
-    """Return everything written below a state folder, without what a run makes up."""
-    kept: dict[str, str] = {}
-    for file in sorted(root.rglob("*")):
-        name = re.sub(r"\.bad-.*", ".bad", file.relative_to(root).as_posix())
-        if file.suffix == ".sqlite3":
-            with closing(sqlite3.connect(file)) as db:
-                for (table,) in db.execute(
-                    "SELECT name FROM sqlite_master WHERE type = 'table'"
-                ).fetchall():
-                    rows = db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()  # ruff: ignore[suspicious-sql-string-construction] - a table's own name
-                    words = _alike(repr(rows))
-                    secret = r"'[0-9a-f]{16}'" if table != "computer" else r"'[0-9a-f]{16,64}'"
-                    if table in {
-                        "email_session",
-                        "session_browser",
-                        "session_cookie",
-                        "flow",
-                        "access",
-                        "miss",
-                        "pending",
-                    }:
-                        secret = r"'[0-9a-f]{16,64}'|'[\w-]{64}:[^']*'"
-                    kept[f"{name} {table}"] = re.sub(secret, "SECRET", words)
-        elif file.is_file() and not name.endswith(("-wal", "-shm")):
-            kept[name] = f"{file.stat().st_mode:o} {file.read_text()}"
-    return kept
-
-
 @pytest.mark.parametrize("closed", [False, True], ids=["open", "maintenance"])
 def test_every_step_of_an_account_is_the_same_on_both(
     sides: tuple[Side, Side], providers: Providers, *, closed: bool
@@ -630,10 +348,10 @@ def test_every_step_of_an_account_is_the_same_on_both(
             length = f"\r\nContent-Length: {len(body)}"  # a time may have a digit less
             assert head.decode().count(length) == 1, name
             reply = sent.decode().replace(length, "")
-            _remember(side, name, reply)
+            remember(side, name, reply)
             replies.append(reply)
-            heard.append([tuple(map(_alike, said)) for said in providers.heard])
-        assert _alike(replies[1]) == _alike(replies[0]), name
+            heard.append([tuple(map(alike, said)) for said in providers.heard])
+        assert alike(replies[1]) == alike(replies[0]), name
         assert replies[0].startswith("HTTP/1.1 "), name
         secrets = re.compile(r"code_verifier=[\w-]{64}")
         assert secrets.sub("", repr(heard[1])) == secrets.sub("", repr(heard[0])), name
@@ -643,7 +361,7 @@ def test_every_step_of_an_account_is_the_same_on_both(
         assert is_turned_away == name.startswith(CLOSED) or closed, name
         if not (is_turned_away and name.startswith(HANDED_ON)):
             assert was_handed_on == name.startswith(HANDED_ON), name
-    python, rust = (_kept(side.site.root) for side in sides)
+    python, rust = (kept_files(side.site.root) for side in sides)
     assert rust == python
 
 
@@ -661,8 +379,8 @@ def test_a_provider_must_prove_who_it_is(
         url = f"https://localhost:{server.server_address[1]}/google"
         monkeypatch.setattr(GoogleAuth, "exchange_url", url)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        with _serving(tmp_path / "rust", rust=True) as side:
-            _remember(side, "", side.send(get("/auth/google/start")(side)).decode())
+        with serving(tmp_path / "rust", rust=True) as side:
+            remember(side, "", side.send(get("/auth/google/start")(side)).decode())
             reply = side.send(_google("tester")(side)).decode()
         server.shutdown()
     assert (len(server.heard), "Location: https://page.example.test/\r\n" in reply) == (
@@ -672,8 +390,8 @@ def test_a_provider_must_prove_who_it_is(
 
 
 def _sign_in(side: Side, name: str) -> None:
-    _remember(side, "", side.send(get("/auth/google/start")(side)).decode())
-    _remember(side, name, side.send(_google("tester")(side)).decode())
+    remember(side, "", side.send(get("/auth/google/start")(side)).decode())
+    remember(side, name, side.send(_google("tester")(side)).decode())
 
 
 def _sessions(side: Side, statement: str, *values: object) -> list[tuple[int, ...]]:
@@ -743,7 +461,7 @@ def test_accounts_kept_by_an_earlier_version_are_first_for_the_python_server(
     sides: tuple[Side, Side],
 ) -> None:
     for side in sides:
-        _remember(side, "", side.send(get("/auth/google/start")(side)).decode())
+        remember(side, "", side.send(get("/auth/google/start")(side)).decode())
         # As a copy kept from before, put in place while the server runs.
         copy = side.store.file.with_name("copy")
         with closing(sqlite3.connect(side.store.file)) as db, closing(sqlite3.connect(copy)) as to:
@@ -751,7 +469,7 @@ def test_accounts_kept_by_an_earlier_version_are_first_for_the_python_server(
             to.execute("DROP TABLE session_cookie")
         side.store.file.with_name("before").hardlink_to(side.store.file)
         copy.replace(side.store.file)
-        _remember(side, "session", side.send(_google("tester")(side)).decode())
+        remember(side, "session", side.send(_google("tester")(side)).decode())
         assert b'"name": "tester' in side.send(get("/api/me", "session")(side))
     assert len(sides[1].handed_on) == 1
 
@@ -901,11 +619,11 @@ def test_a_sign_out_that_fails_half_way_ends_without_an_answer(
     monkeypatch.setattr(threading, "excepthook", lambda _args: None)
     monkeypatch.setattr(caplog.handler, "formatter", logfiles.JsonFormatter("web"))
     for rust in (False, True):
-        with _serving(tmp_path / str(rust), rust=rust) as side:
+        with serving(tmp_path / str(rust), rust=rust) as side:
             assert side.send(post("/auth/logout", {}, "tester")(side)) == b""
             assert side.store.session(side.kept["tester"]) is None
         assert side.kept["tester"] not in caplog.text
-    python, rust_said = _told(caplog)
+    python, rust_said = told(caplog)
     for said in (python, rust_said):
         assert (said["route"], said["level"], said["outcome"]) == (
             "/auth/logout",
@@ -913,14 +631,6 @@ def test_a_sign_out_that_fails_half_way_ends_without_an_answer(
             "failed",
         )
         assert said["error"]
-
-
-def _told(caplog: pytest.LogCaptureFixture) -> list[dict[str, Any]]:
-    """Return what both halves of a server logged of the requests they answered."""
-    lines = [json.loads(line) for line in caplog.text.splitlines()]
-    return [
-        line for line in lines if line.get("event") in {"web.request.ended", "web.signin.ended"}
-    ]
 
 
 def test_both_servers_log_the_same_of_each_step(
@@ -931,33 +641,23 @@ def test_both_servers_log_the_same_of_each_step(
 ) -> None:
     del providers
     monkeypatch.setattr(caplog.handler, "formatter", logfiles.JsonFormatter("web"))
-    said: list[Counter[tuple[tuple[str, object], ...]]] = []
-    compared = ("event", "level", "method", "route", "status", "outcome", "provider", "linking")
+    said: list[Counter[Line]] = []
     page = "ab" * 16
     with caplog.at_level(logging.DEBUG):
         for rust in (False, True):
             caplog.clear()
-            with _serving(tmp_path / str(rust), rust=rust) as side:
+            with serving(tmp_path / str(rust), rust=rust) as side:
                 side.kept |= dict.fromkeys(("refresh_token", "computer", "other browser"), "none")
                 for name, step in STEPS:
-                    _remember(side, name, side.send(step(side)).decode())
+                    remember(side, name, side.send(step(side)).decode())
                 side.send(get("/api/me", extra=f"Jarvis-Request: {page}\r\n")(side))
                 assert wait_until(lambda: page in caplog.text)
-            named = [line for line in _told(caplog) if line["request"] == page]
+            named = [line for line in told(caplog) if line["request"] == page]
             assert [line["route"] for line in named] == ["/api/me"]
             assert named[0]["came_as"] != page  # what it was called before its head was read
             secrets = {kept for name, kept in side.kept.items() if not name.endswith("profile")}
             assert not [kept for kept in secrets if len(kept) > 20 and kept in caplog.text]
-            accounts = {who: name for name, who in side.kept.items() if name.endswith("profile")}
-            said.append(
-                Counter(
-                    (
-                        ("account", accounts.get(line.get("account", ""), line.get("account"))),
-                        *((key, line.get(key)) for key in compared),
-                    )
-                    for line in _told(caplog)
-                )
-            )
+            said.append(alike_lines(side, caplog))
     python, own = said
     assert own == python
     assert {dict(line)["outcome"] for line in own if ("event", "web.signin.ended") in line} == {
@@ -1012,7 +712,7 @@ def test_a_sign_in_to_see_something_shared_ends_in_the_python_server(
 
 
 def test_a_damaged_file_of_accounts_leaves_them_to_the_python_server(tmp_path: Path) -> None:
-    with _serving(tmp_path, rust=True) as side:
+    with serving(tmp_path, rust=True) as side:
         usage = side.site.usage_store().file
         for file in usage.parent.glob(f"{usage.name}*"):
             file.unlink()

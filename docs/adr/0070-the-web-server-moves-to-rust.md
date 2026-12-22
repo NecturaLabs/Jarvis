@@ -45,6 +45,13 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   does not read exactly as Python does, a damaged file or a busy database, it hands on the same bytes, as
   long as nothing has changed. If a request fails after a change, its connection ends without an answer, as
   in the Python server.
+- The program answers for the chats an account keeps: the list, one chat as the page opens it, the pictures
+  in replies, new titles and efforts, and deleting. It masks the kept steps again as it reads them, by the
+  patterns in `contracts/masks.json`, and shared cases hold both languages to one result. What runs and what
+  waits in a chat it asks the Python server, which alone adds replies.
+  It follows no link in a profile, as the Python server
+  ([ADR 0046](0046-browser-chat-profiles.md)): folders there are opened with `openat2`, and SQLite
+  is told to refuse one.
 - During maintenance the program turns the same people away in the same words. It looks for the site's
   `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client

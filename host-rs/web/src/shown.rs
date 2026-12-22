@@ -395,10 +395,14 @@ fn replace(
 
 /// A masked token: the ends of a long one stay.
 fn ends_of(token: &str) -> String {
-    if token.len() < KEEPS_ITS_ENDS {
+    // Counted in letters: the patterns also take some that are longer than a byte.
+    let letters = token.chars().count();
+    if letters < KEEPS_ITS_ENDS {
         return MARK.to_owned();
     }
-    format!("{}{MARK}{}", &token[..6], &token[token.len() - 4..])
+    let first: String = token.chars().take(6).collect();
+    let last: String = token.chars().skip(letters - 4).collect();
+    format!("{first}{MARK}{last}")
 }
 
 fn step_number(entry: &Value) -> Option<u64> {

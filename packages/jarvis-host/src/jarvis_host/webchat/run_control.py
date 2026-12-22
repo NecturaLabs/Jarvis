@@ -11,10 +11,10 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from http import HTTPStatus
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
-from jarvis import config
+from jarvis import config, contract
 from jarvis.transcript import SUFFIX, thaw_transcript
 from jarvis_host.webchat import maintenance
 from jarvis_host.webchat.chat import (
@@ -53,6 +53,7 @@ ROUTES = frozenset(
     }
 )
 LOG = logging.getLogger(__name__)
+TEXTS: dict[str, str] = contract.TEXTS["chats"]
 FOLLOW_WAIT_S = 5.0  # how long a follow waits for the run a chat's queue is starting
 INVALID = "Invalid request."
 WORDS = f"Enter a message of up to {MAX_INPUT:,} characters."
@@ -99,6 +100,23 @@ def answer(
     return handlers[path](service, chats, body, sender)
 
 
+def unsaved_chats(service: ChatService, root: Path) -> dict[str, object]:
+    """Return what only the server knows of a profile's chats: which wait, and which one runs.
+
+    A chat's title is its running request's, or its first words.
+    """
+    waiting: list[dict[str, object]] = []
+    for chat, first, count in service.queues.waiting(root):
+        run = service.run_of(root.name, chat)
+        title = (run.title if run else "") or provisional_title(first.text)
+        waiting.append({"id": chat, "title": title, "waiting": count})
+    running = None
+    if (run := service.run_of(root.name)) is not None:
+        title = run.title or provisional_title(run.words)
+        running = {"id": run.chat, "title": title, "running": True}
+    return {"waiting": waiting, "running": running}
+
+
 def chat_list(service: ChatService, history: Chats) -> list[dict[str, object]]:
     """Return the profile's chats for the sidebar: the saved ones, and those that only hold a queue.
 
@@ -107,22 +125,37 @@ def chat_list(service: ChatService, history: Chats) -> list[dict[str, object]]:
     and a title from its running request or its first words, until its queue is empty. A new
     chat whose first request still runs is listed first too, with `running`.
     """
-    root = history.file.parent
     rows: list[dict[str, object]] = [dict(row) for row in history.recent()]
     saved = {row["id"] for row in rows}
-    only_queued: list[dict[str, object]] = []
-    for chat, first, count in service.queues.waiting(root):
-        if chat in saved:
-            continue
-        run = service.run_of(root.name, chat)
-        title = (run.title if run else "") or provisional_title(first.text)
-        only_queued.append({"id": chat, "title": title, "waiting": count})
-    listed = saved | {row["id"] for row in only_queued}
-    if (run := service.run_of(root.name)) is not None and run.chat not in listed:
+    known = unsaved_chats(service, history.file.parent)
+    only_queued = [
+        row for row in cast("list[dict[str, object]]", known["waiting"]) if row["id"] not in saved
+    ]
+    running = cast("dict[str, object] | None", known["running"])
+    if running is not None and running["id"] not in saved | {row["id"] for row in only_queued}:
         # A new chat whose first reply still runs: a reload must not lose it from the list.
-        title = run.title or provisional_title(run.words)
-        only_queued.insert(0, {"id": run.chat, "title": title, "running": True})
+        only_queued.insert(0, running)
     return [*only_queued, *rows]
+
+
+def _thaw(root: Path, session: str) -> None:
+    with suppress(OSError), held(root, transcript_folder(root), make=False) as transcripts:
+        thaw_transcript(transcripts / f"{session}{SUFFIX}")
+
+
+def going_on(service: ChatService, root: Path, chat: str, cold: str = "") -> dict[str, object]:
+    """Return what only the server knows of a chat: its run, what steers that, and its queue.
+
+    `cold` is the transcript to restore first, ready for the next request.
+    """
+    if cold:
+        _thaw(root, cold)
+    run = service.run_of(root.name, chat)
+    return {
+        "running": run.info() if run is not None else None,
+        "steers": run.steers() if run is not None else [],
+        "queue": service.queues.view(root, chat),
+    }
 
 
 def chat_detail(
@@ -152,8 +185,7 @@ def chat_detail(
     title, messages = found
     # Opening a quiet chat restores its transcript first, ready for the next request.
     root = history.file.parent
-    with suppress(OSError), held(root, transcript_folder(root), make=False) as transcripts:
-        thaw_transcript(transcripts / f"{history.session(key)}{SUFFIX}")
+    _thaw(root, history.session(key))
     detail: dict[str, object] = {"id": key, "title": title, "messages": messages}
     if effort := history.effort(key):
         detail["effort"] = effort
@@ -664,9 +696,9 @@ def delete_chat(
     try:
         key = chat_id(body.get("chat"))
     except ValueError, TypeError:
-        return {"error": "Invalid chat."}, HTTPStatus.BAD_REQUEST
+        return {"error": TEXTS["invalid"]}, HTTPStatus.BAD_REQUEST
     if service.holds(profile):
-        return {"error": "Wait for the reply to finish first."}, HTTPStatus.CONFLICT
+        return {"error": TEXTS["busy"]}, HTTPStatus.CONFLICT
     try:
         deleted = history.delete(key)
     except sqlite3.Error:
@@ -674,7 +706,7 @@ def delete_chat(
         return {"error": "Jarvis couldn't delete that chat."}, HTTPStatus.INTERNAL_SERVER_ERROR
     dropped = service.queues.drop(history.file.parent, key)
     if not (deleted or dropped):
-        return {"error": "This chat could not be found."}, HTTPStatus.NOT_FOUND
+        return {"error": TEXTS["missing"]}, HTTPStatus.NOT_FOUND
     return {}, HTTPStatus.OK
 
 
@@ -688,9 +720,9 @@ def delete_chats(
     except ValueError, TypeError:
         keys = []
     if not 0 < len(keys) <= MAX_CHATS:
-        return {"error": "Choose the chats to delete."}, HTTPStatus.BAD_REQUEST
+        return {"error": TEXTS["choose"]}, HTTPStatus.BAD_REQUEST
     if service.holds(profile):
-        return {"error": "Wait for the reply to finish first."}, HTTPStatus.CONFLICT
+        return {"error": TEXTS["busy"]}, HTTPStatus.CONFLICT
     try:
         deleted = history.delete_many(keys)
     except sqlite3.Error:

@@ -522,6 +522,16 @@
       ]
     },
     {
+      "as": "cut",
+      "kept": "Bearer aaaaaaaaaaaaa\u017f\u017f\u212aa and Bearer \u017f\u017f\u017f\u017f\u017f\u017f\u017f\u017f\u017f\u017f\u017f\u017f\u017f\u017f\u017f\u017f",
+      "shown": "Bearer [redacted] and Bearer [redacted]"
+    },
+    {
+      "as": "cut",
+      "kept": "Bearer aaaaaſaaaaaaaaaaaaaaaaKaaſ x",
+      "shown": "Bearer aaaaaſ[redacted]Kaaſ x"
+    },
+    {
       "as": "reply",
       "kept": "no receipt",
       "shown": "no receipt"

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::{AfterChange as _, Answer, Api, Asked, Halt, SESSION_COOKIE, SIGN_IN_FIRST, Said};
 use crate::{
     link::Provider,
+    query::Query,
     store::{
         access::{COOKIE_SECONDS, FLOW_SECONDS, Identity},
         base64url,
@@ -30,15 +31,10 @@ fn redirect(to: String, cookies: Vec<(&'static str, String)>) -> Said {
     Said::empty(StatusCode::SEE_OTHER, extra)
 }
 
-/// The only value of a field in a query, read as Python's `parse_qs` reads it.
+/// The only value of a field in a query.
 fn only(query: &str, name: &str) -> Option<String> {
-    if query.split('&').count() > MOST_FIELDS {
-        return None;
-    }
-    let mut found = form_urlencoded::parse(query.as_bytes())
-        .filter(|(key, value)| key == name && !value.is_empty());
-    let value = found.next()?.1.into_owned();
-    found.next().is_none().then_some(value)
+    let fields = Query::read(query, MOST_FIELDS)?;
+    fields.only(name).map(str::to_owned)
 }
 
 impl Api {

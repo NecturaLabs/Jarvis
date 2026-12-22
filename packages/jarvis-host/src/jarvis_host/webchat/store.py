@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 MAX_CHATS: int = contract.LIMITS["chat"]["listed"]
 MAX_TURNS = 100
 _TRANSCRIPTS = "state/jarvis/transcripts"
+NO_CHAT: str = contract.TEXTS["chats"]["missing"]
 _READY_LOCK = threading.Lock()
 _READY: set[tuple[Path, int, int]] = set()
 _OPENING: WeakValueDictionary[Path, threading.Lock] = WeakValueDictionary()
