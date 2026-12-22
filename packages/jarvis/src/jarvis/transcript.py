@@ -14,10 +14,10 @@ A request heard in PC audio is kept in the session the owner's conversation has,
 after it, are kept as their length only. Token-shaped secrets are masked in every record,
 as in the audit log (`redact`). A picture is kept once, beside the files in `pictures/`, named by
 its SHA-256, and the record names it. Everything is the owner's only (0600 files in a 0700 folder),
-never sent anywhere, kept for `privacy.keep_days` and deleted by `jarvis forget --everything` and
+never sent anywhere, kept for `privacy.keep_days` and deleted by `jarvisctl forget --everything` and
 the chat's `/forget all`. `search` reads them back for the `search_transcripts` tool. Not
 `archivezip.py`, which exports an account of past requests from the audit log and the chat archive
-(`jarvis archive`).
+(`jarvisctl archive`).
 """
 
 import contextlib

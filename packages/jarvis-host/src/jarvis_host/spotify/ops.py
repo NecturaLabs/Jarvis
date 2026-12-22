@@ -458,7 +458,7 @@ class SpotifyOps:
             library = self._api.reload_library()
         except SpotifyLoginExpired:
             self._login_expired = True
-            log.warning("Spotify login has expired; run `jarvis spotify-login`")
+            log.warning("Spotify login has expired; run `jarvisctl spotify-login`")
             return
         except SpotifyError as exc:
             self._not_connected = isinstance(exc, SpotifyAuthError) and not self._api.has_login()

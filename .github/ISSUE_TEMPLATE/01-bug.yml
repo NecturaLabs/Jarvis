@@ -66,14 +66,14 @@ body:
   id: environment
   attributes:
     label: Environment
-    description: Include the output of `jarvis --version` and `jarvis doctor`, Omarchy version, kernel, GPU, and Strata version. Say unknown for unavailable details.
+    description: Include the output of `jarvisctl --version` and `jarvisctl doctor`, Omarchy version, kernel, GPU, and Strata version. Say unknown for unavailable details.
   validations:
     required: true
 - type: textarea
   id: evidence
   attributes:
     label: Logs and related work
-    description: Attach redacted output from `jarvis logs` or the chat window, and links to related issues. Leave out tokens and recordings.
+    description: Attach redacted output from `jarvisctl logs` or the chat window, and links to related issues. Leave out tokens and recordings.
   validations:
     required: false
 - type: textarea

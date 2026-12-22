@@ -563,7 +563,7 @@ def test_asking_whether_it_answers_sends_no_sound(
 def test_an_update_is_not_failed_by_a_server_that_is_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`jarvis update` rolls back when an essential check fails; Voxtype still hears."""
+    """`jarvisctl update` rolls back when an essential check fails; Voxtype still hears."""
     asked = _with_server(monkeypatch)
     monkeypatch.setattr(asked, "answers", lambda: False, raising=False)
 

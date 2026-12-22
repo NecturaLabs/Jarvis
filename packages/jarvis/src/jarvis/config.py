@@ -123,8 +123,8 @@ class ModelConfig(_Section):
     base_url: Endpoint = ""  # empty: the local Strata server (see `Config.model_base_url`)
     model: str = "jarvis"
     request_timeout_s: float = Field(default=120.0, gt=0, le=600)  # one model call's longest wait
-    # For a call that does not think, and one that does. None or "model" sends none: Strata samples
-    # as the model card says (greedily before 0.2.22 when drafting with MTP; `jarvis doctor` warns).
+    # For a call that does or does not think. None or "model" sends none: Strata samples as the
+    # model card says (greedily before 0.2.22 when drafting with MTP; `jarvisctl doctor` warns).
     temperature: float | None = Field(default=0.7, ge=0, le=2)
     thinking_temperature: Annotated[float, Field(ge=0, le=2)] | Literal["model"] = "model"
 
@@ -179,7 +179,7 @@ class AgentConfig(_Section):
 
 
 class ChatConfig(AgentConfig):
-    """The same limits for typed requests in `jarvis chat`, with room for longer, written work."""
+    """The same limits for typed requests (Jarvis Web, ACP), with room for longer, written work."""
 
     max_steps: int = Field(default=30, ge=1, le=100)
     max_lookups: int = Field(default=0, ge=0, le=100)  # written research may read on
@@ -342,7 +342,7 @@ class StrataConfig(_Section):
             msg = (
                 f"strata.{', strata.'.join(old)} came from before strata.run_config: run "
                 "`strata launch` for the model, set strata.run_config to the "
-                "strata-<model>.json it writes (`jarvis setup --run-config`), and remove "
+                "strata-<model>.json it writes (`jarvisctl setup --run-config`), and remove "
                 "the old keys"
             )
             raise ValueError(msg)
@@ -649,7 +649,7 @@ class PersonaConfig(_Section):
     `name` is what it calls itself (the wake word is its own setting), `personality` the one
     line that says what it is, `traits` how it comes across, and `address` how it addresses the
     owner now and then ("" for no form of address). `tone`, the setting before these, is still
-    read for one release as one more trait (`jarvis doctor` says to move it). `addendum` is the
+    read for one release as one more trait (`jarvisctl doctor` says to move it). `addendum` is the
     owner's own instructions, added to every prompt.
     """
 
@@ -978,11 +978,11 @@ class ShellConfig(_Section):
 
 
 class AcpConfig(_Section):
-    """`jarvis acp`: what it does beside answering (ADR 0023).
+    """`jarvisctl acp`: what it does beside answering (ADR 0023).
 
     With `push_to_t3` (off until the owner turns it on), an announcement (a reminder) is sent
     into the newest open T3 Code thread of the project a session was opened in whose provider
-    runs `jarvis acp`, by `t3_command` (T3 Code's own program), so T3 Code shows it at once.
+    runs `jarvisctl acp`, by `t3_command` (T3 Code's own program), so T3 Code shows it at once.
     `t3_provider` names that provider's id in T3 Code; empty finds it in T3 Code's settings.
     Nothing happens when `t3_command` is not installed or no such thread exists: the
     announcement then waits for the next reply.
@@ -1027,7 +1027,7 @@ class CodingChatConfig(_Section):
 
 
 class CodingVoiceConfig(CodingChatConfig):
-    """What coding mode changes for a request that is spoken, sent with `jarvis ask` or scheduled.
+    """What coding mode changes for a request that is spoken, sent with `jarvisctl -p` or scheduled.
 
     Laid over `[agent]`, and small: such a request stays a quick command with its short memory.
     It gets room to write a file and a little thinking, nothing more. `auto` is off: a model
@@ -1079,8 +1079,8 @@ class CodingShellConfig(_Section):
 class CodingConfig(_Section):
     """Coding mode: what changes while Jarvis does programming work.
 
-    The mode is switched with `jarvis model` and the chat's `/model`, and by the model itself where
-    `chat.auto` or `voice.auto` allows it. In it `[coding.chat]` is laid over `[chat]` and
+    The mode is switched with `jarvisctl model` and the chat's `/model`, and by the model itself
+    where `chat.auto` or `voice.auto` allows it. In it `[coding.chat]` is laid over `[chat]` and
     `[coding.voice]` over `[agent]`, the prompt gains its part on programming work, and the model
     server runs `strata.coding_run_config` when one is set, with `context` tokens of context. Its
     model calls may each take `request_timeout_s`, since one call can write a whole file, and send
@@ -1116,7 +1116,7 @@ class BoundariesConfig(_Section):
     """Per-operation class overrides set by the owner: a tool on (`safe`) or off (`deny`).
 
     Nothing asks before acting (ADR 0041). At most `max_actions` side-effecting actions run in
-    any `actions_window_s` seconds, counted across the voice service, the chat and `jarvis ask`
+    any `actions_window_s` seconds, counted across the voice service, the chat and `jarvisctl -p`
     together.
     """
 
@@ -1144,7 +1144,7 @@ class PrivacyConfig(_Section):
 class UpdateConfig(_Section):
     """Which release branch Jarvis follows, and whether its timer may apply updates."""
 
-    branch: str = Field(default="main", pattern=r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$")
+    branch: str = Field(default="dev", pattern=r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$")
     auto: bool = False
 
 
@@ -1252,7 +1252,7 @@ class PluginsConfig(_Section):
     hide: Annotated[list[SkillRef], Field(max_length=60)] = Field(default_factory=list[str])
     auto_update: bool = True
     # Days a repository's new commit waits, counted from when Jarvis first saw it (never from the
-    # commit's own date), before its text is used; `jarvis plugins review --accept` ends the wait.
+    # commit's own date), before its text is used; `jarvisctl plugins review --accept` skips it.
     cooldown_days: int = Field(default=7, ge=0, le=90)
 
 
@@ -1379,7 +1379,7 @@ def load(path: Path | None = None) -> Config:
 def pending_migration(path: Path | None = None) -> config_migrate.Migration | None:
     """Return what loading the file changes when it is older than this release, else None.
 
-    Nothing is written: the next save writes the result (`jarvis update` saves it at once).
+    Nothing is written: the next save writes the result (`jarvisctl update` saves it at once).
 
     Raises:
         ConfigError: the file is not valid TOML or its schema version is unknown.

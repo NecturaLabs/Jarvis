@@ -1,7 +1,7 @@
 """Keep the local Strata install current, through Strata's own update commands (ADR 0032).
 
-`jarvis doctor` asks Strata's signed update feed whether its engine or Control is behind
-(`strata update --check --json`). `jarvis update --apply` installs what is newer
+`jarvisctl doctor` asks Strata's signed update feed whether its engine or Control is behind
+(`strata update --check --json`). `jarvisctl update --apply` installs what is newer
 (`strata update --yes --json`), lets Strata test-start the new engine with Jarvis's own limits, and
 then removes the versions it replaced: old engines with `strata components remove`, which never
 deletes the one in use, and old Control folders nothing runs from. Nothing here runs for a model
@@ -175,7 +175,7 @@ def check(cfg: Config, launch: Launch) -> Versions:
 
 
 def doctor_notes(cfg: Config, launch: Launch) -> list[str]:
-    """Say whether Strata is current, for `jarvis doctor`; a check that fails is a note.
+    """Say whether Strata is current, for `jarvisctl doctor`; a check that fails is a note.
 
     The launcher's timeout (`jarvis_host.update.UpdateError`) is the caller's to turn into one.
     """
@@ -195,7 +195,7 @@ def doctor_notes(cfg: Config, launch: Launch) -> list[str]:
         return [
             (
                 f"warning: Strata is out of date ({versions.describe()}){why}; "
-                "jarvis update --apply updates it and removes the old versions"
+                "jarvisctl update --apply updates it and removes the old versions"
             )
         ]
     return [f"note Strata: up to date ({versions.describe()})"]

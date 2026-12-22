@@ -23,7 +23,7 @@ outright; `ruff.toml` bans the usual SDKs.
 ## Model file or voice
 
 1. Check the weights' licence on the model card; record where you checked.
-2. Pin it in `packages/jarvis-host/src/jarvis_host/models.py` with its sha256 and licence, so `jarvis doctor` verifies it.
+2. Pin it in `packages/jarvis-host/src/jarvis_host/models.py` with its sha256 and licence, so `jarvisctl doctor` verifies it.
 3. Never commit the file (`.gitignore` refuses `*.onnx`, `*.gguf`, `ggml-*.bin` and `*.wav`); downloads go outside
    the repository.
 4. Add or update its section in `docs/models.md`: where it goes under `data_dir`, its cost and its licence.

@@ -2425,7 +2425,7 @@ def test_a_lost_login_is_logged_as_a_warning_that_names_the_login_command(
         ops.refresh()
 
     assert any(
-        r.levelno == logging.WARNING and "jarvis spotify-login" in r.getMessage()
+        r.levelno == logging.WARNING and "jarvisctl spotify-login" in r.getMessage()
         for r in caplog.records
     )
     assert ops.artist_names() == ["Glass Harbor"]
@@ -2434,7 +2434,7 @@ def test_a_lost_login_is_logged_as_a_warning_that_names_the_login_command(
 def test_a_refresh_makes_sure_the_login_is_valid_first(tmp_path: Path) -> None:
     fake = FakeSpotify()
     ops, api = _failing_ops(fake, tmp_path)
-    api.failure = SpotifyAuthError("no login; run `jarvis spotify-login`")
+    api.failure = SpotifyAuthError("no login; run `jarvisctl spotify-login`")
 
     ops.refresh()
 
@@ -2541,7 +2541,7 @@ def test_a_spotify_that_is_not_connected_is_not_retried_or_logged_every_minute(
 ) -> None:
     fake = FakeSpotify(top_artists=[GLASS_HARBOR])
     ops = build_ops(fake, tmp_path)
-    (tmp_path / "token-0.json").unlink()  # `jarvis spotify-login` was never run
+    (tmp_path / "token-0.json").unlink()  # `jarvisctl spotify-login` was never run
     stop = _Waits(rounds=5)
 
     with caplog.at_level(logging.WARNING, logger="jarvis_host.spotify.ops"):

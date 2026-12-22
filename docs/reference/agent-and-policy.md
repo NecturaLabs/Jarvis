@@ -165,7 +165,7 @@ admitting another batch, so several calls in one message still respect the reque
 
 ### `ratelimit.py`
 
-**Owns.** `ActionRate`: at most `boundaries.max_actions` side-effecting actions in any `actions_window_s`, counted in `actions.json` in the state folder (0600, no link followed, locked while read and written, the lock waited for 2 s at most and the clock read once it is held, so a place is dated when taken, not when the wait began; written over, then cut to length) so the voice service, the chat and `jarvis ask` share one count; a process that cannot use the file keeps its own; `full` looks without counting.
+**Owns.** `ActionRate`: at most `boundaries.max_actions` side-effecting actions in any `actions_window_s`, counted in `actions.json` in the state folder (0600, no link followed, locked while read and written, the lock waited for 2 s at most and the clock read once it is held, so a place is dated when taken, not when the wait began; written over, then cut to length) so the voice service, the chat and `jarvisctl -p` share one count; a process that cannot use the file keeps its own; `full` looks without counting.
 
 **Must not.** Lift the cap: a damaged or unusable file restarts or narrows the count, never removes it. Block a request forever on the lock.
 
@@ -183,7 +183,7 @@ admitting another batch, so several calls in one message still respect the reque
 
 ### `app.py`
 
-**Owns.** `build`: assembles the model client, Spotify, operations, prompt, audit log and agent from the config; the `no_action` operation; `stay_quiet` (voice only), refused in a request that read outside text before it acted; a `calculate` refused for numbers nobody gave the model, in the same message as `stay_quiet`, overrules the silence like any other failed call; `think_harder`, offered when `thinking_max` is above `thinking`; the speech-to-text vocabulary hint; `sing` in the chat, offered only while the voice service answers (`Operation.offered`, remembered 3 s) and never to `jarvis ask` or a coding app.
+**Owns.** `build`: assembles the model client, Spotify, operations, prompt, audit log and agent from the config; the `no_action` operation; `stay_quiet` (voice only), refused in a request that read outside text before it acted; a `calculate` refused for numbers nobody gave the model, in the same message as `stay_quiet`, overrules the silence like any other failed call; `think_harder`, offered when `thinking_max` is above `thinking`; the speech-to-text vocabulary hint; `sing` in the chat, offered only while the voice service answers (`Operation.offered`, remembered 3 s) and never to `jarvisctl -p` or a coding app.
 
 **Must not.** Hold state of its own beyond the objects it returns.
 
@@ -213,13 +213,13 @@ admitting another batch, so several calls in one message still respect the reque
 
 ### `pluginsync.py`
 
-**Owns.** Git for plugins and `jarvis plugins`: shallow https clones (50 MB cap, large files skipped where the host allows), updates cloned beside and swapped in, fast-forward only on the default branch (never pinned) to the newest commit that has waited `plugins.cooldown_days` since it was first seen (or was accepted by `jarvis plugins review`), hooks off, no links written, no submodules, none of the owner's Git configuration; started only through the CLI's launcher; every change audited with the commits before and after and the files that changed; a held commit is audited and shown by `jarvis doctor`; `review` shows the skill text and marketplace file a waiting commit changes (as text, whatever the repository's attributes say), never run or given to the model, and `--accept COMMIT` is bound to the commit read; a commit pushed away is dropped, never used; nothing fetched while no plugin is enabled.
+**Owns.** Git for plugins and `jarvisctl plugins`: shallow https clones (50 MB cap, large files skipped where the host allows), updates cloned beside and swapped in, fast-forward only on the default branch (never pinned) to the newest commit that has waited `plugins.cooldown_days` since it was first seen (or was accepted by `jarvisctl plugins review`), hooks off, no links written, no submodules, none of the owner's Git configuration; started only through the CLI's launcher; every change audited with the commits before and after and the files that changed; a held commit is audited and shown by `jarvisctl doctor`; `review` shows the skill text and marketplace file a waiting commit changes (as text, whatever the repository's attributes say), never run or given to the model, and `--accept COMMIT` is bound to the commit read; a commit pushed away is dropped, never used; nothing fetched while no plugin is enabled.
 
 **Must not.** Run anything from a downloaded repository, or fetch with no plugin enabled.
 
 ### `pluginchange.py`
 
-**Owns.** The CLI line and audit fields for each result of `jarvis plugins update`.
+**Owns.** The CLI line and audit fields for each result of `jarvisctl plugins update`.
 
 **Must not.** Download a plugin, decide which commit to use, or write to the audit log.
 

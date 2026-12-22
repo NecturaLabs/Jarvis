@@ -197,7 +197,7 @@ def test_the_model_drive_coming_back_changes_the_answer_from_missing_to_waiting_
     assert agent.handle("hi", hooks) == MODEL_MISSING  # the drive is not mounted
     assert naps == []
 
-    gguf.write_bytes(b"")  # mounted, but `jarvis start` has not started Strata yet
+    gguf.write_bytes(b"")  # mounted, but `jarvisctl start` has not started Strata yet
     assert agent.handle("hi", hooks) == MODEL_DOWN
     assert naps  # now it waited for the server to come back
 
@@ -242,7 +242,7 @@ def test_a_config_without_a_run_config_never_reports_the_drive_missing() -> None
 
 
 def test_a_server_that_is_not_there_is_not_loaded_or_unloaded_and_says_so(tmp_path: Path) -> None:
-    # What `jarvis resume` and the wake word's prewarm meet with the drive missing: no error.
+    # What `jarvisctl resume` and the wake word's prewarm meet with the drive missing: no error.
     model = _strata(tmp_path / "gone.gguf")
 
     assert model.status() is None
@@ -424,7 +424,7 @@ def _run_ending(loop: _EndingLoop) -> tuple[int, _Voxtype]:
     controls = cli_run._serve_controls(
         handler, AuditLog(None)
     )  # the run's own helper, tested through its use
-    code = cli_run._run_until_stopped(  # what `jarvis run` ends with
+    code = cli_run._run_until_stopped(  # what `jarvisctl run` ends with
         cast("VoiceLoop", loop),
         threading.Event(),
         controls,
@@ -441,7 +441,7 @@ def test_a_run_ended_with_the_session_leaves_no_control_socket_for_the_next_one(
 
     assert code == 0
     assert loop.answered is not None
-    assert loop.answered["ok"] is True  # `jarvis status` reached it while it ran
+    assert loop.answered["ok"] is True  # `jarvisctl status` reached it while it ran
     assert voxtype.started
     assert voxtype.stopped
     assert control.send("status") is None  # nothing answers once the session is over

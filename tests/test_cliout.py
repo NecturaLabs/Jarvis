@@ -21,9 +21,9 @@ class Terminal(io.StringIO):
 def test_a_check_line_puts_its_status_in_one_column_and_its_fix_after_an_arrow() -> None:
     plain = io.StringIO()
 
-    assert cliout.check("config", "run jarvis setup", ok=True, stream=plain) == "ok   config"
-    assert cliout.check("config", "run jarvis setup", ok=False, stream=plain) == (
-        "FAIL config  -> run jarvis setup"
+    assert cliout.check("config", "run jarvisctl setup", ok=True, stream=plain) == "ok   config"
+    assert cliout.check("config", "run jarvisctl setup", ok=False, stream=plain) == (
+        "FAIL config  -> run jarvisctl setup"
     )
 
 
@@ -36,11 +36,13 @@ def test_colour_is_used_only_on_a_terminal(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setenv("TERM", "xterm-256color")
 
-    shown = cliout.check("config", "run jarvis setup", ok=False, stream=Terminal())
+    shown = cliout.check("config", "run jarvisctl setup", ok=False, stream=Terminal())
 
     assert "\x1b[" in shown
-    assert cliout.strip(shown) == "FAIL config  -> run jarvis setup"
-    assert "\x1b[" not in cliout.check("config", "run jarvis setup", ok=False, stream=io.StringIO())
+    assert cliout.strip(shown) == "FAIL config  -> run jarvisctl setup"
+    assert "\x1b[" not in cliout.check(
+        "config", "run jarvisctl setup", ok=False, stream=io.StringIO()
+    )
 
 
 @pytest.mark.parametrize(("name", "value"), [("NO_COLOR", "1"), ("TERM", "dumb")])
@@ -66,7 +68,7 @@ def test_json_is_one_line_with_its_words_as_written() -> None:
 
 
 def test_a_summary_names_what_failed() -> None:
-    checks = [(True, "config", ""), (False, "Strata server (unreachable)", "jarvis start")]
+    checks = [(True, "config", ""), (False, "Strata server (unreachable)", "jarvisctl start")]
 
     assert cliout.summary(checks, extra=3) == "5 checks, 1 failed: Strata server (unreachable)"
     assert cliout.summary(checks[:1]) == "1 check, none failed"

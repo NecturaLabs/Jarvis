@@ -1,9 +1,9 @@
-"""`jarvis acp`: Jarvis as an Agent Client Protocol agent, over standard input and output.
+"""`jarvisctl acp`: Jarvis as an Agent Client Protocol agent, over standard input and output.
 
-A coding app that speaks ACP (T3 Code's "Local ACP command") starts `jarvis acp` and talks JSON-RPC
-2.0 to it, one message per line. This is a front end to the same agent `jarvis chat` has, not a
-second one: each ACP session is one chat conversation (`build(via="acp")`, its own memory, written
-replies), and the model is the one Strata already serves. Nothing here is spoken.
+A coding app that speaks ACP (T3 Code's "Local ACP command") starts `jarvisctl acp` and talks
+JSON-RPC 2.0 to it, one message per line. This is a front end to the same agent the voice service
+has, not a second one: each ACP session is one chat conversation (`build(via="acp")`, its own
+memory, written replies), and the model is the one Strata already serves. Nothing here is spoken.
 
 Owned here: the transport, `initialize`, `session/new`, `session/load`, `session/prompt`,
 `session/cancel`, `session/close` and `session/set_config_option`. Anything else is "method not
@@ -17,10 +17,10 @@ changes while a request is being answered. Jarvis loads no MCP servers, so `mcpS
 
 With a `store` folder (0700) each session's conversation is kept there after every reply, one file
 per mode the session used (0600, `Conversation.save`) beside a small file naming its mode and
-effort, and `loadSession` is on: a later `jarvis acp` (the client starts one per run) reopens it by
-its id with `session/load`, sends its remembered turns back as the protocol asks, and goes on from
-them. A well-formed id with nothing kept opens an empty session under that id, so a thread whose
-files were pruned still works; an id Jarvis could not have made is refused. Only the newest
+effort, and `loadSession` is on: a later `jarvisctl acp` (the client starts one per run) reopens it
+by its id with `session/load`, sends its remembered turns back as the protocol asks, and goes on
+from them. A well-formed id with nothing kept opens an empty session under that id, so a thread
+whose files were pruned still works; an id Jarvis could not have made is refused. Only the newest
 `MAX_KEPT` sessions are kept.
 
 Announcements (a reminder, a watch alert: `jarvis_host.announce`) the voice service makes reach

@@ -87,7 +87,7 @@ def _rows(score: object) -> list[dict[str, Any]]:
     if not isinstance(score, list) or not all(
         isinstance(row, dict) and row.keys() >= _ROW_KEYS for row in cast("list[object]", score)
     ):
-        msg = "not a score saved by `jarvis speech-test score --out`"
+        msg = "not a score saved by `jarvisctl speech-test score --out`"
         raise ScoreError(msg)
     return cast("list[dict[str, Any]]", score)
 

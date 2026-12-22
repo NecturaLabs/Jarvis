@@ -76,7 +76,7 @@ the executable but cannot update `HKEY_CURRENT_USER\Environment`.
 3. Run `jarvis-rs migrate`, check the alias and open the shared settings.
    Update to the second offline build, roll back, then roll forward. Run
    `jarvis-rs uninstall --yes` and compare the entire user PATH with the
-   original. Check that the Python client and its settings still work.
+   original. Check that the shared settings remain.
 
 `-NoModifyPath` tests file installation separately. It cannot verify PATH
 registration or restoration.

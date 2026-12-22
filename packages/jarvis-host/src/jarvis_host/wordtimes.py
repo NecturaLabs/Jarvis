@@ -1,4 +1,4 @@
-"""Speech with the time of every word, from Kokoro's own phoneme durations (`jarvis say`).
+"""Speech with the time of every word, from Kokoro's own phoneme durations (`jarvisctl say`).
 
 Kokoro gives how long each phoneme symbol it speaks lasts (`Kokoro.timed`), so the time of each
 sound is exact. Which words those sounds belong to is not: espeak runs short words together ("in
@@ -63,7 +63,7 @@ class Spoken:
         return len(self.audio) / self.rate
 
     def timings(self, voice: str, speed: float) -> dict[str, object]:
-        """Return the timings as the JSON `jarvis say --timings` writes."""
+        """Return the timings as the JSON `jarvisctl say --timings` writes."""
 
         def spans(items: Sequence[Span]) -> list[dict[str, object]]:
             return [

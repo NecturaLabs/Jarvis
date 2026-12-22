@@ -1,6 +1,6 @@
 # Models and voices
 
-What Jarvis loads, where each file goes, what it costs in time and what licence it carries. `jarvis doctor`
+What Jarvis loads, where each file goes, what it costs in time and what licence it carries. `jarvisctl doctor`
 points here when a file is missing. Licences are taken from package metadata, from the licence field Jarvis
 pins beside each model's sha256 (`packages/jarvis-host/src/jarvis_host/models.py`), or from a file shipped in the wheel; where nothing
 was checked it says so.
@@ -11,8 +11,8 @@ Jarvis serves whichever model Strata's own run config names (`strata.run_config`
 `strata-<model>.json` that `strata launch` writes): the model, its engine, flags, tokenizer and picture
 reader come from that file, and Jarvis adds only its limits ([configuration.md](configuration.md#strata-where-and-how-strata-runs)).
 To change models, run `strata launch` for the new one once (it downloads the files and writes the run
-config; stop the server it starts), then `jarvis setup --run-config <its file>` and `jarvis restart`.
-The files live outside the repository, wherever Strata's data folder puts them. `jarvis setup` refuses a
+config; stop the server it starts), then `jarvisctl setup --run-config <its file>` and `jarvisctl restart`.
+The files live outside the repository, wherever Strata's data folder puts them. `jarvisctl setup` refuses a
 run config that names a file that is gone. The reference machine for every number below: RX 7900 XT
 (20 GB), 64 GB RAM, Strata 0.2.20 (engine 0.1.66), unless a row says otherwise.
 
@@ -84,15 +84,15 @@ any of these models.
   on, warns that greedy decoding repeats itself endlessly, and says lower thinking effort can cost more
   failed steps in long tool-using work. Coding mode sends no temperature by default (`coding.temperature =
   "model"`), and Strata before 0.2.22 keeps such a request greedy on a run config that drafts with MTP, as both
-  of the reference machine's do ([configuration](configuration.md#coding-coding-mode); `jarvis doctor`
+  of the reference machine's do ([configuration](configuration.md#coding-coding-mode); `jarvisctl doctor`
   warns), which fits the coder's runs that went on for 8,000 tokens. The reference machine sets
   `coding.temperature = 1.0`; whether 1.0 or a lower value suits this quantisation is not measured.
 - **To set it up:** `strata install -- --family coder --model IQ1_M --vision cpu --yes --no-start` downloads
   and prepares it without loading it (`--gguf-dir <folder>` for files already downloaded); `strata launch
   --family coder --model iq1_m` does the same and then serves it until stopped. Run the install outside any
   memory-limited scope: Strata sizes the model from the memory limit it sees, and under an 8 GB limit it set
-  this model up to read its experts from the disk. Then run `jarvis setup
-  --coding-run-config <the strata-<model>.json it wrote>`, and `jarvis model coding` to switch.
+  this model up to read its experts from the disk. Then run `jarvisctl setup
+  --coding-run-config <the strata-<model>.json it wrote>`, and `jarvisctl model coding` to switch.
 - **Run config on the reference machine:** Strata's defaults for a 20 GB card and 60 GB of RAM: a 128K
   context (Jarvis serves `coding.context`) and `--kv-resident 32768`, which keeps 32K of context cells on the
   card with the whole context also in pinned RAM (1.8 GB at 128K). A non-zero `coding.kv_resident` (or
@@ -139,7 +139,7 @@ template that checks the effort against a list of words, `packages/jarvis/src/ja
 `high` as its least, middle and most: Qwen4-35B-A3B's template names `low`, `high` and `xhigh`, so they go out
 as those three, where Strata's own map would send both `medium` and `high` as `high` and never `xhigh`. With
 another number of efforts they spread from the least to the most. A template that names none (Qwen3.8's), no
-run config or a remote Strata sends the words as they are. `jarvis doctor` says how they run. On Qwen4 the
+run config or a remote Strata sends the words as they are. `jarvisctl doctor` says how they run. On Qwen4 the
 template writes the effort as the first line of the system prompt at every effort, so each change of effort
 reads the whole prompt again unless Strata still holds that effort's copy.
 
@@ -1469,7 +1469,7 @@ A mixture-of-experts model keeps some experts on the card and the rest in RAM. O
 config starts from a routing profile (`--expert-profile`, Qwen3.8-Flash-Next), `strata.learn_experts`
 lets the engine save which experts Jarvis's own requests use (`~/.local/state/jarvis/strata-expert-profile-<model>.bin`, one per model,
 when it stops and every 10 minutes between requests) and start from them: those experts are on the card from
-the first request, instead of the ones Strata's generic profile ranks first. `jarvis setup` starts that file
+the first request, instead of the ones Strata's generic profile ranks first. `jarvisctl setup` starts that file
 from a copy of Strata's own profile, so Jarvis's profile names it from the start and never has to change.
 Verified on 2026-11-23: the engine saved it on exit and loaded it at the next start.
 
@@ -1506,7 +1506,7 @@ from it, none measured under load yet:
 
 ### Pictures
 
-- Strata's run config names the model's picture reader, and `jarvis doctor` hashes it. For Qwen3.6 it is
+- Strata's run config names the model's picture reader, and `jarvisctl doctor` hashes it. For Qwen3.6 it is
   `mmproj-F16.gguf` (899,283,584 bytes) from `unsloth/Qwen3.6-35B-A3B-MTP-GGUF` at revision
   `5bc3e238d916f48a861bac2f8a1990a0e9b7e98d`, Apache-2.0, sha256 `71f3cbc1…0f160`.
   Qwen3.8-Flash-Next's reader is `mmproj-Qwen3.8-Flash-Next-BF16.gguf` (907,543,008 bytes) from
@@ -1574,7 +1574,7 @@ schedule 3 (570), jarvis 2 (241), guides 1 (190). To raise the ceiling on purpos
 
 Memory while loaded, idle: about 38 GB of RAM and 7.3 GiB of VRAM at an 8,192-token context, no GPU or CPU
 use. VRAM grows by about 0.05 GiB per 1,000 tokens of context (the engine's `drm-memory-vram` in
-`/proc/<pid>/fdinfo`, measured on 2026-11-21 after each `jarvis restart`): 7.71 GiB at 16,384, 8.00 GiB at
+`/proc/<pid>/fdinfo`, measured on 2026-11-21 after each `jarvisctl restart`): 7.71 GiB at 16,384, 8.00 GiB at
 22,528 and 8.10 GiB at 24,576. The default, 24,576 (the owner's choice, slightly over 8 GiB), holds a full research request
 (`tests/test_app.py`) with room for Jarvis's limits to grow; 16,384 is the smallest that still holds
 one, if VRAM is tight. Speed at 16,384 to 22,528 tokens
@@ -1660,8 +1660,8 @@ the server had to read again. Older entries record wall time alone.
 
 What Jarvis gets ready ahead of a request, so the request does not wait for it:
 
-- **The model** loads when `jarvis run` starts and on `jarvis resume`, and at the wake word when it is not in
-  memory (after `jarvis unload` or the idle unload).
+- **The model** loads when `jarvisctl run` starts and on `jarvisctl resume`, and at the wake word when it is not in
+  memory (after `jarvisctl unload` or the idle unload).
 - **The prompt.** A model just loaded has read nothing, so the first request would read the whole system
   prompt and tool list: about 10,000 tokens by 2026-11-30 (2.0 to 4.3 s in Strata's log at about 6,000 tokens over
   four starts, 2026-11-23 to 2026-11-25; 5 to 8 s at today's size). After a load at start or on resume, Jarvis sends one call that starts like a request's first
@@ -1730,12 +1730,12 @@ daemon and never your Voxtype config or recordings. Each run is
   failed transcription from Jarvis's runs. For the `parakeet`, `cohere` and `gguf` engines a model given as a full
   path goes in that engine's own section (`[gguf] model = "…"`, plus the `architecture` the file's GGUF header
   names for `gguf`), where Voxtype reads it, and `--model` is left out. For `gguf` the section also takes
-  `threads` (`audio.transcribe_threads`) and, when `audio.transcribe_backend` is set, `gguf_backend`. `jarvis speech-test` writes
+  `threads` (`audio.transcribe_threads`) and, when `audio.transcribe_backend` is set, `gguf_backend`. `jarvisctl speech-test` writes
   `voxtype-speech-test.toml` instead, so trying another engine never changes a running Jarvis's settings. `-q` (errors only) keeps Voxtype's log lines out of the transcript. Whisper pads every clip to a 30 s window, so without the short window a
   two-second request costs as much as a long one; with it a short command took 0.29 s instead of 1.66 s
   (commit `d29d73e`, measured with `small.en`). Whisper.cpp also uses only 4 threads unless told otherwise.
 - **Model:** `audio.transcribe_model`, default `large-v3-turbo` (it was `small.en` when the measurements below were made); it must already be downloaded through Voxtype
-  (`voxtype setup model`), and `jarvis doctor` checks that it is. In that same measurement `small.en` took
+  (`voxtype setup model`), and `jarvisctl doctor` checks that it is. In that same measurement `small.en` took
   0.29 s on a short command against 0.49 s for `base.en`, and was more accurate. Measured again on 2026-11-24
   with 60 synthetic requests (20 requests naming artists, places and controls, three Kokoro voices, a simulated
   room, noise at 15 dB SNR), CPU build of Voxtype 1.3.0, with the live hint: the share whose key words came
@@ -1859,7 +1859,7 @@ the sentences before and after it can.
   `bm_george` (a name starting with `b` uses British English phonemes, otherwise American).
 - Files, under `<data_dir>/voices/kokoro/`: `kokoro-v1.0.onnx` and `voices-v1.0.bin` from the kokoro-onnx
   `model-files-v1.1` release. `uv run tools/get_models.py` fetches them and verifies their size and SHA-256.
-  `jarvis doctor` identifies the release by hash.
+  `jarvisctl doctor` identifies the release by hash.
 - Phonemes come from espeak-ng, whose library and data ship inside the `piper-tts` wheel, so the Piper package
   is installed and imported even when you use Kokoro. Raw espeak symbols are what the kokoro-onnx package feeds
   too. Kokoro was trained on the symbols of misaki, which rewrites espeak's (for example `eɪ` to `A`, `aɪ` to
@@ -1899,7 +1899,7 @@ the sentences before and after it can.
   `text_encoder.onnx` (28 MB), `vector_estimator.int8.onnx` (66 MB; if an FP32 `vector_estimator.onnx`
   is placed alongside it, `BlueTTS` automatically prefers it), `vocoder.onnx` (101 MB),
   `stats.npz`, `uncond.npz`, `vocab.json`, `tts.json`, `renikud_int8.onnx` (312 MB), and voice JSONs
-  under `voices/<name>.json` (0.29 MB each). `jarvis doctor` verifies the five ONNX files against the
+  under `voices/<name>.json` (0.29 MB each). `jarvisctl doctor` verifies the five ONNX files against the
   sha256 pins in `packages/jarvis-host/src/jarvis_host/models.py`.
 - Licences (checked 2026-12-06 against `notmax123/BlueV3-onnx/LICENSES.md` and `notmax123/RenikudPlus`):
   MIT for `duration_predictor_style.onnx`, `text_encoder.onnx`, `vector_estimator.int8.onnx` and
@@ -1942,7 +1942,7 @@ the sentences before and after it can.
   `bundle.json` (24 KB), `bos_before_voice.npy` (4 KB), `tokenizer.model` (59 KB),
   `text_conditioner.onnx` (16 MB), `flow_lm_main_int8.onnx` (76 MB), `flow_lm_flow.onnx` (39 MB),
   `mimi_decoder.onnx` (41 MB), and `mimi_encoder.onnx` (40 MB, used only during cloning).
-  `jarvis doctor` verifies the five ONNX files against `packages/jarvis-host/src/jarvis_host/models.py`. Local cloned voices
+  `jarvisctl doctor` verifies the five ONNX files against `packages/jarvis-host/src/jarvis_host/models.py`. Local cloned voices
   live as compact `float16` `.npz` files (about 0.3 MB each) registered under
   `[audio.pockettts.voices.<name>]`.
 - Licence (checked 2026-12-13 against `KevinAHM/pocket-tts-onnx/onnx/LICENSE`): **CC-BY-4.0** for
@@ -2031,8 +2031,8 @@ in the base voice and tries to reload the model after a short delay.
    about = "A low speaking voice"
    ```
 
-4. Run `jarvis voice` to see the entry. Run `jarvis voice rvc:example` to select it and
-   `jarvis doctor` to check its runtime and files. The voice service can switch to it by
+4. Run `jarvisctl voice` to see the entry. Run `jarvisctl voice rvc:example` to select it and
+   `jarvisctl doctor` to check its runtime and files. The voice service can switch to it by
    spoken request once it has loaded the catalogue. Select a Kokoro voice to stop conversion.
 
 If you tried the earlier RVC configuration from the feature branch, move `model`, `index`,
@@ -2082,8 +2082,8 @@ note against the note asked for, each song's length against the score's, and the
   with the right sha256 is not downloaded again, so the script can be run again to repair an install. The runner's
   files are unpacked to a new folder and checked against the 23 pinned files of the bundle (`SOULX_RUNNER` in
   `packages/jarvis-host/src/jarvis_host/models.py`, each read from the archive) before they replace the old folder. Before every song,
-  and in `jarvis doctor`, the bundle is checked again (regular files, no links, each size and sha256, the runner
-  executable) and the model's size; a bundle that fails sings with the speaking voice. `jarvis doctor` also
+  and in `jarvisctl doctor`, the bundle is checked again (regular files, no links, each size and sha256, the runner
+  executable) and the model's size; a bundle that fails sings with the speaking voice. `jarvisctl doctor` also
   hashes the model.
 - Licence: Apache-2.0 for the SoulX-Singer weights (model card and the GGUF repository's `LICENSE`, read
   2026-11-26), with the flow-matching part MIT (Amphion, `LICENSE.amphion`); audio.cpp is Apache-2.0 (its
@@ -2103,14 +2103,14 @@ note against the note asked for, each song's length against the score's, and the
 `uv run tools/get_models.py` fetches and verifies the default wake word from the LiveKit 2.1.3 release
 and Silero VAD from v6.2.3. It leaves a file at the destination untouched if it differs from the
 pin. Run it again to continue an interrupted download, or check the installed files with
-`jarvis doctor`.
+`jarvisctl doctor`.
 
 - **Wake word:** the LiveKit `hey_jarvis` model, run by `livekit-wakeword` 2.1.4 on CPU, at
   `<data_dir>/wake/hey_jarvis.onnx`. Threshold: `audio.wake_threshold`, or its own in
   `audio.wake_thresholds`. Licence: Apache-2.0 for the code (package metadata) and the weights (the wheel's
   `NOTICE`); the file is pinned to release 2.1.3 in `models.py`.
 - **More wake phrases (optional):** any model `livekit-wakeword train` makes (2.x, standard type), put at
-  `<data_dir>/wake/<name>.onnx` and named in `audio.wake_words` (`jarvis wake --words`). The default list
+  `<data_dir>/wake/<name>.onnx` and named in `audio.wake_words` (`jarvisctl wake --words`). The default list
   also names `yo_jarvis`, which you train yourself: Jarvis ships no trained phrase, and the doctor notes it
   as missing until you do or take it off the list. Training needs a CUDA GPU or an Apple silicon Mac and a
   LiveKit Cloud project for the generated speech; a model you trained matches no pinned release, so the
@@ -2176,7 +2176,7 @@ pin. Run it again to continue an interrupted download, or check the installed fi
   250 ms minimum is for cutting speech out of noise with no wake word. Tuning them on your voice is still to do;
   see [configuration.md](configuration.md).
 - Jarvis has no downloader yet: place the four files above (wake, VAD and the two Kokoro files) under
-  `data_dir` yourself. `jarvis doctor` names any that are missing.
+  `data_dir` yourself. `jarvisctl doctor` names any that are missing.
 
 ### Speaking over Jarvis
 

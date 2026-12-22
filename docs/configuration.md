@@ -81,7 +81,7 @@ to disable the model’s command tool in every permission mode.
 [`config.example.toml`](../config.example.toml) in the repository lists every key at its default, with no
 personal values: copy it to `~/.config/jarvis-host/config.toml` and change what you need. A missing config file
 means all defaults. An unknown key, an out-of-range value, a malformed file or a
-`schema_version` newer than this release reads is an error that names the file and key; `jarvis` exits
+`schema_version` newer than this release reads is an error that names the file and key; `jarvisctl` exits
 with status 2.
 
 A file from an older release still loads: Jarvis brings it up to the current `schema_version` as it reads
@@ -197,7 +197,7 @@ change, the setting stays saved and the command reports the failure.
 
 | Key in `[update]` | Default | What it does |
 |---|---|---|
-| `branch` | `main` | Release branch. The installed checkout must have this branch checked out, tracking the same branch on a named Git remote. |
+| `branch` | `dev` | Release branch. The installed checkout must have this branch checked out, tracking the same branch on a named Git remote. |
 | `auto` | `false` | Allows the automatic update timer to apply updates. Use `jarvisctl update --auto on` to create and enable it, or `jarvisctl update --auto off` to disable and remove it. |
 
 Run `jarvisctl update` to fetch and preview the release commits and file changes, and the version Jarvis would go from
@@ -453,8 +453,8 @@ and the normal audio and Spotify prerequisites on the client.
 
 2. On the client, run the command printed by setup. It forwards client loopback port `18080` to
    Strata, reads the key from the backend over SSH and runs
-   `jarvisctl setup --remote http://127.0.0.1:18080 --enable`. If your checkout uses `uv run jarvis`, use
-   it in place of `jarvis` in the printed command. You can append `--spotify-client-id` if the client
+   `jarvisctl setup --remote http://127.0.0.1:18080 --enable`. If your checkout uses `uv run jarvisctl`, use
+   it in place of `jarvisctl` in the printed command. You can append `--spotify-client-id` if the client
    still needs its ID.
 
 The SSH forward is a background `ssh -fNT` process: it ends at a reboot or logout and is not started
@@ -1699,7 +1699,7 @@ you accept that.
 ## The Omarchy bar plugin
 
 `omarchy-plugin/nectura.jarvis` is an Omarchy shell plugin: a bar icon that follows what Jarvis is doing as it
-happens, and a panel for everything you would otherwise type a `jarvis` command for. Omarchy's bar is part of
+happens, and a panel for everything you would otherwise type a `jarvisctl` command for. Omarchy's bar is part of
 `omarchy-shell` (Quickshell), and the plugin runs inside it.
 
 1. Link the plugin into Omarchy's plugin folder (use your clone's path), then put it on the bar:

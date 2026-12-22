@@ -14,8 +14,8 @@ The watch hashes the capture and asks the model only when the picture changed. A
 can also look for a freeze using the same capture and the process's state and CPU time.
 Each watch is bounded: it checks at most every 10
 seconds, ends after `for_min` minutes (at most 12 hours), and at most two run at once. A watch lives
-in the voice service's process (`jarvis run`) and ends with it; the other channels do not offer it.
-Checks are made only between requests, never while Jarvis speaks or is paused, and a check is
+in the voice service's process (`jarvisctl run`) and ends with it; the other channels do not offer
+it. Checks are made only between requests, never while Jarvis speaks or is paused, and a check is
 dropped when a request begins (`voice/` decides when). Times are the wall clock, which runs on
 through a suspend: a watch whose time passed while the PC slept ends at the first look after it.
 The time a freeze or a wait on a disk has lasted counts only awake time.

@@ -1,4 +1,4 @@
-"""`jarvis acp`: the Agent Client Protocol front end, driven by a fake client over pipes."""
+"""`jarvisctl acp`: the Agent Client Protocol front end, driven by a fake client over pipes."""
 
 import base64
 import io
@@ -273,7 +273,7 @@ def test_a_new_session_gets_an_id_and_an_agent_of_its_own() -> None:
 
 def test_a_session_that_cannot_start_says_why() -> None:
     def refuse(_session: str, _model: str = "") -> FakeAgent:
-        msg = "no Strata API key; run `jarvis setup`"
+        msg = "no Strata API key; run `jarvisctl setup`"
         raise StartError(msg)
 
     with Client() as client:
@@ -281,14 +281,14 @@ def test_a_session_that_cannot_start_says_why() -> None:
         answer = client.ask("session/new", {"cwd": "/", "mcpServers": []})
 
     assert answer["error"]["code"] == acp.INTERNAL_ERROR
-    assert "jarvis setup" in answer["error"]["message"]
+    assert "jarvisctl setup" in answer["error"]["message"]
 
 
 # A prompt
 
 
 class PlannedAgent(FakeAgent):
-    """A fake agent with a todo list, as the session agents of `jarvis acp` have."""
+    """A fake agent with a todo list, as the session agents of `jarvisctl acp` have."""
 
     def __init__(self, script: Callable[[str, Hooks, Sequence[Picture]], str]) -> None:
         super().__init__(script)

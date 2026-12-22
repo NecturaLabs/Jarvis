@@ -49,7 +49,7 @@ days from your report if that comes first. If a fix needs longer, we agree a dat
 
 ## Supported versions
 
-Jarvis has no tagged release yet: the current `main` and `dev` branches are supported. Once releases start, the
+Jarvis has no tagged release yet: only the current `dev` branch is supported. Once releases start, the
 latest release and `dev` are.
 
 ## Scope
@@ -124,8 +124,9 @@ refusal below says otherwise. What exists today and what is in scope:
   before it runs, a replaced file swapped for another of the same size included (inode, modification and
   change times); a replace keeps the old file's read and write permissions. Outside the workspace it never
   writes a hidden file, and it never makes one executable.
-- **The chat window** (`jarvis chat`) shows outside text, such as Spotify names and PC speech, as plain
-  characters only: control characters are removed and long text is cut (`activity.py`).
+- **Terminals** show outside text, such as Spotify names and PC speech, as plain characters: the host's live
+  log replaces control characters (`activity.py`) and the terminal client removes them
+  (`cli-rs/terminal/src/text.rs`).
 - **Policy.** Operations are typed with validated arguments and default deny; unknown operations are refused,
   and a tool the owner set to `deny` is never offered or run. At most `boundaries.max_actions` (30)
   side-effecting actions run in any 10 minutes, voice and chat together; only actions that run count. Every
@@ -142,6 +143,6 @@ refusal below says otherwise. What exists today and what is in scope:
   audio) to that folder, mode 0600, for debugging; leave it unset otherwise.
 
 Everything built is in scope, the web tools (search, page reading, the headless browser and the local SearXNG
-container), the PC operations, the chat window, `jarvis acp` and the plugins' skills included; `docs/plan.md`
-says what is built.
+container), the PC operations, Jarvis Web, the terminal client, `jarvisctl acp`, `jarvis acp` and the
+plugins' skills included; `docs/plan.md` says what is built.
 [AGENTS.md](AGENTS.md) ("Boundaries") lists the security-sensitive code.

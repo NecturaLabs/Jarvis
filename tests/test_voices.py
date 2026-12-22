@@ -1,4 +1,4 @@
-"""The voice catalogue: the English Kokoro voices Jarvis can speak with, and `jarvis voice`."""
+"""The voice catalogue: the English Kokoro voices Jarvis can speak with, and `jarvisctl voice`."""
 
 import json
 from pathlib import Path
@@ -112,7 +112,7 @@ def test_voice_refuses_a_name_it_does_not_list(
 
     assert main(["voice", "nobody"]) == 2
 
-    assert "`jarvis voice` lists them" in capsys.readouterr().err
+    assert "`jarvisctl voice` lists them" in capsys.readouterr().err
     assert config.load().audio.voice == "kokoro:af_heart"
 
 
@@ -266,7 +266,7 @@ class _Speaker:
 
 
 def _loads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
-    """Fake the voice loading in `jarvis run`; return (voice, speed) per load."""
+    """Fake the voice loading in `jarvisctl run`; return (voice, speed) per load."""
     loaded: list[tuple[str, float]] = []
 
     def load(running: config.Config, chosen: voices.Voice, cancelled: object) -> tuple[str, None]:
@@ -295,7 +295,7 @@ def test_a_voice_switched_after_a_speed_change_keeps_that_speed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     loaded = _loads(monkeypatch)
-    running = config.Config()  # as `jarvis run` started: speed 1
+    running = config.Config()  # as `jarvisctl run` started: speed 1
     config.save(
         running.model_copy(update={"audio": running.audio.model_copy(update={"speech_speed": 2.0})})
     )

@@ -92,9 +92,9 @@ Keep the archives out of the public installer.
 
 ## Verify the editor client
 
-Run `uv run pytest -q -m "not local" tests/test_client_acp.py`. The pipe test
-uses the installed interpreter with an isolated home and an offline gateway.
-For the native client, start `jarvis acp` in a disposable profile. Keep stdin open
+Run `cargo test --locked --test runtime` in `cli-rs`. Its ACP tests start `jarvis acp`
+over real pipes with an isolated home and an offline gateway.
+For a manual check, start `jarvis acp` in a disposable profile. Keep stdin open
 until the prompt response arrives. EOF cancels work, including pending approvals.
 Compare effort names at the client boundary before the gateway maps them to
 the served template. To check the mapping, run
@@ -145,16 +145,16 @@ workflow artifacts with `--client-dir`. Never use the disposable distribution te
 
 ### Check cancellation
 
-Run the following test on Python 3.14 with thread context inheritance enabled.
-Only the request thread should receive the cancellation callback.
+Run the cancellation tests of the client and the gateway.
 
 ```sh
-uv run python -X thread_inherit_context=1 -m pytest -q tests/test_client_reliability.py -k reader_cannot_inherit
+(cd cli-rs && cargo test --locked --workspace cancel)
+uv run pytest -q -m "not local" tests/test_webchat_gateway.py tests/test_webchat_listen.py -k cancel
 ```
 
 ### Compare CLI builds
 
-1. Pin the installed wheel, engine, weights, context, effort, deadlines and
+1. Pin the installed build, engine, weights, context, effort, deadlines and
    tool limits. Check the delivered task text against the enforced time limit.
    Stop before inference if they disagree. Disable unavailable operations in
    the isolated client configuration.

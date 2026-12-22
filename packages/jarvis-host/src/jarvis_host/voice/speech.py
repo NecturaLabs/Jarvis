@@ -207,7 +207,7 @@ class VoiceSpeech(VoiceWatch):
     def _play(self, sound: Sound) -> None:
         """Queue a sound an operation made (a song) after the reply's words (the `play` hook).
 
-        It plays like speech: spoken over with the wake word, ended by `jarvis hush`, and not
+        It plays like speech: spoken over with the wake word, ended by `jarvisctl hush`, and not
         played at all while paused or after a hush.
         """
         if self._silent():
@@ -242,7 +242,7 @@ class VoiceSpeech(VoiceWatch):
         self._said_nothing = True
 
     def hush(self) -> None:
-        """Stop speaking now (`jarvis hush`, from another thread).
+        """Stop speaking now (`jarvisctl hush`, from another thread).
 
         The request in flight carries on but says nothing more; the next one speaks again. The
         songs a chat handed over and the loop has yet to play are dropped. The loop's state is left

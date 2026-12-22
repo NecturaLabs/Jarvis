@@ -1,4 +1,4 @@
-"""`jarvis archive` and `jarvis forget`: what Jarvis kept, exported or deleted."""
+"""`jarvisctl archive` and `jarvisctl forget`: what Jarvis kept, exported or deleted."""
 
 import os
 import sys
@@ -64,7 +64,7 @@ def cmd_forget(_args: argparse.Namespace) -> int:
 
 def _forget_blocked(*, voice_held: bool) -> str | None:
     """Return why nothing may be forgotten now (something of Jarvis runs), or None."""
-    stop = "stop Jarvis first (`jarvis stop`, and close any `jarvis ask` or `jarvis acp`)"
+    stop = "stop Jarvis first (`jarvisctl stop`, and close any `jarvisctl -p` or `jarvisctl acp`)"
     if voice_held or unit_state(JARVIS_UNIT) in RUNNING:
         return f"{stop}; the voice service would write it all again."
     if unit_state(STRATA_UNIT) in RUNNING:
@@ -76,7 +76,7 @@ def _forget_blocked(*, voice_held: bool) -> str | None:
 
 
 def _forget_everything() -> int:
-    """Say what `jarvis forget --everything` deletes, ask for the confirmation and delete it."""
+    """Say what `jarvisctl forget --everything` deletes, ask for the confirmation and delete it."""
     found = privacy.present()
     if not found:
         print("Nothing is kept: there is nothing to forget.")

@@ -3,7 +3,7 @@
 In the normal mode Jarvis serves `strata.run_config` with the limits of `[agent]` and `[chat]`. In
 coding mode it serves `strata.coding_run_config` (when one is set), with `[coding.chat]` laid over
 `[chat]` and `[coding.voice]` over `[agent]`. The mode is kept in a small state file every Jarvis
-process reads, so the voice service, a chat window and `jarvis model` agree on it.
+process reads, so the voice service, a chat window and `jarvisctl model` agree on it.
 
 One model server runs, with one profile, so one model is in memory at a time: a switch that
 changes the profile restarts the server, which ends the old engine before the new one starts.
@@ -252,8 +252,8 @@ def idle_too_long(config: Config, now: float | None = None) -> bool:
 def locked() -> Generator[None]:
     """Hold the mode's lock while the model server's files are written or it is restarted.
 
-    `jarvis setup` and `jarvis restart` hold it, so neither writes the files in the middle of a
-    switch, and no switch begins in the middle of theirs.
+    `jarvisctl setup` and `jarvisctl restart` hold it, so neither writes the files in the middle of
+    a switch, and no switch begins in the middle of theirs.
     """
     with _locked():
         yield
@@ -274,7 +274,7 @@ def locked_if_free() -> Generator[bool]:
 def nobody_answering() -> Generator[bool]:
     """Keep requests from beginning while held; yield False when one is in flight already.
 
-    For a restart of the model server outside a switch (`jarvis restart`), which would cut a
+    For a restart of the model server outside a switch (`jarvisctl restart`), which would cut a
     request's model call like a switch does.
     """
     with _nobody_answering() as free:
@@ -312,7 +312,7 @@ class Answering:
     """One process's mark that it is answering a request, for as long as it is held.
 
     A switch restarts the model server, which would cut the model call of a request in flight in
-    any Jarvis process: the voice service, a chat window, `jarvis ask`. Each holds this mark (a
+    any Jarvis process: the voice service, a chat window, `jarvisctl -p`. Each holds this mark (a
     shared lock on one small file) through its request, and a switch is made only while nobody
     holds one. A request that begins during a switch waits here until the model server is back.
     """
@@ -762,7 +762,7 @@ class Switcher:
     def _write(self, to: Mode, before: tuple[str | None, str | None]) -> bool:
         """Write the model server's profile and unit for `to`; return whether either changed.
 
-        Before `jarvis setup` has written the unit there is no model server to change.
+        Before `jarvisctl setup` has written the unit there is no model server to change.
         """
         config = effective(self._config, to)
         profile = services.strata_profile(config)  # refuses a run config that cannot be served

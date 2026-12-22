@@ -647,7 +647,7 @@ def test_the_model_client_follows_the_strata_port(monkeypatch: pytest.MonkeyPatc
         seen.append(model.base_url)
         return SimpleNamespace(status=lambda: "unloaded")
 
-    monkeypatch.setattr(app, "StrataModel", fake_model)  # the client `jarvis status` builds
+    monkeypatch.setattr(app, "StrataModel", fake_model)  # the client `jarvisctl status` builds
 
     assert main(["status"]) == 0
     assert seen == ["http://127.0.0.1:9100/v1"]
@@ -669,13 +669,13 @@ def _cannot_say(_engine: str) -> frozenset[str] | None:
 
 @pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - every doctor run asks systemd
 def user_manager_without_a_memlock_answer(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`jarvis doctor` asks systemd for the user manager's lock limit; here it has no answer."""
+    """`jarvisctl doctor` asks systemd for the user manager's lock limit; here it has no answer."""
     monkeypatch.setattr(cli_doctor, "_user_memlock_limit", lambda: "")
 
 
 @pytest.fixture
 def voxtype_lists_no_models(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`jarvis doctor` asks Voxtype for its models; here it cannot say, so the doctor falls back
+    """`jarvisctl doctor` asks Voxtype for its models; here it cannot say, so the doctor falls back
     to the file check (tests of the Voxtype answer patch it themselves)."""
     monkeypatch.setattr(audio_module, "installed_models", _cannot_say)
 
@@ -766,8 +766,8 @@ def test_doctor_recommends_t3_code_where_missing_and_says_how_to_add_jarvis_wher
 
     (Path.home() / ".t3").mkdir()
 
-    def which(_name: str) -> str:
-        return "/opt/bin/jarvis"
+    def which(name: str) -> str:
+        return f"/opt/bin/{name}"
 
     monkeypatch.setattr(cli_doctor.shutil, "which", which)
     cli.main(["doctor"])
@@ -777,7 +777,7 @@ def test_doctor_recommends_t3_code_where_missing_and_says_how_to_add_jarvis_wher
     assert said[0].startswith("note ")
     assert "not installed" not in said[0]
     assert "Local ACP command" in said[0]
-    assert "/opt/bin/jarvis" in said[0]
+    assert "/opt/bin/jarvisctl " in said[0]
     assert "and the argument acp;" in said[0]
     assert said[0].rstrip().endswith("it lists the normal and coding modes as models")
 
@@ -942,7 +942,7 @@ class _Said:
 
 @dataclass
 class _Acp:
-    """`jarvis acp` with the built agent, the model switch and the serve loop replaced."""
+    """`jarvisctl acp` with the built agent, the model switch and the serve loop replaced."""
 
     built: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
     configs: list[config.Config] = field(default_factory=list[config.Config])
@@ -1180,7 +1180,7 @@ def test_acp_coding_loads_the_coding_model_once_before_the_first_request_and_say
 def test_acp_coding_switches_back_to_coding_when_the_server_was_moved_to_another_mode(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # `jarvis model normal`, or coding mode's idle return, moves the shared server off the coding
+    # `jarvisctl model normal`, or coding mode's idle return, moves the shared server off the coding
     # model: a later request must not be answered by it as if it were the coding model.
     _own_coding_model(tmp_path)
     acp = _Acp()
@@ -1804,7 +1804,7 @@ def test_setup_writes_the_config_profile_and_units_under_the_home(
     assert (home / "config" / "jarvis-host" / "strata-profile.json").is_file()
     assert (home / "state" / "jarvis-host" / "strata.env").is_file()
     assert calls == [["systemctl", "--user", "daemon-reload"]]
-    assert "next: jarvis spotify-login" in capsys.readouterr().out
+    assert "next: jarvisctl spotify-login" in capsys.readouterr().out
 
 
 def test_setup_starts_each_modes_learned_expert_profile(
@@ -2031,7 +2031,7 @@ def test_doctor_without_a_spotify_login_fails_that_line(
 
 def test_an_acp_session_hands_its_todo_list_to_the_plan_it_shows() -> None:
     ensure_api_key(paths.strata_key_file())
-    session = cli_frontends._NormalSession(config.Config(), "s1")  # what jarvis acp makes
+    session = cli_frontends._NormalSession(config.Config(), "s1")  # what jarvisctl acp makes
     seen: list[tuple[str, ...]] = []
     session.follow_plan(lambda items: seen.append(tuple(item.content for item in items)))
     todo = session._agent._registry.get("todo_write")  # the tool the model calls
@@ -2048,8 +2048,8 @@ def test_t3_code_sessions_are_not_kept_when_the_chat_keeps_no_archive() -> None:
     kept.mkdir(parents=True)
     (kept / "jarvis-0123456789ab.json").write_text("{}", encoding="utf-8")
 
-    assert cli_frontends._acp_store(50) == kept  # the store jarvis acp is given
-    assert cli_frontends._acp_store(0) is None  # the store jarvis acp is given
+    assert cli_frontends._acp_store(50) == kept  # the store jarvisctl acp is given
+    assert cli_frontends._acp_store(0) is None  # the store jarvisctl acp is given
     # what an earlier setting kept is deleted; only the time it was forgotten stays
     assert [p.name for p in kept.iterdir()] == [acpstore.FORGOTTEN]
 
@@ -3065,7 +3065,7 @@ def test_restart_leaves_a_running_strata_alone_when_nothing_changed(
 def test_restart_writes_a_context_changed_in_the_config_to_strata_and_restarts_it(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Regression: only `jarvis setup` wrote Strata's profile, so a context changed in the config
+    # Regression: only `jarvisctl setup` wrote Strata's profile, so a context changed in the config
     # never reached the server, which kept its old window while Jarvis planned for the new one.
     run = engine_run_config(home)
     install_engine(home / "data")
@@ -3220,7 +3220,7 @@ def test_start_clears_a_failed_state_before_starting_both_units(
 
 def test_start_resets_only_a_unit_that_failed(monkeypatch: pytest.MonkeyPatch) -> None:
     # Regression: `reset-failed` on a stopped unit systemd had unloaded printed
-    # "Unit jarvis.service not loaded" on every `jarvis start`.
+    # "Unit jarvis.service not loaded" on every `jarvisctl start`.
     calls: list[tuple[str, ...]] = []
 
     def systemctl(*args: str) -> int:
@@ -3366,7 +3366,7 @@ def test_a_systemctl_call_that_hangs_is_given_up(
 def test_doctor_points_an_unreachable_strata_at_jarvis_start(
     home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # No Strata key here, so the server counts as unreachable. `jarvis start` also clears a start
+    # No Strata key here, so the server counts as unreachable. `jarvisctl start` also clears a start
     # limit, which a bare `systemctl --user start` would be refused by.
     _doctor_config(home / "models")
 
@@ -3374,7 +3374,7 @@ def test_doctor_points_an_unreachable_strata_at_jarvis_start(
 
     line = next(shown for shown in _doctor_lines(capsys) if "Strata server" in shown)
     assert line.startswith("FAIL")
-    assert line.endswith("-> jarvis start (it clears a start limit first)")
+    assert line.endswith("-> jarvisctl start (it clears a start limit first)")
 
 
 def _terminal() -> io.StringIO:
@@ -3541,7 +3541,7 @@ def test_no_arguments_names_the_units_in_plain_words_and_points_at_help(
 
     assert lines[0] == "jarvis: stopped   model server: stopped"
     assert not any(line.startswith("commands:") for line in lines)
-    assert "All commands: jarvis help" in lines
+    assert "All commands: jarvisctl help" in lines
 
 
 def test_setup_without_a_run_config_saves_the_config_and_says_what_comes_next(
@@ -3904,7 +3904,7 @@ def test_a_speech_test_will_not_record_while_jarvis_is_listening(
 
     assert main(["speech-test", "record", "--dir", str(home / "set")]) == 1
 
-    assert "jarvis pause" in capsys.readouterr().err
+    assert "jarvisctl pause" in capsys.readouterr().err
     assert not opened
 
 
@@ -4121,7 +4121,7 @@ def test_doctor_notes_a_spotify_login_without_the_playlist_permissions(
     ]
 
     assert len(notes) == 1
-    assert "jarvis spotify-login" in notes[0]
+    assert "jarvisctl spotify-login" in notes[0]
 
 
 @pytest.mark.parametrize("changes", [False, True])
@@ -4746,7 +4746,7 @@ def test_a_command_whose_settings_save_times_out_says_so_without_a_traceback(
     assert "stayed locked" in capsys.readouterr().err
 
 
-# --- jarvis forget ----------------------------------------------------------------------------
+# --- jarvisctl forget ----------------------------------------------------------------------------
 
 
 def _typed(monkeypatch: pytest.MonkeyPatch, *answers: str) -> list[str]:
@@ -4892,7 +4892,7 @@ def test_forget_is_refused_while_a_foreground_jarvis_run_holds_the_voice_lock(
 def test_forget_is_refused_while_a_request_is_being_answered(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # A `jarvis ask`, a `jarvis acp` request, a chat or a voice one holds this mark.
+    # A `jarvisctl -p`, a `jarvisctl acp` request, a chat or a voice one holds this mark.
     conversation, _ = _keep_something()
     _stopped(monkeypatch)
     asked = _typed(monkeypatch, "forget everything")

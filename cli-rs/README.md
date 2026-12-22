@@ -38,8 +38,8 @@ have no live update site.
 
 Start in a disposable project and profile. With a configured gateway, interactive chat prompts for device sign-in on first use. Run `jarvis-rs login` to switch accounts,
 `jarvis-rs` for chat, `jarvis-rs -p "your request"` for a single turn or
-`jarvis-rs acp` from an editor. The client keeps the settings, trust and sessions of the
-retired Python CLI.
+`jarvis-rs acp` from an editor. Settings, trust and sessions saved by the retired Python
+CLI carry over.
 
 The [terminal](terminal/README.md) keeps chat on a temporary screen and
 prints the transcript on exit. A line-based reader is also available.

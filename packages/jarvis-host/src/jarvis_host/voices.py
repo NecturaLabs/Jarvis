@@ -1,4 +1,4 @@
-"""The voices Jarvis can speak with, each with a short description (`jarvis voice`).
+"""The voices Jarvis can speak with, each with a short description (`jarvisctl voice`).
 
 The catalogue is the Kokoro voices below plus the owner's RVC voices (`[audio.rvc.voices]`,
 `jarvis_host.rvc`), each an RVC model that converts a Kokoro or Piper voice's speech.
@@ -7,7 +7,7 @@ Jarvis reads text with American English sounds for an `a*` voice and British (RP
 one (`kokoro.py`), so only those 28 voices of Kokoro's voice file are listed; the others are
 voices for other languages and sound wrong with English sounds. The grade is the voice's overall
 grade in Kokoro's own VOICES.md (how much and how good its training audio was), shown only in
-`jarvis voice`; the description says what it sounds like, from listeners' write-ups, and says
+`jarvisctl voice`; the description says what it sounds like, from listeners' write-ups, and says
 nothing about grades. The model and the owner know a voice by its plain name ("Heart").
 
 The voices speak at levels up to 8 dB apart, so each has a gain that brings its speech to the
@@ -70,7 +70,7 @@ class Voice:
 
     @property
     def choice(self) -> str:
-        """The name `set_voice` and `jarvis voice` take: a Kokoro id, or `rvc:<name>`."""
+        """The name `set_voice` and `jarvisctl voice` take: a Kokoro id, or `rvc:<name>`."""
         return self.id if self.prefix == KOKORO else self.setting
 
     @property

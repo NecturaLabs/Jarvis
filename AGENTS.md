@@ -41,7 +41,7 @@ The build plan and its decisions are in `docs/plan.md`; read it before changing 
 - Voxtype is driven only through these commands: `voxtype transcribe` (with `-q`, `-c <Jarvis's own
   file>`, `--model`, `--engine`, `--initial-prompt`), `voxtype status --format json` (also with
   `--follow --extended`, one long-lived reader instead of polling), and, in
-  `jarvis doctor`, `voxtype info models --json --engine …` (owner's decision, 2026-11-22, #34). The
+  `jarvisctl doctor`, `voxtype info models --json --engine …` (owner's decision, 2026-11-22, #34). The
   daemon's `record start --file …` and `record stop --wait --json` are its contract if that path is ever
   built. A new Voxtype command needs the owner's yes. Never edit `~/.config/voxtype/` and never stop a
   recording Jarvis did not start.
@@ -51,7 +51,7 @@ The build plan and its decisions are in `docs/plan.md`; read it before changing 
   `providerInstances`.
 - Strata serves only Jarvis. Its model lives outside the repository, named by Strata's own run config
   (`strata.run_config`); nothing model-specific is hardcoded in Jarvis. Health
-  checks never generate tokens. The local model is loaded when `jarvis run` starts and stays loaded (the owner's
+  checks never generate tokens. The local model is loaded when `jarvisctl run` starts and stays loaded (the owner's
   choice): it may hold RAM and VRAM, but must use no GPU or CPU while idle, and Jarvis runs beside games.
 - Jarvis runs locally and is free to use and maintain. Strata may run on the owner's own machine on
   their network. No hosted model backend or paid API. Voice activation stays on this PC, and speech-to-text on the
@@ -62,7 +62,7 @@ The build plan and its decisions are in `docs/plan.md`; read it before changing 
   speech (ADR 0062). By default it asks before running a shell command. CI checks that the client carries
   no host commands, host modules or private wake models.
 - Jarvis speaks its replies and announcements. Announcements (reminders, watch alerts) also go to open
-  text front ends: the chat window, and T3 Code through `jarvis acp`. No desktop notifications.
+  text front ends: the chat window, and T3 Code through `jarvisctl acp`. No desktop notifications.
 - Never hardcode spoken commands: the owner says whatever is on their mind, so the model decides what a
   request means. Add a typed tool with a clear description, never a new shortcut phrasing or keyword list.
 
@@ -89,9 +89,10 @@ These hold on the maintainer's machine; elsewhere, use your own folders and keep
   pull request text and changed docs get `jarvis-slop-check`.
 - Docs and `CHANGELOG.md` change in the same commit as the behaviour; `docs/README.md` says which docs are kept true.
 - Recipes: the `add-operation` skill for anything Jarvis can do, `add-dependency-or-voice` before adding a package,
-  model or voice, `run-silent` before any `jarvis` command other than `--help`, `doctor` or `status` (it lists
-  which ones act on the owner's setup), `jarvis-cli` to read a command's answer (`--agent`, one JSON line) or change
-  what one prints, `merge-to-dev` to land a reviewed branch, `audit-log-review` to read the audit log for
+  model or voice, `run-silent` before the `jarvis` client or any `jarvisctl` command other than `--help`,
+  `doctor` or `status` (it lists which ones act on the owner's setup), `jarvis-cli` to read a command's answer
+  (`--agent`, one JSON line) or change what one prints, `merge-to-dev` to land a reviewed branch,
+  `audit-log-review` to read the audit log for
   numbers, `release` when the owner asks for one, `add-adr` to record a decision, `split-module` to break up a
   large module, `run-benchmarks` before any benchmark run, `safe-model-bench` before any second Strata server.
   Skills live in `.claude/skills/` with a byte-identical copy in `.agents/skills/`, and agents in `.claude/agents/` with a Codex copy in `.codex/agents/`; change both together.

@@ -1,4 +1,4 @@
-"""The microphone through `pw-record`, letting go of it for `jarvis pause`, and its mute."""
+"""The microphone through `pw-record`, letting go of it for `jarvisctl pause`, and its mute."""
 
 import contextlib
 import logging
@@ -77,7 +77,7 @@ class Microphone:
             AudioError: the capture tool could not be started.
         """
         cmd = self._command or pw_record_command(self._source)
-        # Each capture has its own end: a capture stopped earlier (`jarvis pause`) that finishes
+        # Each capture has its own end: a capture stopped earlier (`jarvisctl pause`) that finishes
         # reading after a new one started must not end the new one.
         ended = threading.Event()
         try:
@@ -166,7 +166,7 @@ class Microphone:
 
 
 class MicPausedError(AudioError):
-    """The microphone was let go by `jarvis pause`; frames come again after `resume`."""
+    """The microphone was let go by `jarvisctl pause`; frames come again after `resume`."""
 
 
 class _Capture(Protocol):
@@ -183,7 +183,7 @@ def _wait(event: threading.Event, seconds: float) -> bool:
 
 
 class PausableMic:
-    """A `Microphone` that `jarvis pause` can let go of (its capture ends) and `resume` reopen.
+    """A `Microphone` that `jarvisctl pause` can let go of (its capture ends) and `resume` reopen.
 
     A frames reader open at a pause raises `MicPausedError` at its next frame, and one opened while
     paused raises it at once, so a request that was listening or about to ends; the loop then

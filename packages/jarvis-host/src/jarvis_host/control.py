@@ -1,6 +1,6 @@
-"""The control socket: `jarvis status`, `pause`, `resume`, `hush` and the mutes reach Jarvis.
+"""The control socket: `jarvisctl status`, `pause`, `resume`, `hush` and the mutes reach Jarvis.
 
-`jarvis run` serves a Unix socket in `$XDG_RUNTIME_DIR/jarvis/` (folder 0700, socket 0600) and
+`jarvisctl run` serves a Unix socket in `$XDG_RUNTIME_DIR/jarvis/` (folder 0700, socket 0600) and
 answers only processes of the same user (`SO_PEERCRED`). Each connection carries one JSON line
 (`{"command": "status"}`) and gets one JSON line back. The socket does nothing while nobody
 connects: its thread sleeps in `accept`.
@@ -22,7 +22,7 @@ its oldest lines (a `{"dropped": n}` line says how many) and never slows the voi
 `play_song` is the one request that names a file: the chat window renders a song into the songs
 folder of Jarvis's state folder (`jarvis_host.sing.handover`) and asks the voice service to play it
 (`{"command": "play_song", "path": "...", "stops": N}`), so one process plays all the audio and
-the wake word, `jarvis hush` and a pause stop the song as they stop a reply. The service reads
+the wake word, `jarvisctl hush` and a pause stop the song as they stop a reply. The service reads
 only a file of that folder it can check (`handover.take`), removes it and queues the song for the
 voice loop; the reply says how often the singing was stopped (`stops`), which the chat sends with
 its next verse so a request the owner stopped is refused it. The same same-user rule applies.
@@ -427,7 +427,7 @@ class Controls:
     def after_sleep(self) -> None:
         """After a suspend: check the model server, and load the model again if its load failed.
 
-        A model that is unloaded stays so (`jarvis unload` before a game, or the idle unload),
+        A model that is unloaded stays so (`jarvisctl unload` before a game, or the idle unload),
         and so does a paused one. Called on the voice loop's thread; the check runs in the
         background.
         """

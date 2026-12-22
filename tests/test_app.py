@@ -1149,7 +1149,7 @@ def test_the_voice_prompt_says_pc_audio_cannot_be_heard_while_listening_is_off()
 
     assert "You do not hear the PC's own audio" in prompt
     assert "turn that on in the chat window's settings" in prompt
-    assert "jarvis pc-audio on" not in prompt
+    assert "jarvisctl pc-audio on" not in prompt
     assert "pc_audio_listen" not in prompt
 
 
@@ -1339,7 +1339,7 @@ def test_a_setting_for_pc_audio_listen_is_known_while_pc_audio_is_off() -> None:
 
 
 def test_the_screen_watch_tools_are_offered_only_with_the_voice_services_watch() -> None:
-    # A watch lives in the voice service's process: `jarvis ask` and the chat build none.
+    # A watch lives in the voice service's process: `jarvisctl -p` and the chat build none.
     ensure_api_key(strata_key_file())
     config = Config()
     names = ("pc_watch", "pc_watches", "pc_watch_stop")
@@ -1353,7 +1353,7 @@ def test_the_screen_watch_tools_are_offered_only_with_the_voice_services_watch()
     assert all(without.get(name) is None for name in names)
     assert all(within.get(name) is not None for name in names)
     assert build(config).watch is not None
-    assert build(config, via=VOICE_VIA).watch is not None  # as `jarvis run` builds it
+    assert build(config, via=VOICE_VIA).watch is not None  # as `jarvisctl run` builds it
     assert build(config, via="ask").watch is None
     assert build(config, via="chat").watch is None
 
