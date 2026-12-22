@@ -8,11 +8,13 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
+from jarvis import contract
+
 if TYPE_CHECKING:
     import sqlite3
     from contextlib import AbstractContextManager
 
-SESSION_AGE: Final = 14 * 86_400
+SESSION_AGE: Final[int] = contract.LIMITS["session"]["age_s"]
 # The first match names the browser: most of them also claim to be Chrome or Safari.
 _BROWSERS = (
     ("Edg", "Edge"),

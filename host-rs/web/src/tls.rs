@@ -37,6 +37,7 @@ use crate::{
     head::ReplyHead,
     link::Certificate,
     plain::{self, STALL},
+    quic,
     streams::{self, Answer, Body, Fault},
 };
 
@@ -293,30 +294,38 @@ pub async fn accept_quic(endpoint: quinn::Endpoint, door: Arc<Door>) {
     }
 }
 
-type Http3Connection = h3::server::Connection<h3_quinn::Connection, Bytes>;
-type Http3Send = h3::server::RequestStream<h3_quinn::SendStream<Bytes>, Bytes>;
-type Http3Receive = h3::server::RequestStream<h3_quinn::RecvStream, Bytes>;
+type Http3Connection = h3::server::Connection<quic::Connection, Bytes>;
+type Http3Send = h3::server::RequestStream<quic::Sending<Bytes>, Bytes>;
+type Http3Receive = h3::server::RequestStream<quic::Receiving, Bytes>;
 
 async fn http3(
     client: quinn::Connection,
     door: Arc<Door>,
 ) -> Result<(), h3::error::ConnectionError> {
+    let (client, stops) = quic::Connection::new(client);
     let mut connection: Http3Connection = h3::server::builder()
         .max_field_section_size(LARGEST_HEADERS.into())
         .send_grease(false)
-        .build(h3_quinn::Connection::new(client))
+        .build(client)
         .await?;
     let slots = Arc::new(Semaphore::new(STREAMS as usize));
     let mut requests = JoinSet::new();
     while let Some(request) = connection.accept().await? {
-        let (door, slots) = (Arc::clone(&door), Arc::clone(&slots));
+        let (door, slots, stops) = (Arc::clone(&door), Arc::clone(&slots), stops.clone());
         requests.spawn(async move {
             let asked = timeout(REQUEST_HEAD, request.resolve_request()).await;
             let Ok(Ok((request, stream))) = asked else {
                 return;
             };
             let (send, receive) = stream.split();
-            let mut answer = Http3Answer(send);
+            let Some(stop) = stops.take(send.send_id()) else {
+                return;
+            };
+            let mut answer = Http3Answer {
+                stream: send,
+                stop,
+                stopped: false,
+            };
             let Ok(_slot) = slots.try_acquire() else {
                 let full = ReplyHead::empty(http::StatusCode::SERVICE_UNAVAILABLE);
                 let _ = answer.head(full, true).await;
@@ -339,36 +348,50 @@ impl Body for Http3Body {
     }
 }
 
-struct Http3Answer(Http3Send);
+struct Http3Answer {
+    stream: Http3Send,
+    stop: quic::Stop,
+    stopped: bool,
+}
 
 impl Answer for Http3Answer {
     async fn head(&mut self, reply: ReplyHead, last: bool) -> io::Result<()> {
-        let sent = self.0.send_response(response(reply)).await;
+        let sent = self.stream.send_response(response(reply)).await;
         sent.map_err(io::Error::other)?;
         if last { self.end().await } else { Ok(()) }
     }
 
     async fn piece(&mut self, piece: Bytes) -> io::Result<()> {
-        let sent = timeout(STALL, self.0.send_data(piece)).await?;
-        sent.map_err(io::Error::other)
+        if self.stopped {
+            return Err(io::ErrorKind::ConnectionReset.into());
+        }
+        tokio::select! {
+            sent = timeout(STALL, self.stream.send_data(piece)) => sent?.map_err(io::Error::other),
+            () = &mut self.stop => {
+                self.stopped = true;
+                Err(io::ErrorKind::ConnectionReset.into())
+            }
+        }
     }
 
     async fn end(&mut self) -> io::Result<()> {
-        timeout(STALL, self.0.finish())
+        timeout(STALL, self.stream.finish())
             .await?
             .map_err(io::Error::other)
     }
 
     fn cut(&mut self, whose: Fault) {
-        self.0.stop_stream(match whose {
+        self.stream.stop_stream(match whose {
             Fault::Client => Code::H3_MESSAGE_ERROR,
             Fault::Server => Code::H3_INTERNAL_ERROR,
         });
     }
 
-    /// The library tells only at the next piece that the client stopped the reply.
     async fn unwanted(&mut self) {
-        std::future::pending().await
+        if !self.stopped {
+            (&mut self.stop).await;
+            self.stopped = true;
+        }
     }
 }
 

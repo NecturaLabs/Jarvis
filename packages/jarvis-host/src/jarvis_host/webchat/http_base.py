@@ -50,6 +50,11 @@ class HttpHandler(BaseHTTPRequestHandler):
         return cast("Server", self.server).site
 
     @override
+    def parse_request(self) -> bool:
+        """End a request that names no HTTP version: it has no headers, so no site address."""
+        return super().parse_request() and self.request_version != "HTTP/0.9"
+
+    @override
     def log_message(self, format: str, *args: object) -> None:
         """Keep browser URLs and OAuth query strings out of service logs."""
 

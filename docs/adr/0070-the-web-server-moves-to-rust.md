@@ -39,9 +39,22 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   and from a host of the site. Over HTTP/1.1 it passes on every other request byte for byte, so the
   Python server's answer to a strange one cannot change. HTTP/2 and HTTP/3 requests become
   HTTP/1.1 with the checks `webchat/transport.py` makes.
+- The program answers for accounts: signing people and computers in and out, consent, settings, devices,
+  usage, and the owner's access and accounts pages. A `POST` is taken only with a plain JSON body and,
+  except for the computers' own `/device/` paths, an exact site origin. When the program meets anything it
+  does not read exactly as Python does, a damaged file or a busy database, it hands on the same bytes, as
+  long as nothing has changed. If a request fails after a change, its connection ends without an answer, as
+  in the Python server.
+- The program asks Google and Discord who someone is itself. It gets their addresses and each app's client
+  secret in the first message over the private socket pair, never in its arguments or environment.
 - For each request it hands on, the program sends the Python server one end of a new socket pair.
 - Many readers of the public status share one answer of the Python server. None gets an answer
   from before it asked.
+- The program can ask the Python server for what only its memory holds, and to stop the runs of someone who
+  signed out or was revoked. Each question has a number.
+- While both halves use a file, neither changes it behind the other's back. The Python server alone makes
+  the tables of a SQLite file. Both take its write lock before a read that decides a change.
+  For an account's settings file both hold a lock on its folder.
 - When either half ends, the other reads the end of the pair. The program then sends the replies
   already written for up to two seconds and ends. The Python server starts a crashed program again
   while new connections wait in the listening socket. After five crashes in a minute it serves the
@@ -53,8 +66,12 @@ to compare the two halves in use. Option 4 adds a program to install and configu
 - A stop signal does not end the program, because the Python server still tells open pages that it
   is stopping.
 
-HTTP/3 uses `quinn` and `h3`. The `h3` crate is at 0.0.9 and says it is experimental. The live service
-sits behind a tunnel that speaks HTTP/1.1, so only a direct HTTPS setup uses it.
+SQLite is built in from its C source through `rusqlite`, which adds 2 MB to the program. The Python server
+has the same files open, and no Rust database reads and locks them the way SQLite does.
+
+HTTP/3 uses `quinn` and `h3`, joined by the adapter in `quic.rs`. The ready-made one, `h3-quinn`, tells of a
+cancelled reply only at the next write. The `h3` crate is at 0.0.9 and says it is experimental. The live
+service sits behind a tunnel that speaks HTTP/1.1, so only a direct HTTPS setup uses it.
 
 ## Consequences
 
@@ -66,8 +83,6 @@ sits behind a tunnel that speaks HTTP/1.1, so only a direct HTTPS setup uses it.
 - **Bad:** the program must be built or installed beside the Python environment.
 - Over HTTP/2 and HTTP/3, some malformed requests that the Python server answered with 400, or by
   closing the whole connection, now end only their own stream with a protocol error, as the standards ask.
-- When an HTTP/3 client cancels a reply, `h3` tells the program only when it next writes. If that client
-  also grants no more data, the Python server's thread waits up to 60 seconds longer than before.
 
 ## Amendment (2026-12-22): an old build is not used
 

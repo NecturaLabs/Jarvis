@@ -25,8 +25,10 @@ on:
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
       - "cli-rs/contracts/**"
+      - "cli-rs/secrets/**"
       - "contracts/cases/web_*.json"
       - "contracts/cases/sources.json"
+      - "contracts/cases/shown.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "tests/front_*.py"
       - "tests/rust_*.py"
@@ -44,8 +46,10 @@ on:
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
       - "cli-rs/contracts/**"
+      - "cli-rs/secrets/**"
       - "contracts/cases/web_*.json"
       - "contracts/cases/sources.json"
+      - "contracts/cases/shown.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "tests/front_*.py"
       - "tests/rust_*.py"
@@ -102,9 +106,10 @@ jobs:
         run: |
           set -euo pipefail
           uv sync --locked
-          uv run --no-sync pytest -q tests/test_webchat_front.py tests/test_webchat_http3.py
+          uv run --no-sync pytest -q tests/test_webchat_front.py \
+            tests/test_webchat_front_accounts.py tests/test_webchat_http3.py
           mapfile -t servers < <(grep -lE 'webchat\.server import .*\bServer\b' tests/test_webchat*.py \
-            | grep -vE 'test_webchat_(front|http3)\.py')
+            | grep -vE 'test_webchat_(front|front_accounts|http3)\.py')
           printf '%s\n' "${servers[@]}"
           uv run --no-sync pytest -q -p front_plugin -m "not local" "${servers[@]}"
 

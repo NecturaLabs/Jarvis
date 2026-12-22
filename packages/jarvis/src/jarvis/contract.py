@@ -27,6 +27,8 @@ CHOICES: Final[dict[str, Any]] = _read("choices")
 TEXTS: Final[dict[str, dict[str, str]]] = _read("texts")
 # How the text of some values must look, whole, as regular expressions both sides can run.
 PATTERNS: Final[dict[str, str]] = _read("patterns")
+# What is masked wherever text is kept or shown: secrets, and what names how Jarvis is set up.
+MASKS: Final[dict[str, Any]] = _read("masks")
 # The numbers that name what went wrong, for programs that read them.
 ERRORS: Final[dict[str, dict[str, int]]] = _read("errors")
 # What the web tools know and say, the same in Python and in Rust.

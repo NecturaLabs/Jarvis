@@ -1,0 +1,296 @@
+//! What each account used of its tier's limits, and the owner's changes to them (ADR 0061).
+//!
+//! An account's five hours start at its first call. Its week resets at a fixed time set by its
+//! first use. The rules are those of `webchat/usage.py`.
+
+use rusqlite::{OptionalExtension as _, Transaction, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{Db, clock};
+
+const WINDOW: jarvis_contracts::Json = jarvis_contracts::LIMITS.at("usage_window");
+const HOUR: f64 = WINDOW.at("transfer_s").number();
+const FIVE_HOURS: f64 = WINDOW.at("five_hours_s").number();
+const WEEK: f64 = WINDOW.at("week_s").number();
+/// Who the record of changes names.
+const ACTOR: &str = "owner on Jarvis web";
+
+pub const TIERS: [&str; 4] = jarvis_contracts::CHOICES.at("usage_tier").names();
+
+/// One tier's limits in tokens; without one there is no limit.
+#[derive(Clone, Copy, Default, Deserialize)]
+pub struct Tier {
+    five_hours: Option<i64>,
+    week: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub struct Limits {
+    t1: Tier,
+    t2: Tier,
+    t3: Tier,
+    upload_bytes_per_hour: i64,
+    download_bytes_per_hour: i64,
+}
+
+pub struct Usage {
+    pub db: Db,
+    pub limits: Limits,
+}
+
+/// What is kept of an account's use.
+#[derive(Default)]
+struct Row {
+    tier: Option<String>,
+    paused: bool,
+    five: (Option<f64>, i64),
+    anchor: Option<f64>,
+    week: (Option<f64>, i64),
+    upload: (Option<f64>, i64),
+    download: (Option<f64>, i64),
+}
+
+fn window(used: i64, limit: Option<i64>, resets: Option<f64>) -> Value {
+    json!({"used": used, "limit": limit, "resets": resets})
+}
+
+/// A window of `length` from its first use, and an empty one once that has passed.
+fn rolling((start, used): (Option<f64>, i64), length: f64, limit: Option<i64>, now: f64) -> Value {
+    match start.map(|start| start + length) {
+        Some(resets) if now < resets => window(used, limit, Some(resets)),
+        _ => window(0, limit, None),
+    }
+}
+
+impl Usage {
+    /// The account's tier and windows now. `is_owner` is asked when it has no tier of its own.
+    pub fn of(
+        &self,
+        profile: &str,
+        is_owner: impl FnOnce() -> anyhow::Result<bool>,
+    ) -> anyhow::Result<Value> {
+        let row = self.db.read(|db| row(db, profile))?;
+        let set = row.tier.as_deref();
+        let tier = match TIERS.into_iter().find(|tier| Some(*tier) == set) {
+            Some(tier) => tier,
+            None if is_owner()? => "T0",
+            None => "T1",
+        };
+        Ok(self.windows(tier, &row, clock()))
+    }
+
+    fn windows(&self, tier: &str, row: &Row, now: f64) -> Value {
+        let limits = match tier {
+            "T1" => self.limits.t1,
+            "T2" => self.limits.t2,
+            "T3" => self.limits.t3,
+            _ => Tier::default(),
+        };
+        let bytes = |most: i64| (tier != "T0").then_some(most);
+        let week = match row.anchor {
+            None => window(0, limits.week, None),
+            Some(anchor) => {
+                let start = anchor + ((now - anchor) / WEEK).floor() * WEEK;
+                let (counted, used) = row.week;
+                let used = if counted == Some(start) { used } else { 0 };
+                window(used, limits.week, Some(start + WEEK))
+            }
+        };
+        json!({
+            "tier": tier,
+            "paused": row.paused,
+            "five_hours": rolling(row.five, FIVE_HOURS, limits.five_hours, now),
+            "week": week,
+            "upload": rolling(row.upload, HOUR, bytes(self.limits.upload_bytes_per_hour), now),
+            "download":
+                rolling(row.download, HOUR, bytes(self.limits.download_bytes_per_hour), now),
+        })
+    }
+
+    pub fn paused(&self, profile: &str) -> anyhow::Result<bool> {
+        Ok(self.db.read(|db| row(db, profile))?.paused)
+    }
+
+    /// When the account last made a call, if it ever did.
+    pub fn last_active(&self, profile: &str) -> anyhow::Result<Option<f64>> {
+        self.db.read(|db| {
+            db.prepare_cached("SELECT MAX(at) FROM call WHERE profile = ?")?
+                .query_row([profile], |row| row.get(0))
+        })
+    }
+
+    /// The owner's latest changes: who changed what, and when.
+    pub fn changes(&self, most: i64) -> anyhow::Result<Vec<Value>> {
+        self.db.read(|db| {
+            db.prepare_cached(
+                "SELECT at, actor, profile, action, detail FROM change ORDER BY id DESC LIMIT ?",
+            )?
+            .query_map([most], |row| {
+                let words = |at| row.get::<_, String>(at);
+                Ok(json!({
+                    "at": row.get::<_, f64>(0)?,
+                    "actor": words(1)?,
+                    "profile": words(2)?,
+                    "action": words(3)?,
+                    "detail": words(4)?,
+                }))
+            })?
+            .collect()
+        })
+    }
+
+    pub fn set_tier(&self, profile: &str, tier: &str) -> anyhow::Result<()> {
+        self.db.change(|db| {
+            db.execute(
+                "INSERT INTO account (profile, tier) VALUES (?, ?) \
+                 ON CONFLICT(profile) DO UPDATE SET tier = excluded.tier",
+                [profile, tier],
+            )?;
+            note(db, profile, "tier", tier)
+        })
+    }
+
+    pub fn pause(&self, profile: &str, paused: bool) -> anyhow::Result<()> {
+        self.db.change(|db| {
+            db.execute(
+                "INSERT INTO account (profile, paused) VALUES (?, ?) \
+                 ON CONFLICT(profile) DO UPDATE SET paused = excluded.paused",
+                params![profile, paused],
+            )?;
+            note(db, profile, if paused { "pause" } else { "resume" }, "")
+        })
+    }
+
+    /// Empties a window of each profile and notes it, all or none. False when there is no such
+    /// window. A week starts over at its fixed time all the same.
+    pub fn reset(&self, profiles: &[&str], window: &str) -> anyhow::Result<bool> {
+        let set = match window {
+            "all" => {
+                "five_start = NULL, five_used = 0, week_used = 0, upload_start = NULL, \
+                 upload_used = 0, download_start = NULL, download_used = 0"
+            }
+            "five" => "five_start = NULL, five_used = 0",
+            "week" => "week_used = 0",
+            "upload" => "upload_start = NULL, upload_used = 0",
+            "download" => "download_start = NULL, download_used = 0",
+            _ => return Ok(false),
+        };
+        self.db.change(|db| {
+            for profile in profiles {
+                let statement = format!("UPDATE account SET {set} WHERE profile = ?");
+                db.prepare_cached(&statement)?.execute([profile])?;
+                note(db, profile, "reset", window)?;
+            }
+            Ok(())
+        })?;
+        Ok(true)
+    }
+}
+
+fn row(db: &Transaction<'_>, profile: &str) -> rusqlite::Result<Row> {
+    let found = db
+        .prepare_cached(
+            "SELECT tier, paused, five_start, five_used, week_anchor, week_start, week_used, \
+             upload_start, upload_used, download_start, download_used \
+             FROM account WHERE profile = ?",
+        )?
+        .query_row([profile], |row| {
+            Ok(Row {
+                tier: row.get(0)?,
+                paused: row.get(1)?,
+                five: (row.get(2)?, row.get(3)?),
+                anchor: row.get(4)?,
+                week: (row.get(5)?, row.get(6)?),
+                upload: (row.get(7)?, row.get(8)?),
+                download: (row.get(9)?, row.get(10)?),
+            })
+        })
+        .optional()?;
+    Ok(found.unwrap_or_default())
+}
+
+fn note(db: &Transaction<'_>, profile: &str, action: &str, detail: &str) -> rusqlite::Result<()> {
+    db.execute(
+        "INSERT INTO change (at, actor, profile, action, detail) VALUES (?, ?, ?, ?, ?)",
+        params![clock(), ACTOR, profile, action, detail],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::tests::Kept, *};
+
+    const TABLES: &str = "
+        CREATE TABLE account (profile TEXT PRIMARY KEY, tier TEXT,
+            paused INTEGER NOT NULL DEFAULT 0, five_start REAL,
+            five_used INTEGER NOT NULL DEFAULT 0, week_anchor REAL, week_start REAL,
+            week_used INTEGER NOT NULL DEFAULT 0, upload_start REAL,
+            upload_used INTEGER NOT NULL DEFAULT 0, download_start REAL,
+            download_used INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE change (id INTEGER PRIMARY KEY, at REAL NOT NULL, actor TEXT NOT NULL,
+            profile TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);";
+
+    fn usage(kept: &Kept) -> Usage {
+        let limits = json!({
+            "t1": {"five_hours": 10, "week": 100}, "t2": {"five_hours": null, "week": 5},
+            "t3": {"five_hours": null, "week": null},
+            "upload_bytes_per_hour": 7, "download_bytes_per_hour": 8,
+        });
+        Usage {
+            db: kept.db(),
+            limits: serde_json::from_value(limits).unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_window_ends_at_its_time_and_a_week_keeps_its_own() {
+        let kept = Kept::new(TABLES);
+        let usage = usage(&kept);
+        let row = Row {
+            five: (Some(1000.0), 4),
+            anchor: Some(1000.0),
+            week: (Some(1000.0), 9),
+            upload: (Some(1000.0), 2),
+            ..Row::default()
+        };
+        let at = |now: f64| usage.windows("T1", &row, now);
+        assert_eq!(at(1000.0 + FIVE_HOURS - 1.0)["five_hours"]["used"], 4);
+        assert_eq!(
+            at(1000.0 + FIVE_HOURS)["five_hours"],
+            window(0, Some(10), None)
+        );
+        assert_eq!(
+            at(1000.0 + HOUR - 1.0)["upload"],
+            window(2, Some(7), Some(4600.0))
+        );
+        assert_eq!(
+            at(1000.0 + WEEK - 1.0)["week"],
+            window(9, Some(100), Some(1000.0 + WEEK))
+        );
+        let next = window(0, Some(100), Some(1000.0 + 2.0 * WEEK));
+        assert_eq!(at(1000.0 + WEEK)["week"], next);
+        assert_eq!(
+            usage.windows("T0", &row, 1000.0)["upload"]["limit"],
+            Value::Null
+        );
+    }
+
+    #[test]
+    fn a_change_is_noted_and_an_account_without_a_tier_is_asked_about() {
+        let kept = Kept::new(TABLES);
+        let usage = usage(&kept);
+        assert_eq!(usage.of("a", || Ok(true)).unwrap()["tier"], "T0");
+        assert_eq!(usage.of("a", || Ok(false)).unwrap()["tier"], "T1");
+        usage.set_tier("a", "T2").unwrap();
+        usage.pause("a", true).unwrap();
+        assert!(usage.reset(&["a", "b"], "all").unwrap());
+        assert!(!usage.reset(&["a"], "nothing").unwrap());
+        let now = usage.of("a", || panic!("it has a tier")).unwrap();
+        assert_eq!((&now["tier"], &now["paused"]), (&json!("T2"), &json!(true)));
+        let changes = usage.changes(3).unwrap();
+        let actions: Vec<_> = changes.iter().map(|change| &change["action"]).collect();
+        assert_eq!(actions, ["reset", "reset", "pause"]);
+    }
+}
