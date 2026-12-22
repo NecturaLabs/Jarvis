@@ -80,16 +80,6 @@ def _clamped(op: Operation, asked: object, args: dict[str, Any]) -> dict[str, li
     }
 
 
-def _span(seconds: float) -> str:
-    """Return a stretch of time as it is said: "10 minutes", "45 seconds"."""
-    minute = 60
-    if seconds >= minute:
-        count = round(seconds / minute)
-        return f"{count} minute{'' if count == 1 else 's'}"
-    count = round(seconds)
-    return f"{count} second{'' if count == 1 else 's'}"
-
-
 @dataclass(frozen=True, slots=True)
 class _Failed:
     """An operation step that did not finish, as the result to report for it.
@@ -880,10 +870,9 @@ class AgentGate(AgentWords):
         self._audit.record(
             "action_limit", op=op.name, action=digest, limit=limit, window_s=window_s
         )
-        span = _span(window_s)
+        span = self._actions.span()
         return Result(
-            f"Refused: {limit} actions in {span} is the most the owner allows, so this was not "
-            "run. Do not retry it now.",
+            self._actions.refusal(),
             ok=False,
             spoken=f"That's {limit} actions in {span}, the most I take, so I didn't do that one. "
             "Ask again in a few minutes.",

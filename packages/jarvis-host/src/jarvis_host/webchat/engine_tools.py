@@ -91,6 +91,7 @@ class HostTools:
     verify: Callable[[str], bool]  # whether a reply says that all of a site is done
     wake: Callable[[], None] = lambda: None  # tells the request's thread to look here
     names: frozenset[str] = frozenset()  # the tools it was offered with
+    acting: frozenset[str] = frozenset()  # those that change something
     relayed: queue.SimpleQueue[bytes] = field(default_factory=queue.SimpleQueue)
     results: queue.SimpleQueue[tuple[str, str, dict[str, object]]] = field(
         default_factory=queue.SimpleQueue
@@ -151,12 +152,17 @@ class HostTools:
                 pass  # it ended: `_read` tells
 
     def start(
-        self, question: str, call: Mapping[str, object], heard: list[Heard], request: Request
+        self,
+        question: str,
+        call: Mapping[str, object],
+        heard: list[Heard],
+        request: Request,
+        refused: Callable[[str], str],
     ) -> None:
         """Run a call. Its result, or that nobody knows it, comes in `results`.
 
         `heard` is the outside text of `request` that the tools do not know yet, by this server's
-        record. It is emptied once they are told.
+        record. It is emptied once they are told. `refused` says why an action has no place left.
 
         Raises:
             WorkspaceError: more calls wait than the engine ever makes at once.
@@ -168,6 +174,9 @@ class HostTools:
             self._asked[question] = (str(call.get("call") or ""), name)
         if name not in self.names:
             self._over(question, _failed("Not run: there is no such tool.", started=False))
+            return
+        if name in self.acting and (full := refused(name)):
+            self._over(question, _failed(full, started=False))
             return
         self._started()
         with self._lock:
@@ -297,7 +306,8 @@ def _failed(text: str, *, started: bool) -> dict[str, Any]:
     }
 
 
-def named(tools: object) -> frozenset[str]:
-    """Return the names of the described tools."""
-    functions = (obj(obj(tool.get("schema")).get("function")) for tool in objs(tools))
+def named(tools: object, *, acting: bool = False) -> frozenset[str]:
+    """Return the names of the described tools, with `acting` of those that change something."""
+    asked = [tool for tool in objs(tools) if tool.get("effect") is True or not acting]
+    functions = (obj(obj(tool.get("schema")).get("function")) for tool in asked)
     return frozenset(str(function.get("name", "")) for function in functions)
