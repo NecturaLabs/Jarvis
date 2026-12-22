@@ -106,8 +106,9 @@ These hold on the maintainer's machine; elsewhere, use your own folders and keep
   `dev` and fast-forward that checkout. Tagging or publishing a release needs an explicit request.
 - Conventional Commits; push every commit on a non-release branch at once. Commits are signed (the repository's
   local git config holds the SSH signing key).
-- `dev` takes only a commit that already passed CI (ruleset "CI for dev"). Make the merge commit locally, push it
-  to the topic branch first (`git push origin HEAD:<topic>`), wait for CI there, then push the same commit to `dev`.
+- Push reviewed work straight to `dev` once the local checks pass: no pull request and no wait for CI (owner,
+  2026-12-22). Look at the CI run afterwards, and fix or revert what is red before other work. Only `main` requires
+  a pull request and green checks. It becomes production once Jarvis is more mature.
 
 ## Open source
 
