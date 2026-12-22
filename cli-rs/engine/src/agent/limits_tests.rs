@@ -358,6 +358,24 @@ fn the_tests_of_a_defined_command_count() {
     assert_eq!(rt.proof["tested"], true);
 }
 
+#[test]
+fn code_is_sent_to_a_linter_only_where_the_ability_says_so() {
+    for lints in [true, false] {
+        let write = json!({"path":"price.py","mode":"create","content":"total = 3\n"});
+        let written = calls(&[("write_file", write)]);
+        let (mut rt, world) = chat(vec![written, say("Saved."), say("Saved, not linted.")]);
+        define(&mut rt, "write_file", "file");
+        rt.abilities.lints = lints;
+        ask(&mut rt);
+        let asked = json!(world.asked.borrow().last()).to_string();
+        assert_eq!(
+            asked.contains("no linter has passed on it"),
+            lints,
+            "{asked}"
+        );
+    }
+}
+
 /// Adds these words at the first step.
 struct Quote(Option<String>);
 impl Interaction for Quote {

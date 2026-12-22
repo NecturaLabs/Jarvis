@@ -1235,6 +1235,7 @@ impl<H: Host> Runtime<H> {
                 }
             }
             state.note_lint(kind, &args, &result);
+            state.unlinted &= self.abilities.lints;
             let ok = result["ok"] == true;
             if ok && self.given.acts(name) {
                 state.actions.push(name.to_owned());
