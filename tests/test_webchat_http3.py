@@ -1149,6 +1149,12 @@ class _HeldH3Client(_H3Client):
     """An HTTP/3 client that can stop taking datagrams, so it acknowledges nothing."""
 
     held: list[tuple[bytes, tuple[str, int]]] | None = None
+    _begun: asyncio.Event | None = None
+
+    async def hold_from_first_bytes(self) -> None:
+        """Wait until a body begins, and take nothing more from there on."""
+        self._begun = asyncio.Event()
+        await asyncio.wait_for(self._begun.wait(), timeout=10.0)
 
     @override
     def datagram_received(self, data: bytes | str, addr: tuple[str, int]) -> None:
@@ -1164,6 +1170,9 @@ class _HeldH3Client(_H3Client):
             self._headers[event.stream_id] = {":reset": str(event.error_code)}
             self._finish(event.stream_id)
         super().quic_event_received(event)
+        if self._begun and not self._begun.is_set() and any(self._chunks.values()):
+            self.held = []
+            self._begun.set()
 
     def release(self) -> None:
         held, self.held = self.held or [], None
@@ -1381,11 +1390,10 @@ def test_http3_resets_a_download_that_cannot_end(
     async def exercise() -> dict[str, str]:
         async with _h3_connect(srv.port, cert) as client:
             assert isinstance(client, _HeldH3Client)
-            client.held = []
             download = asyncio.create_task(
                 client.request("GET", f"127.0.0.1:{srv.port}", LARGE_FILE, headers=_pairs(headers))
             )
-            await asyncio.sleep(0.5)  # it fills what the connection holds
+            await client.hold_from_first_bytes()
             os.truncate(tmp_path / "workspace" / "large", 1000)
             client.release()
             return (await download)[0]
@@ -1401,11 +1409,10 @@ def test_a_cancelled_download_leaves_its_place_to_the_next(
     async def exercise() -> None:
         async with _h3_connect(srv.port, cert) as client:
             assert isinstance(client, _HeldH3Client)
-            client.held = []
             path = "/api/download?path=huge"
             asked = client.request("GET", f"127.0.0.1:{srv.port}", path, headers=_pairs(headers))
             download = asyncio.create_task(asked)
-            await asyncio.sleep(0.5)
+            await client.hold_from_first_bytes()
             assert not await asyncio.to_thread(_free, srv, headers)
             client.cancel_download()
             assert await asyncio.to_thread(_eventually, lambda: _free(srv, headers))
