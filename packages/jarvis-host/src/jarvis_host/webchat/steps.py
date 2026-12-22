@@ -206,13 +206,14 @@ def private_values() -> tuple[str, ...]:
 
 
 def mask(text: str) -> str:
-    """Return `text` with secrets and whatever names the service's own set-up masked.
+    """Return `text` without control characters, secrets and what names the service's own set-up.
 
-    Token-shaped secrets (`redact`), this machine's own paths, addresses and keys
+    The control characters go first: one that is not shown must not hide a secret that is. Then
+    token-shaped secrets (`redact`), this machine's own paths, addresses and keys
     (`private_values`), home folders (the account name in them), Jarvis's own sandbox mounts
     and internal network addresses. The workspace and the public internet stay as they are.
     """
-    text = redact(text)
+    text = redact(_CONTROL.sub("", text))
     for value in private_values():
         text = text.replace(value, _HIDDEN_PATH if value.startswith("/") else _HIDDEN_ADDRESS)
     text = _HOME.sub("/home/[user]", text)
@@ -221,8 +222,8 @@ def mask(text: str) -> str:
 
 
 def shown(text: str, limit: int) -> str:
-    """Return `text` masked, without control characters, and cut to `limit` with a note."""
-    clean = _CONTROL.sub("", mask(text).replace("\r\n", "\n").replace("\r", "\n"))
+    """Return `text` masked and cut to `limit` with a note."""
+    clean = mask(text.replace("\r\n", "\n").replace("\r", "\n"))
     if len(clean) <= limit:
         return clean
     rest = len(clean) - limit
@@ -234,7 +235,7 @@ def _bounded(raw: object, limit: int) -> str:
     if not isinstance(raw, str) or not raw:
         return ""
     # Masked again on the server's side: a worker that missed something cannot pass it on.
-    clean = _CONTROL.sub("", mask(raw))
+    clean = mask(raw)
     return clean if len(clean) <= limit + 64 else ""  # room for `shown`'s note
 
 

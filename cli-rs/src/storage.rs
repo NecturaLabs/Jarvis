@@ -220,7 +220,7 @@ pub fn uninstall(p: &Profile, yes: bool, purge: bool, instruction: &str) -> Resu
     }
     let mut report: Vec<_> = purged
         .iter()
-        .map(|path| format!("ok   removed {}", redacted(path)))
+        .map(|path| format!("ok   removed {}", jarvis_local::display_folder(path)))
         .collect();
     report.push(format!("note Remove the CLI with: {instruction}"));
     Ok(Reply::fields(

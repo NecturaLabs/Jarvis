@@ -233,6 +233,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Secrets are masked by one rule in the voice service, Jarvis Web and the terminal client, so none shows what another
+  hides. The voice service and Jarvis Web now also mask what follows `password=`, `token=`, `api_key=` and `secret=`,
+  shorter keys, the user name in a URL's login, and fields such as `password`. No part of a key stays: before, the
+  first 6 and last 4 characters did. Long-term memory refuses the same shapes everywhere. The terminal client no longer
+  masks the end of ordinary words such as "risk-assessment".
 - When a step is refused or fails, the terminal client's model is told which one, why, and what it may do next. An
   answer that claims more than what worked is corrected with the names of the actions that did not.
 - During maintenance, and when the page cannot reach the server, Jarvis Web shows people who are signed out the
@@ -1906,6 +1911,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Security
 
+- A key with a control character inside is masked. The character hid the key from the mask and was then left out, so
+  the whole key was shown. The password in an address without a user name (`redis://:password@host`) and a quoted
+  password of several words are masked to their end, too.
 - Jarvis Web follows no link inside a profile. A profile's worker that was taken over could have left one in place of
   a file or folder, so that the server, which works outside the sandbox, read, changed or deleted another account's
   chats, memories, settings, transcripts, recordings or Spotify login. The worker also no longer sees its profile's

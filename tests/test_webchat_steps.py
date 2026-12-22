@@ -32,7 +32,7 @@ def test_a_call_shows_its_arguments_masked_and_its_safe_target() -> None:
         rows.append(activity.event({"event": "tool_call", "op": op, "action": op, "args": args}))
     assert all(rows)
     assert [(row["name"], row["call"]) for row in rows if row is not None] == [
-        ("Fetch", "user:[redacted]@docs.example.org/page"),
+        ("Fetch", "[redacted]@docs.example.org/page"),
         ("Fetch", "search result #4"),
         ("Read", "/workspace/app/README.md"),
         ("Read", ".env"),
@@ -382,7 +382,7 @@ def test_a_watched_video_shows_its_masked_link_and_its_site() -> None:
 
     assert row is not None
     assert row["name"] == "Watch"
-    assert row["call"] == "user:[redacted]@video.example/watch?v=1"
+    assert row["call"] == "[redacted]@video.example/watch?v=1"
     assert row.get("detail") == "video.example"
     assert "password" not in json.dumps(row)
 

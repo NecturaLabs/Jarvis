@@ -238,7 +238,7 @@ impl Args {
                 if !folder.is_dir() {
                     return Some(format!(
                         "not a project folder: {}",
-                        storage::redacted(&path.to_string_lossy())
+                        jarvis_local::display_folder(&path.to_string_lossy())
                     ));
                 }
                 self.folder = Some(folder);

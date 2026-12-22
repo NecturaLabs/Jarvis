@@ -1,0 +1,367 @@
+{
+  "texts": [
+    {
+      "text": "api_key = ghp_aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1\nnext line",
+      "shown": "api_key = [redacted]\nnext line"
+    },
+    {
+      "text": "github_pat_11AB_ab11AB_ab11AB_ab11AB_ab11AB_ab",
+      "shown": "[redacted]"
+    },
+    {
+      "text": "sk-proj-Zx9Zx9Zx9Zx9Zx9Zx9Zx9Zx9Zx9Zx9Zx9Zx9",
+      "shown": "[redacted]"
+    },
+    {
+      "text": "sk-aB1aB1aB1aB1",
+      "shown": "[redacted]"
+    },
+    {
+      "text": "SK-AB1AB1AB1AB1",
+      "shown": "[redacted]"
+    },
+    {
+      "text": "xoxb-1234567890-0987654321-AbCdEf",
+      "shown": "[redacted]"
+    },
+    {
+      "text": "AKIAIOSFODNN7EXAMPLE",
+      "shown": "[redacted]"
+    },
+    {
+      "text": "keyAKIAIOSFODNN7EXAMPLE.",
+      "shown": "key[redacted]."
+    },
+    {
+      "text": "akiaiosfodnn7example",
+      "shown": "[redacted]"
+    },
+    {
+      "text": "eyJaB1aB1aB1aB1aB1aB1.eyJcD2cD2cD2cD2cD2cD2.eF3eF3eF3eF3eF3eF3",
+      "shown": "[redacted]"
+    },
+    {
+      "text": "eyJaB1aB1aB1.cD2cD2cD2.eF3eF3eF3",
+      "shown": "[redacted]"
+    },
+    {
+      "text": "OPENAI_sk-proj-Zx9Zx9Zx9Zx9Zx9Zx9Zx9Zx9Zx9Zx9Zx9Zx9",
+      "shown": "OPENAI_[redacted]"
+    },
+    {
+      "text": "line\\nghp_aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1\\nnext",
+      "shown": "line\\n[redacted]\\nnext"
+    },
+    {
+      "text": "one\\nsk-abcdefghijkl",
+      "shown": "one\\n[redacted]"
+    },
+    {
+      "text": "t\u00e9sk-abcdefghijkl",
+      "shown": "t\u00e9[redacted]"
+    },
+    {
+      "text": "xghp_aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1",
+      "shown": "x[redacted]"
+    },
+    {
+      "text": "risk-assessment, disk-encryption and desk-organization"
+    },
+    {
+      "text": "task-2026-report-final.md"
+    },
+    {
+      "text": "highs_and_lows_total"
+    },
+    {
+      "text": "disk-nvme0n1p2-model"
+    },
+    {
+      "text": "task-550e8400-e29b-41d4-a716-446655440000"
+    },
+    {
+      "text": "AsiaPacificEconomicCooperation"
+    },
+    {
+      "text": "a task-list item and the sk-short flag"
+    },
+    {
+      "text": "ghp_tooShort and Bearer of bad news"
+    },
+    {
+      "text": "Bearer abcdefgh1234567890",
+      "shown": "Bearer [redacted]"
+    },
+    {
+      "text": "Authorization: bearer 0123456789abcdef",
+      "shown": "Authorization: bearer [redacted]"
+    },
+    {
+      "text": "BEARER \taB1/aB1/aB1/aB1/aB1/aB1/==",
+      "shown": "BEARER \t[redacted]"
+    },
+    {
+      "text": "Bearer aaaaa\u017faaaaaaaaaaaaaaaa\u212aaa\u017f x",
+      "shown": "Bearer [redacted] x"
+    },
+    {
+      "text": "Bearer short"
+    },
+    {
+      "text": "Bearer eyJaB1aB1aB1aB1aB1aB1.eyJcD2cD2cD2cD2cD2cD2.eF3eF3eF3eF3eF3eF3",
+      "shown": "Bearer [redacted]"
+    },
+    {
+      "text": "postgres://jarvis:hunter2secret@db.example.com:5432/app",
+      "shown": "postgres://[redacted]@db.example.com:5432/app"
+    },
+    {
+      "text": "redis://:hunter2@localhost:6379/0",
+      "shown": "redis://[redacted]@localhost:6379/0"
+    },
+    {
+      "text": "https://me:p@ss@w0rd@example.com/x?mail=a@b.example",
+      "shown": "https://[redacted]@example.com/x?mail=a@b.example"
+    },
+    {
+      "text": "See https://example.com/path?q=1, http://localhost:8080/v1 and ssh://git@example.com/x"
+    },
+    {
+      "text": "mail me at someone@example.com, ok"
+    },
+    {
+      "text": "password=hunter2 next",
+      "shown": "password=[redacted] next"
+    },
+    {
+      "text": "PASSWORD=hunter2",
+      "shown": "PASSWORD=[redacted]"
+    },
+    {
+      "text": "DB_PASSWORD='two words' next",
+      "shown": "DB_PASSWORD=[redacted] next"
+    },
+    {
+      "text": "client_secret=\"two \\\"quoted\\\" words\" next",
+      "shown": "client_secret=[redacted] next"
+    },
+    {
+      "text": "{\\\"cmd\\\":\\\"password=\\\\\\\"two words\\\\\\\" next\\\"}",
+      "shown": "{\\\"cmd\\\":\\\"password=[redacted] next\\\"}"
+    },
+    {
+      "text": "password=\"cut off here",
+      "shown": "password=[redacted]"
+    },
+    {
+      "text": "my-token=ab/cd+ef==",
+      "shown": "my-token=[redacted]"
+    },
+    {
+      "text": "api_key=abc\nnext",
+      "shown": "api_key=[redacted]\nnext"
+    },
+    {
+      "text": "api-key=abc&x=1",
+      "shown": "api-key=[redacted]"
+    },
+    {
+      "text": "APIKEY=x",
+      "shown": "APIKEY=[redacted]"
+    },
+    {
+      "text": "aws_secret_access_key=abc/def",
+      "shown": "aws_secret_access_key=[redacted]"
+    },
+    {
+      "text": "mask token=[redacted] next"
+    },
+    {
+      "text": "token=\u00e9\u00a0next",
+      "shown": "token=[redacted]\u00a0next"
+    },
+    {
+      "text": "password=abc\\nnext",
+      "shown": "password=[redacted]"
+    },
+    {
+      "text": "tokens=5 and max_tokens=100, password: ask, the secret is out"
+    },
+    {
+      "text": "secret=/run/secrets/key"
+    },
+    {
+      "text": "token == other"
+    },
+    {
+      "text": "key:\n-----BEGIN OPENSSH PRIVATE KEY-----\nYWJj\n-----END OPENSSH PRIVATE KEY-----\ndone",
+      "shown": "key:\n[redacted]\ndone"
+    },
+    {
+      "text": "-----BEGIN RSA PRIVATE KEY-----\nMIIE",
+      "shown": "[redacted]"
+    },
+    {
+      "text": "-----begin private key-----\nabc\n-----end private key----- after",
+      "shown": "[redacted] after"
+    },
+    {
+      "text": "-----BEGIN PUBLIC KEY-----\nabc"
+    },
+    {
+      "text": ""
+    },
+    {
+      "text": "The weather today is sunny with a high of 21."
+    },
+    {
+      "text": "sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 matched"
+    },
+    {
+      "text": "ghp_aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1 Bearer eyJaB1aB1aB1aB1aB1aB1.eyJcD2cD2cD2cD2cD2cD2.eF3eF3eF3eF3eF3eF3 https://u:pw12345@h",
+      "shown": "[redacted] Bearer [redacted] https://[redacted]@h"
+    },
+    {
+      "text": "echo x | sudo -S id",
+      "shown": "[redacted]"
+    }
+  ],
+  "paths": [
+    {
+      "path": "/srv/token=two words/project/config.toml",
+      "shown": "/srv/token=[redacted]/project/config.toml"
+    },
+    {
+      "path": "C:\\work\\my-password=x\\notes.txt",
+      "shown": "C:\\work\\my-password=[redacted]\\notes.txt"
+    },
+    {
+      "path": "/home/me/risk-assessment/a b.txt",
+      "shown": "/home/me/risk-assessment/a b.txt"
+    },
+    {
+      "path": "/data/ghp_aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1/x",
+      "shown": "/data/[redacted]/x"
+    },
+    {
+      "path": "/data/secret=a=b",
+      "shown": "/data/secret=[redacted]"
+    }
+  ],
+  "values": [
+    {
+      "value": {
+        "password": "hunter2",
+        "note": {
+          "api_key": "b1"
+        },
+        "path": "a.txt",
+        "token": 5,
+        "client_secret": [
+          "a"
+        ],
+        "tokens": 7,
+        "secret": null,
+        "has_token": true,
+        " Authorization ": "x"
+      },
+      "shown": {
+        "password": "[redacted]",
+        "note": {
+          "api_key": "[redacted]"
+        },
+        "path": "a.txt",
+        "token": "[redacted]",
+        "client_secret": "[redacted]",
+        "tokens": 7,
+        "secret": null,
+        "has_token": true,
+        " Authorization ": "[redacted]"
+      }
+    },
+    {
+      "value": {
+        "args": {
+          "headers": [
+            "Bearer ghp_aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1"
+          ]
+        },
+        "n": 3,
+        "ok": true
+      },
+      "shown": {
+        "args": {
+          "headers": [
+            "Bearer [redacted]"
+          ]
+        },
+        "n": 3,
+        "ok": true
+      }
+    },
+    {
+      "value": {
+        "ghp_aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1": {
+          "inner": [
+            "ghp_aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1"
+          ]
+        }
+      },
+      "shown": {
+        "[redacted]": {
+          "inner": [
+            "[redacted]"
+          ]
+        }
+      }
+    },
+    {
+      "value": [
+        "password=x",
+        1.5,
+        []
+      ],
+      "shown": [
+        "password=[redacted]",
+        1.5,
+        []
+      ]
+    },
+    {
+      "value": "plain",
+      "shown": "plain"
+    }
+  ],
+  "password_input": {
+    "yes": [
+      "echo pw | sudo -nS true",
+      "echo pw | /usr/bin/sudo -u root --stdin true",
+      "echo pw | sudo --prompt='prompt text' '-S' true",
+      "sudo FOO=bar -S true",
+      "echo pw | sudo 2>/dev/null -S true",
+      "sudo -S $SECRET",
+      "sudo -S $(true)",
+      "sudo --stdin < /dev/null",
+      "sudo -nS 'unclosed",
+      "sudo\nsudo -S id",
+      "! sudo -S id",
+      "a && sudo\t-S id",
+      "sudo -u root -S id",
+      "\n\n\n  sudo -S id",
+      "ls\n\n\tsudo -S id",
+      "a | \t! \tsudo -S id"
+    ],
+    "no": [
+      "sudo pacman -Syu",
+      "sudo -u root pacman -Syu",
+      "sudo --user=root -- pacman -Syu",
+      "sudo -p 'prompt -S' pacman -Syu",
+      "sudo USER_TEST=1 tee --stdin",
+      "sudo -- pacman -Syu",
+      "sudo",
+      "sudoedit -S x",
+      "sudo ls -S",
+      "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n"
+    ]
+  }
+}

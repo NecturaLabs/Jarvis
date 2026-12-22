@@ -1,9 +1,34 @@
 {
   "secrets": {
-    "key_block": "(?s)-----BEGIN[A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END[A-Z0-9 ]*PRIVATE KEY-----|\\z)",
-    "token": "(?<![A-Za-z0-9_-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|A[KS]IA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,})",
-    "bearer": "(?i)(\\bbearer\\s+)([A-Za-z0-9._~+/-]{16,}=*)",
-    "url_password": "(?i)(\\b[a-z][a-z0-9+.-]*://[^\\s:/@]+:)([^\\s/@]+)(@)"
+    "key_block": "(?is)-----BEGIN[A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END[A-Z0-9 ]*PRIVATE KEY-----|\\z)",
+    "url_login": "(?P<before>://)[^\\s\\x1c-\\x1f:/@]*:[^\\s\\x1c-\\x1f/@]+(?:@[^\\s\\x1c-\\x1f/@\"'<>]+)*(?P<after>@)",
+    "bearer": "(?i)(?P<before>bearer[\\s\\x1c-\\x1f]+)[A-Za-z0-9._~+/-]{16,}=*",
+    "token": "(?i:github_pat_|xox[abprs]-)[A-Za-z0-9_-]{10,}|(?:A[KS]IA|a[ks]ia)(?:[0-9A-Z]{16}|[0-9a-z]{16})|(?i:eyj)[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}",
+    "token_or_word": "(?i:sk-|gh[pousr]_)[A-Za-z0-9_-]{10,}",
+    "token_run": 13,
+    "named": "(?i)(?P<before>(?:token|api[_-]?key|password|secret|secret[_-]?access[_-]?key)=)",
+    "value": "(?:(?:\"(?:\\\\.|[^\"\\\\\\n])*\"?|'[^'\\n]*'?|\\\\+\"[^\"\\n]*\"?|\\\\+'[^'\\n]*'?)[^\\s\\x1c-\\x1f]*|[^/\\\\\\s\\x1c-\\x1f][^\\s\\x1c-\\x1f]*)",
+    "value_in_path": "[^/\\\\]+",
+    "field": "(?i)(?:passw(?:or)?d|passphrase|pwd|token|secret|authorization|cookie|credentials?|(?:api|secret|private|access|auth)[_-]?key)$"
+  },
+  "password_input": {
+    "sudo": "(?:^|[|;&\\n])[^\\S\\n]*(?:![^\\S\\n]*)?(?:[^\\s|;&]*/)?sudo[^\\S\\n]([^\\n|;&]*)",
+    "option": "(?:^|\\s)(?:--stdin\\b|-[a-zA-Z]*S)",
+    "short_with_value": "aCDghpRrtTUu",
+    "long_with_value": [
+      "--auth-type",
+      "--chdir",
+      "--chroot",
+      "--close-from",
+      "--command-timeout",
+      "--group",
+      "--host",
+      "--other-user",
+      "--prompt",
+      "--role",
+      "--type",
+      "--user"
+    ]
   },
   "set_up": {
     "home": "(?<![\\w.:/\\]-])/home/[^/\\s'\\\"`]+",

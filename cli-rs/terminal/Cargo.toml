@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 jarvis-contracts = { path = "../contracts" }
 jarvis-engine = { path = "../engine" }
+jarvis-secrets = { path = "../secrets" }
 jiff = "0.2"
 crossterm = { version = "0.29", default-features = false, features = ["bracketed-paste", "events", "windows"] }
 ignore = "0.4"

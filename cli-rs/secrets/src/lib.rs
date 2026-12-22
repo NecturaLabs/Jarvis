@@ -1,31 +1,163 @@
-//! Commands that would carry a password. The engine masks them and the local tools refuse them.
+//! What looks like a secret, and commands that would carry a password (`contracts/masks.json`).
+//!
+//! `packages/jarvis/src/jarvis/redact.py` holds the same rule for the Python programs, and
+//! `contracts/cases/masks.json` holds both to the same answers.
 #![forbid(unsafe_code)]
-use regex::Regex;
-use std::sync::LazyLock;
+use regex::{Captures, Regex};
+use serde_json::Value;
+use std::{borrow::Cow, sync::LazyLock};
 
-static SUDO: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:^|[|;&\n])\s*!?\s*(?:[^\s|;&]*/)?sudo(?:\s|$)([^\n|;&]*)").unwrap()
+pub const MARK: &str = "[redacted]";
+
+struct Secrets {
+    key_block: Regex,
+    url_login: Regex,
+    named: Regex,
+    named_in_path: Regex,
+    bearer: Regex,
+    token: Regex,
+    token_or_word: Regex,
+    token_run: usize,
+    field: Regex,
+}
+
+/// How `sudo` is told to read a password from its input.
+struct PasswordInput {
+    sudo: Regex,
+    option: Regex,
+    short_with_value: String,
+    long_with_value: Vec<String>,
+}
+
+// The tests of this crate read the whole file, so one that is wrong does not get far.
+fn contract(part: &str) -> Value {
+    let mut masks: Value = serde_json::from_str(jarvis_contracts::MASKS).unwrap();
+    masks[part].take()
+}
+
+fn pattern(text: &str) -> Regex {
+    Regex::new(text).unwrap()
+}
+
+static SECRETS: LazyLock<Secrets> = LazyLock::new(|| {
+    let part = contract("secrets");
+    let text = |name: &str| part[name].as_str().unwrap();
+    Secrets {
+        key_block: pattern(text("key_block")),
+        url_login: pattern(text("url_login")),
+        named: pattern(&[text("named"), text("value")].concat()),
+        named_in_path: pattern(&[text("named"), text("value_in_path")].concat()),
+        bearer: pattern(text("bearer")),
+        token: pattern(text("token")),
+        token_or_word: pattern(text("token_or_word")),
+        token_run: part["token_run"].as_u64().unwrap() as usize,
+        field: pattern(text("field")),
+    }
 });
-static PASSWORD_OPTION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?:^|\s)(?:--stdin\b|-[a-zA-Z]*S)").unwrap());
-static ENV_ASSIGN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z_0-9]*=").unwrap());
+static INPUT: LazyLock<PasswordInput> = LazyLock::new(|| {
+    let part = contract("password_input");
+    let text = |name: &str| part[name].as_str().unwrap();
+    PasswordInput {
+        sudo: pattern(text("sudo")),
+        option: pattern(text("option")),
+        short_with_value: text("short_with_value").to_owned(),
+        long_with_value: serde_json::from_value(part["long_with_value"].clone()).unwrap(),
+    }
+});
+static ENV_ASSIGN: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[A-Za-z_][A-Za-z_0-9]*="));
 
-const SHORT_VALUE: &[u8] = b"aCDghpRrtTUu";
-const LONG_VALUE: &[&str] = &[
-    "--auth-type",
-    "--chdir",
-    "--chroot",
-    "--close-from",
-    "--command-timeout",
-    "--group",
-    "--host",
-    "--other-user",
-    "--prompt",
-    "--role",
-    "--type",
-    "--user",
-];
+/// Whether a match is the end of an ordinary word, as in "risk-assessment", and no token.
+///
+/// One that follows a letter, a digit, `_` or `-` counts only with a long run in it of at least two
+/// of small letters, capitals and digits. The `n` of a line break written as an escape is not such a
+/// letter.
+fn is_word(text: &str, start: usize, found: &str) -> bool {
+    let glued = |c: &u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-');
+    let before = &text.as_bytes()[..start];
+    let escaped = matches!(before, [.., b'\\', b'n' | b'r' | b't']);
+    if escaped || !before.last().is_some_and(glued) {
+        return false;
+    }
+    let kinds = |run: &str| {
+        let holds = |kind: fn(&u8) -> bool| usize::from(run.as_bytes().iter().any(kind));
+        holds(u8::is_ascii_lowercase) + holds(u8::is_ascii_uppercase) + holds(u8::is_ascii_digit)
+    };
+    !found
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|run| run.len() >= SECRETS.token_run && kinds(run) > 1)
+}
+
+/// The mark between the parts of a match that stay.
+fn marked(found: &Captures<'_>) -> String {
+    let part = |name| found.name(name).map_or("", |part| part.as_str());
+    [part("before"), MARK, part("after")].concat()
+}
+
+fn replaced<'t>(
+    text: Cow<'t, str>,
+    pattern: &Regex,
+    with: impl Fn(&Captures<'_>) -> String,
+) -> Cow<'t, str> {
+    match pattern.replace_all(&text, with) {
+        Cow::Owned(new) => new.into(),
+        Cow::Borrowed(_) => text,
+    }
+}
+
+fn mask(text: &str, named: &Regex) -> String {
+    if credential_input(text) {
+        return MARK.to_owned();
+    }
+    let secrets = &*SECRETS;
+    let text = replaced(text.into(), &secrets.key_block, marked);
+    let text = replaced(text, &secrets.url_login, marked);
+    let text = replaced(text, &secrets.bearer, marked);
+    let text = replaced(text, &secrets.token, marked);
+    let whole = text.clone();
+    let text = replaced(text, &secrets.token_or_word, |found| match found.get(0) {
+        Some(word) if is_word(&whole, word.start(), word.as_str()) => word.as_str().to_owned(),
+        _ => MARK.to_owned(),
+    });
+    replaced(text, named, marked).into_owned()
+}
+
+/// `text` with every secret in it masked that has the shape of one.
+pub fn masked(text: &str) -> String {
+    mask(text, &SECRETS.named)
+}
+
+/// A path with its secrets masked: what follows `password=` ends with the name of a folder or file.
+pub fn masked_path(path: &str) -> String {
+    mask(path, &SECRETS.named_in_path)
+}
+
+/// Whether a field of this name holds a password or key. Its value alone may not look like one.
+pub fn is_secret_field(name: &str) -> bool {
+    SECRETS.field.is_match(name.trim())
+}
+
+/// The same value with `mask` over every string in it, names included. What an object holds under
+/// the name of a secret is masked whatever it is, but for null and yes or no.
+pub fn masked_value(value: &Value, mask: &impl Fn(&str) -> String) -> Value {
+    match value {
+        Value::String(text) => mask(text).into(),
+        Value::Array(rows) => rows.iter().map(|row| masked_value(row, mask)).collect(),
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(name, value)| {
+                let is_plain = value.is_null() || value.is_boolean();
+                let shown = if !is_plain && is_secret_field(name) {
+                    MARK.into()
+                } else {
+                    masked_value(value, mask)
+                };
+                (mask(name), shown)
+            })
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+        other => other.clone(),
+    }
+}
 
 fn sudo_option(word: &str) -> (bool, bool) {
     if word.starts_with("--") {
@@ -33,14 +165,17 @@ fn sudo_option(word: &str) -> (bool, bool) {
             Some((n, _)) => (n, true),
             None => (word, false),
         };
-        return (name == "--stdin", LONG_VALUE.contains(&name) && !has_eq);
+        return (
+            name == "--stdin",
+            INPUT.long_with_value.iter().any(|known| known == name) && !has_eq,
+        );
     }
     let flags = &word.as_bytes()[1..];
     for (index, &flag) in flags.iter().enumerate() {
         if flag == b'S' {
             return (true, false);
         }
-        if SHORT_VALUE.contains(&flag) {
+        if INPUT.short_with_value.as_bytes().contains(&flag) {
             return (false, index == flags.len() - 1);
         }
     }
@@ -90,10 +225,10 @@ fn sudo_stdin(args: &str) -> bool {
         .chars()
         .any(|c| matches!(c, '$' | '`' | '<' | '>' | '(' | ')' | '\\'))
     {
-        return PASSWORD_OPTION.is_match(args);
+        return INPUT.option.is_match(args);
     }
     let Some(words) = split_posix(args) else {
-        return PASSWORD_OPTION.is_match(args);
+        return INPUT.option.is_match(args);
     };
     let mut iter = words.into_iter();
     while let Some(word) = iter.next() {
@@ -116,6 +251,52 @@ fn sudo_stdin(args: &str) -> bool {
 
 /// Detect commands requesting password input through standard input.
 pub fn credential_input(text: &str) -> bool {
-    SUDO.captures_iter(text)
+    INPUT
+        .sudo
+        .captures_iter(text)
         .any(|c| c.get(1).is_some_and(|m| sudo_stdin(m.as_str())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `tests/test_redact.py` holds the Python programs to the same file.
+    #[test]
+    fn secrets_are_masked_as_the_shared_cases_say() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../../../contracts/cases/masks.json")).unwrap();
+        let mut seen = 0;
+        for case in cases["texts"].as_array().unwrap() {
+            let text = case["text"].as_str().unwrap();
+            let shown = case["shown"].as_str().unwrap_or(text);
+            assert_eq!(masked(text), shown, "{text}");
+            assert_eq!(masked(shown), shown, "masked twice: {text}");
+            seen += 1;
+        }
+        for case in cases["paths"].as_array().unwrap() {
+            assert_eq!(
+                masked_path(case["path"].as_str().unwrap()),
+                case["shown"],
+                "{case}"
+            );
+            seen += 1;
+        }
+        for case in cases["values"].as_array().unwrap() {
+            assert_eq!(
+                masked_value(&case["value"], &masked),
+                case["shown"],
+                "{case}"
+            );
+            seen += 1;
+        }
+        for (reads, commands) in cases["password_input"].as_object().unwrap() {
+            for command in commands.as_array().unwrap() {
+                let command = command.as_str().unwrap();
+                assert_eq!(credential_input(command), reads == "yes", "{command}");
+                seen += 1;
+            }
+        }
+        assert!(seen > 80, "{seen}");
+    }
 }
