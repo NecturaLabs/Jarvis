@@ -61,6 +61,7 @@
         "window": 32768
       },
       "optional": {
+        "compact": "the harbour",
         "pictures": [
           "data:image/png;base64,"
         ],
@@ -289,6 +290,7 @@
       },
       "optional": {
         "reply": "Hello",
+        "compacted": true,
         "code": "limit",
         "error": "The daily limit is used up",
         "turn": {},

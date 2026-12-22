@@ -1506,6 +1506,128 @@ fn a_cancel_before_this_request_is_remembered_after_a_restart() {
     assert!(careful(&again.past_checkpoints("model_call")));
 }
 
+/// A chat with this much text in each of its three turns.
+fn long_chat(length: usize) -> Value {
+    let turn = |n: usize| json!({"request":format!("Part {n}"),"reply":"tide ".repeat(length)});
+    json!({"data":{"turns":[turn(1),turn(2),turn(3)],"touched":["a.md"]},"meta":{"title":"Tides"}})
+}
+
+#[test]
+fn the_user_can_have_the_chat_summarized() {
+    let mut other = Other::new(false);
+    other.hello();
+    let start = |length: usize| {
+        json!({"parts":[],"compact":"the <harbour>","chat":long_chat(length),
+            "abilities":{"channel":"web","outside":"web","steps":true}})
+    };
+    other.start("r1", "", start(4000));
+    let call = other.reply("- The user reads about tides in the harbour.\n- Next: part 4.");
+    assert!(call["body"]["tools"].is_null());
+    let asked = call["body"]["messages"][1]["content"].as_str().unwrap();
+    assert!(asked.contains("the &lt;harbour&gt;"), "{asked:.300}");
+    let rest = other.rest();
+    let told = |line: &Value| line["event"]["type"] == "compacted";
+    let event = &rest.iter().find(|line| told(line)).expect("an event")["event"];
+    assert_eq!(
+        (&event["of"], &event["failed"]),
+        (&json!("chat"), &json!(false))
+    );
+    assert!(
+        event["after"].as_u64() < event["before"].as_u64(),
+        "{event}"
+    );
+    let done = rest.last().unwrap();
+    assert_eq!(done["outcome"], "completed");
+    assert_eq!(done["compacted"], true);
+    assert!(done["turn"].is_null());
+    let chat = &done["chat"]["data"];
+    assert!(chat["summary"].as_str().unwrap().contains("harbour"));
+    assert!(chat["summary_upto"].as_u64().unwrap() > 0);
+    assert_eq!(chat["touched"], json!(["a.md"]));
+
+    // Nothing worth it, and nothing asked of the model.
+    other.start("r2", "", start(1));
+    let done = other.next("finish");
+    assert_eq!(done["outcome"], "completed");
+    assert_eq!(done["compacted"], false);
+    assert!(done["chat"]["data"]["summary"] == "");
+
+    // Neither a stop nor a refusal changes the chat.
+    other.start("r3", "", start(4000));
+    other.next("model_call");
+    other.say(json!({"type":"stop","request":"r3"}));
+    other.find(|line| line["type"] == "cancel");
+    let done = other.next("finish");
+    assert_eq!(done["outcome"], "stopped");
+    assert!(done["compacted"].is_null() && done["chat"]["data"]["summary"] == "");
+    other.start("r4", "", start(4000));
+    let call = other.next("model_call");
+    let error = json!({"text":"The daily limit is used up","code":"limit"});
+    other.answer(&call, "model_error", error);
+    let done = other.next("finish");
+    assert_eq!(
+        (&done["outcome"], &done["code"]),
+        (&json!("failed"), &json!("limit"))
+    );
+    assert!(done["chat"]["data"]["summary"] == "");
+
+    let mut both = start(4000);
+    both["parts"] = json!([{"text":"And answer","origin":"user"}]);
+    other.start("r5", "", both);
+    assert_eq!(other.next("finish")["code"], "invalid_start");
+}
+
+#[test]
+fn a_defined_tool_can_only_raise_the_effort_and_only_for_the_request() {
+    let mut other = Other::new(false);
+    other.hello();
+    let offer = definition("think_harder", false, json!({"origin":"own"}));
+    let start = json!({"tools":[offer],"effort":"medium",
+        "limits":{"reply_tokens":1000,"thinking_tokens":200,"thinking_raised_tokens":4000},
+        "abilities":serde_json::from_str::<Value>(KEEPS).unwrap()});
+    let effort = |call: &Value| {
+        let body = &call["body"];
+        (body["reasoning_effort"].clone(), body["max_tokens"].clone())
+    };
+    other.start("r1", "Plan it", start.clone());
+    let mut kept = Value::Null;
+    let mut call = other.past_checkpoints("model_call");
+    for (n, (wanted, ok, now)) in [
+        ("low", true, "medium"),
+        ("highest", true, "medium"),
+        ("high", false, "medium"),
+        ("high", true, "high"),
+        ("none", true, "high"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        other.asks_for(&call, "think_harder", &json!({"query":n.to_string()}));
+        let ask = other.past_checkpoints("tool_call");
+        let result = json!({"ok":ok,"text":"Go on.","effort":wanted});
+        other.answer(&ask, "tool_result", json!({"result":result}));
+        kept = other.next("checkpoint");
+        other.stored(&kept);
+        call = other.past_checkpoints("model_call");
+        let tokens = if now == "high" { 5000 } else { 3100 };
+        assert_eq!(effort(&call), (json!(now), json!(tokens)), "{wanted}");
+    }
+    other.says(&call, "Planned.");
+    other.past_checkpoints("finish");
+
+    // It holds after a restart, and the next request starts at its own effort again.
+    let mut again = start.clone();
+    again["resume"] = json!({"checkpoint":kept["state"]});
+    other.start("r1", "Plan it", again);
+    let call = other.past_checkpoints("model_call");
+    assert_eq!(effort(&call).0, "high");
+    other.says(&call, "Planned.");
+    other.past_checkpoints("finish");
+    other.start("r2", "Plan it", start);
+    let call = other.past_checkpoints("model_call");
+    assert_eq!(effort(&call).0, "medium");
+}
+
 #[test]
 fn a_question_too_long_to_send_ends_the_request_and_not_the_process() {
     let mut other = Other::new(false);

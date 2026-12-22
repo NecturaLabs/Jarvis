@@ -109,6 +109,8 @@ pub struct Runtime<H> {
     pub mode: String,
     pub abilities: Abilities,
     pub effort: String,
+    /// The effort for the rest of this request, where a tool of the program raised it.
+    raised: Option<String>,
     pub vision: bool,
     pub sources: Vec<String>,
     /// How an answer names each of `sources`.
@@ -141,6 +143,7 @@ impl<H: Host> Runtime<H> {
             mode: mode.into(),
             abilities,
             effort: effort.into(),
+            raised: None,
             vision: false,
             sources: vec![],
             places: vec![],
@@ -309,10 +312,25 @@ impl<H: Host> Runtime<H> {
         self.host.set_mode(mode);
         self.mode = mode.into();
     }
+    fn effort_now(&self) -> &str {
+        self.raised.as_deref().unwrap_or(&self.effort)
+    }
+    /// Think harder for the rest of the request, never less.
+    fn raise(&mut self, effort: &str) {
+        let level = |word: &str| {
+            jarvis_contracts::EFFORTS
+                .iter()
+                .position(|(name, _)| *name == word)
+        };
+        if level(effort) > level(self.effort_now()) {
+            self.raised = Some(effort.to_owned());
+        }
+    }
     pub fn request(&self, messages: &[Value], schemas: &[Value], stream: bool) -> Value {
-        let (reply, think) = self.host.settings().budget(&self.effort);
+        let effort = self.effort_now();
+        let (reply, think) = self.host.settings().budget(effort);
         let mut req =
-            json!({"messages":messages,"max_tokens":reply+think,"reasoning_effort":self.effort});
+            json!({"messages":messages,"max_tokens":reply+think,"reasoning_effort":effort});
         if think == 0 {
             req["chat_template_kwargs"] = json!({"enable_thinking":false});
         } else {
@@ -395,6 +413,7 @@ impl<H: Host> Runtime<H> {
 
     fn begin_turn(&mut self, typed: &str) {
         self.receipts.clear();
+        self.raised = None;
         self.estimated_tps = None;
         self.sources.clear();
         self.places.clear();

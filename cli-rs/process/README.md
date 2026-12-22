@@ -80,7 +80,7 @@ came first, `finish` says so instead, and nothing may take the request up again.
 
 `start` needs `request`, `session`, `parts`, `tools`, `mode`, `effort`, `window` (the model's context in tokens) and
 `abilities.outside`, one word for what text from outside is called in the saved chat. The rest is in
-[`messages.rs`](src/messages.rs): `pictures`, `model`, `vision`, `limits`, `chat`, `instructions`, `notes`, `timezone` and `resume`.
+[`messages.rs`](src/messages.rs): `pictures`, `compact`, `model`, `vision`, `limits`, `chat`, `instructions`, `notes`, `timezone` and `resume`.
 
 - **Parts.** Each has `text` and `origin`. Only `user` counts as the user's own words. `own` is for words of the
   other side itself beside the request, such as where attached files are: they follow the request unchanged and are
@@ -106,6 +106,8 @@ came first, `finish` says so instead, and nothing may take the request up again.
   files stays with the definition.
 - **`note`** in the result of a defined tool holds words of the other side for the model, up to 8,000 characters. They follow
   the result, outside its data, and are never text from outside.
+- **`effort`** in the result of a defined tool that went well has the model think that hard for the rest of the request, with
+  `thinking_raised_tokens` as the most. It never lowers the effort, and the next request starts at its own.
 - **`pictures`** in the result of a defined tool, as PNG, JPEG, WebP or GIF `data:` URLs, are shown to the model if the
   request has the ability `pictures` and `vision`, up to six in one step. They count as text from outside.
 - **Abilities** are off unless named ([`abilities.rs`](../engine/src/abilities.rs)).
@@ -124,6 +126,10 @@ came first, `finish` says so instead, and nothing may take the request up again.
 `invalid_response`, `too_large`, one from `model_error`, or empty. Except after `invalid_start`, `ended` and an answer too long to send, `finish` also has the `turn` to append to
 the chat (null when there is none; `outside`, `private` and `pictures` in it say what the request read), the `chat` fields that may have changed, `receipts` and `checks`, and unless the
 checkpoint could not be used, `proof`.
+
+A `start` with `compact` only has the model summarize the older exchanges of the chat, because the user asked. `compact` holds
+what they want kept in mind, or nothing, and `parts` is empty. `compacted` in `finish` says whether the `chat` has a new
+summary. It is false when there was too little to summarize, and missing when it failed or was stopped.
 
 `proof` is what was seen of the work, whatever the answer says: the files that were `changed`, whether the newest test
 run (`tested`) and build (`built`) passed and a page opened (`previewed`) with no file written since, whether an action has an
