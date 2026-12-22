@@ -44,6 +44,7 @@ pub fn running() -> &'static str {
 pub(crate) fn failure(error: &Failure) -> &str {
     let plain = [
         "invalid_arguments",
+        "not_found",
         "tool_disabled",
         "cancelled",
         "timeout",
@@ -155,8 +156,10 @@ mod tests {
             error.status = status;
             assert_eq!(failure(&error), said("failed"), "{code}");
         }
-        let about_the_request = Failure::new("invalid_arguments", "Name a city.");
-        assert_eq!(failure(&about_the_request), "Name a city.");
+        for code in ["invalid_arguments", "not_found"] {
+            let about_the_request = Failure::new(code, "Name a city.");
+            assert_eq!(failure(&about_the_request), "Name a city.", "{code}");
+        }
     }
 
     #[test]
