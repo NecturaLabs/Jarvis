@@ -248,6 +248,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Reports and plans that Jarvis saves as artifacts all have the same design. Jarvis gives the facts, the text and the
   numbers of charts, and `jarvis-tools` builds the page, so a small change no longer rewrites it. Any other web page
   is a Site. HTML artifacts you already have stay as they are, and **New artifact** offers Markdown and code.
+- Reports saved as HTML artifacts work as they were made when you preview or share them: their styles show and the
+  contents list folds. Only the script of Jarvis's own reports runs; one that an artifact brings itself does not.
 - Jarvis reads the certificates for its model client once and not for each call, which took 3 to 4 ms a time: about
   10 ms less for a request with one tool.
 - Every setting of the host, with its limits, is now defined once, in `contracts/settings.json`. The configuration page

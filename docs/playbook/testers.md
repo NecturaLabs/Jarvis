@@ -82,7 +82,8 @@ editor. A second installation must preserve the selected gateway and sign-in.
 - Per-artifact sharing (`private`, `public` link `/a/<id>`, or per-artifact `whitelist` of Google
   emails or Discord IDs) uses `artifacts.sqlite3` and an isolated `jarvis-viewer` cookie kept strictly
   separate from `access.sqlite3` and Jarvis web chat approval.
-- Shared HTML artifacts render only inside a sandboxed `<iframe sandbox="" srcdoc="...">`.
+- HTML artifacts render only as documents of their own in a sandboxed frame, where no script runs but the one of
+  Jarvis's reports, by its hash in `contracts/pages.json`.
 
 ## Check the native client
 

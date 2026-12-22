@@ -854,6 +854,7 @@ dependencies = [
 name = "jarvis-reports"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "jarvis-contracts",
  "pulldown-cmark",
  "serde",

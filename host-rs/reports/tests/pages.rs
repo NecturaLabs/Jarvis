@@ -4,6 +4,7 @@
 
 use std::{collections::HashSet, time::Instant};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jarvis_reports::{Report, SCRIPT, STYLE, Wrong, call, create, read, update};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -280,16 +281,14 @@ fn a_page_has_our_script_and_style_alone() {
     }
 }
 
-/// The servers let only scripts run whose hash they know. Add a new one there and keep the old, for the
-/// pages that are saved already.
+/// The servers let only the scripts in this list run. Add a changed one there and keep the old, for the pages
+/// that are saved already.
 #[test]
-fn the_script_is_the_one_the_servers_know() {
-    let digest = Sha256::digest(SCRIPT);
-    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    assert_eq!(
-        hex,
-        "cca5f93b19c2ef6cdd9e50c8c66df1e6880d0e9da53e85d1c9561439f1d8848f"
-    );
+fn the_servers_let_the_script_run() {
+    let pages: Value = serde_json::from_str(jarvis_contracts::PAGES).unwrap();
+    let hash = format!("sha256-{}", STANDARD.encode(Sha256::digest(SCRIPT)));
+    let known = pages["document"]["scripts"].as_array().unwrap();
+    assert!(known.contains(&json!(hash)), "{hash} is not known");
 }
 
 #[test]
