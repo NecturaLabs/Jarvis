@@ -1,0 +1,297 @@
+//! The checks before one tool call, and the call itself.
+use super::*;
+
+/// What a search shows of each page it opens. The page itself can still be read whole.
+pub(super) const PAGE_CHARS: usize = 4000;
+/// One spelling for an address, without its fragment.
+pub(super) fn page_address(raw: &str) -> String {
+    url::Url::parse(raw.trim())
+        .map(|mut parsed| {
+            parsed.set_fragment(None);
+            parsed.to_string()
+        })
+        .unwrap_or_else(|_| raw.trim().to_owned())
+}
+
+impl<H: Host> Runtime<H> {
+    /// Text the user did not write: what tools returned in this chat, and answers drawn from it.
+    pub(super) fn seen_text(&self, t: &Turn) -> Vec<String> {
+        let mut seen = t.results.clone();
+        for turn in self.host.conversation().turns() {
+            let work = turn["work"].as_array().into_iter().flatten();
+            seen.extend(
+                work.filter(|m| m["role"] == "tool")
+                    .filter_map(|m| m["content"].as_str().map(str::to_owned)),
+            );
+            if turn["outside"].as_str().is_some_and(|s| !s.is_empty()) {
+                seen.extend(turn["reply"].as_str().map(str::to_owned));
+            }
+        }
+        for summary in [
+            &self.host.conversation().data["summary"],
+            &json!(t.window.summary),
+        ] {
+            if self.host.conversation().data["summary_outside"] == true || !t.outside.is_empty() {
+                seen.extend(summary.as_str().map(str::to_owned));
+            }
+        }
+        seen
+    }
+    pub(super) fn execute(
+        &mut self,
+        name: &str,
+        args: &Value,
+        t: &mut Turn,
+        cancel: &AtomicBool,
+        ui: &mut dyn Interaction,
+    ) -> Result<Value> {
+        if (t.denied || self.host.edit_denied()) && Turn::blocked_after_denial(name) {
+            return Ok(denial("edit_denied"));
+        }
+        // A batch can still contain calls from before the last failed search.
+        if t.searches.exhausted(name) {
+            return Ok(denial("search_retries_exhausted"));
+        }
+        if name == "use_tools" {
+            t.loaded.extend(
+                args["groups"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().map(str::to_owned)),
+            );
+            return Ok(json!({"ok":true,"text":"Loading tools."}));
+        }
+        if name == "todo_write" {
+            return t.plan(args, ui);
+        }
+        if name == "remember" {
+            // A page could ask for a note that steers every later chat.
+            if !t.outside.is_empty() && args["action"] != "forget" {
+                return Ok(
+                    json!({"ok":false,"reason":"blocked","text":"Not saved: this request read text from outside. Ask the user to say what to remember in a message of their own."}),
+                );
+            }
+            // Every later chat reads the notes, so a password or key never goes in one.
+            let note = args["note"].as_str().unwrap_or_default();
+            if redacted(note) != note {
+                return Ok(
+                    json!({"ok":false,"reason":"blocked","text":"Not saved: this looks like a password or key."}),
+                );
+            }
+            let seen = self.seen_text(t);
+            return Ok(self.host.remember(args, &seen));
+        }
+        if tools::media(name) {
+            if !self.active() || !self.host.allowed() || self.host.commands_blocked() || t.denied {
+                return Ok(denial("blocked"));
+            }
+            if args["path"]
+                .as_str()
+                .is_some_and(|v| self.host.named_outside(v, &t.outside))
+            {
+                return Ok(
+                    json!({"ok":false,"reason":"blocked","text":"Not opened: this path appears in text from outside, such as a web page. Ask the user which folder to open."}),
+                );
+            }
+            let call = Call {
+                name,
+                args,
+                outside: &t.outside,
+                reviewed: false,
+                automatic: self.automatic(),
+            };
+            let result = self
+                .host
+                .execute(call, cancel, &mut |request| ui.approve(request))?;
+            if result["reason"] == "denied" {
+                t.denied = true;
+            }
+            return Ok(result);
+        }
+        if tools::document(name) {
+            let source = args[if args["path"].is_string() {
+                "path"
+            } else {
+                "output"
+            }]
+            .as_str()
+            .unwrap_or_default();
+            let kind = std::path::Path::new(source)
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(str::to_ascii_lowercase);
+            if !matches!(kind.as_deref(), Some("pdf" | "docx" | "xlsx")) {
+                // A wrong tool, not a refused edit. Say which one does it.
+                let mut wrong = denial("invalid");
+                wrong["text"] = json!(
+                    "Not run: this tool only handles PDF, DOCX and XLSX files. For a text file use write_file, with mode=edit for one change."
+                );
+                return Ok(wrong);
+            }
+            if !self.host.document_allowed(args, &t.outside) || !self.active() {
+                return Ok(denial("document_blocked"));
+            }
+            let call = Call {
+                name,
+                args,
+                outside: &t.outside,
+                reviewed: false,
+                automatic: self.automatic(),
+            };
+            let result = self
+                .host
+                .execute(call, cancel, &mut |request| ui.approve(request))?;
+            if result["ok"] != true {
+                t.denied = true;
+            }
+            return Ok(result);
+        }
+        if tools::local(name) {
+            let reviewed = t.interactive_auto
+                && t.edit_requested != Some(intent::Vote::Edit)
+                && (name == "write_file"
+                    || name == "run_command"
+                        && (t.edit_requested.is_some() || self.host.automatic_file_command(args)));
+            let call = Call {
+                name,
+                args,
+                outside: &t.outside,
+                reviewed,
+                automatic: self.automatic(),
+            };
+            let result = self
+                .host
+                .execute(call, cancel, &mut |prompt| ui.approve(prompt))?;
+            if name == "run_command" && result["ok"] == true && self.active() {
+                for output in result["builds"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    self.host.built(output);
+                }
+            }
+            if self.host.edit_denied()
+                || name == "write_file"
+                    && result["ok"] != true
+                    && matches!(
+                        result["reason"].as_str(),
+                        Some("denied" | "edit_denied" | "refused")
+                    )
+            {
+                t.denied = true;
+            }
+            return Ok(result);
+        }
+        let spec = tools::lookup(name).context("Unknown operation")?;
+        // A page could ask to put files where anyone can read them.
+        if name == "site_change"
+            && !t.outside.is_empty()
+            && matches!(
+                args["action"].as_str(),
+                Some("publish" | "update" | "public")
+            )
+        {
+            return Ok(
+                json!({"ok":false,"reason":"blocked","text":"Not done: this request read text from outside. Ask the user to say which site to publish in a message of their own."}),
+            );
+        }
+        if spec["effect"] == true {
+            for target in spec["targets"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                if let Some(path) = args[target].as_str()
+                    && self.host.named_outside(path, &t.outside)
+                {
+                    return Ok(denial("outside_target"));
+                }
+            }
+            let decision=ui.approve(json!({"kind":"remote","op":name,"text":format!("{name}\n{}",serde_json::to_string_pretty(args)?),"choices":["deny","once"]}));
+            if decision != "once" || !self.active() || cancel.load(Ordering::Acquire) {
+                t.denied = true;
+                return Ok(denial("denied"));
+            }
+        }
+        if name == "web_read"
+            && let Some(url) = args["url"].as_str()
+        {
+            let address = url::Url::parse(url)
+                .map(|mut value| {
+                    value.set_fragment(None);
+                    value.to_string()
+                })
+                .unwrap_or_else(|_| url.to_owned());
+            if t.challenges.contains(&address) {
+                return Ok(json!({"ok":false,"started":false,"reason":"challenge",
+                    "text":"This page required browser verification. Use a different source."}));
+            }
+            let result = self.host.read_page(args, cancel, &mut t.searches);
+            if result["reason"] == "challenge" {
+                t.challenges.insert(address);
+            }
+            return Ok(result);
+        }
+        if name == "web_search" && args["read"].is_u64() {
+            return self.search_and_read(args, t, cancel, ui);
+        }
+        self.host.execute(
+            Call {
+                name,
+                args,
+                outside: &t.outside,
+                reviewed: false,
+                automatic: self.automatic(),
+            },
+            cancel,
+            &mut |request| ui.approve(request),
+        )
+    }
+    /// A search that also opens its first results, which saves the model a step for each page.
+    pub(super) fn search_and_read(
+        &mut self,
+        args: &Value,
+        t: &mut Turn,
+        cancel: &AtomicBool,
+        ui: &mut dyn Interaction,
+    ) -> Result<Value> {
+        let mut query = args.clone();
+        let count = query
+            .as_object_mut()
+            .and_then(|fields| fields.remove("read"))
+            .and_then(|n| n.as_u64())
+            .unwrap_or(0) as usize;
+        let call = Call {
+            name: "web_search",
+            args: &query,
+            outside: &t.outside,
+            reviewed: false,
+            automatic: self.automatic(),
+        };
+        let mut result = self
+            .host
+            .execute(call, cancel, &mut |request| ui.approve(request))?;
+        if result["ok"] != true || self.host.settings().denies("web_read") {
+            return Ok(result);
+        }
+        let mut text = result["text"].as_str().unwrap_or_default().to_owned();
+        result["listed"] = json!(shown::listed(&text));
+        let words = args["query"].as_str().unwrap_or_default();
+        let pages = self.host.read_results(&text, words, count, cancel);
+        result["read"] = json!(pages.len());
+        for (url, page) in &pages {
+            let page: String = page.chars().take(PAGE_CHARS).collect();
+            self.sources.push(redacted(&page));
+            self.places
+                .push(claims::place("web_read", &json!({"url":url})));
+            t.opened_urls.insert(page_address(url));
+            text.push_str(&format!("\n\n[S{}] {url}\n{page}", self.sources.len()));
+        }
+        result["text"] = json!(text);
+        Ok(result)
+    }
+}
