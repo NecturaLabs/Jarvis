@@ -97,7 +97,8 @@ def answer(
         fcntl.flock(held_lock, fcntl.LOCK_SH)
     output.readouterr()
     try:
-        code = COMMANDS[case["command"]](argparse.Namespace())
+        with services_cases.others_hold(home, patch, case):
+            code = COMMANDS[case["command"]](argparse.Namespace())
     except SystemExit as exc:
         code = exc.code
     finally:

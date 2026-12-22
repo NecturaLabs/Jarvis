@@ -10,6 +10,7 @@ import io
 import json
 import logging
 import os
+import signal
 import socket
 import ssl
 import subprocess
@@ -39,7 +40,7 @@ from jarvis_host.cli import setup as cli_setup
 from jarvis_host.cli import status as cli_status
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
 
 PYTHON = config.AgentConfig(engine="python")  # the engine is no part of what these tests are about
@@ -717,6 +718,89 @@ def test_the_tty_prompt_reads_the_key_unechoed_and_restores_echo(
     finally:
         os.close(master)
         os.close(slave)
+
+
+# Run as the leader of a session of its own, as a shell is: starts the prompt in front of the
+# terminal, says each time whether the terminal shows what is typed, and brings it back once.
+_SHELL = """
+import fcntl, os, resource, signal, sys, termios, time
+
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+asker = os.fork()
+if not asker:
+    os.setpgid(0, 0)
+    os.tcsetpgrp(0, os.getpid())
+    signal.signal(signal.SIGTTOU, signal.SIG_DFL)
+    resource.setrlimit(resource.RLIMIT_CORE, (1, 1))  # one byte: no dump, which takes long
+    from jarvis_host.cli import setup
+    print("key", setup._read_remote_key(), file=sys.stderr, flush=True)
+    os._exit(0)
+
+
+def shown():
+    return bool(termios.tcgetattr(0)[3] & termios.ECHO)
+
+
+while shown():
+    time.sleep(0.01)
+print("asks", asker, file=sys.stderr, flush=True)
+_, status = os.waitpid(asker, os.WUNTRACED)
+if os.WIFSTOPPED(status):
+    print("stopped", shown(), file=sys.stderr, flush=True)
+    os.tcsetpgrp(0, asker)
+    os.kill(asker, signal.SIGCONT)
+    while shown():
+        time.sleep(0.01)
+    print("asks again", file=sys.stderr, flush=True)
+    _, status = os.waitpid(asker, 0)
+print("ended", os.waitstatus_to_exitcode(status), shown(), file=sys.stderr, flush=True)
+"""
+
+
+@contextlib.contextmanager
+def _asked_in_a_shell() -> Generator[tuple[int, Callable[[], str]]]:
+    """Yield the keys of a terminal where the prompt waits, and what reads the next line of news."""
+    master, slave = os.openpty()
+    shell = subprocess.Popen(
+        [sys.executable, "-c", _SHELL],
+        stdin=slave,
+        stdout=slave,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+        text=True,
+    )
+    os.close(slave)
+    assert shell.stderr is not None
+    try:
+        yield master, lambda: shell.stderr.readline().strip() if shell.stderr else ""
+        shell.wait(timeout=30)
+    finally:
+        os.close(master)  # hangs up, which ends what is left
+        shell.kill()
+        shell.wait()
+        shell.stderr.close()
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT])
+def test_a_signal_at_the_key_prompt_ends_it_and_the_terminal_shows_typing_again(
+    number: signal.Signals,
+) -> None:
+    with _asked_in_a_shell() as (_keys, news):
+        asker = int(news().removeprefix("asks "))
+        os.kill(asker, number)
+        assert news() == f"ended {-number} True"
+
+
+def test_a_prompt_that_is_stopped_shows_typing_until_it_goes_on() -> None:
+    with _asked_in_a_shell() as (keys, news):
+        assert news().startswith("asks ")
+        os.write(keys, b"\x1a")
+        assert news() == "stopped True"
+        assert news() == "asks again"
+        os.write(keys, f"{KEY}\n".encode())
+        assert news() == f"key {KEY}"
+        assert news() == "ended 0 True"
 
 
 def test_the_tty_prompt_restores_echo_when_the_read_fails(

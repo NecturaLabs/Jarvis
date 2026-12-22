@@ -52,6 +52,8 @@ pub struct Call {
     pub is_from_elsewhere: bool,
     /// Whether the browser would show the answer in place of the page.
     pub navigates: bool,
+    /// Whether the browser asks for what a frame shows. One that does not say so asks for a page.
+    pub is_framed: bool,
     /// How long the head of the request is.
     pub head: usize,
     /// How long its body is, when it sends one.
@@ -110,7 +112,8 @@ impl Door {
         let api = accounts
             .map(|accounts| {
                 let (page, most) = (hello.page.clone(), hello.connections);
-                Api::new(accounts, page, most, Arc::clone(&link)).map(Arc::new)
+                let policy = hello.content_security_policy.clone();
+                Api::new(accounts, page, policy, most, Arc::clone(&link)).map(Arc::new)
             })
             .transpose()?;
         Ok(Self {
@@ -256,12 +259,11 @@ impl Door {
             headers.push(("Transfer-Encoding", "chunked".to_owned()));
             headers.push(("X-Accel-Buffering", "no".to_owned()));
         }
+        headers.push(("X-Content-Type-Options", "nosniff".to_owned()));
+        if !said.extra.iter().any(|(name, _)| *name == api::POLICY) {
+            headers.push((api::POLICY, hello.content_security_policy.clone()));
+        }
         headers.extend([
-            ("X-Content-Type-Options", "nosniff".to_owned()),
-            (
-                "Content-Security-Policy",
-                hello.content_security_policy.clone(),
-            ),
             ("Referrer-Policy", "no-referrer".to_owned()),
             ("Permissions-Policy", hello.permissions_policy.clone()),
             ("Connection", "close".to_owned()),
@@ -417,6 +419,7 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
             request: first(jarvis_contracts::LOGS.at("header").words()).unwrap_or_default(),
             is_from_elsewhere: first("sec-fetch-site").as_deref() == Some("cross-site"),
             navigates: first("sec-fetch-mode").as_deref() == Some("navigate"),
+            is_framed: first("sec-fetch-dest").as_deref() == Some("iframe"),
             head,
             length,
         })

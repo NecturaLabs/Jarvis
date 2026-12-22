@@ -18,7 +18,8 @@ use crate::{
     Refused,
     contract::said,
     loading::{Bar, interrupted},
-    memory, mode,
+    memory,
+    mode::{self, NotHeld},
     place::Place,
     profile::write_strata_profile,
     strata::{Role, Strata, set},
@@ -212,7 +213,8 @@ impl<'a> Lifecycle<'a> {
     /// The server's files are written from the settings first. One that needs no restart keeps its
     /// model. No switch of modes is made meanwhile, and no request begins until the server is back.
     /// The user asked for this restart, so it is made even while a request is answered, and says
-    /// that it cut one off. It is also made when the locks cannot be opened.
+    /// that it cut one off. It is also made when the locks cannot be opened, but not while
+    /// another program holds the mode's lock.
     pub fn restart(&mut self) -> i32 {
         if self.place.sandbox {
             return self.restart_voice();
@@ -256,7 +258,14 @@ impl<'a> Lifecycle<'a> {
     /// Returns the exit code, whether it was restarted and whether that cut off a request, or
     /// `None` when the voice service is not to be restarted either.
     fn restart_server(&mut self, strata: &Strata) -> Option<(i32, bool, bool)> {
-        let held = mode::lock(self.place);
+        let held = match mode::lock(self.place) {
+            Err(NotHeld::Busy(why)) => {
+                self.talk.warn(&why.0);
+                return None;
+            }
+            Err(NotHeld::File(error)) => Err(error),
+            Ok(lock) => Ok(lock),
+        };
         let locks = held.and_then(|lock| Ok((mode::nobody_answering(self.place)?, lock)));
         let free = match &locks {
             Ok((nobody, _)) => nobody.is_some(),
@@ -308,7 +317,8 @@ impl<'a> Lifecycle<'a> {
     fn write_server(&self, strata: &Strata) -> Result<(), Refused> {
         write_strata_profile(strata, self.place)?;
         let text = units::strata_unit(strata, self.place)?;
-        units::write(self.place, &[(STRATA, text)]).map(drop)
+        units::write(self.place, &[(STRATA, text)])?;
+        Ok(())
     }
 
     /// Whether a file of the model server was written after it started.
@@ -342,9 +352,8 @@ impl<'a> Lifecycle<'a> {
             match self.prepare_split(action, strata) {
                 Ok(0) => {}
                 Ok(_) => return 1,
-                Err(_) => {
-                    let about = [("unit", unit.to_owned())];
-                    self.talk.warn(&said("unit_not_prepared", &about));
+                Err(why) => {
+                    self.talk.warn(&why.0);
                     return 1;
                 }
             }
@@ -368,24 +377,36 @@ impl<'a> Lifecycle<'a> {
 
     /// Brings the one unit up to date. Returns the exit code of systemd's reload.
     fn prepare_split(&mut self, action: Action, strata: &Strata) -> Result<i32, Refused> {
-        if strata.mode == Role::Remote {
-            let voice = format!("{}/{JARVIS}", self.place.unit_folder());
-            if Path::new(&voice).is_file() {
-                let text = fs::read_to_string(&voice);
-                let text = text.map_err(|error| Refused(error.to_string()))?;
-                if text.contains(STRATA) {
-                    let text = units::jarvis_unit(self.place, true, 0)?;
-                    units::write(self.place, &[(JARVIS, text)])?;
-                }
-            }
-        } else if action == Action::Restart {
-            let lock = mode::lock(self.place);
-            let _lock = lock.map_err(|error| Refused(error.to_string()))?;
-            self.write_server(strata)?;
-        } else {
+        let remote = strata.mode == Role::Remote;
+        if !remote && action != Action::Restart {
             return Ok(0);
         }
+        let lock = (!remote).then(|| mode::lock(self.place)).transpose();
+        let written = match lock {
+            Err(NotHeld::Busy(why)) => return Err(why),
+            Err(NotHeld::File(error)) => Err(Refused(error.to_string())),
+            Ok(_held) if remote => self.write_client(),
+            Ok(_held) => self.write_server(strata),
+        };
+        written.map_err(|_| {
+            let unit = if remote { JARVIS } else { STRATA };
+            Refused(said("unit_not_prepared", &[("unit", unit.into())]))
+        })?;
         Ok(self.systemd.run(&["daemon-reload"], self.talk))
+    }
+
+    /// Writes the voice service's unit anew if it still needs a model server here.
+    fn write_client(&self) -> Result<(), Refused> {
+        let voice = format!("{}/{JARVIS}", self.place.unit_folder());
+        if Path::new(&voice).is_file() {
+            let text = fs::read_to_string(&voice);
+            let text = text.map_err(|error| Refused(error.to_string()))?;
+            if text.contains(STRATA) {
+                let text = units::jarvis_unit(self.place, true, 0)?;
+                units::write(self.place, &[(JARVIS, text)])?;
+            }
+        }
+        Ok(())
     }
 
     /// `[strata]` in the mode Jarvis is in, as the settings are now.

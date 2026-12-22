@@ -248,6 +248,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - A long request goes on when its earlier work cannot be summarized: the oldest steps are left out, and the model is
   told so. It ended with an error before in the terminal client, in Coding chats on the web and on the Rust engine.
+- Reports saved as HTML artifacts work as they were made when you preview or share them: their styles show and the
+  contents list folds. Only the script of Jarvis's own reports runs; one that an artifact brings itself does not.
 - Jarvis reads the certificates for its model client once and not for each call, which took 3 to 4 ms a time: about
   10 ms less for a request with one tool.
 - Every setting of the host, with its limits, is now defined once, in `contracts/settings.json`. The configuration page
@@ -1290,6 +1292,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   linked folder. They took it for somebody else's.
 - `jarvisctl setup` saves a relative path you give it, such as `--data-dir models`, as the full path. It was saved as
   written and meant another folder wherever Jarvis ran.
+- `jarvisctl uninstall` no longer deletes files of yours in Jarvis's Python environment (`.venv`), such as a model, a
+  voice or a script you put there. With one of them in it the whole environment stays, and a note names the file. What
+  you put there, or in place of the `jarvisctl` link, while the command waits for your `yes` stays, too.
+- `jarvisctl setup`, stopped while it asks for the key of another computer's model server, leaves a terminal that shows
+  what you type. After a signal such as a closed session, or Ctrl+Z, the terminal hid it for good.
+- `jarvisctl setup` and `restart` give up after two minutes, and say so, when another Jarvis command changes the mode and
+  does not finish. They waited without an end.
+- `jarvisctl setup` refuses a Strata run config with values only Python reads (`NaN`, half a letter, very deep lists),
+  and says what is wrong in a sentence when its own files cannot be written. It stopped with a Python traceback.
 - Jarvis Web is told again when to read its guides to designing a page, writing code and handling secrets. The Rust
   engine had them, but its instructions no longer named them.
 - A new chat in Jarvis Web whose first message you interrupt is no longer reported as missing for a moment, which
@@ -1323,6 +1334,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The audit log of Jarvis Web takes only the Rust engine's own decisions from it, not any event the engine names.
 - A Word or Excel file with tags nested thousands deep no longer ends the terminal client; it is refused like any other
   damaged file.
+- Reloading Jarvis Web during the first reply of a new chat comes back to that reply. The chat had no address
+  until the reply had ended, so the page opened empty.
 - **Sign out** on a shared artifact works in a browser. It was answered with an error, and the visitor stayed signed in.
 - An artifact shared with someone's Google address opens for them when they are signed in to Jarvis Web with it. They
   were asked to sign in again.

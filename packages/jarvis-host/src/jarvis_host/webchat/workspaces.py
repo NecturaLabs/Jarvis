@@ -707,6 +707,20 @@ class Download:
     pieces: Callable[[], Iterator[bytes]]
 
 
+def changed_at(root: Path, rel: str) -> float:
+    """Give when a regular file inside `root` last changed in any way, which nobody can set.
+
+    Raises:
+        ValueError: `rel` is empty or invalid.
+    """
+    parts = _clean_parts(root, rel)
+    if not parts:
+        raise ValueError
+    fd, info = _open_regular(root, parts)
+    os.close(fd)
+    return info.st_ctime
+
+
 def open_download(root: Path, rel: str) -> Download:
     """Offer one regular file inside `root`, read as it is sent, without following symlinks.
 

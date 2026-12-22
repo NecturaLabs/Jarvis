@@ -1,6 +1,7 @@
 //! The cases in `contracts/cases/setup.json`: what a setup does, says and leaves behind, as
 //! recorded from Python's `cli/setup.py`.
 
+mod held;
 mod laid_out;
 
 use std::{
@@ -131,7 +132,14 @@ fn answer(home: &str, case: &Value, runs: &Value) -> Value {
         key: &mut key,
         resolve: &resolve,
     };
+    let held = held::by_others(home, case);
     let code = setup.run(&Asked::deserialize(asked).unwrap());
+    drop(held);
+    if case["own_words"] == true
+        && let Some(end) = said.err.find("run.json: ")
+    {
+        said.err.truncate(end);
+    }
     let calls = fs::read_to_string(format!("{home}/calls")).unwrap_or_default();
     let mut files = Map::new();
     left(home, Path::new(home), &mut files);

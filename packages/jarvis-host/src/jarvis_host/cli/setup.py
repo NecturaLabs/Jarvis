@@ -4,11 +4,12 @@ import contextlib
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import termios
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, TextIO
 
 from pydantic import ValidationError
 
@@ -26,6 +27,7 @@ from jarvis_host.spotify.auth import SpotifyAuthError, login, redirect_uri, scop
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Callable, Generator
 
 
 def _traits_of(text: str) -> tuple[str, ...]:
@@ -173,9 +175,15 @@ def cmd_setup(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"jarvis: {said('setup_refused', why=exc)}", file=sys.stderr)
         return 2
-    if updated.strata.mode != "local":
-        return _setup_split(args, updated, current)
-    return _setup_local(args, updated, current)
+    setups = {"local": _setup_local, "backend": _setup_backend, "remote": _setup_remote}
+    try:
+        return setups[updated.strata.mode](args, updated, current)
+    except config.ConfigError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 2
+    except OSError, ValueError:  # a link, say, or a file that others can read
+        print(f"jarvis: {said('setup_files')}", file=sys.stderr)
+        return 2
 
 
 def _check_setup_files(args: argparse.Namespace, updated: config.Config) -> None:
@@ -195,16 +203,9 @@ def _check_setup_files(args: argparse.Namespace, updated: config.Config) -> None
 
 def _setup_local(args: argparse.Namespace, updated: config.Config, current: config.Config) -> int:
     if updated.strata.run_config != Path():
-        try:  # a run config that cannot be served is refused before anything is saved
-            _check_setup_files(args, updated)
-        except config.ConfigError as exc:
-            print(f"jarvis: {exc}", file=sys.stderr)
-            return 2
-    try:
-        ensure_api_key(strata_key_file())
-    except OSError:  # a link, say, or a file that others can read
-        print(f"jarvis: {said('setup_files')}", file=sys.stderr)
-        return 2
+        # A run config that cannot be served is refused before anything is saved.
+        _check_setup_files(args, updated)
+    ensure_api_key(strata_key_file())
     config.save(updated, base=current)
     _setup_workspace(updated)
     if updated.strata.run_config == Path():
@@ -212,13 +213,9 @@ def _setup_local(args: argparse.Namespace, updated: config.Config, current: conf
         print(f"config: {paths.config_file()}")
         print(said("setup_next"))
         return 2 if args.enable else 0
-    try:
-        with modes.locked():  # not in the middle of a switch of modes, which writes them too
-            served, profile = write_mode_profiles(updated)
-            units = services.write_units(served, strata_key_file(), pinned_bytes(updated.audio))
-    except config.ConfigError as exc:
-        print(f"jarvis: {exc}", file=sys.stderr)
-        return 2
+    with modes.locked():  # not in the middle of a switch of modes, which writes them too
+        served, profile = write_mode_profiles(updated)
+        units = services.write_units(served, strata_key_file(), pinned_bytes(updated.audio))
     speech, failed = speech_unit(updated)
     _record_setup(updated, args, STRATA_UNIT, JARVIS_UNIT, *speech)
     print(f"config: {paths.config_file()}\nstrata profile: {profile}")
@@ -362,27 +359,64 @@ def _setup_spotify(updated: config.Config, *, failed: int) -> None:
         print(said("spotify_next"))
 
 
+# What ends or stops a program that asks for a key. Ctrl+C raises, so it needs no handler.
+_LEAVE = (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGTSTP)
+
+
+@contextlib.contextmanager
+def _unseen(terminal: TextIO, ask: Callable[[], None]) -> Generator[None]:
+    """Hide what is typed at `terminal`, `ask`, and show typing again whatever happens.
+
+    A signal that ends or stops the program does so once typing is shown again; a program that was
+    stopped hides it and asks anew when it goes on.
+    """
+    shown = termios.tcgetattr(terminal)
+    hidden = list(shown)
+    hidden[3] &= ~termios.ECHO
+
+    def begin() -> None:
+        termios.tcsetattr(terminal, termios.TCSAFLUSH, hidden)
+        ask()
+
+    def end() -> None:
+        with contextlib.suppress(termios.error):
+            termios.tcsetattr(terminal, termios.TCSAFLUSH, shown)
+
+    def leave(number: int, _frame: object) -> None:
+        end()
+        signal.signal(number, signal.SIG_DFL)
+        signal.raise_signal(number)
+        signal.signal(number, leave)  # it was stopped, and goes on
+        begin()
+
+    # A signal that is ignored, as `nohup` has it, stays so.
+    leaves = [number for number in _LEAVE if signal.getsignal(number) == signal.SIG_DFL]
+    for number in leaves:
+        signal.signal(number, leave)
+    try:
+        begin()
+        yield
+    finally:
+        end()
+        for number in leaves:
+            signal.signal(number, signal.SIG_DFL)
+
+
 def _typed_key() -> str:
-    """Read one line from the terminal with echo off, and put echo back whatever happens.
+    """Read one line from the terminal, which does not show what is typed meanwhile.
 
     Raises:
         ConfigError: the terminal does not take its echo switched off.
     """
     with _TTY.open(encoding="utf-8") as terminal, _TTY.open("w", encoding="utf-8") as prompt:
-        original: list[Any] | None = None
         try:
-            original = termios.tcgetattr(terminal)
-            hidden = list(original)
-            hidden[3] &= ~termios.ECHO
-            termios.tcsetattr(terminal, termios.TCSAFLUSH, hidden)
-            print(said("key_prompt"), file=prompt, end="", flush=True)
-            return terminal.readline(KEY_INPUT_LIMIT + 2)
+            with _unseen(
+                terminal, lambda: print(said("key_prompt"), file=prompt, end="", flush=True)
+            ):
+                return terminal.readline(KEY_INPUT_LIMIT + 2)
         except termios.error as exc:
             raise config.ConfigError(said("key_no_echo")) from exc
         finally:
-            if original is not None:
-                with contextlib.suppress(termios.error):
-                    termios.tcsetattr(terminal, termios.TCSAFLUSH, original)
             print(file=prompt, flush=True)
 
 
@@ -407,19 +441,6 @@ def _client_command(cfg: config.Config, target: str | None) -> str:
     key_command = shlex.quote(f"cat -- {shlex.quote(str(services.key_file(cfg)))}")
     port = cfg.strata.port
     return said("client_command", host=host, port=port, target=destination, show_key=key_command)
-
-
-def _setup_split(args: argparse.Namespace, cfg: config.Config, current: config.Config) -> int:
-    try:
-        if cfg.strata.mode == "backend":
-            return _setup_backend(args, cfg, current)
-        return _setup_remote(args, cfg, current)
-    except config.ConfigError as exc:
-        print(f"jarvis: {exc}", file=sys.stderr)
-        return 2
-    except OSError, ValueError:
-        print(f"jarvis: {said('setup_files')}", file=sys.stderr)
-        return 2
 
 
 def _setup_remote(args: argparse.Namespace, cfg: config.Config, current: config.Config) -> int:

@@ -15,8 +15,11 @@ use rustix::{
 use serde_json::Value;
 
 use crate::{
+    Refused,
+    contract::said,
     files::{lock_file, private_folder},
     place::Place,
+    saving::wait_for,
     strata::Mode,
 };
 
@@ -71,11 +74,24 @@ pub struct Held {
 ///
 /// # Errors
 ///
-/// The lock's file cannot be opened.
-pub fn lock(place: &Place) -> io::Result<Held> {
-    let file = opened(place, "mode.lock")?;
-    flock(&file, FlockOperation::LockExclusive)?;
-    Ok(Held { _file: file })
+/// The lock's file cannot be opened, or another program does not let go of the lock.
+pub fn lock(place: &Place) -> Result<Held, NotHeld> {
+    let file = opened(place, "mode.lock").map_err(NotHeld::File)?;
+    match wait_for(&file, place.mode_wait) {
+        Ok(()) => Ok(Held { _file: file }),
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+            Err(NotHeld::Busy(Refused(said("mode_busy", &[]))))
+        }
+        Err(error) => Err(NotHeld::File(error)),
+    }
+}
+
+/// Why a lock is not held.
+#[derive(Debug)]
+pub enum NotHeld {
+    /// Another program holds it, and does not let go.
+    Busy(Refused),
+    File(io::Error),
 }
 
 /// Keeps requests from beginning, for a restart of the model server would cut one off. `None` when

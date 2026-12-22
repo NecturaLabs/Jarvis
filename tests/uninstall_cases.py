@@ -1,8 +1,9 @@
 """How a case of `contracts/cases/uninstall.json` is put to `cli/uninstall.py`.
 
 A case is laid out as in `setup_cases.py`. `flags` holds the options that are given and `typed` what
-the user types at a terminal; without it there is none. The answer has what the command says, the
-fields `--agent` prints, and the name of each file, folder and link that is left.
+the user types at a terminal; without it there is none. `meanwhile` has files that come while it
+asks. The answer has what the command says, the fields `--agent` prints, and the name of each file,
+folder and link that is left.
 `host-rs/services/tests/uninstall.rs` puts the same cases to the Rust version.
 """
 
@@ -62,6 +63,9 @@ def answer(
 
     def ask(question: str) -> str:
         print(question, end="")
+        for file, holds in case.get("meanwhile", {}).items():
+            (home / file).unlink(missing_ok=True)
+            services_cases.write(home, file, holds)
         if not typed:
             raise EOFError
         return typed

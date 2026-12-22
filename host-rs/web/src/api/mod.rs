@@ -5,6 +5,7 @@
 
 mod artifacts;
 mod chats;
+mod document;
 mod files;
 pub mod gateway;
 mod known;
@@ -73,6 +74,8 @@ const LARGEST_FILE: usize = 4 * jarvis_contracts::LIMITS
     .div_ceil(3)
     + 4096;
 const SESSION_COOKIE: &str = "jarvis-chat";
+/// The header of what a page may load. An answer without its own gets the site's.
+pub const POLICY: &str = "Content-Security-Policy";
 const SIGN_IN_FIRST: &str = "Sign in to Jarvis first.";
 const TERMS_FIRST: &str = jarvis_contracts::TEXTS
     .at("service")
@@ -292,6 +295,7 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         }
         (false, "/api/artifacts") => Member(Api::artifacts),
         (false, "/api/artifact") => Member(Api::artifact),
+        (false, "/api/artifact/preview") => Member(Api::preview),
         (true, "/api/artifacts/create") => Member(Api::create_artifact),
         (true, "/api/artifacts/save") => Member(Api::save_artifact),
         (true, "/api/artifacts/delete") => Member(Api::delete_artifact),
@@ -305,6 +309,7 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         }
         (true, shared::SIGN_OUT) => Anyone(Api::view_end),
         (false, path) if shared::is_page(path) => Anyone(Api::shared_page),
+        (false, path) if document::is_document(path) => Anyone(Api::shared_document),
         (false, "/api/reply-image") => Member(Api::reply_image),
         (true, "/api/chats/rename") => Member(Api::rename_chat),
         (true, "/api/chats/effort") => Member(Api::chat_effort),
@@ -393,6 +398,8 @@ pub struct Api {
     exchange: Exchange,
     /// The origin of the page when it is hosted apart, else "".
     page: String,
+    /// What the site's own pages may load.
+    policy: String,
     link: Arc<Link>,
     /// Where model calls go. Without it the Python server answers them.
     model: Option<gateway::model::Model>,
@@ -409,6 +416,7 @@ impl Api {
     pub fn new(
         accounts: Accounts,
         page: String,
+        policy: String,
         most: usize,
         link: Arc<Link>,
     ) -> anyhow::Result<Self> {
@@ -444,6 +452,7 @@ impl Api {
             discord: accounts.discord,
             google: accounts.google,
             page,
+            policy,
             link,
             model: accounts.model.map(TryInto::try_into).transpose()?,
             under_way: Semaphore::new(most),

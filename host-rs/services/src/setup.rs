@@ -19,11 +19,11 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::{
-    Refused,
+    NotWritten, Refused,
     contract::said,
     files, keys,
     lifecycle::Talk,
-    mode,
+    mode::{self, NotHeld},
     place::Place,
     profile::{due_expert_seed, seed_expert_profile, strata_profile, write_strata_profile},
     python::trouble,
@@ -97,6 +97,24 @@ impl From<Refused> for Stop {
 impl From<io::Error> for Stop {
     fn from(_: io::Error) -> Self {
         Self::Files
+    }
+}
+
+impl From<NotWritten> for Stop {
+    fn from(error: NotWritten) -> Self {
+        match error {
+            NotWritten::Refused(why) => why.into(),
+            NotWritten::File(_) => Self::Files,
+        }
+    }
+}
+
+impl From<NotHeld> for Stop {
+    fn from(error: NotHeld) -> Self {
+        match error {
+            NotHeld::Busy(why) => why.into(),
+            NotHeld::File(error) => error.into(),
+        }
     }
 }
 
@@ -404,7 +422,7 @@ impl Setup<'_> {
 
     /// Writes the profile of the mode Jarvis is in. What the other mode's learned experts start
     /// from is copied, too, so that the first switch finds it; if it cannot be, that is only said.
-    fn write_profiles(&mut self, plan: &Plan<'_>) -> Result<(Strata, String), Refused> {
+    fn write_profiles(&mut self, plan: &Plan<'_>) -> Result<(Strata, String), Stop> {
         let now = mode::current(self.place);
         let served = plan.strata(now);
         let profile = write_strata_profile(&served, self.place)?;

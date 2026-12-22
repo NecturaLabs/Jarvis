@@ -249,6 +249,11 @@ installer's default checkout, and leaves a `jarvisctl` link it did not record ma
 asks you to type `yes` (`--yes` goes on without asking; without a terminal it refuses). It removes nothing when a unit will not stop. A second run finds nothing and
 changes nothing.
 
+The `.venv` goes only when all that is in it came with Jarvis. With one file or link of yours in it, or a folder that
+cannot be read, all of it stays, and a note names the file. Move or delete that file and run the command again. The
+environment and the link are looked at once more right before they go, so a file you put there meanwhile stays, too.
+The command then exits 1.
+
 Your settings and skills (`~/.config/jarvis-host`), your data (`~/.local/state/jarvis-host`: memory,
 transcripts, recordings, the audit log, keys and tokens) and the model and voice files (`data_dir`)
 always stay. The end of the command says where they are, so that you can delete them by hand. The options

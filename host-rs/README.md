@@ -163,6 +163,7 @@ Strata's updates. The words of both are in `contracts/updates.json`.
 | `services/src/keys.rs`, `terminal.rs` | The model server's key, and how one is typed without being shown |
 | `services/src/workspace.rs` | Makes Jarvis's folder among the user's files, or says why it cannot be used |
 | `services/src/uninstall.rs` | What an uninstall stops, removes and keeps |
+| `services/src/environment.rs` | Whether everything in the Python environment came with Jarvis, and its removal |
 | `services/src/record.rs` | The record of what an install made, for `uninstall` |
 | `services/src/builds.rs` | The builds of the Rust programs an update puts into a checkout: published ones after their checks, or Cargo's |
 | `services/src/strataupdate.rs` | Strata's own updates: what its feed offers, the test start, and which old versions may go |

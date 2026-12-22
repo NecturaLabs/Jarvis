@@ -5,18 +5,20 @@ with `change` laid over it) and what files are there. `{home}` stands for the te
 `host-rs/services/tests/cases.rs` puts the same cases to the Rust version.
 """
 
+import contextlib
+import fcntl
 import json
 import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from jarvis import paths
+from jarvis import config, paths
 from jarvis.config import ConfigError, parse
 from jarvis_host import modes, services
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
     import pytest
 
@@ -53,6 +55,19 @@ def stand_in(home: Path, patch: pytest.MonkeyPatch, case: Case) -> None:
     patch.setattr(sys, "executable", str(home / "jarvis/.venv/bin/python"))
     patch.setattr(os, "cpu_count", lambda: PROCESSORS)
     patch.setattr(paths, "_app", [paths.HOST_APP])
+
+
+@contextlib.contextmanager
+def others_hold(home: Path, patch: pytest.MonkeyPatch, case: Case) -> Generator[None]:
+    """Hold the locks in `locked` as another process does. A command waits for none for long."""
+    patch.setattr(modes, "LOCK_S", 0.05)
+    patch.setattr(config, "SAVE_LOCK_WAIT_S", 0.05)
+    with contextlib.ExitStack() as held:
+        for name in case.get("locked", ()):
+            write(home, name, "")
+            file = held.enter_context((home / name).open(encoding="utf-8"))
+            fcntl.flock(file, fcntl.LOCK_EX)
+        yield
 
 
 def settings(home: Path, case: Case) -> Config:

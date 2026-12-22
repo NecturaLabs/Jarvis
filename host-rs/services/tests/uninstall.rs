@@ -98,6 +98,10 @@ fn answer(home: &str, case: &Value, runs: &Value) -> Value {
     let mut asked = String::new();
     let mut ask = |question: &str| {
         asked.push_str(question);
+        for (file, holds) in case["meanwhile"].as_object().into_iter().flatten() {
+            let _ = fs::remove_file(format!("{home}/{file}"));
+            laid_out::write(home, file, holds);
+        }
         case["typed"].as_str().unwrap_or_default().to_owned()
     };
     // An agent is not asked, though it may run at a terminal.

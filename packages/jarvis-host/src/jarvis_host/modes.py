@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol, Self, cast
 
-from jarvis import paths
+from jarvis import contract, paths
 from jarvis.config import EFFORTS, CodingChatConfig, ConfigError
 from jarvis.posixutil import (
     O_CLOEXEC,
@@ -51,10 +51,16 @@ type By = Literal["owner", "model", "idle"]
 STATE_VERSION = 1  # mode.json: {"version", "mode", "by", "used", "load_s", "pending"}
 READY_S = 60.0  # how long a restarted model server may take to answer
 READY_POLL_S = 0.5
+LOCK_S: float = contract.SERVICES["mode_lock_s"]  # how long a command waits for a switch
+LOCK_POLL_S = 0.05
 BUSY = "Jarvis is answering a request. Try again when it has finished."
 _LIMITS = tuple(name for name in CodingChatConfig.model_fields if name != "auto")
 # `[strata]` keys coding mode may set for itself; unset (None) keeps `[strata]`'s.
 _STRATA_KEYS = ("kv_resident", "keep_in_ram", "pictures", "effort_position")
+
+
+class ModeLockedError(ConfigError):
+    """Another process holds the mode's lock and does not let it go."""
 
 
 def state_file() -> Path:
@@ -233,7 +239,7 @@ def mark_used(now: float | None = None) -> None:
     It waits for a switch that holds the lock, so the time is never dropped: a return to the
     normal mode for idleness looks at it under that lock.
     """
-    with locked():
+    with _locked():
         state = read_state()
         if state.mode == "coding":
             stamp = time.time() if now is None else now
@@ -254,9 +260,19 @@ def locked() -> Generator[None]:
 
     `jarvisctl setup` and `jarvisctl restart` hold it, so neither writes the files in the middle of
     a switch, and no switch begins in the middle of theirs.
+
+    Raises:
+        ModeLockedError: another process still held it after `LOCK_S`.
     """
-    with _locked():
-        yield
+    deadline = time.monotonic() + LOCK_S
+    while True:
+        with _locked(wait=False) as free:
+            if free:
+                yield
+                return
+        if time.monotonic() >= deadline:
+            raise ModeLockedError(services.said("mode_busy"))
+        time.sleep(LOCK_POLL_S)
 
 
 @contextlib.contextmanager

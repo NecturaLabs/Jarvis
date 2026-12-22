@@ -123,6 +123,7 @@
     "exit": 75,
     "only_if_short": "\"$@\"; [ $? -eq 75 ] && exit 75; exit 0"
   },
+  "mode_lock_s": 120,
   "voice_memory_gib": 4,
   "memory_max_percent": 110,
   "profile": {
@@ -160,6 +161,7 @@
     ],
     "unnamed_step": "Loading the model"
   },
+  "uv_files": "(\\.gitignore|\\.lock|CACHEDIR\\.TAG|pyvenv\\.cfg|lib64|bin/(activate(\\.(bat|csh|fish|nu|ps1|xsh))?|activate_this\\.py|(deactivate|pydoc)\\.bat|python(3(\\.[0-9]+t?)?)?)|lib/python3\\.[0-9]+t?/site-packages/_virtualenv\\.(py|pth))",
   "said": {
     "control": "{what} holds a control character and cannot be written into a systemd unit",
     "backslash": "{what} ends in a backslash and cannot be written into a systemd unit",
@@ -188,6 +190,7 @@
     "server_shared": "{state}; the model server is shared and was left as it is",
     "unit_not_prepared": "could not prepare {unit}. Check jarvisctl setup and jarvisctl doctor.",
     "settings_left": "the model server's settings were left as they were: {why}",
+    "mode_busy": "another Jarvis command changes the mode or restarts the model server, and does not finish; try again later",
     "without_lock": "restarting without the modes' lock: {why}",
     "wait_ended": "stopped waiting; the model goes on loading in the background",
     "still_loading": "the model is still loading; jarvisctl status says when it is ready",
@@ -242,10 +245,11 @@
     "gone_link_of_user": "{path} links to Jarvis, but the installer did not make it: delete it yourself",
     "gone_link_elsewhere": "{path} no longer links to Jarvis's environment: left alone",
     "gone_venv_stays": "{path} stays: {why}",
-    "venv_unknown": "the config cannot be read, and it may name files in there",
-    "venv_run_unknown": "{path} cannot be read, and it may name files in there",
-    "venv_holds_own": "your files are in it",
-    "venv_other_part": "{part} in it is not of a Python environment",
+    "venv_changed": "it is no longer the environment the installer made",
+    "venv_own_file": "{file} in it did not come with Jarvis; move or delete it yourself",
+    "venv_unread": "it cannot be looked through ({why})",
+    "venv_filled": "something was put into it meanwhile",
+    "link_changed": "it no longer links to Jarvis's environment",
     "keeps_config": "your settings and skills",
     "keeps_state": "your memory, transcripts, recordings, audit log and keys",
     "keeps_models": "model and voice files",
