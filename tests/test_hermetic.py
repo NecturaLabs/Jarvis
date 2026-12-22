@@ -439,8 +439,9 @@ _INNER_FOLDERS = """
 from pathlib import Path
 
 
-def test_passes():
+def test_passes(monkeypatch):
     Path.home().joinpath("notes").mkdir()
+    monkeypatch.setattr("shutil.rmtree", None)
 
 
 def test_fails():

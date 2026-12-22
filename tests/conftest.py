@@ -423,6 +423,7 @@ def hermetic(
         )
     # pytest keeps what `mktemp` made until the run ends, and a whole run has 14,000 tests.
     if request.session.testsfailed == failed:
+        monkeypatch.undo()  # a test may have replaced what removes a folder
         shutil.rmtree(own, ignore_errors=True)
 
 
