@@ -689,6 +689,19 @@ def test_stream_bridge_oversize_413_and_backend_disconnect_502(tmp_path: Path) -
             bridge2.feed(b"x" * (MAX_IMAGE_BYTES + 1), end_stream=False)
             assert oversize_headers == [([(b":status", b"413"), (b"content-length", b"0")], True)]
             bridge2.feed(b"ignored", end_stream=True)
+
+            # The handler would answer the head before the body is counted.
+            declared: list[tuple[list[tuple[bytes, bytes]], bool]] = []
+            bridge3 = StreamBridge(
+                backend,
+                loop,
+                ("127.0.0.1", 0),
+                on_headers=lambda h, *, end: declared.append((h, end)),
+                on_data=_ignore_data,
+            )
+            head = f"POST / HTTP/1.1\r\nhost: x\r\ncontent-length: {MAX_IMAGE_BYTES + 1}\r\n\r\n"
+            bridge3.start(head.encode(), end_stream=False)
+            assert declared == oversize_headers
         finally:
             backend.server_close()
 
