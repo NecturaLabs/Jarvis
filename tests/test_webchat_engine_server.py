@@ -797,6 +797,17 @@ def test_only_calls_the_model_made_are_shown(line: Line) -> None:
     assert line.stats["outcomes"] == {"ok": 1}
 
 
+@pytest.mark.parametrize("trimmed", [False, True])
+def test_the_page_is_told_when_the_oldest_exchanges_were_left_out(
+    line: Line, *, trimmed: bool
+) -> None:
+    told: list[dict[str, object]] = []
+    event = {"type": "compacted", "of": "chat", "before": 9, "after": 3, "failed": False}
+    line.ask({"type": "event", "event": {**event, "trimmed": trimmed}}, DONE, compacted=told.append)
+    kept = {"before": 9, "after": 3, "conversation": True}
+    assert told == [{**kept, **({"trimmed": True} if trimmed else {})}]
+
+
 def test_added_words_reach_the_engine_and_the_tools(line: Line) -> None:
     steering = Steering()
     steering.add("Only today.")

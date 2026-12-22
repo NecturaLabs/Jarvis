@@ -190,7 +190,8 @@ process cannot start with its arguments, plain text after the line says why and 
   `person` is whom the instructions work for, as they say it: with "the owner", so do the engine's own reminders.
   With `steps`, every step is told whole, with passwords and keys masked: `call` (`id`, `name`, `args`), `result` (`id`, `name`, `ok`,
   `outcome`, `reason`, `exit_code`, `text` up to 20,000 characters, `seconds`), `thinking` (`text`), `context` (`used` and
-  `window` in tokens) and `compacted` (`of` `chat` or `work`, `before` and `after` in tokens, `failed`). After a restart,
+  `window` in tokens) and `compacted` (`of` `chat` or `work`, `before` and `after` in tokens, `failed`, `trimmed` when the
+  oldest exchanges were left out but for excerpts). After a restart,
   the `result` of a call that was cut off comes without a second `call`.
   Where the defined tool `open_app` is offered, an answer that a program is open goes back once if nothing looked. The words of `no_action` do so only
   with `speaks`. With `hears` the user's

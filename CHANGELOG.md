@@ -1263,6 +1263,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A request in Jarvis Web no longer hangs when the model writes half of an emoji. A � stands in its place.
 - When a request in Jarvis Web fails after it began to run a command or a tool, the chat keeps it. The next request
   knows what may already have been done, and the audit log says that the outcome is unknown.
+- A long chat in Jarvis Web no longer loses its oldest messages without a word. They are summarized as soon as the
+  chat has no room for them, and when that fails, Jarvis keeps short excerpts and the reply says that the chat was trimmed.
+  In the `jarvis` client, too, excerpts stand in for what no longer fits.
 - The audit log of Jarvis Web takes only the Rust engine's own decisions from it, not any event the engine names.
 - `jarvisctl update --apply` removes an old Strata engine again when another kind of engine has a folder of the same
   name. An engine made for one kind of model is kept while the model's run config names a file in it.
