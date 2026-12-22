@@ -9,7 +9,7 @@ none (`--topics`).
 """
 
 import sys
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from jarvis import cliout, config, paths
@@ -55,21 +55,6 @@ def _line(memory: Memory) -> str:
     return f"[{memory.id}] {_day(memory.changed)}  {memory.text}{tail}"
 
 
-def _entry(memory: Memory) -> dict[str, object]:
-    def stamp(when: float) -> str:
-        return datetime.fromtimestamp(when, UTC).isoformat(timespec="seconds")
-
-    return {
-        "id": memory.id,
-        "text": memory.text,
-        "topics": list(memory.topics),
-        "saved": stamp(memory.saved),
-        "changed": stamp(memory.changed),
-        "used": stamp(memory.used),
-        "outside": memory.outside,
-    }
-
-
 def _fail(what: str, fix: str = "") -> None:
     print(cliout.check(what, fix, ok=False, stream=sys.stderr), file=sys.stderr)
 
@@ -102,7 +87,7 @@ def _list(store: MemoryStore, args: argparse.Namespace) -> int:
             else (f"The newest {len(found)} of {count} (`--all` lists every one):")
         )
         lines = [_line(memory) for memory in found]
-    args.memory_answer = {"count": count, "memories": [_entry(memory) for memory in found]}
+    args.memory_answer = {"count": count, "memories": [memory.entry() for memory in found]}
     if not count:
         print(cliout.note("Long-term memory holds nothing yet."))
         return 0
@@ -141,6 +126,13 @@ def _dropped(store: MemoryStore, memory: Memory) -> bool:
     return True
 
 
+def _left(store: MemoryStore) -> bool:
+    """Say when a copy from before could not be deleted, which may hold what is gone."""
+    if left := store.drop_copy():
+        _fail(left, "delete that file")
+    return bool(left)
+
+
 def _forget(store: MemoryStore, args: argparse.Namespace) -> int:
     numbers = _numbers(args.values)
     if numbers is None:
@@ -157,10 +149,11 @@ def _forget(store: MemoryStore, args: argparse.Namespace) -> int:
     if code := _refused(len(kept), args):
         return code
     gone = [memory.id for memory in kept if _dropped(store, memory)]
+    left = _left(store) if gone else False
     if gone:
         _audit("memory_forgotten", ids=gone)
     args.memory_answer = {"forgotten": gone, "count": store.count()}
-    return 0 if len(gone) == len(kept) else 1
+    return 0 if len(gone) == len(kept) and not left else 1
 
 
 def _not_corrected(old: Memory, why: Exception) -> int:
@@ -203,8 +196,8 @@ def _correct(store: MemoryStore, args: argparse.Namespace) -> int:
     print(cliout.check(f"memory {_line(kept)}", ok=True))
     if kept.outside:
         print(cliout.note(MARK_STAYS))
-    args.memory_answer = {"corrected": _entry(kept)}
-    return 0
+    args.memory_answer = {"corrected": kept.entry()}
+    return 1 if _left(store) else 0
 
 
 def command(args: argparse.Namespace) -> int:

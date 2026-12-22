@@ -170,7 +170,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `notes.py` | `remember` and `NotesStore`: the standing instructions the owner asked to keep. | Keep anything else; change a rule. |
 | `longterm/cli.py` | `jarvisctl memory`: list, search, correct and forget memories. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |
 | `longterm/ops.py` | `memory_save`, `memory_search`, `memory_forget`, each request's recall. | Serve a request not the owner's; return a memory as instructions. |
-| `longterm/store.py` | `MemoryStore`: long-term memory in a private SQLite file (ADR 0040). | Keep a secret; drop a memory the owner did not ask to drop; load a model. |
+| `longterm/store.py`, `memoryprogram.py` | Long-term memory in a private SQLite file (ADR 0040, 0084). | Keep a secret; drop a memory the owner did not ask to drop; load a model. |
 | `longterm/words.py` | Grammar words left out when memories are ranked. | Read or route a request. |
 | `owner.py` | `set_owner_details` and `OwnerDetails`: the owner's details in `[owner]`, read into each request. | Change any other setting. |
 | `transcript.py` | `Transcript`: each session in JSON Lines; `search_transcripts` (ADR 0036). | Send it anywhere; read the session in progress back. |

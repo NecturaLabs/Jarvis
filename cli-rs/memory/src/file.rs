@@ -1,0 +1,274 @@
+//! The private SQLite file: its checks, its tables, and the copy made before the first change.
+use crate::{Error, rules};
+use jarvis_contracts::{Json, MEMORY, TEXTS};
+use rusqlite::{Connection, MAIN_DB, OpenFlags};
+use std::{
+    fs::{self, Metadata},
+    io::{self, Write as _},
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+
+/// Why the file is refused, in the words Python has.
+pub const FILE: Json = TEXTS.at("memory_file");
+/// The version of the tables; no file has another yet.
+const SCHEMA: i64 = MEMORY.at("version").whole() as i64;
+/// Marks a file that this store has changed ("JMEM"), so that only its first change makes a copy.
+/// Nothing else reads it.
+const MARK: i64 = 0x4a4d_454d;
+/// How long the copy stays when no memory is forgotten or corrected.
+const BACKUP_KEPT: Duration = Duration::from_secs(30 * 24 * 3600);
+const TOKENIZER: &str = MEMORY.at("tokenizer").words();
+const TABLES: [&str; 8] = MEMORY.at("tables").list();
+
+/// What a transaction is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Use {
+    Read,
+    /// It adds to what is kept or notes a use.
+    Add,
+    /// It takes words out, so no copy of them is made first.
+    Remove,
+}
+
+/// The copy of the file as it was before this store changed it.
+pub fn backup(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(MEMORY.at("backup").words());
+    path.with_file_name(name)
+}
+
+/// Delete the copy, which may hold words that are to be gone.
+pub fn drop_backup(path: &Path) -> io::Result<()> {
+    match fs::remove_file(backup(path)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+fn refused(why: Json) -> Error {
+    Error::File(why.words().to_owned())
+}
+
+fn failed(what: &str) -> impl Fn(io::Error) -> Error {
+    move |error| Error::File(format!("the memory {what} ({})", error.kind()))
+}
+
+/// Make the file's folder private again when it was widened, and refuse another user's.
+fn check_folder(folder: &Path) -> Result<bool, Error> {
+    let found = match folder.metadata() {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        found => found.map_err(failed("folder could not be read"))?,
+    };
+    if !found.is_dir() || !own(&found) {
+        return Err(refused(FILE.at("folder")));
+    }
+    #[cfg(unix)]
+    if wide(&found) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700))
+            .map_err(failed("folder could not be made private"))?;
+    }
+    Ok(true)
+}
+
+#[cfg(unix)]
+fn own(found: &Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    found.uid() == rustix::process::geteuid().as_raw()
+}
+
+#[cfg(not(unix))]
+fn own(_: &Metadata) -> bool {
+    true
+}
+
+/// Whether others have a right to it.
+#[cfg(unix)]
+fn wide(found: &Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    found.mode() & 0o077 != 0
+}
+
+#[cfg(not(unix))]
+fn wide(_: &Metadata) -> bool {
+    false
+}
+
+/// The file's status, once it is known to be the user's own private file. None when there is none.
+fn check(path: &Path) -> Result<Option<Metadata>, Error> {
+    if !check_folder(path.parent().unwrap_or(path))? {
+        return Ok(None);
+    }
+    let found = match path.symlink_metadata() {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        found => found.map_err(failed("file could not be read"))?,
+    };
+    if found.is_symlink() {
+        return Err(refused(FILE.at("link")));
+    }
+    if !found.is_file() || !own(&found) {
+        return Err(refused(FILE.at("owner")));
+    }
+    if wide(&found) {
+        return Err(refused(FILE.at("private")));
+    }
+    Ok(Some(found))
+}
+
+/// Make an empty file that only the user can read, and the folders above it.
+fn create(path: &Path) -> io::Result<()> {
+    let mut folders = fs::DirBuilder::new();
+    folders.recursive(true);
+    let mut file = fs::OpenOptions::new();
+    file.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        folders.mode(0o700);
+        file.mode(0o600);
+    }
+    folders.create(path.parent().unwrap_or(path))?;
+    match file.open(path) {
+        // The other program made it just now.
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        made => made.map(drop),
+    }
+}
+
+/// Whether the file at `path` is still the one that was checked.
+#[cfg(unix)]
+fn unchanged(path: &Path, checked: &Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let is_it = |found: &Metadata| (found.dev(), found.ino()) == (checked.dev(), checked.ino());
+    // SQLite opened the name by itself. On Linux what this process has open on it is looked at too,
+    // since the file could have been put back at its name.
+    #[cfg(target_os = "linux")]
+    if let (Ok(entries), Ok(name)) = (fs::read_dir("/proc/self/fd"), path.canonicalize()) {
+        let on_it = |entry: &fs::DirEntry| fs::read_link(entry.path()).is_ok_and(|to| to == name);
+        let mut held = false;
+        for entry in entries.flatten().filter(on_it) {
+            let Ok(found) = fs::metadata(entry.path()) else {
+                continue; // closed meanwhile
+            };
+            if !on_it(&entry) {
+                continue; // another thread's, closed and its number used again
+            }
+            if !is_it(&found) {
+                return false;
+            }
+            held = true;
+        }
+        return held;
+    }
+    path.symlink_metadata().is_ok_and(|found| is_it(&found))
+}
+
+#[cfg(not(unix))]
+fn unchanged(path: &Path, _: &Metadata) -> bool {
+    path.symlink_metadata().is_ok_and(|found| found.is_file())
+}
+
+/// Run `work` in one transaction on the file, which is opened for it and closed again. None when
+/// nothing was ever kept, unless `work` adds something.
+pub fn open<T>(
+    path: &Path,
+    what: Use,
+    wait: Duration,
+    work: impl FnOnce(&Connection) -> Result<T, Error>,
+) -> Result<Option<T>, Error> {
+    let checked = match check(path)? {
+        Some(checked) => checked,
+        None if what != Use::Add => return Ok(None),
+        None => {
+            create(path).map_err(failed("file could not be made"))?;
+            check(path)?.ok_or_else(|| refused(FILE.at("gone")))?
+        }
+    };
+    let old = |copy: Metadata| {
+        let age = SystemTime::now().duration_since(copy.modified().ok()?);
+        Some(age.ok()? > BACKUP_KEPT)
+    };
+    if backup(path).symlink_metadata().ok().and_then(old) == Some(true) {
+        let _ = drop_backup(path); // tried again with the next use
+    }
+    // Without CREATE no file is made: at this name there may by now be a link to where none is yet.
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    let mut db = Connection::open_with_flags(path, flags)?;
+    db.busy_timeout(wait)?;
+    db.execute_batch("PRAGMA trusted_schema = OFF")?;
+    db.query_row("PRAGMA schema_version", [], |_| Ok(()))?; // it reads the header now
+    if !unchanged(path, &checked) {
+        return Err(refused(FILE.at("swapped")));
+    }
+    // What is deleted is wiped, not left free, and a write-ahead log would keep a changed page's old
+    // bytes beside the file.
+    db.execute_batch("PRAGMA secure_delete = ON; PRAGMA temp_store = MEMORY")?;
+    let mode: String = db.query_row("PRAGMA journal_mode = delete", [], |row| row.get(0))?;
+    if mode != "delete" {
+        let why = FILE.at("journal").words();
+        return Err(Error::File(why.replace("{mode}", &mode)));
+    }
+    // An error drops the handle, which rolls back.
+    db.execute_batch(match what {
+        Use::Read => "BEGIN",
+        _ => "BEGIN IMMEDIATE",
+    })?;
+    let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version > SCHEMA {
+        return Err(refused(FILE.at("newer")));
+    }
+    if version == 0 {
+        if what == Use::Read {
+            return Ok(None); // made by the other program just now, not yet filled
+        }
+        db.execute_batch(&TABLES.join(";\n"))?;
+        db.pragma_update(None, "user_version", SCHEMA)?;
+    }
+    if what != Use::Read {
+        let mark: i64 = db.query_row("PRAGMA application_id", [], |row| row.get(0))?;
+        if mark != MARK {
+            if version != 0 && what == Use::Add {
+                copy(&mut db, path)?;
+            }
+            db.pragma_update(None, "application_id", MARK)?;
+        }
+    }
+    let done = work(&db)?;
+    db.execute_batch("COMMIT")?;
+    Ok(Some(done))
+}
+
+/// Copy the file as it is, under the lock, before this store changes it for the first time.
+///
+/// SQLite gives the bytes itself. Its backup would wait for ever for the lock that `db` holds, and
+/// with a second handle on the file that is closed again, the system would drop that lock.
+fn copy(db: &mut Connection, path: &Path) -> Result<(), Error> {
+    let bytes = db.serialize(MAIN_DB)?;
+    let made = drop_backup(path)
+        .and_then(|()| create(&backup(path)))
+        .and_then(|()| {
+            let mut file = fs::OpenOptions::new().write(true).open(backup(path))?;
+            file.write_all(&bytes)?;
+            file.sync_all()
+        });
+    made.map_err(|error| {
+        let _ = drop_backup(path);
+        failed("file could not be copied before its first change")(error)
+    })
+}
+
+/// Make the temporary tables that split a text into words exactly as the index does.
+pub fn scratch(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(&format!(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS temp.asked USING fts5(words, tokenize='{TOKENIZER}');
+         CREATE VIRTUAL TABLE IF NOT EXISTS temp.asked_vocab USING fts5vocab('temp', 'asked', 'row');
+         CREATE VIRTUAL TABLE IF NOT EXISTS temp.asked_where
+             USING fts5vocab('temp', 'asked', 'instance');
+         CREATE VIRTUAL TABLE IF NOT EXISTS temp.memory_column
+             USING fts5vocab('main', 'memory_words', 'col');"
+    ))
+}
+
+/// How long a call waits for the other program that has the file.
+pub const WAIT: Duration = Duration::from_secs(rules::LOCK_WAIT_S);

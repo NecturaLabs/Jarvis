@@ -1,0 +1,27 @@
+[package]
+name = "jarvis-memory"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "Long-term memory: the one file of facts the user asked Jarvis to keep, found again by their words"
+publish = false
+
+[dependencies]
+jarvis-contracts = { path = "../contracts" }
+jarvis-secrets = { path = "../secrets" }
+jiff = "1.1.1"
+regex = "=1.13.2"
+rusqlite = { version = "=0.44.0", features = ["bundled", "serialize"] }
+serde_json = "1.0.157"
+sha2 = "=0.11.3"
+unicase = "=2.10.0"
+unicode-normalization = "=0.1.26"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["process"] }
+
+[dev-dependencies]
+# The shared cases hold times to the last bit.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+tempfile = "3"

@@ -622,7 +622,7 @@ class _Run:
             return  # the checkpoint holds what stood beside the words
         beside = [attachment_note(workspace, self.pictures)]
         if "memory_search" in tools.names:
-            found = recalled(self.profile, self.words)
+            found = recalled(self.profile, self.words, self.sandbox.tools)
             if found.text:
                 beside.append(found.text)
                 kept.audit.record("memory_recall", ids=list(found.ids))

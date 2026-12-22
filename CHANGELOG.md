@@ -31,6 +31,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   shut. It is off by default: set `pc = "rust"` under `[tools]`.
 - `jarvis-tools` can also list the open windows, and find the installed programs and Steam games that Jarvis can open. It
   is off by default: set `desktop = "rust"` under `[tools]`.
+- `jarvis-tools` can also keep, find and forget long-term memories, in the same file and with the same answers
+  (`[tools] memory = "rust"`; the default stays Python). Before its first change it leaves a private copy of the file,
+  which goes with the first memory you correct or forget, or after 30 days. A request waits at most a quarter of a
+  second for its memories.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too) and the owner's pages. It passes the terminal client's model
@@ -249,6 +253,28 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   else as before, also when that program is missing or does not run. Ctrl+C now ends `pause`, `resume` and `hush` at once
   when the voice service does not answer. The same program writes `archive`, and one that is broken off leaves no file. It
   does `forget --everything`, too, which no longer follows a linked `sandbox` folder to the transcripts there.
+- The terminal client keeps its audit log as the host does. `privacy.keep_days` (30 by default) and
+  `privacy.audit_text` now apply to it. A log that reaches 5 MB is moved aside, with five older ones kept, which
+  `jarvis archive` and `jarvis forget` include. Two clients never write at once, and secrets in an event are masked.
+  Before, the log grew without end. Each event has its time under `ts`, as on the host. A log that cannot be moved
+  aside is written on, on the host too, where the event and an older log were lost. `jarvis archive` and
+  `jarvis forget` wait until no other client writes to it, and a word other than `full` or `digest` for
+  `privacy.audit_text` is reported.
+- Secrets are masked by one rule in the voice service, Jarvis Web and the terminal client, so none shows what another
+  hides. The voice service and Jarvis Web now also mask what follows `password=`, `token=`, `api_key=` and `secret=`,
+  shorter keys, the user name in a URL's login, and fields such as `password`. No part of a key stays: before, the
+  first 6 and last 4 characters did. Long-term memory refuses the same shapes everywhere. The terminal client no longer
+  masks the end of ordinary words such as "risk-assessment" or "Risk-Classification". Values such as `password=None` and
+  comparisons such as `password==entered` stay. A key that a terminal's colour or an unseen character stands before or
+  in is masked too, also in the titles of chats.
+- Long-term memory refuses a card number that stands among other numbers, as with its expiry date
+  ("4111 1111 1111 1111 12/27") or a house number before it. Before, most of these were kept, and a web search that held
+  one was sent. A number that begins as no card does is no longer taken for one, so two phone numbers in a row are
+  kept. What is already kept stays as it is.
+- The terminal client's input history leaves out every line that gives a value to the name of a secret, such as
+  `cookie: ...`, `passwd=...` or a password in JSON. Before, it knew only `token`, `api_key`, `password` and `secret`.
+- `jarvis memory correct` sees that a memory is already kept in Hindi and other scripts with vowel signs, as `jarvisctl`
+  does. Before, it kept the same words twice.
 - Jarvis reads the certificates for its model client once and not for each call, which took 3 to 4 ms a time: about
   10 ms less for a request with one tool.
 - Every setting of the host, with its limits, is now defined once, in `contracts/settings.json`. The configuration page
@@ -1976,6 +2002,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Security
 
+- A key with a control character inside is masked. The character hid the key from the mask and was then left out, so
+  the whole key was shown. The password in an address without a user name (`redis://:password@host`) and a quoted
+  password of several words are masked to their end, too. A login that a long line of the log was cut in is masked
+  before the cut.
 - A computer signed in to your Jarvis Web could name a file or a web address as a picture in its model call, and your
   model server opened it on your PC. A call may now hold only text and the pictures themselves, and only settings that
   a client needs: it can no longer set anything of the model server, such as `strata_*` or `id_slot`.

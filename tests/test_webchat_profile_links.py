@@ -24,7 +24,15 @@ import httpx
 import pytest
 
 from jarvis.audit import AuditLog
-from jarvis.config import AudioConfig, Config, ModelConfig, PersonaConfig, PrivacyConfig, save
+from jarvis.config import (
+    AudioConfig,
+    Config,
+    ModelConfig,
+    PersonaConfig,
+    PrivacyConfig,
+    ToolsConfig,
+    save,
+)
 from jarvis.longterm.store import MemoryStore, StoreError
 from jarvis.model import StrataModel
 from jarvis.transcript import COLD_SUFFIX, PICTURES, SUFFIX, Transcript
@@ -218,7 +226,9 @@ def test_memories_behind_a_link_are_not_listed_found_or_forgotten(place: Place, 
 
     assert memories.list_reply(place.mine, "").status == 500
     assert memories.forget_reply(place.mine, {"memories": [item]}).status == 500
-    found = _refused(lambda: memories.recalled(place.mine, "What colour is the green boat?"))
+    found = _refused(
+        lambda: memories.recalled(place.mine, "What colour is the green boat?", ToolsConfig())
+    )
     assert "theirs" not in str(found)
     place.untouched()
 
