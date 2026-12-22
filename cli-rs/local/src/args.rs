@@ -15,12 +15,25 @@ pub fn validate(name: &str, args: &Value, editor: bool) -> Result<()> {
     let invalid = || Error::invalid("Check the tool's required fields, types and limits.");
     let object = args.as_object().ok_or_else(invalid)?;
     let (allowed, required): (&[&str], &[&str]) = match name {
-        "list_files" => (&["path", "offset", "revision"], &[]),
+        "list_files" => (&["path", "offset", "revision", "pattern", "changed"], &[]),
         "read_file" => (
             &["path", "offset", "revision", "from_line", "lines"],
             &["path"],
         ),
-        "search_files" => (&["path", "offset", "revision", "query"], &["query"]),
+        "search_files" => (
+            &[
+                "path",
+                "offset",
+                "revision",
+                "query",
+                "glob",
+                "mode",
+                "regex",
+                "match_case",
+                "context",
+            ],
+            &[],
+        ),
         "write_file" => (
             &["path", "content", "mode", "reason", "find", "append"],
             &["path", "content"],
@@ -54,9 +67,11 @@ pub fn validate(name: &str, args: &Value, editor: bool) -> Result<()> {
             "content" => length(0, LIMIT),
             "find" => length(1, LIMIT),
             "reason" | "expression" => length(1, 300),
-            "query" => length(1, 200),
+            "query" => length(1, 300),
+            "glob" | "pattern" => length(1, 100),
             "command" => length(1, 4000),
-            "append" => value.is_boolean(),
+            "append" | "changed" | "regex" | "match_case" => value.is_boolean(),
+            "context" => number(0, 3),
             "offset" => number(
                 0,
                 if name == "read_guide" {
@@ -71,6 +86,9 @@ pub fn validate(name: &str, args: &Value, editor: bool) -> Result<()> {
                 value.as_str(),
                 Some("create" | "append" | "edit" | "write" | "restore")
             ),
+            "mode" if name == "search_files" => {
+                matches!(value.as_str(), Some("content" | "files" | "count"))
+            }
             "mode" => matches!(value.as_str(), Some("check" | "shell")),
             "id" => value.as_str().and_then(instructions::guide).is_some(),
             "target" => matches!(

@@ -50,6 +50,7 @@ from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+    from pathlib import Path
 
     from jarvis.audit import AuditLog
     from jarvis.operations import Request
@@ -90,10 +91,18 @@ HASHED: Final = frozenset({"command", "content", "find"})
 LONGEST_ARGUMENT: Final = 1000
 # The rows of its listings: what they name, and in a search the words found there.
 _LISTED: Final = {
-    "list_files": re.compile(r"dir  (?P<dir>.+)|file (?P<file>.+) \([\d.]+ (?:bytes|KB|MB)\)"),
-    "search_files": re.compile(r"(?P<path>.+?):\d+: (?P<text>.*)"),
+    "list_files": re.compile(
+        r"dir  (?P<dir>.+)|link (?P<link>.+)"
+        r"|file (?P<file>.+) \([\d.]+ (?:bytes|KB|MB)(?:, [\d-]{10} [\d:]{5})?\)"
+    ),
+    "search_files": re.compile(r"(?P<path>.+?)(?P<mark>[:-])\d+(?P=mark) (?P<text>.*)", re.DOTALL),
+    # Of a search that asks for the files alone, or for the lines of each.
+    "files": re.compile(r"(?P<path>.+)", re.DOTALL),
+    "count": re.compile(r"(?P<path>.+): \d+", re.DOTALL),
 }
 _CHECKED: Final = frozenset({"run_command", "write_file"})  # what the engine asks about
+# Where the name in a row of a search may end. With two of them nobody can tell which one it is.
+_NAME_ENDS: Final = re.compile(r"([:-])\d+\1 ")
 _SILENT: Final = "exit 0"  # all that is told of a command that worked and printed nothing
 # What runs beside the workspace. Everything else the engine has is left out.
 HERE: Final = (
@@ -133,6 +142,7 @@ class Kept:
     audit: AuditLog
     session: str
     actions: ActionRate
+    checks: Path
     ended: bool = False
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -485,7 +495,7 @@ class EngineLines:
             self._private = True
             self._origins.add(origin.value)
             heard = Heard(origin.value, text)
-            self._saw(read_by_engine(name, heard) if ok else heard)
+            self._saw(read_by_engine(name, heard, args) if ok else heard)
         code = _category(event, outcome)
         self._outcomes[code] = self._outcomes.get(code, 0) + 1
         self.receipts.ended(name, args, code, event.get("exit_code"))
@@ -666,23 +676,29 @@ class EngineLines:
         )
 
 
-def read_by_engine(name: str, heard: Heard) -> Heard:
+def read_by_engine(name: str, heard: Heard, args: Mapping[str, object]) -> Heard:
     """Return what a file tool of the engine printed, a listing's names apart from its text.
 
     A name a listing shows is no word of a file that names it: the user's own file may be acted
     on by it, as with the listings of the Python worker (`grounding.workspace_source`).
     """
-    row = _LISTED.get(name)
-    if row is None:
+    kind = name
+    if name == "search_files" and args.get("mode") in {"files", "count"}:
+        kind = str(args["mode"])
+    if name == "search_files" and "query" not in args:
+        kind = "files"
+    row = _LISTED.get(kind)
+    if row is None or name not in _LISTED:
         return heard
     entries: dict[FileReference, None] = {}
     prose: list[str] = []
-    for line in heard.text.splitlines():
-        if (found := row.fullmatch(line)) is None:
+    for line in heard.text.split("\n"):  # a name may hold any other line break
+        unclear = kind == "search_files" and len(_NAME_ENDS.findall(line)) > 1
+        if line == "No entries." or unclear or (found := row.fullmatch(line)) is None:
             prose.append(line)
             continue
         said = found.groupdict()
-        path = said.get("path") or said.get("dir") or said.get("file") or ""
+        path = said.get("path") or said.get("dir") or said.get("link") or said.get("file") or ""
         shown = path if "path" in said else path.rsplit("/", 1)[-1]
         source = STEP_NAMES.get(name, name)
         entries[FileReference(f"{WORKSPACE}/{path}", "", source, WORKSPACE, shown)] = None

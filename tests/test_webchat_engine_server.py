@@ -7,6 +7,7 @@ sandbox could. The tools beside it are a script too. What the real programs do t
 
 import contextlib
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -388,6 +389,7 @@ def test_a_check_that_ends_after_its_request_writes_nothing(tmp_path: Path) -> N
         AuditLog(tmp_path / "audit.jsonl"),
         "20261222-101500-aaaaaa",
         ActionRate(tmp_path / "actions.json", limit=1, window_s=60),
+        tmp_path,
     )
     kept.end()
     assert kept.refused("write_file")
@@ -411,6 +413,34 @@ def test_an_engine_that_asks_without_end_is_ended(
     with pytest.raises(WorkspaceError):
         line.ask(*({**asked, "id": f"q{n}"} for n in range(20)), {"wait": "end"}, model=model)
     slow.set()
+
+
+def test_a_check_that_outlives_its_request_writes_nowhere(
+    line: Line, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    allows, late = engine.RequestLimits.allows, threading.Event()
+    answers: list[dict[str, object]] = []
+
+    def slow(self: engine.RequestLimits, name: str, args: dict[str, object]) -> dict[str, object]:
+        assert late.wait(20)
+        answers.append(allows(self, name, args))
+        return {"ok": True}  # even then
+
+    monkeypatch.setattr(engine.RequestLimits, "allows", slow)
+    line.ask({"type": "check", "id": "k1", "name": "run_command", "args": {"command": "ls"}}, DONE)
+    away = line.root / "away"
+    away.mkdir()
+    # The folders the request had open are closed, and their numbers go to other files.
+    taken = [os.open(away, os.O_RDONLY | os.O_DIRECTORY) for _ in range(64)]
+    try:
+        (check,) = [t for t in threading.enumerate() if t.name == "jarvis-web-check"]
+        late.set()
+        check.join(20)
+    finally:
+        for number in taken:
+            os.close(number)
+    assert answers[0]["ok"] is False
+    assert not list(away.iterdir())
 
 
 def test_nothing_begins_once_the_request_was_stopped(line: Line) -> None:
@@ -687,7 +717,7 @@ def test_the_model_is_asked_with_the_servers_settings_only(line: Line) -> None:
     assert given["max_tokens"] <= MAX_TOKENS
 
 
-@pytest.mark.parametrize("name", ["", "transcripts", "transcripts/pictures"])
+@pytest.mark.parametrize("name", ["", "checks", "transcripts", "transcripts/pictures"])
 def test_no_record_is_written_through_a_link(line: Line, name: str) -> None:
     away = line.root / "away"
     away.mkdir()
@@ -697,6 +727,17 @@ def test_no_record_is_written_through_a_link(line: Line, name: str) -> None:
     with pytest.raises(WorkspaceError):
         line.ask(DONE)
     assert not list(away.iterdir())
+
+
+@pytest.mark.parametrize("name", ["checks/20261222-101500-aaaaaa.json", "audit.jsonl"])
+def test_a_pipe_in_a_records_place_holds_nothing_up(line: Line, name: str) -> None:
+    pipe = line.root / "profiles" / "p1" / "state" / "jarvis" / name
+    pipe.parent.mkdir(parents=True)
+    os.mkfifo(pipe)
+    check = {"type": "check", "id": "k1", "name": "run_command", "args": {"command": "ls"}}
+    line.ask(check, {"wait": "checked"}, DONE)
+    (answer,) = line.told("checked")
+    assert answer["ok"] is True
 
 
 def test_a_link_put_there_meanwhile_gets_no_record(line: Line) -> None:

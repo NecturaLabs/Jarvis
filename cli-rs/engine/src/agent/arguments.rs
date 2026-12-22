@@ -53,8 +53,9 @@ pub(super) fn invalid_reason(schemas: &[Value], name: &str, args: &Value) -> Opt
     let spec = &schema["function"]["parameters"];
     let missing = |key: &&str| !map.contains_key(*key);
     if let Some(key) = spec["required"]
-        .as_array()?
-        .iter()
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter_map(Value::as_str)
         .find(missing)
     {
@@ -105,4 +106,28 @@ pub(super) fn invalid_reason(schemas: &[Value], name: &str, args: &Value) -> Opt
         });
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tool_that_needs_no_argument_says_which_one_was_wrong() {
+        let spec = tools::CATALOG["tools"].as_array().unwrap();
+        let schemas: Vec<_> = spec.iter().map(|tool| tool["schema"].clone()).collect();
+        let why = |args: Value| invalid_reason(&schemas, "search_files", &args).unwrap();
+        let named = why(json!({"pattern":"ferry"}));
+        assert!(
+            named.starts_with("Not run: pattern is not an argument"),
+            "{named}"
+        );
+        assert!(named.contains("query") && named.contains("glob"), "{named}");
+        for args in [
+            json!({"query":"x","mode":"lines"}),
+            json!({"query":"x","context":5}),
+        ] {
+            assert!(why(args).starts_with("Not run: "));
+        }
+    }
 }

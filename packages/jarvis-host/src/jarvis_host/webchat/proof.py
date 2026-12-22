@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import json
+import os
 import re
 from dataclasses import replace
 from functools import partial
@@ -26,6 +27,7 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.policy import Origin, action_hash
+from jarvis.posixutil import O_NOFOLLOW, O_NONBLOCK
 from jarvis.transcript import SESSION_ID
 from jarvis_host.notes import BOUND as NOTE_DROPS
 from jarvis_host.web.inspection import EXPECT, Observation
@@ -337,6 +339,10 @@ class _ExtraArtifactError(OperationRefusedError):
     """An out-of-scope artifact is independent of the requested site build."""
 
 
+def _no_link(path: str, flags: int) -> int:
+    return os.open(path, flags | O_NOFOLLOW | O_NONBLOCK)
+
+
 class Proof:
     """One Web request shares one bounded record and read set."""
 
@@ -361,6 +367,7 @@ class Proof:
         self.complete = False
         self.generation = 0
         self._search_lock = Lock()
+        self._saving = Lock()
         self.outputs: set[str] = set()
         self.began: int | None = None  # when the request did, if others change files too
         self.preview_content = ""
@@ -395,7 +402,7 @@ class Proof:
             self.reconcile = recovering
             return
         try:
-            with self.file.open("rb") as source:
+            with open(self.file, "rb", opener=_no_link) as source:
                 prior = Record.model_validate_json(source.read(MAX_RECORD + 1))
         except FileNotFoundError:
             self.reconcile = recovering
@@ -459,15 +466,24 @@ class Proof:
         self._remember_goal()
         self._save()
 
+    def close(self) -> None:
+        """Write nothing from now on: the folder of the records is about to be closed."""
+        with self._saving:
+            self.file = None
+
     def _save(self) -> None:
-        if self.file is None:
+        with self._saving:
+            self._write(self.file)
+
+    def _write(self, file: Path | None) -> None:
+        if file is None:
             return
         data = self.record.model_dump_json()
         if len(data.encode()) > MAX_RECORD:
             msg = "The private receipt limit was reached. Stop and inspect the changes."
             raise OperationRefusedError(msg)
         try:
-            write_atomic(self.file, data, 0o600)
+            write_atomic(file, data, 0o600)
         except OSError as exc:
             msg = "The private run record could not be saved."
             raise OperationRefusedError(msg) from exc

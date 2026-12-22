@@ -127,7 +127,19 @@ _COUNTED = {
 }
 _PAGE_ADDRESS = re.compile(r":(?: +https?://\S*)?\Z")  # how a page's first line ends
 # The argument that says what a call is about, in the order looked for; quoted when it is words.
-_MAIN = ("command", "url", "source", "path", "query", "pattern", "find", "location", "name", "text")
+_MAIN = (
+    "command",
+    "url",
+    "source",
+    "path",
+    "query",
+    "pattern",
+    "glob",
+    "find",
+    "location",
+    "name",
+    "text",
+)
 _QUOTED = frozenset({"query", "pattern", "find", "text"})
 _OTHER = ("other", "Using a tool")
 # `todo_write` too: the page shows the list itself, docked above the message box.
