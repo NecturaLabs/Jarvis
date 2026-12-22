@@ -53,6 +53,19 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   It follows no link in a profile, as the Python server
   ([ADR 0046](0046-browser-chat-profiles.md)): folders there are opened with `openat2`, and SQLite
   is told to refuse one.
+- The program does all the work on the files of a workspace: lists, previews, changes and downloads. The
+  Python server alone mounts the disk they are on and decides whether an account may change them now.
+  - A question brings the folder. For a change it comes with a socket: the Python server keeps the
+    account's workspace for that change until the socket closes. So a program that crashes in the middle of one
+    gives the workspace back.
+  - Each file and folder is opened with `openat2` below the workspace's own folder and worked on
+    through that descriptor. A request's worker may put a link anywhere in it at any moment, and none is followed.
+  - A large download takes one of the places the Python server counts, asked for in the same way, because an
+    account's computers still download through that server.
+  - A download is read while it is sent. One that cannot end, because the file changed meanwhile, is cut
+    short so that the browser does not take it for whole.
+  - A body larger than any other (64,000 bytes) is read only for someone who is signed in.
+  - Pictures for a message stay with the Python server until messages move.
 - During maintenance the program turns the same people away in the same words. It looks for the site's
   `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client

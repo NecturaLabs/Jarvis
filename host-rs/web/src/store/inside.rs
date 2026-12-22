@@ -5,54 +5,77 @@
 //! following one on the way, and what is done in it is done by the open folder, which stays the
 //! same one whatever is put at its name.
 
-use std::{io, os::fd::OwnedFd, path::Path};
+use std::{fs::File, io, os::fd::OwnedFd, path::Path};
 
-use rustix::fs::{
-    AtFlags, FileType, Mode, OFlags, ResolveFlags, Stat, mkdirat, open, openat2, renameat, statat,
-    unlinkat,
+use rustix::{
+    fs::{
+        AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, linkat, mkdirat, open, openat2,
+        renameat, statat, unlinkat,
+    },
+    io::Errno,
+    path::Arg,
 };
 
 const FOLDER: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
+/// `openat2` refuses a mode with the bits that say what kind of file it is.
+const ANY_MODE: Mode = Mode::from_bits_retain(0o7777);
 const NO_LINK: ResolveFlags = ResolveFlags::NO_SYMLINKS.union(ResolveFlags::BENEATH);
 
-/// An open folder of a profile.
+/// An open folder of an account.
 pub struct Inside(OwnedFd);
 
 impl Inside {
+    /// Opens the folder that a worker cannot replace: the profile itself, or its workspace.
+    pub fn root(folder: &Path) -> io::Result<Self> {
+        Ok(Self(open(folder, FOLDER, Mode::empty())?))
+    }
+
     /// An error when `folder` is not there, or a part of it is a link.
     pub fn open(profile: &Path, folder: &str) -> io::Result<Self> {
-        // The profile itself is no worker's to replace.
-        let profile = open(profile, FOLDER, Mode::empty())?;
-        Ok(Self(openat2(
-            &profile,
-            folder,
-            FOLDER,
-            Mode::empty(),
-            NO_LINK,
-        )?))
+        Self::root(profile)?.step(folder)
+    }
+
+    /// The folder `name` in this one.
+    pub fn step(&self, name: impl Arg) -> io::Result<Self> {
+        let opened = openat2(&self.0, name, FOLDER, Mode::empty(), NO_LINK)?;
+        Ok(Self(opened))
     }
 
     /// The folder `name` in this one, made when it is missing.
     pub fn folder(&self, name: &str) -> io::Result<Self> {
         match mkdirat(&self.0, name, Mode::RWXU) {
-            Err(error) if error != rustix::io::Errno::EXIST => return Err(error.into()),
-            _ => {}
+            Err(error) if error != Errno::EXIST => Err(error.into()),
+            _ => self.step(name),
         }
-        Ok(Self(openat2(
-            &self.0,
-            name,
-            FOLDER,
-            Mode::empty(),
-            NO_LINK,
-        )?))
+    }
+
+    /// Opens a file, never through a link and never waiting for the other end of a pipe.
+    pub fn file(&self, name: &str, flags: OFlags) -> io::Result<File> {
+        self.file_with(name, flags, Mode::empty())
+    }
+
+    pub fn file_with(&self, name: &str, flags: OFlags, mode: Mode) -> io::Result<File> {
+        let flags = flags | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        Ok(openat2(&self.0, name, flags, mode & ANY_MODE, NO_LINK)?.into())
+    }
+
+    /// The names in this folder, in the order the disk has them.
+    pub fn names(&self) -> io::Result<impl Iterator<Item = rustix::io::Result<Vec<u8>>> + use<>> {
+        let names =
+            Dir::read_from(&self.0)?.map(|entry| Ok(entry?.file_name().to_bytes().to_vec()));
+        Ok(names.filter(|name| !matches!(name.as_deref(), Ok(b"." | b".."))))
     }
 
     /// What is at `name`, a link itself and not what it leads to.
+    pub fn info(&self, name: impl Arg) -> io::Result<Stat> {
+        Ok(statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW)?)
+    }
+
     fn at(&self, name: &str) -> Option<FileType> {
-        let found: Stat = statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW).ok()?;
+        let found = self.info(name).ok()?;
         Some(FileType::from_raw_mode(found.st_mode))
     }
 
@@ -68,13 +91,27 @@ impl Inside {
         self.at(name) == Some(FileType::Symlink)
     }
 
-    pub fn remove(&self, name: &str) -> io::Result<()> {
-        Ok(unlinkat(&self.0, name, AtFlags::empty())?)
+    pub fn remove(&self, name: impl Arg) -> io::Result<()> {
+        self.remove_with(name, AtFlags::empty())
+    }
+
+    pub fn remove_with(&self, name: impl Arg, flags: AtFlags) -> io::Result<()> {
+        Ok(unlinkat(&self.0, name, flags)?)
     }
 
     /// Moves a file to another folder, in place of what has its name there.
     pub fn give(&self, name: &str, to: &Self) -> io::Result<()> {
         Ok(renameat(&self.0, name, &to.0, name)?)
+    }
+
+    /// Gives a file another name here, in place of what has it.
+    pub fn rename(&self, name: &str, new: &str) -> io::Result<()> {
+        Ok(renameat(&self.0, name, &self.0, new)?)
+    }
+
+    /// Gives a file a second name, an error where there is one already.
+    pub fn link(&self, name: &str, new: &str) -> io::Result<()> {
+        Ok(linkat(&self.0, name, &self.0, new, AtFlags::empty())?)
     }
 }
 

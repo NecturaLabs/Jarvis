@@ -1,0 +1,669 @@
+{
+  "about": "What `jarvisctl` takes and what its help says. Python and Rust build their command lines from it.",
+  "usage": "jarvisctl [-p PROMPT | <command> [options]]",
+  "description": "Jarvis host controller for Omarchy (voice daemon, local Strata, webchat).",
+  "arguments": [
+    {"options": ["--version"], "version": true, "help": "show the version"},
+    {
+      "options": ["-p", "--print"],
+      "to": "print_prompt",
+      "takes": "optional",
+      "bare": "",
+      "shown": "TEXT",
+      "help": "send one direct request to local Strata and print the reply (supports piped stdin)"
+    }
+  ],
+  "agent": {
+    "options": ["--agent", "--agent-format"],
+    "help": "answer in one line of JSON for an agent (or set JARVIS_AGENT_FORMAT=1)"
+  },
+  "groups": [
+    {
+      "title": "Everyday",
+      "commands": {
+        "status": {
+          "summary": "show what Jarvis is doing and whether the model is loaded",
+          "arguments": [
+            {"options": ["--performance"], "help": "include local Strata timings and memory use"},
+            {"options": ["--json"], "help": "print one JSON object (for a status bar)"}
+          ]
+        },
+        "pause": {"summary": "let go of the microphone and free the model until resume"},
+        "resume": {"summary": "listen again after pause"},
+        "hush": {"summary": "stop Jarvis speaking now"},
+        "acp": {
+          "summary": "connect a coding app over ACP",
+          "details": "The editor exchanges JSON messages over stdio. Each request takes one JSON message a line; never run it by hand. Each session is a chat conversation of its own with the one Jarvis agent, answered in text. In T3 Code: Settings, Providers, Add provider, Local ACP command, with this program and the argument acp. The app lists Jarvis's two modes as models, each by its model's name and what it is for, with a thinking effort to choose.",
+          "arguments": [
+            {
+              "options": ["--coding"],
+              "help": "a new session starts in coding mode (coding prompt, limits and tools, and the coding model when it has one of its own) rather than the normal mode"
+            }
+          ]
+        },
+        "model": {
+          "summary": "show the model in use, or switch mode: normal or coding",
+          "details": "With no argument, shows the mode Jarvis is in, each mode's model and whether it is loaded. Coding mode gives programming work more room and, when setup was given a coding run config, its own model: the model server then restarts, so only one model is in memory at a time.",
+          "arguments": [
+            {
+              "name": "mode",
+              "takes": "optional",
+              "choices": ["normal", "coding"],
+              "shown": "MODE",
+              "help": "normal or coding"
+            }
+          ]
+        },
+        "profile": {
+          "summary": "show the profile, or switch between live and sandbox",
+          "arguments": [
+            {
+              "name": "name",
+              "takes": "optional",
+              "choices": ["live", "sandbox"],
+              "help": "the profile to switch to; without it, show the one in use"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "title": "Running Jarvis",
+      "commands": {
+        "start": {"summary": "start Jarvis: the voice service and its model server"},
+        "stop": {"summary": "stop Jarvis and free the model"},
+        "restart": {
+          "summary": "restart Jarvis after a config change",
+          "details": "Restarts the voice service. A stopped model server is started; a running one is restarted only when its settings changed since it started, so the model stays loaded otherwise."
+        },
+        "logs": {
+          "summary": "follow the live service log",
+          "details": "Shows local timestamps, service tags and severity. Press Ctrl+C to leave. Routine successful model checks are hidden. With --files, or any option below, it reads the JSON log files in ~/.local/state/jarvis-host/logs/ instead (kept for a week by default): the newest records, oldest first. --request ID shows all that every program did for one request. With --agent, one line of JSON holds the records.",
+          "usage": "jarvisctl logs [options]",
+          "arguments": [
+            {"options": ["--files"], "help": "read the JSON log files instead of the journal"},
+            {"options": ["--follow"], "help": "go on with each new record, until Ctrl+C"},
+            {
+              "options": ["--since"],
+              "takes": "one",
+              "type": "span",
+              "shown": "SPAN",
+              "help": "only the last SPAN: 30m, 2h or 1d"
+            },
+            {
+              "options": ["--level"],
+              "takes": "one",
+              "type": "lower",
+              "choices": ["debug", "info", "warning", "error", "critical"],
+              "help": "only records at this level or worse"
+            },
+            {
+              "options": ["--request"],
+              "takes": "one",
+              "shown": "ID",
+              "help": "only one request: its ID or how the ID begins"
+            },
+            {
+              "options": ["--account"],
+              "takes": "one",
+              "shown": "ID",
+              "help": "only one account of Jarvis Web, by its ID"
+            },
+            {
+              "options": ["--program"],
+              "takes": "one",
+              "shown": "NAME",
+              "help": "only one program: run, web, web-worker, jarvis-tools..."
+            },
+            {
+              "options": ["--limit"],
+              "takes": "one",
+              "type": "int",
+              "shown": "N",
+              "help": "at most the newest N records (default 500)"
+            }
+          ]
+        },
+        "archive": {
+          "summary": "export saved transcripts and recordings to a private ZIP",
+          "arguments": [
+            {"name": "destination", "takes": "one", "type": "path", "shown": "ZIP", "help": "new ZIP file to write"},
+            {
+              "options": ["--input-recordings"],
+              "takes": "one",
+              "type": "path",
+              "shown": "DIR",
+              "help": "include existing microphone WAVs"
+            }
+          ]
+        },
+        "memory": {
+          "summary": "list, search, correct or forget what long-term memory keeps",
+          "details": "With no action it lists the newest memories; `search WORDS` finds them by shared words, `forget ID...` deletes after asking, `correct ID TEXT` puts new words in place of a memory's (and `--topics` new words to find it by), and `--unused DAYS` lists what was neither saved, corrected nor used in that many days.",
+          "arguments": [
+            {
+              "name": "action",
+              "takes": "optional",
+              "choices": ["list", "search", "forget", "correct"],
+              "default": "list",
+              "help": "what to do"
+            },
+            {"name": "values", "takes": "any", "shown": "VALUE", "help": "words to search, or a number and new text"},
+            {
+              "options": ["--unused"],
+              "takes": "one",
+              "type": "days",
+              "shown": "DAYS",
+              "help": "list what was not used in this many days"
+            },
+            {"options": ["--all"], "help": "list every memory, not the newest"},
+            {"options": ["--yes"], "help": "forget without asking"},
+            {
+              "options": ["--topics"],
+              "takes": "one",
+              "shown": "WORDS",
+              "help": "with correct: the words to find the memory by, separated by commas ('' for none); without it the memory keeps the ones it has"
+            }
+          ]
+        },
+        "forget": {
+          "summary": "delete all Jarvis kept about you: logs, chats, notes",
+          "arguments": [
+            {
+              "options": ["--everything"],
+              "required": true,
+              "help": "delete what Jarvis kept about you, leaving the config and the model files"
+            }
+          ]
+        },
+        "unload": {"summary": "free the model's memory now"},
+        "doctor": {
+          "summary": "check every part without loading the model",
+          "usage": "jarvisctl doctor [options]",
+          "arguments": [
+            {"options": ["--no-service"], "help": "check the installation without a running service"},
+            {"options": ["--essential"], "help": "report Spotify login problems as notes"},
+            {
+              "options": ["--quick"],
+              "help": "leave out what only adds notes and takes seconds: hashing the model files and looking for updates"
+            },
+            {"options": ["--wait"], "help": "wait for the model server to start"}
+          ]
+        },
+        "update": {
+          "summary": "check for updates, apply them, or manage automatic updates",
+          "arguments": [
+            {"options": ["--apply"], "one_of": 1, "help": "install the available update"},
+            {
+              "options": ["--auto"],
+              "takes": "one",
+              "choices": ["on", "off"],
+              "one_of": 1,
+              "help": "enable or disable the daily timer"
+            },
+            {"options": ["--quiet"], "help": "print only failures and updates applied"}
+          ]
+        },
+        "uninstall": {
+          "summary": "stop and remove Jarvis; your config, data and models stay",
+          "details": "Stops and disables Jarvis's user units and removes their files, the Python environment the installer made and its jarvisctl command link, as the install record lists them (an older install without one: the names Jarvis installs under). It prints all of it first and asks you to type yes. The source checkout, the workspace, Strata and Voxtype are never touched.",
+          "arguments": [
+            {"options": ["--yes"], "help": "go on without asking"},
+            {"options": ["--remove-config"], "help": "also remove your config (~/.config/jarvis)"},
+            {
+              "options": ["--remove-data"],
+              "help": "also remove the state: memory, transcripts, the audit log and keys"
+            },
+            {"options": ["--remove-models"], "help": "also remove the model and voice files"}
+          ]
+        }
+      }
+    },
+    {
+      "title": "Settings",
+      "commands": {
+        "wake": {
+          "summary": "show or switch the wake word model (livekit or azure)",
+          "details": "With no argument and no option, shows the settings and the wake word files.",
+          "arguments": [
+            {
+              "name": "engine",
+              "takes": "optional",
+              "choices": ["livekit", "azure"],
+              "help": "the wake word engine to use"
+            },
+            {"options": ["--model"], "takes": "one", "shown": "FILE", "help": "the Azure custom keyword .table file"},
+            {
+              "options": ["--words"],
+              "takes": "one",
+              "type": "wake_names",
+              "shown": "NAME,...",
+              "help": "LiveKit wake word models to listen for, by file name without .onnx, e.g. hey_jarvis,yo_jarvis"
+            }
+          ]
+        },
+        "tools": {
+          "summary": "list the tools, or switch one on or off",
+          "details": "With no argument, lists every tool and its setting. A tool that is off is not offered to the model at all. The voice service restarts to take a change; an open chat takes it the next time it opens.",
+          "arguments": [
+            {"name": "name", "takes": "optional", "help": "the tool, as `jarvisctl tools` lists it"},
+            {
+              "name": "setting",
+              "takes": "optional",
+              "choices": ["on", "off", "default"],
+              "help": "on: runs; off: not offered; default: as Jarvis ships it"
+            }
+          ]
+        },
+        "speed": {
+          "summary": "show or set how fast Jarvis speaks (1.0 is normal)",
+          "arguments": [{"name": "value", "takes": "optional", "type": "speed", "help": "0.5 to 3; 1 is the voice's own pace"}]
+        },
+        "voice": {
+          "summary": "list the voices Jarvis can speak with, or switch to one",
+          "arguments": [
+            {
+              "name": "name",
+              "takes": "optional",
+              "help": "voice name from `jarvisctl voice`; female or male for the default of each"
+            }
+          ]
+        },
+        "language": {
+          "summary": "list the languages heard and spoken, or add or remove one",
+          "details": "With no argument, lists the languages Jarvis hears, each checked against the speech-to-text model, and the ones it speaks. add and remove change the languages it hears; one the model cannot hear is refused, with the reason. The voice service restarts to take a change.",
+          "arguments": [
+            {
+              "name": "action",
+              "takes": "optional",
+              "choices": ["list", "add", "remove"],
+              "default": "list",
+              "help": "what to do"
+            },
+            {"name": "code", "takes": "optional", "help": "add and remove: the language's code, such as es"}
+          ]
+        },
+        "pc-audio": {
+          "summary": "let Jarvis take requests from PC audio (Discord by default)",
+          "details": "With no argument and no option, shows the settings. --apps and --all-output change which audio is heard without turning listening on or off. --authority stays as set until changed, by this command or by asking Jarvis; changing the apps turns it off.",
+          "arguments": [
+            {"name": "state", "takes": "optional", "choices": ["on", "off"], "help": "turn listening on or off"},
+            {
+              "options": ["--authority"],
+              "takes": "one",
+              "choices": ["on", "off"],
+              "help": "on: people heard in PC audio may use Jarvis's tools under the owner's usual rules until turned off (serious actions are still refused); off: they may change nothing"
+            },
+            {
+              "options": ["--apps"],
+              "takes": "one",
+              "type": "app_names",
+              "shown": "A,B",
+              "one_of": 1,
+              "help": "apps to listen to, comma-separated, by process or app name (--apps discord,firefox)"
+            },
+            {
+              "options": ["--all-output"],
+              "one_of": 1,
+              "help": "listen to all PC audio, not only named apps (anything playing can speak to Jarvis)"
+            }
+          ]
+        },
+        "plugins": {
+          "summary": "list, install, uninstall, update and review skill plugins",
+          "details": "With no argument, lists the marketplaces set under [plugins] in the config and what each holds. `install` enables a plugin (downloading its marketplace first), `uninstall` disables it, and `update` moves what is enabled to the newest commit of its repository that has waited out the cooldown set in the config since Jarvis first saw it; `review` shows the skill text such a waiting commit changes and `review --accept` takes it at the next update. Nothing is downloaded while no plugin is enabled. Jarvis uses only a plugin's skills; its hooks, commands, agents, MCP servers and scripts are never run.",
+          "arguments": [
+            {
+              "name": "action",
+              "takes": "optional",
+              "choices": ["list", "install", "uninstall", "update", "review"],
+              "default": "list",
+              "help": "what to do"
+            },
+            {
+              "name": "target",
+              "takes": "optional",
+              "shown": "PLUGIN@MARKETPLACE",
+              "help": "install and uninstall: the plugin; review: the repository, as `update` names it"
+            },
+            {
+              "options": ["--accept"],
+              "takes": "one",
+              "shown": "COMMIT",
+              "help": "review: take the waiting commit, given by its first 12 or more characters as review shows them, at the next update without waiting out the cooldown"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "title": "First-time setup",
+      "commands": {
+        "setup": {
+          "summary": "write the config, the Strata profile and the user units",
+          "arguments": [
+            {
+              "options": ["--remote"],
+              "takes": "one",
+              "shown": "URL",
+              "one_of": 1,
+              "help": "use Strata on your own machine on the network"
+            },
+            {"options": ["--backend"], "one_of": 1, "help": "set up only the Strata model service"},
+            {"options": ["--local"], "one_of": 1, "help": "serve Strata and run the voice service here"},
+            {
+              "options": ["--listen"],
+              "takes": "one",
+              "shown": "IP",
+              "help": "backend bind address (default: 127.0.0.1)"
+            },
+            {
+              "options": ["--ssh-target"],
+              "takes": "one",
+              "shown": "[USER@]HOST",
+              "help": "SSH destination for the printed client command"
+            },
+            {
+              "options": ["--tls-ca"],
+              "takes": "one",
+              "type": "path",
+              "shown": "PEM",
+              "help": "remote HTTPS CA or self-signed server certificate"
+            },
+            {"options": ["--allow-plain-http"], "help": "allow cleartext HTTP to a private IP address"},
+            {
+              "options": ["--spotify-client-id"],
+              "takes": "one",
+              "shown": "ID",
+              "help": "your Spotify app's client ID"
+            },
+            {
+              "options": ["--data-dir"],
+              "takes": "one",
+              "type": "path",
+              "shown": "PATH",
+              "help": "where wake, VAD and voice models live"
+            },
+            {
+              "options": ["--strata-home"],
+              "takes": "one",
+              "type": "path",
+              "shown": "PATH",
+              "help": "Strata's data folder (STRATA_DATA_DIR)"
+            },
+            {
+              "options": ["--strata-components-parent"],
+              "takes": "one",
+              "type": "path",
+              "shown": "PATH",
+              "help": "the folder holding Strata's components (its XDG_DATA_HOME)"
+            },
+            {
+              "options": ["--run-config"],
+              "takes": "one",
+              "type": "path",
+              "shown": "PATH",
+              "help": "Strata's run config for the model (strata-<model>.json from `strata launch`)"
+            },
+            {
+              "options": ["--coding-run-config"],
+              "takes": "one",
+              "type": "path",
+              "shown": "PATH",
+              "help": "Strata's run config for coding mode's own model (an empty value unsets it)"
+            },
+            {
+              "options": ["--name"],
+              "takes": "one",
+              "shown": "NAME",
+              "help": "what the assistant calls itself (persona)"
+            },
+            {
+              "options": ["--personality"],
+              "takes": "one",
+              "shown": "TEXT",
+              "help": "what it is, in one line (persona; the prompt opens \"You are <name>, <TEXT>.\")"
+            },
+            {
+              "options": ["--traits"],
+              "takes": "one",
+              "shown": "TRAITS",
+              "help": "how it comes across, up to 8 traits separated by ';' (persona)"
+            },
+            {
+              "options": ["--address"],
+              "takes": "one",
+              "shown": "WORD",
+              "help": "how it addresses you now and then, such as sir (persona; empty for none)"
+            },
+            {
+              "options": ["--mic"],
+              "takes": "one",
+              "shown": "NODE",
+              "help": "PipeWire source node name (empty: the default source)"
+            },
+            {"options": ["--enable"], "help": "enable and start the user units"},
+            {"options": ["--has-run-config"], "hidden": true},
+            {"options": ["--from-installer"], "hidden": true},
+            {
+              "options": ["--update-branch"],
+              "takes": "one",
+              "shown": "NAME",
+              "help": "release branch for jarvisctl update"
+            },
+            {
+              "options": ["--strata-vram-reserve-mib"],
+              "takes": "one",
+              "type": "int",
+              "shown": "MIB",
+              "help": "VRAM to leave free for other programs"
+            }
+          ]
+        },
+        "spotify-login": {
+          "summary": "connect host Jarvis to your Spotify account",
+          "arguments": [
+            {
+              "options": ["--no-browser"],
+              "help": "print the login link to open yourself instead of opening a browser; it still waits for the login"
+            }
+          ]
+        },
+        "migrate-paths": {
+          "summary": "copy legacy jarvis/ host config and state into jarvis-host/",
+          "arguments": [{"options": ["--dry-run"], "help": "show what would be copied without writing"}]
+        }
+      }
+    },
+    {
+      "title": "Webchat & gateway",
+      "commands": {
+        "webchat": {
+          "summary": "serve Jarvis Web or manage accounts and tiers",
+          "actions": {
+            "to": "webchat_action",
+            "shown": "<action>",
+            "help": "manage Jarvis Web",
+            "of": {
+              "serve": {
+                "summary": "run the webchat and gateway server",
+                "arguments": [
+                  {
+                    "options": ["--state-dir"],
+                    "takes": "one",
+                    "type": "path",
+                    "required": true,
+                    "help": "webchat state folder"
+                  },
+                  {"options": ["--port"], "takes": "one", "type": "int", "default": 8765},
+                  {"options": ["--local"], "help": "single-user loopback preview"},
+                  {
+                    "options": ["--discord"],
+                    "takes": "one",
+                    "type": "path",
+                    "help": "private Discord credentials JSON"
+                  },
+                  {
+                    "options": ["--google"],
+                    "takes": "one",
+                    "type": "path",
+                    "help": "private Google OAuth credentials JSON"
+                  },
+                  {"options": ["--origin"], "takes": "one", "help": "backend origin for OAuth callbacks"},
+                  {"options": ["--page"], "takes": "one", "help": "origin of the separately hosted page"},
+                  {
+                    "options": ["--workspaces"],
+                    "takes": "one",
+                    "type": "path",
+                    "help": "directory for per-profile workspace images"
+                  },
+                  {"options": ["--fuse2fs"], "takes": "one", "type": "path", "help": "path to the fuse2fs driver"},
+                  {
+                    "options": ["--agent-browser"],
+                    "takes": "one",
+                    "type": "path",
+                    "help": "path to agent-browser binary"
+                  },
+                  {"options": ["--spotify"], "help": "offer profile-local Spotify linking"},
+                  {"options": ["--slots"], "takes": "one", "type": "int", "default": 1},
+                  {"options": ["--command-seconds"], "takes": "one", "type": "int", "default": 300},
+                  {"options": ["--https"]},
+                  {"options": ["--tls-cert"], "takes": "one", "type": "path"},
+                  {"options": ["--tls-key"], "takes": "one", "type": "path"}
+                ]
+              },
+              "allow": {
+                "summary": "approve a Google email or Discord ID",
+                "arguments": [
+                  {"options": ["--state-dir"], "takes": "one", "type": "path", "required": true},
+                  {"name": "account", "takes": "one", "help": "Google email address or numeric Discord ID"},
+                  {"options": ["--owner"], "help": "mark account as owner (T0)"}
+                ]
+              },
+              "revoke": {
+                "summary": "revoke a Google email or Discord ID",
+                "arguments": [
+                  {"options": ["--state-dir"], "takes": "one", "type": "path", "required": true},
+                  {"name": "account", "takes": "one", "help": "Google email address or numeric Discord ID"}
+                ]
+              },
+              "tier": {
+                "summary": "set an account's usage tier (T0..T3)",
+                "arguments": [
+                  {"options": ["--state-dir"], "takes": "one", "type": "path", "required": true},
+                  {"name": "tier", "takes": "one", "choices": ["T0", "T1", "T2", "T3"]},
+                  {"name": "account", "takes": "one", "help": "Google email address or numeric Discord ID"}
+                ]
+              },
+              "usage": {
+                "summary": "show usage and cache hit rate",
+                "arguments": [{"options": ["--state-dir"], "takes": "one", "type": "path", "required": true}]
+              },
+              "maintenance": {
+                "summary": "turn everyone but the owner away for now, or say if so",
+                "arguments": [
+                  {"options": ["--state-dir"], "takes": "one", "type": "path", "required": true},
+                  {"name": "switch", "takes": "optional", "choices": ["on", "off"]}
+                ]
+              },
+              "reset-usage": {
+                "summary": "clear usage for one account or --all",
+                "arguments": [
+                  {"options": ["--state-dir"], "takes": "one", "type": "path", "required": true},
+                  {"name": "account", "takes": "optional", "help": "Google email or Discord ID"},
+                  {"options": ["--all"], "help": "reset every approved account"}
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "title": "Other",
+      "commands": {
+        "help": {"summary": "show this list"},
+        "run": {"summary": "run the voice loop in this terminal (jarvis.service runs it)"},
+        "speech-test": {
+          "summary": "record your own voice and score how well it is heard",
+          "details": "record shows one card at a time and saves what you say, through Jarvis's own microphone and voice detection, with the words you confirm or type. score transcribes the set again with the current speech-to-text settings, and compare says whether two saved scores differ beyond chance. The set stays in its folder, readable by you only.",
+          "arguments": [
+            {"name": "action", "takes": "one", "choices": ["record", "score", "compare"], "help": "what to do"},
+            {
+              "name": "scores",
+              "takes": "any",
+              "type": "path",
+              "shown": "SCORE",
+              "help": "compare: two files saved by score"
+            },
+            {
+              "options": ["--dir"],
+              "takes": "one",
+              "type": "path",
+              "shown": "PATH",
+              "help": "the set's folder (default: speech-test in the data folder)"
+            },
+            {
+              "options": ["--count"],
+              "takes": "one",
+              "type": "count",
+              "default": 40,
+              "shown": "N",
+              "help": "record: how many cards (40)"
+            },
+            {"options": ["--music"], "help": "record: mark these as said with music playing"},
+            {
+              "options": ["--out"],
+              "takes": "one",
+              "type": "path",
+              "shown": "FILE",
+              "help": "score: save each request's result"
+            },
+            {
+              "options": ["--engine"],
+              "takes": "one",
+              "shown": "NAME",
+              "help": "score: another Voxtype engine; give its model too (a .gguf file for parakeet, cohere or gguf)"
+            },
+            {"options": ["--model"], "takes": "one", "shown": "NAME", "help": "score: another model"},
+            {"options": ["--no-hint"], "help": "score: without the vocabulary hint"}
+          ]
+        },
+        "say": {
+          "summary": "speak text into a WAV file, with the time of each word",
+          "arguments": [
+            {"name": "text", "takes": "optional", "help": "the text to say (or --text-file)"},
+            {
+              "options": ["--text-file"],
+              "takes": "one",
+              "shown": "FILE",
+              "help": "read the text from this file; - for standard input"
+            },
+            {
+              "options": ["--wav"],
+              "takes": "one",
+              "required": true,
+              "shown": "FILE",
+              "help": "the WAV file to write (mono, 24 kHz)"
+            },
+            {
+              "options": ["--timings"],
+              "takes": "one",
+              "shown": "FILE",
+              "help": "the JSON file for each word's and sentence's time"
+            },
+            {"options": ["--voice"], "takes": "one", "help": "a Kokoro voice or blend; default: the speaking voice"},
+            {"options": ["--speed"], "takes": "one", "type": "speed", "help": "0.5 to 3; default: audio.speech_speed"},
+            {"options": ["--force"], "help": "replace files that exist"}
+          ]
+        },
+        "speech": {"summary": "serve the speech models (jarvis-speech.service runs it)"}
+      }
+    }
+  ],
+  "closing": [
+    "Run `jarvisctl <command> --help` for a command's options.",
+    "Run `jarvisctl -p \"...\"` for a direct one-shot request on local Strata.",
+    "Running `jarvisctl` alone shows host status and follows the live log."
+  ]
+}

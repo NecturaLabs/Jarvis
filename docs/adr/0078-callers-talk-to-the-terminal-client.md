@@ -1,0 +1,82 @@
+# ADR: Let the people in a call talk to Jarvis through a fixed mode of the terminal client
+
+**Status:** accepted
+**Date:** 2026-12-22
+**Amends:** [ADR 0003](0003-pc-audio-is-not-the-owner.md), [ADR 0031](0031-pc-audio-authority.md), [ADR 0062](0062-cli-split-inline-tui-and-server-side-wake.md)
+
+## Context and problem statement
+
+The voice service can listen to what the PC plays, so that someone in a call can ask Jarvis for a song. It shares
+the owner's tools, conversation and settings, so each action needs its own rule about who asked. Its list of apps
+may be empty, which means everything the PC plays. The owner wants callers to have Jarvis to themselves: they
+ask, it answers and does what is harmless, and nothing they say can harm the PC or the owner's accounts.
+
+## Considered options
+
+1. A mode of the terminal client, `jarvis --pc-audio`, fixed at the start, with a short list of tools.
+2. More rules in the voice service for requests heard in PC audio.
+3. The client's normal chat with a microphone that hears an app, and instructions to be careful.
+
+## Decision outcome
+
+Chosen option: 1. What is not offered cannot be talked out of the model. Option 2 needs a rule for every new tool, and
+option 3 rests on the prompt alone.
+
+**Off until switched on.** `[pc_audio]` in the client's settings has `enabled = false` and `apps = []`. With
+either as it is, `--pc-audio` says what to set and fails. An empty list means nobody. Every account may use it,
+on Linux with PipeWire.
+
+**What is heard.** Only the playing streams of the named apps, each recorded by a recorder tied to it. A recorder's
+sound counts only after PipeWire shows that nothing else feeds it. The microphone is never used, and what Jarvis
+itself plays is left out. Speech goes to the signed-in server, as it does for hands-free listening. Speech without the
+wake word is dropped there. The client says so before the first start, and that the people in the call should know.
+
+**Fixed at the start.** No other mode, resumed chat, one-shot request or command leads in or out. The chat is saved as its own
+kind: a normal chat never lists, resumes or reads it, and it never reads another. The keyboard scrolls, stops an
+answer and quits.
+
+**Who speaks.** Everyone in the call is one caller, never the owner. A request starts with the wake word, or follows within
+10 seconds of an answer. Requests run one after another, within the account's limits.
+
+**What a caller can do** is a list of tool names in `contracts/`: answer, calculate, time, weather, web search and
+reading, and on Spotify playback, the queue, what plays now and the names of the playlists. Every other tool is missing from what the
+model sees **and** refused when a call names it, in the client and again in the server's Spotify route.
+A test takes the whole catalog and fails when a new tool is on neither side.
+
+**What the model knows.** Its own guide and nothing of the owner: no notes, memories, `AGENTS.md`, folder or account names. The
+guide asks it to think about what an action does to the owner and to refuse harm. It is the second line. The list holds
+even with a model that agrees to everything.
+
+**How callers hear the answers.** Jarvis plays them as normal sound under the name `Jarvis`, and the shared screen carries
+them. There is no virtual microphone.
+
+### What Discord on Linux sends with a shared screen
+
+Discord says that on Wayland its users "have to choose between sharing audio for their whole desktop or sharing no audio at
+all" ([Discord, 2026-11-12](https://discord.com/blog/discord-linux-a-year-of-upgrades)). So a shared screen with sound
+carries Jarvis's voice, together with everything else that plays.
+
+Its Linux build 1.0.176 records each playing stream by itself, and only its own process is left out. Those calls were
+repeated against the client's player in a private PipeWire 1.6.12 on 2026-12-22. The first 30 ms of
+an answer were missing, and sometimes the last 30 ms. With 200 ms of silence before and after it, nothing was. The mode adds
+that silence.
+
+The same code can also record one process alone, and that would leave Jarvis out. So the documentation asks the user to share the screen, not a window.
+Discord is working on sound per app, which may change all of this.
+
+## Consequences
+
+- **Good:** the boundary is one list, checked in two programs, and a new tool is refused until someone adds it.
+- **Good:** testers get the mode too, and each account's callers reach that account alone.
+- **Bad:** the released client now contains the capture of an app's sound, which ADR 0062 kept on the host.
+- **Bad:** callers hear everything the PC plays while its sound is shared.
+- **Bad:** a real call has not been tested, nor how the model handles callers who press it.
+
+PC audio leaves the voice service in a later change. Until then ADR 0003 and 0031 hold for it.
+
+## Related
+
+- [ADR 0003](0003-pc-audio-is-not-the-owner.md) and [ADR 0031](0031-pc-audio-authority.md): what the voice service does
+- [ADR 0062](0062-cli-split-inline-tui-and-server-side-wake.md): its line that PC audio stays on the host ends here
+- [ADR 0068](0068-one-contract-folder.md): where the list of tools lives
+- `cli-rs/voice/src/audio/apps.rs`

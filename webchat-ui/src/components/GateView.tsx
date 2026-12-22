@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Contrast } from "lucide-react";
+import { Contrast } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";

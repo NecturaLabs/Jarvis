@@ -1,12 +1,13 @@
 """The voice loop taking a request from PC audio, with fakes for audio, wake word and VAD."""
 
 import threading
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, override
 
 import numpy as np
 import pytest
-from waiting import wait_until
+from waiting import settle, wait_until
 
 from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig
@@ -18,6 +19,7 @@ from jarvis_host.mutes import PcMute
 from jarvis_host.pc.hearing import PcHearing
 from jarvis_host.voice import FRAME_S, PcListener, VoiceLoop
 from jarvis_host.voice import request as voice_request
+from jarvis_host.voice.constants import State
 from jarvis_host.wakeclips import WakeClips
 
 if TYPE_CHECKING:
@@ -746,7 +748,7 @@ def test_a_pause_that_comes_as_a_frame_is_read_drops_the_pc_audio_kept_at_once()
 class Scripted:
     """A stream that plays frames, runs callables between them, then holds silent until `stop`."""
 
-    steps: list[NDArray[np.int16] | Callable[[], object]]
+    steps: list[NDArray[np.int16] | Callable[[], object] | Iterator[NDArray[np.int16]]]
     stop: threading.Event = field(default_factory=threading.Event)
 
     _script: Generator[NDArray[np.int16]] = field(init=False)
@@ -758,6 +760,11 @@ class Scripted:
         for step in self.steps:
             if isinstance(step, np.ndarray):
                 yield step
+            elif isinstance(step, Iterator):
+                for frame in step:
+                    if self.stop.is_set():
+                        return
+                    yield frame
             else:
                 step()
         while not self.stop.wait(0.005):
@@ -796,6 +803,20 @@ def _gate(condition: Callable[[], bool]) -> Callable[[], None]:
         assert wait_until(condition, 5), "a scripted condition never came true"
 
     return wait
+
+
+def _silence_heard(idle: Callable[[], bool], frames: int) -> Iterator[NDArray[np.int16]]:
+    """Silence until `frames` of it were read while `idle()`.
+
+    The microphone is read during an answer too, so a fixed number of frames can be gone before
+    the loop is idle again.
+    """
+    while frames:
+        if idle():
+            frames -= 1
+        else:
+            settle(0.005)
+        yield SILENCE
 
 
 @dataclass
@@ -855,7 +876,8 @@ def _both_heard(  # ruff: ignore[too-many-locals] - one scenario's script, in or
             *([_gate(ended.is_set)] if pc_ends_first else []),
             *[SILENCE] * 16,
             _gate(ended.is_set),
-            *[SILENCE] * 4,  # the loop serves a queued PC request on the first frame it is idle
+            # The loop serves a queued PC request on the first frame it is idle.
+            _silence_heard(lambda: loop.state is State.IDLE, 4),
             finished.set,
         ]
     )

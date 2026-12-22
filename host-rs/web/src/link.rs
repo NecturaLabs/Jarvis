@@ -3,12 +3,14 @@
 //! Each message is one packet. The first comes from the Python server: JSON (`Hello`), with the
 //! sockets to serve. This program says it is ready, then sends a packet with one socket and an ID for
 //! each request the Python server is to answer, or a question with a number. The answer is that
-//! number, a space and JSON. When either end goes, the other reads the end of the socket.
+//! number, a space and JSON. Two questions come with a socket instead (`Link::hold`).
+//! When either end goes, the other reads the end of the socket.
 
 use std::{
     collections::HashMap,
-    io::{self, IoSlice, IoSliceMut},
+    io::{self, IoSlice, IoSliceMut, Read as _},
     mem::MaybeUninit,
+    net::Shutdown,
     os::fd::{AsFd, OwnedFd},
     os::unix::net::UnixStream as StdUnixStream,
     path::PathBuf,
@@ -26,7 +28,8 @@ use rustix::net::{
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
 };
 use serde::{Deserialize, Serialize};
-use tokio::{io::Interest, net::UnixStream, sync::oneshot, time::timeout};
+use serde_json::Value;
+use tokio::{io::Interest, net::UnixStream, runtime::Handle, sync::oneshot, time::timeout};
 
 use crate::{
     shown::Told,
@@ -35,7 +38,7 @@ use crate::{
 };
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `webchat/front.py`.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
@@ -152,6 +155,12 @@ pub enum Question<'a> {
         chat: &'a str,
         cold: Option<&'a str>,
     },
+    /// Where an account's workspace is, and how much is in it when that `counts`.
+    Workspace { profile: &'a str, counts: bool },
+    /// Where it is, to change it: asked with a socket, which `Link::hold` explains.
+    WorkspaceChange { profile: &'a str },
+    /// A place for a large download of an account, also asked with a socket.
+    LargeDownload { profile: &'a str },
     /// Whether an account has a request in line or running.
     Holds { profile: &'a str },
     /// Forgets what waits in deleted chats. The answer names those where something did.
@@ -173,6 +182,19 @@ struct Asked<'a> {
 struct Round {
     under_way: bool,
     next: Vec<Answer>,
+}
+
+/// What the Python server keeps for this program until this is dropped: a workspace to change, or
+/// a place for a large download.
+pub struct Held(StdUnixStream);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // The next request may come at once, so this waits until the Python server let go.
+        if self.0.shutdown(Shutdown::Write).is_ok() {
+            let _ = self.0.read(&mut [0]);
+        }
+    }
 }
 
 pub struct Link {
@@ -239,6 +261,28 @@ impl Link {
         };
         lock(&self.open).remove(&ask); // it is still there when no answer came
         answer.ok()?.ok().filter(|answer| answer != "null")
+    }
+
+    /// Asks for what is held until it is given back: an account's workspace, for one change while no
+    /// request of the account runs, or a place for a large download. The answer comes on a socket that
+    /// both ends keep meanwhile, so that it is free again however this program ends. Called on a
+    /// thread that may wait.
+    pub fn hold(&self, question: Question<'_>) -> anyhow::Result<(Value, Held)> {
+        let (ours, theirs) = StdUnixStream::pair()?;
+        ours.set_read_timeout(Some(LONGEST_ANSWER))?;
+        let words = serde_json::to_vec(&Asked { ask: 0, question })?;
+        Handle::current().block_on(self.send(&words, Some(&theirs)))?;
+        drop(theirs);
+        let mut held = Held(ours);
+        let mut said = Vec::new();
+        // The answer ends in a line feed.
+        while said.last() != Some(&b'\n') {
+            let mut piece = [0; 4096];
+            let read = held.0.read(&mut piece)?;
+            anyhow::ensure!(read > 0, "no answer from the Python server");
+            said.extend_from_slice(&piece[..read]);
+        }
+        Ok((serde_json::from_slice(&said)?, held))
     }
 
     /// The public status as JSON, or `None` when the Python server could not tell it.

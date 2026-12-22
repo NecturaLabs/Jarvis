@@ -23,7 +23,8 @@ then speak the engine's protocol and check every line of it, because the engine 
 Chosen option: 1. The engine can then reach only the workspace and a private folder of its own. Option 2 gives a
 process that reads hostile text the key and the network. Option 3 gives it the server's files.
 
-- `[webchat] engine` is `python` or `rust`, with `python` as the default. `engine_accounts` lists the accounts
+- `[webchat] engine` is `rust` or `python`. The default was `python` until the engine had done the same tasks as well
+  on the served model (2026-12-22). `engine_accounts` lists the accounts
   answered by the one `engine` does not name. The server reads both when it starts, and without a usable program the Python worker answers.
 - `webchat/engine.py` decides for each request. A request cut by a restart continues with the program
   that began it: the engine's checkpoint has its own version, and one is saved before the engine starts. This also
@@ -58,8 +59,17 @@ process that reads hostile text the key and the network. Option 3 gives it the s
 - **Good:** the key and the network are out of the sandbox, and going back is one setting.
 - **Bad:** while both exist, a change to how requests run has to be made twice or wait for the switch.
 - **Bad:** a request that uses a tool the engine cannot run still starts Python, once.
-- **Bad:** the engine's file tools have other names and texts than the Python worker's. The effect on
-  replies has to be measured on the served model before the switch.
+- The engine's file tools have other names and texts than the Python worker's. On 13 tasks with the served model
+  (2026-12-22) that did no harm: all were solved, in 167 seconds against 234 with the worker and 203 in the terminal
+  client. In one of four runs of one task the reply was wrong about a file that had never been there.
+
+### What goes with the Python worker
+
+It stays until the engine has run for a while without trouble. Then these go: `answer` and what only it uses in
+`worker.py`, `Sandbox.reply`, the worker's file and command checks in `proof.py`, `edits.py` and `shell.py`, and the
+settings `engine` and `engine_accounts`. The engine's side still needs from `worker.py` the settings and limits of a request
+(`web_config`), the question about what the user ruled out (`task_check`), `site_complete` and the log and heartbeat of
+`toolhost.py`. It also needs the documents, instructions and sites of `proof.py`.
 
 ## Related
 

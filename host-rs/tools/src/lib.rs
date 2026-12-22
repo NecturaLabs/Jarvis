@@ -23,6 +23,7 @@ use std::{
 };
 
 use anyhow::Context as _;
+use jarvis_filter::{Filters, Verdict};
 use jarvis_program::log::{Event, Level, Outcome};
 use jarvis_system::scope::{Runner, Stop};
 use jarvis_tools_media::{Download, Failed, Media, Piece, Watch, bridge};
@@ -410,6 +411,28 @@ impl Program {
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
         match &*call.name {
+            "filter_question" => {
+                let Ok(asked) = Judged::deserialize(call.args) else {
+                    return Value::Null;
+                };
+                return Filters::without(&asked.off).question(jarvis_filter::Request {
+                    about_to: &asked.about_to,
+                    sends: &asked.sends,
+                    user: &asked.user,
+                });
+            }
+            "filter_verdict" => {
+                let Ok(said) = Answered::deserialize(call.args) else {
+                    return Value::Null;
+                };
+                return match Filters::without(&said.off).verdict(&said.message) {
+                    Verdict::Allowed => json!({"allowed": true}),
+                    Verdict::Refused { filter, says } => {
+                        json!({"allowed": false, "filter": filter, "says": says})
+                    }
+                    Verdict::Unjudged => json!({"allowed": null}),
+                };
+            }
             "media_download" => {
                 let Ok(what) = Download::deserialize(call.args) else {
                     return Value::Null;
@@ -444,6 +467,22 @@ fn media_answer(answer: Result<Value, Failed>) -> Value {
         Failed::Stopped(text) => json!({"failed": {"kind": "stopped", "text": text}}),
         Failed::Inside(_) => json!({}),
     })
+}
+
+/// Something about to leave for the web, and the filters that are switched off.
+#[derive(Deserialize)]
+struct Judged {
+    about_to: String,
+    sends: String,
+    user: String,
+    off: Vec<String>,
+}
+
+/// What the model answered to a `filter_question`, asked with the same filters off.
+#[derive(Deserialize)]
+struct Answered {
+    message: Value,
+    off: Vec<String>,
 }
 
 /// The arguments of a call that has two steps.
@@ -709,6 +748,30 @@ mod tests {
         let args = json!({"url": "http://public.example/", "limit": 10});
         assert_eq!(result_of("fetch", args).await, json!({}));
         assert_eq!(result_of("no such call", json!({})).await, Value::Null);
+    }
+
+    /// Whoever asks sends nothing without `"allowed": true`.
+    #[tokio::test]
+    async fn a_request_to_the_web_is_judged_in_two_calls() {
+        let asked = json!({"about_to": "search the web", "sends": "herons", "user": "", "off": []});
+        let question = result_of("filter_question", asked).await;
+        let name = &question["tool"]["function"]["name"];
+        assert_eq!(question["messages"][1]["role"], "user");
+        let verdict = async |arguments: &str| {
+            let call = json!({"function": {"name": name, "arguments": arguments}});
+            let args = json!({"message": {"tool_calls": [call]}, "off": []});
+            result_of("filter_verdict", args).await
+        };
+        let allow = "{\"verdict\": \"allow\"}";
+        assert_eq!(verdict(allow).await, json!({"allowed": true}));
+        assert_eq!(verdict("allow").await, json!({"allowed": null}));
+        let refused = verdict("{\"verdict\": \"violence\"}").await;
+        assert_eq!(refused["allowed"], false);
+        assert_eq!(refused["filter"], "violence");
+        assert!(refused["says"].is_string());
+        for name in ["filter_question", "filter_verdict"] {
+            assert_eq!(result_of(name, json!({"off": []})).await, Value::Null);
+        }
     }
 
     /// Every shape that the web, Spotify and videos answer in.

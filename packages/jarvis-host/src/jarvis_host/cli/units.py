@@ -3,7 +3,7 @@
 import subprocess
 import sys
 
-from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT
+from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT, said
 
 SYSTEMCTL_S = 120.0  # a start or stop; Strata takes up to 45 s to stop (TimeoutStopSec)
 SYSTEMCTL_QUERY_S = 10.0  # is-active, show
@@ -32,7 +32,8 @@ def systemctl(*args: str) -> int:
             ["systemctl", "--user", *args], check=False, timeout=SYSTEMCTL_S
         ).returncode
     except subprocess.TimeoutExpired:
-        print(f"jarvis: systemctl {' '.join(args)} did not finish in {SYSTEMCTL_S:.0f} s")
+        slow = said("systemctl_slow", args=" ".join(args), seconds=f"{SYSTEMCTL_S:.0f}")
+        print(f"jarvis: {slow}")
         return 1
 
 

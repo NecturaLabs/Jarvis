@@ -82,10 +82,23 @@ def _gone(side: Side) -> Side:
 
 
 def _pin(side: Side) -> None:
-    """Give each account and browser a last visit of its own, so that no list's order is luck."""
+    """Give each account, browser and computer times of its own, so that no list's order is luck.
+
+    The clock counts whole seconds: one may end between two steps of one side and not the other's.
+    """
     with closing(sqlite3.connect(side.store.file, timeout=5)) as db, db:
         db.execute("UPDATE email_account SET last_seen_at = 1900000000 + rowid")
+        # 0 says that a time is not known.
+        db.execute("UPDATE email_account SET joined_at = 1900000000 + rowid WHERE joined_at > 0")
+        db.execute(
+            "UPDATE email_account SET last_activity_at = 1900000000 + rowid"
+            " WHERE last_activity_at > 0"
+        )
         db.execute("UPDATE session_browser SET seen = 1900000000 + rowid")
+    computers = side.site.computers()
+    computers.computers()  # makes the tables
+    with closing(sqlite3.connect(computers.file, timeout=5)) as db, db:
+        db.execute("UPDATE computer SET seen = 1900000000 + rowid")
 
 
 def _google(code: str, **more: str) -> Step:

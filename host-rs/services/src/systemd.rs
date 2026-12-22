@@ -1,0 +1,154 @@
+//! The user's systemd, through `systemctl --user`.
+
+use std::{
+    io::{self, Read as _},
+    process::{Child, Command, ExitStatus, Stdio},
+    thread,
+    time::{Duration, Instant, SystemTime},
+};
+
+use jiff::{civil::DateTime, tz::TimeZone};
+
+use crate::{contract::said, lifecycle::Talk, place::Place};
+
+/// For a start or a stop. The model server takes up to 45 seconds to stop.
+const CHANGE: Duration = Duration::from_secs(120);
+/// For a question.
+const ASK: Duration = Duration::from_secs(10);
+
+pub struct Systemd<'a> {
+    pub place: &'a Place,
+}
+
+impl Systemd<'_> {
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new("systemctl");
+        command.arg("--user").args(args);
+        command.env("PATH", &self.place.search);
+        command
+    }
+
+    /// Runs `systemctl` with `args` and returns its exit code. What it prints is seen. One that
+    /// does not end is given up, and one that cannot be started counts as failed: both are said.
+    pub fn run(&self, args: &[&str], talk: &mut dyn Talk) -> i32 {
+        let started = self.command(args).stdin(Stdio::null()).spawn();
+        match started.and_then(|child| within(child, CHANGE)) {
+            Ok(Some(status)) => status.code().unwrap_or(1),
+            Ok(None) => {
+                let seconds = CHANGE.as_secs().to_string();
+                let about = [("args", args.join(" ")), ("seconds", seconds)];
+                talk.say(&said("systemctl_slow", &about));
+                1
+            }
+            Err(error) => {
+                talk.warn(&said("no_systemctl", &[("why", error.to_string())]));
+                1
+            }
+        }
+    }
+
+    /// What `systemctl` prints. `None` when it takes too long or cannot be started.
+    fn asked(&self, args: &[&str]) -> Option<String> {
+        let mut command = self.command(args);
+        command.stdin(Stdio::null()).stderr(Stdio::null());
+        let mut child = command.stdout(Stdio::piped()).spawn().ok()?;
+        // A few words, which the pipe holds until they are read.
+        let mut out = child.stdout.take()?;
+        within(child, ASK).ok()??;
+        let mut text = String::new();
+        out.read_to_string(&mut text).ok()?;
+        Some(text)
+    }
+
+    /// The state of a unit, such as `active`. `unknown` when it cannot be told.
+    pub fn state(&self, unit: &str) -> String {
+        let said = self.asked(&["is-active", unit]).unwrap_or_default();
+        match said.trim() {
+            "" => "unknown".into(),
+            state => state.into(),
+        }
+    }
+
+    pub fn runs(&self, unit: &str) -> bool {
+        matches!(&*self.state(unit), "active" | "activating" | "reloading")
+    }
+
+    /// Clears the failed state of those units that are in it. Such a unit refuses to start once it
+    /// reached its limit of starts. Only those: systemd forgets a unit that is stopped and needed
+    /// by none, and complains when asked to reset it.
+    pub fn reset_failed(&self, units: &[&str], talk: &mut dyn Talk) {
+        let failed = units.iter().filter(|unit| self.state(unit) == "failed");
+        let args: Vec<_> = ["reset-failed"]
+            .into_iter()
+            .chain(failed.copied())
+            .collect();
+        if args.len() > 1 {
+            self.run(&args, talk);
+        }
+    }
+
+    /// When a unit last became active, to the microsecond. `None` when it is not active.
+    ///
+    /// Whole seconds are not enough: setup writes the server's files and starts it within one.
+    pub fn started(&self, unit: &str) -> Option<SystemTime> {
+        let since = self.asked(&[
+            "show",
+            unit,
+            "-p",
+            "ActiveEnterTimestamp",
+            "--timestamp=us+utc",
+            "--value",
+        ])?;
+        (self.state(unit) == "active").then_some(())?;
+        moment(since.trim())
+    }
+}
+
+/// A time as `systemctl show --timestamp=us+utc` writes it.
+fn moment(text: &str) -> Option<SystemTime> {
+    let text = text.strip_suffix(" UTC")?;
+    let time = DateTime::strptime("%a %Y-%m-%d %H:%M:%S%.f", text).ok()?;
+    TimeZone::UTC.to_timestamp(time).ok()?.try_into().ok()
+}
+
+/// Waits for a program to end. One that takes longer is stopped and gives `None`.
+fn within(mut child: Child, most: Duration) -> io::Result<Option<ExitStatus>> {
+    let until = Instant::now() + most;
+    let mut pause = Duration::from_millis(1);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        if Instant::now() >= until {
+            child.kill()?;
+            child.wait()?;
+            return Ok(None);
+        }
+        thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(20));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_time_is_read_to_the_microsecond() {
+        let read = moment("Tue 2026-12-22 20:19:31.123456 UTC").unwrap();
+        let since = read.duration_since(SystemTime::UNIX_EPOCH).unwrap();
+        assert_eq!(since, Duration::from_micros(1_797_970_771_123_456));
+        // A unit that never ran has none.
+        for text in ["", "n/a", "Tue 2026-12-22 20:19:31.123456 CET"] {
+            assert_eq!(moment(text), None);
+        }
+    }
+
+    #[test]
+    fn a_program_that_does_not_end_is_stopped() {
+        let sleep = |seconds: &str| Command::new("/bin/sleep").arg(seconds).spawn().unwrap();
+        let most = Duration::from_millis(50);
+        assert!(within(sleep("60"), most).unwrap().is_none());
+        assert!(within(sleep("0"), ASK).unwrap().unwrap().success());
+    }
+}

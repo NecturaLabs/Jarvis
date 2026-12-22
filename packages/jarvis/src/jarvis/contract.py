@@ -27,6 +27,12 @@ def settings() -> dict[str, Any]:
     return _read("settings")
 
 
+@functools.cache
+def jarvisctl() -> dict[str, Any]:
+    """What `jarvisctl` takes on its command line, and its help."""
+    return _read("jarvisctl")
+
+
 # How large and how long things may be, by what they are about.
 LIMITS: Final[dict[str, dict[str, Any]]] = _read("limits")
 # The values each option may have, in order, by the option's name; most with the label shown.
@@ -53,3 +59,5 @@ MEDIA: Final[dict[str, Any]] = _read("media")
 DESKTOP: Final[dict[str, Any]] = _read("desktop")
 # What is said of a file that is not read, the same in Python and in Rust.
 FILES: Final[dict[str, Any]] = _read("files")
+# What the host writes for systemd and Strata, and says of it, the same in Python and in Rust.
+SERVICES: Final[dict[str, Any]] = _read("services")

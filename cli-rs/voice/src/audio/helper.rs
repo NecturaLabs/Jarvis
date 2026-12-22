@@ -4,39 +4,56 @@ use super::{POLL, Wav};
 use crate::{Frame, RATE, SAMPLES, set};
 use std::{
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{atomic::AtomicBool, mpsc::SyncSender},
     thread::{self, JoinHandle},
     time::Instant,
 };
 
+/// What Jarvis plays is called, so that a mixer shows it and it never hears itself.
+pub(super) const NAME: &str = "Jarvis";
+
+pub(super) fn tool(name: &str) -> Option<PathBuf> {
+    ["/usr/bin", "/bin", "/usr/local/bin"]
+        .map(|dir| Path::new(dir).join(name))
+        .into_iter()
+        .find(|program| program.is_file())
+}
+
 fn command(record: bool, rate: u32, channels: u16) -> Result<Command, String> {
-    for tool in ["pw-cat", "pacat"] {
-        for dir in ["/usr/bin", "/bin", "/usr/local/bin"] {
-            let program = Path::new(dir).join(tool);
-            if program.is_file() {
-                let mut cmd = Command::new(program);
-                cmd.arg(if record { "--record" } else { "--playback" })
-                    .arg("--raw")
-                    .arg(format!("--rate={rate}"))
-                    .arg(format!("--channels={channels}"));
-                if tool == "pw-cat" {
-                    cmd.args(["--format=s16", "--latency=32ms", "-"]);
-                } else {
-                    cmd.args(["--format=s16le", "--latency-msec=32"]);
-                }
-                cmd.stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                return Ok(cmd);
+    for name in ["pw-cat", "pacat"] {
+        let Some(program) = tool(name) else {
+            continue;
+        };
+        let mut cmd = Command::new(program);
+        cmd.arg(if record { "--record" } else { "--playback" })
+            .arg("--raw")
+            .arg(format!("--rate={rate}"))
+            .arg(format!("--channels={channels}"));
+        if name == "pw-cat" {
+            cmd.args(["--format=s16", "--latency=32ms"]);
+            if !record {
+                cmd.arg("-P");
+                cmd.arg(format!(
+                    "{{ node.name = {NAME} application.name = {NAME} media.name = {NAME} }}"
+                ));
             }
+            cmd.arg("-");
+        } else {
+            cmd.args(["--format=s16le", "--latency-msec=32"]);
+            cmd.arg(format!("--client-name={NAME}"));
         }
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        return Ok(cmd);
     }
     Err("Audio needs pw-cat (PipeWire) or pacat (PulseAudio).".into())
 }
 
-struct Helper(Child);
+/// A program that ends with this value.
+pub(super) struct Helper(pub(super) Child);
 
 impl Drop for Helper {
     fn drop(&mut self) {
@@ -60,13 +77,10 @@ impl Drop for Input {
     }
 }
 
-fn read_frames(mut input: impl Read, tx: SyncSender<Frame>) {
+/// Hand on each whole frame until the input ends or nobody takes them.
+pub(super) fn read(mut input: impl Read, mut take: impl FnMut(Frame) -> bool) {
     let mut frame = [0; SAMPLES * 2];
-    while input.read_exact(&mut frame).is_ok() {
-        if tx.try_send(frame).is_err() {
-            break;
-        }
-    }
+    while input.read_exact(&mut frame).is_ok() && take(frame) {}
 }
 
 pub(super) fn record(tx: SyncSender<Frame>) -> Result<Input, String> {
@@ -85,7 +99,7 @@ fn start_input(mut cmd: Command, tx: SyncSender<Frame>) -> Result<Input, String>
         .take()
         .ok_or("Could not read the microphone.")?;
     let reader = thread::Builder::new()
-        .spawn(move || read_frames(input, tx))
+        .spawn(move || read(input, |frame| tx.try_send(frame).is_ok()))
         .map_err(|_| "Could not start the microphone reader.")?;
     Ok(Input {
         device: Some(device),

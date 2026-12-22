@@ -63,13 +63,14 @@ def test_going_back_leaves_the_engine_only_what_it_had_begun(
         return entry.with_engine(worker, named, store, config.ToolsConfig())
 
     monkeypatch.setattr(entry.enginelink, "problem", lambda _path: "")
-    back = chosen()
+    back = chosen(engine="python")
     assert back.takes("p1", None, cut)
     assert not back.takes("p1", None, None)
-    assert chosen(engine_accounts=["ada"]).takes("p2", None, None)
+    assert chosen(engine="python", engine_accounts=["ada"]).takes("p2", None, None)
+    assert chosen().takes("p1", None, None)
     monkeypatch.setattr(entry.enginelink, "problem", lambda _path: "it is missing")
+    assert chosen(engine="python") is worker
     assert chosen() is worker
-    assert chosen(engine="rust") is worker
 
 
 def test_a_start_takes_up_the_runs_the_last_stop_set_aside(tmp_path: Path) -> None:

@@ -10,7 +10,6 @@ mod files;
 mod head;
 mod link;
 mod plain;
-mod pyjson;
 mod query;
 mod quic;
 mod shown;
@@ -19,6 +18,7 @@ mod streams;
 mod tls;
 mod told;
 mod words;
+mod workspace;
 
 use std::{process::ExitCode, sync::Arc, time::Duration};
 

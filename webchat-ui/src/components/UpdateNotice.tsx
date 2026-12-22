@@ -1,5 +1,5 @@
 import * as React from "react";
-import { RotateCw, X } from "lucide-react";
+import { RotateCw, X } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 
 export const UPDATE_TEXT = "A new version is ready.";

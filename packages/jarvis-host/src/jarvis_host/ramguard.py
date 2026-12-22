@@ -113,26 +113,18 @@ class Verdict:
         """The figures in one line; empty when they are not known."""
         if self.need is None or self.available is None:
             return ""
-        if self.resident:
-            figures = (
-                f"keeps in RAM only what fits, {_gib(self.available)} available, "
-                f"{_gib(self.margin)} kept free"
-            )
-        else:
-            figures = (
-                f"needs about {_gib(self.need)}, {_gib(self.available)} available, "
-                f"{_gib(self.margin)} kept free"
-            )
-        return f"{figures}; loading anyway: strata.allow_low_ram is on" if self.allowed else figures
+        figures = services.said(
+            "memory_resident" if self.resident else "memory_needed",
+            need=_gib(self.need),
+            available=_gib(self.available),
+            margin=_gib(self.margin),
+        )
+        return services.said("memory_allowed", figures=figures) if self.allowed else figures
 
     @property
     def text(self) -> str:
         """The reason a load is refused, and what to do about it."""
-        return (
-            f"not enough free memory to load the model: it {self.summary} "
-            "(strata.min_free_ram_mib). Close a game or other heavy program and try again, "
-            "or set strata.allow_low_ram = true to load anyway."
-        )
+        return services.said("memory_short", figures=self.summary)
 
     def record_refusal(self, where: str) -> str:
         """Audit a refused load and return its explanation."""
