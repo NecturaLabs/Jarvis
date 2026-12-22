@@ -1,5 +1,5 @@
 //! One catalog for discovery, model schema selection and dispatch checks.
-use crate::Settings;
+use crate::{Abilities, Settings};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
@@ -89,11 +89,10 @@ pub fn schemas(
     settings: &Settings,
     mode: &str,
     access: bool,
-    channel: &str,
+    abilities: &Abilities,
     available: &dyn Fn(&str) -> bool,
     loaded: &[String],
 ) -> Vec<Value> {
-    let editor = channel == "editor";
     let preview =
         access && !matches!(mode, "plan" | "read_only") && !settings.denies("preview_open");
     let mut active = Vec::new();
@@ -109,7 +108,7 @@ pub fn schemas(
             continue;
         }
         // Its notes reach every later chat, so only the user's own chat can add one.
-        if name == "remember" && channel != "interactive" {
+        if name == "remember" && !abilities.saves_notes {
             continue;
         }
         if !access
@@ -129,9 +128,12 @@ pub fn schemas(
             && (!preview
                 || !available(name)
                 || name == "serve_site"
-                    && (channel != "interactive" || settings.denies("run_command")))
+                    && (!abilities.serves_sites || settings.denies("run_command")))
             || document(name)
-                && (editor || !access || !documents_allowed(settings) || !available(name))
+                && (!abilities.documents
+                    || !access
+                    || !documents_allowed(settings)
+                    || !available(name))
         {
             continue;
         }

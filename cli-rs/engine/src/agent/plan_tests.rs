@@ -25,7 +25,7 @@ fn offered(denied: &str) -> Vec<Value> {
         &denying(denied),
         "read_only",
         false,
-        "editor",
+        &Abilities::default(),
         &|_| false,
         &[],
     )
@@ -413,17 +413,27 @@ fn direct_guides_require_both_permissions_and_project_access_in_every_mode() {
     for deny in ["", "read_guide", "use_tools"] {
         let settings = denying(deny);
         for mode in ["plan", "read_only", "ask"] {
-            for (channel, access) in [
-                ("editor", false),
-                ("editor", true),
-                ("interactive", true),
-                ("one-shot", true),
+            let script = Abilities {
+                documents: true,
+                ..Abilities::default()
+            };
+            let chat = Abilities {
+                saves_notes: true,
+                serves_sites: true,
+                ..script.clone()
+            };
+            let editor = Abilities::default();
+            for (abilities, access) in [
+                (&editor, false),
+                (&editor, true),
+                (&chat, true),
+                (&script, true),
             ] {
                 let schemas = tools::schemas(
                     &settings,
                     mode,
                     access,
-                    channel,
+                    abilities,
                     &|_| false,
                     &["guides".into()],
                 );

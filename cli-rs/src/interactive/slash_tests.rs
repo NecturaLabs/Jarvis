@@ -684,7 +684,7 @@ fn assert_context(rt: &Runtime, status: &Value) {
         &rt.host.p.agent(),
         &rt.mode,
         true,
-        "interactive",
+        &host::abilities("interactive"),
         &|name| crate::tools::available(&media, name),
         &[],
     );

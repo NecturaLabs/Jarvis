@@ -6,8 +6,8 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use jarvis_engine::{
-    Call, Clock, Conversation, Host, Model, ModelError, Original, SearchLimits, Settings, Store,
-    Submission, Tools, Workspace,
+    Abilities, Call, Clock, Conversation, Host, Model, ModelError, Original, SearchLimits,
+    Settings, Store, Submission, Tools, Workspace,
 };
 use jarvis_gateway::Gateway;
 use jarvis_local::Local;
@@ -34,6 +34,49 @@ pub struct Client {
     access: bool,
 }
 pub type Runtime = jarvis_engine::agent::Runtime<Client>;
+
+/// What the terminal, an editor and a script can each do.
+pub fn abilities(channel: &str) -> Abilities {
+    let all = Abilities {
+        channel: channel.into(),
+        os: std::env::consts::OS.into(),
+        outside: "web".into(),
+        ..Abilities::default()
+    };
+    match channel {
+        "interactive" => Abilities {
+            unlimited: true,
+            waits: true,
+            asks: true,
+            auto_edits: true,
+            changes_mode: true,
+            saves_notes: true,
+            reads_notes: true,
+            documents: true,
+            serves_sites: true,
+            pictures: true,
+            cites: true,
+            streams: true,
+            progress: true,
+            ..all
+        },
+        "one-shot" => Abilities {
+            unlimited: true,
+            unattended: true,
+            auto_edits: true,
+            reads_notes: true,
+            documents: true,
+            ..all
+        },
+        _ => Abilities {
+            cites: true,
+            streams: true,
+            activity: true,
+            outside: "file".into(),
+            ..all
+        },
+    }
+}
 
 /// Start the agent on a chat. Outside an editor the folder must be trusted, unless the mode is
 /// `yolo` or `yolofr`.
@@ -93,7 +136,7 @@ pub fn open(
         identity,
         access,
     };
-    Ok(Runtime::new(host, channel, mode, effort))
+    Ok(Runtime::new(host, abilities(channel), mode, effort))
 }
 
 /// The files and pictures of one message, read once.

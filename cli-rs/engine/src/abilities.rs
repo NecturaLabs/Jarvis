@@ -1,0 +1,38 @@
+//! What a request may do besides its tools, and what the program around the engine can show.
+
+/// Everything is off by default. A program switches on what it supports.
+#[derive(Clone, Debug, Default)]
+pub struct Abilities {
+    /// What the instructions call this kind of chat. Nothing is decided by it.
+    pub channel: String,
+    /// The user's system, as the instructions name it.
+    pub os: String,
+    /// What `Settings` says about steps, calls and time does not end a request.
+    pub unlimited: bool,
+    /// Keep trying while the model answers others, and longer after a lost connection.
+    pub waits: bool,
+    /// Somebody is there to answer: a question with choices, or whether an edit was meant.
+    pub asks: bool,
+    /// Nobody is there to approve an edit, so one the user asked for runs in Ask mode too.
+    pub unattended: bool,
+    /// The mode that accepts edits exists here.
+    pub auto_edits: bool,
+    pub changes_mode: bool,
+    pub saves_notes: bool,
+    pub reads_notes: bool,
+    pub documents: bool,
+    /// Serve a page of the project on this computer.
+    pub serves_sites: bool,
+    /// The user can send pictures, and the model sees what a preview shows.
+    pub pictures: bool,
+    /// An answer names its sources.
+    pub cites: bool,
+    /// The model's reply arrives in parts.
+    pub streams: bool,
+    /// Show each phase, the words between calls and every call in detail.
+    pub progress: bool,
+    /// Tell when a call starts, and keep a list of the calls with the saved turn.
+    pub activity: bool,
+    /// What a saved turn calls the text from outside that it read: one lowercase word.
+    pub outside: String,
+}

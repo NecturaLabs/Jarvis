@@ -128,10 +128,8 @@ impl<H: Host> Runtime<H> {
             },
             if state.outside.is_empty() {
                 ""
-            } else if self.channel == "editor" {
-                "file"
             } else {
-                "web"
+                &self.abilities.outside
             },
             &state.actions.join(", "),
             now,
@@ -179,7 +177,7 @@ impl<H: Host> Runtime<H> {
             );
             last["work_summary"] = json!(state.window.summary);
         }
-        if self.channel == "editor"
+        if self.abilities.activity
             && keep
             && !state.activity.is_empty()
             && let Some(last) = self.host.conversation_mut().data["turns"]

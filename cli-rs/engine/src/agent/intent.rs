@@ -1,5 +1,5 @@
 //! Veto unsolicited automatic edits. A positive vote never grants permission.
-use super::{Host, Interaction, Runtime, validate};
+use super::{Abilities, Host, Interaction, Runtime, validate};
 use serde_json::{Value, json};
 use std::{sync::atomic::AtomicBool, time::Duration};
 
@@ -49,13 +49,14 @@ fn choice(reply: &Value, tool: &str) -> Option<Value> {
         .and_then(|raw| serde_json::from_str(raw).ok())
 }
 
-fn automatic(channel: &str, mode: &str) -> bool {
-    (channel == "one-shot" && mode == "ask") || (channel != "editor" && mode == "auto_edit")
+/// Whether an edit runs without anybody approving it, though the user did not say so (YOLO).
+fn automatic(abilities: &Abilities, mode: &str) -> bool {
+    abilities.unattended && mode == "ask" || abilities.auto_edits && mode == "auto_edit"
 }
 
 impl<H: Host> Runtime<H> {
     pub(super) fn automatic_write(&self, response: &Value, schemas: &[Value]) -> bool {
-        automatic(self.channel, &self.mode)
+        automatic(&self.abilities, &self.mode)
             && response["choices"][0]["finish_reason"] != "length"
             && response["choices"][0]["message"]["tool_calls"]
                 .as_array()
@@ -173,14 +174,23 @@ impl<H: Host> Runtime<H> {
 
 #[test]
 fn only_automatic_edits_without_explicit_yolo_use_a_vote() {
-    assert!(automatic("one-shot", "ask"));
-    assert!(!automatic("interactive", "ask"));
-    for channel in ["one-shot", "interactive"] {
-        assert!(automatic(channel, "auto_edit"));
+    let editor = Abilities::default();
+    let chat = Abilities {
+        auto_edits: true,
+        ..editor.clone()
+    };
+    let script = Abilities {
+        unattended: true,
+        ..chat.clone()
+    };
+    assert!(automatic(&script, "ask"));
+    assert!(!automatic(&chat, "ask"));
+    for abilities in [&script, &chat] {
+        assert!(automatic(abilities, "auto_edit"));
         for mode in ["plan", "read_only", "yolo", "yolofr"] {
-            assert!(!automatic(channel, mode));
+            assert!(!automatic(abilities, mode));
         }
     }
-    assert!(!automatic("editor", "auto_edit"));
-    assert!(!automatic("editor", "ask"));
+    assert!(!automatic(&editor, "auto_edit"));
+    assert!(!automatic(&editor, "ask"));
 }

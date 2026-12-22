@@ -397,11 +397,7 @@ impl Window {
             used + 64 <= rt.context,
             "This request exceeds the context window. Shorten it or choose a larger model."
         );
-        let mut body = rt.request(
-            &prompt,
-            offered,
-            matches!(rt.channel, "editor" | "interactive"),
-        );
+        let mut body = rt.request(&prompt, offered, rt.abilities.streams);
         let max = (rt.context - used).min(reply + think);
         body["max_tokens"] = json!(max);
         if think > 0 && max <= think {

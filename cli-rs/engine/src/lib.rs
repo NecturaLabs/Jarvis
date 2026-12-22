@@ -4,6 +4,7 @@
 //! Nothing here draws, signs in or opens a connection. The program around it does.
 #![forbid(unsafe_code)]
 
+mod abilities;
 pub mod agent;
 pub mod claims;
 pub mod conversation;
@@ -17,6 +18,7 @@ mod test_summary;
 mod text;
 pub mod tools;
 
+pub use abilities::Abilities;
 pub use conversation::Conversation;
 pub use host::{
     Call, Clock, Host, Interaction, Model, ModelError, Original, Store, Submission, Tools,

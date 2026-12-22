@@ -782,7 +782,7 @@ impl Server {
                         } else {
                             self.mode.as_str()
                         };
-                        rt.set_editor_mode(next_mode);
+                        rt.follow_mode(next_mode);
                     } else if !(legacy || params["configId"] == "model")
                         || *value != options(&rt)["models"]["currentModelId"]
                     {

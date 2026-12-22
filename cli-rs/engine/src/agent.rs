@@ -15,8 +15,8 @@ mod title;
 mod window;
 
 use crate::{
-    Call, Conversation, Host, Interaction, ModelError, Original, SearchLimits, Submission, asks,
-    claims, clean,
+    Abilities, Call, Conversation, Host, Interaction, ModelError, Original, SearchLimits,
+    Submission, asks, claims, clean,
     conversation::{self, digest, id},
     inert, redacted, test_summary, tools,
 };
@@ -71,7 +71,7 @@ const WORK_BEGINS: usize = 2;
 pub struct Runtime<H> {
     pub host: H,
     pub mode: String,
-    pub channel: &'static str,
+    pub abilities: Abilities,
     pub effort: String,
     pub vision: bool,
     pub sources: Vec<String>,
@@ -87,11 +87,11 @@ pub struct Runtime<H> {
     pub selected: Option<String>,
 }
 impl<H: Host> Runtime<H> {
-    pub fn new(host: H, channel: &'static str, mode: &str, effort: &str) -> Self {
+    pub fn new(host: H, abilities: Abilities, mode: &str, effort: &str) -> Self {
         Self {
             host,
             mode: mode.into(),
-            channel,
+            abilities,
             effort: effort.into(),
             vision: false,
             sources: vec![],
@@ -117,13 +117,13 @@ impl<H: Host> Runtime<H> {
             &self.host.settings(),
             &self.mode,
             self.host.access(),
-            self.channel,
+            &self.abilities,
             &|name| self.host.available(name),
             loaded,
         )
     }
     pub fn report_tests(&self, result: &Value, ui: &mut dyn Interaction) {
-        if self.channel == "interactive"
+        if self.abilities.progress
             && self.host.settings().show_tests
             && let Some(summary) = result["test_tail"].as_str().and_then(test_summary)
         {
@@ -230,7 +230,7 @@ impl<H: Host> Runtime<H> {
     }
     pub fn change_mode(&mut self, mode: &str) -> Result<()> {
         ensure!(
-            self.channel == "interactive"
+            self.abilities.changes_mode
                 && self.mode != "read_only"
                 && matches!(mode, "ask" | "auto_edit" | "plan" | "yolo" | "yolofr"),
             "Permission mode is fixed"
@@ -239,10 +239,8 @@ impl<H: Host> Runtime<H> {
         self.mode = mode.into();
         Ok(())
     }
-    pub fn set_editor_mode(&mut self, mode: &str) {
-        if self.channel != "editor" {
-            return;
-        }
+    /// Follow a mode that the program around the engine has already checked.
+    pub fn follow_mode(&mut self, mode: &str) {
         self.host.set_mode(mode);
         self.mode = mode.into();
     }

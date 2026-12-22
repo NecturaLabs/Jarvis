@@ -20,7 +20,7 @@ impl<H: Host> Runtime<H> {
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<String> {
-        let unlimited = self.channel != "editor";
+        let unlimited = self.abilities.unlimited;
         let started = self.host.instant();
         let deadline = (!unlimited).then(|| started + self.host.settings().max_time);
         let Progress {
@@ -32,7 +32,7 @@ impl<H: Host> Runtime<H> {
             ran,
         } = progress;
         *state = Turn {
-            interactive_auto: self.channel == "interactive" && self.mode == "auto_edit",
+            interactive_auto: self.abilities.asks && self.mode == "auto_edit",
             media: submission.originals,
             outside: references.to_vec(),
             ..Turn::default()
@@ -51,7 +51,7 @@ impl<H: Host> Runtime<H> {
             messages.push(json!({"role":"user","content":input}));
         } else {
             ensure!(
-                self.vision && self.channel == "interactive" && self.active(),
+                self.vision && self.abilities.pictures && self.active(),
                 "Select a vision model before sending pictures."
             );
             let copies = state
@@ -164,7 +164,7 @@ impl<H: Host> Runtime<H> {
                     end.saturating_duration_since(self.host.instant())
                         .min(request_timeout)
                 });
-                let answer = if self.channel == "interactive" {
+                let answer = if self.abilities.progress {
                     measured_completion(&self.host, body.clone(), cancel, timeout, ui).map(
                         |(response, rate)| {
                             self.estimated_tps = rate;
@@ -175,15 +175,15 @@ impl<H: Host> Runtime<H> {
                     self.host
                         .complete(body.clone(), cancel, &mut |_| {}, timeout)
                 };
-                let interactive = self.channel == "interactive";
-                let most = if interactive { 10 } else { 3 };
+                let waits = self.abilities.waits;
+                let most = if waits { 10 } else { 3 };
                 let reason = answer
                     .as_ref()
                     .err()
                     .and_then(|error| Some((error.passing?, error.busy)))
                     // An editor or a script waits for its turn in its own way. After a drop,
                     // what keeps Jarvis busy may be the lost call itself.
-                    .filter(|(_, busy)| interactive || tries > 0 || !busy);
+                    .filter(|(_, busy)| waits || tries > 0 || !busy);
                 match (answer, reason) {
                     (Err(_), Some((reason, _))) if tries < most => {
                         let pause = self.host.retry_pause(tries);
@@ -353,7 +353,7 @@ impl<H: Host> Runtime<H> {
                     }
                     continue;
                 }
-                if self.channel == "interactive" {
+                if self.abilities.progress {
                     ui.emit(json!({"type":"progress","phase":"checking"}));
                 }
                 let draft = clean(&text);
@@ -364,7 +364,7 @@ impl<H: Host> Runtime<H> {
                     Ok(answer) => {
                         let saved =
                             self.finish(request, &answer, &messages[begin..], state, recorded)?;
-                        if self.channel == "interactive"
+                        if self.abilities.progress
                             && let Some(prefix) = guard.preview(&saved)
                             && !prefix.is_empty()
                             && saved.starts_with(&prefix)
@@ -403,7 +403,7 @@ impl<H: Host> Runtime<H> {
             }
             messages.push(assistant);
             // Shown next to the calls themselves. The final answer is the one checked for claims.
-            if self.channel == "interactive"
+            if self.abilities.progress
                 && !tools.iter().any(|c| c["function"]["name"] == "no_action")
             {
                 let words = claims::cited(&claims::spoken(&clean(&text)), &self.places);
@@ -459,10 +459,10 @@ impl<H: Host> Runtime<H> {
                     shell_timeout.min(end.saturating_duration_since(self.host.instant()))
                 }));
                 let tool_started = self.host.instant();
-                if self.channel == "interactive" && allowed && fresh && name != "no_action" {
+                if self.abilities.progress && allowed && fresh && name != "no_action" {
                     ui.emit(json!({"type":"progress","phase":"tool","name":name}));
                 }
-                if self.channel == "editor" && name != "no_action" {
+                if self.abilities.activity && name != "no_action" {
                     ui.emit(json!({"type":"tool_start","name":name,"path":args["path"],"mode":args["mode"],"trusted":self.host.access() && self.host.allowed()}));
                 }
                 let mut new_project = false;
@@ -563,7 +563,7 @@ impl<H: Host> Runtime<H> {
                     ui.settling(false);
                     execution?
                 };
-                if self.channel == "interactive" && self.vision && name.starts_with("preview_") {
+                if self.abilities.pictures && self.vision && name.starts_with("preview_") {
                     screenshots.extend(
                         result["images"]
                             .as_array()
@@ -598,7 +598,7 @@ impl<H: Host> Runtime<H> {
                 }
                 state.observe(name, &result, fresh, step + 1 == count);
                 // A long task shows its own name from the start.
-                if name == "todo_write" && ok && self.channel == "interactive" && !state.titled {
+                if name == "todo_write" && ok && self.abilities.progress && !state.titled {
                     state.titled = true;
                     if let Some(title) = self.retitle(Some(request), cancel) {
                         ui.emit(json!({"type":"status","title":title}));
@@ -676,15 +676,15 @@ impl<H: Host> Runtime<H> {
                     self.host.audit(&receipt)?;
                     receipt
                 };
-                if self.channel == "editor" && name != "no_action" {
+                if self.abilities.activity && name != "no_action" {
                     state.activity.push(json!({"name":name,"ok":ok}));
                 }
                 self.receipts.push(public_receipt(&receipt));
                 if let Some(checks) = result["checks"].as_array() {
                     self.checks = checks.clone();
                 }
-                let interrupted = self.channel == "interactive" && cancel.load(Ordering::Acquire);
-                if self.channel != "interactive" {
+                let interrupted = self.abilities.progress && cancel.load(Ordering::Acquire);
+                if !self.abilities.progress {
                     ui.emit(json!({"type":"tool","id":uid,"name":name,"source":source,"exit_code":result["exit_code"],"reason":result["reason"],"text":format!("{} {name}",if ok{"✓"}else{"×"}),"detail":redacted(&content),"ok":ok}));
                 } else if result["background"] != true
                     && (!interrupted || display_outcome(&receipt) != "cancelled")
