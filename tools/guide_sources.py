@@ -62,6 +62,10 @@ def sources(names: list[str]) -> Generator[None]:
         raise PageError("Offline fixture")
 
     with ExitStack() as stack:
+        # The clients patched below are Python's: the program would ask the real web.
+        stack.enter_context(
+            patch("jarvis_host.web.rustclients.chosen_clients", lambda _config, python: python)
+        )
         stack.enter_context(patch.object(Searxng, "search", search))
         stack.enter_context(
             patch.object(Searxng, "find", lambda *_a, **_kw: Searched(search(), []))

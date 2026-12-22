@@ -15,9 +15,18 @@ import guide_eval
 import guide_run
 import guide_select
 import guide_sessions
+import guide_sources
 import guide_verify
 import httpx
 import pytest
+
+from jarvis.config import Config
+from jarvis.web.page import PageReader
+from jarvis_host.web import rustclients
+from jarvis_host.web.arctic import ArcticShift
+from jarvis_host.web.openmeteo import OpenMeteo
+from jarvis_host.web.ops import Clients
+from jarvis_host.web.searxng import Searxng
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -1322,3 +1331,16 @@ def test_auxiliary_disconnect_does_not_poison_main_trial() -> None:
     assert not trial.infrastructure
     inst.reply(httpx.Response(200, json={"ok": True}), auxiliary=False)
     assert trial.infrastructure == "client disconnected"
+
+
+def test_the_fixture_sources_are_never_passed_over_for_the_program() -> None:
+    http = httpx.Client(transport=httpx.MockTransport(lambda _request: httpx.Response(500)))
+    python = Clients(
+        search=Searxng("http://127.0.0.1:9", http),
+        weather=OpenMeteo(http),
+        reddit=ArcticShift(http),
+        pages=PageReader(http),
+    )
+    assert rustclients.chosen_clients(Config(), python) is not python
+    with guide_sources.sources(["notice"]):
+        assert rustclients.chosen_clients(Config(), python) is python

@@ -712,3 +712,21 @@ def test_the_chosen_program_missing_leaves_python_answering(tmp_path: Path) -> N
     tools = RustTools(ToolProgram(tmp_path / "missing"))
 
     assert RustPages(tools, web.client).read(U).text == "hello"
+
+
+@pytest.mark.parametrize(("named", "level"), [(False, "INFO"), (True, "ERROR")])
+def test_a_program_that_was_never_built_is_no_error_unless_the_settings_name_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    named: bool,
+    level: str,
+) -> None:
+    absent = tmp_path / "jarvis-tools"
+    monkeypatch.setattr(toolprogram, "BUILT", tmp_path / "other" if named else absent)
+    caplog.set_level("INFO", "jarvis_host.toolprogram")
+
+    assert toolprogram.ToolProgram(absent).call("x", {}, session="s", within=5.0) is None
+
+    (said,) = (record for record in caplog.records if "is not used until" in record.message)
+    assert said.levelname == level
