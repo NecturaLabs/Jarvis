@@ -1394,23 +1394,23 @@ fn numbers_follow_the_chosen_format() {
     assert_eq!(crate::grouped(950), "950");
     assert_eq!(crate::grouped(1_234_567), "1,234,567");
     assert_eq!(
-        crate::figures("~33,365 tokens · 80.6 TPS", "dot"),
-        "~33.365 tokens · 80,6 TPS"
+        crate::figures("33,365 tokens · 80.6 TPS", "dot"),
+        "33.365 tokens · 80,6 TPS"
     );
     assert_eq!(
         crate::figures("Done. Next, 3:24", "dot"),
         "Done. Next, 3:24"
     );
     assert_eq!(
-        crate::figures("~33,365 tokens · 80.6 TPS", "none"),
-        "~33365 tokens · 80.6 TPS"
+        crate::figures("33,365 tokens · 80.6 TPS", "none"),
+        "33365 tokens · 80.6 TPS"
     );
     let (mut app, rx) = start();
     enter(&mut app, "Count them");
     app.receive(json!({"type":"progress","phase":"generating","estimated_tokens":33365}));
-    assert!(screen(&mut app, 80, 24).join("").contains("~33,365 tokens"));
+    assert!(screen(&mut app, 80, 24).join("").contains("33,365 tokens"));
     app.receive(json!({"type":"status","number_format":"dot"}));
-    assert!(screen(&mut app, 80, 24).join("").contains("~33.365 tokens"));
+    assert!(screen(&mut app, 80, 24).join("").contains("33.365 tokens"));
     app.receive(json!({"type":"answer","text":"There are 1,234.","timing":"Done in 6.65s · 80.6 TPS · 03:24"}));
     let page = screen(&mut app, 80, 24).join("\n");
     assert!(
@@ -2417,8 +2417,8 @@ fn ansi_only_sessions_use_basic_question_and_selection_colors() {
 fn narrow_resume_shows_distinct_ids_and_confirms_the_exact_choice() {
     let (mut app, rx) = start();
     let choices = [
-        "A session with a long name · #12345678 · 2026-01-01 13:55 · Conversation ~111 tokens",
-        "A session with a long name · #12345679 · 2026-01-01 13:56 · Conversation ~222 tokens",
+        "A session with a long name · #12345678 · 2026-01-01 13:55 · Conversation 111 tokens",
+        "A session with a long name · #12345679 · 2026-01-01 13:56 · Conversation 222 tokens",
     ];
     app.receive(json!({"type":"picker","id":2,"text":"Resume","choices":choices}));
     for w in [25, 40, 80, 120, 25] {
@@ -2426,7 +2426,7 @@ fn narrow_resume_shows_distinct_ids_and_confirms_the_exact_choice() {
         assert!(
             rows.contains("#12345678")
                 && rows.contains("#12345679")
-                && rows.contains("~111")
+                && rows.contains(" 111")
                 && rows.contains("13:55"),
             "{rows}"
         );
@@ -2636,7 +2636,7 @@ fn trust_transition_cannot_accept_an_invisible_draft() {
 
 #[test]
 fn resume_pages_count_sessions_instead_of_hit_rows() {
-    let choices=(1..=8).map(|i|format!("A session with a long title · #1234567{i} · 2026-01-01 13:55 · Conversation ~111 tokens")).collect::<Vec<_>>();
+    let choices=(1..=8).map(|i|format!("A session with a long title · #1234567{i} · 2026-01-01 13:55 · Conversation 111 tokens")).collect::<Vec<_>>();
     for w in [40, 55, 80] {
         let mut picker =
             menu::Picker::request(&json!({"type":"picker","text":"Resume","choices":choices}));
@@ -2705,7 +2705,7 @@ fn narrow_suggestions_drop_fragments_and_keep_the_same_draft() {
 fn narrow_resume_keeps_distinguishing_suffix_and_whole_token_units() {
     let choices = ["a1", "b2"].map(|tail| {
         format!(
-            "Demo · #{}{tail} · 2026-01-01 13:55 · Conversation ~214 tokens",
+            "Demo · #{}{tail} · 2026-01-01 13:55 · Conversation 214 tokens",
             "0".repeat(30)
         )
     });
@@ -2718,7 +2718,7 @@ fn narrow_resume_keeps_distinguishing_suffix_and_whole_token_units() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        labels.contains("a1") && labels.contains("b2") && labels.contains("~214 tokens"),
+        labels.contains("a1") && labels.contains("b2") && labels.contains("214 tokens"),
         "{labels}"
     );
 }
@@ -3066,17 +3066,18 @@ fn estimated_progress_counts_once_and_adds_up_over_the_whole_request() {
         assert!(
             screen(&mut app, 60, 16)
                 .join("\n")
-                .contains(&format!("~{n} tokens"))
+                .contains(&format!("{n} tokens"))
         );
     }
     app.receive(json!({"type":"delta","accepted":true,"text":"Checked"}));
     let body = screen(&mut app, 60, 16).join("\n");
     assert_eq!(body.matches("tokens").count(), 1);
-    assert!(body.contains("~37 tokens"));
+    assert!(body.contains("37 tokens"));
+    assert!(!body.contains('~'), "{body}");
     app.receive(json!({"type":"progress","phase":"generating"}));
-    assert!(screen(&mut app, 60, 16).join("\n").contains("~37 tokens"));
+    assert!(screen(&mut app, 60, 16).join("\n").contains("37 tokens"));
     app.receive(json!({"type":"progress","phase":"generating","estimated_tokens":5}));
-    assert!(screen(&mut app, 60, 16).join("\n").contains("~42 tokens"));
+    assert!(screen(&mut app, 60, 16).join("\n").contains("42 tokens"));
 }
 
 #[test]

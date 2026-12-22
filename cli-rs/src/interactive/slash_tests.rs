@@ -900,7 +900,7 @@ fn failed_title_generation_still_offers_a_dated_resume_choice() -> Result<()> {
     );
     assert!(label.contains(" AM") || label.contains(" PM"), "{label}");
     assert!(
-        label.contains("Conversation ~") && label.contains(" tokens"),
+        label.contains("Conversation ") && label.contains(" tokens"),
         "{label}"
     );
     Ok(())
@@ -1067,7 +1067,7 @@ fn session_choices_disambiguate_ids_and_keep_private_values_out() {
     ];
     let labels = sessions::resume_labels(&rows, "24h", "comma");
     assert!(labels[0].starts_with("My title · #abcd12340001 · 2023-"));
-    assert!(labels[0].ends_with("Conversation ~32 tokens"));
+    assert!(labels[0].ends_with("Conversation 32 tokens"));
     assert!(labels[1].contains("#abcd12340002"));
     assert!(!labels[1].contains("private-marker"));
     assert!(

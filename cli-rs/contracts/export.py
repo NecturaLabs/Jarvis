@@ -62,7 +62,8 @@ TIME_NOW: dict[str, object] = {
         "function": {
             "name": "time_now",
             "description": (
-                "The current time and date, here or in a time zone. Never search the web for it."
+                "The current time and date, here or in a time zone. Never search the web for it. "
+                "Answer with the time and day, and nothing about the zone unless asked."
             ),
             "parameters": {
                 "type": "object",

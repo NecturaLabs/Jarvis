@@ -313,7 +313,7 @@ impl Runtime {
                 "Summarized work"
             };
             report.push_str(&format!(
-                "\n{status}  ~{} → ~{} tokens · ~{} summary tokens · {} ms",
+                "\n{status}  {} → {} tokens · {} summary tokens · {} ms",
                 figure(&metrics["before"]),
                 figure(&metrics["after"]),
                 figure(&metrics["summary_tokens"]),

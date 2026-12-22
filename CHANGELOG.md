@@ -1101,6 +1101,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A page check in the CLI preview lists at most 12 controls of one kind in a row. A game board with 200 cells took
   a twelfth of the context window at every key press.
 - The CLI refused its own game guide.
+- Token counts in the CLI no longer start with `~`.
 - The CLI's question about trusting a folder starts at the top of the window, as in Claude Code. It sat at the
   bottom of an empty one.
 - Files the CLI writes end with a line break. The last one was lost in every file.

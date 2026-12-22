@@ -349,7 +349,7 @@ impl Busy {
         }
         let tokens = self.tokens();
         if tokens > 0 {
-            parts.push(format!("~{} tokens", crate::grouped(tokens)));
+            parts.push(format!("{} tokens", crate::grouped(tokens)));
         }
         if quiet < 10
             && let Some(rate) = self.rate()

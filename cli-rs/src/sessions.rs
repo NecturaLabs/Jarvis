@@ -401,7 +401,7 @@ pub fn resume_labels(rows: &[Value], clock: &str, numbers: &str) -> Vec<String> 
                 .as_u64()
                 .map(|n| {
                     format!(
-                        "Conversation ~{} tokens",
+                        "Conversation {} tokens",
                         jarvis_terminal::figures(&jarvis_terminal::grouped(n), numbers)
                     )
                 })
