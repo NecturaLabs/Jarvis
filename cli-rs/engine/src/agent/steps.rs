@@ -17,9 +17,27 @@ pub(super) const CUT_CALL: &str = "(Automatic reminder, not from the user. Do no
 /// What one request may use.
 pub(super) struct Limits {
     pub(super) unlimited: bool,
-    pub(super) deadline: Option<Instant>,
+    pub(super) time: Option<Duration>,
     pub(super) steps: usize,
     pub(super) calls: usize,
+}
+
+/// The answer that ends a request, unless the user speaks over it.
+pub(super) struct Answered {
+    pub(super) words: String,
+    /// Where the messages of the work end.
+    pub(super) end: usize,
+    /// It passed the claim checks as the model wrote it.
+    pub(super) checked: bool,
+}
+impl Answered {
+    fn new(words: String, end: usize) -> Self {
+        Self {
+            words,
+            end,
+            checked: false,
+        }
+    }
 }
 
 /// Whether a result holds what is in the user's own files, commands or conversations. `from` is
@@ -64,16 +82,23 @@ impl<H: Host> Runtime<H> {
         }
     }
 
+    /// When the request's time is up. What it waited for is not its time.
+    fn deadline(&self, limits: &Limits) -> Option<Instant> {
+        let waited = self.host.waited().saturating_sub(self.waited);
+        let left = |time: Duration| time.saturating_sub(self.before) + waited;
+        limits.time.map(|time| self.started + left(time))
+    }
+
     /// Take in what the user added since the request began.
-    fn steer(&mut self, progress: &mut Progress, words: Vec<String>) {
+    pub(super) fn steer(&mut self, progress: &mut Progress, words: Vec<Steer>) {
         for steer in &words {
-            progress.request.push_str(&format!("\n{steer}"));
+            progress.request.push_str(&format!("\n{}", steer.text));
         }
         self.pass_on(progress, words);
     }
     /// Let the model read words that already belong to the request.
-    fn pass_on(&mut self, progress: &mut Progress, words: Vec<String>) {
-        for steer in words {
+    fn pass_on(&mut self, progress: &mut Progress, words: Vec<Steer>) {
+        for Steer { text: steer, heard } in words {
             // A rejected answer goes before these words come, or a later call would take them away
             // with it.
             if let Some(at) = progress.rejected.take() {
@@ -87,6 +112,12 @@ impl<H: Host> Runtime<H> {
             progress.steers.push(steer.clone());
             progress.state.steered();
             self.host.revisit_inspections();
+            if std::mem::take(&mut progress.interrupted) || !heard.trim().is_empty() {
+                let note = notes::heard(&heard);
+                progress
+                    .messages
+                    .push(json!({"role":"user","content":note}));
+            }
             let at = progress.messages.len() - WORK_BEGINS;
             progress.state.window.steers.push(at);
             progress.messages.push(steered(&steer));
@@ -100,7 +131,7 @@ impl<H: Host> Runtime<H> {
         limits: &Limits,
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<Answered>> {
         // What the last step found still gets an answer.
         ensure!(
             limits.unlimited || progress.step <= limits.steps || !progress.state.over,
@@ -112,7 +143,8 @@ impl<H: Host> Runtime<H> {
         );
         ensure!(!cancel.load(Ordering::Acquire), Cancelled("Cancelled"));
         ensure!(
-            limits.deadline.is_none_or(|end| self.host.instant() < end),
+            self.deadline(limits)
+                .is_none_or(|end| self.host.instant() < end),
             "Request timed out"
         );
         for report in ui.reports() {
@@ -140,13 +172,11 @@ impl<H: Host> Runtime<H> {
         }
         self.checkpoint(progress);
         progress.step += 1;
-        let begin = WORK_BEGINS;
         let Progress {
             state,
             messages,
             request,
             asked,
-            recorded,
             intent_words,
             continuation,
             continuations,
@@ -157,6 +187,7 @@ impl<H: Host> Runtime<H> {
             rejected,
             guard,
             speech,
+            interrupted,
             ..
         } = &mut *progress;
         let schemas = self.offered(state);
@@ -204,7 +235,7 @@ impl<H: Host> Runtime<H> {
             if ended {
                 break replies::nothing_more();
             }
-            let timeout = limits.deadline.map_or(request_timeout, |end| {
+            let timeout = self.deadline(limits).map_or(request_timeout, |end| {
                 end.saturating_duration_since(self.host.instant())
                     .min(request_timeout)
             });
@@ -248,6 +279,12 @@ impl<H: Host> Runtime<H> {
                 // An editor or a script waits for its turn in its own way. After a drop,
                 // what keeps Jarvis busy may be the lost call itself.
                 .filter(|(_, busy)| waits || tries > 0 || !busy);
+            if answer.as_ref().is_err_and(|error| error.steered) {
+                // Set aside. The model answers again once it has read the words.
+                *interrupted |= !speech.so_far().is_empty();
+                progress.step -= 1;
+                return Ok(None);
+            }
             match (answer, reason) {
                 (Err(_), Some((reason, _))) if tries < most => {
                     let pause = self.host.retry_pause(tries);
@@ -303,6 +340,7 @@ impl<H: Host> Runtime<H> {
             steers = ui.steer();
         }
         if !steers.is_empty() {
+            *interrupted |= !speech.so_far().is_empty();
             self.steer(progress, steers);
             if last_step {
                 progress.step -= 1;
@@ -443,9 +481,7 @@ impl<H: Host> Runtime<H> {
                 let words = guard.wordless();
                 let words = words.or_else(|| state.over.then(|| cut_short(guard)));
                 let words = words.context(NO_ANSWER)?;
-                return self
-                    .finish(request, &words, &messages[begin..], state, recorded)
-                    .map(Some);
+                return Ok(Some(Answered::new(words, messages.len())));
             }
             self.check_limits(state, intent_words, last_step, cancel, ui);
             if state.carry_on(&text, None, last_step, messages) {
@@ -466,17 +502,12 @@ impl<H: Host> Runtime<H> {
                 messages.truncate(at);
             }
             match guard.review(&draft) {
-                Ok(answer) => {
-                    let saved =
-                        self.finish(request, &answer, &messages[begin..], state, recorded)?;
-                    if self.abilities.progress
-                        && let Some(prefix) = guard.preview(&saved)
-                        && !prefix.is_empty()
-                        && saved.starts_with(&prefix)
-                    {
-                        ui.emit(json!({"type":"delta","accepted":true,"text":prefix}));
-                    }
-                    return Ok(Some(saved));
+                Ok(words) => {
+                    return Ok(Some(Answered {
+                        words,
+                        end: messages.len(),
+                        checked: true,
+                    }));
                 }
                 Err(correction) if *corrections < 2 && !last_step => {
                     *corrections += 1;
@@ -485,15 +516,7 @@ impl<H: Host> Runtime<H> {
                     return Ok(None);
                 }
                 Err(_) => {
-                    return self
-                        .finish(
-                            request,
-                            &guard.caveat(&draft),
-                            &messages[begin..],
-                            state,
-                            recorded,
-                        )
-                        .map(Some);
+                    return Ok(Some(Answered::new(guard.caveat(&draft), messages.len())));
                 }
             }
         }
@@ -525,8 +548,7 @@ impl<H: Host> Runtime<H> {
         finished: &HashMap<String, Value>,
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
-    ) -> Result<Option<String>> {
-        let begin = WORK_BEGINS;
+    ) -> Result<Option<Answered>> {
         let step = progress.step;
         let last_step = limits.last(step - 1);
         let (at, done) = pending(&progress.messages).context("No calls to run")?;
@@ -567,6 +589,14 @@ impl<H: Host> Runtime<H> {
                 );
                 result
             });
+            if kept.is_none() && self.abilities.speaks && ui.steering() {
+                // The model reads them first. A call that never began was not tried.
+                progress
+                    .messages
+                    .push(json!({"role":"tool","tool_call_id":uid,"content":notes::STEERED_FIRST}));
+                rejected_batch = false;
+                continue;
+            }
             if kept.is_none() && self.abilities.checkpoints && self.given.acts(name) {
                 progress.running = Some(uid.to_owned());
                 self.checkpoint(progress);
@@ -575,7 +605,6 @@ impl<H: Host> Runtime<H> {
                 state,
                 messages,
                 request,
-                recorded,
                 intent_words,
                 corrections,
                 calls,
@@ -606,7 +635,7 @@ impl<H: Host> Runtime<H> {
             let timeout = self.host.settings().command_seconds.clamp(1, 3600);
             let shell_timeout = Duration::from_secs(timeout as u64);
             self.host
-                .set_timeout(limits.deadline.map_or(shell_timeout, |end| {
+                .set_timeout(self.deadline(limits).map_or(shell_timeout, |end| {
                     shell_timeout.min(end.saturating_duration_since(self.host.instant()))
                 }));
             let tool_started = self.host.instant();
@@ -685,15 +714,7 @@ impl<H: Host> Runtime<H> {
                     let draft = self.worded(reply);
                     match guard.review(&draft) {
                         Ok(answer) => {
-                            return self
-                                .finish(
-                                    request,
-                                    &answer,
-                                    &messages[begin..messages.len() - 1],
-                                    state,
-                                    recorded,
-                                )
-                                .map(Some);
+                            return Ok(Some(Answered::new(answer, messages.len() - 1)));
                         }
                         Err(correction) if *corrections < 2 && !last_step => {
                             *corrections += 1;
@@ -703,25 +724,15 @@ impl<H: Host> Runtime<H> {
                             return Ok(None);
                         }
                         Err(_) => {
-                            return self
-                                .finish(
-                                    request,
-                                    &guard.caveat(&draft),
-                                    &messages[begin..messages.len() - 1],
-                                    state,
-                                    recorded,
-                                )
-                                .map(Some);
+                            let words = guard.caveat(&draft);
+                            return Ok(Some(Answered::new(words, messages.len() - 1)));
                         }
                     }
                 }
                 if tools.len() == 1 {
                     if state.wordless {
                         let words = guard.wordless().context(NO_ANSWER)?;
-                        let work = &messages[begin..messages.len() - 1];
-                        return self
-                            .finish(request, &words, work, state, recorded)
-                            .map(Some);
+                        return Ok(Some(Answered::new(words, messages.len() - 1)));
                     }
                     state.wordless = true;
                     messages
@@ -943,11 +954,7 @@ impl<H: Host> Runtime<H> {
             }
         }
         let Progress {
-            state,
-            messages,
-            request,
-            recorded,
-            ..
+            state, messages, ..
         } = &mut *progress;
         state.rejected_batches = if rejected_batch {
             state.rejected_batches + 1
@@ -961,9 +968,7 @@ impl<H: Host> Runtime<H> {
             messages.push(json!({"role":"user","content":notes::NO_EVIDENCE}));
         }
         if let Some(reply) = &state.stop {
-            return self
-                .finish(request, reply, &messages[begin..], state, recorded)
-                .map(Some);
+            return Ok(Some(Answered::new(reply.clone(), messages.len())));
         }
         if !inspecting && state.inspection_only {
             messages.push(json!({"role":"user","content":notes::NOT_CHECKED}));
@@ -991,12 +996,10 @@ impl<H: Host> Runtime<H> {
     }
 
     /// The model may only answer, and still wants more or lost its answer in a call.
-    fn give_up(&mut self, progress: &mut Progress) -> Result<String> {
+    fn give_up(&mut self, progress: &mut Progress) -> Result<Answered> {
         let Progress {
             state,
             messages,
-            request,
-            recorded,
             guard,
             rejected,
             ..
@@ -1030,13 +1033,7 @@ impl<H: Host> Runtime<H> {
                 }
             }
         }
-        self.finish(
-            request,
-            &words,
-            &messages[WORK_BEGINS..end],
-            state,
-            recorded,
-        )
+        Ok(Answered::new(words, end))
     }
 }
 /// The answer of a request that reached its limit and has no other words.

@@ -128,6 +128,13 @@
         "busy": true
       }
     },
+    "model_waits": {
+      "required": {
+        "request": "r1",
+        "id": "q1"
+      },
+      "optional": {}
+    },
     "tool_result": {
       "required": {
         "request": "r1",
@@ -165,13 +172,22 @@
       },
       "optional": {}
     },
+    "heard": {
+      "required": {
+        "request": "r1",
+        "id": "q1"
+      },
+      "optional": {}
+    },
     "steer": {
       "required": {
         "request": "r1",
         "id": "m1",
         "text": "In blue"
       },
-      "optional": {}
+      "optional": {
+        "heard": "It is five."
+      }
     },
     "stop": {
       "required": {
@@ -254,6 +270,13 @@
         "ids": [
           "m1"
         ]
+      },
+      "optional": {}
+    },
+    "heard_out": {
+      "required": {
+        "request": "r1",
+        "id": "q1"
       },
       "optional": {}
     },

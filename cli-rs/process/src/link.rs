@@ -1,5 +1,6 @@
 //! The line to the other program: who may say what, and when.
 use crate::messages::{Message, Start, VERSION};
+use jarvis_engine::Steer;
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
@@ -48,13 +49,15 @@ struct Open {
     questions: HashSet<String>,
     /// Questions the engine no longer waits for.
     withdrawn: HashSet<String>,
-    steers: Vec<(String, String)>,
+    steers: Vec<(String, Steer)>,
     /// Words the engine took in and has not confirmed yet.
     taken: Vec<String>,
     /// The call that the last checkpoint names as running.
     call: Option<String>,
     /// What the user said yes to since the last tool call.
     approved: Vec<String>,
+    /// How long the request waited for what is not its own work.
+    waited: Duration,
 }
 
 pub struct Link {
@@ -204,7 +207,10 @@ impl Link {
     }
 
     /// What the user added since. It is confirmed only once nothing can lose it any more.
-    pub fn steers(&self) -> Vec<String> {
+    pub fn steering(&self) -> bool {
+        !held(&self.open).steers.is_empty()
+    }
+    pub fn steers(&self) -> Vec<Steer> {
         let mut open = held(&self.open);
         let (ids, words): (Vec<_>, _) = std::mem::take(&mut open.steers).into_iter().unzip();
         open.taken.extend(ids);
@@ -215,6 +221,13 @@ impl Link {
         if !ids.is_empty() {
             self.tell("steered", json!({"ids":ids}));
         }
+    }
+
+    pub fn wait(&self, length: Duration) {
+        held(&self.open).waited += length;
+    }
+    pub fn waited(&self) -> Duration {
+        held(&self.open).waited
     }
 
     pub fn running(&self, call: Option<String>) {
@@ -232,13 +245,15 @@ impl Link {
 
     /// Ask the other side something and hand each answer to `take`, until it returns a value.
     /// Without one in time, or after a stop, the question is withdrawn. `settle` is how long an
-    /// answer may still come then, for work that was already under way.
+    /// answer may still come then, for work that was already under way. With `yields`, words that
+    /// the user adds withdraw it as well.
     pub fn ask<T>(
         &self,
         kind: &str,
         mut fields: Value,
         wait: Option<Duration>,
         settle: Duration,
+        yields: bool,
         mut take: impl FnMut(Message) -> Option<T>,
     ) -> Option<T> {
         if self.cancel.load(Ordering::Acquire) {
@@ -255,8 +270,13 @@ impl Link {
         }
         let mut end = wait.map(|wait| Instant::now() + wait);
         let mut settling = false;
+        // When the other side last said that it had not begun.
+        let mut idle = Instant::now();
         let inbox = held(&self.inbox);
         loop {
+            if yields && self.steering() {
+                break;
+            }
             if !settling && self.cancel.load(Ordering::Acquire) {
                 self.tell("cancel", json!({"id":id}));
                 settling = true;
@@ -269,6 +289,16 @@ impl Link {
                 end.saturating_duration_since(Instant::now())
             });
             match inbox.recv_timeout(left) {
+                Ok(Incoming::Answer(to, Message::ModelWaits { .. })) if to == id => {
+                    let now = Instant::now();
+                    self.wait(now - idle);
+                    idle = now;
+                    end = if settling {
+                        end
+                    } else {
+                        wait.map(|wait| now + wait)
+                    };
+                }
                 Ok(Incoming::Answer(to, message)) if to == id => {
                     if let Some(value) = take(message) {
                         held(&self.open).questions.remove(&id);
@@ -380,6 +410,8 @@ impl Link {
             | Message::ModelResult { request, id, .. }
             | Message::ModelError { request, id, .. }
             | Message::ToolResult { request, id, .. }
+            | Message::ModelWaits { request, id }
+            | Message::Heard { request, id }
             | Message::Saved { request, id }
             | Message::Pages { request, id, .. }
             | Message::Approval { request, id, .. } => (request, Some(id)),
@@ -405,7 +437,9 @@ impl Link {
             };
         }
         match message {
-            Message::Steer { id, text, .. } => open.steers.push((id, text)),
+            Message::Steer {
+                id, text, heard, ..
+            } => open.steers.push((id, Steer { text, heard })),
             Message::Revoked { .. } => {
                 self.revoked.store(true, Ordering::Release);
                 self.cancel.store(true, Ordering::Release);

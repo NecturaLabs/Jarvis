@@ -184,7 +184,9 @@ impl<H: Host> Runtime<H> {
     }
 
     fn elapsed(&self) -> Duration {
-        self.before + self.host.instant().saturating_duration_since(self.started)
+        let waited = self.host.waited().saturating_sub(self.waited);
+        let spent = self.host.instant().saturating_duration_since(self.started);
+        self.before + spent.saturating_sub(waited)
     }
 
     fn snapshot(&self, progress: &Progress) -> Value {
@@ -209,7 +211,9 @@ impl<H: Host> Runtime<H> {
             let text = message["content"]
                 .as_str()
                 .filter(|_| message["role"] == "user");
-            if let Some(text) = text.and_then(notes::without_tasks) {
+            if let Some(text) = text
+                .and_then(|text| notes::without_tasks(text).or_else(|| notes::without_heard(text)))
+            {
                 message["content"] = json!(text);
             }
         }
@@ -306,7 +310,7 @@ impl<H: Host> Runtime<H> {
         }
         // A call the model made before these gains nothing from them. The chat keeps them in any
         // case, as the request may end before the model reads them.
-        self.late = late.to_vec();
+        self.late = late.iter().cloned().map(Steer::from).collect();
         progress.request = format!("{}{added}", asked.input);
         progress.state.interactive_auto = self.interactive_auto();
         progress.given = asked.references.len();

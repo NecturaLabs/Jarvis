@@ -37,11 +37,13 @@ To the engine:
 | `model_delta` | `id`, `delta` | A part of the reply, as the model sends it |
 | `model_result` | `id`, `response` | The whole reply, in the format of a chat completion |
 | `model_error` | `id`, `text`, `code`, `passing`, `busy` | No reply. `passing` allows another try. `code` returns in `finish` |
+| `model_waits` | `id` | The call has not begun: the model loads, or answers others first. Send it again before `timeout_ms` is over, and once as the call begins. The time up to the last one does not count for the call or the request |
 | `tool_result` | `id`, `result` | `result` has at least `ok` and `text` |
 | `pages` | `id`, `pages` | Answers `read_results` with a list of `url` and `text` |
 | `approval` | `id`, `hash`, `answer` | One of the action's `choices`. Anything else is a no |
+| `heard` | `id` | Answers `heard_out`: the answer was heard to its end, or the user spoke over it. In that case their `steer` comes before this |
 | `saved` | `id` | The checkpoint is stored. Answers a `checkpoint` that has an `id` |
-| `steer` | `id`, `text` | Words the user adds while it works. Never text of any other origin |
+| `steer` | `id`, `text`, `heard` | Words the user adds while it works. Never text of any other origin. `heard` is what was heard of the answer they were said over |
 | `stop` | | Stop now |
 | `revoked` | | The sign-in or the access ended. Nothing more runs |
 
@@ -56,6 +58,7 @@ From the engine:
 | `approve` | `id`, `call`, `hash`, `action` | Ask the user about exactly this action. `hash` is the SHA-256, in lowercase hex, of its JSON in UTF-8 with sorted keys, no spaces between tokens and no escapes for letters outside ASCII |
 | `cancel` | `id` | The answer is no longer needed. Stop the work. A tool has two seconds to say how it ended |
 | `steered` | `ids` | The engine took in these words. With `checkpoints` it says so once a checkpoint holds them. What is not confirmed before `finish` was not read |
+| `heard_out` | `id` | With `speaks`: all of the answer was sent. Say when it was heard |
 | `event` | `event` | What to show: progress, calls (whole with the ability `steps`, see below), `draft`, whose `text` replaces the answer from position `from`, counted in Unicode characters, and what to say aloud (`speaks`, see below) |
 | `audit` | `event` | A decision or result, for the log |
 | `checkpoint` | `state`, `id` | Store this to go on after a restart. With an `id` an action waits for `saved` |
@@ -124,6 +127,10 @@ came first, `finish` says so instead, and nothing may take the request up again.
   until the user adds words. An answer said aloud has no stock opener ("Sure!") and no stock offer of more help at its end
   ([`replies.json`](../../contracts/replies.json)), and none of the labels of its sources are said. A stopped request keeps
   what was said of its answer as its `reply`, and `spoken` in the `turn` says so.
+- **Words over an answer.** With `speaks`, a `steer` comes before everything that has not begun: the `model_call` under way gets a
+  `cancel`, and calls of the model that did not start are not made. The model then reads what was `heard` of its answer, never what
+  was not, and the words. After the last `say` the engine asks `heard_out` and waits. Words said until then belong to the same
+  request and get steps and time of their own. Without them it saves the chat and sends `finish`. The wait does not count as time.
 - **Modes** are `ask`, `auto_edit`, `plan`, `read_only` and `yolo`. **Efforts** are `none`, `low`, `medium` and `high`.
 - **Instructions, notes and the chat** come from the other side only. The process reads none from the folder.
   `instructions.system` replaces the text the engine opens with, and is handed on unchanged. The engine adds only

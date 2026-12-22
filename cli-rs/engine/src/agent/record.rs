@@ -15,7 +15,6 @@ impl<H: Host> Runtime<H> {
     ) -> Result<String> {
         ensure!(self.active(), "Session changed before the reply finished");
         *recorded = true;
-        self.answered = reply.to_owned();
         let reply = &claims::cited(reply, &self.places);
         self.record(input, reply, work, state, None)?;
         ensure!(state.stop.is_none() && !state.inspection_only, "{reply}");

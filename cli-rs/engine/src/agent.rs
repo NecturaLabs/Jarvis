@@ -20,7 +20,7 @@ mod window;
 
 use crate::{
     Abilities, Call, Conversation, Given, Host, Interaction, ModelError, Original, SearchLimits,
-    Submission, asks, claims, clean,
+    Steer, Submission, asks, claims, clean,
     conversation::{self, digest, id},
     inert, redacted, test_summary, tools,
 };
@@ -47,7 +47,7 @@ use replies::{
 };
 use speech::Speech;
 use state::Turn;
-use steps::Limits;
+use steps::{Answered, Limits};
 use summary::{cut, has_calls};
 use window::Window;
 
@@ -103,6 +103,9 @@ struct Progress {
     guard: claims::Guard,
     #[serde(default)]
     speech: Speech,
+    /// The user spoke over an answer that was being said.
+    #[serde(default)]
+    interrupted: bool,
     /// The action in progress. Its result is unknown if the process ends now.
     running: Option<String>,
 }
@@ -135,12 +138,12 @@ pub struct Runtime<H> {
     started: Instant,
     /// Part of an answer is on the screen.
     drafted: bool,
-    /// The final answer before its sources were named.
-    answered: String,
     /// Words that the last process was sent and its checkpoint does not hold.
-    late: Vec<String>,
+    late: Vec<Steer>,
     /// How long the request ran before a restart.
     before: Duration,
+    /// What the host had waited when `started` was set.
+    waited: Duration,
 }
 impl<H: Host> Runtime<H> {
     pub fn new(host: H, abilities: Abilities, mode: &str, effort: &str) -> Self {
@@ -164,8 +167,8 @@ impl<H: Host> Runtime<H> {
             selected: None,
             started: Instant::now(),
             before: Duration::ZERO,
+            waited: Duration::ZERO,
             drafted: false,
-            answered: String::new(),
             late: vec![],
         }
     }
@@ -400,9 +403,6 @@ impl<H: Host> Runtime<H> {
         ui: &mut dyn Interaction,
     ) -> Result<String> {
         let result = self.generate(&mut progress, begin, cancel, ui);
-        if self.abilities.speaks && result.is_ok() && !cancel.load(Ordering::Acquire) {
-            progress.speech.finish(&self.answered, ui);
-        }
         self.proof = progress.proof();
         if result.is_err()
             && let Err(error) = self.keep_unfinished(progress, cancel.load(Ordering::Acquire), ui)

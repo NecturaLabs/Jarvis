@@ -140,6 +140,7 @@ fn play(other: &mut Other, request: &str, case: &Value) -> Value {
     let mut results = case["results"].as_array().unwrap().iter();
     let (mut ran, mut read) = (vec![], json!([]));
     let (mut said, mut hushed) = (vec![], false);
+    let mut after = Value::Null;
     loop {
         let line = other.find(|line| !matches!(line["type"].as_str(), Some("alive" | "audit")));
         match line["type"].as_str().unwrap() {
@@ -152,6 +153,21 @@ fn play(other: &mut Other, request: &str, case: &Value) -> Value {
                 read = line["body"]["messages"].clone();
                 let end = json!("Out of replies.");
                 let next = replies.next().unwrap_or(&end);
+                after = next["after"].clone();
+                if let Some(words) = next["over"].as_str() {
+                    for part in parts(words) {
+                        let part = json!({"delta":{"content":part}});
+                        other.answer(&line, "model_delta", part);
+                    }
+                    for _ in 0..next["says"].as_u64().unwrap() {
+                        let say = other.find(|line| line["event"]["type"] == "say");
+                        said.push(say["event"]["text"].clone());
+                    }
+                    other.say(json!({"type":"steer","request":request,"id":"s2",
+                        "text":next["steer"],"heard":next["heard"]}));
+                    assert_eq!(other.next("cancel")["id"], line["id"]);
+                    continue;
+                }
                 if let Some(words) = next["stopped"].as_str() {
                     for part in parts(words) {
                         let part = json!({"delta":{"content":part}});
@@ -205,10 +221,27 @@ fn play(other: &mut Other, request: &str, case: &Value) -> Value {
                     "kept":line["turn"]["request"],"reply":line["turn"]["reply"],
                     "said":said,"hushed":hushed,"read":read});
             }
+            "heard_out" => {
+                if after.is_object() {
+                    after["type"] = json!("steer");
+                    after["request"] = json!(request);
+                    after["id"] = json!("s3");
+                    text_of(&mut after);
+                    other.say(after.take());
+                }
+                other.answer(&line, "heard", json!({}));
+            }
             "steered" | "cancel" => {}
             other => panic!("{other} was not expected"),
         }
     }
+}
+
+/// A case names the words `steer`, the message `text`.
+fn text_of(words: &mut Value) {
+    let fields = words.as_object_mut().unwrap();
+    let text = fields.remove("steer").unwrap();
+    fields.insert("text".into(), text);
 }
 
 /// What a case expects and did not get.

@@ -223,3 +223,77 @@ fn a_reply_in_a_call_is_read_only_as_far_as_it_is_whole() {
         assert_eq!(partial_reply(arguments).as_deref(), words, "{arguments}");
     }
 }
+
+/// Speaks once over a finished answer.
+struct Over(Vec<Steer>, usize);
+impl Interaction for Over {
+    fn emit(&mut self, _event: Value) {}
+    fn approve(&mut self, _request: Value) -> String {
+        "once".into()
+    }
+    fn steer(&mut self) -> Vec<Steer> {
+        if self.1 == 1 {
+            std::mem::take(&mut self.0)
+        } else {
+            vec![]
+        }
+    }
+    fn heard_out(&mut self) {
+        self.1 += 1;
+    }
+}
+
+#[test]
+fn a_restart_after_words_over_an_answer_keeps_the_words_and_no_quote() {
+    let script = || {
+        let look = calls(&[("web_read", json!({"url":"https://example.org/a"}))]);
+        vec![say("It turns at nine."), look, say("At three.")]
+    };
+    let speaking = |answers| {
+        let (mut rt, world) = chat(answers);
+        rt.abilities.checkpoints = true;
+        rt.abilities.speaks = true;
+        (rt, world)
+    };
+    let steer = Steer {
+        text: "And low tide?".into(),
+        heard: "It turns".into(),
+    };
+    let go = AtomicBool::new(false);
+    let (mut rt, world) = speaking(script());
+    let answer = rt.turn("High tide?", &go, &mut Over(vec![steer], 0));
+    assert_eq!(answer.unwrap(), "At three.");
+    let read = world.asked.borrow()[1].to_string();
+    assert!(read.contains("nothing after it: It turns"), "{read}");
+    assert_eq!(
+        world.saved.borrow().last().unwrap()["request"],
+        "High tide?\nAnd low tide?"
+    );
+    let kept = world.kept.take();
+    let mut later = 0;
+    for (_, _, state) in kept {
+        let work = state["progress"]["messages"].to_string();
+        assert!(!work.contains("It turns"), "{work}");
+        if !work.contains("And low tide?") {
+            continue;
+        }
+        later += 1;
+        let (mut rt, world) = speaking(vec![say("At three.")]);
+        let asked = Asked {
+            input: "High tide?",
+            typed: "High tide?",
+            references: &[],
+            beside: "",
+            submission: Submission::default(),
+        };
+        let since = Since {
+            steers: vec!["And low tide?".into()],
+            ..Since::default()
+        };
+        let answer = rt.resume(state, since, asked, &go, &mut Ear::default());
+        assert_eq!(answer.unwrap(), "At three.");
+        let read = world.asked.borrow()[0].to_string();
+        assert!(read.contains("Part of what you said was heard"), "{read}");
+    }
+    assert!(later > 0);
+}

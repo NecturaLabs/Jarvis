@@ -91,7 +91,8 @@ from results, as only its own tools may set them.
 
 **Speech.** With `speaks` on, the engine decides which words of an answer are said and when, since it checks their
 claims. The other side has the speakers. It only plays the sentences in order and drops what waits on a `hush`. The voice's own
-lines, such as those while the model loads, stay there.
+lines, such as those while the model loads, stay there. Words the user says over an answer cut it, and the request ends only once the
+other side says that the answer was heard, as only it knows. The model is told what was heard, so it neither repeats that nor relies on the rest.
 
 **Restarts.** With `checkpoints` on, the engine sends its state at each step and around each action, and an action
 waits until the other side has stored it. After a restart another process goes on from there, in the same mode and

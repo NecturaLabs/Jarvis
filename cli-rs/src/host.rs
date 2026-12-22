@@ -186,6 +186,7 @@ impl Model for Client {
             .map_err(|error| ModelError {
                 passing: error.passing(),
                 busy: error.code == "busy",
+                steered: false,
                 error: error.into(),
             })
     }

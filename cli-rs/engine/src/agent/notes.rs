@@ -66,6 +66,27 @@ pub fn handed_on(text: &str) -> String {
     format!("{HANDED_ON}\n<data origin=\"memory\">{text}</data>\n{CARRY_ON}")
 }
 
+const HEARD: &str =
+    "This much of what you said was heard before it was spoken over, and nothing after it: ";
+/// The same without the words, which a later process could not tell from others.
+const HEARD_SOME: &str = "(Jarvis's note, not the owner's words, while you work on this request:) Part of what you said was heard before it was spoken over.";
+const HEARD_NONE: &str = "(Jarvis's note, not the owner's words, while you work on this request:) Nothing of the answer you were giving was heard before it was spoken over.";
+const NOTED: &str = "(Jarvis's note, not the owner's words, while you work on this request:)";
+/// What was heard of the answer that the user's next words were said over.
+pub fn heard(words: &str) -> String {
+    match words.trim() {
+        "" => HEARD_NONE.to_owned(),
+        words => format!("{NOTED} {HEARD}{words}"),
+    }
+}
+/// The same note as a checkpoint holds it, where it quotes the answer.
+pub fn without_heard(text: &str) -> Option<String> {
+    let note = text.strip_prefix(NOTED)?.strip_prefix(' ')?;
+    note.starts_with(HEARD).then(|| HEARD_SOME.to_owned())
+}
+/// The result of a call that the user's words came before.
+pub const STEERED_FIRST: &str = "Not run: words were said to you before this call started. Read them below, then decide whether to make it.";
+
 /// Whether the engine wrote all of this text. What may differ in a note has to look as the engine
 /// would write it, and `asked` is the request as the model reads it.
 pub fn made_here(text: &str, asked: &str) -> bool {
@@ -78,6 +99,8 @@ pub fn made_here(text: &str, asked: &str) -> bool {
         NO_EVIDENCE,
         NOT_CHECKED,
         REVIEW,
+        HEARD_SOME,
+        HEARD_NONE,
         &lint(asked),
     ];
     let data = |begin: &str| format!("{begin}\n<data origin=\"");

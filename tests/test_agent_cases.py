@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from jarvis.agent import Agent, Hooks, Limits
+from jarvis.agent import Agent, Hooks, Limits, Steer
 from jarvis.agent.constants import STOPPED, STOPPED_REPLY
 from jarvis.audit import AuditLog
 from jarvis.model import Delta
@@ -79,7 +79,8 @@ class Played:
         self.ran: list[str] = []
         self.read: list[Json] = []
         self.asked: list[tuple[int, list[str]]] = []
-        self.steers: list[str] = []
+        self.steers: list[Steer] = []
+        self.after: Json | None = None
         self.stopped = False
         offered = [self._tool(name) for name in case["tools"] if name in TOOLS]
         if "todo_write" in case["tools"]:
@@ -94,10 +95,18 @@ class Played:
             cancelled=lambda: self.stopped,
             speak=self.said.append if case.get("speaks") else None,
             hush=self._hush,
+            steering=lambda: bool(self.steers) and bool(case.get("speaks")),
+            until_heard=self._until_heard,
         )
         self.answer = self.agent.handle(case["request"], hooks)
 
-    def _steer(self) -> list[str]:
+    def _until_heard(self) -> bool:
+        after, self.after = self.after, None
+        if after is not None:
+            self.steers.append(Steer(after["steer"], heard=after["heard"]))
+        return after is not None
+
+    def _steer(self) -> list[Steer]:
         words, self.steers = self.steers, []
         return words
 
@@ -110,7 +119,7 @@ class Played:
         def run(_args: Json) -> Result:
             self.ran.append(name)
             result = next(self.results)
-            self.steers += [result["steer"]] if "steer" in result else []
+            self.steers += [Steer(result["steer"])] if "steer" in result else []
             self.stopped |= result.get("stop", False)
             if result.get("uncertain"):
                 raise UncertainOutcomeError(result["text"])
@@ -146,6 +155,12 @@ class Played:
                 on_delta(Delta(text=part))
             self.stopped = True
             on_delta(Delta(text="."))
+        if on_delta is not None and isinstance(reply, dict) and "over" in reply:
+            for part in _parts(reply["over"]):
+                on_delta(Delta(text=part))
+            self.steers.append(Steer(reply["steer"], heard=reply["heard"]))
+            on_delta(Delta(text="."))
+        self.after = reply.get("after") if isinstance(reply, dict) else None
         message = self._message(reply)
         if on_delta is not None:
             for delta in _deltas(message):
@@ -155,6 +170,8 @@ class Played:
     def _message(self, reply: str | Json) -> Json:
         if isinstance(reply, str):
             return {"role": "assistant", "content": reply}
+        if "calls" not in reply and "call" not in reply and "text" in reply:
+            return {"role": "assistant", "content": reply["text"]}
         if "cut" in reply:
             cut = {"role": "assistant", "content": reply["cut"], "finish_reason": "length"}
             if "call" not in reply:

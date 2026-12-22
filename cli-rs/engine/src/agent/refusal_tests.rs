@@ -150,6 +150,7 @@ fn signing_out_ends_the_tries_to_reach_the_model() {
         Err(ModelError {
             passing: Some("connection lost"),
             busy: false,
+            steered: false,
             error: anyhow::anyhow!("lost"),
         })
     };

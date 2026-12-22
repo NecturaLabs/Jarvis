@@ -8,7 +8,7 @@ use crate::{
 use anyhow::Result;
 use jarvis_engine::{
     Abilities, Call, Clock, Conversation, Host, Interaction, Model, ModelError, Original,
-    SearchLimits, Settings, Store, Tools, Workspace, tools,
+    SearchLimits, Settings, Steer, Store, Tools, Workspace, tools,
 };
 use jarvis_local::Local;
 use serde_json::{Map, Value, json};
@@ -22,7 +22,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The other side may take this much longer than the time a model call has.
@@ -64,6 +64,8 @@ pub struct Program {
     /// The user said no to a command there, so no other one runs in this request.
     no_commands: bool,
     summarized: RefCell<HashSet<String>>,
+    /// The user's words cut an answer that is being said.
+    speaks: bool,
 }
 
 impl Program {
@@ -108,6 +110,7 @@ impl Program {
             marks: RandomState::new(),
             no_commands: false,
             summarized: RefCell::default(),
+            speaks: abilities.speaks,
         })
     }
 
@@ -127,12 +130,14 @@ impl Program {
             return Err(json!({"ok":false,"started":false,"reason":"too_large",
                 "text":"Not done: this call is too long."}));
         }
-        let answer = self.link.ask("tool_call", ask, None, SETTLE, |message| {
-            let Message::ToolResult { result, .. } = message else {
-                return None;
-            };
-            Some(result)
-        });
+        let answer = self
+            .link
+            .ask("tool_call", ask, None, SETTLE, false, |message| {
+                let Message::ToolResult { result, .. } = message else {
+                    return None;
+                };
+                Some(result)
+            });
         Ok(answer.map_or_else(
             || {
                 json!({"ok":false,"started":true,"uncertain":true,"reason":"cancelled",
@@ -195,6 +200,8 @@ impl Model for Program {
         delta: &mut dyn FnMut(Value),
         timeout: Duration,
     ) -> Result<Value, ModelError> {
+        // Not a summary or a check the engine makes for itself.
+        let yields = self.speaks && body["stream"] == true;
         let ask = json!({"body":body,"timeout_ms":timeout.as_millis() as u64});
         if !Link::fits("model_call", &ask) {
             return Err(lost("too_large", "The request is too long for the model."));
@@ -204,6 +211,7 @@ impl Model for Program {
             ask,
             Some(timeout + SLACK),
             Duration::ZERO,
+            yields,
             |message| match message {
                 Message::ModelDelta { delta: part, .. } => {
                     delta(part);
@@ -232,12 +240,17 @@ impl Model for Program {
                         "the connection was lost"
                     }),
                     busy,
+                    steered: false,
                     error: Refused { code, text }.into(),
                 })),
                 _ => None,
             },
         );
-        answer.unwrap_or_else(|| Err(lost("no_answer", "The model did not answer in time.")))
+        answer.unwrap_or_else(|| {
+            let mut error = lost("no_answer", "The model did not answer in time.");
+            error.steered = yields && self.link.steering();
+            Err(error)
+        })
     }
 }
 fn lost(code: &str, text: &str) -> ModelError {
@@ -245,6 +258,7 @@ fn lost(code: &str, text: &str) -> ModelError {
     ModelError {
         passing: None,
         busy: false,
+        steered: false,
         error: Refused { code, text }.into(),
     }
 }
@@ -349,14 +363,19 @@ impl Tools for Program {
         _cancel: &AtomicBool,
     ) -> Vec<(String, String)> {
         let ask = json!({"found":found,"query":query,"count":count});
-        let pages = self
-            .link
-            .ask("read_results", ask, None, Duration::ZERO, |message| {
+        let pages = self.link.ask(
+            "read_results",
+            ask,
+            None,
+            Duration::ZERO,
+            false,
+            |message| {
                 let Message::Pages { pages, .. } = message else {
                     return None;
                 };
                 Some(pages)
-            });
+            },
+        );
         let pages = pages.unwrap_or_default().into_iter().take(count);
         pages.map(|page| (page.url, page.text)).collect()
     }
@@ -558,7 +577,7 @@ impl Store for Program {
             // Were it lost, the action would run again after a restart.
             let saved = |message| matches!(message, Message::Saved { .. }).then_some(());
             self.link
-                .ask("checkpoint", fields, None, Duration::ZERO, saved);
+                .ask("checkpoint", fields, None, Duration::ZERO, false, saved);
         } else {
             self.link.tell("checkpoint", fields);
         }
@@ -584,6 +603,9 @@ impl Store for Program {
 }
 
 impl Clock for Program {
+    fn waited(&self) -> Duration {
+        self.link.waited()
+    }
     fn today(&self) -> String {
         jiff::Timestamp::now()
             .to_zoned_datetime(self.timezone.clone())
@@ -608,7 +630,7 @@ impl Interaction for Page {
         let ask = json!({"hash":hash,"call":self.link.call(),"action":request});
         let answer = self
             .link
-            .ask("approve", ask, None, Duration::ZERO, |message| {
+            .ask("approve", ask, None, Duration::ZERO, false, |message| {
                 let Message::Approval { hash, answer, .. } = message else {
                     return None;
                 };
@@ -629,7 +651,17 @@ impl Interaction for Page {
         self.link.approve(hash);
         answer
     }
-    fn steer(&mut self) -> Vec<String> {
+    fn steering(&self) -> bool {
+        self.link.steering()
+    }
+    fn heard_out(&mut self) {
+        let began = Instant::now();
+        let heard = |message| matches!(message, Message::Heard { .. }).then_some(());
+        self.link
+            .ask("heard_out", json!({}), None, Duration::ZERO, true, heard);
+        self.link.wait(began.elapsed());
+    }
+    fn steer(&mut self) -> Vec<Steer> {
         let words = self.link.steers();
         if !self.checkpoints {
             self.link.confirm();

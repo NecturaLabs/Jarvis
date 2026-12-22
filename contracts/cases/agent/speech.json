@@ -588,6 +588,278 @@
     "speaks": true
   },
   {
+    "name": "words said over an answer cut it, and the model learns what was heard",
+    "request": "Tell me",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "over": "It turns at nine. The wind drops at ten. Then it",
+        "says": 2,
+        "steer": "In summer time, please",
+        "heard": "It turns at nine."
+      },
+      "It turns at ten."
+    ],
+    "results": [],
+    "expect": {
+      "said": [
+        "It turns at nine.",
+        "The wind drops at ten.",
+        "It turns at ten."
+      ],
+      "tells": [
+        "This much of what you said was heard before it was spoken over, and nothing after it: It turns at nine.",
+        "In summer time, please"
+      ],
+      "answer": "It turns at ten.",
+      "reply": "It turns at ten.",
+      "hushed": false
+    },
+    "speaks": true
+  },
+  {
+    "name": "words said before any of the answer was heard are told apart",
+    "request": "Tell me",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "over": "It turns at nine. The wind",
+        "says": 1,
+        "steer": "In summer time, please",
+        "heard": ""
+      },
+      "It turns at ten."
+    ],
+    "results": [],
+    "expect": {
+      "said": [
+        "It turns at nine.",
+        "It turns at ten."
+      ],
+      "tells": [
+        "Nothing of the answer you were giving was heard before it was spoken over.",
+        "In summer time, please"
+      ]
+    },
+    "speaks": true
+  },
+  {
+    "name": "asked to say it again, it says it again",
+    "request": "Tell me",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "over": "It turns at nine. The wind",
+        "says": 1,
+        "steer": "Say that again",
+        "heard": "It turns at nine."
+      },
+      "It turns at nine. The wind drops."
+    ],
+    "results": [],
+    "expect": {
+      "said": [
+        "It turns at nine.",
+        "It turns at nine.",
+        "The wind drops."
+      ]
+    },
+    "speaks": true
+  },
+  {
+    "name": "calls that words came before do not run",
+    "request": "Send them all",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "calls": [
+          {
+            "call": "send",
+            "args": {
+              "target": "a"
+            }
+          },
+          {
+            "call": "send",
+            "args": {
+              "target": "b"
+            }
+          },
+          {
+            "call": "send",
+            "args": {
+              "target": "c"
+            }
+          }
+        ]
+      },
+      "Only the first one went out."
+    ],
+    "results": [
+      {
+        "text": "Sent.",
+        "steer": "No, wait"
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "said": [
+        "Only the first one went out."
+      ],
+      "tells": [
+        "Not run: words were said to you before this call started.",
+        "No, wait"
+      ]
+    },
+    "speaks": true
+  },
+  {
+    "name": "a call that words came before can still be made",
+    "request": "Send both",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "calls": [
+          {
+            "call": "send",
+            "args": {
+              "target": "a"
+            }
+          },
+          {
+            "call": "send",
+            "args": {
+              "target": "b"
+            }
+          }
+        ]
+      },
+      {
+        "call": "send",
+        "args": {
+          "target": "b"
+        }
+      },
+      "I sent both."
+    ],
+    "results": [
+      {
+        "text": "Sent.",
+        "steer": "Yes, go on"
+      },
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send",
+        "send"
+      ],
+      "said": [
+        "I sent both."
+      ],
+      "answer": "I sent both."
+    },
+    "speaks": true
+  },
+  {
+    "name": "words over an answer that is written belong to the same request",
+    "request": "When is high tide?",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "text": "It turns at nine.",
+        "after": {
+          "steer": "And low tide?",
+          "heard": "It turns"
+        }
+      },
+      "At three."
+    ],
+    "results": [],
+    "expect": {
+      "said": [
+        "It turns at nine.",
+        "At three."
+      ],
+      "tells": [
+        "This much of what you said was heard before it was spoken over, and nothing after it: It turns",
+        "And low tide?"
+      ],
+      "answer": "At three.",
+      "reply": "At three."
+    },
+    "speaks": true
+  },
+  {
+    "name": "words over an answer on the last step may still be acted on",
+    "request": "When is high tide?",
+    "tools": [
+      "look_up",
+      "send"
+    ],
+    "model": [
+      {
+        "call": "look_up",
+        "args": {
+          "target": "tide"
+        }
+      },
+      {
+        "text": "It turns at nine.",
+        "after": {
+          "steer": "Send it to the harbour",
+          "heard": "It turns at nine."
+        }
+      },
+      {
+        "call": "send",
+        "args": {
+          "target": "harbour"
+        }
+      },
+      "I sent it."
+    ],
+    "results": [
+      {
+        "text": "High at nine."
+      },
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "look_up",
+        "send"
+      ],
+      "said": [
+        "It turns at nine.",
+        "I sent it."
+      ],
+      "answer": "I sent it."
+    },
+    "speaks": true,
+    "limits": {
+      "max_steps": 2
+    }
+  },
+  {
     "name": "a call written as text is never said",
     "request": "When is high tide?",
     "tools": [

@@ -36,6 +36,11 @@ pub enum Message {
         #[serde(default)]
         busy: bool,
     },
+    /// The model loads or still answers others. The call begins later than now.
+    ModelWaits {
+        request: String,
+        id: String,
+    },
     ToolResult {
         request: String,
         id: String,
@@ -52,6 +57,11 @@ pub enum Message {
         request: String,
         id: String,
     },
+    /// The answer was heard to its end, or the user spoke over it. Their words came before this.
+    Heard {
+        request: String,
+        id: String,
+    },
     Approval {
         request: String,
         id: String,
@@ -64,6 +74,9 @@ pub enum Message {
         request: String,
         id: String,
         text: String,
+        /// What was heard of the answer they were said over.
+        #[serde(default)]
+        heard: String,
     },
     Stop {
         request: String,
