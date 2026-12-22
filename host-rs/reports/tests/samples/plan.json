@@ -1,0 +1,52 @@
+{
+ "kind": "plan",
+ "title": "An offline reading list",
+ "status": "In design",
+ "facts": [
+  {
+   "label": "Target",
+   "value": "First release"
+  },
+  {
+   "label": "Owner",
+   "value": "Reader team"
+  }
+ ],
+ "sections": [
+  {
+   "name": "Objective & scope",
+   "icon": "goal",
+   "content": "> **Goal.** Let readers save an article, close the app and reopen the complete text without a connection.\n\n**In scope.** Save plain text, show when it was captured and remove a saved copy on request.\n\n**Non-goals.** Image downloads, background refresh and sync between devices can wait until we know how readers use the list."
+  },
+  {
+   "name": "Architecture & design decisions",
+   "icon": "design",
+   "content": "### Keep the index and text together\n\nWrite the title, source, capture time and plain text in one local transaction. Show “Saved” only after the write succeeds. A failed refresh leaves the previous copy intact.\n\n```typescript\ntype SavedArticle = {\n  title: string;\n  source: string;\n  capturedAtUTC: string;\n  text: string;\n};\n```\n\n### Read locally first\n\nOpen the stored version immediately. A separate refresh action replaces it on success. Readers can always see the age of the copy."
+  },
+  {
+   "name": "Phased execution plan",
+   "icon": "phases",
+   "content": "### Define the record\n- [x] Document required fields and the record key.\n- [x] Prepare short, long and empty article fixtures.\n\n### Build the save and read path\n- [x] Read saved text after a restart.\n- [ ] Connect the save control and surface write failures.\n- [ ] Verify that removing a copy also removes its index entry.\n\n### Release to a trial group\n- [ ] Pass the offline checks below on both phone and desktop.\n- [ ] Confirm that disabling new saves preserves existing copies."
+  },
+  {
+   "name": "Deliverables & file map",
+   "icon": "files",
+   "content": "- `reader/store.ts` Save, list and remove records in one local database.\n- `reader/library.ts` Render the reading list, capture time and recovery actions.\n- `tests/offline.spec.ts` Exercise restart, interrupted refresh and removal."
+  },
+  {
+   "name": "Risks & mitigations",
+   "icon": "risks",
+   "content": "| Risk | Signal | Mitigation |\n|---|---|---|\n| Full storage | Write rejected | Keep the last copy and offer to manage space. |\n| Missing text | Empty article body | Reject the save and explain which content can be saved. |\n| Stale article | Source has changed | Show the capture date and offer a manual refresh. |"
+  },
+  {
+   "name": "Verification & acceptance criteria",
+   "icon": "checks",
+   "content": "1. Save a long article. Restart offline and compare every paragraph to the fixture. Expect an exact match and zero network requests.\n2. Interrupt a refresh during the write. Reopen the article and verify that the original text and date still match.\n3. Remove a copy by keyboard. Restart and confirm the entry is absent and focus returns to the list."
+  },
+  {
+   "name": "Open decisions",
+   "icon": "questions",
+   "content": "**How much storage should the list reserve?** Before the trial, the reader team will measure the largest fixture on the smallest supported device and propose a limit."
+  }
+ ]
+}

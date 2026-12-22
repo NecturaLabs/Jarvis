@@ -161,7 +161,7 @@ impl Runner for Systemd {
         let (answer, ran) = oneshot::channel();
         let started = thread::Builder::new()
             .name("jarvis-scope".into())
-            .spawn(move || drop(answer.send(run(job, &stop))));
+            .spawn(move || drop(answer.send(run(job, &stop, end))));
         Box::pin(async move {
             started.map_err(|error| Trouble::NotStarted(error.kind()))?;
             ran.await
@@ -182,7 +182,8 @@ fn launcher(command: &str) -> Command {
     launcher
 }
 
-fn run(job: Job, stop: &Stop) -> Result<Ran, Trouble> {
+/// `end` ends the scope it is given the name of, as [`end`] does.
+fn run(job: Job, stop: &Stop, end: impl FnOnce(&str) -> bool) -> Result<Ran, Trouble> {
     let not_started = |error: io::Error| Trouble::NotStarted(error.kind());
     let (command, args) = job
         .command
@@ -230,11 +231,11 @@ fn run(job: Job, stop: &Stop) -> Result<Ran, Trouble> {
         status = wait(&mut child, left.min(CHECK));
     }
     let stopped = status.is_none() && stop.is_set();
-    let ended = end(&job.unit);
-    // It is dead with its scope, unless it never got one.
+    // First, for it may still wait for its scope: that would be made later, and what runs in it would
+    // go on.
     let _ = child.kill();
     let _ = child.wait();
-    let ended = ended && reader.is_ok();
+    let ended = end(&job.unit) && reader.is_ok();
     // The reader ends with the last program that could write.
     let _ = read.recv_timeout(END);
     if stopped {
@@ -332,5 +333,53 @@ fn wait_until(child: &mut Child, deadline: Instant) -> Option<ExitStatus> {
         if let Some(status) = wait(child, left) {
             return Some(status);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
+
+    use super::*;
+
+    /// `systemd-run` waits for the service manager, and only then starts the program. One that was
+    /// stopped meanwhile went on in a scope that nobody would end.
+    #[test]
+    fn a_program_that_is_stopped_before_it_has_a_scope_never_starts() {
+        let folder = std::env::temp_dir().join(format!("jarvis-no-scope-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let (made, began) = (folder.join("made"), folder.join("began"));
+        let launcher = format!(
+            "until [ -e {} ]; do sleep 0.01; done; touch {}",
+            made.display(),
+            began.display()
+        );
+        let job = Job {
+            command: ["/bin/sh", "-c", &launcher].map(OsString::from).to_vec(),
+            unit: "jarvis-test-slow".into(),
+            limit: Duration::from_secs(20),
+            until: None,
+            keep: 1000,
+            input: None,
+            given: Vec::new(),
+            live: Live::default(),
+            holds: Box::new(()),
+        };
+        let stop = Stop::default();
+        stop.set();
+
+        // The manager is slow: it makes the scope while it is asked to end it.
+        let ran = run(job, &stop, |_| {
+            fs::write(&made, "").unwrap();
+            let asked = Instant::now();
+            while !began.exists() && asked.elapsed() < Duration::from_secs(1) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            true
+        });
+
+        assert!(matches!(ran, Err(Trouble::Stopped { ended: true })));
+        assert!(!began.exists());
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

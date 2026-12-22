@@ -451,6 +451,12 @@ impl Program {
                 .call(&call.name, call.args, call.setting, call.stop);
             return done.await.unwrap_or(Value::Null);
         }
+        if jarvis_reports::knows(&call.name) {
+            let work = move || jarvis_reports::call(&call.name, call.args);
+            // An empty one: it failed inside. No file was written.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
         match &*call.name {
             "filter_question" => {
                 let Ok(asked) = Judged::deserialize(call.args) else {
