@@ -1,23 +1,32 @@
 """Native HTTPS transport for Jarvis Chat: HTTP/3 (QUIC), HTTP/2, and HTTP/1.1 over TLS."""
 
 import asyncio
+import contextlib
 import json
 import socket
 import ssl
 import stat
+import threading
+import time
+from http.server import BaseHTTPRequestHandler
 from typing import TYPE_CHECKING, cast, override
 
+import h2.config
+import h2.connection
+import h2.errors
 import h2.events
 import httpx
 import pytest
 from aioquic.asyncio.client import connect as quic_connect
 from aioquic.asyncio.protocol import QuicConnectionProtocol
-from aioquic.h3.connection import H3_ALPN, H3Connection
+from aioquic.h3.connection import H3_ALPN, ErrorCode, H3Connection
 from aioquic.h3.events import DataReceived, HeadersReceived
 from aioquic.quic.configuration import QuicConfiguration
+from aioquic.quic.events import StreamReset
 
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
+from jarvis_host.webchat import server, transport
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
 from jarvis_host.webchat.server import Server, Site
@@ -36,7 +45,8 @@ from jarvis_host.webchat.transport import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Callable, Iterator, Sequence
+    from contextlib import AbstractAsyncContextManager
     from pathlib import Path
 
     from aioquic.asyncio.protocol import QuicStreamHandler
@@ -525,3 +535,345 @@ def test_h3_and_h2_error_paths_and_server_close(
     bad_site = Site("", tmp_path, ChatService(_model()))
     with pytest.raises(FileNotFoundError):
         TlsHttp3Server(0, bad_site, tmp_path / "missing.pem", tmp_path / "missing.key")
+
+
+BIG = 20 * 1024 * 1024
+H3_BIG = 6 * 1024 * 1024
+# What the handler may get rid of while nobody reads: the bridge's and the sockets' buffers.
+HELD_AT_MOST = 4 * 1024 * 1024
+
+
+class _Replies:
+    """What the handler behind `replies_server` has done."""
+
+    def __init__(self) -> None:
+        self.written = 0
+        self.released = threading.Event()
+
+
+@pytest.fixture
+def replies_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[TlsHttp3Server, Path, _Replies]]:
+    replies = _Replies()
+
+    class _Bodies(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self) -> None:
+            kind, _, size = self.path[1:].partition("/")
+            self.connection.settimeout(30)
+            self.send_response_only(200)
+            self.send_header("Connection", "close")
+            if kind == "big":
+                self.send_header("Content-Length", size)
+                self.end_headers()
+                piece = b"x" * (64 * 1024)
+                with contextlib.suppress(OSError):  # the client left mid-body
+                    for start in range(0, int(size), len(piece)):
+                        part = piece[: int(size) - start]
+                        self.wfile.write(part)
+                        replies.written += len(part)
+                replies.released.set()
+            elif kind == "short":
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.write(b"hello")
+            else:
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                self.wfile.write(b"5\r\nhello\r\n")
+                if kind == "drip":
+                    for _ in range(8):
+                        time.sleep(0.2)
+                        self.wfile.write(b"5\r\nhello\r\n")
+                    self.wfile.write(b"0\r\n\r\n")
+
+    monkeypatch.setattr(server, "Handler", _Bodies)
+    cert, key = ensure_self_signed_cert(tmp_path / "tls")
+    site = Site("", tmp_path, ChatService(_model()))
+    with TlsHttp3Server(0, site, cert, key) as srv:
+        yield srv, cert, replies
+
+
+class _H2Client:
+    """One HTTP/2 GET that grants no more window until told to."""
+
+    def __init__(self, port: int, cert: Path, path: str) -> None:
+        context = ssl.create_default_context(cafile=str(cert))
+        context.set_alpn_protocols(["h2"])
+        raw = socket.create_connection(("127.0.0.1", port), timeout=4)
+        self.sock = context.wrap_socket(raw, server_hostname="127.0.0.1")
+        self.conn = h2.connection.H2Connection(
+            h2.config.H2Configuration(client_side=True, header_encoding=None)
+        )
+        self.conn.initiate_connection()
+        self.conn.send_headers(
+            1,
+            [
+                (b":method", b"GET"),
+                (b":scheme", b"https"),
+                (b":authority", f"127.0.0.1:{port}".encode()),
+                (b":path", path.encode()),
+            ],
+            end_stream=True,
+        )
+        self._flush()
+        self.body = 0
+        self.unacknowledged = 0
+        self.holding = True
+        self.ended = False
+        self.reset_code: int | None = None
+
+    def _flush(self) -> None:
+        self.sock.sendall(self.conn.data_to_send())
+
+    def read(self) -> None:
+        data = self.sock.recv(65536)
+        assert data, "the server closed the connection"
+        for event in self.conn.receive_data(data):
+            if isinstance(event, h2.events.DataReceived):
+                self.body += len(event.data)
+                if self.holding:
+                    self.unacknowledged += event.flow_controlled_length
+                else:
+                    self.conn.acknowledge_received_data(event.flow_controlled_length, 1)
+            elif isinstance(event, h2.events.StreamEnded):
+                self.ended = True
+            elif isinstance(event, h2.events.StreamReset):
+                self.reset_code = event.error_code
+        self._flush()
+
+    def release(self) -> None:
+        self.holding = False
+        self.conn.increment_flow_control_window(2**23)
+        self.conn.increment_flow_control_window(2**23, 1)
+        self.conn.acknowledge_received_data(self.unacknowledged, 1)
+        self._flush()
+
+    def read_until_over(self) -> None:
+        while not self.ended and self.reset_code is None:
+            self.read()
+
+    def stall(self, replies: _Replies) -> None:
+        """Read without granting window until the handler can write no more."""
+        self.sock.settimeout(0.05)
+        deadline = time.monotonic() + 3
+        written, since = -1, time.monotonic()
+        while time.monotonic() < deadline and time.monotonic() - since < 0.3:
+            with contextlib.suppress(TimeoutError):
+                self.read()
+            if replies.written != written:
+                written, since = replies.written, time.monotonic()
+        self.sock.settimeout(4)
+
+
+def _bridge_tasks(srv: TlsHttp3Server) -> int:
+    async def count() -> int:
+        await asyncio.sleep(0)
+        return sum(
+            getattr(task.get_coro(), "__qualname__", "").startswith("StreamBridge.")
+            for task in asyncio.all_tasks()
+        )
+
+    loop = srv.loop
+    assert loop is not None
+    return asyncio.run_coroutine_threadsafe(count(), loop).result(2)
+
+
+def _eventually(done: Callable[[], bool]) -> bool:
+    deadline = time.monotonic() + 3
+    while not done() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return done()
+
+
+def test_http2_slow_reader_gets_a_large_body_whole_with_bounded_buffers(
+    replies_server: tuple[TlsHttp3Server, Path, _Replies],
+) -> None:
+    srv, cert, replies = replies_server
+    client = _H2Client(srv.port, cert, f"/big/{BIG}")
+    with client.sock:
+        client.stall(replies)
+        assert client.reset_code is None
+        assert replies.written < HELD_AT_MOST
+        client.release()
+        client.read_until_over()
+    assert (client.body, client.ended, client.reset_code) == (BIG, True, None)
+
+
+def test_http2_slow_stream_leaves_another_stream_on_the_connection_alone(
+    replies_server: tuple[TlsHttp3Server, Path, _Replies],
+) -> None:
+    srv, cert, replies = replies_server
+    client = _H2Client(srv.port, cert, f"/big/{BIG}")
+    with client.sock:
+        client.stall(replies)
+        client.conn.increment_flow_control_window(2**20)
+        client.conn.send_headers(
+            3,
+            [
+                (b":method", b"GET"),
+                (b":scheme", b"https"),
+                (b":authority", f"127.0.0.1:{srv.port}".encode()),
+                (b":path", b"/drip"),
+            ],
+            end_stream=True,
+        )
+        client.sock.sendall(client.conn.data_to_send())
+        other, over = bytearray(), False
+        while not over:
+            for event in client.conn.receive_data(client.sock.recv(65536)):
+                if isinstance(event, h2.events.DataReceived) and event.stream_id == 3:
+                    other.extend(event.data)
+                elif isinstance(event, h2.events.StreamEnded) and event.stream_id == 3:
+                    over = True
+            client.sock.sendall(client.conn.data_to_send())
+    assert bytes(other) == b"hello" * 9
+
+
+@pytest.mark.parametrize("path", ["/chunked", "/short"])
+def test_http2_resets_a_reply_cut_short(
+    replies_server: tuple[TlsHttp3Server, Path, _Replies], path: str
+) -> None:
+    srv, cert, _replies = replies_server
+    client = _H2Client(srv.port, cert, path)
+    with client.sock:
+        client.holding = False
+        client.read_until_over()
+    assert (client.ended, client.reset_code) == (False, h2.errors.ErrorCodes.INTERNAL_ERROR)
+
+
+@pytest.mark.parametrize("how", ["reset", "disconnect"])
+def test_http2_abort_mid_body_leaves_nothing_waiting(
+    replies_server: tuple[TlsHttp3Server, Path, _Replies], how: str
+) -> None:
+    srv, cert, replies = replies_server
+    client = _H2Client(srv.port, cert, f"/big/{BIG}")
+    with client.sock:
+        client.stall(replies)
+        assert client.reset_code is None
+        assert not replies.released.is_set()
+        if how == "reset":
+            client.conn.reset_stream(1)
+            client.sock.sendall(client.conn.data_to_send())
+            assert replies.released.wait(3)
+            assert _eventually(lambda: _bridge_tasks(srv) == 0)
+    assert replies.released.wait(3)
+    assert _eventually(lambda: _bridge_tasks(srv) == 0)
+
+
+def test_http2_connection_stays_while_a_reply_is_still_being_sent(
+    replies_server: tuple[TlsHttp3Server, Path, _Replies], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(transport, "TCP_IDLE_S", 0.5)
+    srv, cert, _replies = replies_server
+    client = _H2Client(srv.port, cert, "/drip")
+    with client.sock:
+        client.read_until_over()
+    assert (client.body, client.ended) == (45, True)
+
+
+class _HeldH3Client(_H3Client):
+    """An HTTP/3 client that can stop taking datagrams, so it acknowledges nothing."""
+
+    held: list[tuple[bytes, tuple[str, int]]] | None = None
+
+    @override
+    def datagram_received(self, data: bytes | str, addr: tuple[str, int]) -> None:
+        assert isinstance(data, bytes)
+        if self.held is None:
+            super().datagram_received(data, addr)
+        else:
+            self.held.append((data, addr))
+
+    @override
+    def quic_event_received(self, event: QuicEvent) -> None:
+        if isinstance(event, StreamReset):
+            self._headers[event.stream_id] = {":reset": str(event.error_code)}
+            self._finish(event.stream_id)
+        super().quic_event_received(event)
+
+    def release(self) -> None:
+        held, self.held = self.held or [], None
+        for data, addr in held:
+            super().datagram_received(data, addr)
+
+    def cancel_download(self) -> None:
+        self._quic.stop_stream(0, ErrorCode.H3_REQUEST_CANCELLED)
+        self.transmit()
+
+
+async def _h3_stall(replies: _Replies) -> None:
+    """Wait until the handler can write no more."""
+    deadline = time.monotonic() + 3
+    written, since = -1, time.monotonic()
+    while time.monotonic() < deadline and time.monotonic() - since < 0.3:
+        await asyncio.sleep(0.05)
+        if replies.written != written:
+            written, since = replies.written, time.monotonic()
+
+
+def _h3_connect(port: int, certfile: Path) -> AbstractAsyncContextManager[QuicConnectionProtocol]:
+    cfg = QuicConfiguration(is_client=True, alpn_protocols=list(H3_ALPN))
+    cfg.load_verify_locations(cafile=str(certfile))
+    return quic_connect("127.0.0.1", port, configuration=cfg, create_protocol=_HeldH3Client)
+
+
+def test_http3_slow_reader_gets_a_large_body_whole_with_bounded_buffers(
+    replies_server: tuple[TlsHttp3Server, Path, _Replies],
+) -> None:
+    srv, cert, replies = replies_server
+
+    async def exercise() -> tuple[dict[str, str], bytes]:
+        async with _h3_connect(srv.port, cert) as client:
+            assert isinstance(client, _HeldH3Client)
+            client.held = []
+            download = asyncio.create_task(
+                client.request("GET", f"127.0.0.1:{srv.port}", f"/big/{H3_BIG}")
+            )
+            await _h3_stall(replies)
+            assert replies.written < HELD_AT_MOST
+            client.release()
+            return await download
+
+    headers, body = asyncio.run(exercise())
+    assert headers[":status"] == "200"
+    assert len(body) == H3_BIG
+
+
+@pytest.mark.parametrize("path", ["/chunked", "/short"])
+def test_http3_resets_a_reply_cut_short(
+    replies_server: tuple[TlsHttp3Server, Path, _Replies], path: str
+) -> None:
+    srv, cert, _replies = replies_server
+
+    async def exercise() -> dict[str, str]:
+        async with _h3_connect(srv.port, cert) as client:
+            assert isinstance(client, _HeldH3Client)
+            headers, _ = await client.request("GET", f"127.0.0.1:{srv.port}", path)
+            return headers
+
+    assert asyncio.run(exercise()) == {":reset": str(int(ErrorCode.H3_INTERNAL_ERROR))}
+
+
+def test_http3_cancelled_download_leaves_nothing_waiting(
+    replies_server: tuple[TlsHttp3Server, Path, _Replies],
+) -> None:
+    srv, cert, replies = replies_server
+
+    async def exercise() -> None:
+        async with _h3_connect(srv.port, cert) as client:
+            assert isinstance(client, _HeldH3Client)
+            client.held = []
+            download = asyncio.create_task(
+                client.request("GET", f"127.0.0.1:{srv.port}", f"/big/{H3_BIG}")
+            )
+            await _h3_stall(replies)
+            assert not replies.released.is_set()
+            client.cancel_download()
+            assert await asyncio.to_thread(replies.released.wait, 3)
+            assert await asyncio.to_thread(_eventually, lambda: _bridge_tasks(srv) == 0)
+            download.cancel()
+
+    asyncio.run(exercise())
