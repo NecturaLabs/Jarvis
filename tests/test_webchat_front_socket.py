@@ -456,7 +456,9 @@ def test_large_calls_at_once_take_little_more_memory_than_one_by_one(
         statuses = [ws.receive(timeout_s=40)["status"] for ws in sockets]
     assert set(statuses) <= {200, 409}
     assert 200 in statuses
-    assert peak(rust.side) - before < 48
+    # A call is there up to three times while it is sent on: as it came, read, and as it goes. One
+    # more than before is 48 MiB, and what the allocator keeps. All at once they take 160 more.
+    assert peak(rust.side) - before < 64
 
 
 def test_a_client_that_takes_nothing_holds_nobody_up(pairs: tuple[Pair, Pair]) -> None:

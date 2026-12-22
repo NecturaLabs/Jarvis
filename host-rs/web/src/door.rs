@@ -12,10 +12,7 @@ use tokio::{
 use crate::{
     api::{
         self, Api, Content, Halt, Said,
-        gateway::{
-            self,
-            chat::{self, Chat},
-        },
+        gateway::{self, Opened, chat},
         room::Place,
     },
     files::Files,
@@ -218,18 +215,18 @@ impl Door {
         Answered::Reply(self.reply(wanted, said))
     }
 
-    /// Lets a computer have a chat socket, or says why not.
-    pub async fn chat(&self, wanted: &Wanted, told: &mut Told) -> Result<Chat, Answered> {
+    /// Lets a computer have a WebSocket, or says why not.
+    pub async fn open(&self, wanted: &Wanted, told: &mut Told) -> Result<Opened, Answered> {
         let (Some(api), Some(_)) = (&self.api, &wanted.call) else {
             return Err(Answered::HandOn);
         };
         let request = told.named(wanted).0.to_owned();
-        let (chat, account) = api.open_chat(wanted, request).await;
+        let (opened, account) = api.open(wanted, request).await;
         told.account = account;
-        match chat {
-            Ok(chat) => {
+        match opened {
+            Ok(opened) => {
                 told.sending(wanted, StatusCode::SWITCHING_PROTOCOLS);
-                Ok(chat)
+                Ok(opened)
             }
             Err(Ok(said)) => {
                 told.answered(wanted, said.status);
@@ -438,7 +435,7 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
     }
     let first = |name: &str| all(name).first().map(|value| latin1(value));
     let mut upgrade = None;
-    if path == gateway::CHAT {
+    if gateway::is_socket(path) {
         upgrade = socket::accept(|name| first(name).filter(|_| all(name).len() == 1));
         // A page has an origin, and only the client of this repository asks without one. The Python
         // server tells the others so.
@@ -625,7 +622,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_clean_handshake_of_a_computer_opens_a_chat_socket() {
+    fn only_a_clean_handshake_of_a_computer_opens_a_socket() {
         let (hello, files) = site();
         let look = |target: &str, headers: &str| {
             let head = format!("GET {target} HTTP/1.1\r\nHost: chat.test\r\n{headers}\r\n");
@@ -648,6 +645,18 @@ mod tests {
             assert_eq!(look(gateway::CHAT, &headers), Look::HandOn, "{more}");
         }
         assert_eq!(look(gateway::CHAT, ""), Look::HandOn);
+        for path in ["listen", "wake-listen"] {
+            let path = format!("/gateway/v1/{path}?request=1");
+            let Look::Own(wanted) = look(&path, good) else {
+                panic!("it is one, too");
+            };
+            let call = wanted.call.unwrap();
+            assert_eq!(
+                (call.query.as_str(), call.upgrade),
+                ("request=1", accept.clone())
+            );
+            assert_eq!(look(&path, ""), Look::HandOn);
+        }
         assert_eq!(look("/gateway/v1/chat/ws?a", good), Look::HandOn);
         let Look::Own(wanted) = look("/", good) else {
             panic!("a page has no socket");

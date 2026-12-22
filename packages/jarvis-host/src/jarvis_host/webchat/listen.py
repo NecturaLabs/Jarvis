@@ -23,6 +23,7 @@ from wsproto.events import BytesMessage, CloseConnection, Message, Ping, TextMes
 from wsproto.frame_protocol import CloseReason
 from wsproto.utilities import ProtocolError, generate_accept_token
 
+from jarvis import contract
 from jarvis_host.audioerror import HearingError
 from jarvis_host.webchat.speech import MAX_HEARD_S, SpeechBusyError, SpeechError
 from jarvis_host.webchat.weblog import speech_timed
@@ -39,13 +40,16 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-IDLE_S = 10.0  # a page that sends nothing for this long is gone
+LIMITS = contract.LIMITS["listen"]
+IDLE_S: float = LIMITS["idle_s"]  # a page that sends nothing for this long is gone
 POLL_S = 0.2
 WRITE_S = 10.0
-LATE_S = 60.0  # a dictation may stay open this much longer than its sound lasts
-CHECK_S = 1.0  # how often the person's sign-in is checked again
-MAX_TEXT = 1024
+LATE_S: float = LIMITS["late_s"]  # a dictation may stay open this much longer than its sound lasts
+CHECK_S: float = LIMITS["check_s"]  # how often the person's sign-in is checked again
+MAX_TEXT: int = LIMITS["text_bytes"]
 KEY_BYTES = 16
+BUSY = HTTPStatus.TOO_MANY_REQUESTS, "Jarvis is already listening to you."
+DOWN = HTTPStatus.SERVICE_UNAVAILABLE, "Jarvis can't listen live here."
 
 
 class GoneError(Exception):
@@ -223,9 +227,9 @@ def serve(
         ):
             _converse(Link(sock, token), dictation, listener)
     except SpeechBusyError:
-        return HTTPStatus.TOO_MANY_REQUESTS, "Jarvis is already listening to you."
+        return BUSY
     except SpeechError:
-        return HTTPStatus.SERVICE_UNAVAILABLE, "Jarvis can't listen live here."
+        return DOWN
     return None
 
 
@@ -272,11 +276,15 @@ def finish(link: Link, listener: Listener | WakeListener, dictation: Listening) 
 
 def could_not_hear(link: Link, listener: Listener | WakeListener, why: Exception) -> None:
     """Tell the page that nothing came of its recording."""
+    link.send("error", error=not_heard(listener.speech, why))
+
+
+def not_heard(speech: Speech, why: Exception) -> str:
+    """Return what is said when nothing came of a recording."""
     log.warning("a dictation could not be finished: %s", why)
-    error = "Jarvis couldn't make out that recording."
     if isinstance(why, HearingError):
-        error = listener.speech.not_heard()[1]
-    link.send("error", error=error)
+        return speech.not_heard()[1]
+    return "Jarvis couldn't make out that recording."
 
 
 def _until_stopped(link: Link, dictation: Listening, alive: Callable[[], bool]) -> Iterator[None]:

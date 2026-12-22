@@ -56,6 +56,7 @@
     "terms": "Accept the terms of use in the web chat first, then try again.",
     "paused": "The owner paused this account for now.",
     "no_call": "Send a chat completion.",
+    "no_words": "Send non-empty text of at most {most} chars.",
     "no_socket": "No chat socket is available.",
     "running": "Another call from this account is still running.",
     "busy": "The server is busy. Try again shortly.",

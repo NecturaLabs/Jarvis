@@ -963,7 +963,7 @@ def test_an_upgrade_given_up_dispatches_nothing_and_frees_its_place(
         slow.setattr(Handler, "do_GET", late)
         with pytest.raises(TimeoutError):
             served.computer().chat(timeout_s=0.1)
-        assert asked.is_set()
+        assert asked.wait(timeout=3)
         release.set()
         assert done.wait(timeout=3)
     assert not served.strata.sent

@@ -38,6 +38,7 @@ Holds Jarvis Web's address in front of the Python server
 | `api/gateway/` | What a signed-in computer may ask with its access token, and why it is refused |
 | `socket.rs` | WebSocket frames: messages in, texts out |
 | `api/gateway/chat.rs` | The terminal client's chat socket: many model calls on one connection, and how one is cancelled |
+| `api/gateway/voice.rs` | The terminal client's voice: dictation, listening for the wake word, and speech. The models are asked over `link::Talk` |
 | `api/gateway/trust.rs` | Which certificate a model server on another machine may show |
 | `api/gateway/calls.rs`, `messages.rs`, `model.rs` | A computer's model calls: the wait for a turn, what goes to the model server and what that cost |
 | `workspace/` | What is done to those files: lists and previews, changes, and downloads as they are or as a zip |

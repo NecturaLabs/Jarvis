@@ -16,9 +16,10 @@ from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
 
+from jarvis import contract
 from jarvis_host.webchat import gateway_workspace, listen, wake_listen, workspace_api
 from jarvis_host.webchat.coldstore import opus_from_wav
-from jarvis_host.webchat.gateway import bearer
+from jarvis_host.webchat.gateway import TEXTS, bearer
 from jarvis_host.webchat.speech import (
     MAX_SPOKEN_CHARS,
     OPUS,
@@ -47,7 +48,46 @@ SPEECH_ROUTE: Final = "/gateway/v1/speech"
 GET_ROUTES: Final = frozenset({VAD_MODEL_ROUTE, WAKE_INFO_ROUTE})
 WS_ROUTES: Final = frozenset({WAKE_LISTEN_ROUTE, LISTEN_ROUTE})
 POST_ROUTES: Final = frozenset({SPEECH_ROUTE})
-MAX_SPEECH_BODY: Final = 16_384
+MAX_SPEECH_BODY: Final[int] = contract.LIMITS["speech"]["request_bytes"]
+_NONE: Final = "Speech is not available on this server."
+
+
+def wake_info(speech: Speech | None) -> workspace_api.Answer:
+    """Say whether a wake word can be listened for here, and how the client finds speech."""
+    if speech is None:
+        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, _NONE)
+    return workspace_api.Answer(HTTPStatus.OK, speech.wake_info())
+
+
+def vad_model(speech: Speech | None) -> workspace_api.Answer:
+    """Give the public model that finds speech, once its bytes are the ones they must be."""
+    if speech is None:
+        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, _NONE)
+    loaded = speech.vad_model_bytes()
+    if loaded is None:
+        return workspace_api.Answer.error(
+            HTTPStatus.NOT_FOUND, "Silero VAD model is not installed on this server."
+        )
+    raw, digest = loaded
+    return workspace_api.Answer(
+        HTTPStatus.OK,
+        data=raw,
+        mime="application/octet-stream",
+        name="silero_vad.onnx",
+        extra=(("ETag", f'"{digest}"'), ("X-Content-SHA256", digest)),
+    )
+
+
+def with_voice(speech: Speech | None) -> Speech | workspace_api.Answer:
+    """Return `speech` when a voice is installed here, or what is said without one.
+
+    A voice whose process restarts is asked: it comes back, or the answer is that it is down.
+    """
+    if speech is not None and (speech.can_speak() or speech.has_voice()):
+        return speech
+    return workspace_api.Answer.error(
+        HTTPStatus.NOT_FOUND, "Speech synthesis is not available on this server."
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,27 +118,10 @@ class VoiceGateway:
         auth = gateway_workspace.authenticate(self.devices, headers, standing)
         if isinstance(auth, workspace_api.Answer):
             return auth
-        speech = self.chat.speech
-        if speech is None:
-            return workspace_api.Answer.error(
-                HTTPStatus.NOT_FOUND, "Speech is not available on this server."
-            )
         if path == WAKE_INFO_ROUTE:
-            return workspace_api.Answer(HTTPStatus.OK, speech.wake_info())
+            return wake_info(self.chat.speech)
         if path == VAD_MODEL_ROUTE:
-            loaded = speech.vad_model_bytes()
-            if loaded is None:
-                return workspace_api.Answer.error(
-                    HTTPStatus.NOT_FOUND, "Silero VAD model is not installed on this server."
-                )
-            raw, digest = loaded
-            return workspace_api.Answer(
-                HTTPStatus.OK,
-                data=raw,
-                mime="application/octet-stream",
-                name="silero_vad.onnx",
-                extra=(("ETag", f'"{digest}"'), ("X-Content-SHA256", digest)),
-            )
+            return vad_model(self.chat.speech)
         return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "No such route.")
 
     def serve_ws(
@@ -115,9 +138,7 @@ class VoiceGateway:
             return auth
         speech = self.chat.speech
         if speech is None:
-            return workspace_api.Answer.error(
-                HTTPStatus.NOT_FOUND, "Speech is not available on this server."
-            )
+            return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, _NONE)
         root = self.root / "profiles" / auth
         alive = self._alive_checker(headers, auth, standing)
         if path == WAKE_LISTEN_ROUTE:
@@ -145,21 +166,19 @@ class VoiceGateway:
             return auth
         if path != SPEECH_ROUTE:
             return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "No such route.")
-        speech = self.chat.speech
-        # A voice whose process restarts is asked: it comes back, or the answer is that it is down.
-        if speech is None or not (speech.can_speak() or speech.has_voice()):
-            return workspace_api.Answer.error(
-                HTTPStatus.NOT_FOUND, "Speech synthesis is not available on this server."
-            )
+        speech = with_voice(self.chat.speech)
+        if isinstance(speech, workspace_api.Answer):
+            return speech
         request = _speech_request(read_body)
         if isinstance(request, workspace_api.Answer):
             return request
         text, want_opus = request
         root = self.root / "profiles" / auth
-        return _synthesize(speech, root, text, want_opus=want_opus)
+        return spoken(speech, root, text, want_opus=want_opus)
 
 
-def _synthesize(speech: Speech, root: Path, text: str, *, want_opus: bool) -> workspace_api.Answer:
+def spoken(speech: Speech, root: Path, text: str, *, want_opus: bool) -> workspace_api.Answer:
+    """Speak `text` in the voice an account chose."""
     try:
         wav = speech.say(root, "", text.strip())
     except SpeechBusyError:
@@ -186,7 +205,7 @@ def _speech_request(read_body: Callable[[int], bytes]) -> tuple[str, bool] | wor
     text = body.get("text")
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_SPOKEN_CHARS:
         return workspace_api.Answer.error(
-            HTTPStatus.BAD_REQUEST, f"Send non-empty text of at most {MAX_SPOKEN_CHARS} chars."
+            HTTPStatus.BAD_REQUEST, TEXTS["no_words"].format(most=MAX_SPOKEN_CHARS)
         )
     fmt = body.get("format", "wav")
     want_opus = fmt == "opus"

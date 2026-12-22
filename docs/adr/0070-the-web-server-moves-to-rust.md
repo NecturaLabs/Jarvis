@@ -105,6 +105,14 @@ to compare the two halves in use. Option 4 adds a program to install and configu
     reads, and between two words. The socket is ready for the next call at once.
   - WebSocket frames are read and written in `socket.rs`, without a library. The ones there are hand over a message
     when all of it has come, and here its bytes must count before that. No extension is offered.
+- The program also answers the terminal client's voice: dictation, listening for the wake word, and speech. It
+  holds the WebSockets, keeps their times, cuts sound into frames and checks the sign-in every second.
+  - The speech models stay in Python. The program asks for one dictation, one wake word detector or one spoken text
+    with a socket, and talks over it in the format of the speech process (ADR 0069), so that it can later ask
+    that process itself.
+  - The Python server still gives each account one dictation and one detector, because the page's own go through it.
+    They are free again before the client hears that a dictation is over.
+  - The sound of a dictation waits in the client's socket while earlier sound is worked on, as before.
 - During maintenance the program turns the same people away in the same words. It looks for the site's
   `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client

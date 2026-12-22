@@ -38,6 +38,7 @@ from jarvis_host import hostprogram
 from jarvis_host.hostprogram import END_S, START_S, end
 from jarvis_host.webchat import (
     devices,
+    front_speech,
     maintenance,
     run_control,
     steps,
@@ -74,7 +75,7 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/web/src/link.rs.
-PROTOCOL: Final = 8
+PROTOCOL: Final = 10
 NAME: Final = "jarvis-web"
 BUILT = hostprogram.BUILT / NAME
 REQUEST: Final = b"request"  # what comes with the socket of one
@@ -305,6 +306,8 @@ ANSWERS: Final[dict[str, Callable[[Site, dict[str, object]], object]]] = {
     "workspace": _workspace,
     "holds": lambda site, question: site.chat.holds(str(question["profile"])),
     "drop_queues": _drop_queues,
+    "wake_info": front_speech.wake_info,
+    "voice": front_speech.voice,
 }
 
 # What it may ask with a socket: something kept for it until that closes.
@@ -312,6 +315,10 @@ HOLDS: Final[dict[str, Callable[[Site, dict[str, object], socket.socket], None]]
     "workspace_change": _lend,
     "large_download": _large_download,
     "model_turn": _model_turn,
+    "dictation": front_speech.dictation,
+    "wake_ear": front_speech.wake_ear,
+    "vad_model": front_speech.vad_model,
+    "speak": front_speech.speak,
 }
 
 

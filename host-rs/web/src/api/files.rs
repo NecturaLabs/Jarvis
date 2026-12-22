@@ -604,17 +604,8 @@ pub(super) fn shown(asked: &Asked<'_>, said: Said) -> Said {
     }
 }
 
-/// Begins to send a download, read on a thread of its own as fast as the client takes it.
-fn sent(found: Download, is_zip: bool, places: (Option<Held>, OwnedSemaphorePermit)) -> Said {
-    static ODD: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"[^\p{L}\p{N}._-]").ok());
-    let name = ODD.as_ref().map_or_else(String::new, |odd| {
-        odd.replace_all(&found.name, "_").into_owned()
-    });
-    let name = match name.trim_matches(['.', '_']) {
-        "" if is_zip => "workspace.zip",
-        "" => "file",
-        name => name,
-    };
+/// The header that names a file to save, whatever script its name is in.
+pub(super) fn attachment(name: &str) -> (&'static str, String) {
     let plain: String = name
         .chars()
         .map(|letter| if letter.is_ascii() { letter } else { '_' })
@@ -627,6 +618,21 @@ fn sent(found: Download, is_zip: bool, places: (Option<Held>, OwnedSemaphorePerm
             quoted.push_str(&format!("%{byte:02X}"));
         }
     }
+    let both = format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{quoted}");
+    ("Content-Disposition", both)
+}
+
+/// Begins to send a download, read on a thread of its own as fast as the client takes it.
+fn sent(found: Download, is_zip: bool, places: (Option<Held>, OwnedSemaphorePermit)) -> Said {
+    static ODD: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"[^\p{L}\p{N}._-]").ok());
+    let name = ODD.as_ref().map_or_else(String::new, |odd| {
+        odd.replace_all(&found.name, "_").into_owned()
+    });
+    let name = match name.trim_matches(['.', '_']) {
+        "" if is_zip => "workspace.zip",
+        "" => "file",
+        name => name,
+    };
     let size = (!is_zip).then(|| found.size.try_into().unwrap_or_default());
     let (pieces, taken) = mpsc::channel(1);
     spawn_blocking(move || {
@@ -649,10 +655,7 @@ fn sent(found: Download, is_zip: bool, places: (Option<Held>, OwnedSemaphorePerm
         }
         .to_owned(),
         body: Content::Pieces { size, taken },
-        extra: vec![(
-            "Content-Disposition",
-            format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{quoted}"),
-        )],
+        extra: vec![attachment(name)],
         sign_in: None,
     }
 }

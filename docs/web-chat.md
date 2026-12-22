@@ -248,6 +248,7 @@ The same device credentials protect the following routes under `/gateway/v1/`.
   The `wake-listen` WebSocket accepts speech bursts and switches to dictation after a match.
   The `listen` WebSocket accepts push-to-talk audio directly. `speech` takes reply text
   and returns audio in the profile's voice.
+  An account has one dictation and one `wake-listen` socket at a time, its pages counted too.
 
 ### Artifacts and read-only sharing
 
