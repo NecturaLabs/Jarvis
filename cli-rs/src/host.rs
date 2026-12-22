@@ -580,6 +580,7 @@ pub mod tests {
             outside,
             reviewed: false,
             automatic: false,
+            early: false,
         };
         let go = AtomicBool::new(false);
         for (why, end) in ENDS {
@@ -645,6 +646,7 @@ pub mod tests {
                 outside: &[],
                 reviewed: false,
                 automatic: false,
+                early: false,
             };
             let mut asked = 0;
             rt.host.execute(call, &go, &mut |_| {

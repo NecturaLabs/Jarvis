@@ -62,10 +62,18 @@
     "discord": "Enter a numeric Discord user ID."
   },
   "request": {
-    "note": "(Jarvis's note, not the owner's words, while you work on this request:)",
+    "added": "(The user adds, while you work on this request:)",
+    "note": "(Jarvis's note, not the user's words, while you work on this request:)",
+    "heard_more": "(More was heard in PC audio, while you work on this request:)",
     "heard": "This much of what you said was heard before it was spoken over, and nothing after it:",
     "heard_none": "Nothing of the answer you were giving was heard before it was spoken over.",
-    "words_first": "Not run: words were said to you before this call started. Read them below, then decide whether to make it."
+    "looked_enough": "That is as much looking up as one spoken answer takes, so no more look-ups or actions. Answer now from what you found, and say plainly what you could not find.",
+    "words_first": "Not run: words were said to you before this call started. Read them below, then decide whether to make it.",
+    "no_such_tool": "Not run: there is no tool with that name. Use one of the tools offered.",
+    "repeated": "Not run: this exact call was already made in this request. Use its result above.",
+    "no_more_calls": "Not run: this request already took as many actions as one may. Report unfinished work.",
+    "unlooked": "System check: your reply says whether a program is open or running, but nothing in this request looked. Do now what the user asked for, or look with a tool before you say it. The user has not seen your last reply, so give your answer in full.",
+    "asked_first": "System check: you asked what the user meant without doing anything. Their words may be misheard: if this conversation makes one meaning likely, do that now with its tool, without quoting what you heard. Ask only if none is likely, or if it would stop, close or delete something. The user has not seen your last reply."
   },
   "question": {
     "own_answer": "Describe what you want instead…"

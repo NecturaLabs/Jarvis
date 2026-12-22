@@ -48,8 +48,8 @@ pub struct Since {
     pub finished: HashMap<String, Value>,
     /// The call whose approval was still open. It did not run, so the user is asked again.
     pub waiting: Option<String>,
-    /// Everything the user added while the request ran, in order.
-    pub steers: Vec<String>,
+    /// Everything that was added while the request ran, in order.
+    pub steers: Vec<Steer>,
     /// What was said aloud since the checkpoint.
     pub said: Vec<String>,
 }
@@ -77,13 +77,17 @@ fn lasting(progress: &Progress) -> usize {
 }
 /// Whether everything in the user's place is a note of the engine or one of the words the user
 /// added, each where the window says it is.
-fn own_notes(progress: &Progress, asked: &str) -> bool {
+fn own_notes(progress: &Progress, asked: &str, said: bool) -> bool {
     let window = &progress.state.window;
     let work = progress
         .messages
         .get(WORK_BEGINS..lasting(progress))
         .unwrap_or_default();
-    let steers: Vec<_> = progress.steers.iter().map(|text| steered(text)).collect();
+    let steers: Vec<_> = progress
+        .steers
+        .iter()
+        .map(|text| steered(text, said))
+        .collect();
     let known = |message: &Value| match message["role"].as_str() {
         Some("user") => {
             let text = message["content"].as_str();
@@ -203,7 +207,11 @@ impl<H: Host> Runtime<H> {
         shorten(work);
         saved["rejected"] = Value::Null;
         // The tasks in it are the model's words, which no later process could tell from others.
-        let steers: Vec<_> = progress.steers.iter().map(|text| steered(text)).collect();
+        let steers: Vec<_> = progress
+            .steers
+            .iter()
+            .map(|text| steered(text, self.abilities.speaks))
+            .collect();
         for message in saved["messages"].as_array_mut().into_iter().flatten() {
             if steers.contains(message) {
                 continue; // The user can quote it.
@@ -219,8 +227,11 @@ impl<H: Host> Runtime<H> {
         }
         // A later process would not know another note as the engine's.
         debug_assert!(
-            serde_json::from_value(saved.clone())
-                .is_ok_and(|saved| own_notes(&saved, &read_as(&progress.messages))),
+            serde_json::from_value(saved.clone()).is_ok_and(|saved| own_notes(
+                &saved,
+                &read_as(&progress.messages),
+                self.abilities.speaks
+            )),
             "{saved}"
         );
         let state = &progress.state;
@@ -267,17 +278,21 @@ impl<H: Host> Runtime<H> {
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<String> {
+        let mut overheard = asked.overheard.is_some();
+        let mut steers = since.steers;
+        steers.retain(|steer| steer.joins(&mut overheard));
         let mut added = String::new();
-        for steer in &since.steers {
-            added.push_str(&format!("\n{steer}"));
+        for steer in &steers {
+            added.push_str(&format!("\n{}", notes::kept(steer, &self.abilities.person)));
         }
         self.begin_turn(asked.typed);
+        self.attached(&asked);
         let read = if asked.submission.pictures.is_empty() {
             with(asked.input.to_owned(), asked.beside)
         } else {
             String::new()
         };
-        let saved = match self.readable(snapshot, &since.steers, &read) {
+        let saved = match self.readable(snapshot, &steers, &read) {
             Ok(saved) => saved,
             Err(why) => {
                 let words = format!("{}{added}", asked.input);
@@ -298,24 +313,27 @@ impl<H: Host> Runtime<H> {
         let mut progress = saved.progress;
         progress.state.given = self.given.clone();
         progress.guard.given = self.given.clone();
+        progress.guard.status.clone_from(&self.abilities.status);
         progress.speech.said(since.said);
         if since.waiting.is_some() && progress.running == since.waiting {
             progress.running = None;
         }
-        let (held, late) = since.steers.split_at(progress.steers.len());
+        let late = steers.split_off(progress.steers.len());
         progress.intent_words = asked.typed.to_owned();
-        for steer in held {
-            self.host.user_words(steer);
-            progress.intent_words.push_str(&format!("\n{steer}"));
+        let read = std::mem::take(&mut progress.state.outside);
+        progress.state.outside = asked.references.to_vec();
+        progress.state.overheard = asked.overheard.is_some();
+        progress.state.heard = asked.overheard.unwrap_or_default().to_vec();
+        for steer in &steers {
+            self.count(&mut progress, steer);
         }
+        progress.state.outside.extend(read);
         // A call the model made before these gains nothing from them. The chat keeps them in any
         // case, as the request may end before the model reads them.
-        self.late = late.iter().cloned().map(Steer::from).collect();
+        self.late = late;
         progress.request = format!("{}{added}", asked.input);
         progress.state.interactive_auto = self.interactive_auto();
         progress.given = asked.references.len();
-        let read = std::mem::take(&mut progress.state.outside);
-        progress.state.outside = asked.references.iter().cloned().chain(read).collect();
         if progress.state.outside_cut {
             // Even when nothing of it is left, the request did read some.
             progress.state.outside.push(String::new());
@@ -364,7 +382,7 @@ impl<H: Host> Runtime<H> {
     fn readable(
         &self,
         snapshot: Value,
-        steers: &[String],
+        steers: &[Steer],
         asked: &str,
     ) -> std::result::Result<Snapshot<Progress>, &'static str> {
         if snapshot["version"] != VERSION {
@@ -388,10 +406,20 @@ impl<H: Host> Runtime<H> {
             return Err("it ran with another mode or effort");
         }
         // Only the program around the engine knows what the user really wrote.
-        if !steers.starts_with(&progress.steers) {
+        let same = |(a, b): (&Steer, &Steer)| {
+            // What was heard of an answer is in no checkpoint. A grant is as good as it is now.
+            let heard = String::new();
+            let granted = b.granted;
+            Steer {
+                heard,
+                granted,
+                ..a.clone()
+            } == *b
+        };
+        if steers.len() < progress.steers.len() || !steers.iter().zip(&progress.steers).all(same) {
             return Err("its state holds words the user did not write");
         }
-        if progress.rejected.is_some() || !own_notes(progress, asked) {
+        if progress.rejected.is_some() || !own_notes(progress, asked, self.abilities.speaks) {
             return Err("its state holds words the user did not write");
         }
         Ok(saved)

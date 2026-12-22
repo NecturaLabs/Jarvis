@@ -1,5 +1,5 @@
 //! What the other program may send. An unknown type or field is an error.
-use jarvis_engine::{Abilities, Settings, given::Definition};
+use jarvis_engine::{Abilities, Origin, Settings, Steer, given::Definition};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::{collections::HashMap, time::Duration};
@@ -72,6 +72,12 @@ pub enum Message {
         #[serde(default)]
         folder: Option<String>,
     },
+    /// The start of a cut call as arguments of its own. Without them it cannot stand alone.
+    CutArgs {
+        request: String,
+        id: String,
+        args: Option<Map<String, Value>>,
+    },
     /// The checkpoint before an action is stored, so the action may begin.
     Saved {
         request: String,
@@ -81,6 +87,8 @@ pub enum Message {
     Heard {
         request: String,
         id: String,
+        /// The words up to where the user stopped it, if they did.
+        stopped_at: Option<String>,
     },
     Approval {
         request: String,
@@ -97,6 +105,19 @@ pub enum Message {
         /// What was heard of the answer they were said over.
         #[serde(default)]
         heard: String,
+        /// `user`, `pc_audio` or `own`.
+        #[serde(default)]
+        origin: Origin,
+        #[serde(default)]
+        note: String,
+        #[serde(default)]
+        granted: bool,
+        /// With `own`: what the user said themselves in it.
+        #[serde(default)]
+        typed: String,
+        /// With `own`: it came with text from outside.
+        #[serde(default)]
+        outside: bool,
     },
     Stop {
         request: String,
@@ -142,6 +163,26 @@ pub struct Part {
     pub text: String,
     /// `user`, `own` for the other side's own words, or where the text comes from: one lowercase word.
     pub origin: String,
+    /// With `pc_audio`: whose words these are, as the model reads it before them.
+    #[serde(default)]
+    pub note: String,
+    /// With `pc_audio`: the user lets words heard there name what the request acts on. You still
+    /// decide on every action.
+    #[serde(default)]
+    pub granted: bool,
+}
+
+impl Start {
+    /// Whether the request began with words heard in the computer's own sound and none of the user's.
+    pub fn overheard(&self) -> bool {
+        let from = |origin: &str| self.parts.iter().any(|part| part.origin == origin);
+        from("pc_audio") && !from("user")
+    }
+    /// Whether the user has not taken such a request over since.
+    pub fn still_overheard(&self) -> bool {
+        let mut steers = self.resume.iter().flat_map(|resume| &resume.steers);
+        self.overheard() && !steers.any(|steer| steer.origin == Origin::User)
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -165,6 +206,8 @@ pub struct Notes {
 pub struct Chat {
     pub data: Map<String, Value>,
     pub meta: Map<String, Value>,
+    /// How long nobody has used it, for `limits.forget_after`.
+    pub idle_ms: u64,
 }
 
 #[derive(Deserialize)]
@@ -177,9 +220,9 @@ pub struct Resume {
     /// The `call` of an `approve` that is still unanswered.
     #[serde(default)]
     pub waiting: Option<String>,
-    /// The text of every `steer` sent to this request, in order.
-    #[serde(default)]
-    pub steers: Vec<String>,
+    /// Every `steer` sent to this request, in order. A plain text is the user's.
+    #[serde(default, deserialize_with = "jarvis_engine::steers")]
+    pub steers: Vec<Steer>,
     /// The text of every `say` since the checkpoint and the last `hush`, in order.
     #[serde(default)]
     pub said: Vec<String>,
@@ -198,6 +241,9 @@ pub struct Start {
     /// Only summarize the chat, with what the user wants kept in mind. There are no parts then.
     #[serde(default)]
     pub compact: Option<String>,
+    /// Only have the model read what the next request will begin with. There are no parts then.
+    #[serde(default)]
+    pub prime: bool,
     /// Data URLs.
     #[serde(default)]
     pub pictures: Vec<String>,
@@ -229,6 +275,17 @@ pub struct Start {
     pub timezone: Option<String>,
     #[serde(default)]
     pub resume: Option<Resume>,
+    /// A call that already ran for this request, before the model is asked.
+    #[serde(default)]
+    pub ran: Option<Ran>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ran {
+    pub name: String,
+    pub args: Map<String, Value>,
+    pub result: Map<String, Value>,
 }
 
 /// `Settings` as a message carries it. What is missing keeps the engine's default.
@@ -244,11 +301,16 @@ pub struct Limits {
     max_seconds: Option<u64>,
     max_steps: Option<usize>,
     max_tool_calls: Option<usize>,
+    max_lookups: Option<usize>,
     compact_percent: Option<usize>,
     memory_tokens: Option<usize>,
     keep_work: Option<bool>,
     day_clock: Option<bool>,
     number_format: Option<String>,
+    /// Seconds without a request after which the chat is forgotten, and what text from outside marks
+    /// in it. Never without a number.
+    pub forget_after: u64,
+    pub forget_outside_after: u64,
 }
 impl Limits {
     pub fn settings(self) -> Settings {
@@ -268,6 +330,7 @@ impl Limits {
             max_time: seconds(self.max_seconds, base.max_time),
             max_steps: self.max_steps.unwrap_or(base.max_steps),
             max_tool_calls: self.max_tool_calls.unwrap_or(base.max_tool_calls),
+            max_lookups: self.max_lookups.unwrap_or(base.max_lookups),
             compact_percent: self.compact_percent.unwrap_or(base.compact_percent),
             memory_tokens: self.memory_tokens.or(base.memory_tokens),
             keep_work: self.keep_work.unwrap_or(base.keep_work),

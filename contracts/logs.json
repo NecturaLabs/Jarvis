@@ -46,7 +46,7 @@
       "prompt_tokens", "cached_tokens", "completion_tokens", "tokens", "chars", "before", "after",
       "model_calls", "tool_calls", "summary_calls", "calls", "lookups", "turns", "messages", "steps",
       "step", "part", "attempt", "folded", "kept", "pictures", "todos", "open_tasks", "exit_code",
-      "limit", "ok", "status", "line", "at_line", "dropped"
+      "limit", "ok", "status", "line", "at_line", "dropped", "forgotten"
     ]
   },
   "header": "Jarvis-Request",

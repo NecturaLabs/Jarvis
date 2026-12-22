@@ -2,7 +2,7 @@
 use super::{Other, tools};
 use serde_json::{Value, json};
 
-const FILES: [(&str, &str); 6] = [
+const FILES: [(&str, &str); 11] = [
     (
         "allowance",
         include_str!("../../../../contracts/cases/agent/allowance.json"),
@@ -20,6 +20,22 @@ const FILES: [(&str, &str); 6] = [
         include_str!("../../../../contracts/cases/agent/answers.json"),
     ),
     (
+        "heard",
+        include_str!("../../../../contracts/cases/agent/heard.json"),
+    ),
+    (
+        "effects",
+        include_str!("../../../../contracts/cases/agent/effects.json"),
+    ),
+    (
+        "languages",
+        include_str!("../../../../contracts/cases/agent/languages.json"),
+    ),
+    (
+        "looking",
+        include_str!("../../../../contracts/cases/agent/looking.json"),
+    ),
+    (
         "steering",
         include_str!("../../../../contracts/cases/agent/steering.json"),
     ),
@@ -27,20 +43,25 @@ const FILES: [(&str, &str); 6] = [
         "speech",
         include_str!("../../../../contracts/cases/agent/speech.json"),
     ),
+    (
+        "working",
+        include_str!("../../../../contracts/cases/agent/working.json"),
+    ),
 ];
 
 /// The tools a case can name: what each does and where its words come from.
 fn offer(name: &str) -> Value {
     let (effect, origin) = match name {
-        "look_up" => (false, "web"),
+        "look_up" | "glance" => (false, "web"),
         "read_note" => (false, "file"),
-        "about" => (false, "own"),
-        "save" | "send" => (true, "own"),
+        "about" | "stay_quiet" | "time_now" => (false, "own"),
+        "save" | "send" | "sing" | "open_app" | "pc_power" | "pc_volume" => (true, "own"),
         _ => return tools(&[name], "here")[0].clone(),
     };
     let text = json!({"type":"string","maxLength":2000});
+    let glance = name == "glance";
     json!({"name":name,"runs":"there","definition":{"group":"core","effect":effect,"origin":origin,
-        "verbatim":["text"],"schema":{"type":"function","function":{"name":name,"description":name,
+        "narrated":glance,"concurrent":glance,"by_effect":name.starts_with("pc_"),"verbatim":["text"],"schema":{"type":"function","function":{"name":name,"description":name,
         "parameters":{"type":"object","properties":{"target":text,"text":text},
         "required":["target"],"additionalProperties":false}}}}})
 }
@@ -132,14 +153,25 @@ fn play(other: &mut Other, request: &str, case: &Value) -> Value {
         fields["limits"] = case["limits"].clone();
     }
     let speaks = case["speaks"] == true;
-    if speaks {
-        fields["abilities"] = json!({"channel":"voice","outside":"web","speaks":true});
+    fields["abilities"] = json!({"channel":"voice","outside":"web","speaks":speaks,
+        "hears":case["hears"] == true,"status":case["status"]});
+    // Python writes the note with its words, and decides on every action by its grant.
+    let (heard, granted) = (case["from"] == "pc_audio", case["granted"] == true);
+    let note = if granted {
+        "(Heard from the speakers, under the owner's authority.)"
+    } else {
+        "(Heard from the speakers, not from the owner.)"
+    };
+    if heard {
+        fields["parts"] = json!([{"text":words,"origin":"pc_audio","note":note,"granted":granted}]);
     }
+    let mut may_act = !heard || granted;
     other.start(request, words, fields);
     let mut replies = case["model"].as_array().unwrap().iter();
     let mut results = case["results"].as_array().unwrap().iter();
     let (mut ran, mut read) = (vec![], json!([]));
     let (mut said, mut hushed) = (vec![], false);
+    let (mut lines, mut quiet) = (vec![], false);
     let mut after = Value::Null;
     loop {
         let line = other.find(|line| !matches!(line["type"].as_str(), Some("alive" | "audit")));
@@ -147,6 +179,8 @@ fn play(other: &mut Other, request: &str, case: &Value) -> Value {
             "event" => match line["event"]["type"].as_str().unwrap() {
                 "say" => said.push(line["event"]["text"].clone()),
                 "hush" => hushed = true,
+                "working" => lines.push(line["event"]["line"].clone()),
+                "quiet" => quiet = true,
                 _ => {}
             },
             "model_call" => {
@@ -187,14 +221,30 @@ fn play(other: &mut Other, request: &str, case: &Value) -> Value {
                 other.answer(&line, "model_result", json!({"response":reply}));
             }
             "approve" => {
-                let yes = json!({"hash":line["hash"],"answer":"once"});
+                let answer = if may_act { "once" } else { "deny" };
+                let yes = json!({"hash":line["hash"],"answer":answer});
                 other.answer(&line, "approval", yes);
             }
             "tool_call" => {
                 ran.push(line["name"].clone());
-                let mut result = results.next().expect("a result for each run").clone();
+                let all = case["results"].as_array().unwrap();
+                let mut named = all
+                    .iter()
+                    .filter(|row| row["for"].is_string() && row["for"] == line["args"]["target"]);
+                let named = named.next();
+                let result = named.or_else(|| results.next());
+                let mut result = result.expect("a result for each run").clone();
                 if let Some(words) = result["steer"].as_str() {
-                    other.say(json!({"type":"steer","request":request,"id":"s1","text":words}));
+                    let mut steer = json!({"type":"steer","request":request,
+                        "id":format!("s{}", 10 + ran.len()),"text":words});
+                    if result["origin"] == "pc_audio" {
+                        steer["origin"] = json!("pc_audio");
+                        steer["note"] = json!(note);
+                        steer["granted"] = json!(granted);
+                    } else {
+                        may_act = true;
+                    }
+                    other.say(steer);
                 }
                 if result["stop"] == true {
                     other.say(json!({"type":"stop","request":request}));
@@ -204,7 +254,13 @@ fn play(other: &mut Other, request: &str, case: &Value) -> Value {
                         result[key] = json!(usual);
                     }
                 }
-                let kept = ["text", "ok", "started", "uncertain"];
+                if result["quiet"] == true {
+                    // What the model reads when the silence has to be broken.
+                    result["quiet"] = json!(
+                        "Not run: another action in this request failed. Tell the owner in a few words."
+                    );
+                }
+                let kept = ["text", "ok", "started", "uncertain", "sound", "quiet"];
                 result
                     .as_object_mut()
                     .unwrap()
@@ -219,7 +275,7 @@ fn play(other: &mut Other, request: &str, case: &Value) -> Value {
                 return json!({"ran":ran,"refused":refused,"answer":line["reply"],
                     "outcome":line["outcome"],"outside":line["turn"]["outside"] == "web",
                     "kept":line["turn"]["request"],"reply":line["turn"]["reply"],
-                    "said":said,"hushed":hushed,"read":read});
+                    "said":said,"hushed":hushed,"lines":lines,"quiet":quiet,"read":read});
             }
             "heard_out" => {
                 if after.is_object() {
@@ -259,6 +315,27 @@ fn missed(expected: &Value, got: &Value) -> Vec<String> {
                     .iter()
                     .map(|text| text.as_str().unwrap());
                 { wanted }.all(|want| texts.iter().any(|text| text.contains(want)))
+            }
+            "order" => {
+                let rows = got["read"].as_array().unwrap().iter();
+                let results = rows.filter(|row| row["role"] == "tool");
+                want.as_array()
+                    .unwrap()
+                    .iter()
+                    .zip(results)
+                    .all(|(want, row)| {
+                        row["content"]
+                            .as_str()
+                            .unwrap()
+                            .contains(want.as_str().unwrap())
+                    })
+            }
+            "untold" => {
+                let read = got["read"].to_string();
+                let kept = want.as_array().unwrap();
+                !kept
+                    .iter()
+                    .any(|text| read.contains(text.as_str().unwrap()))
             }
             _ => &got[key] == want,
         };

@@ -15,18 +15,16 @@ for Refused, `UncertainOutcomeError`, `OperationStoppedError`) with the reason a
 the agent adds the prefix. Text the agent writes itself goes through `line`.
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
+
+from jarvis import contract
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-REFUSED = "Refused"
-FAILED = "Failed"
-NOT_RUN = "Not run"
-UNCERTAIN = "Uncertain"
-STOPPED = "Stopped"
+PREFIXES: Final = tuple(contract.REPLIES["failed_call"])
+REFUSED, FAILED, NOT_RUN, UNCERTAIN, STOPPED = PREFIXES
 QUIET = "Quiet"  # not a failure: the request ends in silence (`stay_quiet`)
-PREFIXES = (REFUSED, FAILED, NOT_RUN, UNCERTAIN, STOPPED)
 
 # The next steps a failed result may end with, one at a time.
 TELL_OWNER = "Tell the owner in a few words."

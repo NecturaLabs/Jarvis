@@ -17,11 +17,14 @@ from jarvis.operations import (
     Operation,
     Registry,
     Result,
+    Sound,
     UncertainOutcomeError,
 )
 from jarvis.policy import Origin
+from jarvis.speechlang import STATUS_LINES
 from jarvis.todos import TodoList
 from jarvis.todos import operation as todo_operation
+from jarvis_host.session import Session
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -32,10 +35,15 @@ FOLDER = Path("contracts/cases/agent")
 FILES = (
     "allowance.json",
     "answers.json",
+    "effects.json",
+    "heard.json",
+    "languages.json",
+    "looking.json",
     "refusals.json",
     "repeats.json",
     "speech.json",
     "steering.json",
+    "working.json",
 )
 CASES = [
     pytest.param(case, id=f"{name}: {case['name']}")
@@ -49,6 +57,13 @@ TOOLS = {
     "about": (False, Origin.TOOL_STATUS),
     "save": (True, Origin.TOOL_STATUS),
     "send": (True, Origin.TOOL_STATUS),
+    "glance": (False, Origin.WEB),
+    "sing": (True, Origin.TOOL_STATUS),
+    "stay_quiet": (False, Origin.TOOL_STATUS),
+    "open_app": (True, Origin.TOOL_STATUS),
+    "pc_power": (True, Origin.TOOL_STATUS),
+    "pc_volume": (True, Origin.TOOL_STATUS),
+    "time_now": (False, Origin.TOOL_STATUS),
 }
 
 
@@ -71,8 +86,9 @@ def _deltas(message: Json) -> Iterator[Delta]:
 class Played:
     """One case, with its scripted model and tools and what came of it."""
 
-    def __init__(self, case: Json) -> None:
+    def __init__(self, case: Json, folder: Path) -> None:
         super().__init__()
+        self.case = case
         self.replies = iter(case["model"])
         self.results = iter(case["results"])
         self.numbers = count()
@@ -87,9 +103,22 @@ class Played:
             offered.append(todo_operation(TodoList()))
         limits = Limits(**case.get("limits", {}))
         registry = Registry([*offered, no_action_operation()])
-        self.agent = Agent(self, registry, "system", AuditLog(None), {}, limits=limits)
+        self.agent = Agent(
+            self,
+            registry,
+            "system",
+            AuditLog(None),
+            {},
+            limits=limits,
+            pc_audio_source="the speakers",
+            audio_authorized=lambda _at: bool(case.get("granted")),
+            language=lambda: "es" if "status" in case else "",
+            shared=Session(folder / "chat.json", "voice") if case.get("hears") else None,
+        )
         self.said: list[str] = []
         self.hushed = False
+        self.lines: list[str] = []
+        self.quiet = False
         hooks = Hooks(
             steer=self._steer,
             cancelled=lambda: self.stopped,
@@ -97,8 +126,12 @@ class Played:
             hush=self._hush,
             steering=lambda: bool(self.steers) and bool(case.get("speaks")),
             until_heard=self._until_heard,
+            narrate=lambda line: self.lines.append(line) is None,
+            quiet=self._stay_quiet,
+            play=lambda _sound: None,
         )
-        self.answer = self.agent.handle(case["request"], hooks)
+        origin = Origin(case.get("from", Origin.OWNER_SPEECH))
+        self.answer = self.agent.handle(case["request"], hooks, origin)
 
     def _until_heard(self) -> bool:
         after, self.after = self.after, None
@@ -113,19 +146,33 @@ class Played:
     def _hush(self) -> None:
         self.hushed = True
 
+    def _stay_quiet(self) -> None:
+        self.quiet = True
+
     def _tool(self, name: str) -> Operation:
         acts, origin = TOOLS[name]
 
-        def run(_args: Json) -> Result:
+        def run(args: Json) -> Result:
             self.ran.append(name)
-            result = next(self.results)
-            self.steers += [Steer(result["steer"])] if "steer" in result else []
+            # Look-ups side by side run in no order, so their results say whose they are.
+            named = [r for r in self.case["results"] if r.get("for") == args["target"]]
+            result = named[0] if named else next(self.results)
+            if "steer" in result:
+                whose = Origin(result.get("origin", Origin.OWNER_SPEECH))
+                self.steers.append(Steer(result["steer"], whose))
             self.stopped |= result.get("stop", False)
             if result.get("uncertain"):
                 raise UncertainOutcomeError(result["text"])
             ok = result.get("ok", True)
             acted = not ok and result.get("started", True)
-            return Result(result["text"], origin, ok=ok, acted=acted)
+            return Result(
+                result["text"],
+                origin,
+                ok=ok,
+                acted=acted,
+                quiet=result.get("quiet", False),
+                sound=Sound(b"", 8000) if result.get("sound") else None,
+            )
 
         text = {"type": "string", "maxLength": 2000}
         parameters = {
@@ -135,7 +182,14 @@ class Played:
             "additionalProperties": False,
         }
         return Operation(
-            name, name, parameters, run, side_effect=acts, verbatim=frozenset({"text"})
+            name,
+            name,
+            parameters,
+            run,
+            side_effect=acts,
+            verbatim=frozenset({"text"}),
+            narrated=name == "glance",
+            concurrent=name == "glance",
         )
 
     def chat(
@@ -212,10 +266,12 @@ class Played:
             "reply": turn.reply.removesuffix(STOPPED).strip() if turn else "",
             "said": self.said,
             "hushed": self.hushed,
+            "lines": self.lines,
+            "quiet": self.quiet,
             "outcome": "stopped" if stopped else "completed",
         }
         # The reasons of a refusal are the engine's own words. What did not run is in `ran`.
-        unknown = expected.keys() - got.keys() - {"refused", "unsaid", "tells"}
+        unknown = expected.keys() - got.keys() - {"refused", "unsaid", "tells", "untold", "order"}
         assert not unknown, unknown
         wrong = [
             f"{key}: wanted {want!r}, got {got[key]!r}"
@@ -229,14 +285,26 @@ class Played:
             for want in expected.get("tells", [])
             if not any(want in text for text in texts)
         ]
+        results = [str(m["content"]) for m in self.read if m["role"] == "tool"]
+        wrong += [
+            f"wanted {want!r} in {text!r}"
+            for want, text in zip(expected.get("order", []), results, strict=False)
+            if want not in text
+        ]
+        wrong += [
+            f"the model read {kept!r}"
+            for kept in expected.get("untold", [])
+            if any(kept in text for text in texts)
+        ]
         return wrong
 
 
 @pytest.mark.parametrize("case", CASES)
-def test_a_shared_request_ends_as_agreed(case: Json) -> None:
+def test_a_shared_request_ends_as_agreed(case: Json, tmp_path: Path) -> None:
     """Hold the Python agent to the shared answer, or to the one it is known to give instead."""
     expected = case["expect"] | case.get("python", {}).get("expect", {})
-    assert not Played(case).missed(expected)
+    assert case.get("status", STATUS_LINES["es"]) == STATUS_LINES["es"]
+    assert not Played(case, tmp_path).missed(expected)
 
 
 def test_every_shared_request_is_run() -> None:
