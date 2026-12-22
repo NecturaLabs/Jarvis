@@ -74,6 +74,14 @@ class Described:
                 self.kept.popitem(last=False)
 
 
+def _marks(file: Path, name: str) -> list[list[object]]:
+    try:
+        found = file.lstat()
+    except FileNotFoundError:  # it was only there for a moment
+        return []
+    return [[name, found.st_mtime_ns, found.st_size]] if stat.S_ISREG(found.st_mode) else []
+
+
 def fingerprint(profile: Path, setup: Mapping[str, object]) -> str:
     """Return a mark that changes with the day, the server's settings and the profile's files."""
     marks: list[object] = [profile.name, datetime.now().astimezone().date().isoformat()]
@@ -84,11 +92,8 @@ def fingerprint(profile: Path, setup: Mapping[str, object]) -> str:
             held(profile, profile / part, make=False) as at,
         ):
             for file in sorted(at.rglob("*") if below else at.iterdir()):
-                found = file.lstat()
-                if file.suffix in {".jsonl", ".lock", ".log"} or not stat.S_ISREG(found.st_mode):
-                    continue
-                name = f"{part}/{file.relative_to(at)}"
-                marks.append([name, found.st_mtime_ns, found.st_size])
+                if file.suffix not in {".jsonl", ".lock", ".log"}:
+                    marks += _marks(file, f"{part}/{file.relative_to(at)}")
     return sha256(json.dumps(marks, sort_keys=True, default=str).encode()).hexdigest()
 
 

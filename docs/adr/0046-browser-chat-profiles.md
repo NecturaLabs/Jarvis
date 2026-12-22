@@ -59,9 +59,10 @@ off in the web chat too. The worker still has no access to the desktop or its cr
 The worker had its whole profile mounted writable, and the server works on the same files outside
 the sandbox. A worker that was taken over could leave a link there and have the server read, change
 or delete another account's files, or the owner's. Now the worker sees only `home/`, `data/`,
-`config/` and `state/`, so not its profile's chats, and the folders below them that the server works
-in are mounts of their own, which cannot be renamed or replaced from inside. The server refuses a
-link in every path it opens in a profile (`webchat/profilefiles.py`).
+`config/` and `state/`, so not its profile's chats, and the folders with its settings, memories,
+transcripts and checks are mounts of their own, which cannot be renamed or replaced from inside. The
+server refuses a link in every path it opens in a profile, and holds open any other folder there
+while it works in it (`webchat/profilefiles.py`).
 
 Opening each folder without following a link and working through the descriptor was considered as
 the only measure. SQLite works out a database's real path by itself, so it would not hold there,

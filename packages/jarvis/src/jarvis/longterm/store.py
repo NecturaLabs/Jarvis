@@ -497,7 +497,13 @@ class MemoryStore:
             yield None
             return
         timeout = LOCK_WAIT_S if wait is None else wait
-        db = sqlite3.connect(self._path, timeout=timeout, isolation_level=None)
+        # `mode=rw` makes no file: at this name there may by now be a link to where none is yet.
+        uri = f"{self._path.absolute().as_uri()}?mode=rw"
+        try:
+            db = sqlite3.connect(uri, timeout=timeout, isolation_level=None, uri=True)
+        except sqlite3.Error as exc:
+            msg = f"the memory file could not be opened ({exc})"
+            raise StoreError(msg) from exc
         try:
             db.execute("PRAGMA trusted_schema = OFF")
             db.execute("PRAGMA schema_version")  # SQLite opens the file to read its header

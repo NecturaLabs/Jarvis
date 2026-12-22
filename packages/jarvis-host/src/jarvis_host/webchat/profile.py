@@ -17,6 +17,7 @@ from jarvis_host.spotify.rustspotify import save_callback
 from jarvis_host.webchat.auth import MAX_OAUTH_CODE, TOKEN, AuthError
 from jarvis_host.webchat.profilefiles import checked, held
 
+NOT_DISCONNECTED = "Could not disconnect Spotify. Try again."
 MAX_NAME = config.MAX_PERSONA_NAME
 MAX_PERSONALITY = config.MAX_PERSONALITY
 

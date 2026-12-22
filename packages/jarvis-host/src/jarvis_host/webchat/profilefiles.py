@@ -50,6 +50,10 @@ class LinkError(WorkspaceError, OSError):
     """A part of a path in a profile is a link, or no folder: nothing is done there."""
 
 
+class RefusedError(sqlite3.OperationalError):
+    """A profile's database is not opened: something else is at its place."""
+
+
 def open_folder(profile: Path, folder: Path, *, make: bool = True) -> int:
     """Open a folder of a profile without following a link; the caller closes the descriptor.
 
@@ -122,7 +126,7 @@ def database(file: Path, timeout: float) -> sqlite3.Connection:
     opening it: closing a descriptor of it would drop the locks SQLite holds on it in this process.
 
     Raises:
-        sqlite3.OperationalError: a link or something else is there, or it cannot be opened.
+        RefusedError: a link or something else is there, or it cannot be opened.
     """
     real = file.parent.resolve() / file.name
     try:
@@ -131,15 +135,15 @@ def database(file: Path, timeout: float) -> sqlite3.Connection:
         regular = stat.S_ISREG(real.lstat().st_mode)
     except OSError as exc:
         msg = "a web profile's database cannot be made or read"
-        raise sqlite3.OperationalError(msg) from exc
+        raise RefusedError(msg) from exc
     if not regular:
         msg = "a web profile's database is a link, or no file"
-        raise sqlite3.OperationalError(msg)
+        raise RefusedError(msg)
     db = sqlite3.connect(f"{real.as_uri()}?mode=rw", timeout=timeout, uri=True)
     # SQLite follows a link while it works out the full path, and none when it opens that path or
     # the journals beside it. So the path it worked out must be the one that was meant.
     if db.execute("PRAGMA database_list").fetchone()[2] != str(real):
         db.close()
         msg = "a web profile's database became a link"
-        raise sqlite3.OperationalError(msg)
+        raise RefusedError(msg)
     return db
