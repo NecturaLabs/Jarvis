@@ -19,8 +19,14 @@ a `Host` to `agent::Runtime::new` and an `Interaction` to each `turn`. The trait
 `Settings` holds the limits for a request. `Host::active` says whether the sign-in, the folder's
 trust and the saved chat still hold. The engine asks before each step and every tool.
 
-`Runtime::new` also takes the channel. An `editor` request has limits on steps, calls and time.
-Only an `interactive` chat can save notes.
+`Runtime::new` also takes `Abilities`: what a request may do besides its tools, such as save notes,
+ask a question or go past the limits, and what the program can show. All are off by default. No rule
+depends on the name of a channel.
+
+With the ability `drafts` an answer is shown while it is written, as far as the checks on its claims
+let it through. With `checkpoints` the engine hands `Store::checkpoint` its state at each step and
+around each action, and `Runtime::resume` goes on from it in another process. An action that was
+running is reported to the model as unknown, never repeated.
 
 ## Checks on both sides
 
@@ -45,9 +51,12 @@ trusted process returns.
   makes it.
 - `agent/prompt.rs` builds the instructions from its own rules and the opening text in
   `../contracts/catalog.json`, which also holds the tool descriptions.
+- `agent/begin.rs` prepares a new or resumed request. `agent/checkpoint.rs` saves and reads its state.
 - `agent/window.rs` fits a request in the window. `agent/summary.rs` replaces older work with notes.
 - `claims.rs` compares what an answer says was done with what the tools reported.
+- `../secrets` recognizes a command that carries a password. The engine masks it and the local tools refuse it.
 
 `cli-rs/src/host.rs` implements `Host` for the client. `interactive.rs`, `acp.rs` and `main.rs`
-beside it each implement `Interaction`. The client's tests run it against a scripted gateway. The
+beside it each implement `Interaction`. The program [`jarvis-engine`](../process/README.md) offers
+the engine to programs not written in Rust. The client's tests run it against a scripted gateway. The
 engine's own tests need no client: run `cargo test --locked -p jarvis-engine` in `cli-rs/`.

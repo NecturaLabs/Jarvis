@@ -35,6 +35,7 @@ Paths are relative to either Python package.
 
 - The terminal client is `cli-rs/`, a separate Rust program ([its README](../cli-rs/README.md),
   [ADR 0065](adr/0065-native-client.md)). Its agent is the crate [`cli-rs/engine/`](../cli-rs/engine/README.md).
+  [`cli-rs/process/`](../cli-rs/process/README.md) runs it for other programs ([ADR 0068](adr/0068-the-engine-is-a-process.md)). None does yet.
   Nothing here is part of either.
 - `client/` holds the web chat's document tools: `document_tools.py`, `documents.py`, `document_create.py`,
   `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists the web lookups a gateway accepts.

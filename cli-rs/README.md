@@ -42,7 +42,8 @@ Start in a disposable project and profile. With a configured gateway, interactiv
 CLI carry over.
 
 The [engine](engine/README.md) carries out each request and asks the client for
-everything outside it. The [terminal](terminal/README.md) keeps chat on a temporary screen and
+everything outside it. The host will use it through [`jarvis-engine`](process/README.md), a separate program
+that is not in the client. The [terminal](terminal/README.md) keeps chat on a temporary screen and
 prints the transcript on exit. A line-based reader is also available.
 The [local tools](local/README.md) apply the project's
 permissions before reading or changing files. Document tools write a new
