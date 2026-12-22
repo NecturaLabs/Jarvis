@@ -55,6 +55,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 LOST: Final = "I lost track of that request, so ask me again."
+LATE_S: Final = 5.0  # past a request's time, for the engine to end it by itself
 LOST_AFTER: Final = "Then I lost track of the rest."  # after an action: asking again repeats it
 
 
@@ -76,7 +77,7 @@ class EngineAgent(EngineTold):
 
     @override
     def _converse(self, hooks: Hooks, turn: TurnState) -> str:
-        if turn.foreign:
+        if turn.foreign or turn.pc_words:  # the engine knows no words of another than the owner
             return super()._converse(hooks, turn)
         if hooks.cancelled():
             turn.stopped = True
@@ -89,18 +90,34 @@ class EngineAgent(EngineTold):
         if not self._free(hooks, turn):
             return stopped_words(turn, hooks) if turn.stopped else out_of_time(turn)
         work = Work(turn, hooks, self._conversation())
+        request = EngineRequest(self.engine.line, self._side(work), hooks, cold=turn.cold)
         try:
-            request = EngineRequest(self.engine.line, self._side(work), hooks, cold=turn.cold)
             finish = request.run(self._start(work))
         except EngineLostError:
             log.error("the engine was lost during a request")  # ruff: ignore[logging-error-instead-of-exception] - the audit has it
-            turn.failed = True
             self._audit.record("engine_lost")
-            return after_acting(turn, LOST_AFTER if turn.succeeded or turn.uncertain else LOST)
+            return self._lost(turn, hooks, late=request.late)
         finally:
             self._busy.release()
             turn.cues.settle()
-        return "" if turn.switch else self._ended(finish, work)
+        if turn.switch:
+            return ""
+        reply = self._ended(finish, work)
+        return self._lost(turn, hooks, late=True) if request.late else reply
+
+    @staticmethod
+    def _lost(turn: TurnState, hooks: Hooks, *, late: bool) -> str:
+        """Say what became of a request that the engine did not end, or not in time."""
+        if turn.switch:
+            return ""  # it is answered again in the mode it asked for
+        if hooks.cancelled():
+            turn.stopped = True
+            return stopped_words(turn, hooks)
+        if late:
+            turn.stopped = False
+            return out_of_time(turn)
+        turn.failed = True
+        return after_acting(turn, LOST_AFTER if turn.succeeded or turn.uncertain else LOST)
 
     def _free(self, hooks: Hooks, turn: TurnState) -> bool:
         """Take the engine once it is done reading ahead, or return that the request ended first."""
@@ -173,7 +190,11 @@ class EngineAgent(EngineTold):
             steered=partial(self._steered, work),
             noticed=partial(self._take_notice, work.turn),
             heard_out=partial(self._heard_out, work),
+            overdue=partial(self._overdue, work.turn),
         )
+
+    def _overdue(self, turn: TurnState) -> bool:
+        return self._clock() - turn.started > turn.limit_s + LATE_S
 
     # What the engine asks for
 

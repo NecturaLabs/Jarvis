@@ -12,7 +12,7 @@ from jarvis.agent.constants import (
 )
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import NOTED, Conversation, plain_words, view_of
-from jarvis.policy import Origin
+from jarvis.policy import Origin, Verdict, decide
 from jarvis.speechlang import STATUS_LINES
 from jarvis.toolgroups import CORE_NAME, USE_TOOLS
 from jarvis_host import enginelink
@@ -42,6 +42,7 @@ class Work:
     hooks: Hooks
     sent: tuple[Conversation, list[Turn]]  # the conversation the engine was given
     shown: list[tuple[str, str, object]] = field(default_factory=list[tuple[str, str, object]])
+    here: list[str] = field(default_factory=list[str])  # calls decided here, still to be told of
     cut: str = ""  # the tool whose cut call runs next on the part that arrived
     answers: int = 0  # how often the model answered
     said: list[str] = field(default_factory=list[str])  # of the answer being written
@@ -182,11 +183,16 @@ class EngineGiven(Agent):
                 continue
             if name == NO_ACTION and not self._reply_allowed():
                 continue  # switched off: the model answers in words
+            if name in _ENGINES_OWN and not self._may_run(op):
+                continue  # the engine would answer it by itself
             offer: dict[str, object] = {"name": name, "runs": "there"}
             if name not in _ENGINES_OWN:
                 offer["definition"] = self._definition(op, schema)
             tools.append(offer)
         return tools
+
+    def _may_run(self, op: Operation) -> bool:
+        return decide(op, op.name, self._overrides).verdict is Verdict.RUN
 
     def _definition(self, op: Operation, schema: Mapping[str, object]) -> dict[str, object]:
         group = self._registry.group_for(op.name) if self._routed else None

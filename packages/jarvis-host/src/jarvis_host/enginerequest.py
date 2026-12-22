@@ -13,7 +13,7 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from jarvis.agent.constants import NOT_RUN_STEERED
 from jarvis.agent.hooks import Steer
@@ -42,6 +42,30 @@ STEERED: Final = {
     "started": False,
 }
 STOPPING_S: Final = 5.0  # for the engine to end a stopped request: it gives a tool two seconds
+SILENT_S: Final = 30.0  # without a word from the engine, which says every ten seconds that it lives
+# What each message holds that is read here, and as what: one that does not is no engine's.
+_HOLDS: Final[Mapping[str, Mapping[str, type | tuple[type, ...]]]] = {
+    "model_call": {"id": str, "body": dict, "timeout_ms": (int, float)},
+    "tool_call": {"id": str, "name": str, "args": dict},
+    "cancel": {"id": str},
+    "cut_call": {"id": str, "name": str, "arguments": str},
+    "heard_out": {"id": str},
+    "steered": {"ids": list},
+    "event": {"event": dict},
+    "audit": {"event": dict},
+    "approve": {"id": str, "hash": str},
+    "finish": {"outcome": str},
+}
+_EVENT_HOLDS: Final[Mapping[str, Mapping[str, type | tuple[type, ...]]]] = {
+    "say": {"text": str},
+    "thinking": {"text": str},
+    "working": {"name": str, "line": str},
+    "call": {"id": str, "name": str, "args": object},
+    "result": {"id": str, "name": str, "ok": bool, "text": str},
+    "context": {"used": int},
+    "compacted": {"before": int, "after": int},
+    "plan": {"entries": list},
+}
 
 
 @dataclass(slots=True)
@@ -72,7 +96,8 @@ class Side:
     what the engine tells, and `audit` keeps a decision of its own. `steered` notes words that join
     the request and returns them, or "" when they may not, and `noticed` says whether a note of
     Jarvis's own joins it. `heard_out` is told how long the answer
-    was waited for, and whether the request goes on for words said over it.
+    was waited for, and whether the request goes on for words said over it. `overdue` says that the
+    request's time is over for good, which the engine should have seen by itself.
     """
 
     ask: Callable[
@@ -86,6 +111,7 @@ class Side:
     steered: Callable[[Steer], str] = lambda _steer: ""
     noticed: Callable[[Notice], bool] = lambda _notice: False
     heard_out: Callable[..., None] = _nothing
+    overdue: Callable[[], bool] = lambda: False
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,39 +150,85 @@ class EngineRequest:
     _heard: bool = False  # the answer was heard: what is said now is another request
     _stopping: float | None = None  # when it was told to stop
     _told: float = 0.0  # when the engine last heard that the model loads
+    _last: float = 0.0  # when the engine last said something
+    _over: bool = False  # the engine works on it no more
+    late: bool = False  # the engine let the request's time pass
 
     def run(self, start: Mapping[str, object]) -> dict[str, Any]:
         """Send `start` and answer what the engine asks until it ends the request.
 
+        A tool that still runs then is waited for, and what it did is kept (`Side.ran`).
+
         Raises:
-            EngineLostError: the engine ended, or did not stop when it was told to.
+            EngineLostError: the engine ended, hangs, did not stop when it was told to, or said
+                something that makes no sense.
         """
         self.line = self.engine()
-        self._send("start", **start)
+        self._last = time.monotonic()
         try:
-            while True:
-                try:
-                    said = self.line.said.get(timeout=LOOK_S)
-                except queue.Empty:
-                    said = {}
-                if said is None:
-                    self.line.said.put(None)  # for whoever asks next
-                    raise EngineLostError
-                self._look()
-                if isinstance(said, _Done):
-                    if said.request == self.id:
-                        said.tell()
-                elif said.get("request") == self.id:
-                    if said["type"] == "finish":
-                        if self._unread and self._stopping is None:
-                            log.warning("words said over a request came as it failed")
-                        return said
-                    self._answer(said)
+            self._send("start", **start)
+            return self._until_finished()
+        except EngineLostError:
+            self.line.cut()  # whatever it still does of this request reaches no other
+            raise
         finally:
+            self._over = True
             if self._model is not None:
                 self._model.stopped.set()
+            self._settle()
+
+    def _until_finished(self) -> dict[str, Any]:
+        while True:
+            said = self._next()
+            self._look()
+            if isinstance(said, _Done):
+                if said.request == self.id:
+                    said.tell()
+            elif said.get("request") == self.id:
+                if said["type"] == "finish":
+                    if self._unread and self._stopping is None:
+                        log.warning("words said over a request came as it failed")
+                    return said
+                self._answer(said)
+
+    def _next(self) -> Any:  # ruff: ignore[any-type] - a message, or what a thread left
+        """Return what comes next, or {} when it is time to look at what the owner did.
+
+        Raises:
+            EngineLostError: the engine ended, hangs, or said something that makes no sense.
+        """
+        try:
+            said = self.line.said.get(timeout=LOOK_S)
+        except queue.Empty:
+            if time.monotonic() - self._last > SILENT_S:
+                log.error("the engine says nothing any more")  # ruff: ignore[logging-error-instead-of-exception] - nothing was sent
+                raise EngineLostError from None
+            return {}
+        if said is None:
+            self.line.said.put(None)  # for whoever asks next
+            raise EngineLostError
+        if isinstance(said, _Done):
+            return said
+        self._last = time.monotonic()
+        if not _sound(said):
+            log.error("the engine said something that makes no sense")
+            raise EngineLostError
+        return said
+
+    def _settle(self) -> None:
+        """Wait for the tools that still run, as an action has no second answer to who asked."""
+        ended = False
+        while self._running:
+            said = self.line.said.get()
+            ended = ended or said is None
+            if isinstance(said, _Done) and said.request == self.id:
+                said.tell()
+        if ended:
+            self.line.said.put(None)  # for whoever asks next
 
     def _send(self, kind: str, **fields: object) -> None:
+        if self._over:
+            return
         self.line.send({"type": kind, "request": self.id, **fields})
 
     def stop(self) -> None:
@@ -173,10 +245,14 @@ class EngineRequest:
         """
         if self._stopping is not None:
             if time.monotonic() - self._stopping > STOPPING_S:
-                self.line.cut()
                 raise EngineLostError
             return
         if self.hooks.cancelled():  # waits while words said over the answer are heard out
+            self.stop()
+            return
+        if not self._running and self.side.overdue():
+            log.error("the engine let the time of a request pass")
+            self.late = True
             self.stop()
             return
         # A tool at work looks for words that wait, such as a song being made, which then stops.
@@ -302,6 +378,8 @@ class EngineRequest:
 
     def _ran(self, call: ToolCall) -> None:
         result = self.side.ran(call)
+        if self._over:
+            return
         if result is None:
             self.stop()
         else:
@@ -329,3 +407,25 @@ class EngineRequest:
         else:
             kind, said = "model_result", {"response": enginelink.completion(answer)}
         self._later(lambda: self._send(kind, id=call.id, **said))
+
+
+def _sound(said: object) -> bool:
+    """Whether a message of the engine holds what is read of it. One of a new kind may come."""
+    if not isinstance(said, dict):
+        return False
+    message = cast("dict[str, object]", said)
+    if not isinstance(message.get("type"), str) or not _holds(message, _HOLDS):
+        return False
+    kind, inner = message["type"], obj(message.get("event"))
+    if kind == "event":
+        return isinstance(inner.get("type"), str) and _holds(inner, _EVENT_HOLDS)
+    if kind == "audit":
+        return isinstance(inner.get("event"), str)
+    return kind != "finish" or isinstance(message.get("reply", ""), str)
+
+
+def _holds(
+    said: Mapping[str, object], kinds: Mapping[str, Mapping[str, type | tuple[type, ...]]]
+) -> bool:
+    wants = kinds.get(str(said["type"]), {})
+    return all(key in said and isinstance(said[key], kind) for key, kind in wants.items())

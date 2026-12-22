@@ -14,9 +14,12 @@ from jarvis.agent.constants import (
 from jarvis.agent.hooks import CallShown
 from jarvis.failures import MAX_AUDIT_TEXT, audit_args
 from jarvis.jsonutil import obj, objs
+from jarvis.operations import OperationError
 from jarvis.policy import Origin, decide
 from jarvis.toolgroups import USE_TOOLS
+from jarvis_host import enginelink
 from jarvis_host.enginecalls import EngineCalls
+from jarvis_host.engineprogram import EngineLostError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -74,8 +77,11 @@ class EngineTold(EngineCalls):
 
     def _plan_told(self, work: Work, event: Mapping[str, Any]) -> None:
         work.turn.idle = 0  # the list changed: the request is going somewhere
-        if (op := self._registry.get("todo_write")) is not None:
-            op.run({"todos": [_row(entry) for entry in objs(event["entries"])]})
+        if (op := self._registry.get("todo_write")) is not None and self._may_run(op):
+            try:
+                op.run({"todos": [_row(entry) for entry in objs(event["entries"])]})
+            except OperationError as exc:  # the engine takes no such list from the model
+                raise EngineLostError from exc
 
     def _compacted(self, work: Work, event: Mapping[str, Any]) -> None:
         """Keep that the engine summarized the request's work, or could not."""
@@ -133,6 +139,9 @@ class EngineTold(EngineCalls):
 
     def _answered_itself(self, work: Work, event: Mapping[str, Any]) -> None:
         """Keep the result of a call the engine answered without asking: refused, or its own."""
+        if event["id"] in work.here:  # decided here, where `_ran_there` kept it
+            work.here.remove(event["id"])
+            return
         row = next((row for row in work.shown if row[0] == event["id"]), None)
         refused = row is None and event.get("outcome") == "blocked"
         if row is not None:
@@ -182,6 +191,9 @@ class EngineTold(EngineCalls):
             self._audit.record("tool_repeated", op=name, args=audit_args(op, obj(args)))
         elif reason == "limit":
             self._audit.record("tool_budget", limit=self._limits.max_tool_calls)
+        elif reason == "denied" and not self._may_run(op):  # so the engine was not told of it
+            reason = decide(op, name, self._overrides).reason
+            self._audit.record("tool_denied", op=name, reason=reason)
         elif reason == "denied":
             group = self._registry.group_for(name)
             self._audit.record("tool_not_offered", op=name, group=group or "none")
@@ -215,8 +227,10 @@ class EngineTold(EngineCalls):
             work.goes_on = True
             before, begins = work.shows
             work.shows = (before + work.raw[begins:], 0) if begins >= 0 else work.shows
+        elif (made := enginelink.decision(event)) is not None:
+            self._audit.record(made[0], **made[1])
         else:
-            self._audit.record(name, **{key: event[key] for key in event if key != "event"})
+            log.warning("the engine told of a decision that is not its own")
 
     def _steered(self, work: Work, steer: Steer) -> str:
         """Note the owner's words said over the request; PC audio's never steer it (ADR 0008)."""

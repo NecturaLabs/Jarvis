@@ -11,6 +11,7 @@ from jarvis.agent.constants import (
     CANT_SEE,
     MAX_LOOK_UPS_KEPT,
     MIN_CALL_S,
+    NO_ACTION,
     QUIET_OVERRULED,
     SEEN_NEXT,
     SWITCH_MODEL,
@@ -39,6 +40,11 @@ if TYPE_CHECKING:
 SHOWN: Final = "(In this order: {names}.)"  # the pictures, which the engine shows without names
 ANY: Final = 1_000_000  # look-ups of a request without a limit on them
 _NOT_LOOK_UPS = frozenset({THINK_HARDER, SWITCH_MODEL, "stay_quiet"})
+_STOPPED: Final = Result("Stopped: Jarvis is shutting down.", ok=False, category="cancelled")
+_NO_MORE_CALLS: Final = Result(TEXTS["request"]["no_more_calls"], ok=False)
+_NO_TIME: Final = Result(
+    "Not run: this request ran out of time. Report unfinished work.", ok=False, category="timeout"
+)
 _NOT_OFFERED: Final = Result(TEXTS["request"]["no_such_tool"], ok=False)
 
 
@@ -49,7 +55,11 @@ class EngineCalls(EngineGiven):
         """Decide a call as `CallGate` does. The engine counted it and checked its arguments."""
         turn, hooks = work.turn, work.hooks
         call = self._as_call(asked)
-        asked.call = str(call["id"]) or self._shown_id(work, asked)
+        asked.call = self._shown_id(work, asked) or asked.call
+        work.here.append(asked.call)
+        if (over := self._over_limits(asked.name, turn, hooks)) is not None:
+            asked.outcome = (self._registry.get(asked.name), over)
+            return None
         if asked.name == SWITCH_MODEL and (refused := self._no_switch(call, turn)) is not None:
             asked.outcome = (None, refused)
             return None
@@ -61,9 +71,24 @@ class EngineCalls(EngineGiven):
             self._tell_slow(hooks, turn, ready.op.name)
 
         def run() -> None:
+            if hooks.cancelled():  # stopped while it was decided or made ready
+                asked.outcome = (ready, _STOPPED)
+                return
             asked.outcome = (ready, self._checks.run_counted(ready.op, ready.args, ready.digest))
 
         return run
+
+    def _over_limits(self, name: str, turn: TurnState, hooks: Hooks) -> Result | None:
+        """Hold the request to its limits here too, whatever the engine counted (`_admit`)."""
+        if hooks.cancelled():
+            return _STOPPED
+        if name == NO_ACTION:
+            return None
+        turn.calls += 1
+        if turn.calls > self._call_cap(turn):
+            self._audit.record("tool_budget", limit=self._limits.max_tool_calls)
+            return _NO_MORE_CALLS
+        return _NO_TIME if self._clock() - turn.started > turn.limit_s else None
 
     def _decided_there(
         self, call: dict[str, Any], hooks: Hooks, turn: TurnState
@@ -100,7 +125,8 @@ class EngineCalls(EngineGiven):
     @staticmethod
     def _shown_id(work: Work, asked: ToolCall) -> str:
         """Return the model's own name for a call, as the engine showed it before asking for it."""
-        found = next((row for row in work.shown if row[1:] == (asked.name, asked.args)), None)
+        same = [row for row in work.shown if row[1:] == (asked.name, asked.args)]
+        found = next((row for row in same if row[0] == asked.call), same[0] if same else None)
         found = found or next((row for row in work.shown if row[1] == asked.name), None)
         if found is None:
             return ""
