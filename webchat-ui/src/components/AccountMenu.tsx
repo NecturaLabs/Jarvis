@@ -64,7 +64,7 @@ export function AccountMenu({ name, role, avatar, items, onSignOut, signOutIcon:
         className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 text-start transition-colors hover:bg-hover aria-expanded:bg-hover">
         {avatar}
         <span className="grid min-w-0 flex-1">
-          <span className="truncate text-[0.8125rem] font-medium text-foreground">{name}</span>
+          <span dir="auto" className="truncate text-left text-[0.8125rem] font-medium text-foreground">{name}</span>
           <span className="truncate text-xs text-muted-foreground">{role}</span>
         </span>
         <Settings className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />

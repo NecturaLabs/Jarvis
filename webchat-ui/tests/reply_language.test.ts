@@ -34,11 +34,18 @@ test("durations read in the language's own units", () => {
   expect(formatDuration(65.4, "en", { tenths: true })).toBe("1m 5s");
   // Hebrew and Arabic spell their units out, joined as the language joins them.
   expect(formatDuration(2.4, "he")).toBe("2.4 שניות");
-  expect(formatDuration(3, "he", { tenths: true })).toBe("3.0 שניות");
+  expect(formatDuration(3, "he", { tenths: true })).toBe("3 שניות");
   expect(formatDuration(260, "he")).toBe("4 דקות ו-20 שניות");
   expect(formatDuration(120, "he")).toBe("שתי דקות");
+  // One is said without its number, and the spelling is the full one.
+  expect(formatDuration(0, "he")).toBe("0 שניות");
+  expect(formatDuration(1.14, "he")).toBe("1.14 שניות");
+  expect(formatDuration(1, "he")).toBe("שנייה");
+  expect(formatDuration(61, "he")).toBe("דקה ושנייה");
+  expect(formatDuration(3725, "he")).toBe("שעה, שתי דקות ו-5 שניות");
+  expect(formatDuration(62, "ar")).toBe("دقيقة وثانيتين");
   expect(formatDuration(260, "ar")).toBe("4 دقائق و20 ثانية");
-  expect(replyLabels("he").doneIn(formatDuration(2.4, "he"))).toBe("הושלם תוך 2.4 שניות");
+  expect(replyLabels("he").doneIn(formatDuration(2.4, "he"))).toBe("לקח 2.4 שניות");
 });
 
 test("a sent time reads like a chat app's: the time today, Yesterday, then the date", () => {

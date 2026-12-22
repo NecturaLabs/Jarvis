@@ -91,7 +91,11 @@ test("a stopped reply is marked Stopped in its footer, after its controls", asyn
   expect(stopped).toContain("Stopped");
   expect(stopped.indexOf('aria-label="Reply actions"')).toBeLessThan(stopped.indexOf("Stopped"));
   // It reads as a fact about the reply, beside its time, and not as another button.
-  expect(stopped).toMatch(/class="reply-metrics [^"]*">(?:(?!<\/div>).)*<span>Stopped<\/span>/);
+  expect(stopped).toMatch(/class="reply-metrics [^"]*">(?:(?!<\/div>).)*<span lang="en" dir="ltr">Stopped<\/span>/);
+  // On a narrow phone the figures after it may be cut, and it may not.
+  const figures = await renderRow({ id: "r", role: "assistant", turn: 0, sent: Date.now(), content: "נעצרתי כאן", stopped: true, timings: { reply_s: 2, tps: 60 } });
+  expect(figures.indexOf("נעצר</span>")).toBeGreaterThan(figures.indexOf("<time"));
+  expect(figures.indexOf("נעצר</span>")).toBeLessThan(figures.indexOf("TPS"));
   // Stopped after steps only: no words to copy, the mark is still there.
   const quiet = await renderRow({ id: "r", role: "assistant", turn: 0, content: "", stopped: true });
   expect(quiet).toContain("Stopped");
@@ -130,7 +134,7 @@ test("the thinking and timing lines read in the reply's language, the request's 
   });
   expect(hebrew).toContain("חשב במשך 1.2 שניות");
   expect(hebrew).toContain('lang="he"');
-  expect(hebrew).toContain("הושלם תוך 2.4 שניות");
+  expect(hebrew).toContain("לקח 2.4 שניות");
   const thinking = await renderRow({ id: "r2", role: "assistant", turn: 1, content: "", streaming: true }, "מה השעה עכשיו?");
   expect(thinking).toContain("חושב…");
   expect(await renderRow({ id: "r3", role: "assistant", turn: 2, content: "", streaming: true }, "What time is it?"))

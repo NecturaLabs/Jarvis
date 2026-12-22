@@ -113,7 +113,7 @@ describe("the todo list", () => {
     { content: "Run the tests", status: "pending" },
   ];
 
-  const line = (html: string) => html.match(/<span class="todo-now">(.*?)<\/span>/)?.[1];
+  const line = (html: string) => html.match(/<span class="todo-now">(.*?)<\/span><span class="todo-name">/)?.[1];
 
   test("says how far it has got and what is being done, in one line", () => {
     const html = renderToStaticMarkup(<TodoList todos={todos} live />);
@@ -132,7 +132,7 @@ describe("the todo list", () => {
 
   test("a run that ended with tasks left shows none of them as being done", () => {
     const html = renderToStaticMarkup(<TodoList todos={todos} />);
-    expect(line(html)).toBe("Unfinished: <bdi>Write the fix</bdi>");
+    expect(line(html)).toBe("<span>Unfinished:</span> <bdi>Write the fix</bdi>");
     expect(html).not.toContain("Writing the fix");
     expect(html).not.toContain("in_progress");
     expect(html).not.toContain("aria-current");

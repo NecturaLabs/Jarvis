@@ -679,7 +679,7 @@ export function ArtifactsView({
                   <ArrowLeft className="size-4" />
                 </Button>
                 <div className="min-w-0">
-                  <h2 className="truncate text-sm font-semibold">
+                  <h2 dir="auto" className="truncate text-left text-sm font-semibold">
                     {selected.share.title || selected.name}
                   </h2>
                   <p className="truncate font-mono text-xs text-muted-foreground">
@@ -1011,8 +1011,8 @@ export function ArtifactsView({
       </section>
       {deleteTarget ? (
         <WorkspaceActionDialog
-          title={`Delete “${deleteTarget.share.title || deleteTarget.name}”?`}
-          description={`The workspace file ${deleteTarget.path} will be permanently deleted and its share link will stop working.${editDirty ? " Unsaved edits will be lost." : ""}`}
+          title={<>Delete “<bdi>{deleteTarget.share.title || deleteTarget.name}</bdi>”?</>}
+          description={<>The workspace file <bdi>{deleteTarget.path}</bdi> will be permanently deleted and its share link will stop working.{editDirty ? " Unsaved edits will be lost." : ""}</>}
           confirmLabel="Delete artifact"
           destructive
           busy={deleting}

@@ -673,6 +673,9 @@
 .step-result::before { content: ""; inline-size: 0.5625rem; block-size: 0.5625rem; margin-block-start: 0.1875rem; margin-inline-start: 0.125rem; border-inline-start: 1px solid var(--strong-rule); border-block-end: 1px solid var(--strong-rule); }
 .step-result > * { grid-column: 2; min-inline-size: 0; overflow-wrap: anywhere; }
 .step-peek { margin: 0; font: inherit; white-space: pre-wrap; color: var(--ink); }
+.step-summary { text-align: left; }
+/* A question and its choices keep the side of their buttons, and each reads in its own direction. */
+fieldset > legend, fieldset > label > span { text-align: left; unicode-bidi: plaintext; }
 .step[data-status="failed"] .step-summary { color: var(--error); }
 .step[data-status="blocked"] .step-summary, .step[data-status="unconfirmed"] .step-summary, .step[data-status="stopped"] .step-summary { color: var(--warn); }
 .step[open] .step-peek, .step[open] .step-more, .step:not([open]) .step-when-open { display: none; }
@@ -741,7 +744,9 @@
 .todo-ring > circle + circle { stroke: var(--ink); stroke-linecap: round; }
 .todo-ring > [data-done] { stroke: var(--ok); }
 .todo-now, .todo-name { flex: 1; min-inline-size: 0; font-weight: 500; }
-.todo-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo-now { display: flex; gap: 0.25rem; white-space: nowrap; }
+/* A box of its own, so a long task loses its end in either direction, never its beginning. */
+.todo-now > bdi { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
 .todo-list[open] .todo-now, .todo-list:not([open]) .todo-name { display: none; }
 .todo-count { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
 .todo-list > ol { display: grid; margin: 0; padding: 0 0.25rem 0.5rem; list-style: none; max-block-size: 14rem; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--strong-rule) transparent; }
@@ -1299,6 +1304,7 @@ main[tabindex="-1"]:focus-visible { outline: none; }
 }
 .app-header h1 {
   flex: 1;
+  text-align: left;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1383,7 +1389,7 @@ main[tabindex="-1"]:focus-visible { outline: none; }
 }
 @media (pointer: coarse) {
   :is(.app-bar-button, .composer-field button, aside button:not([role="checkbox"])),
-  aside nav a, aside > div > a, .reply-prose button {
+  aside nav a, aside > div > a, .reply-prose button:not([role="checkbox"]) {
     min-block-size: 44px;
     min-inline-size: 44px;
   }
@@ -2065,6 +2071,7 @@ fieldset > input.bg-transparent::placeholder { color: var(--muted); opacity: 1; 
 .memory-list > li:first-child { border-top: 0; }
 .memory-text { flex: 1; min-width: 0; font-size: 0.9375rem; line-height: 1.4375rem; overflow-wrap: anywhere; }
 .memory-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.75rem; margin-block-start: 0.125rem; font-size: 0.8125rem; line-height: 1.5rem; color: var(--muted); }
+.memory-text:dir(rtl) + .memory-meta { justify-content: flex-end; }
 .memory-meta button { position: relative; color: inherit; text-decoration: underline; text-decoration-color: var(--strong-rule); text-underline-offset: 3px; }
 .memory-meta button:hover { color: var(--ink); text-decoration-color: currentColor; }
 .memory-forget { display: inline-grid; place-items: center; width: 2rem; height: 2rem; flex: none; margin-block: -0.25rem; border-radius: 0.5rem; color: var(--muted); }

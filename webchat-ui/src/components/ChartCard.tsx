@@ -1186,11 +1186,11 @@ export const ChartCard = React.memo(function ChartCard({
         <div className="flex min-w-0 items-center gap-2">
           <BarChart3 className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
           <div className="min-w-0">
-            <span className="block truncate text-xs font-semibold text-foreground">
+            <span dir="auto" className="block truncate text-xs font-semibold text-foreground">
               {spec.title || "Chart"}
             </span>
             {spec.subtitle ? (
-              <span className="block truncate text-xs text-muted-foreground">
+              <span dir="auto" className="block truncate text-xs text-muted-foreground">
                 {spec.subtitle}
               </span>
             ) : null}

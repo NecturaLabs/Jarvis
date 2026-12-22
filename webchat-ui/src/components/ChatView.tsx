@@ -32,7 +32,8 @@ import {
   MAX_MESSAGE_LEN,
   numberFormat,
 } from "@/lib/api";
-import { detectReplyLanguage, languageDir } from "@/lib/replyLanguage";
+import { detectReplyLanguage, languageDir, replyLabels } from "@/lib/replyLanguage";
+import { BidiText } from "@/components/BidiText";
 import { composerLayout, keepsComposerFocus, wrapsInline } from "@/lib/composerFocus";
 import { ContextDisclosure } from "./StatusDetails";
 import { formatReplyTiming, replyRate, thoughtTiming } from "@/lib/replyTiming";
@@ -350,12 +351,12 @@ export const MessageRow = React.memo(function MessageRow({
           ) : null}
           {msg.content ? (
             <p dir="auto" className="m-0 whitespace-pre-wrap break-words">
-              {msg.content}
+              <BidiText text={msg.content} />
             </p>
           ) : null}
           {msg.steers?.filter((steer) => steer.taken).map((steer, i) => (
             <p key={i} dir="auto" className="m-0 mt-2 whitespace-pre-wrap break-words">
-              {steer.text}
+              <BidiText text={steer.text} />
             </p>
           ))}
         </div>
@@ -381,6 +382,8 @@ export const MessageRow = React.memo(function MessageRow({
   const timing = finished ? formatReplyTiming(msg.timings?.reply_s, msg.timings?.tps, lang) : "";
   const thought = completed && new Date(completed).toDateString() === today ? thoughtTiming(msg.steps, lang) : "";
   const stopped = finished && msg.stopped === true;
+  // What it made is kept, and nothing more is coming. Before the figures, which a narrow phone may cut.
+  const stoppedMark = stopped ? <span lang={lang} dir={languageDir(lang)}>{replyLabels(lang).stopped}</span> : null;
   const settingItems = settings && finished && !stopped ? readSettings(msg.content) : [];
   const questions = onAnswer && finished && !stopped ? questionsFor(msg.content) : [];
   const actions = finished && msg.content.trim() ? {
@@ -433,12 +436,11 @@ export const MessageRow = React.memo(function MessageRow({
               {completed ? (
                 <>
                   <SentTime at={completed} duration={formatReplyTiming(msg.timings?.reply_s, undefined, lang)} />
+                  {stoppedMark}
                   {rate && <span dir="ltr">{rate}</span>}
                 </>
-              ) : timing ? <span lang={lang} dir={languageDir(lang)}>{timing}</span> : null}
+              ) : <>{stoppedMark}{timing && <span lang={lang} dir={languageDir(lang)}>{timing}</span>}</>}
               {thought && <span lang={lang} dir={languageDir(lang)}>{thought}</span>}
-              {/* What it made is kept, and nothing more is coming. */}
-              {stopped && <span>Stopped</span>}
             </span>
           ) : null}
         </div>

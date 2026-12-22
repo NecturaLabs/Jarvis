@@ -1095,6 +1095,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the sidebar before it leaves the page. Leaving the page with an unsaved personality asks first.
 - A todo list you fold in Web stays folded in its own chat only, and one Jarvis clears no longer brings an older list
   back.
+- Web shows Hebrew and Arabic in the right order: a number stays with its unit (`35 °C`, `5.8 kW`), a file name keeps
+  its ending, a question mark its side, and a long title loses its end and not its beginning. Times read naturally
+  in Hebrew (`דקה ושנייה`). Checkboxes in a reply are small again on a phone.
 - Web's copy buttons say when a copy fails. A used-up limit says "Limit reached", and the
   terms link on the sign-in and terms pages is underlined.
 

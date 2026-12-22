@@ -31,7 +31,7 @@ export function Header({ heading, pageActionsRef, inChat, wide, drawerOpen, side
         aria-expanded={drawerOpen} className="app-bar-button">
         <Menu className="size-5" aria-hidden="true" />
       </Button>
-      <h1 title={heading}><bdi>{heading}</bdi></h1>
+      <h1 title={heading} dir="auto">{heading}</h1>
       <div ref={pageActionsRef} className="header-actions" />
       {inChat ? (
         <Button variant="ghost" size="icon" onClick={onOpenOptions} aria-label="Chat options" title="Chat options"

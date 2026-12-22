@@ -335,7 +335,7 @@ export function Sidebar({
                           aria-hidden="true"
                         />
                       ) : null}
-                      <span dir="auto" className="truncate text-start">{chat.title}</span>
+                      <span dir="auto" className="truncate text-left">{chat.title}</span>
                       {isLive ? <span className="sr-only"> (replying)</span> : null}
                       {chat.waiting ? (
                         <span className="ms-auto inline-flex shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground">

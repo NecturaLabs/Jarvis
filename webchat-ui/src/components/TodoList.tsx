@@ -2,6 +2,7 @@ import * as React from "react";
 import { Check, ChevronRight } from "lucide-react";
 import { currentTask, taskWords, todoProgress } from "@/lib/todos";
 import { cn } from "@/lib/utils";
+import { BidiText } from "@/components/BidiText";
 import type { TodoItem } from "@/types";
 
 /** Lists the reader folded or opened by hand, until the page is reloaded. */
@@ -49,7 +50,7 @@ export function TodoList({ todos, live = false, docked = false, id }: {
       {/* A press only: the list's own toggle event also fires when it is drawn open or folds as it ends. */}
       <summary onClick={(event) => { if (id) chosen.set(id, !(event.currentTarget.parentElement as HTMLDetailsElement).open); }}>
         <Progress share={done / total} />
-        <span className="todo-now">{!now ? "All done" : live ? <bdi>{taskWords(now)}</bdi> : <>Unfinished: <bdi>{now.content}</bdi></>}</span>
+        <span className="todo-now">{!now ? "All done" : live ? <bdi><BidiText text={taskWords(now)} /></bdi> : <><span>Unfinished:</span> <bdi><BidiText text={now.content} /></bdi></>}</span>
         <span className="todo-name">Tasks</span>
         <span className="todo-count">{done} of {total}<span className="sr-only"> done</span></span>
         <ChevronRight className="step-chev" aria-hidden="true" />
@@ -60,7 +61,7 @@ export function TodoList({ todos, live = false, docked = false, id }: {
           return (
             <li key={`${i}-${todo.content}`} data-status={doing || todo.status === "completed" ? todo.status : "pending"} aria-current={doing ? "step" : undefined}>
               <span className="todo-mark" aria-hidden="true">{todo.status === "completed" ? <Check /> : null}</span>
-              <span className="todo-text">{doing ? taskWords(todo) : todo.content}</span>
+              <span className="todo-text"><BidiText text={doing ? taskWords(todo) : todo.content} /></span>
               <span className="sr-only">{todo.status === "completed" ? ", done" : doing ? ", in progress" : ", to do"}</span>
             </li>
           );

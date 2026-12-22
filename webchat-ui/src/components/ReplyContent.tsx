@@ -53,6 +53,7 @@ import {
 } from "@/markdown/parse";
 import { copyLabel, useCopy } from "@/lib/useCopy";
 import { cn, detectTextDir } from "@/lib/utils";
+import { BidiPiece, isRtl, joinPlain, readBidi, type BidiPart, type Flow } from "@/components/BidiText";
 import type {
   ExpandedVisualPayload,
   ResponseMode,
@@ -65,10 +66,25 @@ const ReplyDirContext = React.createContext<"ltr" | "rtl">("ltr");
 
 /* --- Inline renderer (supports subtle word-reveal animation while streaming) --------- */
 
-function AnimatedText({ text, animate }: { text: string; animate: boolean }) {
-  if (!animate) return <>{text}</>;
+function AnimatedText({ text, animate, flow }: { text: string; animate: boolean; flow?: Flow }) {
+  const rtl = React.useContext(ReplyDirContext) === "rtl" || isRtl(text);
+  if (!animate) return rtl ? <BidiPieces parts={joinPlain(readBidi(text, { flow }).parts)} /> : <>{text}</>;
   const parts = text.split(/(\s+)/);
   const cutoff = Math.max(0, parts.length - 8);
+  if (rtl) {
+    // One element a word, with the keys used below: a word that was shown never fades in again.
+    const pieces = readBidi(text, { flow, growing: true }).parts;
+    return (
+      <>
+        <BidiPieces parts={joinPlain(pieces.filter((piece) => piece.at < cutoff))} />
+        {[...new Set(pieces.map((piece) => piece.at))].filter((at) => at >= cutoff).map((at) => {
+          const word = <BidiPieces parts={pieces.filter((piece) => piece.at === at)} />;
+          return at % 2 ? <React.Fragment key={at}>{word}</React.Fragment>
+            : <span key={at} className="animate-word-reveal inline">{word}</span>;
+        })}
+      </>
+    );
+  }
   return (
     <>
       {cutoff > 0 ? parts.slice(0, cutoff).join("") : null}
@@ -85,13 +101,36 @@ function AnimatedText({ text, animate }: { text: string; animate: boolean }) {
   );
 }
 
+/** The direction `nodes` end in: code and links stand on their own, and a line break starts afresh. */
+function flowAfter(nodes: InlineNode[], flow?: Flow): Flow | undefined {
+  return nodes.reduce((now, node) => node.type === "text" ? readBidi(node.value, { flow: now }).flow
+    : node.type === "br" ? undefined
+      : "children" in node && node.type !== "link" ? flowAfter(node.children, now) : now, flow);
+}
+
+function BidiPieces({ parts }: { parts: BidiPart[] }) {
+  return parts.map((part, i) => <React.Fragment key={i}><BidiPiece part={part} /></React.Fragment>);
+}
+
 function InlineNodes({
   nodes,
   animateTail = false,
+  flow,
 }: {
   nodes: InlineNode[];
   animateTail?: boolean;
+  /** The direction the text before these nodes ended in. */
+  flow?: Flow;
 }) {
+  const rtl = React.useContext(ReplyDirContext) === "rtl";
+  const flows = React.useMemo(() => {
+    let now = flow;
+    return nodes.map((node) => {
+      const before = now;
+      if (rtl) now = flowAfter([node], now);
+      return before;
+    });
+  }, [nodes, flow, rtl]);
   return (
     <>
       {nodes.map((node, idx) => {
@@ -100,7 +139,7 @@ function InlineNodes({
           case "text":
             return (
               <React.Fragment key={idx}>
-                <AnimatedText text={node.value} animate={isLast} />
+                <AnimatedText text={node.value} animate={isLast} flow={flows[idx]} />
               </React.Fragment>
             );
           case "br":
@@ -151,19 +190,19 @@ function InlineNodes({
           case "strong":
             return (
               <strong key={idx} className="font-semibold text-foreground">
-                <InlineNodes nodes={node.children} animateTail={isLast} />
+                <InlineNodes nodes={node.children} animateTail={isLast} flow={flows[idx]} />
               </strong>
             );
           case "em":
             return (
               <em key={idx} className="italic">
-                <InlineNodes nodes={node.children} animateTail={isLast} />
+                <InlineNodes nodes={node.children} animateTail={isLast} flow={flows[idx]} />
               </em>
             );
           case "del":
             return (
               <del key={idx} className="text-muted-foreground line-through">
-                <InlineNodes nodes={node.children} animateTail={isLast} />
+                <InlineNodes nodes={node.children} animateTail={isLast} flow={flows[idx]} />
               </del>
             );
           case "sup":
@@ -171,18 +210,18 @@ function InlineNodes({
             return React.createElement(
               node.type,
               { key: idx, className: "text-[0.75em] leading-none" },
-              <InlineNodes nodes={node.children} animateTail={isLast} />,
+              <InlineNodes nodes={node.children} animateTail={isLast} flow={flows[idx]} />,
             );
           case "mark":
             return (
               <mark key={idx} className="rounded-[3px] bg-warn-tint px-0.5 text-foreground">
-                <InlineNodes nodes={node.children} animateTail={isLast} />
+                <InlineNodes nodes={node.children} animateTail={isLast} flow={flows[idx]} />
               </mark>
             );
           case "ins":
             return (
               <ins key={idx} className="underline decoration-border-strong underline-offset-[3px]">
-                <InlineNodes nodes={node.children} animateTail={isLast} />
+                <InlineNodes nodes={node.children} animateTail={isLast} flow={flows[idx]} />
               </ins>
             );
           case "footnoteRef":
@@ -353,7 +392,7 @@ export const CodeCard = React.memo(function CodeCard({
             </span>
           ) : null}
           {!isDiagram && lines.length >= 5 ? (
-            <span className="hidden shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground sm:inline">
+            <span dir="ltr" className="hidden shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground sm:inline">
               {lines.length} lines
             </span>
           ) : null}
@@ -437,7 +476,7 @@ export const CodeCard = React.memo(function CodeCard({
           {collapsed ? (
             <>
               <ChevronDown className="size-3.5" aria-hidden="true" />
-              <span>Show all {lines.length} lines</span>
+              <span dir="ltr">Show all {lines.length} lines</span>
             </>
           ) : (
             <>
@@ -782,7 +821,7 @@ const DataTableCard = React.memo(function DataTableCard({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-code-head px-3 py-1.5">
         <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-semibold tabular-nums text-muted-foreground">
           <Table2 className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
-          <span>
+          <span dir="ltr">
             {visibleRows.length} {visibleRows.length === 1 ? "row" : "rows"} · {headers.length} {headers.length === 1 ? "col" : "cols"}
           </span>
         </span>
@@ -882,7 +921,7 @@ const DataTableCard = React.memo(function DataTableCard({
                   colSpan={headers.length}
                   className="px-3.5 py-6 text-center text-xs text-muted-foreground"
                 >
-                  No rows match “{filter.trim()}”.
+                  No rows match “<bdi>{filter.trim()}</bdi>”.
                 </td>
               </tr>
             ) : (
@@ -902,8 +941,9 @@ const DataTableCard = React.memo(function DataTableCard({
                         className={cn(
                           "px-3.5 py-2.5 align-top text-foreground [overflow-wrap:break-word]",
                           align === "center" ? "text-center" : align === "right" ? "text-right" : "text-start",
-                          num && "whitespace-nowrap tabular-nums",
-                          !num && plain.length > 28 && "min-w-[9rem]",
+                          num && "tabular-nums",
+                          // A short name stays on one line; the table scrolls sideways instead.
+                          num || plain.length <= 14 ? "whitespace-nowrap" : "min-w-[9rem]",
                         )}
                       >
                         <span dir="auto">
@@ -1047,7 +1087,7 @@ function InteractiveChecklistCard({ list, animateBlock }: { list: ListNode; anim
       )}
     >
       <div className="flex items-center justify-between gap-3 border-b border-border bg-code-head px-3.5 py-2">
-        <span className="text-xs font-semibold tabular-nums text-muted-foreground">
+        <span dir="ltr" className="text-xs font-semibold tabular-nums text-muted-foreground">
           {doneCount} of {list.items.length} completed
         </span>
         <span

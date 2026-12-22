@@ -32,6 +32,7 @@ export function OtherRunNotice({ chat, title, startedAt, onOpen, onStop }: {
             onOpen();
           }}
           title={label}
+          dir="auto"
           className="inline-block max-w-full truncate align-bottom font-semibold text-accent-text underline underline-offset-2 sm:max-w-[22rem]"
         >
           {label}

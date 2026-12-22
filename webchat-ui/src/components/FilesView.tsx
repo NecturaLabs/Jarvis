@@ -1002,7 +1002,7 @@ export function FilesView({
       {discardAction ? (
         <WorkspaceActionDialog
           title="Discard file edits?"
-          description={`Your unsaved changes to ${editingFile?.path ?? "this file"} will be lost.`}
+          description={<>Your unsaved changes to <bdi>{editingFile?.path ?? "this file"}</bdi> will be lost.</>}
           confirmLabel="Discard edits"
           cancelLabel="Keep editing"
           destructive

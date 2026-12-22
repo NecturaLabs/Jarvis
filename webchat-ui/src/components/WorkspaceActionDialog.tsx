@@ -9,8 +9,8 @@ import {
 } from "@/components/ui/dialog";
 
 interface WorkspaceActionDialogProps {
-  title: string;
-  description: string;
+  title: React.ReactNode;
+  description: React.ReactNode;
   confirmLabel: string;
   cancelLabel?: string;
   destructive?: boolean;

@@ -656,8 +656,8 @@ export function ConfirmDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  title: string;
-  body: string;
+  title: React.ReactNode;
+  body: React.ReactNode;
   confirmLabel: string;
   busy: boolean;
   errorText: string;

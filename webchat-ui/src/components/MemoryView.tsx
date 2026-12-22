@@ -8,6 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { MemoryListSkeleton } from "@/components/ui/skeleton";
 import { numberFormat } from "@/lib/api";
 import { detectTextDir } from "@/lib/utils";
+import { BidiText } from "@/components/BidiText";
 import type { MemoryItem, NoteItem } from "@/types";
 
 const MEMORY_DAY = new Intl.DateTimeFormat(undefined, {
@@ -181,7 +182,7 @@ export function MemoryView({
               <ul className="memory-list">
                 {shownNotes.map((note) => (
                   <li key={`${note.number}:${note.text}`}>
-                    <p dir="auto" className="memory-text">{note.text}</p>
+                    <p dir="auto" className="memory-text"><BidiText text={note.text} /></p>
                     <ForgetButton text={note.text} disabled={actionsDisabled} onForget={() => onRequestForgetNote(note)} />
                   </li>
                 ))}
@@ -216,7 +217,7 @@ export function MemoryView({
                         onCheckedChange={() => onToggleSelect(item.id)} aria-label={`Select “${item.text.slice(0, 60)}”`} />
                     ) : null}
                     <div className="min-w-0 flex-1">
-                      <p dir="auto" className="memory-text" onClick={selecting && !actionsDisabled ? () => onToggleSelect(item.id) : undefined}>{item.text}</p>
+                      <p dir="auto" className="memory-text" onClick={selecting && !actionsDisabled ? () => onToggleSelect(item.id) : undefined}><BidiText text={item.text} /></p>
                       <p className="memory-meta">
                         <span>{formatMeta(item)}</span>
                         {item.topics.map((topic) => (
@@ -241,7 +242,7 @@ export function MemoryView({
             <div className="flex flex-col items-center gap-3 px-5 py-12 text-center text-sm text-muted-foreground">
               <p>
                 {query
-                  ? `Nothing about “${query}”.`
+                  ? <>Nothing about “<bdi>{query}</bdi>”.</>
                   : "Nothing here yet. Ask Jarvis to remember something."}
               </p>
               {query ? (

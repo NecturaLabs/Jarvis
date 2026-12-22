@@ -765,12 +765,13 @@ Your prompts appear in blue bubbles on the right. Replies are plain text across 
 name who speaks.
 Each message you sent ends with when you sent it (`6:45 AM` today, `Yesterday 6:45 AM`, then the
 date; hover for the full date) and its own copy button, at the bubble's bottom right. Messages
-saved before send times were kept show only the button. The thinking and timing lines read in the
+saved before send times were kept show only the button. The thinking, timing and **Stopped** marks read in the
 reply's language (Hebrew, Arabic, Spanish, French, German, Italian, Portuguese, Russian, Hindi,
 Japanese, Chinese and Korean, else English), with durations in that language's units, spelled out
 in Hebrew and Arabic; until the
 reply has words of its own, the request's language stands in. In Hebrew and Arabic those lines
-run right to left, while the buttons keep their places. Streaming shows accepted text
+run right to left, while the buttons keep their places. In Hebrew and Arabic text, a number and its unit
+(`35 °C`), a signed number and a file's ending keep their left-to-right order. Streaming shows accepted text
 as it arrives. Blocks waits for each paragraph, list, or code block to finish. Both modes handle a response delivered in one network chunk.
 
 ### Steer, queue and effort

@@ -4202,7 +4202,7 @@ export function App() {
         title={
           deleteDialog?.ids.length === 1
             ? deleteDialog.title
-              ? `Delete “${deleteDialog.title}”?`
+              ? <>Delete “<bdi>{deleteDialog.title}</bdi>”?</>
               : "Delete this chat?"
             : `Delete ${deleteDialog?.ids.length ?? 0} chats?`
         }
@@ -4251,7 +4251,7 @@ export function App() {
         }
         body={
           forgetDialog?.length === 1
-            ? `Jarvis won't bring up “${forgetDialog[0].text}” again, and its words are wiped from your profile. This can't be undone.`
+            ? <>Jarvis won't bring up “<bdi>{forgetDialog[0].text}</bdi>” again, and its words are wiped from your profile. This can't be undone.</>
             : "Jarvis won't bring them up again, and their words are wiped from your profile. This can't be undone."
         }
         confirmLabel="Forget"
@@ -4296,7 +4296,7 @@ export function App() {
         onOpenChange={(v) => { if (!v) setForgetNote(null); }}
         title="Forget this instruction?"
         body={forgetNote
-          ? `Jarvis stops following “${forgetNote.text}” in every chat. This can't be undone.`
+          ? <>Jarvis stops following “<bdi>{forgetNote.text}</bdi>” in every chat. This can't be undone.</>
           : ""}
         confirmLabel="Forget"
         busy={forgetBusy}

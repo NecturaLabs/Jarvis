@@ -374,10 +374,10 @@ export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: 
       </ul>
     </div>
     {review && <WorkspaceActionDialog
-      title={review.stop ? `Stop hosting “${review.site.title}”?` : `Make “${review.site.title}” public?`}
+      title={review.stop ? <>Stop hosting “<bdi>{review.site.title}</bdi>”?</> : <>Make “<bdi>{review.site.title}</bdi>” public?</>}
       description={review.stop
-        ? `The link for ${review.site.path} will stop working. Your files will remain in Files.`
-        : `Anyone with the link will be able to open the site built from ${review.site.path}.`}
+        ? <>The link for <bdi>{review.site.path}</bdi> will stop working. Your files will remain in Files.</>
+        : <>Anyone with the link will be able to open the site built from <bdi>{review.site.path}</bdi>.</>}
       destructive={review.stop}
       confirmLabel={review.stop ? "Stop hosting" : "Make public"}
       onCancel={() => setReview(null)}

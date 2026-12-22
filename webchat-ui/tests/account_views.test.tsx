@@ -40,7 +40,7 @@ test("a search covers the instructions too, and says so when nothing matches", (
   expect(found).not.toContain("Nothing about");
   const html = search("fixture query");
   expect(html).not.toContain("Fixture instruction");
-  expect(html).toContain("“fixture query”");
+  expect(html).toContain("Nothing about “<bdi>fixture query</bdi>”.");
   expect(html).toMatch(/>Clear search<\/button>/);
 });
 
