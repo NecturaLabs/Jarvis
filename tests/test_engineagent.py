@@ -554,9 +554,9 @@ def _editor(engine: str, mode: Mode) -> Any:  # ruff: ignore[any-type] - either 
 
 
 def test_the_engine_answers_only_where_it_is_chosen() -> None:
-    assert not isinstance(app.build(_config()).agent, EngineAgent)
+    assert not isinstance(app.build(_config(engine="python")).agent, EngineAgent)
 
-    chosen = _config(engine="rust", engine_program=str(PROGRAM))
+    chosen = _config(engine_program=str(PROGRAM))
     assert isinstance(app.build(chosen).agent, EngineAgent)
     assert not isinstance(app.build(chosen, via=WEB_VIA).agent, EngineAgent)
 
@@ -564,7 +564,7 @@ def test_the_engine_answers_only_where_it_is_chosen() -> None:
 def test_an_engine_that_cannot_be_used_leaves_python_answering(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    missing = _config(engine="rust", engine_program=str(tmp_path / "none"))
+    missing = _config(engine_program=str(tmp_path / "none"))
 
     assert not isinstance(app.build(missing).agent, EngineAgent)
 
@@ -572,7 +572,7 @@ def test_an_engine_that_cannot_be_used_leaves_python_answering(
     _, [note] = doctor.agent_program_check(missing)
     assert note.startswith("note the Rust engine for your requests: ")
     assert note.endswith("so Python does this")
-    assert doctor.agent_program_check(_config()) == ([], [])
+    assert doctor.agent_program_check(_config(engine="python")) == ([], [])
 
 
 @pytest.mark.parametrize(
