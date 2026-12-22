@@ -330,7 +330,7 @@ def _t3_facts(config: Config) -> tuple[str, str]:
         return (
             f"T3 Code: not installed{pushing}.",
             (
-                "T3 Code is used through `jarvis acp`, including from another device. Install it"
+                "T3 Code is used through `jarvisctl acp`, including from another device. Install it"
                 " from https://github.com/pingdotgg/t3code. Pushing announcements is the setting"
                 f" push_to_t3, {_yes(acp.push_to_t3)}."
             ),

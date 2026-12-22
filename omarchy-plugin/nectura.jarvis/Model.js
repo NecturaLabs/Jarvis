@@ -38,7 +38,7 @@ var GLYPH = {
   restart: "\u{F0709}",
   stop: "\u{F04DB}",
   play: "\u{F040A}",
-  check: "\u{F04D9}", // md-stethoscope: `jarvis doctor`'s checks
+  check: "\u{F04D9}", // md-stethoscope: `jarvisctl doctor`'s checks
   selected: "\u{F012C}", // md-check: the choice in force
   loading: "\u{F0772}"
 }
@@ -217,7 +217,7 @@ function ago(at, now) {
   return { key: "ago.days", count: Math.floor(seconds / 86400) }
 }
 
-// The voices `jarvis --agent voice` lists, as dropdown options. Only names
+// The voices `jarvisctl --agent voice` lists, as dropdown options. Only names
 // of the form the command takes are kept, since the one picked is passed back.
 var VOICE_NAME = /^[a-z][a-z0-9_:.-]{0,63}$/
 
@@ -258,7 +258,7 @@ function voiceTitle(id) {
 var MIN_SPEED = 0.5 // config.MIN_SPEECH_SPEED
 var MAX_SPEED = 3.0 // config.MAX_SPEECH_SPEED
 
-// The speed `jarvis --agent speed` reports, and its default: {speed, standard},
+// The speed `jarvisctl --agent speed` reports, and its default: {speed, standard},
 // each null when missing or out of range.
 function speedFrom(text) {
   var parsed
@@ -379,7 +379,7 @@ function serviceRows(units, status) {
 var MAX_PROBLEMS = 12
 var MAX_CHECK_TEXT = 300
 
-// What `jarvis --agent doctor` found: how many checks passed and which failed.
+// What `jarvisctl --agent doctor` found: how many checks passed and which failed.
 function doctorSummary(text) {
   var parsed
   try {

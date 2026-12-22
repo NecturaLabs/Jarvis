@@ -79,7 +79,7 @@ def _stub_systemctl(monkeypatch: pytest.MonkeyPatch, calls: list[list[str]]) -> 
 
 # The default stays all-local, byte for byte.
 
-# What `jarvis setup` wrote on dev (9399669). This is the unchanged local setup fixture.
+# What `jarvisctl setup` wrote on dev (9399669). This is the unchanged local setup fixture.
 DEV_CONFIG = """\
 schema_version = 4
 
@@ -410,7 +410,7 @@ def test_backend_setup_writes_only_the_backend(
     assert key not in unit
     assert key not in paths.config_file().read_text()
     report = capsys.readouterr().out
-    assert f"jarvis setup --remote {TUNNEL}" in report
+    assert f"jarvisctl setup --remote {TUNNEL}" in report
     assert f"18080:{listen}:8080" in report
     assert "model.example.test" in report
     assert key not in report

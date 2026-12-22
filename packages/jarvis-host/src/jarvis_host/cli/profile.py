@@ -1,4 +1,4 @@
-"""`jarvis profile`: show which profile Jarvis runs in, or switch between live and sandbox."""
+"""`jarvisctl profile`: show which profile Jarvis runs in, or switch between live and sandbox."""
 
 import sys
 from typing import TYPE_CHECKING

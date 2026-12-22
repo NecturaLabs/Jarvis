@@ -1,4 +1,4 @@
-"""`jarvis say`: speak text into a WAV file, with the time of every word in a JSON file.
+"""`jarvisctl say`: speak text into a WAV file, with the time of every word in a JSON file.
 
 For narration made outside Jarvis (a video's voice and captions), in Jarvis's own Kokoro voices
 and blends (`jarvis_host.wordtimes`). Nothing is played and no service is needed.
@@ -69,7 +69,10 @@ def _voice(args: argparse.Namespace, cfg: Config) -> voices.Voice:
     setting = args.voice or cfg.audio.synth_voice
     chosen = voices.find(setting, cfg.audio.rvc)
     if chosen is None or chosen.prefix != voices.KOKORO:
-        msg = f"say speaks with a Kokoro voice or blend, not {setting!r}; `jarvis voice` lists them"
+        msg = (
+            f"say speaks with a Kokoro voice or blend, not {setting!r}; "
+            "`jarvisctl voice` lists them"
+        )
         raise ValueError(msg)
     return chosen
 

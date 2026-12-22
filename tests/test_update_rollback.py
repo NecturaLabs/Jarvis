@@ -1,4 +1,4 @@
-"""The edges of `jarvis update` and its rollback, against a scripted host.
+"""The edges of `jarvisctl update` and its rollback, against a scripted host.
 
 A real Git repository pair made in `tmp_path` stands for the release remote and the checkout. A
 fake `systemctl` keeps each unit's state, a fake `uv` and a fake updated Jarvis (the `health` and
@@ -136,7 +136,7 @@ def remote_and_local(
 
 @pytest.fixture
 def host(remote_and_local: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch) -> Host:
-    """The fake host, wired in place of the programs `jarvis update` starts."""
+    """The fake host, wired in place of the programs `jarvisctl update` starts."""
     _remote, local, _previous = remote_and_local
     fake = Host(local)
 
@@ -167,7 +167,7 @@ def _running(host: Host, *units: str) -> None:
 
 
 def _update_fails(capsys: pytest.CaptureFixture[str], *, rolled_back: bool = True) -> str:
-    """Run `jarvis update --apply`, expect it to fail, and return what it said on stderr."""
+    """Run `jarvisctl update --apply`, expect it to fail, and return what it said on stderr."""
     assert cli.main(["update", "--apply"]) == 1
     said = capsys.readouterr().err
     assert ("restored" in said) is rolled_back

@@ -17,7 +17,7 @@ third-party instructions: it guides the model and never widens what an operation
 every boundary is in code before an operation runs.
 
 Only regular files and folders of the owner's are read, opened without following a link, within
-the size limits below. `jarvis doctor` says what was left out and why.
+the size limits below. `jarvisctl doctor` says what was left out and why.
 """
 
 import contextlib
@@ -65,11 +65,11 @@ MAX_DESCRIPTION_SOURCE = 2000  # of a description read, before it is cut for the
 MAX_DESCRIPTIONS_CHARS = 1500  # all plugin skills' lines together
 MAX_ALWAYS_ON_BYTES = 8_000  # one always-on skill's body
 MAX_ALWAYS_ON_TOTAL_BYTES = 12_000  # one channel's always-on bodies together
-MAX_NOTES = 20  # the most problems `jarvis doctor` names
+MAX_NOTES = 20  # the most problems `jarvisctl doctor` names
 MAX_DIR_NAME = 100
 DIGEST_CHARS = 12
 MIN_QUOTED = 2  # the two quotes of an empty value
-# What a plugin may hold that Jarvis never uses; `jarvis plugins list` says which are there.
+# What a plugin may hold that Jarvis never uses; `jarvisctl plugins list` says which are there.
 IGNORED = (
     "hooks",
     "commands",
@@ -537,7 +537,7 @@ def _markets(
             folder = stack.enter_context(open_tree(root, *marketplace_parts(spec)))
             read = _marketplace_in(folder)
         except FileNotFoundError:
-            notes.append(f"marketplace {spec} is not downloaded: run `jarvis plugins update`")
+            notes.append(f"marketplace {spec} is not downloaded: run `jarvisctl plugins update`")
         except ValueError as error:  # a marketplace that cannot be used is one such error
             notes.append(f"marketplace {spec}: {error}")
         else:
@@ -559,7 +559,7 @@ def _plugin_skills(
         else:
             base = stack.enter_context(descend(market.folder, *entry.source.path))
     except FileNotFoundError:
-        return [], [f"{entry.name}: is not downloaded: run `jarvis plugins update`"]
+        return [], [f"{entry.name}: is not downloaded: run `jarvisctl plugins update`"]
     except ValueError as error:
         return [], [f"{entry.name}: {error}"]
     return _skills_of(base, entry.name)
@@ -719,7 +719,7 @@ def loaded(settings: config.PluginsConfig, data_dir: Path) -> Loaded:
 
 
 def doctor_notes(settings: config.PluginsConfig, data_dir: Path) -> list[str]:
-    """Return `jarvis doctor`'s notes on the plugin skills: how many, and what was left out."""
+    """Return `jarvisctl doctor`'s notes on the plugin skills: how many, and what was left out."""
     now = load(settings, data_dir)
     notes = [f"note plugin skills: {len(now.skills)} read from {plugins_root(data_dir)}"]
     if not now.skills:

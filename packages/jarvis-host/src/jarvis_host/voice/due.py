@@ -78,7 +78,7 @@ class VoiceDue(VoicePc):
         Asked between every two audio frames, so with none waiting it answers at once. A song
         waits while the owner dictates, a meeting runs or a mode switch or an update holds the
         voice, and is dropped once it waited too long (`SongQueue`). It plays through the loop's
-        own way of playing (`_play`): a request's wake word held while it plays, `jarvis hush` or
+        own way of playing (`_play`): a request's wake word held while it plays, `jarvisctl hush` or
         a pause ends it, and the follow-up window never opens after it.
         """
         songs = self._songs

@@ -124,7 +124,7 @@ class OwnerDetails:
                 "the profile settings could not be read, so nothing was saved."
                 if self._web
                 else "the config file is not valid, so nothing was saved. "
-                "Tell the owner to run jarvis doctor."
+                "Tell the owner to run jarvisctl doctor."
             )
             raise OperationError(msg) from exc
         except ValidationError:

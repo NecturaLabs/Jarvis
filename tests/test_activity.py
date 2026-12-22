@@ -392,9 +392,9 @@ def test_an_entry_without_an_event_name_is_skipped() -> None:
 @pytest.mark.parametrize(
     ("command", "text"),
     [
-        ("pause", "Paused: the microphone is let go (jarvis pause)"),
-        ("resume", "Listening again (jarvis resume)"),
-        ("hush", "Hushed (jarvis hush)"),
+        ("pause", "Paused: the microphone is let go (jarvisctl pause)"),
+        ("resume", "Listening again (jarvisctl resume)"),
+        ("hush", "Hushed (jarvisctl hush)"),
     ],
 )
 def test_a_control_command_shows_as_a_note(command: str, text: str) -> None:

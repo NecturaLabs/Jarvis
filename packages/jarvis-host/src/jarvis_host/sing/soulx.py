@@ -147,7 +147,7 @@ def verify(found: Files) -> str | None:
     """Return why SoulX-Singer may not run from `found`, or None when its files are the pinned ones.
 
     The runner bundle is checked whole (`runner_problem`), and the model by its pinned size
-    (`jarvis doctor` hashes it; 1.2 GB is too much to hash for every song).
+    (`jarvisctl doctor` hashes it; 1.2 GB is too much to hash for every song).
     """
     if found.binary.parent / BINARY != found.binary:
         return f"{found.binary} is not where the runner goes"

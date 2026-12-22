@@ -12,7 +12,7 @@ button at a time, and none left lit, is what to see. That needs `ffmpeg`.
 The plugin runs in its own Quickshell inside a headless sway, so nothing opens on the desktop and
 the running Omarchy shell and Jarvis are untouched. A fake control socket in a private runtime
 folder plays the scenario's status and announcements (the lines `src/jarvis/control.py` streams),
-and a fake `jarvis` on the PATH answers `--agent voice` and `--agent speed`, so the panel reads
+and a fake `jarvisctl` on the PATH answers `--agent voice` and `--agent speed`, so the panel reads
 nothing of the owner's setup but the Omarchy theme and how far the desktop rounds its corners.
 
 The runtime folder holds Unix sockets, whose paths are short (108 bytes): it is made under
@@ -310,7 +310,7 @@ def _corners() -> str:
         return "{}"
 
 
-def _fake_cli(folder: Path, units: list[Line]) -> Path:
+def fake_cli(folder: Path, units: list[Line]) -> Path:
     """Write the programs the panel and the shell ask, with their answers; return their folder."""
     folder.mkdir()
     (folder / "corners.json").write_text(_corners(), encoding="utf-8")
@@ -318,7 +318,7 @@ def _fake_cli(folder: Path, units: list[Line]) -> Path:
     for name, answer in answers.items():
         (folder / f"{name}.json").write_text(json.dumps(answer), encoding="utf-8")
     scripts = {
-        "jarvis": '#!/bin/sh\ncase "$*" in\n'
+        "jarvisctl": '#!/bin/sh\ncase "$*" in\n'
         f'  "--agent voice") cat "{folder}/voice.json" ;;\n'
         f'  "--agent speed") cat "{folder}/speed.json" ;;\n'
         f'  "--agent doctor"*) cat "{folder}/doctor.json" ;;\n'
@@ -591,7 +591,7 @@ def capture(name: str, out: Path, scale: int, *, swipe: bool = False) -> list[st
                 refuses=scenario.refuses,
                 alive=scenario.alive,
             )
-        cli = _fake_cli(runtime / "bin", scenario.units)
+        cli = fake_cli(runtime / "bin", scenario.units)
         desktop.open()
         env = desktop.env() | {
             "PATH": f"{cli}:{os.environ.get('PATH', '')}",

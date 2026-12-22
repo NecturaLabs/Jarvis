@@ -1,4 +1,4 @@
-"""`jarvis --agent`: every command answers an agent with one line of JSON; people get text."""
+"""`jarvisctl --agent`: every command answers an agent with one line of JSON; people get text."""
 
 import json
 from typing import TYPE_CHECKING, Any

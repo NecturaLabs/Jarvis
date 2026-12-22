@@ -103,7 +103,7 @@ def test_pause_and_resume_reach_the_running_jarvis() -> None:
 
 
 def test_the_installed_units_follow_the_session_and_wait_for_the_model_file() -> None:
-    """Read-only: the unit files systemd runs, not the text `jarvis setup` would write now."""
+    """Read-only: the unit files systemd runs, not the text `jarvisctl setup` would write now."""
     cfg = config.load()
     unit_dir = services.unit_dir()
     strata = (unit_dir / services.STRATA_UNIT).read_text().splitlines()
@@ -115,5 +115,5 @@ def test_the_installed_units_follow_the_session_and_wait_for_the_model_file() ->
     assert any(
         line.startswith("ConditionPathExists=") and str(services.read_run_config(cfg).model) in line
         for line in strata
-    ), "Strata's unit does not wait for the model file: run `jarvis setup`"
+    ), "Strata's unit does not wait for the model file: run `jarvisctl setup`"
     assert f"Wants={services.STRATA_UNIT}" in voice

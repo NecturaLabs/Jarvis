@@ -1,4 +1,4 @@
-"""The files `jarvis acp` keeps its sessions in, and the window that deletes them."""
+"""The files `jarvisctl acp` keeps its sessions in, and the window that deletes them."""
 
 import os
 import time

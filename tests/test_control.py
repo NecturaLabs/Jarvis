@@ -1,4 +1,4 @@
-"""The control socket and commands: `jarvis status`, `pause`, `resume` and `hush` (#22)."""
+"""The control socket and commands: `jarvisctl status`, `pause`, `resume` and `hush` (#22)."""
 
 import json
 import os
@@ -309,7 +309,7 @@ def test_a_missing_model_file_does_not_matter_while_the_server_answers() -> None
 def test_after_a_suspend_the_model_is_loaded_again_only_if_its_load_failed(
     state: str, warms: int
 ) -> None:
-    # An unloaded model stays unloaded: `jarvis unload` before a game, or the idle unload.
+    # An unloaded model stays unloaded: `jarvisctl unload` before a game, or the idle unload.
     model, later = Model(state), Later()
     controls = control.Controls(Loop(), Mic(), model, background=later)
 

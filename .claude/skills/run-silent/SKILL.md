@@ -10,7 +10,7 @@ maintainer's PC").
 
 - Prefix any process that could reach audio with `PIPEWIRE_REMOTE=/nonexistent PULSE_SERVER=unix:/nonexistent`.
   The test suite does this for every test through `tests/conftest.py`; a script or a manual run must do it itself.
-- Safe anywhere: `uv run jarvis --help`, `uv run jarvisctl doctor`, `uv run jarvisctl status`, `wake` and `pc-audio`
+- Safe anywhere: `uv run jarvisctl --help`, `uv run jarvisctl doctor`, `uv run jarvisctl status`, `wake` and `pc-audio`
   with no argument (they only show the setting), the test suite, `tools/check.sh`. `jarvisctl logs` is safe
   but never ends; read the journal with `journalctl --user -u jarvis -n 100 --no-pager` instead.
 - These `jarvisctl` commands affect the owner’s setup.

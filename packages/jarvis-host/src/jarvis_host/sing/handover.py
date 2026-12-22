@@ -2,7 +2,7 @@
 
 The chat renders the song and writes it as a WAV into `songs/` in Jarvis's state folder (the folder
 0700, the file 0600 and the owner's); the voice service reads it, plays it through the voice loop
-and removes it. One process plays audio, so the wake word, `jarvis hush` and a pause stop a
+and removes it. One process plays audio, so the wake word, `jarvisctl hush` and a pause stop a
 chat's song as they stop a spoken one. The control socket's `play_song` command
 (`jarvis_host.control`)
 names the file; this module is the file's format, its folder, and the service's waiting songs.
@@ -450,7 +450,7 @@ class SongQueue:
     """The songs the voice service took and has yet to play, and how often singing was stopped.
 
     The control socket's thread puts a song in and the voice loop takes it out between requests.
-    `stop` is the owner ending the singing (`jarvis hush`, a pause, the wake word spoken over it,
+    `stop` is the owner ending the singing (`jarvisctl hush`, a pause, the wake word spoken over it,
     dictation taking the microphone): it drops what waits and counts, so a request that is
     still writing the next verse of a song is refused its next part (`put`'s `seen`) and told to
     stop, as a spoken request that was hushed is. A song that waited too long is dropped the

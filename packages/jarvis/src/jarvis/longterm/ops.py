@@ -290,8 +290,8 @@ class MemoryOps:
             hint = (
                 f"Tell the {self._person} they can remove old ones on the Memories page."
                 if self._web
-                else "Tell the owner; `jarvis memory --unused 180` lists what was not used for a "
-                "while."
+                else "Tell the owner; `jarvisctl memory --unused 180` lists what was not used "
+                "for a while."
             )
             msg = f"long-term memory is full ({MAX_ITEMS:,} memories). {hint}"
             raise OperationError(msg) from exc

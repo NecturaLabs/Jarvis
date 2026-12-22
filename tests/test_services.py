@@ -382,7 +382,7 @@ def test_rewriting_a_unit_replaces_it_whole(tmp_path: Path) -> None:
 
 
 def test_unchanged_strata_files_are_not_rewritten(tmp_path: Path) -> None:
-    """jarvis restart restarts Strata when these files are newer than it; same text is no change."""
+    """jarvisctl restart restarts Strata when these files are newer; same text is no change."""
     cfg = _config(tmp_path)
     unit = services.write_units(cfg, tmp_path / "strata.env")[0]
     profile = services.write_strata_profile(cfg)
@@ -583,7 +583,7 @@ def test_both_units_give_way_to_a_game_for_the_processor(tmp_path: Path) -> None
 
 def test_both_units_stop_restarting_after_a_persistent_failure(tmp_path: Path) -> None:
     # Five starts in 15 minutes: a unit that keeps failing stays `failed` (and shows in
-    # `jarvis status`) instead of re-reading the model for ever. They belong to [Unit].
+    # `jarvisctl status`) instead of re-reading the model for ever. They belong to [Unit].
     for text in _units(tmp_path).values():
         unit = _section(text, "Unit")
         assert "StartLimitIntervalSec=15min" in unit

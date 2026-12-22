@@ -241,7 +241,7 @@ def test_a_remote_connection_that_drops_is_retried_once_after_a_short_bounded_pa
     assert 0 < clock.slept[0] <= 1.0
 
 
-# 3. `jarvis status` takes `running` from the unit and never waits long for a down backend.
+# 3. `jarvisctl status` takes `running` from the unit and never waits long for a down backend.
 
 
 def test_status_of_a_remote_client_with_the_backend_down_still_says_it_runs(
@@ -573,7 +573,7 @@ def test_an_unreachable_remote_behind_a_tunnel_says_the_tunnel_ends_at_reboot(
     assert "reboot" in fix
     assert "logout" in fix
     assert "ssh -fNT -o ExitOnForwardFailure=yes -L 127.0.0.1:18080:" in fix
-    assert "jarvis setup --backend" in fix
+    assert "jarvisctl setup --backend" in fix
 
 
 def test_a_remote_without_a_tunnel_gets_no_tunnel_hint(monkeypatch: pytest.MonkeyPatch) -> None:

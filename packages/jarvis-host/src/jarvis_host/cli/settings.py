@@ -1,4 +1,4 @@
-"""The settings commands: `jarvis speed`, `voice`, `tools`, `pc-audio`, `wake` and `language`."""
+"""The settings commands: `jarvisctl speed`, `voice`, `tools`, `pc-audio`, `wake` and `language`."""
 
 import re
 import sys
@@ -55,7 +55,7 @@ def cmd_voice(args: argparse.Namespace) -> int:
         chosen = voices.find(args.name, cfg.audio.rvc, cfg.audio.bluetts, cfg.audio.pockettts)
         if chosen is None:
             print(
-                f"jarvis: no voice is called {args.name!r}; `jarvis voice` lists them",
+                f"jarvis: no voice is called {args.name!r}; `jarvisctl voice` lists them",
                 file=sys.stderr,
             )
             return 2
@@ -80,7 +80,7 @@ def cmd_voice(args: argparse.Namespace) -> int:
         base = cfg.audio.rvc.voices[v.id].base.removeprefix(voices.KOKORO)
         about = f"{v.about}; " if v.about else ""
         print(f"{mark} {v.choice:<12} {'RVC':<8} {'':<6} {'':<3} {about}converts {base}")
-    print("Grades are Kokoro's own; `jarvis voice <name>`, `female` or `male` switches.")
+    print("Grades are Kokoro's own; `jarvisctl voice <name>`, `female` or `male` switches.")
     return 0
 
 
@@ -119,7 +119,7 @@ def set_tool(name: str, cls: OpClass | None, *, source: str = "cli") -> ToolSett
     """Set one tool's class in the config on disk (None: as shipped) and audit it.
 
     `source` says where the change came from in the audit log. The caller restarts the voice
-    service: `jarvis tools` at once, the chat once, when its settings close.
+    service: `jarvisctl tools` at once, the chat once, when its settings close.
 
     Returns the tool's new setting.
 
@@ -129,7 +129,7 @@ def set_tool(name: str, cls: OpClass | None, *, source: str = "cli") -> ToolSett
     cfg = config.load()
     found = next((s for s in all_tool_settings(cfg) if s.name == name), None)
     if found is None:
-        msg = f"no tool is called {name!r}; `jarvis tools` lists them"
+        msg = f"no tool is called {name!r}; `jarvisctl tools` lists them"
         raise config.ConfigError(msg)
     changed = with_class(cfg, found, found.shipped if cls is None else cls)
     now = next(s for s in all_tool_settings(changed) if s.name == name)
@@ -179,7 +179,7 @@ def cmd_tools(args: argparse.Namespace) -> int:
     for s in rows:
         mark = "" if s.state is s.shipped else " *"
         print(f"{s.name:<{width}}  {s.label + mark:<{label + 2}}  {s.summary}")
-    print("* set in your config; `jarvis tools NAME default` puts it back")
+    print("* set in your config; `jarvisctl tools NAME default` puts it back")
     return 0
 
 
@@ -285,7 +285,7 @@ def cmd_wake(args: argparse.Namespace) -> int:
     if new.audio.wake_engine == "azure" and not Path(new.audio.azure_keyword_model).is_file():
         print(
             "no Azure keyword model file found: Jarvis listens with LiveKit's until "
-            "`jarvis wake azure --model FILE` names one"
+            "`jarvisctl wake azure --model FILE` names one"
         )
     return 0 if restart_if_running() else 1
 
@@ -388,7 +388,7 @@ def _print_languages(audio: config.AudioConfig) -> None:
     else:
         more = len(found.codes - set(audio.transcribe_languages))
         if more:
-            print(f"  it hears {more} more; `jarvis language add CODE` adds one")
+            print(f"  it hears {more} more; `jarvisctl language add CODE` adds one")
     spoken = languages.spoken(audio)
     print(f"spoken: {', '.join(spoken.values())}")
     if len(spoken) > 1:

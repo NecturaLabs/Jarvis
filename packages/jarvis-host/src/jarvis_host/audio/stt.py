@@ -370,7 +370,7 @@ def installed_models(
 
     Read from `voxtype info models --json --engine <engine>`, which checks each installed model's
     size and header (#34, decision 1). An older Voxtype without the command says nothing, and
-    `jarvis doctor` then looks for the file itself.
+    `jarvisctl doctor` then looks for the file itself.
     """
     try:
         done = run(

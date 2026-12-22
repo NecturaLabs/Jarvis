@@ -5589,7 +5589,7 @@ def test_the_chat_and_the_voice_keep_full_detail_by_default(
     assert Limits.of(section, 24576).memory_detail == detail
 
 
-# --- speech, `jarvis ask` and scheduled runs: short-term memory for quick commands ---------------
+# --- speech, `jarvisctl -p` and scheduled runs: short-term memory for quick commands --------------
 
 
 def test_speech_remembers_a_quick_follow_up_and_forgets_after_fifteen_idle_minutes() -> None:

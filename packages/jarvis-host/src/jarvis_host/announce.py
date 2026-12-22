@@ -1,7 +1,7 @@
 """Announcements: the lines Jarvis says on its own (a reminder, a watch alert), kept to pass on.
 
 The voice service says an announcement aloud. It also `publish`es it here, so a text front end
-that follows the service (`jarvis acp`, through the control socket's `subscribe`, see `control`)
+that follows the service (`jarvisctl acp`, through the control socket's `subscribe`, see `control`)
 can show it too. Nothing here speaks, notifies the desktop or reaches the network.
 
 To announce something, call `publish(text, kind)` from the voice service's process:

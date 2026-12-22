@@ -1,4 +1,4 @@
-"""`jarvis setup` and `jarvis spotify-login`: the config, the Strata profile and the user units."""
+"""`jarvisctl setup` and `jarvisctl spotify-login`: the config, the Strata profile and the units."""
 
 import contextlib
 import re
@@ -188,7 +188,7 @@ def _setup_local(args: argparse.Namespace, updated: config.Config, current: conf
         print(f"config: {paths.config_file()}")
         print(
             "next: run `strata launch` for the model, then "
-            "`jarvis setup --run-config <the strata-<model>.json it writes>`"
+            "`jarvisctl setup --run-config <the strata-<model>.json it writes>`"
         )
         return 2 if args.enable else 0
     try:
@@ -242,10 +242,10 @@ def _setup_workspace(cfg: config.Config) -> None:
 
 
 def _record_setup(cfg: config.Config, args: argparse.Namespace, *units: str) -> None:
-    """Add what this setup made to the install record, which `jarvis uninstall` removes.
+    """Add what this setup made to the install record, which `jarvisctl uninstall` removes.
 
     That is the units it wrote, the update timer when automatic updates are on, a model folder
-    that was not there (made now), and from the installer its environment and `jarvis` link.
+    that was not there (made now), and from the installer its environment and `jarvisctl` link.
     """
     folders: tuple[Path, ...] = ()
     if not cfg.data_dir.exists():
@@ -259,13 +259,13 @@ def _record_setup(cfg: config.Config, args: argparse.Namespace, *units: str) -> 
     except OSError as exc:
         print(
             f"jarvis: the install record could not be written ({exc}); "
-            "`jarvis uninstall` will go by the names Jarvis installs under",
+            "`jarvisctl uninstall` will go by the names Jarvis installs under",
             file=sys.stderr,
         )
 
 
 def _installer_files() -> tuple[Path | None, Path | None]:
-    """Return the environment the installer synced and the `jarvis` link to it, made if missing.
+    """Return the environment the installer synced and the `jarvisctl` link to it, made if missing.
 
     A file of another's at the link's place is left as it is, and said.
     """
@@ -302,7 +302,7 @@ def _setup_units(*units: str, enable: bool) -> int:
             return 1
         if done.returncode and args[0] != "reset-failed":
             print(
-                f"jarvis: systemd could not {args[0]} user units; check jarvis logs",
+                f"jarvis: systemd could not {args[0]} user units; check jarvisctl logs",
                 file=sys.stderr,
             )
             return 1
@@ -311,7 +311,7 @@ def _setup_units(*units: str, enable: bool) -> int:
 
 def _setup_spotify(updated: config.Config, *, failed: int) -> None:
     if not failed and updated.spotify.client_id and read_private(spotify_token_file()) is None:
-        print("next: jarvis spotify-login")
+        print("next: jarvisctl spotify-login")
 
 
 def _typed_key() -> str:
@@ -367,7 +367,7 @@ def _client_command(cfg: config.Config, target: str | None) -> str:
     return (
         f"ssh -fNT -o ExitOnForwardFailure=yes -L 127.0.0.1:18080:{host}:{cfg.strata.port}"
         f" -- {destination} && ssh -T -- {destination} {key_command} | "
-        "jarvis setup --remote http://127.0.0.1:18080 --enable"
+        "jarvisctl setup --remote http://127.0.0.1:18080 --enable"
     )
 
 
@@ -395,7 +395,7 @@ def _setup_remote(args: argparse.Namespace, cfg: config.Config, current: config.
     # An explicit endpoint always needs a key. A routine setup reuses private state.
     key = _read_remote_key() if args.remote is not None else services.read_key(cfg)
     if not key:
-        msg = "no remote key file; run jarvis setup --remote <url>"
+        msg = "no remote key file; run jarvisctl setup --remote <url>"
         raise config.ConfigError(msg)
     with modes.locked():
         unit = services.write_voice_unit()
@@ -444,7 +444,7 @@ def cmd_spotify_login(args: argparse.Namespace) -> int:
     cfg = load_config()
     if not cfg.spotify.client_id:
         print(
-            "jarvis: set the client ID first: jarvis setup --spotify-client-id <id>",
+            "jarvis: set the client ID first: jarvisctl setup --spotify-client-id <id>",
             file=sys.stderr,
         )
         return 2

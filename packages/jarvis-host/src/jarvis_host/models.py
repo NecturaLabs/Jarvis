@@ -1,6 +1,6 @@
 """The model files Jarvis loads and the upstream releases their sha256 digests are pinned to.
 
-`jarvis doctor` hashes each file it locates and looks the digest up here. A digest is listed only
+`jarvisctl doctor` hashes each file it locates and looks the digest up here. A digest is listed only
 when it was confirmed against the upstream release itself; a file that matches nothing is not an
 error (a newer release, a different build), only a note. A release `tools/get_models.py`
 fetches also names its size and where it goes in `data_dir`; the tool holds where it is published.

@@ -1292,7 +1292,7 @@ def main() -> None:
     """Read a request from the trusted server, stream drafts and return the final reply.
 
     Its standard error goes nowhere, so what it logs goes to the profile's own log files
-    (`<state>/logs`, as `jarvis logs` reads them), labelled `web`.
+    (`<state>/logs`, as `jarvisctl logs` reads them), labelled `web`.
     """
     setup_logging("web", stderr="none")
     beating = start_heartbeat()

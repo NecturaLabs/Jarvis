@@ -1,4 +1,4 @@
-"""`jarvis doctor`'s checks, and what `jarvis update` starts and ends with."""
+"""`jarvisctl doctor`'s checks, and what `jarvisctl update` starts and ends with."""
 
 import contextlib
 import os
@@ -148,13 +148,13 @@ def _model_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
         (
             not others,
             f"files the run config names{': ' + ', '.join(others) + ' missing' if others else ''}",
-            "run `strata launch` for the model again, then jarvis setup",
+            "run `strata launch` for the model again, then jarvisctl setup",
         ),
     ]
     if services.learns_experts(cfg, run):
         learned = services.expert_profile_file(cfg)
         usable = learned.is_file() and learned.stat().st_size > 0
-        checks.append((usable, f"expert profile {learned}", "run jarvis setup"))
+        checks.append((usable, f"expert profile {learned}", "run jarvisctl setup"))
     if (
         cfg.strata.mode == "local"
         and services.fills_the_card(run)
@@ -177,10 +177,10 @@ def _coding_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
     else:
         usable = []
     checks = _model_checks(modes.effective(cfg, "coding"))
-    fixed = "jarvis setup --coding-run-config <its strata-<model>.json>"
+    fixed = "jarvisctl setup --coding-run-config <its strata-<model>.json>"
     return [
         *(
-            (ok, f"coding mode: {what}", fix.replace("jarvis setup", fixed))
+            (ok, f"coding mode: {what}", fix.replace("jarvisctl setup", fixed))
             for ok, what, fix in checks
         ),
         *usable,
@@ -249,7 +249,7 @@ def spotify_login(cfg: config.Config) -> tuple[bool, str, str]:
 
     Spotify ends a login six months after it was granted; refreshing does not extend it.
     """
-    fix = "jarvis spotify-login"
+    fix = "jarvisctl spotify-login"
     tokens = TokenStore(cfg.spotify.client_id, spotify_token_file())
     if not tokens.has_login():
         return False, "Spotify login", fix
@@ -271,7 +271,7 @@ def _spotify_scope_notes(cfg: config.Config) -> list[str]:
     if not missing:
         return []
     note = (
-        f"note Spotify login lacks {', '.join(missing)}: run `jarvis spotify-login` once to "
+        f"note Spotify login lacks {', '.join(missing)}: run `jarvisctl spotify-login` once to "
         "allow what needs them"
     )
     return [note]
@@ -483,12 +483,12 @@ def essential_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], l
     config_check = (
         paths.config_file().is_file(),
         f"config {paths.config_file()}",
-        "run jarvis setup",
+        "run jarvisctl setup",
     )
     key_check = (_has_key(cfg), "Strata API key", _setup_fix(cfg))
     if cfg.strata.mode == "backend":  # only the model service lives here: check just that
         unit = services.unit_dir() / STRATA_UNIT
-        unit_check = (unit.is_file(), f"backend unit {unit}", "run jarvis setup --backend")
+        unit_check = (unit.is_file(), f"backend unit {unit}", "run jarvisctl setup --backend")
         return [config_check, key_check, unit_check, *_model_checks(cfg)], []
     wake_checks, wake_notes = _wake_checks(cfg)
     tool_checks, tool_notes = _tool_checks(cfg)
@@ -531,9 +531,9 @@ def _has_key(cfg: config.Config) -> bool:
 
 def _setup_fix(cfg: config.Config) -> str:
     return {
-        "local": "run jarvis setup",
-        "remote": "run jarvis setup --remote <url>",
-        "backend": "run jarvis setup --backend",
+        "local": "run jarvisctl setup",
+        "remote": "run jarvisctl setup --remote <url>",
+        "backend": "run jarvisctl setup --backend",
     }[cfg.strata.mode]
 
 
@@ -557,20 +557,20 @@ def _split_model_check(cfg: config.Config) -> tuple[bool, str, str]:
     return (
         probe.reachable and probe.state != "failed",
         probe.report(services.model_name(cfg), "Strata backend"),
-        "check the key, then run jarvis start on the backend",
+        "check the key, then run jarvisctl start on the backend",
     )
 
 
 def _remote_fix(cfg: config.Config) -> str:
     """Say what to try when the remote model server does not answer."""
-    fix = "check the backend, tunnel or TLS settings and the key from jarvis setup --remote"
+    fix = "check the backend, tunnel or TLS settings and the key from jarvisctl setup --remote"
     parts = urlsplit(cfg.strata.url)
     if parts.hostname not in {"127.0.0.1", "localhost", "::1"}:
         return fix
     return (
         f"{fix}. An SSH tunnel ends at a reboot or logout; start it again with `ssh -fNT -o "
         f"ExitOnForwardFailure=yes -L 127.0.0.1:{parts.port or 80}:<backend listen address>:"
-        "<backend port> -- <ssh-target>` (jarvis setup --backend on the backend prints it)"
+        "<backend port> -- <ssh-target>` (jarvisctl setup --backend on the backend prints it)"
     )
 
 
@@ -583,7 +583,7 @@ def print_checks(checks: Sequence[tuple[bool, str, str]]) -> int:
 
 @dataclass(frozen=True, slots=True)
 class DoctorReport:
-    """What `jarvis doctor` found: its checks, its notes, and how many releases it verified."""
+    """What `jarvisctl doctor` found: its checks, its notes, and how many releases it verified."""
 
     checks: list[tuple[bool, str, str]]
     notes: list[str]
@@ -611,7 +611,7 @@ def _t3_notes(cfg: config.Config) -> list[str]:
     has_home = t3push.t3_home().is_dir()
     notes: list[str] = []
     if has_home:
-        program = shutil.which("jarvis") or "jarvis"
+        program = shutil.which("jarvisctl") or "jarvisctl"
         where = "Settings, Providers, Add provider"
         head = (
             "note T3 Code is set up here: to talk to Jarvis in it, add a Local ACP command"
@@ -683,7 +683,7 @@ def _migration_notes() -> list[str]:
     return [
         (
             f"note config file is at schema {done.found}, this release reads "
-            f"{config.SCHEMA_VERSION}: jarvis update or the next settings save writes it "
+            f"{config.SCHEMA_VERSION}: jarvisctl update or the next settings save writes it "
             f"(the old file is kept as {kept})"
         ),
         *(f"note config migration: {note}" for note in done.notes),
@@ -699,7 +699,7 @@ def _update_notes(cfg: config.Config) -> list[str]:
 
 
 def doctor_report(args: argparse.Namespace) -> DoctorReport:
-    """Run every check `jarvis doctor` runs; print nothing."""
+    """Run every check `jarvisctl doctor` runs; print nothing."""
     cfg = load_config()
     checks, notes = essential_checks(cfg)
     checks.append(privacy.doctor_check())
@@ -721,7 +721,7 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
         notes.extend(_spotify_scope_notes(cfg))
     else:
         notes.append(
-            "note Spotify is off; set a client ID and run jarvis spotify-login to connect it"
+            "note Spotify is off; set a client ID and run jarvisctl spotify-login to connect it"
         )
     if not args.no_service:
         if cfg.strata.mode == "remote":
@@ -734,7 +734,7 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
                 (
                     state is not None and state != "failed",
                     f"Strata server ({state or 'unreachable'})",
-                    "jarvis start (it clears a start limit first)",
+                    "jarvisctl start (it clears a start limit first)",
                 )
             )
     # Gigabytes read and a look online: too much for a check that runs every minute.
@@ -777,7 +777,7 @@ def _backend_report(
         checks.append(_split_model_check(cfg))
     notes = [PLAIN_BACKEND] if cfg.strata.serves_beyond_loopback() else []
     ram_checks, ram_notes = _ram_report(cfg, essential=False)
-    # `jarvis update --apply` updates it
+    # `jarvisctl update --apply` updates it
     update_notes = [] if quick else update.strata_notes(cfg, launch_for_update)
     return DoctorReport(
         [*checks, *ram_checks], [*notes, *ram_notes, *_memlock_notes(cfg), *update_notes], []
@@ -808,7 +808,7 @@ def launch_for_update(  # ruff: ignore[too-many-parameters] - the launcher's own
     show: bool,
     abort_when: Callable[[], bool] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Start one program `jarvis update` needs (git, uv, systemctl, the updated Jarvis).
+    """Start one program `jarvisctl update` needs (git, uv, systemctl, the updated Jarvis).
 
     Raises:
         update.UpdateError: it ran past `timeout` or `abort_when` said yes, and it was stopped.
@@ -925,13 +925,13 @@ def _wake_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], list[
         )
     notes = [
         f"note: wake word {path.stem} is on but has no file {path}; train it (docs/models.md) "
-        "or drop it with `jarvis wake --words`"
+        "or drop it with `jarvisctl wake --words`"
         for path in files
         if path not in found
     ]
     notes.extend(
         f"note: wake_thresholds names {name}, which is not in wake_words, so it does nothing; "
-        "check the spelling or turn it on with `jarvis wake --words`"
+        "check the spelling or turn it on with `jarvisctl wake --words`"
         for name in cfg.audio.wake_thresholds
         if name not in cfg.audio.wake_words
     )
@@ -999,7 +999,7 @@ def _azure_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
         (
             have_model,
             f"Azure keyword model {cfg.audio.azure_keyword_model or '(not set)'}",
-            "jarvis wake azure --model <file>.table",
+            "jarvisctl wake azure --model <file>.table",
         ),
         (
             python.is_file(),

@@ -111,7 +111,7 @@ def test_a_config_file_that_is_not_valid_keeps_the_last_details_and_saves_nothin
     path.write_text("not = [valid", encoding="utf-8")
 
     assert owner.details().name == "Sam"
-    with pytest.raises(OperationError, match="jarvis doctor"):
+    with pytest.raises(OperationError, match="jarvisctl doctor"):
         _run(owner, {"name": "Alex"})
     assert path.read_text(encoding="utf-8") == "not = [valid"
 

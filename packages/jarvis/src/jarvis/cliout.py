@@ -1,4 +1,4 @@
-"""How the `jarvis` commands write their answers: one look for people, one-line JSON for agents.
+"""How the `jarvisctl` commands write their answers: one look for people, one-line JSON for agents.
 
 A check or a state is a line that starts with its status in one column (`ok`, `FAIL`, `note`),
 then what it is about, then for a failure the fix after an arrow. Colour marks the status only,

@@ -303,7 +303,7 @@ def test_timer_is_opt_in_and_can_be_removed(
     assert any(args[1:] == ("--user", "enable", "--now", "jarvis-update.timer") for args in called)
     record = installed.read()
     assert record is not None
-    assert record.units == (update.TIMER, update.JOB)  # so `jarvis uninstall` removes them
+    assert record.units == (update.TIMER, update.JOB)  # so `jarvisctl uninstall` removes them
 
     assert cli.main(["update", "--auto", "off"]) == 0
 
@@ -460,7 +460,7 @@ def _strata_behind(
     (root / "engine" / "0.1.69-x").mkdir(parents=True)
     (root / "engine" / "0.1.69-x" / services.READER).touch()
     config.save(cfg)
-    services.write_strata_profile(cfg)  # what `jarvis setup` left
+    services.write_strata_profile(cfg)  # what `jarvisctl setup` left
     answers: dict[str, object] = {
         "update --check": {
             "ok": True,

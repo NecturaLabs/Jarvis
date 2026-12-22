@@ -53,7 +53,7 @@ _SHELL = "/bin/sh"
 _RM = "/bin/rm"
 RAM_SHORT_EXIT = 75  # the unit's memory check exits with this (1 to 254 skips the start)
 _FAIL_OPEN = f'"$@"; [ $? -eq {RAM_SHORT_EXIT} ] && exit {RAM_SHORT_EXIT}; exit 0'
-_SETUP_ERROR = 2  # `jarvis run` exits with this when setup is missing; restarting cannot fix it
+_SETUP_ERROR = 2  # `jarvisctl run` exits with this when setup is missing; restarting cannot fix it
 
 
 def _checked(value: str, what: str) -> str:
@@ -158,7 +158,7 @@ _KEEP_IN_RAM = """\
 LimitMEMLOCK=infinity
 MemorySwapMax=0
 """
-# A unit that fails five times in 15 minutes stays `failed` (`jarvis start` resets it) instead of
+# A unit that fails five times in 15 minutes stays `failed` (`jarvisctl start` resets it) instead of
 # restarting for ever; for Strata every round would read the model again.
 _START_LIMIT = """\
 StartLimitIntervalSec=15min
@@ -498,7 +498,7 @@ def read_run_config(config: Config) -> RunConfig:
     if path == Path():
         msg = (
             "strata.run_config is not set: run `strata launch` for the model, then "
-            "`jarvis setup --run-config <its strata-<model>.json>`"
+            "`jarvisctl setup --run-config <its strata-<model>.json>`"
         )
         raise StrataSetupError(msg)
     try:
@@ -572,7 +572,7 @@ def _require_files(run: RunConfig) -> None:
         msg = (
             f"the Strata run config {run.path} names files that are missing: {', '.join(missing)}; "
             "mount the model's drive, or run `strata launch` for the model again, then "
-            "`jarvis setup`"
+            "`jarvisctl setup`"
         )
         raise StrataSetupError(msg)
 
@@ -834,7 +834,7 @@ def strata_changed_since(started: float) -> bool:
 def _write_if_changed(path: Path, text: str, mode: int = 0o644) -> None:
     """Write `text` atomically, with `mode`, unless the file already holds it.
 
-    `jarvis restart` restarts Strata when its profile or unit is newer than the running server,
+    `jarvisctl restart` restarts Strata when its profile or unit is newer than the running server,
     so a file rewritten with the same text must keep its old time. A file that holds the text
     but is open to more than `mode` allows is narrowed to it, which leaves its time alone.
     """

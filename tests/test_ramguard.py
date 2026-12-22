@@ -57,7 +57,7 @@ def _no_models(_engine: str) -> frozenset[str] | None:
 
 @pytest.fixture
 def doctor_without_programs(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`jarvis doctor` asks systemd and Voxtype; here neither has an answer."""
+    """`jarvisctl doctor` asks systemd and Voxtype; here neither has an answer."""
     monkeypatch.setattr(cli_doctor, "_user_memlock_limit", _no_answer)
     monkeypatch.setattr(audio_module, "installed_models", _no_models)
 
@@ -399,7 +399,7 @@ def _started(at: float | None) -> Callable[[str], float | None]:
 
 
 def _install(cfg: Config) -> None:
-    """Write the profile and the unit as `jarvis setup` leaves them."""
+    """Write the profile and the unit as `jarvisctl setup` leaves them."""
     services.write_strata_profile(cfg)
     services.write_strata_unit(cfg, paths.strata_key_file())
 
@@ -795,7 +795,7 @@ def test_a_load_that_joins_one_under_way_is_not_refused() -> None:
 
 
 def test_a_server_that_is_down_beside_too_little_memory_says_why(tmp_path: Path) -> None:
-    # The unit's own check refused the start: the owner needs the reason and `jarvis start`.
+    # The unit's own check refused the start: the owner needs the reason and `jarvisctl start`.
     model = replace(_client(_short(), [], state=None), model_file=big_model_file(tmp_path))
 
     with pytest.raises(ModelMemoryError, match="not enough free memory"):
@@ -816,7 +816,7 @@ def test_the_owner_hears_why_the_model_did_not_load() -> None:
     said = agent.model_failure(ModelMemoryError("not enough free memory"))
 
     assert "memory" in said
-    assert "jarvis start" in said
+    assert "jarvisctl start" in said
     assert said != agent.model_failure(Exception())
 
 
@@ -1313,7 +1313,7 @@ def test_an_update_does_not_restart_the_server_into_too_little_memory(
 
     err = capsys.readouterr().err
     assert "not restarted" in err
-    assert "jarvis restart" in err
+    assert "jarvisctl restart" in err
     assert [row["where"] for row in _audited()] == ["update"]
 
 

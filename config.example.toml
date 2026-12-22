@@ -8,17 +8,17 @@ schema_version = 4
 # How Jarvis talks to its model, the local Strata server. Empty base_url: Strata's own port.
 [update]
 branch = "main"
-# Use jarvis update --auto on or off to manage the user timer.
+# Use jarvisctl update --auto on or off to manage the user timer.
 auto = false
 
 # Skill plugins from marketplaces in the Claude Code format. Nothing is downloaded until a plugin is
-# enabled (`jarvis plugins install PLUGIN@MARKETPLACE` does it); Jarvis uses only a plugin's skills.
+# enabled (`jarvisctl plugins install PLUGIN@MARKETPLACE` does it); Jarvis uses only a plugin's skills.
 [plugins]
 marketplaces = ["NecturaLabs/jarvis-plugins"]
 enabled = []
 auto_update = true
 # Days a plugin repository's new commit waits, from when Jarvis first saw it, before its skills are
-# used. `jarvis plugins review` shows what changed and `--accept` ends the wait. 0 uses it at once.
+# used. `jarvisctl plugins review` shows what changed and `--accept` ends the wait. 0 uses it at once.
 cooldown_days = 7
 # Skills whose whole text is in every request of a channel, named plugin:skill; others are listed
 # and read when needed.
@@ -69,7 +69,7 @@ browser = false
 # the groups it needs (use_tools), so a call carries fewer tokens ([chat] takes it too).
 tools = "all"
 
-# The same for typed requests in `jarvis chat`, with room for longer written work. resume opens the
+# The same for typed requests (Jarvis Web, ACP), with room for longer written work. resume opens the
 # chat on its last conversation (/clear starts a new one).
 [chat]
 max_steps = 30
@@ -112,7 +112,7 @@ archive_keep = 50
 # what it judges best; 0 waits forever.
 ask_timeout_s = 300
 
-# How the jarvis-strata service runs the model; `jarvis setup` writes these into its profile.
+# How the jarvis-strata service runs the model; `jarvisctl setup` writes these into its profile.
 # The model, its engine and its flags come from Strata's own run config: run `strata launch` for
 # the model once, then point run_config at the strata-<model>.json it writes.
 [strata]
@@ -144,7 +144,7 @@ conversation_cache_min_tokens = 2048  # park only prompts this long; 0: all
 pictures = true  # use the picture reader the run config names; false: no pictures
 vision_idle_s = 120
 
-# Coding mode: what changes while Jarvis does programming work (`jarvis model coding`, the chat's
+# Coding mode: what changes while Jarvis does programming work (`jarvisctl model coding`, the chat's
 # /model, or the model itself where auto allows it). The model server then runs
 # strata.coding_run_config when one is set (in [strata]: coding_run_config = "/path/to/strata/
 # install/strata-<coding model>.json"; unset, coding mode keeps the usual model).
@@ -180,7 +180,7 @@ thinking_tokens = 2048
 thinking_raised_tokens = 8192
 auto = true
 
-# The same for a spoken, `jarvis ask` or scheduled request, laid over [agent]: room to write a
+# The same for a spoken, `jarvisctl -p` or scheduled request, laid over [agent]: room to write a
 # file, and the short memory of a quick command kept.
 [coding.voice]
 max_steps = 20
@@ -193,7 +193,7 @@ thinking_raised_tokens = 2048
 auto = false
 
 # Your own Spotify developer app (docs/configuration.md): paste its client ID, or run
-# `jarvis setup --spotify-client-id <id>`.
+# `jarvisctl setup --spotify-client-id <id>`.
 [spotify]
 client_id = ""
 redirect_port = 8765
@@ -337,7 +337,7 @@ workspace = "~/Documents/Jarvis"
 deny = []
 hidden_allow = [".config/hypr", ".config/omarchy", ".config/waybar", ".config/walker", ".config/mako", ".config/swayosd", ".config/kitty", ".config/alacritty", ".config/ghostty", ".config/foot", ".config/btop", ".config/fastfetch", ".config/jarvis"]
 
-# `jarvis acp`: send an announcement (a reminder) into the newest open T3 Code thread that runs
+# `jarvisctl acp`: send an announcement (a reminder) into the newest open T3 Code thread that runs
 # Jarvis, with T3 Code's own `t3` program, so T3 Code shows it at once. t3_provider is that
 # provider's id in T3 Code; empty finds it in T3 Code's settings.
 [acp]

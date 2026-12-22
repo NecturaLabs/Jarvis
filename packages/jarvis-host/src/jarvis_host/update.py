@@ -135,7 +135,7 @@ def _run(args: tuple[str, ...], *, cwd: Path, timeout: float, show: bool = False
     try:
         launch = _LAUNCH.get()
     except LookupError:
-        msg = "updates run only through the jarvis command"
+        msg = "updates run only through the jarvisctl command"
         raise UpdateError(msg) from None
     return launch(args, cwd=cwd, timeout=timeout, env=env, show=show)
 
@@ -176,7 +176,7 @@ def _root() -> Path:
     venv = Path(sys.prefix)
     root = venv.parent
     if venv.name != ".venv" or not (root / ".git").exists():
-        msg = "run update from the Jarvis checkout's .venv/bin/jarvis"
+        msg = "run update from the Jarvis checkout's .venv/bin/jarvisctl"
         raise UpdateError(msg)
     return root.resolve()
 
@@ -376,7 +376,7 @@ def no_room_for_the_model() -> bool:
 
     The restart of an update reloads the model. The server that runs keeps what it loaded: it
     holds memory a restart gives back, which counts as free here, and the files an update wrote
-    reach it with the next `jarvis restart`. Without a local server or a readable config, nothing
+    reach it with the next `jarvisctl restart`. Without a local server or a readable config, nothing
     is refused.
     """
     try:
@@ -388,8 +388,8 @@ def no_room_for_the_model() -> bool:
         return False
     if why:
         print(
-            f"jarvis update: the model server was not restarted, so it keeps running what it "
-            f"loaded. {why} Run jarvis restart when there is room.",
+            f"jarvisctl update: the model server was not restarted, so it keeps running what it "
+            f"loaded. {why} Run jarvisctl restart when there is room.",
             file=sys.stderr,
         )
     return bool(why)
@@ -608,7 +608,7 @@ def _strata_step(cfg: config.Config, audit: AuditLog, args: Namespace) -> None:
 
 
 def _show_strata(cfg: config.Config) -> None:
-    """Say whether the local Strata is behind, for `jarvis update` without `--apply`."""
+    """Say whether the local Strata is behind, for `jarvisctl update` without `--apply`."""
     if not strataupdate.installed(cfg):
         return
     try:
@@ -617,7 +617,7 @@ def _show_strata(cfg: config.Config) -> None:
         print(f"jarvis: Strata update check failed ({exc})", file=sys.stderr)
         return
     if versions.behind:
-        print(f"jarvis: Strata {versions.describe()} (jarvis update --apply installs it)")
+        print(f"jarvis: Strata {versions.describe()} (jarvisctl update --apply installs it)")
     else:
         print(f"jarvis: Strata up to date ({versions.describe()})")
 
@@ -739,7 +739,7 @@ def _answers(checkout: Path, *, strata: bool, voice: bool) -> None:
     try:
         _worker(checkout, "ready", "strata", *(["voice"] if voice else []))
     except UpdateError as exc:
-        msg = "the model server or the voice service does not answer (jarvis doctor says why)"
+        msg = "the model server or the voice service does not answer (jarvisctl doctor says why)"
         raise NotRunningError(msg) from exc
 
 
@@ -888,7 +888,7 @@ def doctor_notes(cfg: config.Config, launch: Launch) -> list[str]:
         state = (
             "on"
             if (services.unit_dir() / TIMER).is_file()
-            else "on (run jarvis update --auto on to install timer)"
+            else "on (run jarvisctl update --auto on to install timer)"
         )
     return [
         f"note update available: {available}",
@@ -899,7 +899,7 @@ def doctor_notes(cfg: config.Config, launch: Launch) -> list[str]:
 
 
 def strata_notes(cfg: config.Config, launch: Launch) -> list[str]:
-    """Report whether the local Strata is behind, for `jarvis doctor` (none for a remote client)."""
+    """Say whether the local Strata is behind, for `jarvisctl doctor` (none for a remote client)."""
     try:
         return strataupdate.doctor_notes(cfg, launch)
     except UpdateError as exc:  # the launcher stopped the check at its timeout

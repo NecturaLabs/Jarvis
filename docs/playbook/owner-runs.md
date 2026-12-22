@@ -46,7 +46,7 @@ model drive.
 ## Install and update
 
 On a spare account, follow the [installation instructions](../../README.md#install), check
-`jarvis doctor` and try updating to a newer commit.
+`jarvisctl doctor` and try updating to a newer commit.
 
 ## Spotify
 

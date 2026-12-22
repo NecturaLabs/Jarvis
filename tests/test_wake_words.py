@@ -318,7 +318,7 @@ def test_the_doctor_passes_with_one_wake_word_file_and_notes_the_untrained_one(
     assert check[1] == "wake word files (hey_jarvis)"
     assert len(notes) == 1
     assert notes[0].startswith("note: wake word yo_jarvis is on but has no file ")
-    assert "jarvis wake --words" in notes[0]
+    assert "jarvisctl wake --words" in notes[0]
     assert not capsys.readouterr().out
 
 

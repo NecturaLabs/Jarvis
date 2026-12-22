@@ -160,7 +160,7 @@ class _IdleModel:
 @pytest.fixture
 def idle_model(monkeypatch: pytest.MonkeyPatch) -> None:
     config.save(config.Config())
-    monkeypatch.setattr(app, "StrataModel", _IdleModel)  # the client `jarvis status` builds
+    monkeypatch.setattr(app, "StrataModel", _IdleModel)  # the client `jarvisctl status` builds
 
 
 @pytest.mark.usefixtures("idle_model")

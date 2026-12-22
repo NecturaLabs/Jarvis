@@ -85,7 +85,7 @@ class Verdict:
     """What the model needs against what is available, with the margin to keep.
 
     `need` and `available` are None when they could not be found out; the load is then not
-    refused (`jarvis doctor` and the unit's other checks name a missing model file).
+    refused (`jarvisctl doctor` and the unit's other checks name a missing model file).
     """
 
     need: int | None
@@ -258,7 +258,7 @@ def _check(argv: Sequence[str] | None) -> int:
     try:
         cfg = config.load(args.config)
     except config.ConfigError:
-        return 0  # the server's other checks and `jarvis doctor` say what is wrong with it
+        return 0  # the server's other checks and `jarvisctl doctor` say what is wrong with it
     model, resident = _profile_model(args.profile)
     why = refusal("unit", check(model, cfg.strata, resident=resident))
     if why:

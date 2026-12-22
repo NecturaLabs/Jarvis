@@ -1,4 +1,4 @@
-"""`jarvis memory`: the owner lists, searches, corrects and forgets long-term memory (ADR 0040).
+"""`jarvisctl memory`: the owner lists, searches, corrects and forgets long-term memory (ADR 0040).
 
 It runs at the owner's own terminal, on the file the agent's tools use, opened for one call at a
 time, so it works while Jarvis runs. `forget` shows each line and asks once at the terminal,
@@ -44,7 +44,7 @@ MARK_STAYS = (
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
-    """Add `jarvis memory`'s action, its values and options to `parser`."""
+    """Add `jarvisctl memory`'s action, its values and options to `parser`."""
     parser.add_argument("action", nargs="?", choices=ACTIONS, default="list", help="what to do")
     parser.add_argument(
         "values", nargs="*", metavar="VALUE", help="words to search, or a number and new text"
@@ -182,12 +182,12 @@ def _dropped(store: MemoryStore, memory: Memory) -> bool:
 def _forget(store: MemoryStore, args: argparse.Namespace) -> int:
     numbers = _numbers(args.values)
     if numbers is None:
-        _fail("forget takes the numbers of the memories", "jarvis memory forget 12 15")
+        _fail("forget takes the numbers of the memories", "jarvisctl memory forget 12 15")
         return 2
     found = [(number, store.get(number)) for number in dict.fromkeys(numbers)]
     missing = [number for number, memory in found if memory is None]
     if missing:
-        _fail(f"there is no memory {', '.join(f'[{n}]' for n in missing)}", "jarvis memory")
+        _fail(f"there is no memory {', '.join(f'[{n}]' for n in missing)}", "jarvisctl memory")
         return 1
     kept = [memory for _number, memory in found if memory is not None]
     for memory in kept:
@@ -217,11 +217,13 @@ def _correct(store: MemoryStore, args: argparse.Namespace) -> int:
     numbers = _numbers(args.values[:1])
     text = " ".join(args.values[1:])
     if numbers is None or not text.strip():
-        _fail("correct takes a memory's number and its new text", 'jarvis memory correct 12 "..."')
+        _fail(
+            "correct takes a memory's number and its new text", 'jarvisctl memory correct 12 "..."'
+        )
         return 2
     old = store.get(numbers[0])
     if old is None:
-        _fail(f"there is no memory [{numbers[0]}]", "jarvis memory")
+        _fail(f"there is no memory [{numbers[0]}]", "jarvisctl memory")
         return 1
     topics = None if args.topics is None else [t.strip() for t in args.topics.split(",")]
     try:
@@ -244,14 +246,14 @@ def _correct(store: MemoryStore, args: argparse.Namespace) -> int:
 
 
 def command(args: argparse.Namespace) -> int:
-    """Run `jarvis memory`; return its exit code (2 for a wrong call, 1 for nothing done)."""
+    """Run `jarvisctl memory`; return its exit code (2 for a wrong call, 1 for nothing done)."""
     store = MemoryStore(paths.memory_file())
     run = {"forget": _forget, "correct": _correct}.get(args.action, _list)
     if run is _list and args.action == "list" and args.values:
-        _fail("list takes no words", "jarvis memory search WORDS")
+        _fail("list takes no words", "jarvisctl memory search WORDS")
         return 2
     if args.topics is not None and run is not _correct:
-        _fail("--topics goes with correct", 'jarvis memory correct 12 "..." --topics "a, b"')
+        _fail("--topics goes with correct", 'jarvisctl memory correct 12 "..." --topics "a, b"')
         return 2
     try:
         return run(store, args)

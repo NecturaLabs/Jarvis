@@ -228,7 +228,7 @@ def test_exactly_the_operations_the_issue_lists_are_declared_contained() -> None
     offered = _offered()
 
     assert {name for name, op in offered.items() if op.contained} == CONTAINED & offered.keys()
-    # Offered only where a speaker can change voice (`jarvis run`), so not seen here.
+    # Offered only where a speaker can change voice (`jarvisctl run`), so not seen here.
     assert CONTAINED - offered.keys() <= {"set_voice"}, CONTAINED - offered.keys()
 
 

@@ -120,7 +120,7 @@ def write_private_json(path: Path, value: dict[str, object]) -> None:
 KEY_VARIABLE = "STRATA_API_KEY"
 _BEARER_TOKEN = re.compile(r"[-a-zA-Z0-9._~+/]+=*")
 _MAX_BEARER_LENGTH = 4096
-MAX_KEY_INPUT = 65536  # the most of a key file `jarvis setup --remote` reads
+MAX_KEY_INPUT = 65536  # the most of a key file `jarvisctl setup --remote` reads
 
 
 def remote_key(text: str | None) -> str | None:
@@ -151,7 +151,7 @@ def read_api_key(path: Path) -> str | None:
 
 
 def remote_key_input(text: str) -> str | None:
-    """Read the key from what `jarvis setup --remote` is given: a whole backend key file or a token.
+    """Read the key from what `jarvisctl setup --remote` gets: a whole backend key file or a token.
 
     The backend keeps its key in an environment file whose `STRATA_API_KEY=` line can sit among
     other lines, so that line is found wherever it is. Without one, a lone token is the key.

@@ -90,7 +90,7 @@ def sing_ops(
 
     The chat has the tool only while the voice service runs (`voice_running`, asked at most once
     in a few seconds): that service plays what the chat renders, so one process plays all the
-    audio and the wake word, `jarvis hush` and a pause stop the song (ADR 0018). `voice` is
+    audio and the wake word, `jarvisctl hush` and a pause stop the song (ADR 0018). `voice` is
     the speaking voice the voice's own singer follows.
     """
     if channel == "voice":
@@ -99,7 +99,7 @@ def sing_ops(
 
 
 def doctor_checks(cfg: Config) -> tuple[list[tuple[bool, str, str]], list[str]]:
-    """Return `jarvis doctor`'s checks of the singer that is set up, and its notes.
+    """Return `jarvisctl doctor`'s checks of the singer that is set up, and its notes.
 
     Nothing is checked while `sing` is switched off (`deny`).
     """
@@ -142,7 +142,7 @@ def doctor_checks(cfg: Config) -> tuple[list[tuple[bool, str, str]], list[str]]:
 
 
 def singer_files(cfg: Config) -> list[tuple[str, Path]]:
-    """Return the (role, file) pairs of the singer `jarvis doctor` hashes against its releases.
+    """Return the (role, file) pairs of the singer `jarvisctl doctor` hashes against its releases.
 
     The Kokoro files are listed only when the speaking voice is not Kokoro's (it lists them then).
     """

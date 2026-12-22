@@ -52,7 +52,7 @@ On this PC, set the address in `~/.config/jarvis/config.toml` and restart Jarvis
 speech_server = "http://100.64.0.9:8178"
 ```
 
-`jarvis doctor` says whether the server answers.
+`jarvisctl doctor` says whether the server answers.
 
 ## What the unit allows
 

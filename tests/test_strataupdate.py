@@ -105,7 +105,7 @@ def test_doctor_says_out_of_date_up_to_date_or_why_it_could_not_tell(
     behind = FakeStrata({"update --check": _check(engine="available")})
     (note,) = strataupdate.doctor_notes(cfg, behind)
     assert note.startswith("warning: Strata is out of date (engine 0.1.66 → 0.1.69")
-    assert "jarvis update --apply" in note
+    assert "jarvisctl update --apply" in note
     assert behind.calls == [("update", "--check", "--json")]
     assert behind.envs[0]["STRATA_DATA_DIR"] == str(cfg.strata.home)
     assert behind.envs[0]["PIPEWIRE_REMOTE"] == "/nonexistent"

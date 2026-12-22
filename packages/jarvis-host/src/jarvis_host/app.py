@@ -667,7 +667,7 @@ def files_boundary(config: Config, home: Path | None = None) -> Boundary:
 
     Jarvis's workspace is made here, mode 0700, if it is missing. One that exists but is not a
     folder of the owner's alone (a link, another user's, writable by others) is left as it is
-    and not used; `jarvis doctor` says so.
+    and not used; `jarvisctl doctor` says so.
     """
     base = home or Path.home()
     protected = (*paths.protected_dirs(), plugins.plugins_root(config.data_dir))
@@ -841,7 +841,7 @@ def _pc_audio_rule(config: Config, channel: Channel) -> str:
 
 
 def voice_service_running() -> bool:
-    """Whether `jarvis run` answers on its control socket."""
+    """Whether `jarvisctl run` answers on its control socket."""
     from jarvis_host import control  # ruff: ignore[import-outside-top-level] - the socket client, kept out of programs that never ask
 
     return control.send("status", timeout=1.0) is not None
@@ -1089,7 +1089,7 @@ CHANNEL_VIEWS: tuple[tuple[Channel, bool], ...] = (
     ("chat", False),
     ("chat", True),
 )
-# Tools whose result is a sound, and the voice-channel callers that cannot play one (`jarvis ask`
+# Tools whose result is a sound, and the voice-channel callers that cannot play one (`jarvisctl -p`
 # prints its reply): they are not offered there, so nothing is made only to be thrown away.
 MAKES_SOUND = frozenset({"sing"})
 SOUNDLESS = frozenset({"ask", "speech-test", "acp"})
@@ -1100,7 +1100,7 @@ WRITTEN = frozenset({"chat", "acp", "web"})
 def shared_turns(config: Config, via: str | None, session: str) -> Session | None:
     """Return the voice service's or a chat window's hold on the one conversation, if on.
 
-    Only those two share it (ADR 0035): `jarvis ask`, an ACP session and a speech test keep their
+    Only those two share it (ADR 0035): `jarvisctl -p`, an ACP session and a speech test keep their
     own conversation. A chat window without a session (a test) shares nothing. The first time,
     the chat's saved conversation becomes the shared one, and the turns file the two used to copy
     each other's requests through (ADR 0030) is removed.
@@ -1138,10 +1138,10 @@ def _start_shared_conversation(session: Session) -> None:
             log.warning("the old turns file could not be removed: %s", exc)
 
 
-# Tools that show the owner a picture in the chat window, which `jarvis acp` has no place for.
+# Tools that show the owner a picture in the chat window, which `jarvisctl acp` has no place for.
 SHOWS_PICTURES = frozenset({"image_search", "show_image"})
-# Front ends that show the todo list: the chat's panel, an ACP client's plan (`jarvis acp`) and the
-# browser chat's list above the reply, which carries a long run.
+# Front ends that show the todo list: the chat's panel, an ACP client's plan (`jarvisctl acp`) and
+# the browser chat's list above the reply, which carries a long run.
 SHOWS_TODOS = frozenset({"chat", "acp", "web"})
 # How Jarvis answers, not tools: never switched off.
 ALWAYS_OFFERED = frozenset({"no_action", "think_harder", "stay_quiet", USE_TOOLS})
@@ -1271,11 +1271,11 @@ def offered_registry(  # ruff: ignore[too-many-parameters] - what a mode offers;
 
     `config` is the mode's own (`mode_state.effective`). A tool switched off is not offered at all:
     by `boundaries.classes`, by coding mode's `tools_off`, `sing` and `chat_hand_off` where the
-    caller cannot play a sound (`via`), the picture tools where it cannot show one (`jarvis acp`),
-    the picker (`ask_owner`) anywhere but in the chat window, the todo list (`todo_write`) anywhere
-    but there and in `jarvis acp` (`SHOWS_TODOS`), `media_download` where none could say how it
-    ended (`jarvis ask`, `jarvis acp`), and `switch_model` where the agent cannot switch.
-    `reloads` says whether its switch loads a model.
+    caller cannot play a sound (`via`), the picture tools where it cannot show one (`jarvisctl
+    acp`), the picker (`ask_owner`) anywhere but in the chat window, the todo list (`todo_write`)
+    anywhere but there and in `jarvisctl acp` (`SHOWS_TODOS`), `media_download` where none could say
+    how it ended (`jarvisctl -p`, `jarvisctl acp`), and `switch_model` where the agent cannot
+    switch. `reloads` says whether its switch loads a model.
     """
     off: set[str] = {
         *switched_off(config),
@@ -1341,9 +1341,9 @@ def _agent_model(config: Config) -> tuple[Config, str, StrataModel]:
         msg = f"cannot read the Strata API key at {key_file}; check the private key file"
         raise SetupError(msg) from None
     if not key:
-        setup_command = (
-            "jarvis setup --remote <url>" if config.strata.mode == "remote" else "jarvis setup"
-        )
+        setup_command = "jarvisctl setup"
+        if config.strata.mode == "remote":
+            setup_command += " --remote <url>"
         msg = f"no Strata API key at {key_file}; run `{setup_command}`"
         raise SetupError(msg)
     model = mode_model(config, key)

@@ -1,4 +1,4 @@
-"""`jarvis memory`: the owner lists, searches, corrects and forgets long-term memory (ADR 0040)."""
+"""`jarvisctl memory`: list, search, correct and forget long-term memory (ADR 0040)."""
 
 import json
 import time
@@ -112,7 +112,7 @@ def test_list_with_words_points_to_search(capsys: pytest.CaptureFixture[str]) ->
 
     assert main(["memory", "list", "dentist"]) == 2
 
-    assert "jarvis memory search WORDS" in capsys.readouterr().err
+    assert "jarvisctl memory search WORDS" in capsys.readouterr().err
 
 
 def test_unused_lists_only_what_was_not_used_for_that_long(
