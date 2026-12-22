@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ChevronUp } from "lucide-react";
+import { ChevronUp } from "@/lib/icons";
 import { numberFormat } from "@/lib/api";
 import { isOffline, MAINTENANCE, OFFLINE } from "@/lib/connection";
 import { contextShare } from "@/lib/runWords";

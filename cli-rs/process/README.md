@@ -86,7 +86,7 @@ From the engine:
 | `steered` | `ids` | The engine took in these words. With `checkpoints` it says so once a checkpoint holds them. What is not confirmed before `finish` was not read |
 | `heard_out` | `id` | With `speaks`: all of the answer was sent. Say when it was heard |
 | `event` | `event` | What to show: progress, calls (whole with the ability `steps`, see below), `draft`, whose `text` replaces the answer from position `from`, counted in Unicode characters, and what to say aloud (`speaks`, see below) |
-| `audit` | `event` | A decision or result, for the log |
+| `audit` | `event` | A decision or result, for the log. The other side keeps only the names and fields it knows (`DECISIONS` in `enginelink.py`) |
 | `checkpoint` | `state`, `id` | Store this to go on after a restart. With an `id` an action waits for `saved` |
 | `alive` | | Every ten seconds during a request |
 | `finish` | see below | The request ended |
@@ -131,7 +131,7 @@ process cannot start with its arguments, plain text after the line says why and 
   that could never be used is refused with what it lacks: the catalog's tools in optional groups need `use_tools` (a defined one is
   offered at once without it), the document tools need
   `read_file`, `write_file`, `run_command` and the ability `documents`, previews need `preview_open` and a tool for files, and
-  `remember` needs `saves_notes`.
+  `remember` needs `saves_notes`, unless the other side defines it, which it cannot do with that ability.
 - **A `definition`** in a tool describes one that the catalog does not have, or has in other words. It has the fields of an
   entry of [`catalog.json`](../../contracts/catalog.json): `schema` (handed to the model unchanged), `group`, `effect`,
   `targets` and `verbatim`. Without `targets`, every free text is one, except choices from a list and `verbatim`,
@@ -146,7 +146,14 @@ process cannot start with its arguments, plain text after the line says why and 
   open one and waits for none but the first.
   `narrated`: the argument `progress` is a line for the user, which never reaches the tool (see `working` below). `partial`: the start of a
   call that was cut can stand alone (`cut_call`): say in the `note` of its result that only the start arrived. `alone` is what the model reads when this call was not the only one of its answer, and then none
-  of them runs.
+  of them runs. `clamped` names amounts: a call with a number past either end of its range comes to you all the same, and you bring it to
+  that end. `cut` is what the model reads when the length limit cut a call of it, such as how to send it in parts. Without it the
+  engine speaks of files.
+- **`acted: true`** in the result of a defined tool that failed says that it changed something all the same, so a look-up may be made again.
+- **`retry: true`** in the result of a defined tool says that the call never ran and may be made once more as it is, such as one you only
+  wanted the model to think about again.
+- **`checked: true`** in a definition says that you compare every call of it with all that the request read, and refuse or run it yourself.
+  The engine then refuses none for text from outside, and asks nobody.
 - **Once text from outside came in**, a picture included, an action needs more than an unnamed target. `by_effect` marks one whose effect
   is all there is to compare, such as turning the computer off: it runs only if the user said its numbers and choices, or the request did
   the same before that text came. Without arguments it has nothing to compare and runs, so guard such a tool yourself. In a request that
@@ -154,6 +161,7 @@ process cannot start with its arguments, plain text after the line says why and 
   name no target, once a tool brought the text of an earlier conversation (the origin `transcript`, not a note in `parts`). `later` names
   the `argument` that holds a request to carry out later, and `when` the arguments of the calls that set one. At least half its words
   have to be the user's.
+- **`last: true`** in the result of a defined tool leaves only the answer: the other side saw that the work goes nowhere.
 - **`calculate`** also runs `here` without a folder.
 - **A `description`** in a tool that runs `here` replaces the words of the catalog about it, which tell of the user's own
   computer. Its arguments and rules stay.
@@ -182,7 +190,8 @@ process cannot start with its arguments, plain text after the line says why and 
   `person` is whom the instructions work for, as they say it: with "the owner", so do the engine's own reminders.
   With `steps`, every step is told whole, with passwords and keys masked: `call` (`id`, `name`, `args`), `result` (`id`, `name`, `ok`,
   `outcome`, `reason`, `exit_code`, `text` up to 20,000 characters, `seconds`), `thinking` (`text`), `context` (`used` and
-  `window` in tokens) and `compacted` (`of` `chat` or `work`, `before` and `after` in tokens, `failed`). After a restart,
+  `window` in tokens) and `compacted` (`of` `chat` or `work`, `before` and `after` in tokens, `failed`, `trimmed` when the
+  oldest exchanges were left out but for excerpts). After a restart,
   the `result` of a call that was cut off comes without a second `call`.
   Where the defined tool `open_app` is offered, an answer that a program is open goes back once if nothing looked. The words of `no_action` do so only
   with `speaks`. With `hears` the user's
@@ -222,9 +231,15 @@ process cannot start with its arguments, plain text after the line says why and 
   what it alone knows, such as work that was cut off, and then `user`, `project` and `notes` where given. The guides
   of the other side are a defined tool with the origin `own`.
 
+The `audit` also says of an answer that it was none yet (`answer_sent_back`, with `why`: `claim` for a deed that nothing shows, `unlooked` for
+what nothing had looked at, `cut_call` for a call the length limit cut), that a cut one went on (`answer_went_on`), that it claimed the same
+again and was changed (`answer_replaced`), that its stock words went (`reply_trimmed`), and that no look-up is left (`lookups_capped`). None of
+them holds the words. With `speaks` an answer goes back once for the same fault, else twice.
+
 `finish` has an `outcome`: `completed` with `reply`, `stopped`, or `failed` with `code` and `error`. The code is
 `invalid_start`, `invalid_checkpoint`, `revoked`, `ended` (the process was told to end, so another can go on), `no_answer`,
-`invalid_response`, `too_large`, one from `model_error`, or empty. Except after `invalid_start`, `ended` and an answer too long to send, `finish` also has the `turn` to append to
+`invalid_response`, `too_large`, `timed_out` (the request had no time left), `context_full` (it does not fit the model by itself),
+`call_cut` (its call was cut again), `no_words` (the model wrote nothing, twice), one from `model_error`, or empty. Except after `invalid_start`, `ended` and an answer too long to send, `finish` also has the `turn` to append to
 the chat (null when there is none; `outside`, `private` and `pictures` in it say what the request read), the `chat` fields that may have changed, `receipts` and `checks`, and unless the
 checkpoint could not be used, `proof`.
 

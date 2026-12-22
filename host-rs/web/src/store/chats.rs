@@ -227,7 +227,7 @@ fn is_session(name: &str) -> bool {
 /// be moved stays where it is: nothing lists it any more.
 fn set_aside(profile: &Path, session: &str) -> std::io::Result<()> {
     if let Ok(checks) = Inside::open(profile, CHECKS) {
-        let _ = checks.remove(&format!("{session}.json")); // few chats have one
+        let _ = checks.remove(format!("{session}.json")); // few chats have one
     }
     let transcripts = Inside::open(profile, TRANSCRIPTS)?;
     let mut name = format!("{session}.{TRANSCRIPT}");

@@ -100,6 +100,7 @@ _RESPONSE_FORMATS = frozenset({"concise", "normal", "verbose"})
 WRITE_S = 10.0  # a line to the worker: one that does not read it for this long is ended
 WORKER = "web-worker"  # its name in the logs
 SOURCE = Path(__file__).resolve().parents[2]
+TOOL_PROGRAM = "/jarvis/bin/jarvis-tools"  # inside the sandbox of `toolhost`
 
 
 def find_agent_browser(explicit: Path | None = None) -> Path | None:
@@ -444,10 +445,12 @@ def worker_command(
     *,
     agent_browser: Path | None = None,
     module: str = "jarvis_host.webchat.worker",
+    tool_program: Path | None = None,
 ) -> list[str]:
     """Return the command that starts one turn's worker in its own scope and sandbox.
 
-    `module` is the program: the worker, or `toolhost` beside the Rust engine.
+    `module` is the program: the worker, or `toolhost` beside the Rust engine. Only `toolhost` is
+    given the `tool_program`: beside it no command of the user runs.
 
     Of the profile it sees the folders in `SHOWN`, each mounted by itself, so it cannot put a link
     in place of one for this server to follow.
@@ -466,6 +469,9 @@ def worker_command(
         ("--ro-bind", str(agent_browser), "/jarvis/bin/agent-browser")
         if agent_browser is not None
         else ()
+    )
+    program_binds = (
+        ("--ro-bind", str(tool_program), TOOL_PROGRAM) if tool_program is not None else ()
     )
     worker_path = "/jarvis/bin:/usr/bin" if agent_browser is not None else "/usr/bin"
     return [
@@ -506,6 +512,7 @@ def worker_command(
         sys.prefix,
         "/jarvis/venv",
         *browser_binds,
+        *program_binds,
         "--ro-bind-try",
         str(resolver),
         "/etc/resolv.conf",

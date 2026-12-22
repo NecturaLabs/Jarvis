@@ -54,7 +54,8 @@ put two large changes in one step. The web server's program faces the internet a
 - The cookies of pages go when a new conversation starts, in both languages. Each
   conversation has connections of its own and no encryption is resumed, so none can tell from an answer's time
   which sites another has read.
-- Jarvis Web's sandboxed worker stays on Python, because its sandbox does not hold the program.
+- Jarvis Web's sandboxed worker stays on Python, because its sandbox does not hold the program. For requests on the
+  Rust engine see the [amendment](#amendment-2026-12-22-the-program-beside-the-engine-of-jarvis-web).
 
 ## Consequences
 
@@ -66,6 +67,20 @@ put two large changes in one step. The web server's program faces the internet a
 - The program's encryption and HTTP/2 differ from Python's in detail, which some sites look at. Of 50 real
   sites read once with each on 2026-12-22, 45 answered both alike, a few only the program and none only Python. No
   test repeats that.
+
+## Amendment (2026-12-22): the program beside the engine of Jarvis Web
+
+When the Rust engine answers a request in Jarvis Web, the tools that need the network run in a sandbox of their own
+(`toolhost.py`, [ADR 0073](0073-jarvis-web-on-the-rust-engine.md)). No command of a user runs there, so nobody can
+reach the program's address check. That sandbox holds the program read-only and `[tools] web` applies in it.
+
+- The server checks the program before each such sandbox starts, as before any start of it (ADR 0070). The sandbox
+  has no sources to compare it with. With an old build, or none, Python makes the look-ups and the log says why.
+- Spotify stays with Python there. The sandbox ends its programs when the request ends, and one that is saving a renewed
+  login would lose it. Before Spotify moves, the tools' side has to wait for the program to end.
+- The program starts with the first look-up of a request and ends with it, so it remembers nothing between requests.
+  The Python worker's pause between two calls to the Reddit archive held for one request only, too.
+- The engine's own sandbox has neither the program nor a network.
 
 ## Related
 

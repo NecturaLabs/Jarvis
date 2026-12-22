@@ -72,6 +72,19 @@ impl std::fmt::Display for Cancelled {
 }
 impl std::error::Error for Cancelled {}
 
+/// A limit that ended the request. The program around the engine tells them apart by the code.
+#[derive(Debug)]
+pub struct Ended {
+    pub code: &'static str,
+    text: &'static str,
+}
+impl std::fmt::Display for Ended {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.text)
+    }
+}
+impl std::error::Error for Ended {}
+
 /// A request in progress. It outlives `generate`, so one that stops or fails is still kept.
 #[derive(Default, Serialize, Deserialize)]
 struct Progress {
@@ -237,6 +250,17 @@ impl<H: Host> Runtime<H> {
             .memory_tokens
             .unwrap_or_else(|| self.context.saturating_sub(12000.min(self.context / 2)))
             .min(self.context)
+    }
+    /// How many earlier exchanges this chat has no room for.
+    fn left_out(&self) -> usize {
+        self.host.conversation().left_out(self.memory_budget() * 3)
+    }
+    /// What the window would hold with every earlier exchange in it.
+    fn whole_use(&self) -> usize {
+        let size =
+            |limit| crate::conversation::message_chars(&self.host.conversation().messages(limit));
+        let more = size(usize::MAX).saturating_sub(size(self.memory_budget() * 3));
+        self.context_estimate().used + more.div_ceil(3)
     }
     pub fn context_estimate(&self) -> ContextEstimate {
         let schemas = self.schemas(&[]);
@@ -543,23 +567,35 @@ impl<H: Host> Runtime<H> {
     /// Summarize older turns before or during a request. Either way the request goes on.
     fn compact_earlier(&mut self, cancel: &AtomicBool, ui: &mut dyn Interaction) -> Result<()> {
         ui.emit(json!({"type":"progress","phase":"compacting"}));
-        let before = self.context_estimate().used;
-        let text = match self.compact("", cancel) {
+        let before = self.whole_use();
+        let summary = self.compact("", cancel);
+        let left_out = self.left_out();
+        let text = match summary {
             Ok(true) => "Conversation compacted",
-            Ok(false) => return Ok(()),
-            Err(_) => {
+            Ok(false) if left_out == 0 => return Ok(()),
+            result => {
                 ensure!(
                     self.active() && !cancel.load(Ordering::Acquire),
                     Cancelled("Cancelled")
                 );
-                self.host.verify_revision()?;
-                "Could not summarize earlier turns. History unchanged."
+                if result.is_err() {
+                    self.host.verify_revision()?;
+                }
+                if left_out == 0 {
+                    "Could not summarize earlier turns. History unchanged."
+                } else {
+                    "Could not summarize earlier turns. The oldest are left out, but for short excerpts."
+                }
             }
         };
         let quiet = text == "Conversation compacted";
         if self.abilities.steps {
             let after = self.context_estimate().used;
-            ui.emit(json!({"type":"compacted","of":"chat","before":before,"after":after,"failed":!quiet}));
+            let trimmed = !quiet && left_out > 0;
+            ui.emit(
+                json!({"type":"compacted","of":"chat","before":before,"after":after,
+                "failed":!quiet && !trimmed,"trimmed":trimmed}),
+            );
         }
         let mut notice = json!({"type":"notice","text":text,"quiet":quiet});
         if quiet {

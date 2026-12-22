@@ -110,11 +110,9 @@ def test_shipped_defaults_are_the_safe_ones() -> None:
 
     assert cfg.audio.listen_to_pc is False
     assert cfg.audio.vocabulary_hint is True
-    assert cfg.audio.pc_audio_cooldown_s == pytest.approx(5.0)
     assert not cfg.model.base_url
     assert cfg.agent.reply_tokens == 1024
     assert cfg.chat.reply_tokens == 2048
-    assert cfg.chat.resume is True
 
 
 def test_a_saved_reply_cap_from_an_older_version_still_loads(tmp_path: Path) -> None:
@@ -145,8 +143,8 @@ def test_an_unknown_key_is_refused(tmp_path: Path) -> None:
         '[model]\nthinking_temperature = "card"\n',
         "[strata]\nport = 80\n",
         "[audio]\nwake_threshold = 1.0\n",
-        "[audio]\npc_audio_cooldown_s = -1\n",
-        "[audio]\npc_audio_cooldown_s = 601\n",
+        "[audio]\npc_audio_recall_s = -1\n",
+        "[audio]\npc_audio_recall_s = 61\n",
         "[spotify]\nclose_match = 1.5\n",
     ],
 )
@@ -310,9 +308,9 @@ def test_a_non_default_config_round_trips_with_the_new_keys(tmp_path: Path) -> N
             base_url="http://localhost:9000/v1",
         ),
         agent=config.AgentConfig(reply_tokens=123, memory_idle_s=0),
-        chat=config.ChatConfig(max_steps=50, resume=False),
+        chat=config.ChatConfig(max_steps=50, archive_keep=7),
         strata=config.StrataConfig(memory_max="12G", port=9000),
-        audio=config.AudioConfig(barge_in=False, pc_audio_cooldown_s=12.5),
+        audio=config.AudioConfig(barge_in=False, pc_audio_recall_s=12.5),
     )
     path = tmp_path / "config.toml"
 
@@ -414,33 +412,6 @@ def test_the_example_config_names_no_machine_or_person() -> None:
     assert not raw["spotify"]["client_id"]
     assert not raw["weather"]["place"]
     assert raw["weather"]["coordinates"] == []
-
-
-@pytest.mark.parametrize(
-    ("given", "kept"),
-    [
-        ("", ""),
-        ("https://Example.COM/base/", "https://example.com/base"),
-        ("http://127.0.0.1:8765/", "http://127.0.0.1:8765"),
-    ],
-)
-def test_an_old_clients_server_address_still_loads(given: str, kept: str) -> None:
-    assert config.ClientConfig(server_url=given).server_url == kept
-
-
-@pytest.mark.parametrize(
-    "address",
-    [
-        "example.com",
-        "http://example.com",
-        "https://user:pw@example.com",
-        "https://example.com/?a=1",
-        "https://example.com/\x1b[2J",
-    ],
-)
-def test_a_server_address_that_is_not_a_plain_https_one_is_refused(address: str) -> None:
-    with pytest.raises(ValueError, match=r"address|control"):
-        config.ClientConfig(server_url=address)
 
 
 def test_updates_follow_dev_where_releases_come_from() -> None:
@@ -740,20 +711,14 @@ def test_privacy_settings_survive_a_save_and_a_load(tmp_path: Path) -> None:
     }
 
 
-def test_client_temp_dir_validation(tmp_path: Path) -> None:
-    empty = config.Config.model_validate({"client": {"temp_dir": "   "}})
-    assert not empty.client.temp_dir
-    valid = config.Config.model_validate({"client": {"temp_dir": str(tmp_path)}})
-    assert valid.client.temp_dir == str(tmp_path)
-    for bad in ("relative/scratch", f"{tmp_path}\0bad"):
-        with pytest.raises(ValueError, match="temp_dir"):
-            config.Config.model_validate({"client": {"temp_dir": bad}})
+def test_the_terminal_clients_settings_are_not_read_and_stay_in_the_file(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    theirs = '[client]\nptt_key = 3 # theirs\nanything = "goes"\n'
+    path.write_text(f"schema_version = 4\n\n[clock]\ntwelve_hour = false\n\n{theirs}", "utf-8")
 
+    cfg = config.load(path)
+    config.save(cfg.model_copy(update={"clock": config.ClockConfig()}), path, base=cfg)
 
-def test_background_checks_are_an_independent_boolean_client_setting() -> None:
-    assert config.ClientConfig().background_checks
-    assert not config.Config.model_validate(
-        {"client": {"background_checks": False}}
-    ).client.background_checks
-    with pytest.raises(ValueError, match="background_checks"):
-        config.Config.model_validate({"client": {"background_checks": "false"}})
+    assert not cfg.clock.twelve_hour
+    assert path.read_text(encoding="utf-8").endswith(theirs)
+    assert config.load(path) == config.Config()

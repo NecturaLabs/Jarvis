@@ -507,6 +507,29 @@ def test_a_hard_link_in_a_workspace_outside_home_is_not_written_through(
     assert owner.read_text(encoding="utf-8") == "owner's\n"
 
 
+@pytest.mark.parametrize("regex", [False, True])
+def test_a_hard_link_in_a_workspace_outside_home_is_not_searched(
+    home: Path, tmp_path: Path, *, regex: bool
+) -> None:
+    """Regression: `read_file` refused it, and a search showed its lines."""
+    workspace, owner = tmp_path / "work" / "jarvis", tmp_path / "owner.md"
+    owner.write_text("the owner's words\n", encoding="utf-8")
+    workspace.mkdir(parents=True)
+    workspace.chmod(0o700)
+    os.link(owner, workspace / "linked.md")
+    (workspace / "mine.md").write_text("my words\n", encoding="utf-8")
+    (search,) = (
+        op
+        for op in _ops(home, _files(workspace=str(workspace))).operations()
+        if op.name == "search_files"
+    )
+
+    text = search.run({"path": str(workspace), "pattern": "words", "regex": regex}).text
+
+    assert "my words" in text
+    assert "owner" not in text
+
+
 def test_the_files_boundary_keeps_the_config_folder_shut(home: Path) -> None:
     config_dir = paths.config_dir()
     (config_dir / "skills").mkdir(parents=True)

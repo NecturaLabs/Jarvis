@@ -17,6 +17,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs
 
+from jarvis import contract
 from jarvis.artifacts import MAX_ARTIFACT_BYTES
 from jarvis_host.webchat.chat import ChatBusyError
 from jarvis_host.webchat.workspaces import (
@@ -48,11 +49,12 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.usage import TransferDirection, UsageStore
     from jarvis_host.webchat.workspaces import Download
 
-UNAVAILABLE = "Workspace files are unavailable here."
-BUSY = "Wait for the current chat or file change to finish."
-NOT_MOUNTED = "This workspace is unavailable."
+TEXTS: dict[str, str] = contract.TEXTS["files"]
+UNAVAILABLE = TEXTS["unavailable"]
+BUSY = TEXTS["busy"]
+NOT_MOUNTED = TEXTS["not_mounted"]
 LARGE_FILES = 1000  # a download of more, or over `MAX_DOWNLOAD_BYTES`, waits for its turn
-_TOO_LARGE_UPLOAD = f"This file is too large ({MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit)."
+_TOO_LARGE_UPLOAD = TEXTS["upload_large"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,7 +158,7 @@ def files(
         return Answer.error(HTTPStatus.NOT_FOUND, UNAVAILABLE)
     params = _params(query, "path", "totals")
     if params is None:
-        return Answer.error(HTTPStatus.NOT_FOUND, "This path could not be read.")
+        return Answer.error(HTTPStatus.NOT_FOUND, TEXTS["unreadable"])
     mount = _mount(chat, profile)
     if isinstance(mount, Answer):
         return mount
@@ -164,7 +166,7 @@ def files(
     try:
         data = _workspace_read(mount, path, params[0], params[1])
     except ValueError, OSError:
-        return Answer.error(HTTPStatus.NOT_FOUND, "This path could not be read.")
+        return Answer.error(HTTPStatus.NOT_FOUND, TEXTS["unreadable"])
     if is_list and "folders" not in data:
         data["used"] = chat.sandbox.workspaces.used(profile)
         data["size"] = WORKSPACE_BYTES
@@ -182,7 +184,7 @@ def files(
 CONDITIONAL = 2
 _INCOMPLETE = Answer.error(
     HTTPStatus.CONFLICT,
-    "This operation requires a complete text preview.",
+    TEXTS["not_whole"],
     more={"code": "incomplete_read"},
 )
 
@@ -191,22 +193,22 @@ def _contract(body: dict[str, object], *, creating: bool = False) -> Answer | No
     """Version 1 callers can send a revision. Version 2 requires it for any replacement."""
     version = body.get("version", 1)
     if type(version) is not int or version not in {1, 2}:
-        return Answer.error(HTTPStatus.BAD_REQUEST, "Unknown workspace version.")
+        return Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["version"])
     if creating:
         if "revision" in body or (version == CONDITIONAL and body.get("overwrite")):
-            return Answer.error(HTTPStatus.BAD_REQUEST, "Use update to replace a file.")
+            return Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["use_update"])
     elif body.get("complete", True) is not True:
         return _INCOMPLETE
     elif version == 1:
         return (
-            Answer.error(HTTPStatus.BAD_REQUEST, "Invalid revision.")
+            Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["revision"])
             if "revision" in body and not isinstance(body["revision"], str)
             else None
         )
     elif not isinstance(body.get("revision"), str) or not body["revision"]:
         return Answer.error(
             HTTPStatus.PRECONDITION_REQUIRED,
-            "Read the current revision first.",
+            TEXTS["read_first"],
             more={"code": "revision_required"},
         )
     return None
@@ -226,60 +228,46 @@ _CHANGE_ERRORS: dict[type[Exception], Answer] = {
 }
 _SAVE_ERRORS: dict[type[Exception], Answer] = {
     **_CHANGE_ERRORS,
-    WorkspaceStaleError: Answer.error(
-        HTTPStatus.CONFLICT, "This file changed. Refresh its preview before saving."
-    ),
-    ValueError: Answer.error(HTTPStatus.BAD_REQUEST, "Enter valid text without null bytes."),
-    OSError: Answer.error(HTTPStatus.NOT_FOUND, "This file could not be saved."),
+    WorkspaceStaleError: Answer.error(HTTPStatus.CONFLICT, TEXTS["save_stale"]),
+    ValueError: Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["save_text"]),
+    OSError: Answer.error(HTTPStatus.NOT_FOUND, TEXTS["save_failed"]),
 }
 _CREATE_ERRORS: dict[type[Exception], Answer] = {
-    WorkspaceStaleError: Answer.error(HTTPStatus.CONFLICT, "Read the file again before replacing."),
+    WorkspaceStaleError: Answer.error(HTTPStatus.CONFLICT, TEXTS["create_stale"]),
     **_CHANGE_ERRORS,
     WorkspaceTooLargeError: Answer.error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, _TOO_LARGE_UPLOAD),
-    FileExistsError: Answer.error(HTTPStatus.CONFLICT, "A file at that path already exists."),
-    ValueError: Answer.error(
-        HTTPStatus.BAD_REQUEST, "Use a valid workspace path and file content."
-    ),
-    OSError: Answer.error(HTTPStatus.BAD_REQUEST, "This file could not be created."),
+    FileExistsError: Answer.error(HTTPStatus.CONFLICT, TEXTS["create_exists"]),
+    ValueError: Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["create_invalid"]),
+    OSError: Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["create_failed"]),
 }
 _UPDATE_ERRORS: dict[type[Exception], Answer] = {
     **_CHANGE_ERRORS,
-    WorkspaceStaleError: Answer.error(
-        HTTPStatus.CONFLICT, "This file changed. Read it again before updating."
-    ),
+    WorkspaceStaleError: Answer.error(HTTPStatus.CONFLICT, TEXTS["update_stale"]),
     WorkspaceTooLargeError: Answer.error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, _TOO_LARGE_UPLOAD),
-    ValueError: Answer.error(
-        HTTPStatus.BAD_REQUEST, "Use a valid workspace path and file content."
-    ),
-    OSError: Answer.error(HTTPStatus.NOT_FOUND, "This file could not be updated."),
+    ValueError: Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["create_invalid"]),
+    OSError: Answer.error(HTTPStatus.NOT_FOUND, TEXTS["update_failed"]),
 }
 _DELETE_ERRORS: dict[type[Exception], Answer] = {
-    WorkspaceStaleError: Answer.error(
-        HTTPStatus.CONFLICT, "This file changed. Read it again before deleting."
-    ),
+    WorkspaceStaleError: Answer.error(HTTPStatus.CONFLICT, TEXTS["delete_stale"]),
     **_CHANGE_ERRORS,
-    ValueError: Answer.error(HTTPStatus.BAD_REQUEST, "Use a valid workspace path to delete."),
-    OSError: Answer.error(HTTPStatus.NOT_FOUND, "This path could not be deleted."),
+    ValueError: Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["delete_invalid"]),
+    OSError: Answer.error(HTTPStatus.NOT_FOUND, TEXTS["delete_failed"]),
 }
 _RENAME_ERRORS: dict[type[Exception], Answer] = {
     **_CHANGE_ERRORS,
-    WorkspaceStaleError: Answer.error(
-        HTTPStatus.CONFLICT, "This file changed. Refresh its preview before renaming."
-    ),
-    ValueError: Answer.error(
-        HTTPStatus.BAD_REQUEST, "Use a valid visible filename in the same folder."
-    ),
-    FileExistsError: Answer.error(HTTPStatus.CONFLICT, "An entry with that name already exists."),
-    OSError: Answer.error(HTTPStatus.NOT_FOUND, "This file could not be renamed."),
+    WorkspaceStaleError: Answer.error(HTTPStatus.CONFLICT, TEXTS["rename_stale"]),
+    ValueError: Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["rename_invalid"]),
+    FileExistsError: Answer.error(HTTPStatus.CONFLICT, TEXTS["rename_exists"]),
+    OSError: Answer.error(HTTPStatus.NOT_FOUND, TEXTS["rename_failed"]),
 }
 _DOWNLOAD_ERRORS: dict[type[Exception], Answer] = {
     WorkspaceTooLargeError: Answer.error(
         HTTPStatus.CONTENT_TOO_LARGE,
-        "This is too large for one download. Download its folders one at a time.",
+        TEXTS["download_large"],
     ),
     WorkspaceError: Answer.error(HTTPStatus.SERVICE_UNAVAILABLE, NOT_MOUNTED),
-    ValueError: Answer.error(HTTPStatus.NOT_FOUND, "This path could not be downloaded."),
-    OSError: Answer.error(HTTPStatus.NOT_FOUND, "This path could not be downloaded."),
+    ValueError: Answer.error(HTTPStatus.NOT_FOUND, TEXTS["download_failed"]),
+    OSError: Answer.error(HTTPStatus.NOT_FOUND, TEXTS["download_failed"]),
 }
 
 
@@ -355,7 +343,7 @@ def download(
         return _DOWNLOAD_ERRORS[ValueError]
     rel, fmt, check = params
     if fmt not in {"", "raw", "zip"}:
-        return Answer.error(HTTPStatus.BAD_REQUEST, "Unsupported download format.")
+        return Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["download_format"])
     try:
         mount = chat.sandbox.workspaces.mount(profile)
         found = zip_download(mount, rel) if fmt == "zip" else open_download(mount, rel)
@@ -369,10 +357,8 @@ def _offer(
 ) -> Answer:
     """Charge a download and send it, or say why not; `asking` holds and charges nothing."""
     large = found.size > MAX_DOWNLOAD_BYTES or found.files > LARGE_FILES
-    if large and not _LARGE.take(profile):
-        return Answer.error(
-            HTTPStatus.TOO_MANY_REQUESTS, "Another large download is running. Try again after it."
-        )
+    if large and not LARGE.take(profile):
+        return Answer.error(HTTPStatus.TOO_MANY_REQUESTS, TEXTS["download_busy"])
     refused, kept = None, False
     try:
         if meter:
@@ -380,10 +366,10 @@ def _offer(
         kept = not asking and refused is None
     finally:
         if large and not kept:
-            _LARGE.free(profile)
+            LARGE.free(profile)
     if asking:
         return refused or Answer(HTTPStatus.OK, {"files": found.files, "bytes": found.size})
-    done = functools.partial(_LARGE.free, profile) if large else None
+    done = functools.partial(LARGE.free, profile) if large else None
     return refused or _sent(found, zipped=zipped, done=done)
 
 
@@ -413,9 +399,9 @@ class _LargeDownloads:
             self._profiles.discard(profile)
 
 
-_LARGE = _LargeDownloads()
+LARGE = _LargeDownloads()
 # Another site's page can point a signed-in browser here, and spend the hour's allowance.
-ELSEWHERE = Answer.error(HTTPStatus.FORBIDDEN, "Start this download from Jarvis.")
+ELSEWHERE = Answer.error(HTTPStatus.FORBIDDEN, TEXTS["download_elsewhere"])
 
 
 def _sent(found: Download, *, zipped: bool, done: Callable[[], None] | None) -> Answer:
@@ -446,9 +432,7 @@ def save(
     if not isinstance(rel, str) or not isinstance(content, str) or not isinstance(revision, str):
         if chat.sandbox is None:
             return Answer.error(HTTPStatus.NOT_FOUND, UNAVAILABLE)
-        return Answer.error(
-            HTTPStatus.BAD_REQUEST, "Choose a file and provide text content to save."
-        )
+        return Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["save"])
     if chat.sandbox is None:
         return Answer.error(HTTPStatus.NOT_FOUND, UNAVAILABLE)
     if meter is not None and (refused := meter.charge(profile, "upload", len(content.encode()))):
@@ -484,9 +468,7 @@ def create(
     overwrite = body.get("overwrite", False)
     data = _decode_content(body)
     if not isinstance(rel, str) or not isinstance(overwrite, bool) or data is None:
-        return Answer.error(
-            HTTPStatus.BAD_REQUEST, "Provide a workspace path and valid file content."
-        )
+        return Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["content"])
     if len(data) > MAX_UPLOAD_BYTES:
         return Answer.error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, _TOO_LARGE_UPLOAD)
     if meter is not None and (refused := meter.charge(profile, "upload", len(data))):
@@ -519,9 +501,7 @@ def update(
         or (revision is not None and not isinstance(revision, str))
         or data is None
     ):
-        return Answer.error(
-            HTTPStatus.BAD_REQUEST, "Provide a workspace path and valid file content."
-        )
+        return Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["content"])
     if len(data) > MAX_UPLOAD_BYTES:
         return Answer.error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, _TOO_LARGE_UPLOAD)
     if meter is not None and (refused := meter.charge(profile, "upload", len(data))):
@@ -549,9 +529,9 @@ def delete(
     recursive = body.get("recursive", False)
     revision = body.get("revision")
     if (conditional or revision is not None) and not isinstance(revision, str):
-        return Answer.error(HTTPStatus.BAD_REQUEST, "Provide a file revision.")
+        return Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["revision_missing"])
     if not isinstance(rel, str) or not isinstance(recursive, bool):
-        return Answer.error(HTTPStatus.BAD_REQUEST, "Choose a workspace path to delete.")
+        return Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["delete"])
     return _change(
         chat,
         profile,
@@ -569,7 +549,7 @@ def rename(chat: ChatService, profile: str, body: dict[str, object]) -> Answer:
     if not isinstance(rel, str) or not isinstance(name, str) or not isinstance(revision, str):
         if chat.sandbox is None:
             return Answer.error(HTTPStatus.NOT_FOUND, UNAVAILABLE)
-        return Answer.error(HTTPStatus.BAD_REQUEST, "Choose a file and enter its new name.")
+        return Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["rename"])
     return _change(
         chat,
         profile,

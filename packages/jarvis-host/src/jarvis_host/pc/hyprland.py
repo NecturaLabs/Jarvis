@@ -10,13 +10,15 @@ import os
 import re
 import socket
 from pathlib import Path
-from typing import cast
+from typing import Final, cast
 
-from jarvis.jsonutil import objs
+from jarvis import contract
+from jarvis.jsonutil import obj, objs
 
-HYPR_TIMEOUT_S = 0.5
-STABLE_ID = re.compile(r"[0-9a-f]{1,16}")  # a window's stable id, as `grim -T` takes it
-MAX_HYPR_BYTES = 4 * 1024 * 1024
+HYPR_TIMEOUT_S: Final[float] = contract.DESKTOP["limits"]["answer_s"]
+# A window's stable id, as `grim -T` takes it.
+STABLE_ID: Final = re.compile(contract.DESKTOP["stable_id"])
+MAX_HYPR_BYTES: Final[int] = contract.DESKTOP["limits"]["answer_bytes"]
 
 
 def socket_path() -> Path | None:
@@ -76,6 +78,19 @@ def clients(timeout_s: float = HYPR_TIMEOUT_S) -> list[dict[str, object]]:
 def monitors(timeout_s: float = HYPR_TIMEOUT_S) -> list[dict[str, object]]:
     """Return Hyprland's monitors as it describes them (`j/monitors`); [] when it cannot answer."""
     return listing(b"j/monitors", timeout_s) or []
+
+
+def workspace_of(found: object) -> str | None:
+    """Return which workspace a window or monitor lists: "3", or "special:jarvis"; None for none.
+
+    Its `address` says that. Its `name` is only what is shown and can be changed, and was both
+    before Hyprland had the other.
+    """
+    listed = obj(found)
+    address, name = listed.get("address"), listed.get("name")
+    if isinstance(address, str) and address:
+        return address
+    return name if isinstance(name, str) else None
 
 
 def lua_string(text: str) -> str:

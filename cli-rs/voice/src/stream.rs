@@ -1,7 +1,7 @@
 //! The gateway owns authentication, timeouts and WebSocket framing. The same
 //! authenticated wake socket stays open across bursts and dictation turns.
 use crate::{
-    Frame, RATE, SAMPLES,
+    Frame, RATE, SAMPLES, Sound,
     audio::Frames,
     set,
     vad::{Burst, Detector, Gate},
@@ -27,6 +27,8 @@ const MAX_TURN: Duration = Duration::from_secs(AUDIO.at("recording_s").whole() a
 // between 512-sample input windows and the detector's 1280-sample frames.
 const BURST_FRAMES: usize = (WAKE.at("burst_s").whole() * RATE / SAMPLES) / 5 * 5;
 const MIC_ERROR: &str = "Microphone stopped. Check the input device and microphone permission.";
+
+const APP_ERROR: &str = "The app's sound can no longer be heard. Check that PipeWire runs.";
 
 pub(crate) enum Packet<'a> {
     Control(&'static str),
@@ -137,11 +139,20 @@ pub(crate) struct Wake<D> {
     sent: usize,
     last_burst: Option<Instant>,
     turn: Option<Instant>,
+    /// How long nothing may come. A microphone always sends. An app may play nothing for hours.
+    quiet: Option<Duration>,
+    lost: &'static str,
 }
 
 impl<D: Detector> Wake<D> {
-    pub(crate) fn new(detector: D, gate: Gate) -> Self {
+    pub(crate) fn new(detector: D, gate: Gate, sound: Sound<'_>) -> Self {
+        let (quiet, lost) = match sound {
+            Sound::Microphone => (Some(MIC_TIMEOUT), MIC_ERROR),
+            Sound::Apps(_) => (None, APP_ERROR),
+        };
         Self {
+            quiet,
+            lost,
             detector,
             gate,
             sent: 0,
@@ -181,8 +192,12 @@ impl<D: Detector> Wake<D> {
                         self.frame(&frame, socket, cancel)?;
                         last_audio = Instant::now();
                     }
-                    Err(TryRecvError::Empty) if last_audio.elapsed() < MIC_TIMEOUT => break,
-                    Err(_) => return Err(MIC_ERROR.into()),
+                    Err(TryRecvError::Empty)
+                        if self.quiet.is_none_or(|limit| last_audio.elapsed() < limit) =>
+                    {
+                        break;
+                    }
+                    Err(_) => return Err(self.lost.into()),
                 }
             }
         }
@@ -323,7 +338,7 @@ mod tests {
 
     fn wake() -> Wake<Scores> {
         let gate = Gate::new(&json!({"pre_roll_s":0.064, "hangover_s":0.064})).unwrap();
-        Wake::new(Scores::default(), gate)
+        Wake::new(Scores::default(), gate, Sound::Microphone)
     }
 
     #[test]
@@ -565,6 +580,32 @@ mod tests {
         .unwrap();
         assert_eq!(socket.frames, [120]);
         assert!(set(&cancel));
+    }
+
+    #[test]
+    fn an_app_may_pause_and_a_microphone_may_not() {
+        let gate = || Gate::new(&json!({"pre_roll_s":0.064, "hangover_s":0.064})).unwrap();
+        let listen = |sound, frames: &Frames, quiet: Option<Duration>| {
+            let mut wake = Wake::new(Scores::default(), gate(), sound);
+            wake.quiet = wake.quiet.and(quiet);
+            let mut socket = Script::default();
+            socket
+                .replies
+                .extend([json!({"type":"ready"}), json!("cancel")]);
+            let cancel = AtomicBool::new(false);
+            wake.listen(&mut socket, frames, &cancel, &mut |_| {})
+        };
+        let apps = ["call".to_owned()];
+        let (tx, rx) = mpsc::channel();
+        assert_eq!(
+            listen(Sound::Apps(&apps), &rx, Some(Duration::ZERO)),
+            Ok(())
+        );
+        let quiet = listen(Sound::Microphone, &rx, Some(Duration::ZERO));
+        assert_eq!(quiet, Err(MIC_ERROR.to_owned()));
+        drop(tx);
+        let lost = listen(Sound::Apps(&apps), &rx, None);
+        assert_eq!(lost, Err(APP_ERROR.to_owned()));
     }
 
     #[test]

@@ -14,6 +14,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
 
 from jarvis import logfiles
+from jarvis.config_tools import ToolsConfig
 from jarvis.logline import HEADER, event, ms_since
 
 if TYPE_CHECKING:
@@ -260,3 +261,15 @@ def run_ended(run: Run, began: float, timings: Mapping[str, float] | None, *, cu
         model_wait_ms=round(timings.get("model_wait_s", 0.0) * 1000) if timings else None,
         events=run.seq,
     )
+
+
+def no_tool_program() -> ToolsConfig:
+    """Return the settings of a sandbox without the Rust tool program, and log that it has none."""
+    event(
+        log,
+        "program.refused",
+        "The tool program is not in this sandbox, so Python does its work",
+        what="jarvis-tools",
+        reason="not-in-the-sandbox",
+    )
+    return ToolsConfig.without_program()

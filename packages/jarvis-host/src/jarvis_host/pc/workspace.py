@@ -12,7 +12,7 @@ import stat
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jarvis import paths
+from jarvis import contract, paths
 from jarvis.filedefaults import OMARCHY_SHARE
 
 if TYPE_CHECKING:
@@ -23,6 +23,11 @@ FOLDER_MODE = 0o700
 # from the sandbox's config, so nothing there can point it at the owner's files.
 SANDBOX_WORKSPACE = "~/Documents/Jarvis-sandbox"
 _OTHERS_WRITE = stat.S_IWGRP | stat.S_IWOTH
+
+
+def _say(what: str, /, **values: object) -> str:
+    words: str = contract.FILES["workspace"][what]
+    return words.format(**values)
 
 
 def sandbox_files(config: FilesConfig) -> FilesConfig:
@@ -63,7 +68,7 @@ def workspace_problem(path: Path, *, create: bool) -> str:
     except FileNotFoundError:
         return _made(path) if create else _parents(path)
     except OSError as exc:
-        return f"cannot be read ({exc.strerror or exc})"
+        return _say("unread_why", why=exc.strerror or exc)
     return folder_problem(info) or _parents(path)
 
 
@@ -122,17 +127,9 @@ def _parents(path: Path) -> str:
         except OSError:
             continue
         if info.st_uid not in {0, os.geteuid()}:
-            return (
-                f"has a folder above it, {folder}, that belongs to another user, who could "
-                "move the workspace away and put another in its place"
-            )
+            return _say("above_owner", folder=folder)
         if info.st_mode & _OTHERS_WRITE and not info.st_mode & stat.S_ISVTX:
-            return (
-                f"has a folder above it, {folder}, that group or other users can write to, so "
-                "they could move the workspace away and put another in its place. Fix it with "
-                f"`chmod go-w {folder}` (this holds for a group of only you too, which Jarvis "
-                "cannot tell from a shared one)"
-            )
+            return _say("above_write", folder=folder)
     return ""
 
 
@@ -143,17 +140,17 @@ def _made(path: Path) -> str:
         path.mkdir(mode=FOLDER_MODE, exist_ok=True)
         return folder_problem(os.lstat(path)) or _parents(path)
     except OSError as exc:
-        return f"cannot be made ({exc.strerror or exc})"
+        return _say("unmade", why=exc.strerror or exc)
 
 
 def folder_problem(info: os.stat_result) -> str:
     """Return why a folder that exists, as `info` describes it, is not the owner's alone."""
     if stat.S_ISLNK(info.st_mode):
-        return "is a link; point files.workspace at the folder itself"
+        return _say("link")
     if not stat.S_ISDIR(info.st_mode):
-        return "is not a folder"
+        return _say("not_folder")
     if info.st_uid != os.geteuid():
-        return "belongs to another user"
+        return _say("other_owner")
     if info.st_mode & _OTHERS_WRITE:
-        return "can be written by other users (remove group and other write with chmod go-w)"
+        return _say("others_write")
     return ""

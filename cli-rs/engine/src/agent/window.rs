@@ -407,7 +407,10 @@ impl Window {
         let used = (self.sent as f64 * self.ratio()).ceil() as usize;
         ensure!(
             used + 64 <= rt.context,
-            "This request exceeds the context window. Shorten it or choose a larger model."
+            Ended {
+                code: "context_full",
+                text: "This request exceeds the context window. Shorten it or choose a larger model."
+            }
         );
         let streams = rt.abilities.streams || rt.abilities.speaks;
         let mut body = rt.request(&prompt, offered, streams);

@@ -10,11 +10,11 @@ use tokio::{
 };
 
 use crate::{
-    api::{self, Api, Halt, Said},
+    api::{self, Api, Content, Halt, Said, room::Place},
     files::Files,
     head::LARGEST_HEAD,
     link::{Hello, Link},
-    told::Told,
+    told::{self, Told},
     words::strip,
 };
 
@@ -30,9 +30,9 @@ const MOST_HEADERS: usize = 64;
 pub struct Wanted {
     pub path: String,
     pub secure: bool,
-    from_page: bool,
+    pub from_page: bool,
     /// For what `api` answers.
-    pub call: Option<Call>,
+    pub call: Option<Box<Call>>,
 }
 
 /// What else `api` needs of a request.
@@ -48,6 +48,10 @@ pub struct Call {
     pub bearer: String,
     /// The ID the client says the request has in the logs, or "".
     pub request: String,
+    /// Whether the page of another site asks.
+    pub is_from_elsewhere: bool,
+    /// Whether the browser would show the answer in place of the page.
+    pub navigates: bool,
     /// How long the head of the request is.
     pub head: usize,
     /// How long its body is, when it sends one.
@@ -88,7 +92,7 @@ pub enum Answered {
 pub struct Reply {
     pub status: StatusCode,
     pub headers: Vec<(&'static str, String)>,
-    pub body: Bytes,
+    pub body: Content,
 }
 
 pub struct Door {
@@ -118,8 +122,11 @@ impl Door {
         })
     }
 
-    pub fn largest_body(&self) -> usize {
-        self.hello.largest_body
+    /// The most bytes a stream may send for `path`, whichever program answers it: what all may, or
+    /// more for a file.
+    pub fn largest_body(&self, is_post: bool, path: &str) -> usize {
+        let own = api::largest_body(is_post, path).filter(|own| *own > api::LARGEST_BODY);
+        self.hello.largest_body.max(own.unwrap_or_default())
     }
 
     /// Counts a request as under way until the permit is dropped.
@@ -161,7 +168,10 @@ impl Door {
                     if let Some(sign_in) = &said.sign_in {
                         told.sign_in(wanted, sign_in);
                     }
-                    told.answered(wanted, said.status);
+                    match said.body {
+                        Content::Whole(_) => told.answered(wanted, said.status),
+                        Content::Pieces { .. } => told.sending(wanted, said.status),
+                    }
                     Answered::Reply(self.reply(wanted, said))
                 }
                 Err(Halt::HandOn) => Answered::HandOn,
@@ -184,11 +194,35 @@ impl Door {
         let said = Said {
             status: StatusCode::OK,
             kind,
-            body,
+            body: body.into(),
             extra: Vec::new(),
             sign_in: None,
         };
         Answered::Reply(self.reply(wanted, said))
+    }
+
+    /// Room for the body of a request, or what happens to the request without reading it.
+    pub async fn takes(
+        &self,
+        wanted: &Wanted,
+        length: usize,
+        told: &mut Told,
+    ) -> Result<Place, Answered> {
+        let Some(api) = &self.api else {
+            return Ok(Place::default());
+        };
+        match api.takes(wanted, length).await {
+            Ok(place) => Ok(place),
+            Err(None) => Err(Answered::HandOn),
+            Err(Some(refused)) => {
+                let (said, account) = *refused;
+                let request = told.named(wanted).0;
+                told::refused(request, Some(&account), "large-body", "no-room");
+                told.account = account;
+                told.answered(wanted, said.status);
+                Err(Answered::Reply(self.reply(wanted, said)))
+            }
+        }
     }
 
     /// The answer to a client that is too slow with its body.
@@ -199,10 +233,27 @@ impl Door {
     }
 
     fn reply(&self, wanted: &Wanted, said: Said) -> Reply {
+        if api::gateway::is_bare(&wanted.path) {
+            return bare(said);
+        }
         let hello = &self.hello;
+        let length = match &said.body {
+            Content::Whole(body) => Some(body.len() as u64),
+            Content::Pieces { size, .. } => *size,
+        };
+        let caching = match length {
+            Some(_) => "no-store",
+            None => "no-store, no-transform",
+        };
         let mut headers = vec![
             ("Content-Type", said.kind),
-            ("Cache-Control", "no-store".to_owned()),
+            ("Cache-Control", caching.to_owned()),
+        ];
+        if length.is_none() {
+            headers.push(("Transfer-Encoding", "chunked".to_owned()));
+            headers.push(("X-Accel-Buffering", "no".to_owned()));
+        }
+        headers.extend([
             ("X-Content-Type-Options", "nosniff".to_owned()),
             (
                 "Content-Security-Policy",
@@ -211,7 +262,7 @@ impl Door {
             ("Referrer-Policy", "no-referrer".to_owned()),
             ("Permissions-Policy", hello.permissions_policy.clone()),
             ("Connection", "close".to_owned()),
-        ];
+        ]);
         if wanted.secure {
             headers.push(("Strict-Transport-Security", "max-age=86400".to_owned()));
         }
@@ -221,7 +272,9 @@ impl Door {
             headers.push(("Vary", "Origin".to_owned()));
         }
         headers.extend(said.extra);
-        headers.push(("Content-Length", said.body.len().to_string()));
+        if let Some(length) = length {
+            headers.push(("Content-Length", length.to_string()));
+        }
         if let Some(tls) = &hello.tls {
             headers.push(("Alt-Svc", tls.alt_svc.clone()));
         }
@@ -230,6 +283,26 @@ impl Door {
             headers,
             body: said.body,
         }
+    }
+}
+
+/// An answer to a computer, which needs none of the headers for a browser.
+fn bare(said: Said) -> Reply {
+    let mut headers = vec![
+        ("Content-Type", said.kind),
+        ("Cache-Control", "no-store".to_owned()),
+        ("X-Content-Type-Options", "nosniff".to_owned()),
+        ("Connection", "close".to_owned()),
+    ];
+    headers.push(match &said.body {
+        Content::Whole(body) => ("Content-Length", body.len().to_string()),
+        Content::Pieces { .. } => ("Transfer-Encoding", "chunked".to_owned()),
+    });
+    headers.extend(said.extra);
+    Reply {
+        status: said.status,
+        headers,
+        body: said.body,
     }
 }
 
@@ -263,7 +336,9 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
     let largest = api::largest_body(is_post, path).filter(|_| has_api);
     let is_file = !is_post && (path == STATUS || files.has(path));
     // Whoever changes something is told what a query means by the Python server.
-    if (largest.is_none() && !is_file) || (is_post && path != target) {
+    if (largest.is_none() && !is_file)
+        || ((is_post || api::gateway::is_bare(path)) && path != target)
+    {
         return Look::HandOn;
     }
     let head = read.windows(4).position(|bytes| bytes == b"\r\n\r\n");
@@ -321,18 +396,22 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
         }
     }
     let first = |name| all(name).first().map(|value| latin1(value));
-    let call = largest.map(|_| Call {
-        query: query.to_owned(),
-        origin: origin.clone(),
-        cookies: first("cookie").filter(|_| all("cookie").len() == 1),
-        agent: first("user-agent").unwrap_or_default(),
-        bearer: first("authorization")
-            .filter(|_| all("authorization").len() == 1)
-            .and_then(|said| Some(strip(said.strip_prefix("Bearer ")?).to_owned()))
-            .unwrap_or_default(),
-        request: first(jarvis_contracts::LOGS.at("header").words()).unwrap_or_default(),
-        head,
-        length,
+    let call = largest.map(|_| {
+        Box::new(Call {
+            query: query.to_owned(),
+            origin: origin.clone(),
+            cookies: first("cookie").filter(|_| all("cookie").len() == 1),
+            agent: first("user-agent").unwrap_or_default(),
+            bearer: first("authorization")
+                .filter(|_| all("authorization").len() == 1)
+                .and_then(|said| Some(strip(said.strip_prefix("Bearer ")?).to_owned()))
+                .unwrap_or_default(),
+            request: first(jarvis_contracts::LOGS.at("header").words()).unwrap_or_default(),
+            is_from_elsewhere: first("sec-fetch-site").as_deref() == Some("cross-site"),
+            navigates: first("sec-fetch-mode").as_deref() == Some("navigate"),
+            head,
+            length,
+        })
     });
     Look::Own(Wanted {
         path: path.to_owned(),
@@ -405,7 +484,7 @@ mod tests {
         );
         for request in [
             "HEAD / HTTP/1.1\r\nHost: chat.test\r\n\r\n",
-            "GET /api/files HTTP/1.1\r\n",
+            "GET /api/memories HTTP/1.1\r\n",
             "GET / HTTP/1.0\r\nHost: chat.test\r\n\r\n",
             "GET /\r\n",
             "GET //chat.css HTTP/1.1\r\n",

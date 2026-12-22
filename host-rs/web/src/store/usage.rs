@@ -32,6 +32,12 @@ pub struct Limits {
     t3: Tier,
     upload_bytes_per_hour: i64,
     download_bytes_per_hour: i64,
+    /// The share of a limit from which people are warned.
+    pub warn_at: f64,
+    /// The most tokens one call may write.
+    pub reply_tokens: i64,
+    /// What a prompt token counts that the model server had in its cache.
+    cached_weight: f64,
 }
 
 pub struct Usage {
@@ -60,6 +66,102 @@ fn rolling((start, used): (Option<f64>, i64), length: f64, limit: Option<i64>, n
     match start.map(|start| start + length) {
         Some(resets) if now < resets => window(used, limit, Some(resets)),
         _ => window(0, limit, None),
+    }
+}
+
+/// The most tokens one call may report: more is a damaged count.
+const MOST_TOKENS: i64 = 10_000_000;
+
+/// What one call used, as the model server says it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Spent {
+    pub prompt: i64,
+    pub completion: i64,
+    pub cached: i64,
+}
+
+impl Spent {
+    /// Reads an OpenAI `usage` object. A count that cannot be is none.
+    pub fn read(usage: &Value) -> Self {
+        let count = |value: &Value| {
+            let count = value.as_i64();
+            count.filter(|count| (0..=MOST_TOKENS).contains(count))
+        };
+        let count = |value: &Value| count(value).unwrap_or_default();
+        let prompt = count(&usage["prompt_tokens"]);
+        Self {
+            prompt,
+            completion: count(&usage["completion_tokens"]),
+            cached: count(&usage["prompt_tokens_details"]["cached_tokens"]).min(prompt),
+        }
+    }
+
+    /// The tokens that count against a limit.
+    #[expect(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    fn counted(&self, cached_weight: f64) -> i64 {
+        let fresh = (self.prompt - self.cached) as f64;
+        (fresh + self.cached as f64 * cached_weight + self.completion as f64).ceil() as i64
+    }
+}
+
+/// The token windows of an account's use, by their name and what people call them.
+const WINDOWS: [(&str, &str, &str); 2] =
+    [("five", "five_hours", "5-hour"), ("week", "week", "weekly")];
+
+/// The full window that ends last, and when: the one that keeps the account out.
+pub fn blocking(used: &Value) -> Option<(&'static str, f64)> {
+    let mut last: Option<(&'static str, f64)> = None;
+    for (name, of, _) in WINDOWS {
+        let window = &used[of];
+        let limit = window["limit"].as_i64();
+        let is_full = limit.is_some_and(|limit| window["used"].as_i64() >= Some(limit));
+        if let (true, Some(resets)) = (is_full, window["resets"].as_f64())
+            && last.is_none_or(|(_, before)| resets > before)
+        {
+            last = Some((name, resets));
+        }
+    }
+    last
+}
+
+/// Why a call is refused while a window is full, which is for `left` seconds yet.
+pub fn limit_words(window: &str, left: f64) -> String {
+    let called = WINDOWS.iter().find(|(name, ..)| *name == window);
+    let called = called.map_or(window, |(.., called)| called);
+    let left = in_words(left);
+    format!("You've reached your {called} limit. It resets in {left}.")
+}
+
+/// A warning once a window is past the share `warn_at` of its limit and not yet full.
+#[expect(clippy::cast_precision_loss)]
+pub fn warning(used: &Value, warn_at: f64) -> Option<String> {
+    WINDOWS.iter().rev().find_map(|(_, of, called)| {
+        let window = &used[*of];
+        let (used, limit) = (window["used"].as_i64()?, window["limit"].as_i64()?);
+        let share = used as f64 / limit as f64;
+        let near = used < limit && share >= warn_at;
+        near.then(|| format!("You've used {:.0}% of your {called} limit.", share * 100.0))
+    })
+}
+
+/// Which way a transfer goes, as the account sees it.
+#[derive(Clone, Copy, Debug)]
+pub enum Way {
+    Up,
+    Down,
+}
+
+/// A wait as `3 d 4 h`, `1 h 12 min` or `5 min`, a minute at least.
+#[expect(clippy::cast_possible_truncation)]
+fn in_words(seconds: f64) -> String {
+    let minutes = ((seconds / 60.0).ceil() as i64).max(1);
+    let (days, hours, minutes) = (minutes / 1440, minutes % 1440 / 60, minutes % 60);
+    match (days, hours, minutes) {
+        (0, 0, minutes) => format!("{minutes} min"),
+        (0, hours, 0) => format!("{hours} h"),
+        (0, hours, minutes) => format!("{hours} h {minutes} min"),
+        (days, 0, _) => format!("{days} d"),
+        (days, hours, _) => format!("{days} d {hours} h"),
     }
 }
 
@@ -105,6 +207,132 @@ impl Usage {
             "upload": rolling(row.upload, HOUR, bytes(self.limits.upload_bytes_per_hour), now),
             "download":
                 rolling(row.download, HOUR, bytes(self.limits.download_bytes_per_hour), now),
+        })
+    }
+
+    /// Counts `amount` bytes of a transfer `by` the page or a computer, or only asks. `Some` says why they are too many now, and
+    /// when the hour ends: then nothing is counted.
+    pub fn transfer(
+        &self,
+        profile: &str,
+        way: Way,
+        amount: i64,
+        by: Option<&str>,
+        is_owner: impl FnOnce() -> anyhow::Result<bool>,
+    ) -> anyhow::Result<Option<(String, Option<f64>)>> {
+        if amount <= 0 {
+            return Ok(None);
+        }
+        let tier = self.db.read(|db| row(db, profile))?.tier;
+        let is_free = match TIERS
+            .into_iter()
+            .find(|known| tier.as_deref() == Some(*known))
+        {
+            Some(tier) => tier == "T0",
+            None => is_owner()?,
+        };
+        let (name, limit, sql) = match way {
+            Way::Up => (
+                "upload",
+                self.limits.upload_bytes_per_hour,
+                "INSERT INTO account (profile, upload_start, upload_used) VALUES (?, ?, ?) \
+                 ON CONFLICT(profile) DO UPDATE SET \
+                 upload_start = excluded.upload_start, upload_used = excluded.upload_used",
+            ),
+            Way::Down => (
+                "download",
+                self.limits.download_bytes_per_hour,
+                "INSERT INTO account (profile, download_start, download_used) VALUES (?, ?, ?) \
+                 ON CONFLICT(profile) DO UPDATE SET \
+                 download_start = excluded.download_start, download_used = excluded.download_used",
+            ),
+        };
+        self.db.change(|db| {
+            let now = clock();
+            let row = row(db, profile)?;
+            let (start, used) = match way {
+                Way::Up => row.upload,
+                Way::Down => row.download,
+            };
+            let start = start.filter(|start| now < start + HOUR);
+            let used = if start.is_some() { used } else { 0 };
+            if !is_free && used + amount > limit {
+                let resets = start.map(|start| start + HOUR);
+                let words = match resets {
+                    None => format!("That {name} is larger than your hourly {name} limit."),
+                    Some(resets) => format!(
+                        "You've reached your hourly {name} limit. It resets in {}.",
+                        in_words(resets - now)
+                    ),
+                };
+                return Ok(Some((words, resets)));
+            }
+            if let Some(by) = by {
+                db.execute(sql, params![profile, start.unwrap_or(now), used + amount])?;
+                db.execute(
+                    "INSERT INTO transfer (at, profile, direction, bytes, source) \
+                     VALUES (?, ?, ?, ?, ?)",
+                    params![now, profile, name, amount, by],
+                )?;
+            }
+            Ok(None)
+        })
+    }
+
+    /// Counts a call's tokens. A window that had not begun, or had ended, begins with it.
+    pub fn record(
+        &self,
+        profile: &str,
+        spent: Spent,
+        computer: &str,
+        channel: &str,
+    ) -> anyhow::Result<()> {
+        let now = clock();
+        let counted = spent.counted(self.limits.cached_weight);
+        self.db.change(|db| {
+            let row = row(db, profile)?;
+            let (five, five_used) = match row.five {
+                (Some(start), used) if now < start + FIVE_HOURS => (start, used),
+                _ => (now, 0),
+            };
+            let anchor = row.anchor.unwrap_or(now);
+            let week = anchor + ((now - anchor) / WEEK).floor() * WEEK;
+            let (counted_week, week_used) = row.week;
+            let week_used = if counted_week == Some(week) {
+                week_used
+            } else {
+                0
+            };
+            db.execute(
+                "INSERT INTO account (profile, five_start, five_used, week_anchor, week_start, \
+                 week_used) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(profile) DO UPDATE SET \
+                 five_start = excluded.five_start, five_used = excluded.five_used, \
+                 week_anchor = excluded.week_anchor, week_start = excluded.week_start, \
+                 week_used = excluded.week_used",
+                params![
+                    profile,
+                    five,
+                    five_used + counted,
+                    anchor,
+                    week,
+                    week_used + counted
+                ],
+            )?;
+            db.execute(
+                "INSERT INTO call (at, profile, device, channel, prompt, completion, cached, \
+                 counted) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                params![
+                    now,
+                    profile,
+                    computer,
+                    channel,
+                    spent.prompt,
+                    spent.completion,
+                    spent.cached,
+                    counted
+                ],
+            )?;
+            Ok(())
         })
     }
 
@@ -236,7 +464,8 @@ mod tests {
         let limits = json!({
             "t1": {"five_hours": 10, "week": 100}, "t2": {"five_hours": null, "week": 5},
             "t3": {"five_hours": null, "week": null},
-            "upload_bytes_per_hour": 7, "download_bytes_per_hour": 8,
+            "upload_bytes_per_hour": 7, "download_bytes_per_hour": 8, "warn_at": 0.8,
+            "reply_tokens": 5, "cached_weight": 0.1,
         });
         Usage {
             db: kept.db(),

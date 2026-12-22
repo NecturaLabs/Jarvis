@@ -183,6 +183,19 @@ def test_a_retired_key_is_ignored_with_one_warning(
     assert caplog.text.count("model.max_tokens") == 1
 
 
+def test_a_file_with_every_setting_no_longer_read_still_loads(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[chat]\nresume = false\nverbosity = "replies"\ntoolbar = false\nproject_line = false\n'
+        'time_format = "24h"\nwhile_working = "queue"\nreply_text = "instant"\n'
+        "ask_timeout_s = 60\nhistory_size = 5\nmax_steps = 7\n"
+        "[audio]\npc_audio_cooldown_s = 1\n",
+        encoding="utf-8",
+    )
+
+    assert config.load(path) == config.Config(chat=config.ChatConfig(max_steps=7))
+
+
 @pytest.mark.parametrize(
     ("audio", "after", "note"),
     [

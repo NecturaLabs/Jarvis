@@ -1,5 +1,5 @@
 //! One catalog for discovery, model schema selection and dispatch checks.
-use crate::{Abilities, Given, Settings};
+use crate::{Abilities, Given, Settings, given::KEPT};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
@@ -250,11 +250,14 @@ pub fn schemas(
         if matches!(mode, "plan" | "read_only") && tool["effect"] == true {
             continue;
         }
+        // A tool that the other side defines needs nothing here, whatever its name is.
+        let own = given.defined(name).is_none();
         // Its notes reach every later chat, so only the user's own chat can add one.
-        if name == "remember" && !abilities.saves_notes {
+        if own && name == KEPT && !abilities.saves_notes {
             continue;
         }
-        if !access
+        if own
+            && !access
             && matches!(
                 name,
                 "list_files"
@@ -267,8 +270,6 @@ pub fn schemas(
         {
             continue;
         }
-        // A tool that the other side defines needs nothing here, whatever its name is.
-        let own = given.defined(name).is_none();
         if own
             && media(name)
             && (!preview

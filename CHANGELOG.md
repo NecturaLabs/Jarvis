@@ -27,22 +27,33 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   without the program, and always with `spotify = "python"` under `[tools]`.
 - `jarvis-tools` also downloads and watches videos, in the same sandbox as before, for you and for Jarvis Web's
   accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
+- `jarvis-tools` can also list, read, search and write your files, within the same folders and with the same files kept
+  shut. It is off by default: set `pc = "rust"` under `[tools]`.
+- `jarvis-tools` can also list the open windows, and find the installed programs and Steam games that Jarvis can open. It
+  is off by default: set `desktop = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
-  status, signs people and computers in and out, and answers for settings, devices, usage, saved chats and the
-  owner's pages. The Python server answers the rest, and everything without the program or with
+  status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
+  (the terminal client's requests for them, too) and the owner's pages. It passes the terminal client's model
+  calls to a model server on the same PC. The Python server answers the rest, and everything without the program or with
   `server = "python"` under `[webchat]`.
 - `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for
   x64 Linux and uses it only if its SHA-256 and GitHub's attestation are right, which needs `gh`
   (`sudo pacman -S github-cli`). Without a usable build it uses Cargo, and without Cargo it refuses the update and
   leaves the checkout as it is. A rollback brings back the programs of before. A program built from other sources than the checkout has now is not used: Python does its work and the log says why. When your settings choose a
   program, `jarvisctl doctor` notes that it is missing and fails when it cannot be used.
-- The Rust engine can answer requests in Jarvis Web in place of the Python worker, for everyone or for
-  the accounts you name, with the same tools. It is off by default (`engine` and `engine_accounts` under
-  `[webchat]`).
+- The Rust engine answers the requests in Jarvis Web, with the same tools and the limits you set under `[chat]`.
+  `jarvis-tools` makes the web look-ups for it. A Python worker answers without a usable engine, and always with
+  `engine = "python"` under `[webchat]`. `engine_accounts` names accounts that get the other of the two.
+- The Rust engine can also work out your own requests, spoken and typed. Python still decides whether a tool may run,
+  runs it and keeps the conversation, and still answers what it hears in PC audio. It is off by default (`engine` and
+  `engine_program` under `[agent]`).
 - Jarvis finds more in the terminal client without a command: files by name (`*.py`), regular expressions, exact case,
   the lines around a match, and how often each file matches. A search also reads files of up to 2 MB, not 256 KB, and
   says how many larger ones it passed over. A listing can be limited by name, shows links, and tells on request when each
   file changed.
+- In the terminal client Jarvis reads, searches and changes UTF-16 files that begin with a byte order mark, and every
+  file keeps its encoding. Text in another encoding can be read but not changed.
+- After many large edits in one session, the oldest texts kept for undo now go first. Before, Jarvis stopped editing.
 - The interactive CLI shows each tool call with its command, file or address and
   the start of the result. Edits show the changed lines. Ctrl+O shows the rest. Words
   Jarvis writes between calls now appear, and the task list stays under the
@@ -240,6 +251,21 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   masks the end of ordinary words such as "risk-assessment". Values such as `password=None` and comparisons such as
   `password==entered` stay. A key that a terminal's colour or an unseen character stands before or in is masked too,
   also in the titles of chats.
+- Jarvis reads the certificates for its model client once and not for each call, which took 3 to 4 ms a time: about
+  10 ms less for a request with one tool.
+- Every setting of the host, with its limits, is now defined once, in `contracts/settings.json`. The configuration page
+  gains the keys of `[chat]` and `[channels]`, `audio.fallback_voice` and `apps.installed`, and the right limit of
+  `persona.personality`, 4,000 characters. `config.example.toml` now has every setting.
+- Ten settings that nothing in the host read any more are gone: `resume`, `verbosity`, `toolbar`, `project_line`, `time_format`,
+  `while_working`, `reply_text`, `ask_timeout_s` and `history_size` of `[chat]`, and `audio.pc_audio_cooldown_s`. A file that has
+  them still loads, and the log says which to remove. The terminal client keeps its own.
+- As they start, the voice service, Jarvis Web, the speech process and `jarvisctl acp` also read
+  `config.toml` with a new reader written in Rust, to compare the two. Jarvis still uses the old reader's values. The log names
+  a key they read differently, never its value.
+- The host no longer reads a `[client]` section in its `config.toml`. It was only ever for the terminal client,
+  which has its own file. The section may stay.
+- Opening a chat that no longer exists in Jarvis Web shows the home page, without a message.
+- What the terminal client says on Linux is called `Jarvis` in a sound mixer, not `pw-cat`.
 - When a step is refused or fails, the terminal client's model is told which one, why, and what it may do next. An
   answer that claims more than what worked is corrected with the names of the actions that did not.
 - During maintenance, and when the page cannot reach the server, Jarvis Web shows people who are signed out the
@@ -1252,14 +1278,47 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A shared document can no longer fill the memory of the web server (a small table with many columns and empty rows) or
+  keep it busy for minutes (a long run of `[`). Whoever had the link could cause it.
+- A request in Jarvis Web no longer hangs when the model writes half of an emoji. A � stands in its place.
+- When a request in Jarvis Web fails after it began to run a command or a tool, the chat keeps it. The next request
+  knows what may already have been done, and the audit log says that the outcome is unknown.
+- A long chat in Jarvis Web no longer loses its oldest messages without a word. They are summarized as soon as the
+  chat has no room for them, and when that fails, Jarvis keeps short excerpts and the reply says that the chat was trimmed.
+  In the `jarvis` client, too, excerpts stand in for what no longer fits.
+- When the Rust engine's program goes missing or no longer fits while Jarvis Web runs, the Python worker answers, as it does
+  when that is so at the start. The engine answers again once its program is back.
+- The audit log of Jarvis Web takes only the Rust engine's own decisions from it, not any event the engine names.
+- A Word or Excel file with tags nested thousands deep no longer ends the terminal client; it is refused like any other
+  damaged file.
+- `jarvisctl update --apply` removes an old Strata engine again when another kind of engine has a folder of the same
+  name. An engine made for one kind of model is kept while the model's run config names a file in it.
+- Jarvis sees a fullscreen game on a workspace you gave a name of its own. Since Hyprland 0.57 it was missed there, so a
+  window could be opened or moved beside it. The window list no longer takes a workspace that you named `background` for
+  Jarvis's own background.
+- Jarvis no longer runs a linter again in the terminal client when it has just read the linter's result.
 - Text with hundreds of blank lines no longer holds Jarvis up while its secrets are masked. 1,500 lines took 14 seconds,
   and the time grew with the cube of their number.
 - `jarvisctl update --apply` no longer reports that the voice service is not answering when it is, and no longer takes a
   good update back for it. Its last check looked in the terminal client's folder instead of the server's.
+- A message you interrupt in Jarvis Web with another one before Jarvis wrote anything stays in the chat, marked as
+  stopped. It vanished before. A reply that was whole just as you stopped it is kept too.
 - Jarvis Web answers again when Spotify's operations run in Rust, which is the default. Every message ended in the
   words about maintenance.
+- When Jarvis is asked to send a whole-file change again to confirm it, the second try goes through instead of being
+  refused as a repeat.
 - When the model stops answering after Jarvis already did something, Jarvis Web says what was done and that it is
   under maintenance. Before, it gave the desktop's words about the model.
+- Jarvis takes two more kinds of shell command as serious: one that Python starts with `-m` and no space after it, as in
+  `python -mpdm run sudo reboot`, and one of Jarvis's own that `xargs` starts. A command with many `env` in a row or
+  deep nesting no longer takes long to judge or fails: Jarvis takes it as serious. A warning or `-X` option before the
+  `-m` no longer hides it, as in `python -Wm -m uv run sudo reboot`. A few lines are no longer taken as serious, because
+  they start nothing of the kind: `python -mfoomuv run sudo reboot`, `python -W -m uv run sudo reboot`, and lines whose
+  digits are not ASCII, such as `٣>x reboot` and `python٣ -c x`.
+- A search also refuses some regular expressions that could take forever when a space or a comment hides the repeat, as in
+  `(a+)(?#again)+`, or when the repeat is written `{,}`. What only stands in a comment no longer gets one refused.
+- Jarvis says what is wrong when you change a file by a path through another file or an endless link, and lists a folder
+  that holds a link to itself. Before, both ended in an error without a reason.
 - Words you say over an answer that Jarvis gave on the last step of a request, or after its time ran out, are answered.
   Before, that request never ended.
 - Jarvis Web always says that a file is too large when it is. Before, it could report another error, depending on timing.
@@ -1916,6 +1975,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A key with a control character inside is masked. The character hid the key from the mask and was then left out, so
   the whole key was shown. The password in an address without a user name (`redis://:password@host`) and a quoted
   password of several words are masked to their end, too.
+- A computer signed in to your Jarvis Web could name a file or a web address as a picture in its model call, and your
+  model server opened it on your PC. A call may now hold only text and the pictures themselves, and it can no longer
+  set anything of the model server (`strata_*`).
 - Jarvis Web follows no link inside a profile. A profile's worker that was taken over could have left one in place of
   a file or folder, so that the server, which works outside the sandbox, read, changed or deleted another account's
   chats, memories, settings, transcripts, recordings or Spotify login. The worker also no longer sees its profile's
@@ -1928,6 +1990,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A command that still runs in the background can no longer make the next `run_command` open another folder of yours, by
   putting a link where a project inside its own was, or where a tool folder of `[coding.shell] tool_paths` was. This
   needs bubblewrap 0.10 or later; an older one runs nothing.
+- A search no longer shows lines of a file in your workspace that has a second name elsewhere on the disk, when the
+  workspace is outside your home folder. Reading or changing such a file was refused already.
 - The CLI no longer deletes a remote file, changes a site or plays music under a name that only a web page or another
   outside text gave, not even after a yes. Say the name yourself and it does. Jarvis on the PC already worked this way.
 - The CLI saves no note from a request with a picture unless you wrote the note's words yourself, because the words in a

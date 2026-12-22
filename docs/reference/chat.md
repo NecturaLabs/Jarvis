@@ -347,6 +347,13 @@ needs a unique fragment. In Auto-accept edits and both YOLO modes, a match
 that spans the entire file follows the replacement rules. If a file changes during
 approval, read it again.
 
+A file keeps its encoding: UTF-8, or UTF-16 with a byte order mark. Text in any other encoding can be read, with `�`
+in place of what could not be decoded, but Jarvis does not change it.
+
+In Jarvis Web, where nobody sees a change before it is made, reading a part of a file is enough to change that part.
+Replacing a whole file takes having read all of it, and Jarvis is asked once to look at the lines that would go.
+There the limit is 4 MiB, not 256 KiB.
+
 A one-shot Ask request can create, append or make an exact edit without
 an interactive prompt. In that mode and in Auto-accept edits, the first
 valid `write_file` proposal triggers a short check with the same model.
@@ -380,7 +387,8 @@ leaves the file unchanged. To convert characters to HTML entities, edit that
 passage directly.
 
 Ask Jarvis to undo its last edit to a file within 24 hours in the same session
-if the file still matches. Recovery covers existing text files up to 256 KiB.
+if the file still matches. Recovery covers existing text files up to 256 KiB, and up to 4 MiB in Jarvis Web. A session
+keeps up to 16 MiB of earlier texts; beyond that, the oldest go first.
 Shell changes have no automatic undo.
 
 After a refused edit, Jarvis stops offering writes, commands, local hosting and
