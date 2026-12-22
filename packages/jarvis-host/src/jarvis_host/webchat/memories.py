@@ -18,7 +18,7 @@ from urllib.parse import parse_qs
 
 from jarvis.audit import AuditLog
 from jarvis.longterm.ops import MemoryOps
-from jarvis.longterm.store import MAX_ITEMS, ChangedError, MemoryStore, StoreError
+from jarvis.longterm.store import MAX_ITEMS, ChangedError, StoreError, UnknownError
 from jarvis_host.memoryprogram import store as chosen_store
 from jarvis_host.notes import MAX_NOTE, MAX_NOTES, NotesStore
 from jarvis_host.persona import PersonaStore
@@ -26,11 +26,12 @@ from jarvis_host.webchat.profilefiles import checked
 from jarvis_host.webchat.runs import state_folder
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from jarvis.config import ToolsConfig
     from jarvis.longterm.ops import Recalled
-    from jarvis.longterm.store import Memory
+    from jarvis.longterm.store import Memory, MemoryStore
 
 LOG = logging.getLogger(__name__)
 PAGE = 50  # memories one listing gives
@@ -43,15 +44,17 @@ def _state(root: Path) -> Path:
     return checked(root, state_folder(root))
 
 
-def memory_store(root: Path) -> MemoryStore:
-    """Return the store of the profile kept in `root`."""
-    return MemoryStore(_state(root) / "memory.sqlite")
+def memory_store(
+    root: Path, tools: ToolsConfig, *, language: Callable[[], str] = lambda: ""
+) -> MemoryStore:
+    """Return the store of the profile kept in `root`, as `[tools] memory` says."""
+    return chosen_store(_state(root) / "memory.sqlite", tools, language=language)
 
 
 def recalled(root: Path, words: str, tools: ToolsConfig) -> Recalled:
     """Return what the profile's memory holds on the user's words, as its Jarvis looks it up."""
     language = PersonaStore(_state(root) / "persona.json").language
-    store = chosen_store(_state(root) / "memory.sqlite", tools, language=language)
+    store = memory_store(root, tools, language=language)
     return MemoryOps(store, web=True, person="user").recall(words, include_outside=False)
 
 
@@ -130,27 +133,35 @@ def held_items(raw: object) -> list[Held]:
 def forget(store: MemoryStore, root: Path, items: list[Held]) -> dict[str, object]:
     """Forget each memory still as it was listed; return which went and which were kept.
 
-    The forgotten numbers go to the profile's audit log, never their words.
+    The forgotten numbers go to the profile's audit log, never their words. One that got no answer
+    is there as `unknown`.
 
     Raises:
         StoreError: the file cannot be used, or a copy from before could not be deleted.
+        UnknownError: a forget was sent and got no answer.
     """
     gone: list[int] = []
     kept: list[int] = []
-    for item in items:
-        try:
-            store.forget(item.id, stamp=item.stamp)
-        except LookupError:
-            continue  # already gone: nothing to forget
-        except ChangedError:
-            kept.append(item.id)
-        else:
-            gone.append(item.id)
-    if gone:
-        log = AuditLog(_state(root) / "audit.jsonl", tags={"via": "web"})
-        log.record("memory_forgotten", source="web", ids=gone)
-        if left := store.drop_copy():  # not all of it is gone, and the page says so
-            raise StoreError(left)
+    unknown: dict[str, list[int]] = {}
+    try:
+        for item in items:
+            try:
+                store.forget(item.id, stamp=item.stamp)
+            except LookupError:
+                continue  # already gone: nothing to forget
+            except ChangedError:
+                kept.append(item.id)
+            except UnknownError:
+                unknown = {"unknown": [item.id]}
+                raise
+            else:
+                gone.append(item.id)
+    finally:  # also when a later one fails
+        if gone or unknown:
+            log = AuditLog(_state(root) / "audit.jsonl", tags={"via": "web"})
+            log.record("memory_forgotten", source="web", ids=gone, **unknown)
+    if gone and (left := store.drop_copy()):  # not all of it is gone, and the page says so
+        raise StoreError(left)
     return {"forgotten": gone, "changed": kept, "count": store.count()}
 
 
@@ -199,7 +210,7 @@ class Answer:
     error: str = ""
 
 
-def list_reply(root: Path, query: str) -> Answer:
+def list_reply(root: Path, query: str, tools: ToolsConfig) -> Answer:
     """List the profile's memories and instructions, newest first or matching a search."""
     try:
         params = parse_qs(query, max_num_fields=4) if query else {}
@@ -211,7 +222,7 @@ def list_reply(root: Path, query: str) -> Answer:
     if not 0 <= offset <= MAX_ITEMS:
         return Answer(status=HTTPStatus.BAD_REQUEST, error="Invalid memory listing.")
     try:
-        return Answer(listing(memory_store(root), words, offset, notes_store(root)))
+        return Answer(listing(memory_store(root, tools), words, offset, notes_store(root)))
     except StoreError, OSError:
         LOG.exception("Could not read a profile's memories.")
         return Answer(
@@ -219,14 +230,20 @@ def list_reply(root: Path, query: str) -> Answer:
         )
 
 
-def forget_reply(root: Path, body: dict[str, object]) -> Answer:
+def forget_reply(root: Path, body: dict[str, object], tools: ToolsConfig) -> Answer:
     """Forget the memories the page listed, each only if it is still as listed."""
     try:
         items = held_items(body.get("memories"))
     except ValueError:
         return Answer(status=HTTPStatus.BAD_REQUEST, error="Choose the memories to forget.")
     try:
-        return Answer(forget(memory_store(root), root, items))
+        return Answer(forget(memory_store(root, tools), root, items))
+    except UnknownError:
+        LOG.exception("The memory program gave no answer to a change.")
+        return Answer(
+            status=HTTPStatus.INTERNAL_SERVER_ERROR,
+            error="Jarvis doesn't know if those memories are forgotten. Open the list again.",
+        )
     except StoreError, OSError:
         LOG.exception("Could not change a profile's memories.")
         return Answer(

@@ -32,9 +32,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis-tools` can also list the open windows, and find the installed programs and Steam games that Jarvis can open. It
   is off by default: set `desktop = "rust"` under `[tools]`.
 - `jarvis-tools` can also keep, find and forget long-term memories, in the same file and with the same answers
-  (`[tools] memory = "rust"`; the default stays Python). Before its first change it leaves a private copy of the file,
-  which goes with the first memory you correct or forget, or after 30 days. A request waits at most a quarter of a
-  second for its memories.
+  (`[tools] memory = "rust"`; the default stays Python). The Memories page of Jarvis Web uses it too. Before its first
+  change it leaves a private copy of the file, which goes with the first memory you correct or forget, or after 30
+  days. A request waits at most a quarter of a second for its memories.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too) and the owner's pages. It passes the terminal client's model
@@ -1307,6 +1307,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   In the `jarvis` client, too, excerpts stand in for what no longer fits.
 - When the Rust engine's program goes missing or no longer fits while Jarvis Web runs, the Python worker answers, as it does
   when that is so at the start. The engine answers again once its program is back.
+- When Jarvis Web forgot some of the memories you chose and then failed on one, the audit log named none of them. It
+  now names those that are gone, and one that got no answer as `unknown`.
 - The audit log of Jarvis Web takes only the Rust engine's own decisions from it, not any event the engine names.
 - A Word or Excel file with tags nested thousands deep no longer ends the terminal client; it is refused like any other
   damaged file.

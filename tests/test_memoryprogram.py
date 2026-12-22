@@ -4,10 +4,11 @@ A stand-in takes the program's place here. `tests/test_memory_program.py` asks t
 it is built.
 """
 
+import json
 import logging
 import threading
 import time
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 
@@ -17,14 +18,17 @@ from jarvis.longterm.ops import MemoryOps
 from jarvis.longterm.store import (
     ChangedError,
     FullError,
+    Memory,
     MemoryStore,
     SecretError,
     StoreError,
     UnknownError,
 )
 from jarvis.operations import request_scope
-from jarvis_host import memoryprogram
+from jarvis_host import memoryprogram, toolprogram
 from jarvis_host.memoryprogram import ProgramStore
+from jarvis_host.webchat import memories
+from jarvis_host.webchat.runs import state_folder
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -232,3 +236,50 @@ def test_the_copy_goes_before_a_memory_is_said_to_be_gone(tmp_path: Path) -> Non
         "Memory [2] is forgotten. But a copy from before is still in memory.sqlite.backup, which "
         "could not be deleted. Tell the owner in a few words."
     )
+
+
+def test_the_memories_page_asks_the_store_the_setting_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    memory = memories.memory_store(tmp_path, ToolsConfig()).save("The bike is red.").memory
+    assert memory is not None
+    program = Program(lambda: {"memories": [ROW], "count": 1})
+    monkeypatch.setattr(toolprogram, "shared", lambda _path: program)
+    rust = ToolsConfig(memory="rust")
+
+    assert memories.list_reply(tmp_path, "", rust).data["count"] == 1
+    assert [asked["do"] for asked in program.asked] == ["newest", "count"]
+    assert program.asked[0]["path"] == str(state_folder(tmp_path) / "memory.sqlite")
+
+    program.answer = _hangs
+    item = {"id": memory.id, "stamp": memory.stamp}
+    said = memories.forget_reply(tmp_path, {"memories": [item]}, rust)
+    assert (said.status, said.error) == (
+        500,
+        "Jarvis doesn't know if those memories are forgotten. Open the list again.",
+    )
+    assert memories.memory_store(tmp_path, ToolsConfig()).count() == 1
+
+
+@pytest.mark.parametrize(("fault", "unknown"), [(StoreError, []), (UnknownError, [2])])
+def test_what_is_forgotten_before_one_fails_is_in_the_audit_log(
+    tmp_path: Path, fault: type[StoreError], unknown: list[int]
+) -> None:
+    class Fails(MemoryStore):
+        @override
+        def forget(
+            self, number: int, *, revision: int | None = None, stamp: str | None = None
+        ) -> Memory:
+            if number == 2:
+                raise fault
+            return super().forget(number, revision=revision, stamp=stamp)
+
+    log = state_folder(tmp_path) / "audit.jsonl"
+    store = Fails(log.with_name("memory.sqlite"))
+    kept = [store.save(f"The bike number {n} is red.", separate=True).memory for n in (1, 2)]
+    items = [memories.Held(memory.id, memory.stamp) for memory in kept if memory is not None]
+    with pytest.raises(StoreError):
+        memories.forget(store, tmp_path, items)
+    (line,) = log.read_text(encoding="utf-8").splitlines()
+    said = json.loads(line)
+    assert (said["ids"], said.get("unknown", [])) == ([1], unknown)
