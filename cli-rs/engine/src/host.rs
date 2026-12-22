@@ -100,6 +100,11 @@ pub trait Workspace {
     /// The same file may be read again, after new words or a summary.
     fn revisit_inspections(&mut self);
     fn finish_turn(&mut self, interrupted: bool) -> Result<()>;
+    /// What was refused in this request, for a checkpoint to keep.
+    fn refusals(&self) -> Value {
+        Value::Null
+    }
+    fn restore_refusals(&mut self, _saved: &Value) {}
 
     fn edit_denied(&self) -> bool;
     fn commands_blocked(&self) -> bool;

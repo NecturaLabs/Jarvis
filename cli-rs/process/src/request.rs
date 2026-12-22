@@ -6,10 +6,14 @@ use crate::{
     messages::{Offer, Part, Resume, Side, Start},
 };
 use anyhow::{Context, Result, bail, ensure};
-use jarvis_engine::{Conversation, Submission, agent::Runtime, tools};
+use jarvis_engine::{
+    Conversation, Submission,
+    agent::{Runtime, Since},
+    tools,
+};
 use serde_json::{Map, Value, json};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::BTreeSet,
     path::Path,
     sync::{Arc, atomic::Ordering},
 };
@@ -35,7 +39,7 @@ struct Ask {
     typed: String,
     outside: Vec<String>,
     pictures: Vec<String>,
-    resume: Option<(Value, HashMap<String, Value>)>,
+    resume: Option<(Value, Since)>,
 }
 
 fn name(text: &str, most: usize) -> bool {
@@ -71,39 +75,39 @@ fn prepare(
     let conv = conversation(&mut start)?;
     let (input, typed, outside) = words(&start.parts)?;
     if let Some(resume) = &start.resume {
-        let mode = resume.checkpoint["mode"].as_str().unwrap_or_default();
-        ensure!(MODES.contains(&mode), "Unknown mode in the checkpoint");
+        // It may have been written by a command in the sandbox, so it raises nothing.
+        ensure!(
+            resume.checkpoint["mode"] == start.mode && resume.checkpoint["effort"] == start.effort,
+            "The checkpoint was made with another mode or effort"
+        );
     }
     let ask = Ask {
         input,
         typed,
         outside,
         pictures: std::mem::take(&mut start.pictures),
-        resume: start.resume.take().map(
-            |Resume {
-                 checkpoint,
-                 finished,
-             }| {
-                let finished = finished.into_iter();
-                (
-                    checkpoint,
-                    finished
-                        .map(|(id, result)| (id, received(result)))
-                        .collect(),
-                )
-            },
-        ),
+        resume: start.resume.take().map(taken_up),
     };
     let abilities = std::mem::take(&mut start.abilities);
     let (mode, effort) = (start.mode.clone(), start.effort.clone());
     let (window, vision, model) = (start.window, start.vision, start.model.clone());
-    let unattended = abilities.unattended;
-    let host = Program::new(start, here, conv, place, unattended, link.clone())?;
+    let host = Program::new(start, here, conv, place, &abilities, link.clone())?;
     let mut rt = Runtime::new(host, abilities, &mode, &effort);
     rt.context = window;
     rt.vision = vision;
     rt.selected = model;
     Ok((rt, ask))
+}
+
+fn taken_up(resume: Resume) -> (Value, Since) {
+    let finished = resume.finished.into_iter();
+    let since = Since {
+        finished: finished
+            .map(|(id, result)| (id, received(result)))
+            .collect(),
+        waiting: resume.waiting,
+    };
+    (resume.checkpoint, since)
 }
 
 /// The tools that run in this process. Everything not offered stays off.
@@ -200,13 +204,16 @@ fn turn(value: &Value) -> bool {
 
 fn carry_out(mut rt: Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Value {
     let turns = rt.host.conv.turns().len();
-    let mut page = Page(link.clone());
+    let mut page = Page {
+        link: link.clone(),
+        checkpoints: rt.abilities.checkpoints,
+    };
     let submission = Submission {
         pictures: ask.pictures,
         originals: vec![],
     };
     let result = match ask.resume {
-        Some((state, finished)) => rt.resume(state, finished, submission, &link.cancel, &mut page),
+        Some((state, since)) => rt.resume(state, since, submission, &link.cancel, &mut page),
         None => rt.turn_parts(
             &ask.input,
             &ask.typed,

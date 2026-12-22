@@ -47,6 +47,11 @@ pub enum Message {
         id: String,
         pages: Vec<Page>,
     },
+    /// The checkpoint before an action is stored, so the action may begin.
+    Saved {
+        request: String,
+        id: String,
+    },
     Approval {
         request: String,
         id: String,
@@ -54,6 +59,7 @@ pub enum Message {
         hash: String,
         answer: String,
     },
+    /// Only ever the user's own words.
     Steer {
         request: String,
         id: String,
@@ -124,9 +130,12 @@ pub struct Chat {
 #[serde(deny_unknown_fields)]
 pub struct Resume {
     pub checkpoint: Value,
-    /// Results that arrived after the checkpoint, by the `action` of their `tool_call`.
+    /// Results that arrived after the checkpoint, by the `call` of their `tool_call`.
     #[serde(default)]
     pub finished: HashMap<String, Map<String, Value>>,
+    /// The `call` of an `approve` that got no yes.
+    #[serde(default)]
+    pub waiting: Option<String>,
 }
 
 #[derive(Deserialize)]

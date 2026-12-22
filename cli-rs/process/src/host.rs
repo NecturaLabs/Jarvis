@@ -7,8 +7,8 @@ use crate::{
 };
 use anyhow::Result;
 use jarvis_engine::{
-    Call, Clock, Conversation, Host, Interaction, Model, ModelError, Original, SearchLimits,
-    Settings, Store, Tools, Workspace, tools,
+    Abilities, Call, Clock, Conversation, Host, Interaction, Model, ModelError, Original,
+    SearchLimits, Settings, Store, Tools, Workspace, tools,
 };
 use jarvis_local::Local;
 use serde_json::{Map, Value, json};
@@ -55,8 +55,6 @@ pub struct Program {
     instructions: Texts,
     notes: Notes,
     timezone: jiff::tz::TimeZone,
-    /// The action that the last checkpoint names as running.
-    action: Option<String>,
     /// How much of the outside text the other side has been told.
     told: usize,
     summarized: RefCell<HashSet<String>>,
@@ -68,12 +66,12 @@ impl Program {
         here: BTreeSet<String>,
         conv: Conversation,
         place: Option<&Place>,
-        unattended: bool,
+        abilities: &Abilities,
         link: Arc<Link>,
     ) -> Result<Self> {
         let local = place
             .filter(|_| !here.is_empty())
-            .map(|place| request::local(&start, place, unattended))
+            .map(|place| request::local(&start, place, abilities.unattended))
             .transpose()?;
         let offered: BTreeSet<_> = start.tools.iter().map(|tool| tool.name.clone()).collect();
         let mut settings = std::mem::take(&mut start.limits).settings();
@@ -100,7 +98,6 @@ impl Program {
             instructions: start.instructions,
             notes: start.notes,
             timezone,
-            action: None,
             told: 0,
             summarized: RefCell::default(),
         })
@@ -112,7 +109,7 @@ impl Program {
             return json!({"ok":false,"started":false,"reason":"cancelled",
                 "text":"Stopped before it began."});
         }
-        let ask = json!({"action":self.action,"name":call.name,"args":call.args,
+        let ask = json!({"call":self.link.call(),"approved":self.link.approved(),"name":call.name,"args":call.args,
             "outside":call.outside,"reviewed":call.reviewed,"automatic":call.automatic});
         let answer = self.link.ask("tool_call", ask, None, SETTLE, |message| {
             let Message::ToolResult { result, .. } = message else {
@@ -340,6 +337,14 @@ impl Workspace for Program {
             local.revisit_inspections();
         }
     }
+    fn refusals(&self) -> Value {
+        self.local.as_ref().map_or(Value::Null, Local::refusals)
+    }
+    fn restore_refusals(&mut self, saved: &Value) {
+        if let Some(local) = &mut self.local {
+            local.restore_refusals(saved);
+        }
+    }
     fn finish_turn(&mut self, interrupted: bool) -> Result<()> {
         self.local.as_mut().map_or(Ok(()), |local| {
             local.finish_turn(interrupted).map_err(anyhow::Error::msg)
@@ -459,8 +464,19 @@ impl Store for Program {
         Ok(())
     }
     fn checkpoint(&mut self, state: Value) {
-        self.action = state["progress"]["running"].as_str().map(str::to_owned);
-        self.link.tell("checkpoint", json!({"state":state}));
+        let running = state["progress"]["running"].as_str().map(str::to_owned);
+        let acts = running.is_some();
+        self.link.running(running);
+        let fields = json!({"state":state});
+        if acts {
+            // Were it lost, the action would run again after a restart.
+            let saved = |message| matches!(message, Message::Saved { .. }).then_some(());
+            self.link
+                .ask("checkpoint", fields, None, Duration::ZERO, saved);
+        } else {
+            self.link.tell("checkpoint", fields);
+        }
+        self.link.confirm();
     }
     fn compact_lease(&self) -> Result<Box<dyn Any>> {
         Ok(Box::new(()))
@@ -491,36 +507,48 @@ impl Clock for Program {
 }
 
 /// The person, as far as the other side shows and asks.
-pub struct Page(pub Arc<Link>);
+pub struct Page {
+    pub link: Arc<Link>,
+    /// Words the user adds are confirmed with the checkpoint that holds them.
+    pub checkpoints: bool,
+}
 impl Interaction for Page {
     fn emit(&mut self, event: Value) {
-        self.0.tell("event", json!({"event":event}));
+        self.link.tell("event", json!({"event":event}));
     }
     fn approve(&mut self, request: Value) -> String {
         let hash = jarvis_engine::conversation::digest(&canonical(&request));
         let wanted = hash.clone();
-        let ask = json!({"hash":hash,"action":request});
-        let answer = self.0.ask("approve", ask, None, Duration::ZERO, |message| {
-            let Message::Approval { hash, answer, .. } = message else {
-                return None;
-            };
-            // An answer for something else counts as a no.
-            Some(if hash == wanted {
-                answer
-            } else {
-                String::new()
-            })
-        });
+        let ask = json!({"hash":hash,"call":self.link.call(),"action":request});
+        let answer = self
+            .link
+            .ask("approve", ask, None, Duration::ZERO, |message| {
+                let Message::Approval { hash, answer, .. } = message else {
+                    return None;
+                };
+                // An answer for something else counts as a no.
+                Some(if hash == wanted {
+                    answer
+                } else {
+                    String::new()
+                })
+            });
+        let offered = |answer: &String| {
+            let mut choices = request["choices"].as_array().into_iter().flatten();
+            answer != "deny" && choices.any(|choice| choice == answer)
+        };
+        let Some(answer) = answer.filter(offered) else {
+            return "deny".into();
+        };
+        self.link.approve(hash);
         answer
-            .filter(|answer| {
-                request["choices"]
-                    .as_array()
-                    .is_some_and(|choices| choices.iter().any(|c| c == answer))
-            })
-            .unwrap_or_else(|| "deny".into())
     }
     fn steer(&mut self) -> Vec<String> {
-        self.0.steers()
+        let words = self.link.steers();
+        if !self.checkpoints {
+            self.link.confirm();
+        }
+        words
     }
 }
 

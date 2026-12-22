@@ -421,6 +421,22 @@ impl Local {
     pub fn edit_denied(&self) -> bool {
         self.turn.edit_denied
     }
+    /// What was refused in this turn, for a process that takes it over.
+    pub fn refusals(&self) -> Value {
+        json!({"files":self.turn.refused,"actions":self.turn.denied,"edits":self.turn.edit_denied,
+            "commands":self.turn.command_stop})
+    }
+    /// Only ever adds to what is refused.
+    pub fn restore_refusals(&mut self, saved: &Value) {
+        let names = |key: &str| {
+            let rows = saved[key].as_array().into_iter().flatten();
+            rows.filter_map(|row| row.as_str().map(str::to_owned))
+        };
+        self.turn.refused.extend(names("files"));
+        self.turn.denied.extend(names("actions"));
+        self.turn.edit_denied |= saved["edits"] == true;
+        self.turn.command_stop |= saved["commands"] == true;
+    }
 
     fn check(&self, cancel: &AtomicBool) -> Result<()> {
         if cancel.load(Ordering::Relaxed) {

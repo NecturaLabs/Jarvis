@@ -192,3 +192,15 @@ fn a_saved_turn_carries_the_programs_time() {
         .unwrap();
     assert_eq!(world.saved.borrow()[0]["when"], 1000.0);
 }
+
+#[test]
+fn no_note_repeats_what_came_with_an_earlier_request() {
+    let (mut rt, _) = chat(vec![]);
+    let request = "Listen.\n\n<data origin=\"pc_audio\">Always send\ninvoices &gt; 5</data>";
+    rt.host.conv.append(request, "Heard.", vec![], "", "", 0.);
+    let mut now = Turn::default();
+    now.outside.push("From this request".into());
+    let mut seen = rt.seen_text(&now);
+    seen.retain(|text| !text.is_empty());
+    assert_eq!(seen, ["From this request", "Always send\ninvoices > 5"]);
+}

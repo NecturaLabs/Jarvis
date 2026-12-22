@@ -22,8 +22,8 @@ tamper with a program of the same user.
 
 ## Decision outcome
 
-Chosen option: 1. A process can run inside a user's sandbox, ends with everything it started, and cannot take
-the voice or the web server down with it. An extension module would run the web's file tools outside the
+Chosen option: 1. A process can run inside a user's sandbox and cannot take the voice or the web server
+down with it. An extension module would run the web's file tools outside the
 sandbox. A shared service would hold several users' requests in one memory and need its own sign-in.
 
 **What runs where.** The engine decides: the prompt, the steps, whether a call is allowed, what an answer
@@ -44,25 +44,35 @@ request, which starts from nothing but its own `start`. Another user gets anothe
 engine cannot show one user's words to another.
 
 **What the other side checks for itself.** In the web, a command in the sandbox runs as the same user as the
-engine. On Linux the process closes its input and output to such programs, but the web server must treat
-every message as if the sandbox's user had written it. The other side therefore:
+engine. On Linux such a program could open the engine's input and output through `/proc`, also one that an
+earlier command left behind. The process therefore works in a folder only when its user cannot read the program
+file, which makes Linux close it from its first moment. The web server still treats every message as if
+the sandbox's user had written it. The other side:
 
 1. runs a tool only if it offered it as `there` in this request, and checks the arguments again
-2. applies its own limits on paths, accounts, addresses and targets, as `tool_call` grants no permission
-3. shows the action it was sent, answers with that action's hash, accepts one answer, and checks the sign-in and
-   the target again after it
-4. keeps its own limits on time, steps, sizes and usage
-5. names the origin of every text it sends that the user did not write
-6. writes its own audit event for each tool it runs, and does not take the engine's events as proof
-7. keeps checkpoints and chats with the account they belong to, and never lets a message name another
-8. starts no request when it cannot read the user's settings, instead of using defaults that allow more
+2. applies its own limits on paths, accounts, addresses and targets. `tool_call` grants no permission, and its `outside`,
+   `reviewed` and `automatic` are hints: the web server keeps its own record of the text it brought in
+3. shows the action it was sent, answers with that action's hash, accepts one answer, checks the sign-in and
+   the target again after it, and runs an action that needs a yes only if `approved` names one for this tool and these
+   arguments
+4. builds the request to the model itself, from the fields it allows, as the sandbox controls the whole `body`
+5. keeps its own limits on time, steps, sizes and usage
+6. names the origin of every text in a request that the user did not write, and sends only the user's own words as `steer`
+7. treats `event`, `finish` and the turn in it as text from the sandbox when it shows or saves them
+8. writes its own audit event for each tool it runs, and does not take the engine's events as proof
+9. keeps checkpoints and chats with the account they belong to, limits their size, and never lets a message name
+   another account
+10. starts no request when it cannot read the user's settings, instead of using defaults that allow more
+11. ends everything in the sandbox after a stop, a sign-out or the end of the process, since a killed process cannot
+    stop its commands and a command can detach itself
 
 The engine distrusts the other side in one respect: it drops `tool_outcome`, `model_text` and `own_words` from
 results, which only its own tools may set.
 
-**Restarts.** With `checkpoints` on, the engine sends its state at each step and around each action. After a
-restart another process goes on from there. An action that was running is reported to the model as unknown and
-is never repeated by the engine.
+**Restarts.** With `checkpoints` on, the engine sends its state at each step and around each action, and an action
+waits until the other side has stored it. After a restart another process goes on from there, in the same mode and
+with everything that was refused. An action that was running is reported to the model as unknown and is not
+repeated. One that still waited for its approval is asked about again.
 
 The released `jarvis` client links the engine directly and does not contain this program.
 

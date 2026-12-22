@@ -17,7 +17,11 @@ fn resume(rt: &mut Runtime<Fake>, state: Value, finished: &[(&str, Value)]) -> R
         .collect();
     let go = AtomicBool::new(false);
     let mut ui = person(|_| "once");
-    rt.resume(state, finished, Submission::default(), &go, &mut ui)
+    let since = Since {
+        finished,
+        waiting: None,
+    };
+    rt.resume(state, since, Submission::default(), &go, &mut ui)
 }
 /// What a later request sees of a saved turn.
 fn turn(world: &World) -> Value {
@@ -118,6 +122,37 @@ fn a_restart_forgets_no_text_from_outside_and_no_limit() {
     rt.abilities.unlimited = false;
     let failed = resume(&mut rt, late, &[]).unwrap_err();
     assert_eq!(failed.to_string(), "Request timed out");
+}
+
+#[test]
+fn a_restart_keeps_the_name_of_the_chat_and_counts_the_cut_call() {
+    let list = json!([{"content":"Dig","status":"pending"},{"content":"Plant","status":"pending"}]);
+    let make = |id: &str| {
+        let mut answer = calls(&[("run_command", json!({"command":format!("make {id}")}))]);
+        answer["choices"][0]["message"]["tool_calls"][0]["id"] = json!(id);
+        answer
+    };
+    let (mut rt, first) = with_checkpoints(vec![
+        calls(&[("todo_write", json!({"todos":list}))]),
+        say("Garden plans"),
+        make("a"),
+        say("Done."),
+    ]);
+    rt.host.conv.meta["title"] = json!("");
+    let go = AtomicBool::new(false);
+    let _ = rt.turn("Plan my garden", &go, &mut person(|_| "once"));
+    assert_eq!(rt.host.conv.meta["title"], "Garden plans");
+    let kept = first.kept.take();
+    let running = |state: &Value| state["progress"]["running"].is_string();
+    let (_, _, state) = kept.into_iter().find(|(_, _, s)| running(s)).unwrap();
+    // The task list and the command that was cut off are the two calls it may make.
+    let (mut rt, world) = with_checkpoints(vec![make("b"), say("Done.")]);
+    rt.abilities.unlimited = false;
+    rt.host.settings.max_tool_calls = 2;
+    let failed = resume(&mut rt, state, &[]).unwrap_err();
+    assert_eq!(failed.to_string(), "Tool call limit reached");
+    assert!(world.ran.borrow().is_empty());
+    assert_eq!(rt.host.conv.meta["title"], "Garden plans");
 }
 
 #[test]

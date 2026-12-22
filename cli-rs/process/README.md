@@ -9,8 +9,15 @@ jarvis-engine [--folder PATH --state PATH]
 ```
 
 `--folder` is the project the file and shell tools work in, and `--state` a private folder outside it.
-Starting the process with a folder grants access to it. Commands inherit the process's environment, so start
-it without secrets there. Put temporary files in a folder of the user's own with `TMPDIR`.
+Starting the process with a folder grants access to it. Then:
+
+- On Linux, install the program so that the user who runs it cannot read or change its file: another owner and mode
+  0711. The system then keeps that user's other programs, which commands may have left behind, from opening its
+  input and output from the first moment. The process refuses a folder otherwise.
+- Start it directly, not through a shell, which would hold the same input and output in the open.
+- Start it without secrets in its environment, which commands inherit. Set `TMPDIR` to a folder of the user's own.
+- After a stop, a sign-out or the end of the process, end what is left in the sandbox. A killed process cannot
+  stop its commands, and a command can detach itself.
 
 ## The line
 
@@ -29,7 +36,8 @@ To the engine:
 | `tool_result` | `id`, `result` | `result` has at least `ok` and `text` |
 | `pages` | `id`, `pages` | Answers `read_results` with a list of `url` and `text` |
 | `approval` | `id`, `hash`, `answer` | One of the action's `choices`. Anything else is a no |
-| `steer` | `id`, `text` | Words the user adds while it works |
+| `saved` | `id` | The checkpoint is stored. Answers a `checkpoint` that has an `id` |
+| `steer` | `id`, `text` | Words the user adds while it works. Never text of any other origin |
 | `stop` | | Stop now |
 | `revoked` | | The sign-in or the access ended. Nothing more runs |
 
@@ -39,14 +47,14 @@ From the engine:
 |---|---|---|
 | `hello` | `version`, `engine` | The version in use |
 | `model_call` | `id`, `body`, `timeout_ms` | Get a reply from the model |
-| `tool_call` | `id`, `name`, `args`, `outside`, `reviewed`, `automatic`, `action` | Run a tool. `outside` holds text the user did not write that was read since the last call |
+| `tool_call` | `id`, `call`, `name`, `args`, `approved`, `outside`, `reviewed`, `automatic` | Run a tool. `approved` lists the hashes of the approvals given for it. `outside` holds what was read since the last call from the web, Spotify, previews and other parts of the request, not from files or commands |
 | `read_results` | `id`, `found`, `query`, `count` | Open the first pages of a search |
-| `approve` | `id`, `hash`, `action` | Ask the user about exactly this action. `hash` is the SHA-256 of its JSON with sorted keys and no spaces |
+| `approve` | `id`, `call`, `hash`, `action` | Ask the user about exactly this action. `hash` is the SHA-256 of its JSON in UTF-8 with sorted keys, no spaces and no escaped letters |
 | `cancel` | `id` | The answer is no longer needed. Stop the work. A tool has two seconds to say how it ended |
-| `steered` | `ids` | These words reached the model. What is not confirmed before `finish` was not read |
+| `steered` | `ids` | These words were taken in, with `checkpoints` once a checkpoint holds them. What is not confirmed before `finish` was not read |
 | `event` | `event` | What to show: progress, calls, and `draft`, whose `text` replaces the answer from character `from` |
 | `audit` | `event` | A decision or result, for the log |
-| `checkpoint` | `state` | Save this to go on after a restart |
+| `checkpoint` | `state`, `id` | Store this to go on after a restart. With an `id` an action waits for `saved` |
 | `alive` | | Every ten seconds during a request |
 | `finish` | see below | The request ended |
 | `error` | `text` | The line cannot be trusted. The process ends with status 2 |
@@ -54,7 +62,7 @@ From the engine:
 A late answer to a cancelled question, or anything late for the request that just ended, is ignored. A `start`
 may be 64 MiB, a result 16 MiB and any other message 256 KiB.
 
-At the end of its input the process stops its commands and exits. Close the input to end it.
+At the end of its input, or on SIGTERM, the process stops its commands and exits.
 
 ## A request
 
@@ -75,8 +83,13 @@ At the end of its input the process stops its commands and exits. Close the inpu
 `invalid_start`, `revoked`, `no_answer`, `invalid_response`, one from `model_error`, or empty. It also has the `turn` to append to
 the chat (null when there is none), the `chat` fields that may have changed, `receipts` and `checks`.
 
-To go on after a restart, send the same `start` with `resume`: the last `checkpoint` and, in `finished`, each result that arrived
-after it under the `action` of its `tool_call`.
+To go on after a restart, send the same `start` with `resume`. The mode and the effort must be those of the checkpoint.
+
+- `checkpoint`: the last `state`
+- `finished`: each result that arrived after it, under the `call` of its `tool_call`
+- `waiting`: the `call` of an `approve` that got no yes. The user is asked again
+
+An action that was running, and of which neither says anything, is reported to the model as unknown and not repeated.
 
 ## Tests
 

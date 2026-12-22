@@ -3,13 +3,37 @@
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},
-    path::PathBuf,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
-    sync::mpsc::{Receiver, channel},
-    time::{Duration, Instant},
+    sync::{
+        OnceLock,
+        mpsc::{Receiver, channel},
+    },
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 const WAIT: Duration = Duration::from_secs(20);
+
+/// The program as it has to be installed where commands run: its user cannot read the file.
+fn installed() -> &'static Path {
+    static PLACE: OnceLock<PathBuf> = OnceLock::new();
+    PLACE.get_or_init(|| {
+        let source = Path::new(env!("CARGO_BIN_EXE_jarvis-engine"));
+        let built = std::fs::metadata(source).unwrap().modified().unwrap();
+        let built = built.duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        let place = folder.join(format!("engine-{built}"));
+        if !place.exists() {
+            // Several test programs may run at once.
+            let copy = folder.join(format!("engine-{built}.{}", std::process::id()));
+            std::fs::copy(source, &copy).unwrap();
+            std::fs::set_permissions(&copy, PermissionsExt::from_mode(0o111)).unwrap();
+            std::fs::rename(copy, &place).unwrap();
+        }
+        place
+    })
+}
 
 struct Other {
     process: Child,
@@ -26,6 +50,7 @@ impl Other {
             for name in ["project", "state"] {
                 std::fs::create_dir(folder.path().join(name)).unwrap();
             }
+            command = Command::new(installed());
             command.arg("--folder").arg(folder.path().join("project"));
             command.arg("--state").arg(folder.path().join("state"));
         }
@@ -119,28 +144,45 @@ impl Other {
         fields["id"] = question["id"].clone();
         self.say(fields);
     }
-    /// The model answers with words.
+    /// The model answers this call with words.
+    fn says(&mut self, call: &Value, text: &str) {
+        let message = json!({"role":"assistant","content":text});
+        let response = json!({"choices":[{"finish_reason":"stop","message":message}]});
+        self.answer(call, "model_result", json!({"response":response}));
+    }
+    /// The model answers this call with a call of its own.
+    fn asks_for(&mut self, call: &Value, name: &str, args: &Value) {
+        let wanted = json!([{"id":"c1","type":"function",
+            "function":{"name":name,"arguments":args.to_string()}}]);
+        let message = json!({"role":"assistant","content":"","tool_calls":wanted});
+        let response = json!({"choices":[{"finish_reason":"tool_calls","message":message}]});
+        self.answer(call, "model_result", json!({"response":response}));
+    }
     fn reply(&mut self, text: &str) -> Value {
         let call = self.next("model_call");
-        self.answer(
-            &call,
-            "model_result",
-            json!({"response":{"choices":[{"finish_reason":"stop",
-            "message":{"role":"assistant","content":text}}]}}),
-        );
+        self.says(&call, text);
         call
     }
-    /// The model asks for a tool.
     fn calls(&mut self, name: &str, args: Value) -> Value {
         let call = self.next("model_call");
-        self.answer(
-            &call,
-            "model_result",
-            json!({"response":{"choices":[{"finish_reason":"tool_calls",
-            "message":{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function",
-            "function":{"name":name,"arguments":args.to_string()}}]}}]}}),
-        );
+        self.asks_for(&call, name, &args);
         call
+    }
+    fn stored(&mut self, checkpoint: &Value) {
+        if checkpoint["id"].is_string() {
+            self.answer(checkpoint, "saved", json!({}));
+        }
+    }
+    /// The next message of this kind, storing every checkpoint before it.
+    fn past_checkpoints(&mut self, kind: &str) -> Value {
+        loop {
+            let line = self.read();
+            if line["type"] != "checkpoint" {
+                assert_eq!(line["type"], kind, "{line}");
+                return line;
+            }
+            self.stored(&line);
+        }
     }
     fn ends(&mut self) -> Option<i32> {
         let end = Instant::now() + WAIT;
@@ -236,12 +278,7 @@ fn a_tool_there_is_asked_for_and_its_result_is_data() {
     assert!(told.contains("<data origin=\"web\">"), "{told}");
     assert!(told.contains("&lt;b&gt;High"), "{told}");
     assert!(!call.to_string().contains("FORGED"));
-    other.answer(
-        &call,
-        "model_result",
-        json!({"response":{"choices":[{"finish_reason":"stop",
-        "message":{"role":"assistant","content":"At noon."}}]}}),
-    );
+    other.says(&call, "At noon.");
     let done = other.rest();
     assert!(!json!(done).to_string().contains("FORGED"));
 }
@@ -340,7 +377,7 @@ fn a_start_is_refused_unless_every_tool_has_a_place() {
         json!({"chat":{"data":{"turns":[{"request":1}]}}}),
         json!({"chat":{"data":{"surprise":1}}}),
         json!({"session":"../../etc"}),
-        json!({"resume":{"checkpoint":{"version":1,"mode":"yolofr"}}}),
+        json!({"resume":{"checkpoint":{"version":1,"mode":"yolo","effort":"low"}}}),
     ]
     .into_iter()
     .enumerate()
@@ -584,79 +621,165 @@ fn a_draft_passes_through_as_it_arrives() {
         std::thread::sleep(Duration::from_millis(60));
     }
     assert_eq!(shown, "Hello there.");
-    other.answer(
-        &call,
-        "model_result",
-        json!({"response":{"choices":[{"finish_reason":"stop",
-        "message":{"role":"assistant","content":"Hello there."}}]}}),
-    );
+    other.says(&call, "Hello there.");
     assert_eq!(other.rest().last().unwrap()["reply"], "Hello there.");
 }
 
-/// Run until an action there is under way and return its last checkpoint and its name.
-fn interrupted() -> (Value, Value, Value) {
+const KEEPS: &str = r#"{"channel":"web","outside":"web","checkpoints":true}"#;
+
+/// How far a request got before its process ended.
+struct Cut {
+    start: Value,
+    state: Value,
+    call: Value,
+}
+/// The model asks for a command that runs on `side`, and the process ends at a message of this kind.
+fn cut_at(kind: &str, side: &str, mode: &str) -> Cut {
     let mut other = Other::ready();
-    let start = json!({"tools":tools(&["run_command"], "there"),"mode":"yolo",
-        "abilities":{"channel":"web","outside":"web","checkpoints":true}});
+    let start = json!({"tools":tools(&["run_command"], side),"mode":mode,
+        "abilities":serde_json::from_str::<Value>(KEEPS).unwrap()});
     other.start("r1", "Build it", start.clone());
     let mut state = Value::Null;
     loop {
         let line = other.read();
-        match line["type"].as_str().unwrap() {
-            "checkpoint" => state = line["state"].clone(),
-            "model_call" => {
-                let calls = json!([{"id":"c1","type":"function",
-                    "function":{"name":"run_command","arguments":"{\"command\":\"make\"}"}}]);
-                other.answer(
-                    &line,
-                    "model_result",
-                    json!({"response":{"choices":[{"finish_reason":"tool_calls",
-                    "message":{"role":"assistant","content":"","tool_calls":calls}}]}}),
-                );
-            }
-            "approve" => {
-                let yes = json!({"hash":line["hash"],"answer":"once"});
-                other.answer(&line, "approval", yes);
-            }
-            "tool_call" => {
-                assert!(line["action"].is_string(), "{line}");
-                assert_eq!(line["action"], state["progress"]["running"]);
-                // The other side is updated here. This process ends with it.
-                return (start, state, line["action"].clone());
-            }
-            _ => panic!("{line}"),
+        if line["type"] == "checkpoint" {
+            state = line["state"].clone();
+            other.stored(&line);
+        } else if line["type"] == kind {
+            let call = line["call"].clone();
+            assert!(call.is_string(), "{line}");
+            assert_eq!(call, state["progress"]["running"]);
+            return Cut { start, state, call };
+        } else {
+            assert_eq!(line["type"], "model_call", "{line}");
+            other.asks_for(&line, "run_command", &json!({"command":"touch made"}));
         }
+    }
+}
+impl Cut {
+    /// Another process takes it up, with what is known since.
+    fn taken_up(&self, since: Value) -> Other {
+        let mut other = Other::ready();
+        let mut again = self.start.clone();
+        again["resume"] = since;
+        again["resume"]["checkpoint"] = self.state.clone();
+        other.start("r1", "Build it", again);
+        other
     }
 }
 
 #[test]
 fn a_new_process_goes_on_from_the_checkpoint_without_repeating_an_action() {
-    let (start, state, action) = interrupted();
-    let done = json!({"ok":true,"text":"Built the parts"});
-    for (finished, told) in [
-        (json!({}), "its result is unknown"),
-        (json!({action.as_str().unwrap():done}), "Built the parts"),
-    ] {
-        let mut other = Other::ready();
-        let mut again = start.clone();
-        again["resume"] = json!({"checkpoint":state,"finished":finished});
-        other.start("r1", "Build it", again);
-        let call = loop {
-            let line = other.read();
-            assert_ne!(line["type"], "tool_call", "{line}");
-            if line["type"] == "model_call" {
-                break line;
-            }
-        };
+    let cut = cut_at("tool_call", "there", "yolo");
+    let mut finished = json!({});
+    for told in ["its result is unknown", "Built the parts"] {
+        let mut other = cut.taken_up(json!({"finished":finished}));
+        let call = other.past_checkpoints("model_call");
         assert!(last(&call).contains(told), "{}", last(&call));
-        other.answer(
-            &call,
-            "model_result",
-            json!({"response":{"choices":[{"finish_reason":"stop",
-            "message":{"role":"assistant","content":"The parts are there."}}]}}),
-        );
+        other.says(&call, "The parts are there.");
         assert_eq!(other.rest().last().unwrap()["outcome"], "completed");
+        finished[cut.call.as_str().unwrap()] = json!({"ok":true,"text":"Built the parts"});
     }
+}
+
+#[test]
+fn an_action_that_waited_for_its_approval_is_asked_about_again() {
+    let cut = cut_at("approve", "here", "ask");
+    let mut other = cut.taken_up(json!({"waiting":cut.call}));
+    let ask = other.past_checkpoints("approve");
+    assert_eq!(ask["call"], cut.call);
+    other.answer(
+        &ask,
+        "approval",
+        json!({"hash":ask["hash"],"answer":"once"}),
+    );
+    let call = other.past_checkpoints("model_call");
+    assert!(other.project().join("made").exists());
+    // From here on it did run.
+    assert!(!last(&call).contains("unknown"), "{}", last(&call));
+}
+
+#[test]
+fn a_refusal_outlives_a_restart() {
+    let mut other = Other::ready();
+    let start = json!({"tools":tools(&["run_command"], "here"),
+        "abilities":serde_json::from_str::<Value>(KEEPS).unwrap()});
+    other.start("r1", "Build it", start.clone());
+    let call = other.past_checkpoints("model_call");
+    other.asks_for(&call, "run_command", &json!({"command":"touch made"}));
+    let ask = other.past_checkpoints("approve");
+    other.answer(
+        &ask,
+        "approval",
+        json!({"hash":ask["hash"],"answer":"deny"}),
+    );
+    let state = other.next("checkpoint")["state"].clone();
+    assert!(state["progress"]["running"].is_null());
+    let mut other = Cut { start, state, call }.taken_up(json!({}));
+    let call = other.past_checkpoints("model_call");
+    other.asks_for(&call, "run_command", &json!({"command":"touch  made"}));
+    // The user is not asked again, and nothing runs.
+    let call = other.past_checkpoints("model_call");
+    assert!(last(&call).contains("blocked"), "{}", last(&call));
+    assert!(!other.project().join("made").exists());
+}
+
+#[test]
+fn a_checkpoint_cannot_change_what_start_allows() {
+    let mut cut = cut_at("tool_call", "there", "yolo");
+    for (key, value) in [("mode", "ask"), ("effort", "high")] {
+        let kept = std::mem::replace(&mut cut.start[key], json!(value));
+        let done = cut.taken_up(json!({})).next("finish");
+        assert_eq!(done["code"], "invalid_start", "{key}: {done}");
+        cut.start[key] = kept;
+    }
+}
+
+#[test]
+fn an_action_waits_until_its_checkpoint_is_stored() {
+    let mut other = Other::ready();
+    let start = json!({"tools":tools(&["run_command"], "here"),"mode":"yolo",
+        "abilities":serde_json::from_str::<Value>(KEEPS).unwrap()});
+    other.start("r1", "Build it", start);
+    let call = other.past_checkpoints("model_call");
+    other.asks_for(&call, "run_command", &json!({"command":"touch made"}));
+    let kept = other.next("checkpoint");
+    assert!(kept["state"]["progress"]["running"].is_string());
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!other.project().join("made").exists());
+    other.stored(&kept);
+    other.past_checkpoints("model_call");
+    assert!(other.project().join("made").exists());
+}
+
+#[test]
+fn added_words_are_confirmed_after_the_checkpoint_that_holds_them() {
+    let mut other = Other::ready();
+    let start = json!({"tools":tools(&["web_search"], "there"),
+        "abilities":serde_json::from_str::<Value>(KEEPS).unwrap()});
+    other.start("r1", "Look up the tide", start.clone());
+    let call = other.past_checkpoints("model_call");
+    other.asks_for(&call, "web_search", &json!({"query":"tide"}));
+    let ask = other.past_checkpoints("tool_call");
+    other.say(json!({"type":"steer","request":"r1","id":"m7","text":"In Brest, please"}));
+    other.answer(
+        &ask,
+        "tool_result",
+        json!({"result":{"ok":true,"text":"Noon"}}),
+    );
+    let mut state = Value::Null;
+    let confirmed = loop {
+        let line = other.read();
+        if line["type"] != "checkpoint" {
+            break line;
+        }
+        state = line["state"].clone();
+    };
+    assert_eq!(confirmed["ids"], json!(["m7"]), "{confirmed}");
+    assert!(state.to_string().contains("In Brest, please"));
+    let cut = Cut { start, state, call };
+    let call = cut.taken_up(json!({})).past_checkpoints("model_call");
+    assert!(call["body"].to_string().contains("In Brest, please"));
 }
 
 #[test]
@@ -764,6 +887,95 @@ fn a_malformed_line_stops_the_request_it_arrives_in() {
     }
 }
 
+#[test]
+fn the_commands_end_when_the_process_is_told_to_or_nobody_listens() {
+    let mut other = Other::ready();
+    let pid = long_command(&mut other);
+    let engine = other.process.id().to_string();
+    let told = Command::new("kill").args(["-TERM", &engine]).status();
+    assert!(told.unwrap().success());
+    dies(&pid, Duration::from_secs(3));
+    assert_eq!(other.ends(), Some(0));
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_jarvis-engine"));
+    command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut process = command.spawn().unwrap();
+    let mut input = process.stdin.take().unwrap();
+    drop(process.stdout.take());
+    writeln!(input, r#"{{"type":"hello","versions":[1]}}"#).unwrap();
+    let end = Instant::now() + WAIT;
+    while process.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < end, "it waits for nobody");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_tool_there_names_the_yes_it_was_given() {
+    let mut other = Other::ready();
+    let start = json!({"tools":tools(&["use_tools","site_change"], "there")});
+    other.start("r1", "Stop sharing my site show", start);
+    other.calls("use_tools", json!({"groups":["sites"]}));
+    let args = json!({"action":"stop","site":"show"});
+    other.calls("site_change", args.clone());
+    let ask = other.next("approve");
+    assert_eq!(ask["action"]["op"], "site_change");
+    assert_eq!(ask["action"]["args"], args);
+    other.answer(
+        &ask,
+        "approval",
+        json!({"hash":ask["hash"],"answer":"once"}),
+    );
+    let call = other.next("tool_call");
+    assert_eq!(call["approved"], json!([ask["hash"]]));
+    assert_eq!(call["args"], args);
+}
+
+/// A program that runs before the engine does must not get hold of its line either.
+#[cfg(target_os = "linux")]
+#[test]
+fn no_program_of_the_same_user_can_open_the_line() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let watch = scope.spawn(|| {
+            let mut opened = 0;
+            while !done.load(Ordering::Acquire) {
+                for entry in std::fs::read_dir("/proc").unwrap().flatten() {
+                    let name = std::fs::read_to_string(entry.path().join("comm"));
+                    if !name.is_ok_and(|name| name.starts_with("engine-")) {
+                        continue;
+                    }
+                    for line in ["fd/0", "fd/1"] {
+                        let file = std::fs::OpenOptions::new()
+                            .write(true)
+                            .open(entry.path().join(line));
+                        opened += usize::from(file.is_ok());
+                    }
+                }
+            }
+            opened
+        });
+        for _ in 0..20 {
+            drop(Other::ready());
+        }
+        done.store(true, Ordering::Release);
+        assert_eq!(watch.join().unwrap(), 0);
+    });
+    // Without that, it refuses to work where commands run.
+    let folder = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_jarvis-engine"))
+        .arg("--folder")
+        .arg(folder.path())
+        .arg("--state")
+        .arg(folder.path().join("state"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!folder.path().join("state").exists());
+}
+
 /// A command runs as the same user, so nothing but the system keeps it off this line.
 #[cfg(target_os = "linux")]
 #[test]
@@ -779,12 +991,7 @@ fn a_command_cannot_write_to_the_line() {
     );
     let call = other.next("model_call");
     assert!(other.project().join("made").exists());
-    other.answer(
-        &call,
-        "model_result",
-        json!({"response":{"choices":[{"finish_reason":"stop",
-        "message":{"role":"assistant","content":"Tried."}}]}}),
-    );
+    other.says(&call, "Tried.");
     assert_eq!(other.rest().last().unwrap()["reply"], "Tried.");
 }
 #[cfg(target_os = "linux")]

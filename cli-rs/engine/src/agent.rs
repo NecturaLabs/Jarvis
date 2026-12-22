@@ -33,6 +33,7 @@ use std::{
 
 use arguments::{invalid_reason, validate};
 use begin::Begin;
+pub use checkpoint::Since;
 use checkpoint::{acts, interrupted, pending};
 use dispatch::page_address;
 pub use receipts::display_outcome;

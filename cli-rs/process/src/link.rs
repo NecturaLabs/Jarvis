@@ -3,7 +3,7 @@ use crate::messages::{Message, Start, VERSION};
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
-    io::{BufRead, Read, Write},
+    io::{BufRead, Read, StdoutLock, Write},
     process::ExitCode,
     sync::{
         Arc, Mutex, MutexGuard,
@@ -40,6 +40,12 @@ struct Open {
     /// Questions the engine no longer waits for.
     withdrawn: HashSet<String>,
     steers: Vec<(String, String)>,
+    /// Words the engine took in and has not confirmed yet.
+    taken: Vec<String>,
+    /// The call that the last checkpoint names as running.
+    call: Option<String>,
+    /// What the user said yes to since the last tool call.
+    approved: Vec<String>,
 }
 
 pub struct Link {
@@ -51,6 +57,7 @@ pub struct Link {
     broken: Mutex<Option<&'static str>>,
     count: AtomicU64,
     inbox: Mutex<Receiver<Incoming>>,
+    wake: Sender<Incoming>,
 }
 
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -68,9 +75,10 @@ impl Link {
             broken: Mutex::default(),
             count: AtomicU64::new(0),
             inbox: Mutex::new(rx),
+            wake: tx,
         });
         let reader = link.clone();
-        std::thread::spawn(move || reader.listen(&tx));
+        std::thread::spawn(move || reader.listen());
         let heart = link.clone();
         std::thread::spawn(move || heart.beat());
         link
@@ -80,15 +88,18 @@ impl Link {
         !self.revoked.load(Ordering::Acquire) && !self.gone.load(Ordering::Acquire)
     }
 
-    /// The next message for whoever is free. None once nothing more can come.
+    /// The next message for whoever is free.
     pub fn next(&self) -> Option<Incoming> {
         held(&self.inbox).recv().ok()
     }
 
     pub fn send(&self, message: &Value) {
+        self.write(std::io::stdout().lock(), message);
+    }
+
+    fn write(&self, mut out: StdoutLock<'_>, message: &Value) {
         let mut line = message.to_string();
         line.push('\n');
-        let mut out = std::io::stdout().lock();
         if out
             .write_all(line.as_bytes())
             .and_then(|()| out.flush())
@@ -117,32 +128,59 @@ impl Link {
         }))
     }
 
-    fn end(&self) {
-        self.gone.store(true, Ordering::Release);
+    /// The other side is gone or told to be. The request ends at its next look at `cancel`.
+    pub fn end(&self) {
         self.cancel.store(true, Ordering::Release);
+        if self.gone.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let _ = self.wake.send(Incoming::Wake);
+        // Never outlive the other side for long, whatever the request is doing.
+        std::thread::spawn(|| {
+            std::thread::sleep(GRACE);
+            std::process::exit(1);
+        });
     }
 
     pub fn finish(&self, request: &str, mut fields: Value) {
         fields["type"] = json!("finish");
         fields["request"] = json!(request);
+        self.confirm();
         let mut open = held(&self.open);
-        open.request = None;
-        open.last = Some(request.to_owned());
-        open.questions.clear();
-        open.withdrawn.clear();
-        open.steers.clear();
+        *open = Open {
+            greeted: true,
+            last: Some(request.to_owned()),
+            ..Open::default()
+        };
         drop(open);
         self.send(&fields);
     }
 
+    /// What the user added since. It is confirmed only once nothing can lose it any more.
     pub fn steers(&self) -> Vec<String> {
-        let steers = std::mem::take(&mut held(&self.open).steers);
-        if steers.is_empty() {
-            return vec![];
-        }
-        let (ids, words): (Vec<_>, _) = steers.into_iter().unzip();
-        self.tell("steered", json!({"ids":ids}));
+        let mut open = held(&self.open);
+        let (ids, words): (Vec<_>, _) = std::mem::take(&mut open.steers).into_iter().unzip();
+        open.taken.extend(ids);
         words
+    }
+    pub fn confirm(&self) {
+        let ids = std::mem::take(&mut held(&self.open).taken);
+        if !ids.is_empty() {
+            self.tell("steered", json!({"ids":ids}));
+        }
+    }
+
+    pub fn running(&self, call: Option<String>) {
+        held(&self.open).call = call;
+    }
+    pub fn call(&self) -> Option<String> {
+        held(&self.open).call.clone()
+    }
+    pub fn approve(&self, hash: String) {
+        held(&self.open).approved.push(hash);
+    }
+    pub fn approved(&self) -> Vec<String> {
+        std::mem::take(&mut held(&self.open).approved)
     }
 
     /// Ask the other side something and hand each answer to `take`, until it returns a value.
@@ -204,14 +242,16 @@ impl Link {
     fn beat(&self) {
         loop {
             std::thread::sleep(HEARTBEAT);
+            // Nothing may follow `finish`, which has to wait for the output as well.
+            let out = std::io::stdout().lock();
             let request = held(&self.open).request.clone();
             if request.is_some() {
-                self.send(&json!({"type":"alive","request":request}));
+                self.write(out, &json!({"type":"alive","request":request}));
             }
         }
     }
 
-    fn listen(&self, inbox: &Sender<Incoming>) {
+    fn listen(&self) {
         let mut input = std::io::stdin().lock();
         let mut line = Vec::new();
         let broken = loop {
@@ -227,7 +267,7 @@ impl Link {
             }
             match self.route(&line) {
                 Ok(Some(message)) => {
-                    if inbox.send(message).is_err() {
+                    if self.wake.send(message).is_err() {
                         return;
                     }
                 }
@@ -237,10 +277,6 @@ impl Link {
         };
         *held(&self.broken) = broken;
         self.end();
-        let _ = inbox.send(Incoming::Wake);
-        // The request ends at its next look at `cancel`. Never outlive the other side for long.
-        std::thread::sleep(GRACE);
-        std::process::exit(1);
     }
 
     /// Check one line against what is going on. An error ends the process.
@@ -263,6 +299,7 @@ impl Link {
                 return Err("No protocol version in common.");
             }
             open.greeted = true;
+            drop(open);
             self.send(
                 &json!({"type":"hello","version":VERSION,"engine":env!("CARGO_PKG_VERSION")}),
             );
@@ -289,6 +326,7 @@ impl Link {
             | Message::ModelResult { request, id, .. }
             | Message::ModelError { request, id, .. }
             | Message::ToolResult { request, id, .. }
+            | Message::Saved { request, id }
             | Message::Pages { request, id, .. }
             | Message::Approval { request, id, .. } => (request, Some(id)),
             Message::Steer { request, .. }

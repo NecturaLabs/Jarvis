@@ -19,6 +19,9 @@ struct Snapshot<P> {
     elapsed_ms: u64,
     /// What a summary made in this request changed in the chat.
     chat: Value,
+    /// The chat's name and what was measured for it.
+    meta: Value,
+    refusals: Value,
 }
 const CHAT_KEYS: [&str; 5] = [
     "summary",
@@ -27,6 +30,16 @@ const CHAT_KEYS: [&str; 5] = [
     "summary_upto",
     "compact_meta",
 ];
+const META_KEYS: [&str; 3] = ["title", "auto_title", "token_ratio"];
+
+/// What became of the action that a checkpoint names as running.
+#[derive(Default)]
+pub struct Since {
+    /// Results that arrived after the checkpoint, by the identifier of their call.
+    pub finished: HashMap<String, Value>,
+    /// The call whose approval was still open. It did not run, so the user is asked again.
+    pub waiting: Option<String>,
+}
 
 /// Where the model's last calls stand in the work, and how many of them have a result.
 /// None once every call has one.
@@ -85,8 +98,12 @@ impl<H: Host> Runtime<H> {
                 message["content"] = json!(short);
             }
         }
-        let data = &self.host.conversation().data;
-        let chat = CHAT_KEYS.map(|key| (key.to_owned(), data[key].clone()));
+        let conversation = self.host.conversation();
+        let kept = |from: &Value, keys: &[&str]| {
+            keys.iter()
+                .map(|key| ((*key).to_owned(), from[*key].clone()))
+                .collect()
+        };
         json!(Snapshot {
             version: VERSION,
             progress: saved,
@@ -97,16 +114,18 @@ impl<H: Host> Runtime<H> {
             receipts: self.receipts.clone(),
             checks: self.checks.clone(),
             elapsed_ms: self.elapsed().as_millis() as u64,
-            chat: Value::Object(chat.into_iter().collect()),
+            chat: Value::Object(kept(&conversation.data, &CHAT_KEYS)),
+            meta: Value::Object(kept(&conversation.meta, &META_KEYS)),
+            refusals: self.host.refusals(),
         })
     }
 
-    /// Take up a request from its last checkpoint. `finished` holds results that arrived after it.
-    /// An action that was running and is not among them is reported as unknown and never repeated.
+    /// Take up a request from its last checkpoint. An action that was running, and of which `since`
+    /// says nothing, is reported as unknown and never repeated.
     pub fn resume(
         &mut self,
         snapshot: Value,
-        finished: HashMap<String, Value>,
+        since: Since,
         submission: Submission,
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
@@ -129,14 +148,20 @@ impl<H: Host> Runtime<H> {
                     .is_none_or(|at| (WORK_BEGINS..=progress.messages.len()).contains(&at)),
             "Invalid checkpoint"
         );
+        if since.waiting.is_some() && progress.running == since.waiting {
+            progress.running = None;
+        }
         self.begin_turn(&progress.intent_words);
-        for key in CHAT_KEYS {
-            if !saved.chat[key].is_null() {
-                self.host.conversation_mut().data[key] = saved.chat[key].clone();
-            }
+        let conversation = self.host.conversation_mut();
+        for key in CHAT_KEYS.iter().filter(|key| !saved.chat[**key].is_null()) {
+            conversation.data[*key] = saved.chat[*key].clone();
+        }
+        for key in META_KEYS.iter().filter(|key| !saved.meta[**key].is_null()) {
+            conversation.meta[*key] = saved.meta[*key].clone();
         }
         self.mode = saved.mode;
         self.host.set_mode(&self.mode.clone());
+        self.host.restore_refusals(&saved.refusals);
         self.effort = saved.effort;
         self.sources = saved.sources;
         self.places = saved.places;
@@ -145,7 +170,7 @@ impl<H: Host> Runtime<H> {
         progress.state.media = submission.originals;
         let begin = Begin::Again {
             pictures: submission.pictures,
-            finished,
+            finished: since.finished,
             elapsed: Duration::from_millis(saved.elapsed_ms),
         };
         self.answer(progress, begin, cancel, ui)

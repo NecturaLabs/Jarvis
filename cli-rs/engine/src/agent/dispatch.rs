@@ -1,8 +1,13 @@
 //! The checks before one tool call, and the call itself.
 use super::*;
+use regex::Regex;
+use std::sync::LazyLock;
 
 /// What a search shows of each page it opens. The page itself can still be read whole.
 pub(super) const PAGE_CHARS: usize = 4000;
+/// What came with a request besides the user's words.
+static DATA: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?s)<data origin="[a-z_]*">(.*?)</data>"#).unwrap());
 /// One spelling for an address, without its fragment.
 pub(super) fn page_address(raw: &str) -> String {
     url::Url::parse(raw.trim())
@@ -14,10 +19,15 @@ pub(super) fn page_address(raw: &str) -> String {
 }
 
 impl<H: Host> Runtime<H> {
-    /// Text the user did not write: what tools returned in this chat, and answers drawn from it.
+    /// Text the user did not write: what tools returned in this chat, what came with a request, and
+    /// answers drawn from it.
     pub(super) fn seen_text(&self, t: &Turn) -> Vec<String> {
         let mut seen = t.results.clone();
+        seen.extend_from_slice(&t.outside);
         for turn in self.host.conversation().turns() {
+            let request = turn["request"].as_str().unwrap_or_default();
+            let parts = DATA.captures_iter(request);
+            seen.extend(parts.map(|part| part[1].replace("&lt;", "<").replace("&gt;", ">")));
             let work = turn["work"].as_array().into_iter().flatten();
             seen.extend(
                 work.filter(|m| m["role"] == "tool")
@@ -211,7 +221,7 @@ impl<H: Host> Runtime<H> {
                     return Ok(denial("outside_target"));
                 }
             }
-            let decision=ui.approve(json!({"kind":"remote","op":name,"text":format!("{name}\n{}",serde_json::to_string_pretty(args)?),"choices":["deny","once"]}));
+            let decision=ui.approve(json!({"kind":"remote","op":name,"text":format!("{name}\n{}",serde_json::to_string_pretty(args)?),"args":args,"choices":["deny","once"]}));
             if decision != "once" || !self.active() || cancel.load(Ordering::Acquire) {
                 t.denied = true;
                 return Ok(denial("denied"));

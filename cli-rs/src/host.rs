@@ -35,7 +35,7 @@ pub struct Client {
 }
 pub type Runtime = jarvis_engine::agent::Runtime<Client>;
 
-/// What the terminal, an editor and a script can each do.
+/// What the terminal, an editor, a script and the voice listener can each do.
 pub fn abilities(channel: &str) -> Abilities {
     let all = Abilities {
         channel: channel.into(),
@@ -60,21 +60,22 @@ pub fn abilities(channel: &str) -> Abilities {
             progress: true,
             ..all
         },
-        "one-shot" => Abilities {
+        "one-shot" | "listen" => Abilities {
             unlimited: true,
-            unattended: true,
+            unattended: channel == "one-shot",
             auto_edits: true,
             reads_notes: true,
             documents: true,
             ..all
         },
-        _ => Abilities {
+        "editor" => Abilities {
             cites: true,
             streams: true,
             activity: true,
             outside: "file".into(),
             ..all
         },
+        _ => unreachable!("no channel is called {channel:?}"),
     }
 }
 
@@ -482,6 +483,50 @@ pub mod tests {
         .unwrap();
     }
     const SERVER: &str = "http://127.0.0.1:1";
+
+    #[test]
+    fn each_way_to_use_the_client_has_its_own_abilities() {
+        type Has = fn(&Abilities) -> bool;
+        let ways = ["interactive", "one-shot", "listen", "editor"];
+        // In that order: whether it can.
+        let table: [(&str, Has, [bool; 4]); 17] = [
+            ("unlimited", |a| a.unlimited, [true, true, true, false]),
+            ("waits", |a| a.waits, [true, false, false, false]),
+            ("asks", |a| a.asks, [true, false, false, false]),
+            ("unattended", |a| a.unattended, [false, true, false, false]),
+            ("auto_edits", |a| a.auto_edits, [true, true, true, false]),
+            (
+                "changes_mode",
+                |a| a.changes_mode,
+                [true, false, false, false],
+            ),
+            (
+                "saves_notes",
+                |a| a.saves_notes,
+                [true, false, false, false],
+            ),
+            ("reads_notes", |a| a.reads_notes, [true, true, true, false]),
+            ("documents", |a| a.documents, [true, true, true, false]),
+            (
+                "serves_sites",
+                |a| a.serves_sites,
+                [true, false, false, false],
+            ),
+            ("pictures", |a| a.pictures, [true, false, false, false]),
+            ("cites", |a| a.cites, [true, false, false, true]),
+            ("streams", |a| a.streams, [true, false, false, true]),
+            ("progress", |a| a.progress, [true, false, false, false]),
+            ("activity", |a| a.activity, [false, false, false, true]),
+            ("drafts", |a| a.drafts || a.checkpoints, [false; 4]),
+            ("outside", |a| a.outside == "web", [true, true, true, false]),
+        ];
+        for (name, has, expected) in table {
+            assert_eq!(ways.map(|way| has(&abilities(way))), expected, "{name}");
+        }
+        for way in ways {
+            assert_eq!(abilities(way).channel, way);
+        }
+    }
 
     type End = fn(&Path, &Path);
     /// What can end the access to a chat while a question is open.
