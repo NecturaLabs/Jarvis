@@ -297,7 +297,7 @@ class Gateway:
             return None
         window, resets = blocking
         now = self.clock()
-        words = used.refusal(now, clock_time=False)
+        words = used.refusal(now)
         wait = str(max(1, math.ceil(resets - now)))
         body = error(words, "usage_limit", window=window, resets_at=resets)
         return HTTPStatus.TOO_MANY_REQUESTS, body, (("Retry-After", wait),)

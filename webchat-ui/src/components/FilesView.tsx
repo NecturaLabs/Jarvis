@@ -36,7 +36,7 @@ import { Button } from "@/components/ui/button";
 import { ActionsSkeleton, Bar, DocumentSkeleton, FilesListSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { documentUpload } from "@/lib/documentUpload";
 import { failureText } from "@/lib/connection";
-import { ALLOWED_IMAGE_TYPES, call, formatBytes, formatDiskQuota, MAX_IMAGE_BYTES, NBSP } from "@/lib/api";
+import { ALLOWED_IMAGE_TYPES, call, formatBytes, formatDiskQuota, MAX_IMAGE_BYTES } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import {
   langFromPath,
@@ -653,7 +653,7 @@ export function FilesView({
                         : savedPath === selectedFile.path
                           ? `Saved · ${formatBytes(selectedFile.size)}`
                           : selectedFile.truncated
-                            ? `${formatBytes(selectedFile.size)} · showing first 128${NBSP}KB`
+                            ? `${formatBytes(selectedFile.size)} · showing first ${formatBytes(128 * 1024)}`
                             : formatBytes(selectedFile.size)}
                     </small>}
                     {!selectedFile && loadingFile ? <small className="block text-xs"><Bar className="w-14" /></small> : null}

@@ -72,9 +72,9 @@ describe("a group's label", () => {
 describe("the log's own lines", () => {
   test("a compaction says from what to what", () => {
     expect(compactionNote(118_000, 22_000)).toMatchObject({
-      action: "note", label: "Compacted 118k to 22k tokens", status: "done",
+      action: "note", label: "Compacted 118,000 to 22,000 tokens", status: "done",
     });
-    expect(compactionNote(9_400, 950).label).toBe("Compacted 9.4k to 950 tokens");
+    expect(compactionNote(9_400, 950).label).toBe("Compacted 9,400 to 950 tokens");
   });
 
   test("a resume after a restart is a line too", () => {

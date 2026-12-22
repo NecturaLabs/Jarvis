@@ -1,5 +1,6 @@
 import { usage_tier } from "@contracts/choices.json";
 import { valuesOf } from "@/lib/choices";
+import { clockTime } from "@/lib/sentTime";
 import type { TimeFormat } from "@/types";
 /** An account's usage limits (ADR 0060): the bars on the Usage section and the owner's Accounts page. */
 
@@ -30,23 +31,23 @@ export type Change = { at: number; profile: string; actor: string; what: string 
 
 export const TIERS = valuesOf(usage_tier);
 
-const tokens = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
-
-/** "320K", "1.2M" tokens. */
+/** A count of tokens, as the terminal client words it: "842", "12.3k", "1.20M". */
 export function tokenWords(count: number): string {
-  return tokens.format(count);
+  if (count >= 1e6) return `${(count / 1e6).toFixed(2)}M`;
+  return count >= 1e3 ? `${(count / 1e3).toFixed(1)}k` : String(count);
 }
 
-/** "512 MB", "1.5 GB": bytes as the transfer bars show them. */
+/** A number of bytes, as the terminal client words it: "512 B", "16.8 MB", "5.37 GB". */
 export function byteWords(count: number): string {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = count;
-  let unit = 0;
-  while (value >= 1000 && unit < units.length - 1) {
-    value /= 1000;
-    unit += 1;
-  }
-  return `${unit === 0 ? value : value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
+  if (count >= 1e9) return `${(count / 1e9).toFixed(2)} GB`;
+  if (count >= 1e6) return `${(count / 1e6).toFixed(1)} MB`;
+  return count >= 1e3 ? `${(count / 1e3).toFixed(1)} KB` : `${count} B`;
+}
+
+/** How much of a window's limit is used: "<1%", "33%", "120%". */
+export function usedWords({ used, limit }: Pick<UsageWindow, "used" | "limit">): string {
+  const percent = limit ? (100 * used) / limit : 0;
+  return percent > 0 && percent < 1 ? "<1%" : `${Math.round(percent)}%`;
 }
 
 /** How full a window is, 0 to 1; 0 with no limit. */
@@ -67,21 +68,27 @@ export function waitWords(seconds: number): string {
   return `${minutes} min`;
 }
 
-/** "Resets at 18:40, in 1 h 12 min", with the day first when it is not today; "" before it starts. */
-export function resetWords(resets: number | null, nowSeconds: number, locale?: string, clock: TimeFormat = "12h"): string {
-  if (resets === null || resets <= nowSeconds) return "";
+/** When a window starts again: "18:40", "Tue 6:40 PM" within a week, "2026-12-08 12:00 PM" later. */
+export function resetTime(resets: number, nowSeconds: number, clock: TimeFormat = "12h"): string {
   const at = new Date(resets * 1000);
-  const today = new Date(nowSeconds * 1000).toDateString() === at.toDateString();
-  const time = at.toLocaleTimeString(locale, {
-    hour: clock === "24h" ? "2-digit" : "numeric", minute: "2-digit", hourCycle: clock === "24h" ? "h23" : "h12",
-  });
-  const day = today ? "" : `${at.toLocaleDateString(locale, { weekday: "short" })} `;
-  return `Resets ${day}at ${time}, in ${waitWords(resets - nowSeconds)}`;
+  const now = new Date(nowSeconds * 1000);
+  const time = clockTime(at, clock);
+  const day = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
+  const days = day(at) - day(now);
+  if (days === 0) return time;
+  if (days > 0 && days < 7) return `${at.toLocaleDateString("en-US", { weekday: "short" })} ${time}`;
+  return `${new Date(day(at) * 86_400_000).toISOString().slice(0, 10)} ${time}`;
 }
 
-/** The words under a bar: "320K of 1M tokens" or "320K tokens, no limit". */
+/** "Resets 18:40, in 1 h 12 min", with the day first when it is not today; "" before it starts. */
+export function resetWords(resets: number | null, nowSeconds: number, clock: TimeFormat = "12h"): string {
+  if (resets === null || resets <= nowSeconds) return "";
+  return `Resets ${resetTime(resets, nowSeconds, clock)}, in ${waitWords(resets - nowSeconds)}`;
+}
+
+/** The words under a bar: "320.0k of 1.00M tokens" or "320.0k tokens, no limit". */
 export function amountWords(window: UsageWindow, unit: "tokens" | "bytes"): string {
-  const words = unit === "bytes" ? byteWords : (n: number) => `${tokenWords(n)}`;
+  const words = unit === "bytes" ? byteWords : tokenWords;
   const suffix = unit === "tokens" ? " tokens" : "";
   if (window.limit === null) return `${words(window.used)}${suffix}, no limit`;
   return `${words(window.used)} of ${words(window.limit)}${suffix}`;

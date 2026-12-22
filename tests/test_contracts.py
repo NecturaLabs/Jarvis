@@ -5,6 +5,7 @@ import json
 import operator
 import os
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, get_args
 
@@ -13,10 +14,11 @@ import pytest
 
 import jarvis
 from jarvis import config, config_migrate, contract, todos
+from jarvis_host import activity
 from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
-from jarvis_host.webchat import artifact_store, devices, gateway, sandbox, steps, usage
+from jarvis_host.webchat import artifact_store, devices, gateway, sandbox, steps, titles, usage
 
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACTS = ROOT / "contracts"
@@ -190,3 +192,22 @@ def test_a_message_unlike_the_contract_is_found(
     kind: str, message: dict[str, Any], wrong: str
 ) -> None:
     assert messages.problem("run", kind, message) == wrong
+
+
+def test_numbers_dates_and_notes_read_as_in_the_client_and_on_the_page() -> None:
+    words = json.loads((CONTRACTS / "cases/words.json").read_text(encoding="utf-8"))
+
+    for count, text in words["tokens"]:
+        if count < 1_000_000:  # one answer never writes more
+            assert activity.progress_parts("reply", count, 0).tokens == text
+    for seconds, text in words["wait"]:
+        assert usage.in_words(seconds) == text
+    for case in words["said"]:
+        at, now = (datetime.fromisoformat(case[name]) for name in ("at", "now"))
+        assert activity.when_said(at, now, UTC, twelve_hour=case["clock"] == "12h") == case["text"]
+    for case in words["note"]:
+        trace = steps.StepTrace()
+        trace.observe(case["event"])
+        assert [row["label"] for row in trace.rows.values()] == [case["text"]]
+    for message, title in words["title"]:
+        assert titles.provisional_title(message) == title

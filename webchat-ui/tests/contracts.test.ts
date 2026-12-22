@@ -1,13 +1,19 @@
 import { expect, test } from "bun:test";
 import speechBurst from "@contracts/cases/speech_burst.json";
 import stepLogs from "@contracts/cases/step_log.json";
+import words from "@contracts/cases/words.json";
 import { wake_listen } from "@contracts/limits.json";
 import messages from "@contracts/messages.json";
-import { applyOperationEvent, settleOperations } from "../src/lib/operationActivity";
+import { provisionalTitle, validateChatTitle } from "../src/lib/chatTitles";
+import { parseTokens } from "../src/lib/contextMeter";
+import { applyOperationEvent, compactionNote, resumedNote, settleOperations } from "../src/lib/operationActivity";
 import { addAnswer, queueFromEvent, sendNowAnswer, steerAnswer } from "../src/lib/queueView";
+import { formatReplyTiming } from "../src/lib/replyTiming";
 import { initialRun, reduceRun } from "../src/lib/runState";
+import { sentTime } from "../src/lib/sentTime";
+import { byteWords, resetTime, tokenWords, usedWords, waitWords } from "../src/lib/usage";
 import { VAD_CHUNK, VadBurstGate, vadConfig, wakeExpected, type GateEvent } from "../src/lib/wakeModel";
-import type { StepItem, StreamEvent } from "../src/types";
+import type { StepItem, StreamEvent, TimeFormat } from "../src/types";
 
 // The same case files run against the terminal client or the server, so both sides agree.
 
@@ -79,4 +85,36 @@ test("the page reads the server's messages as the contract gives them", () => {
   expect(sendNowAnswer({ ...send, run: begun })).toEqual({ kind: "run", run: started, queue });
   expect(sendNowAnswer({ ...send, interrupted })).toEqual({ kind: "interrupted", queue });
   expect(sendNowAnswer({ ...send, steered })).toEqual({ kind: "steered", queue });
+});
+
+test("numbers, sizes and times read as in the terminal client and from the server", () => {
+  for (const [count, text] of words.tokens as [number, string][]) {
+    expect(tokenWords(count)).toBe(text);
+    if (count < 1e6) expect(Math.abs(parseTokens(text)! - count)).toBeLessThanOrEqual(50);
+  }
+  for (const [count, text] of words.bytes as [number, string][]) expect(byteWords(count)).toBe(text);
+  for (const [used, limit, text] of words.used as [number, number, string][]) expect(usedWords({ used, limit })).toBe(text);
+  for (const [seconds, text] of words.wait as [number, string][]) expect(waitWords(seconds)).toBe(text);
+  for (const { now, resets, clock, text } of words.reset) {
+    expect(resetTime(Date.parse(resets) / 1000, Date.parse(now) / 1000, clock as TimeFormat)).toBe(text);
+  }
+  for (const { now, at, clock, text } of words.said) {
+    expect(sentTime(Date.parse(at), new Date(now), "en-US", clock as TimeFormat).short).toBe(text);
+  }
+  for (const { seconds, tokens_per_second, text } of words.reply) {
+    expect(formatReplyTiming(seconds, tokens_per_second).replace("\u00a0", " ")).toBe(text);
+  }
+});
+
+test("the log's own lines read alike live and saved", () => {
+  for (const { event, text } of words.note) {
+    const note = event.type === "resumed" ? resumedNote() : compactionNote(event.before!, event.after!, event as StreamEvent);
+    expect(note.label).toBe(text);
+  }
+});
+
+test("a chat has the title the server gives it", () => {
+  for (const [message, title] of words.title as [string, string][]) expect(provisionalTitle(message)).toBe(title);
+  expect(validateChatTitle(" Rain\u200b in\n May ")).toBe("Rain in May");
+  expect(() => validateChatTitle("é".repeat(73))).toThrow("72");
 });

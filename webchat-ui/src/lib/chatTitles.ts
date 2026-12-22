@@ -1,9 +1,19 @@
 import { chat } from "@contracts/limits.json";
 import type { ChatListItem, ChatSummary } from "@/types";
 
+/** Words on one line without invisible characters, as the server keeps a title. */
+function oneLine(words: string): string {
+  // What Python counts as a space and JavaScript does not, and the other way around.
+  const space = (char: string) => char !== "\ufeff" && /[\s\x1c-\x1f\x85]/u.test(char);
+  return words.replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, (char) => (space(char) ? " " : "")).split(/\s+/u).filter(Boolean).join(" ");
+}
+
 export function validateChatTitle(value: string): string {
-  const title = value.trim();
+  const title = oneLine(value);
   if (!title) throw new Error("Enter a chat title.");
+  if (Array.from(title).length > chat.title_characters) {
+    throw new Error(`Use ${chat.title_characters} characters or fewer.`);
+  }
   return title;
 }
 
@@ -72,14 +82,10 @@ export function mergeChatList(prev: readonly ChatListItem[], fresh: readonly Cha
   return [...own, ...fresh];
 }
 
-/** The longest title the server keeps (`MAX_TITLE`). */
-const MAX_TITLE = 72;
-
 /**
  * A new chat's title before the server names it: the first words on one line, as the server lists a
  * chat that only holds a queue (its `provisional_title`, without the redaction only it can do).
  */
 export function provisionalTitle(words: string): string {
-  const line = words.replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, (char) => (/\s/u.test(char) ? " " : "")).split(/\s+/u).filter(Boolean).join(" ");
-  return Array.from(line).slice(0, MAX_TITLE).join("").trimEnd() || "New chat";
+  return Array.from(oneLine(words)).slice(0, chat.title_characters).join("").trimEnd() || "New chat";
 }

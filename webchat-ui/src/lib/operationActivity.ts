@@ -1,6 +1,5 @@
 import { step_outcome } from "@contracts/choices.json";
 import { compaction } from "@contracts/texts.json";
-import { shortTokens } from "@/lib/runWords";
 import type { StepItem, StepStatus, StreamEvent } from "@/types";
 
 /**
@@ -45,12 +44,14 @@ function append(steps: StepItem[], row: StepItem): StepItem[] {
   return steps.length >= MAX_ROWS ? [...steps.slice(steps.length - MAX_ROWS + 1), row] : [...steps, row];
 }
 
+const figure = new Intl.NumberFormat("en-US");
+
 /** The log's line for a compaction: from what to what. */
 export function compactionNote(before: number, after: number, event?: StreamEvent): StepItem {
   if (event?.failed) return { action: NOTE_ACTION, status: "failed", label: compaction.failed };
   return {
     action: NOTE_ACTION, status: "done",
-    label: `${event?.trimmed ? "Trimmed" : "Compacted"}${event?.conversation ? " conversation" : event?.estimated ? " work" : ""} ${shortTokens(before)} to ${shortTokens(after)} tokens`,
+    label: `${event?.trimmed ? "Trimmed" : "Compacted"}${event?.conversation ? " conversation" : event?.estimated ? " work" : ""} ${figure.format(before)} to ${figure.format(after)} tokens`,
   };
 }
 

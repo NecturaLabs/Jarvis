@@ -1186,11 +1186,7 @@ class Handler(HttpHandler):
             return
         chat, words, clip, images, speak, opus, effort = parsed
         self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
-        if (
-            refused := self._site.usage_store()
-            .usage(profile)
-            .refusal(time.time(), clock_time=False)
-        ):
+        if refused := self._site.usage_store().usage(profile).refusal(time.time()):
             self._finished("error", error=refused, limit=True)
             return
         followed: list[Subscription] = []  # from before the run starts: audio is never kept

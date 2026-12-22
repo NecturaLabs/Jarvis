@@ -335,7 +335,7 @@ def compact_request(
     session: str = "",
 ) -> tuple[dict[str, object], HTTPStatus]:
     """Enforce account limits, then compact a chat for `POST /api/chats/compact`."""
-    if refused := site.usage_store().usage(profile).refusal(time.time(), clock_time=False):
+    if refused := site.usage_store().usage(profile).refusal(time.time()):
         return {"error": refused, "limit": True}, HTTPStatus.TOO_MANY_REQUESTS
     store = site.auth_store
     if store is not None:

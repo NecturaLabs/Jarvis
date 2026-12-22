@@ -24,6 +24,7 @@ import {
   resetWords,
   share,
   tokenWords,
+  usedWords,
   waitWords,
 } from "@/lib/usage";
 
@@ -54,14 +55,14 @@ function Bar({
 }) {
   const full = share(window);
   const clock = React.useContext(TimeFormatContext);
-  const reset = window.limit === null ? "" : resetWords(window.resets, now, undefined, clock);
+  const reset = window.limit === null ? "" : resetWords(window.resets, now, clock);
   const spent = window.limit !== null && window.used >= window.limit;
   return (
     <div className="usage-bar">
       <span className="setting-name">{label}</span>
-      <span className="tabular-nums">{window.limit === null ? "No limit" : `${Math.floor(full * 100)}% used`}</span>
+      <span className="tabular-nums">{window.limit === null ? "No limit" : `${usedWords(window)} used`}</span>
       <div className="usage-track" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100}
-        aria-valuenow={Math.floor(full * 100)}>
+        aria-valuenow={Math.round(full * 100)}>
         <span style={{ width: `${full * 100}%` }} />
       </div>
       <p className="setting-about">
@@ -132,7 +133,7 @@ export function LimitNotice({ onOpen }: { onOpen: () => void }) {
   const [name, window] = spent(usage.week) ? ["weekly", usage.week] as const : ["5-hour", usage.five_hours] as const;
   if (!usage.paused && !spent(window)) return null;
   const text = usage.paused ? "The owner paused your access."
-    : [`You’ve reached your ${name} limit.`, resetWords(window.resets, now, undefined, clock)].filter(Boolean).join(" ") + ".";
+    : [`You’ve reached your ${name} limit.`, resetWords(window.resets, now, clock)].filter(Boolean).join(" ") + ".";
   return (
     <div role="status" className="notice-line mb-2 flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl fill border border-transparent bg-subtle py-1.5 pe-2 ps-3 text-xs text-foreground">
       <p className="min-w-0 flex-1 basis-40">{keepUnits(text)}</p>
@@ -178,7 +179,7 @@ function ResetDialog({ row, busy, act, onClose }: { row: AccountRow | null; busy
 /** One limit in a person's row: how much is used, and when it starts again. No limit has no bar to fill. */
 function Reading({ label, area, window, now }: { label: string; area: string; window: UsageWindow; now: number }) {
   const clock = React.useContext(TimeFormatContext);
-  const percent = Math.floor(share(window) * 100);
+  const percent = Math.round(share(window) * 100);
   const limited = window.limit !== null;
   const spent = limited && window.used >= window.limit!;
   const wait = window.resets !== null && window.resets > now ? waitWords(window.resets - now) : "";
@@ -187,14 +188,14 @@ function Reading({ label, area, window, now }: { label: string; area: string; wi
       <span className="usage-label">{label}</span>
       <p className="usage-amount">
         <span className={spent ? "font-semibold text-error-text" : undefined}>{spent ? "Limit reached" : limited ? `${tokenWords(window.used)} of ${tokenWords(window.limit!)}` : tokenWords(window.used)}</span>
-        <span className="text-muted-foreground">{limited ? `${percent}%` : "No limit"}</span>
+        <span className="text-muted-foreground">{limited ? usedWords(window) : "No limit"}</span>
       </p>
       {limited ? <>
         <div className="usage-track" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
           aria-valuetext={amountWords(window, "tokens")}>
           <span style={{ width: `${percent}%` }} />
         </div>
-        <p className="usage-meta" title={wait ? resetWords(window.resets, now, undefined, clock) : undefined}>
+        <p className="usage-meta" title={wait ? resetWords(window.resets, now, clock) : undefined}>
           {wait && window.used ? `Resets in ${wait}` : "Not used yet"}
         </p>
       </> : null}

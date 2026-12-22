@@ -206,6 +206,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   "sign in".
 - A chat stopped while a step was running shows that step as **Stopped** after a reload, too. It changed to **Not
   confirmed** before.
+- Jarvis Web writes amounts and times as the CLI does: `320.0k` tokens, `1.5 MB` for 1,500,000 bytes in file lists,
+  too, `Done in 2m 10s · 91 TPS`, and the date of a limit that starts again in a week or more. A compaction line keeps
+  its full figures, such as `12,345 to 3,400 tokens`, before and after a reload.
+- A refused file transfer says how long the wait is, without the server's own clock time.
+- A chat title typed in Jarvis Web is refused at once when it has more than 72 characters.
+- The voice chat dates requests as Jarvis Web does: `4:16 PM` today, then `Yesterday 9:56 PM` and `Nov 28, 9:56 PM`.
 - In hands-free mode, the web page sends speech of over 30 seconds in parts, as the CLI does. The server ignored
   the rest, so a wake word late in a long speech was missed. The page also ends the connection when the server
   reports a wake word without speech having been sent.

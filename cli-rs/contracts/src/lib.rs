@@ -8,6 +8,8 @@
 //! assert_eq!(LIMIT, 10_000);
 //! ```
 
+pub mod words;
+
 /// The thinking efforts, least first, with their labels.
 pub const EFFORTS: [(&str, &str); 4] = CHOICES.at("effort").pairs();
 

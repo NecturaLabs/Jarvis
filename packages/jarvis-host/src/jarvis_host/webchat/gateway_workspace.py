@@ -104,7 +104,7 @@ class WorkspaceGateway:
     site: Site
 
     def _meter(self) -> workspace_api.Meter:
-        return workspace_api.Meter(self.site.usage_store(), source="cli", clock_time=False)
+        return workspace_api.Meter(self.site.usage_store(), source="cli")
 
     def _linked(self, answer: workspace_api.Answer) -> workspace_api.Answer:
         """Give each site its whole address: a computer has no page the link could belong to."""
