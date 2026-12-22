@@ -170,7 +170,7 @@ def _register(name: str, settings: dict[str, Any]) -> Operation:
 
 
 def _validate_format(ext: str) -> None:
-    if ext not in {"docx", "xlsx", "pdf"}:
+    if ext not in contract.CHOICES["document_type"]:
         raise ValueError("Unsupported format.")
 
 

@@ -26,5 +26,8 @@ How each side reads them:
 - **The page:** `import { message } from "@contracts/limits.json"`. Types come from the file, too. A list whose
   values make a type is an object, because TypeScript keeps only the names of an object.
 
+`tests/test_contract_copies.py` fails when code holds one of these numbers, lists or sentences itself. A constant that
+has the same number for another reason goes on its list, with what it is.
+
 After a change, rebuild the page (`bun run --cwd webchat-ui build`) and run the tests of all three. The model reads
 `catalog.json` and the guides, so a change there needs the tool benchmark first.

@@ -667,7 +667,7 @@ class Handler(HttpHandler):
                 self._redirect(self._back("/"), self._set_cookie(SPOTIFY_COOKIE))
             else:
                 self._json(
-                    {"error": "Accept the terms of use first.", "terms": True},
+                    {"error": contract.TEXTS["service"]["terms_first"], "terms": True},
                     HTTPStatus.FORBIDDEN,
                 )
             return

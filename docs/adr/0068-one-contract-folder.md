@@ -34,7 +34,13 @@ generated file has to be committed. [`contracts/README.md`](../../contracts/READ
   its code. A file in `contracts/cases/` gives inputs and answers, and the tests of every side run it.
 - When the copies differed, the terminal client's behaviour won unless the other side was clearly right. The
   changelog names each change a user can see.
-- `tests/test_contracts.py` refuses a shared value or sentence that is typed into code again.
+- `contracts/messages.json` gives each message between two parts by example. The page's types come from it, and every
+  message the web service sends in any test is checked against it (`tests/messages.py`).
+- `tests/test_contract_copies.py` refuses a shared number, option list or sentence that is typed into code again, and
+  any sentence that two of the languages hold.
+
+Two rules keep more than one implementation without a shared answer: how Markdown becomes a page, which a shared
+artifact's page does more simply until the server moves to Rust, and rough running times on the page ("42 min").
 
 Two kinds of copy stay, each held by a test. Python's `Literal` types need their values in the code for the
 type checker. The Omarchy panel's `Model.js` runs from its own folder and cannot import the files.

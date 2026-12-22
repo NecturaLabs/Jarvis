@@ -279,8 +279,8 @@ def _stats(agent: Agent) -> dict[str, object]:
     return stats
 
 
-MAX_PICTURES = 4
-MAX_PICTURE_BYTES = 10 * 1024 * 1024
+MAX_PICTURES: int = contract.LIMITS["picture"]["per_message"]
+MAX_PICTURE_BYTES: int = contract.LIMITS["picture"]["bytes"]
 PICTURE_MIMES = frozenset(contract.CHOICES["reply_picture_type"])
 UNREAD_PICTURES = (
     "The pictures sent with this message could not be read, so there is nothing to look at. "
