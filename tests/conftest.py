@@ -10,6 +10,7 @@ Tests of the real PC are marked `local` and are run with the owner.
 import importlib.util
 import inspect
 import ipaddress
+import itertools
 import os
 import shlex
 import shutil
@@ -72,6 +73,8 @@ _LOOPBACK_NAMES = frozenset({"localhost", "ip6-localhost"})
 # Variables a test must not inherit from the owner's shell: the audio debug dump directory (every
 # `GIT_*` setting is cleared too: it would point git at the owner's repository or identity).
 _DEBUG_VARIABLES = ("JARVIS_DEBUG_AUDIO_DIR",)
+
+_FOLDERS = itertools.count()  # the numbers of the tests' own folders
 
 
 class HermeticError(Exception):
@@ -401,9 +404,12 @@ def hermetic(
     paths.select_app(paths.USER_APP)
     paths.select_profile(paths.LIVE)
     # A sibling of the test's `tmp_path`, not inside it: tests list their own directory.
-    _isolate_environment(tmp_path_factory.mktemp("hermetic"), monkeypatch)
+    # Never a name twice: a thread that outlives its test must not write into another's folder.
+    own = tmp_path_factory.mktemp(f"hermetic{next(_FOLDERS)}", numbered=False)
+    _isolate_environment(own, monkeypatch)
     _guard_network(monkeypatch, refuse, tmp_path_factory.getbasetemp())
     _guard_programs(monkeypatch, refuse)
+    failed = request.session.testsfailed
 
     try:
         yield refused
@@ -415,6 +421,9 @@ def hermetic(
             "hermetic guard tripped (even if the code under test hid the error):\n"
             + "\n".join(refused)
         )
+    # pytest keeps what `mktemp` made until the run ends, and a whole run has 14,000 tests.
+    if request.session.testsfailed == failed:
+        shutil.rmtree(own, ignore_errors=True)
 
 
 @pytest.fixture

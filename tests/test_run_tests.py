@@ -1,5 +1,8 @@
 """The CI partitions cover the files of an unpartitioned test run, and whole runs take turns."""
 
+import fcntl
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -66,3 +69,39 @@ def test_checkouts_share_one_turn_whatever_their_temporary_folder(
     assert run_tests.main(["--workers", "2", "tests/test_a.py"]) == 0  # one process waits for none
     assert len(taken) == 2
     assert taken[0] == taken[1]
+
+
+def test_the_folder_of_a_killed_run_goes_with_the_next_one(tmp_path: Path) -> None:
+    left, foreign = tmp_path / "jrt-left", tmp_path / "jrt-foreign"
+    (left / "s1" / "p").mkdir(parents=True)
+    (left / run_tests.IN_USE).touch()
+    foreign.mkdir()  # nothing says that a run made it
+
+    with run_tests.run_folder(tmp_path) as (folder, _lock):
+        assert folder.is_dir()
+        assert not left.exists()
+
+    assert not folder.exists()
+    assert foreign.is_dir()
+
+
+def test_a_folder_stays_while_its_run_lives(tmp_path: Path) -> None:
+    with run_tests.run_folder(tmp_path) as (first, _lock), run_tests.run_folder(tmp_path):
+        assert first.is_dir()
+
+
+def test_a_folder_stays_while_a_shard_of_its_killed_run_lives(tmp_path: Path) -> None:
+    left = tmp_path / "jrt-left"
+    left.mkdir()
+    with (left / run_tests.IN_USE).open("wb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        shard = subprocess.Popen(
+            [sys.executable, "-c", "input()"], stdin=subprocess.PIPE, pass_fds=(lock.fileno(),)
+        )
+    with run_tests.run_folder(tmp_path):
+        assert left.is_dir()
+
+    shard.communicate(b"\n", timeout=10)
+
+    with run_tests.run_folder(tmp_path):
+        assert not left.exists()

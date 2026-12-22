@@ -433,3 +433,31 @@ def test_the_owners_debug_and_git_variables_are_not_inherited(
     result = pytester.runpytest_inprocess("-p", "no:cacheprovider")
 
     result.assert_outcomes(passed=1)
+
+
+_INNER_FOLDERS = """
+from pathlib import Path
+
+
+def test_passes():
+    Path.home().joinpath("notes").mkdir()
+
+
+def test_fails():
+    Path.home().joinpath("why").write_text("this")
+    raise AssertionError
+"""
+
+
+def test_only_a_failed_tests_own_folder_stays(pytester: pytest.Pytester) -> None:
+    # Every test has such a folder: those of a few whole runs use up the inodes of a small /tmp.
+    pytester.makeini("[pytest]\nmarkers =\n    local: needs the real PC\n")
+    pytester.makeconftest(_CONFTEST.read_text(encoding="utf-8"))
+    pytester.makepyfile(_INNER_FOLDERS)
+    base = pytester.path / "base"
+
+    result = pytester.runpytest_inprocess("-p", "no:cacheprovider", f"--basetemp={base}")
+
+    result.assert_outcomes(passed=1, failed=1)
+    (left,) = base.glob("hermetic*")
+    assert (left / "home" / "why").read_text(encoding="utf-8") == "this"
