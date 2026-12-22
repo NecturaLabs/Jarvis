@@ -15,10 +15,28 @@ from pydantic import (
 
 from jarvis.addresses import no_control
 
-STOCK_BLUETTS_VOICES: frozenset[str] = frozenset(
-    {"noa", "maya", "lily", "tamar", "shira", "yael", "emma", "sara"}
-    | {"adam", "daniel", "david", "jonathan", "ethan", "michael", "ariel"}
+# The stock BlueTTS v3 voices (notmax123/BlueV3-onnx, CC-BY-4.0 LibriTTS-R speaker styles): name,
+# gender, gain in dB and what it sounds like. `jarvis_host.voices` lists them.
+# Gains measured on 2026-12-06 against Kokoro's -22.04 dBFS speech level over the six lines of
+# `tools/voice_loudness.py`, so switching between Kokoro and BlueTTS keeps the same volume.
+STOCK_BLUETTS: tuple[tuple[str, Literal["female", "male"], float, str], ...] = (
+    ("noa", "female", -7.1, "clear and expressive, Hebrew and English"),
+    ("maya", "female", -7.9, "warm and bright, Hebrew and English"),
+    ("lily", "female", -6.2, "soft and gentle, Hebrew and English"),
+    ("tamar", "female", -6.9, "calm and articulate, Hebrew and English"),
+    ("shira", "female", -7.7, "lively and crisp, Hebrew and English"),
+    ("yael", "female", -7.5, "steady and conversational, Hebrew and English"),
+    ("emma", "female", -9.2, "energetic and clear, Hebrew and English"),
+    ("sara", "female", -7.7, "even and friendly, Hebrew and English"),
+    ("adam", "male", -7.3, "warm and balanced, Hebrew and English"),
+    ("daniel", "male", -7.4, "steady and clear, Hebrew and English"),
+    ("david", "male", -5.5, "calm and measured, Hebrew and English"),
+    ("jonathan", "male", -6.0, "crisp and confident, Hebrew and English"),
+    ("ethan", "male", -6.4, "relaxed and natural, Hebrew and English"),
+    ("michael", "male", -7.6, "direct and articulate, Hebrew and English"),
+    ("ariel", "male", -7.5, "bright and expressive, Hebrew and English"),
 )
+STOCK_BLUETTS_VOICES: frozenset[str] = frozenset(name for name, *_ in STOCK_BLUETTS)
 
 
 def _safe_path(value: Path) -> Path:

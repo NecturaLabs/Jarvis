@@ -61,12 +61,12 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 | `azure_wake_helper.py` | The separate Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
 | `echo.py` | `echo_of`: whether a microphone request is PC audio the speakers played; `PcEcho`, PC audio's last 10 s in RAM (#86). | Keep audio beyond the ring, or write or transcribe it. |
 | `wakeclips.py`, `voicelibrary.py` | Off by default: microphone wake clips (ADR 0038); every request, for training (ADR 0044). | Hold up the voice loop; clip PC audio. |
-| `espeak.py` | espeak-ng from the Piper wheel: phonemes for Kokoro and how a name sounds. | Call espeak without Piper's lock. |
-| `kokoro.py`, `wordtimes.py`, `bluetts.py`, `pockettts.py`, `pocket_tone.py`, `vendor/renikud_onnx.py` | ONNX synthesis and voice EQ. | Play audio; download. |
+| `espeak.py` | espeak-ng from Piper's wheel: phonemes for Kokoro and how a name sounds. | Call espeak without Piper's lock. |
+| `kokoro.py`, `wordtimes.py`, `bluetts.py`, `pockettts.py`, `pocket_tone.py`, `vendor/renikud_onnx.py`, `pcm.py` | ONNX synthesis and voice EQ. | Play audio; download. |
 | `cloning/`: `recordings.py`, `voice.py`, `pocket.py`, `judges.py`, `fit.py`, `say.py` | Makes BlueTTS and Pocket TTS voices (`tools/voice_clone.py`). | Be imported elsewhere. |
-| `phonemes.py` | The table from espeak's phonemes to Kokoro's. | Import beyond the standard library. |
+| `phonemes.py` | The table from espeak phonemes to Kokoro's. | Import beyond the standard library. |
 | `speechtest.py` | `jarvisctl speech-test`: record, score and compare a private speech set. | Open the mic or run Voxtype itself; send anything. |
-| `levels.py` | The sound levels of one capture, logged before transcribing. | Keep or log the sound. |
+| `levels.py` | One capture's sound levels, logged before transcribing. | Keep or log the sound. |
 | `sentences.py` | Where a reply's sentences and first clause end, so speech starts early. | Decide what may be spoken. |
 | `replyguard.py` | `trimmed`: drops stock openers and closing offers from a reply. | Decide what a request means; change a reply's middle. |
 | `models.py` | The pinned sha256 of each model file, for `jarvisctl doctor`. | Download, or fail a request over a digest. |

@@ -27,7 +27,13 @@ from jarvis_host.cloning.judges import (
     voiced,
 )
 from jarvis_host.cloning.recordings import PEAK_LIMIT, at_16k, quiet_cut
-from jarvis_host.cloning.voice import FADE_MS, REF_LEVEL_DB, THREADS, fade_edges
+from jarvis_host.cloning.voice import (
+    FADE_MS,
+    REF_LEVEL_DB,
+    THREADS,
+    fade_edges,
+    sinc_resampled,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -53,20 +59,8 @@ _ALT_WINDOW_MIN_CLIPS = 8
 
 def resample_24k(samples: NDArray[np.float32], rate: int) -> NDArray[np.float32]:
     """Return `samples` resampled to 24 kHz with a high-stopband Kaiser-windowed sinc filter."""
-    divisor = math.gcd(rate, POCKET_RATE)
-    down, up = rate // divisor, POCKET_RATE // divisor
-    if down == up:
-        return samples.astype(np.float32, copy=False)
-    lobes, beta = 32, 12.0
-    base = min(down, up) * 0.9475937167399596
-    width = math.ceil(lobes * down / base)
-    position = np.arange(-width, width + down) / down
-    t = np.clip((-np.arange(up)[:, None] / up + position) * base, -lobes, lobes)
-    window = np.i0(beta * np.sqrt(1.0 - (t / lobes) ** 2)) / np.i0(beta)
-    taps = (np.sinc(t) * window * (base / down)).astype(np.float32)
-    padded = np.pad(samples.astype(np.float32, copy=False), (width, width + down))
-    frames = np.lib.stride_tricks.sliding_window_view(padded, taps.shape[1])[::down]
-    return (frames @ taps.T).reshape(-1)[: math.ceil(up * len(samples) / down)]
+    single = samples.astype(np.float32, copy=False)
+    return sinc_resampled(single, rate, POCKET_RATE, lobes=32, beta=12.0)
 
 
 class PocketEncoder:

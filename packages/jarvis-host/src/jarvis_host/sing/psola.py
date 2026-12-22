@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 import numpy as np
 
+from jarvis_host.pcm import to_int16
 from jarvis_host.sing.budget import Budget
 from jarvis_host.sing.score import HIGHEST, LOWEST, Kind, Note, Score, hertz
 
@@ -623,4 +624,4 @@ class PsolaSinger:
         peak = float(np.max(np.abs(audio))) if audio.size else 0.0
         if peak > PEAK:
             audio *= PEAK / peak
-        return (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16), score
+        return to_int16(np.clip(audio, -1.0, 1.0)), score
