@@ -97,6 +97,8 @@ has both keys.
 
 Audio is held in memory. Each request is written to a private temporary file for Voxtype to transcribe and
 deleted straight after, or sent to your own speech server ([What leaves your PC](#what-leaves-your-pc)).
+With `audio.speech_process` on, the words to speak, the recordings to clean or transcribe and the sound Jarvis Web
+listens to for the wake word go to `jarvisctl speech` over a socket only your user can open. It keeps and logs none of them.
 Captured PC-audio requests wait in RAM for transcription. Pausing or suspending
 clears that queue.
 Wake clips are the exception you choose: `audio.keep_wake_clips` is off by default, and on, it saves what the

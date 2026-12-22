@@ -37,14 +37,11 @@ The public state, which the Omarchy bar reads (#14), is one of `STATES`.
 """
 
 import contextlib
-import fcntl
 import json
 import logging
 import os
 import select
 import socket
-import stat
-import struct
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -58,6 +55,7 @@ from jarvis.paths import runtime_dir
 from jarvis_host import announce, modes
 from jarvis_host.mutes import Input, MuteError, Mutes
 from jarvis_host.sing import handover
+from jarvis_host.unixsocket import listen, lock_path, peer_credentials
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
@@ -88,7 +86,6 @@ STATUS_ALIVE_S = 30.0  # how long a status stream stays quiet before it says it 
 MAX_LINE = 1024  # bytes of one request
 TIMEOUT_S = 2.0  # how long one connection may take to send its whole line
 MAX_STREAM_LINE = 64 * 1024  # bytes of one line of a stream
-_UCRED = struct.Struct("3i")  # pid, uid, gid
 
 # The voice loop's states (voice.State values) as the bar shows them.
 _LOOP_STATES = {
@@ -146,10 +143,6 @@ def _in_background(work: Callable[[], object]) -> None:
 def socket_path() -> Path:
     """Return the control socket's path."""
     return runtime_dir() / "control.sock"
-
-
-def _lock_path(path: Path) -> Path:
-    return path.with_suffix(".lock")
 
 
 def public_state(loop_state: str, *, paused: bool, model: str | None) -> str:
@@ -466,16 +459,6 @@ class Controls:
         return {"paused": False, "changed": changed}
 
 
-def peer_credentials(conn: socket.socket) -> tuple[int, int] | None:
-    """Return the connecting process's PID and user ID."""
-    try:
-        raw = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, _UCRED.size)
-    except OSError:
-        return None
-    pid, uid, _gid = _UCRED.unpack(raw)
-    return pid, uid
-
-
 _PROC = Path("/proc")
 LOCK_FIELDS = 6  # in a line of /proc/locks that names a lock: through the device and inode
 
@@ -487,7 +470,7 @@ def serving_pid(path: Path | None = None, *, proc: Path = _PROC) -> int | None:
     kernel lists the holder in `/proc/locks`, so a program that process started cannot pass for it.
     """
     try:
-        info = _lock_path(path or socket_path()).stat()
+        info = lock_path(path or socket_path()).stat()
         listed = (proc / "locks").read_text(encoding="utf-8").splitlines()
     except OSError:
         return None
@@ -691,46 +674,12 @@ class ControlServer:
     def start(self) -> None:
         """Bind the socket (replacing a stale one) and start answering.
 
-        Raises:
-            OSError: the folder or socket could not be made, or another Jarvis is serving it.
+        A folder or socket that could not be made, or another Jarvis serving it, is `listen`'s
+        `OSError`.
         """
-        folder = self.path.parent
-        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        info = folder.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
-            msg = f"{folder} is not a folder of this user"
-            raise OSError(msg)
-        folder.chmod(0o700)
-        # Held while serving: a second Jarvis stops here rather than replacing the socket.
-        lock = os.open(_lock_path(self.path), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            os.close(lock)
-            msg = f"another Jarvis is already serving {self.path}"
-            raise OSError(msg) from None
-        try:
-            sock = self._bind()
-        except OSError:
-            os.close(lock)
-            raise
-        self._lock_fd = lock
-        self._sock = sock
+        self._sock, self._lock_fd = listen(self.path)
         self._thread = threading.Thread(target=self._serve, name="jarvis-control", daemon=True)
         self._thread.start()
-
-    def _bind(self) -> socket.socket:
-        with contextlib.suppress(FileNotFoundError):
-            self.path.unlink()  # left by a run that was killed
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            sock.bind(str(self.path))  # in a 0700 folder, so nobody else can reach it meanwhile
-            self.path.chmod(0o600)
-            sock.listen(8)
-        except OSError:
-            sock.close()
-            raise
-        return sock
 
     def _serve(self) -> None:
         sock = self._sock

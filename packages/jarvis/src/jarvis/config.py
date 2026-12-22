@@ -512,6 +512,7 @@ class AudioConfig(_Section):
     speech_server_model: str = Field("", max_length=100)
     # Turn the noise behind speech down before it is transcribed, when the model for it is there.
     clean_speech: bool = True
+    speech_process: bool = False  # `jarvisctl speech` holds the speech models for voice and web
     transcribe_engine: str = "whisper"
     transcribe_model: str = "large-v3-turbo"
     transcribe_threads: int = Field(default=8, ge=1, le=256)

@@ -744,11 +744,16 @@ def test_a_strata_update_that_answers_after_the_start_is_reported(
     assert "Strata updated" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("speech", [False, True])
 def test_a_merge_that_fails_on_an_edit_still_brings_the_voice_service_back(
     checkout: tuple[Path, Path, str],
     called: list[tuple[str, ...]],
     monkeypatch: pytest.MonkeyPatch,
+    *,
+    speech: bool,
 ) -> None:
+    if speech:
+        services.write_speech_unit()
     remote, local, previous = checkout
     (remote / "extra").write_text("release", encoding="utf-8")
     _git(remote, "add", "extra")
@@ -773,7 +778,9 @@ def test_a_merge_that_fails_on_an_edit_still_brings_the_voice_service_back(
     assert _git(local, "rev-parse", "HEAD") == previous
     assert (local / "extra").read_text(encoding="utf-8") == "mine"
     systemctl = [a[2:4] for a in called if a[0] == "systemctl"]
-    assert systemctl == [("stop", "jarvis.service"), ("start", "jarvis.service")]
+    # The speech process may have gone on for the web chat: it gets the code that is there now.
+    again = [("try-restart", "jarvis-speech.service")] if speech else []
+    assert systemctl == [("stop", "jarvis.service"), *again, ("start", "jarvis.service")]
     assert _results() == ["rolled back"]
 
 

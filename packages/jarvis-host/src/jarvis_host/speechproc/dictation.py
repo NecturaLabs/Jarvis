@@ -1,4 +1,4 @@
-"""The words of a recording that is still being made (`webchat/listen.py` gives it the sound).
+"""The words of a recording that is still being made (`webchat/listen.py` sends the sound).
 
 A pass transcribes everything since the last cut, always with Whisper's full window: a shorter one
 makes it repeat itself. Past `WINDOW_S` the sound is cut at its quietest moment and the words
@@ -14,7 +14,9 @@ from typing import TYPE_CHECKING, Protocol
 import numpy as np
 
 from jarvis_host.audio.base import FRAME, RATE
-from jarvis_host.voice.constants import FRAME_S, MIN_REQUEST_SPEECH_S
+from jarvis_host.audio.stt import is_phantom
+from jarvis_host.speechproc.base import Heard
+from jarvis_host.voice.constants import FRAME_S, MIN_REQUEST_SPEECH_S, TAIL_GAP_FRAMES
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -165,3 +167,41 @@ class Dictation:
                 words = self._live(self._start, end, clean=True)
                 self._settled.append((self._start, end, words))
             self._start, self._words = end, None
+
+
+class LiveListening:
+    """A dictation as the web server uses it (`base.Listening`)."""
+
+    def __init__(self, dictation: Dictation, audio: AudioConfig, *, request: bool) -> None:
+        """Listen with `dictation`; a `request` said after the wake word ends by itself."""
+        super().__init__()
+        self.dictation = dictation
+        self._audio = audio
+        self._request = request
+        dictation.skip = TAIL_GAP_FRAMES if request else 0
+        dictation.clean_pauses = request
+
+    @property
+    def seconds(self) -> float:
+        """How much sound was taken."""
+        return self.dictation.seconds
+
+    def add(self, pcm: bytes) -> None:
+        """Take more sound."""
+        self.dictation.add(pcm)
+
+    def hear(self) -> Heard:
+        """Make a pass if more would be heard, then say whether the request is over."""
+        words = (self.dictation.listen() or "") if self.dictation.due else ""
+        return Heard(words, ended=self._request and self.dictation.ended(self._audio))
+
+    def finish(self) -> str:
+        """Return the words of the whole recording, "" when a request was none."""
+        words = self.dictation.finish()
+        if self._request and (not self.dictation.requested or is_phantom(words)):
+            return ""
+        return words
+
+    def recording(self) -> bytes:
+        """Return all the sound that was taken, its whole samples."""
+        return self.dictation.samples().astype("<i2").tobytes()

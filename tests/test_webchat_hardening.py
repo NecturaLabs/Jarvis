@@ -14,9 +14,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, override
 
 import httpx
-import numpy as np
 import pytest
 from PIL import Image
+from speech_paths import Models
 
 from jarvis.config import Config, ModelConfig
 from jarvis.model import StrataModel
@@ -42,6 +42,7 @@ from jarvis_host.webchat.terms import TERMS_VERSION
 if TYPE_CHECKING:
     from types import ModuleType
 
+    import numpy as np
     from numpy.typing import NDArray
 
 
@@ -62,8 +63,7 @@ def _png_bytes(size: tuple[int, int] = (16, 16)) -> bytes:
 
 
 def _sample_wav(seconds: float = 0.5) -> bytes:
-    samples: NDArray[np.int16] = np.zeros(int(RATE * seconds), dtype=np.int16)
-    return wav_bytes(samples, RATE)
+    return wav_bytes(bytes(2 * int(RATE * seconds)), RATE)
 
 
 def _keep_flows(store: AuthStore, name: str, verifier: str, count: int) -> None:
@@ -107,7 +107,11 @@ def test_shell_isolation_drops_all_capabilities() -> None:
 
 def test_speech_pending_trim_and_per_profile_busy_guard(tmp_path: Path) -> None:
     profile = tmp_path / "profile-a"
-    speech = Speech(Config(), transcribe=lambda _s: "hello", speaker=lambda _v, _t: _sample_wav())
+    speech = Speech(
+        Config(),
+        engine=Models(lambda _s: "hello").engine(Config()),
+        speaker=lambda _v, _t: _sample_wav(),
+    )
     wav = _sample_wav()
 
     for _ in range(MAX_PENDING_CLIPS + 4):
@@ -125,7 +129,9 @@ def test_speech_pending_trim_and_per_profile_busy_guard(tmp_path: Path) -> None:
         assert release.wait(5)
         return "done"
 
-    busy_speech = Speech(Config(), transcribe=slow_transcribe, speaker=lambda _v, _t: wav)
+    busy_speech = Speech(
+        Config(), engine=Models(slow_transcribe).engine(Config()), speaker=lambda _v, _t: wav
+    )
     result: list[tuple[str, str]] = []
     worker = threading.Thread(target=lambda: result.append(busy_speech.hear(profile, wav)))
     worker.start()
@@ -147,7 +153,7 @@ def test_speech_pending_trim_and_per_profile_busy_guard(tmp_path: Path) -> None:
         assert release.wait(5)
         return wav
 
-    speak_busy = Speech(Config(), transcribe=lambda _s: "ok", speaker=slow_speak)
+    speak_busy = Speech(Config(), speaker=slow_speak)
     spoken: list[bytes] = []
     t2 = threading.Thread(
         target=lambda: spoken.append(speak_busy.say(profile, "2026-12-05-000000-aaaaaaaa", "Hello"))
@@ -188,7 +194,7 @@ def test_server_daemon_threads_and_speech_busy_returns_429(tmp_path: Path) -> No
         "k",
         transport=httpx.MockTransport(respond),
     )
-    speech = _BusySpeech(Config(), transcribe=lambda _s: "x", speaker=lambda _v, _t: b"")
+    speech = _BusySpeech(Config(), speaker=lambda _v, _t: b"")
     site = Site("", tmp_path, ChatService(model, speech=speech))
     with Server(0, site) as srv:
         port = srv.server_address[1]

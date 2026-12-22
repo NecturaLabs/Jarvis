@@ -36,6 +36,7 @@ import stat
 import tempfile
 import threading
 import time
+from array import array
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -54,6 +55,7 @@ from jarvis.operations import (
 )
 from jarvis.pictures import Picture, PictureError, prepare
 from jarvis.policy import Origin
+from jarvis_host.audioerror import AudioError
 from jarvis_host.media import download
 from jarvis_host.pc.files import FileRefusalError, open_regular
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
@@ -62,9 +64,6 @@ from jarvis_host.web.proxy import EgressProxy
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
-
-    import numpy as np
-    from numpy.typing import NDArray
 
     from jarvis.config import AudioConfig
     from jarvis_host.pc.shell import Ran
@@ -198,37 +197,41 @@ def frame_times(begin: float, stop: float, count: int) -> list[float]:
     return [begin + share * (index + 0.5) for index in range(count)]
 
 
-def pieces(samples: NDArray[np.int16], rate: int = SAMPLE_RATE) -> list[tuple[int, int]]:
+def _loudness(sound: array[int]) -> float:
+    """Return the root mean square of some samples."""
+    return math.sqrt(math.sumprod(sound, sound) / len(sound))
+
+
+def samples_of(pcm: bytes) -> array[int]:
+    """Return 16-bit PCM as whole samples, without NumPy: the web server watches videos too."""
+    sound = array("h")
+    sound.frombytes(pcm[: len(pcm) // 2 * 2])
+    return sound
+
+
+def pieces(sound: array[int], rate: int = SAMPLE_RATE) -> list[tuple[int, int]]:
     """Return where to cut the sound into pieces of about `PIECE_S`, as (first, end) samples.
 
     Each piece ends at the quietest tenth of a second within `SEARCH_S` of its mark, so a word
     is rarely cut in two.
     """
-    import numpy as np  # ruff: ignore[import-outside-top-level] - only a watched video needs it
-
-    total = len(samples)
+    total = len(sound)
     step, search, tenth = PIECE_S * rate, SEARCH_S * rate, rate // 10
     cuts, first = [], 0
     while total - first > step + search:
         mark = first + step
         low, high = mark - search, min(total, mark + search)
-        block = samples[low:high].astype(np.float32)
-        frames = len(block) // tenth
-        energy = np.sqrt((block[: frames * tenth].reshape(frames, tenth) ** 2).mean(axis=1))
-        end = low + int(np.argmin(energy)) * tenth + tenth // 2
+        tenths = range(low, high - tenth + 1, tenth)
+        end = min(tenths, key=lambda at: _loudness(sound[at : at + tenth])) + tenth // 2
         cuts.append((first, end))
         first = end
     cuts.append((first, total))
     return cuts
 
 
-def quiet(samples: NDArray[np.int16]) -> bool:
+def quiet(sound: array[int]) -> bool:
     """Return whether a piece of sound is too quiet throughout to hold speech."""
-    import numpy as np  # ruff: ignore[import-outside-top-level] - only a watched video needs it
-
-    if len(samples) == 0:
-        return True
-    return float(np.sqrt(np.mean(samples.astype(np.float32) ** 2))) < QUIET_RMS
+    return not sound or _loudness(sound) < QUIET_RMS
 
 
 def parse_probe(text: str) -> Probe:
@@ -428,14 +431,9 @@ def _regular(path: Path, limit: int) -> bytes | None:
         return handle.read(limit)
 
 
-def _sound(path: Path) -> NDArray[np.int16]:
+def _sound(path: Path) -> array[int]:
     """Return the samples FFmpeg wrote, or none when it wrote nothing."""
-    import numpy as np  # ruff: ignore[import-outside-top-level] - only a watched video needs it
-
-    data = _regular(path, (MAX_WATCH_S + 60) * SAMPLE_RATE * 2)
-    if not data:
-        return np.zeros(0, dtype=np.int16)
-    return np.frombuffer(data[: len(data) // 2 * 2], dtype="<i2").astype(np.int16)
+    return samples_of(_regular(path, (MAX_WATCH_S + 60) * SAMPLE_RATE * 2) or b"")
 
 
 def _reason(status: int | None, output: str) -> str:
@@ -512,7 +510,7 @@ class Watcher:
         self,
         admit: Callable[[str], str],
         readable: Callable[[str], Path],
-        transcribe: Callable[[NDArray[np.int16], float], str],
+        transcribe: Callable[[bytes, float], str],
         *,
         run: Runner = run_in_scope,
         proxy: Callable[[], EgressProxy] = lambda: EgressProxy(max_bytes=MAX_DOWNLOAD_BYTES),
@@ -524,7 +522,7 @@ class Watcher:
     ) -> None:
         """Watch what `admit` (an address) or `readable` (a path) allows; `transcribe` hears it.
 
-        `transcribe(samples, timeout_s)` returns what a piece of 16 kHz sound says. `lock` is the
+        `transcribe(pcm, timeout_s)` returns what a piece of 16 kHz sound says. `lock` is the
         file one watch at a time holds: the live profile's, whatever profile this process runs
         in, so Jarvis in either profile and the web chat's server share it. `single(path)` says
         whether a file with a second name on disk (a hard link) is refused, as `read_file` does
@@ -753,8 +751,6 @@ class Watcher:
         Raises:
             OperationStoppedError: the request was stopped.
         """
-        from jarvis_host.audio.base import AudioError  # ruff: ignore[import-outside-top-level] - loads the audio stack only when a video is watched
-
         samples = _sound(raw)
         lines = []
         request = current_request()
@@ -768,7 +764,7 @@ class Watcher:
             seconds = len(piece) / SAMPLE_RATE
             try:
                 text = self._transcribe(
-                    piece, max(TRANSCRIBE_FLOOR_S, seconds * TRANSCRIBE_PER_S)
+                    piece.tobytes(), max(TRANSCRIBE_FLOOR_S, seconds * TRANSCRIBE_PER_S)
                 ).strip()
             except AudioError as exc:  # Voxtype missing, failed or too slow: say so, go on
                 log.warning("a piece of a video's sound was not transcribed: %s", exc)
@@ -839,17 +835,17 @@ def _sweep(work: Path) -> None:
                 shutil.rmtree(left, ignore_errors=True)
 
 
-def transcriber(audio: AudioConfig) -> Callable[[NDArray[np.int16], float], str]:
+def transcriber(audio: AudioConfig) -> Callable[[bytes, float], str]:
     """Return what transcribes a video's sound; the audio stack loads with the first sound."""
     made = cache(lambda: _transcriber(audio))
 
-    def heard(samples: NDArray[np.int16], timeout_s: float) -> str:
-        return made()(samples, timeout_s)
+    def heard(pcm: bytes, timeout_s: float) -> str:
+        return made()(pcm, timeout_s)
 
     return heard
 
 
-def _transcriber(audio: AudioConfig) -> Callable[[NDArray[np.int16], float], str]:
+def _transcriber(audio: AudioConfig) -> Callable[[bytes, float], str]:
     """Return what transcribes a video's sound: the owner's speech server, else Voxtype here.
 
     A video may be in any language, so Whisper detects it. Voxtype runs on Jarvis's own config for
@@ -857,6 +853,8 @@ def _transcriber(audio: AudioConfig) -> Callable[[NDArray[np.int16], float], str
     list. It keeps off the graphics card when the model does not fit beside the local one
     (`cardroom`).
     """
+    import numpy as np  # ruff: ignore[import-outside-top-level] - only a watched video needs it
+
     from jarvis_host.audio import cardroom, model_file, transcribe, voxtype_settings  # ruff: ignore[import-outside-top-level] - loads the audio stack only when a video is watched
     from jarvis_host.audio.speechserver import SpeechServerError, speech_server  # ruff: ignore[import-outside-top-level] - as above
 
@@ -865,7 +863,8 @@ def _transcriber(audio: AudioConfig) -> Callable[[NDArray[np.int16], float], str
     engine, model = audio.transcribe_engine, audio.transcribe_model
     file = model_file(engine, model)
 
-    def heard(samples: NDArray[np.int16], timeout_s: float) -> str:
+    def heard(pcm: bytes, timeout_s: float) -> str:
+        samples = np.frombuffer(pcm, dtype="<i2").astype(np.int16)
         if server is not None:
             try:
                 return server.transcribe(samples)

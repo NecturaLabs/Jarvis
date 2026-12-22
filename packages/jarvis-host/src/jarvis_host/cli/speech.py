@@ -87,6 +87,7 @@ def cmd_speech_test(args: argparse.Namespace) -> int:
                 ("vocabulary_hint", False if args.no_hint else None),
                 # Another engine or model is tried here, with Voxtype: the server has its own.
                 ("speech_server", "" if args.engine or args.model else None),
+                ("speech_process", False),  # the recordings are scored with nothing else running
             )
             if value is not None
         }

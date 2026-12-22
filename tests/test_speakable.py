@@ -1,7 +1,7 @@
 import pytest
 
 from jarvis.sentences import MAX_SPOKEN_CHARS
-from jarvis_host.voice import speakable
+from jarvis_host.speakable import speakable
 
 
 @pytest.mark.parametrize(

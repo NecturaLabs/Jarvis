@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from jarvis.policy import Origin
 from jarvis.sentences import split_sentences
 from jarvis_host.activity import research_topic, spoken_working, working_label
+from jarvis_host.speakable import speakable
 from jarvis_host.voice.constants import (
     PROGRESS_AGAIN_S,
     STILL_LINES,
@@ -18,7 +19,6 @@ from jarvis_host.voice.constants import (
     State,
     greetings,
 )
-from jarvis_host.voice.speakable import speakable
 from jarvis_host.voice.watch import VoiceWatch
 
 if TYPE_CHECKING:

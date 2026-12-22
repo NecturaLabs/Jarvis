@@ -15,7 +15,6 @@ import pytest
 from jarvis import config
 from jarvis_host import audio as audio_module
 from jarvis_host.audio import speechserver
-from jarvis_host.audio.base import AudioProgramStoppedError
 from jarvis_host.audio.speechserver import (
     REST_S,
     TAILSCALE_LINK,
@@ -24,6 +23,7 @@ from jarvis_host.audio.speechserver import (
     speech_server,
 )
 from jarvis_host.audio.stt import StopRun, stoppable
+from jarvis_host.audioerror import AudioProgramStoppedError
 from jarvis_host.cli import doctor
 from jarvis_host.cli.run import transcribers
 from jarvis_host.media import watch
@@ -505,9 +505,9 @@ def test_a_videos_sound_is_heard_by_the_server_in_any_language(
     asked = _with_server(monkeypatch, "bonjour", None)
     heard = watch.transcriber(_audio())
 
-    assert heard(SAMPLES, 90.0) == "bonjour"
+    assert heard(SAMPLES.tobytes(), 90.0) == "bonjour"
     assert not voxtype
-    assert heard(SAMPLES, 90.0) == LOCAL
+    assert heard(SAMPLES.tobytes(), 90.0) == LOCAL
     assert asked.calls == [("", "")] * 2
     assert voxtype[0]["timeout_s"] == pytest.approx(90.0)
 
@@ -520,7 +520,7 @@ def test_a_videos_sound_keeps_off_a_card_without_room(
     # the kernel then moved off it: the model stood still for seconds.
     monkeypatch.setattr("jarvis_host.audio.cardroom.on_card", lambda *_: room)
 
-    watch.transcriber(config.AudioConfig())(SAMPLES, 90.0)
+    watch.transcriber(config.AudioConfig())(SAMPLES.tobytes(), 90.0)
 
     assert voxtype[0]["hide_card"] is not room
 

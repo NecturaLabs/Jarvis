@@ -2,6 +2,7 @@
 
 import os
 import signal
+import subprocess
 import sys
 import threading
 from types import SimpleNamespace
@@ -9,7 +10,11 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from jarvis import config
+from jarvis.config import AudioConfig, Config
+from jarvis_host import services
 from jarvis_host.webchat import __main__ as entry
+from jarvis_host.webchat import sandbox
 from jarvis_host.webchat.auth import AuthStore, Identity
 from jarvis_host.webchat.usage import Spent, UsageStore
 
@@ -161,3 +166,68 @@ def test_reset_usage_for_an_account_or_everyone(
     run_admin(monkeypatch, tmp_path, "--reset-all-usage")
     assert usage.usage(first).week.used == usage.usage(second).week.used == 0
     assert len(usage.changes()) == 3
+
+
+class _Scope:
+    """Stands in for `systemd-run --scope`: runs what the scope would, and keeps what was asked."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.asked: list[list[str]] = []
+        self.held: list[subprocess.Popen[bytes]] = []
+        popen = subprocess.Popen
+
+        def start(
+            argv: list[str], *, stdin: int, stdout: int, env: dict[str, str]
+        ) -> subprocess.Popen[bytes]:
+            self.asked.append(argv)
+            command = argv[argv.index("--") + 1 :]
+            held = popen(command, stdin=stdin, stdout=stdout, env=env)
+            self.held.append(held)
+            return held
+
+        monkeypatch.setattr(sandbox.subprocess, "Popen", start)
+
+
+def _speech(*, process: bool) -> Config:
+    return Config(audio=AudioConfig(speech_process=process))
+
+
+def test_the_server_wants_the_speech_process_for_as_long_as_it_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scope = _Scope(monkeypatch)
+    with sandbox.speech_wanted(_speech(process=True)):
+        (held,), (argv,) = scope.held, scope.asked
+        assert f"Wants={services.SPEECH_UNIT}" in argv
+        assert held.poll() is None
+    assert held.poll() == 0
+    with sandbox.speech_wanted(_speech(process=False)):
+        assert len(scope.asked) == 1
+
+
+def test_the_server_goes_on_without_systemd(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(*_: object, **__: object) -> None:
+        raise FileNotFoundError
+
+    monkeypatch.setattr(sandbox.subprocess, "Popen", missing)
+    with sandbox.speech_wanted(_speech(process=True)):
+        pass
+
+
+def test_a_started_server_asks_for_the_speech_process(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config.save(_speech(process=True))
+    scope = _Scope(monkeypatch)
+    running: list[bool] = []
+    monkeypatch.setattr(entry.services, "read_key", lambda _: "test")
+    monkeypatch.setattr(entry.services, "reads_pictures", lambda _: False)
+    monkeypatch.setattr(entry, "start_sweeper", lambda *_: None)
+    monkeypatch.setattr(entry.Speech, "warm", lambda _self: running.append(bool(scope.held)))
+    monkeypatch.setattr(entry, "drain_on_term", lambda *_: None)
+    monkeypatch.setattr(
+        entry.Server, "serve_forever", lambda _: running.append(scope.held[0].poll() is None)
+    )
+    run_admin(monkeypatch, tmp_path, "--local")
+    assert running == [True, True]  # before its voices are loaded, and while it serves
+    assert scope.held[0].poll() == 0

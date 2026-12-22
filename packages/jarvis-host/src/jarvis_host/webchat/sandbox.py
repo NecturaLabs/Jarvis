@@ -2,6 +2,7 @@
 
 import base64
 import json
+import logging
 import math
 import os
 import re
@@ -11,7 +12,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -20,6 +21,7 @@ import jarvis
 from jarvis import config, contract
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis_host.modes import MODES
+from jarvis_host.services import SPEECH_UNIT
 from jarvis_host.webchat.reply_images import MAX_ENCODED_IMAGE, MAX_REPLY_IMAGES, clean_reply_image
 from jarvis_host.webchat.shell import BWRAP, ISOLATED, SYSTEM
 from jarvis_host.webchat.steps import CATEGORIES, COMPACTING, clean_operation_step
@@ -44,7 +46,7 @@ from jarvis_host.webchat.wire import (
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Generator, Sequence
 
     from pydantic import BaseModel
 
@@ -55,6 +57,8 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.videos import VideoHost
     from jarvis_host.webchat.web_state import WebTurn
     from jarvis_host.webchat.workspaces import Workspaces
+
+log = logging.getLogger(__name__)
 
 MAX_EVENT = 131072
 MAX_IMAGE_EVENT = MAX_ENCODED_IMAGE + 8192
@@ -342,6 +346,43 @@ class Sandbox:
                         process.wait()
                 with writing, suppress(OSError):
                     stdin.close()
+
+
+@contextmanager
+def speech_wanted(cfg: config.Config) -> Generator[None]:
+    """Have systemd keep the speech process up during the block, however this server was started.
+
+    Its unit runs only while another wants it, so a scope of this server's own does. The `cat` in
+    it waits, using no processor time, for a pipe that closes when this server ends, killed or not.
+    Without the setting, its unit or systemd nothing happens, as when the process is down.
+    """
+    if not cfg.audio.speech_process:
+        yield
+        return
+    command = [
+        "/usr/bin/systemd-run",
+        "--user",
+        "--scope",
+        "--quiet",
+        "--collect",
+        "--description=Jarvis Web uses the speech models",
+        "-p",
+        f"Wants={SPEECH_UNIT}",
+        "--",
+        "/usr/bin/cat",
+    ]
+    keep = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+    environment = {key: os.environ[key] for key in keep if key in os.environ}
+    try:
+        held = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env=environment
+        )
+    except OSError as exc:
+        log.warning("the speech process was not asked for: %s", exc)
+        yield
+        return
+    with held:  # closes the pipe and waits
+        yield
 
 
 def worker_command(

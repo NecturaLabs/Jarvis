@@ -1,22 +1,21 @@
 """Spoken requests and spoken replies for web profiles, each kept with its chat's transcript.
 
-A spoken request arrives as a 16 kHz mono WAV the page records. It is checked, written again
-from its samples, and transcribed as the voice's requests are
-(`jarvis_host.cli.run.transcribers`: the
-owner's speech server when one is set, else Voxtype on Jarvis's own config file). Until its
+The models are not here: `speechproc.backend` gives the engine that speaks and hears, which is the
+speech process or, with `audio.speech_process` off, this one. A spoken request arrives as a 16 kHz
+mono WAV the page records. It is checked, written again from its samples, and transcribed as the
+voice's requests are (`jarvis_host.cli.run.transcribers`: the owner's speech server when one is
+set, else Voxtype on Jarvis's own config file). Until its
 request is sent it waits in the profile's `speech/pending/`, then moves to `speech/<session>/`, next
 to the chat's transcript, which names it. A reply is spoken in the profile's own voice sentence by
 sentence while its text streams, whether or not the page plays it then (`StreamSpeaker`), and kept
 in the same folder, so playing it later reads the kept file. A reply played after the voice changed
 is spoken again from the text saved in the chat (never from text the browser sends) and kept too.
 
-Each kind runs one at a time: Voxtype's model and Kokoro are loaded per run and per voice, and
-the PC runs the owner's own Jarvis and games beside them.
+Each kind runs one at a time: the PC runs the owner's own Jarvis and games beside them.
 """
 
 import base64
 import contextlib
-import functools
 import hashlib
 import io
 import logging
@@ -24,36 +23,30 @@ import operator
 import os
 import queue
 import re
-import shutil
 import stat
 import threading
 import time
 import wave
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
-
-import numpy as np
 
 from jarvis import config, contract
 from jarvis.transcript import SESSION_ID, Transcript
 from jarvis_host import models, voices
+from jarvis_host.audioerror import HearingError
+from jarvis_host.speechproc import backend
+from jarvis_host.speechproc.turns import StoppedError
 from jarvis_host.webchat.chat import state_folder, transcript_folder
 from jarvis_host.webchat.coldstore import opus_from_wav, restore_recording
-from jarvis_host.webchat.dictation import Dictation
 from jarvis_host.webchat.profile import settings_path
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
-    from numpy.typing import NDArray
-
-    from jarvis_host.audio.wake import WakeWord
-    from jarvis_host.bluetts import BlueTTS
-    from jarvis_host.kokoro import Kokoro
-    from jarvis_host.pockettts import PocketTTS
-    from jarvis_host.voice.parts import VadModel
+    from jarvis_host.speechproc.base import Engine, Listening, State, WakeEar
 
 log = logging.getLogger(__name__)
 
@@ -110,8 +103,8 @@ def speech_folder(root: Path) -> Path:
     return state_folder(root) / "speech"
 
 
-def read_wav(data: bytes) -> NDArray[np.int16]:
-    """Return the samples of a page recording: 16 kHz, mono, 16-bit, 0.3 seconds to 5 minutes.
+def read_wav(data: bytes) -> bytes:
+    """Return the 16-bit PCM of a page recording: 16 kHz, mono, 16-bit, 0.3 seconds to 5 minutes.
 
     Raises:
         ValueError: the data is not such a recording.
@@ -124,58 +117,24 @@ def read_wav(data: bytes) -> NDArray[np.int16]:
             frames = wav.readframes(MAX_HEARD_S * RATE + 1)
     except (EOFError, wave.Error) as exc:
         raise ValueError from exc
-    samples = np.frombuffer(frames, dtype="<i2").astype(np.int16)
     if (
         shape != (1, 2, RATE, "NONE")
-        or not MIN_HEARD_S * RATE <= len(samples) <= MAX_HEARD_S * RATE
+        or len(frames) % 2
+        or not MIN_HEARD_S * RATE <= len(frames) // 2 <= MAX_HEARD_S * RATE
     ):
         raise ValueError
-    return samples
+    return frames
 
 
-def wav_bytes(samples: NDArray[np.int16], rate: int) -> bytes:
-    """Return mono 16-bit samples as a WAV file."""
+def wav_bytes(pcm: bytes, rate: int) -> bytes:
+    """Return mono 16-bit PCM as a WAV file."""
     out = io.BytesIO()
     with wave.open(out, "wb") as wav:
         wav.setnchannels(1)
         wav.setsampwidth(2)
         wav.setframerate(rate)
-        wav.writeframes(samples.astype("<i2").tobytes())
+        wav.writeframes(pcm)
     return out.getvalue()
-
-
-def _voxtype(cfg: config.Config) -> Callable[[NDArray[np.int16]], str]:
-    from jarvis_host.cli.run import transcribers  # ruff: ignore[import-outside-top-level] - loads the audio stack only when speech is used
-
-    _, plain = transcribers(cfg, lambda: "", "voxtype-web.toml")
-    return plain
-
-
-def _live_words(cfg: config.Config) -> Callable[[NDArray[np.int16]], str | None]:
-    """Return what hears speech while it is said: the speech server alone, None without it."""
-    from jarvis_host.audio import foreign_language  # ruff: ignore[import-outside-top-level] - the audio stack, loaded only when speech is used
-    from jarvis_host.audio.speechserver import SpeechServerError  # ruff: ignore[import-outside-top-level] - as above
-    from jarvis_host.cli.run import on_server  # ruff: ignore[import-outside-top-level] - as above
-
-    hear = on_server(cfg.audio)
-    if hear is None:
-        return lambda _samples: None
-
-    def words(samples: NDArray[np.int16]) -> str | None:
-        try:
-            text = hear(samples, "")
-        except SpeechServerError:
-            return None
-        return None if foreign_language(text, cfg.audio.transcribe_languages) else text
-
-    return words
-
-
-@functools.cache
-def _cleaner(data_dir: Path) -> Callable[[NDArray[np.int16]], NDArray[np.int16]] | None:
-    from jarvis_host.audio.clean import for_hearing  # ruff: ignore[import-outside-top-level] - the audio stack, loaded only when speech is used
-
-    return for_hearing(data_dir)
 
 
 @dataclass(slots=True)  # ruff: ignore[too-many-public-methods] - shared HTTP and socket speech interface
@@ -183,12 +142,8 @@ class Speech:
     """Turn recordings into words and replies into speech, keeping both per profile."""
 
     cfg: config.Config
-    transcribe: Callable[[NDArray[np.int16]], str] | None = None
     speaker: Callable[[str, str], bytes] | None = None  # (voice setting, text) to WAV; tests
-    live_words: Callable[[NDArray[np.int16]], str | None] | None = None
-    vad: Callable[[], VadModel] | None = None  # tests
-    wake_factory: Callable[[], WakeWord] | None = None  # tests
-    _hearing: threading.Lock = field(default_factory=threading.Lock)
+    engine: Engine | None = None  # what speaks and hears; made when first needed
     _speaking: threading.Lock = field(default_factory=threading.Lock)
     _guard: threading.Lock = field(default_factory=threading.Lock)
     _hearing_profiles: set[str] = field(default_factory=set[str])
@@ -196,15 +151,18 @@ class Speech:
     _listening_profiles: set[str] = field(default_factory=set[str])
     _wake_profiles: set[str] = field(default_factory=set[str])
     _vad_bytes: tuple[bytes, str] | None = field(default=None, init=False)
-    _voices: dict[str, Kokoro] = field(default_factory=dict[str, "Kokoro"])
-    _blue_voices: dict[str, BlueTTS] = field(default_factory=dict[str, "BlueTTS"])
-    _pocket_voices: dict[str, PocketTTS] = field(default_factory=dict[str, "PocketTTS"])
     _previews: dict[str, bytes] = field(default_factory=dict[str, bytes])
     _streams: dict[tuple[str, str], int] = field(default_factory=dict[tuple[str, str], int])
     _streams_done: threading.Condition = field(default_factory=threading.Condition)
     _live: dict[tuple[str, str], StreamSpeaker] = field(
         default_factory=dict[tuple[str, str], "StreamSpeaker"]
     )
+
+    def _models(self) -> Engine:
+        with self._guard:
+            if self.engine is None:
+                self.engine = backend.web_engine(self.cfg)
+            return self.engine
 
     def wake_model_paths(self) -> list[Path]:
         """Return existing private wake `.onnx` paths on the host (never served to clients)."""
@@ -218,13 +176,11 @@ class Speech:
 
     def wake_available(self) -> bool:
         """Whether server-side wake detection can run here (private wake models + Silero VAD)."""
-        return self.wake_factory is not None or bool(self.wake_model_paths())
+        return bool(self.wake_model_paths())
 
     def wake_info(self) -> dict[str, object]:
         """Return public wake availability metadata (never weights, paths, or hashes)."""
         phrases = [path.stem.replace("_", " ") for path in self.wake_model_paths()]
-        if not phrases and self.wake_factory is not None:
-            phrases = ["hey jarvis"]
         return {
             "available": self.wake_available(),
             "phrases": phrases,
@@ -254,35 +210,11 @@ class Speech:
         self._vad_bytes = (raw, digest)
         return self._vad_bytes
 
-    def open_wake_detector(self) -> WakeWord:
-        """Instantiate one per-connection server-side wake detector over the private wake models.
-
-        Raises:
-            SpeechError: no wake models are available or none could be loaded.
-        """
-        if self.wake_factory is not None:
-            return self.wake_factory()
-        model_paths = self.wake_model_paths()
-        if not model_paths:
-            msg = "no wake word models installed on the host"
-            raise SpeechError(msg)
-        from jarvis_host.audio.wake import WakeWord  # ruff: ignore[import-outside-top-level] - loads ONNX Runtime
-
-        try:
-            detector = WakeWord(
-                model_paths,
-                self.cfg.audio.wake_threshold,
-                self.cfg.audio.wake_thresholds,
-            )
-            detector.note_detections()
-        except (OSError, ValueError, RuntimeError) as exc:
-            log.warning("server-side wake word models could not be loaded: %s", type(exc).__name__)
-            raise SpeechError from exc
-        return detector
-
     @contextlib.contextmanager
-    def wake_session(self, root: Path) -> Generator[WakeWord]:
+    def wake_session(self, root: Path) -> Generator[WakeEar]:
         """Claim a profile's single active server-side wake-listen session.
+
+        Without a wake word model that loads it is a `SpeechError` (`_opened`).
 
         Raises:
             SpeechBusyError: The server has reached its wake session limit.
@@ -290,7 +222,8 @@ class Speech:
         with self._claim(self._wake_profiles, root.name):
             if len(self._wake_profiles) > MAX_WAKE_SESSIONS:
                 raise SpeechBusyError
-            yield self.open_wake_detector()
+            with _opened(self._models().wake()) as ear:
+                yield ear
 
     def stream_began(self, root: Path, session: str, speaker: StreamSpeaker | None = None) -> None:
         """Note a reply of this chat being spoken as it streams, until `stream_ended`."""
@@ -340,72 +273,44 @@ class Speech:
         """Transcribe a recording and keep it until its request is sent; return words and clip.
 
         A recording that is not a short 16 kHz mono WAV raises `read_wav`'s ValueError, one that
-        can't be transcribed `hear_all`'s SpeechError, and a second one of the same profile
+        can't be transcribed `SpeechError`, and a second one of the same profile
         `SpeechBusyError`.
-        """
-        samples = read_wav(data)
-        with self._claim(self._hearing_profiles, root.name):
-            words = self.hear_all(samples)
-            return words, self.keep_pending(root, samples, words)
-
-    def hear_all(self, samples: NDArray[np.int16]) -> str:
-        """Transcribe a recording, after the one before it.
 
         Raises:
             SpeechError: it could not be transcribed.
         """
-        from jarvis_host.audio import AudioError  # ruff: ignore[import-outside-top-level] - the audio stack, loaded only when speech is used
-
-        with self._hearing:
-            if self.transcribe is None:
-                self.transcribe = _voxtype(self.cfg)
+        pcm = read_wav(data)
+        with self._claim(self._hearing_profiles, root.name):
             try:
-                return self.transcribe(samples).strip()
-            except AudioError as exc:
-                log.warning("a web recording could not be transcribed: %s", exc)
+                words = self._models().hear(pcm)
+            except HearingError as exc:
                 raise SpeechError from exc
-
-    def live(self, samples: NDArray[np.int16]) -> str | None:
-        """Transcribe speech still being said on the speech server, or None when it can't be now.
-
-        It never waits: whole recordings go first, and the next pass hears this sound again.
-        """
-        if not self._hearing.acquire(blocking=False):
-            return None
-        try:
-            if self.live_words is None:
-                self.live_words = _live_words(self.cfg)
-            return self.live_words(samples)
-        finally:
-            self._hearing.release()
+            return words, self.keep_pending(root, pcm, words)
 
     @contextlib.contextmanager
-    def dictation(self, root: Path) -> Generator[Dictation]:
+    def dictation(self, root: Path, *, request: bool) -> Generator[Listening]:
         """Give a profile its one dictation, for as long as the block lasts.
+
+        A `request`, said after the wake word, ends by itself when its speaker stops. When
+        nothing can listen now it is a `SpeechError` (`_opened`).
 
         Raises:
             SpeechBusyError: the profile has one already, or `MAX_DICTATIONS` others do.
-            SpeechError: the speech detection model can't be loaded.
         """
         with self._claim(self._listening_profiles, root.name):
             if len(self._listening_profiles) > MAX_DICTATIONS:
                 raise SpeechBusyError
-            try:
-                vad = self.vad() if self.vad is not None else _vad(self.cfg)
-            except (OSError, RuntimeError, ValueError) as exc:
-                log.warning("speech detection can't be loaded: %s", type(exc).__name__)
-                raise SpeechError from exc
-            clean = _cleaner(self.cfg.data_dir) if self.cfg.audio.clean_speech else None
-            yield Dictation(self, vad, self.cfg.audio.vad_threshold, clean)
+            with _opened(self._models().dictation(request=request)) as listening:
+                yield listening
 
     @staticmethod
-    def keep_pending(root: Path, samples: NDArray[np.int16], words: str) -> str:
+    def keep_pending(root: Path, pcm: bytes, words: str) -> str:
         """Keep a recording and its words until its request is sent; return its clip."""
         clip = uuid4().hex
         pending = _speech_dir(root, PENDING)
         try:
             _expire(pending)
-            _write_new(pending, f"{clip}.wav", wav_bytes(samples, RATE))
+            _write_new(pending, f"{clip}.wav", wav_bytes(pcm, RATE))
             _write_new(pending, f"{clip}.txt", words.encode())
             _trim_pending(pending)
         finally:
@@ -518,9 +423,9 @@ class Speech:
                     yield _read_kept(root, session, name)
                     return
             from jarvis.sentences import split_sentences  # ruff: ignore[import-outside-top-level]
-            from jarvis_host.voice.speakable import speakable  # ruff: ignore[import-outside-top-level]
+            from jarvis_host.speakable import speakable  # ruff: ignore[import-outside-top-level]
 
-            parts: list[NDArray[np.int16]] = []
+            parts: list[bytes] = []
             rates: set[int] = set()
             room = MAX_SPOKEN_CHARS
             for sentence in split_sentences(text):
@@ -538,10 +443,12 @@ class Speech:
             if name and parts and len(rates) == 1 and (rate := rates.pop()) > 0:
                 self._store_kept(root, session, name, wav_bytes(_joined(parts, rate), rate))
 
-    def say_piece(self, root: Path, text: str) -> tuple[bytes, NDArray[np.int16] | None, int]:
-        """Speak one streaming sentence or clause in the profile's voice.
+    def say_piece(
+        self, root: Path, text: str, *, stopped: Callable[[], bool] | None = None
+    ) -> tuple[bytes, bytes | None, int]:
+        """Speak one streaming sentence or clause in the profile's voice, until `stopped()`.
 
-        Returns `(wav_bytes, pcm_samples_or_none, sample_rate)`. Acquires the synthesis lock per
+        Returns `(wav_bytes, pcm_or_none, sample_rate)`. Acquires the synthesis lock per
         piece so concurrent profiles do not block each other for an entire reply.
 
         Raises:
@@ -550,22 +457,19 @@ class Speech:
         setting, fallback = _profile_voices(root, self.cfg)
         with self._speaking:
             try:
-                return self._speak_piece(setting, text, fallback)
+                if self.speaker is None:
+                    pcm, rate = self._synthesize_pcm(setting, text, fallback, stopped)
+                    return wav_bytes(pcm, rate), pcm, rate
+                data = self.speaker(setting, text)
+            except StoppedError as exc:
+                raise SpeechError from exc
             except (OSError, ValueError, RuntimeError) as exc:
                 log.warning("a streamed web reply piece could not be spoken: %s", exc)
                 raise SpeechError from exc
-
-    def _speak_piece(
-        self, setting: str, text: str, fallback: str
-    ) -> tuple[bytes, NDArray[np.int16] | None, int]:
-        if self.speaker is not None:
-            data = self.speaker(setting, text)
             if not data:
                 msg = "nothing was spoken"
-                raise ValueError(msg)
+                raise SpeechError(msg)
             return data, None, 0
-        pcm, rate = self._synthesize_pcm(setting, text, fallback=fallback)
-        return wav_bytes(pcm, rate), pcm, rate
 
     def keep_reply(self, root: Path, session: str, text: str, data: bytes) -> None:
         """Keep a streamed reply's combined WAV under the same key `say` checks."""
@@ -584,22 +488,14 @@ class Speech:
             _record(root, session, speech_folder(root) / session / name, "reply")
 
     def warm(self) -> threading.Thread | None:
-        """Preload installed TTS ONNX sessions in the background so the first reply has no delay."""
+        """Have the installed voices loaded in the background so the first reply has no delay."""
         if self.speaker is not None or not _voice_files(self.cfg):
             return None
-        thread = threading.Thread(
-            target=self._warm_models, name="jarvis-webchat-tts-warm", daemon=True
-        )
-        thread.start()
-        return thread
-
-    def _warm_models(self) -> None:
+        audio = self.cfg.audio
         candidates: list[str] = []
-        for setting in (self.cfg.audio.synth_voice, self.cfg.audio.fallback_voice):
+        for setting in (audio.synth_voice, audio.fallback_voice):
             chosen = (
-                voices.find(
-                    setting, bluetts=self.cfg.audio.bluetts, pockettts=self.cfg.audio.pockettts
-                )
+                voices.find(setting, bluetts=audio.bluetts, pockettts=audio.pockettts)
                 if setting
                 else None
             )
@@ -609,26 +505,9 @@ class Speech:
             candidates.append("kokoro:af_heart")
         if not any(c.startswith(voices.BLUETTS) for c in candidates) and voices.BLUETTS_VOICES:
             candidates.append(voices.BLUETTS_VOICES[0].setting)
-        for setting in candidates:
-            with self._speaking:
-                try:
-                    self._warm_one(setting)
-                except (OSError, ValueError, RuntimeError) as exc:
-                    log.debug("could not pre-warm %s: %s", setting, exc)
-
-    def _warm_one(self, setting: str) -> None:
-        if setting.startswith(voices.KOKORO) and (self.cfg.data_dir / "voices" / "kokoro").is_dir():
-            self._kokoro(setting)
-        elif (
-            setting.startswith(voices.BLUETTS)
-            and (self.cfg.data_dir / "voices" / "bluetts").is_dir()
-        ):
-            self._bluetts(setting)
-        elif (
-            setting.startswith(voices.POCKETTTS)
-            and (self.cfg.data_dir / "voices" / "pockettts").is_dir()
-        ):
-            self._pockettts(setting)
+        folder = self.cfg.data_dir / "voices"
+        installed = [c for c in candidates if (folder / c.partition(":")[0]).is_dir()]
+        return self._models().keep(installed)
 
     def preview_voice(self, setting: str) -> bytes:
         """Synthesize a short WAV preview for an owner-configured custom voice, cached in memory.
@@ -663,150 +542,47 @@ class Speech:
     def _synthesize(self, setting: str, text: str, *, fallback: str = "") -> bytes:
         if self.speaker is not None:
             return self.speaker(setting, text)
-        pcm, rate = self._synthesize_pcm(setting, text, fallback=fallback)
+        pcm, rate = self._synthesize_pcm(setting, text, fallback)
         return wav_bytes(pcm, rate)
 
     def _synthesize_pcm(
-        self, setting: str, text: str, *, fallback: str = ""
-    ) -> tuple[NDArray[np.int16], int]:
-        from jarvis_host.voice.speakable import speakable  # ruff: ignore[import-outside-top-level] - the speech stack, loaded only when speech is used
-        from jarvis_host.voicefallback import resolve_voice  # ruff: ignore[import-outside-top-level] - only when speech is used
+        self,
+        setting: str,
+        text: str,
+        fallback: str = "",
+        stopped: Callable[[], bool] | None = None,
+    ) -> tuple[bytes, int]:
+        from jarvis_host.speakable import speakable  # ruff: ignore[import-outside-top-level]
 
-        target, words = resolve_voice(
-            setting,
-            speakable(text)[:MAX_SPOKEN_CHARS],
-            "",
-            self.cfg.data_dir,
-            fallback=fallback,
-            bluetts=self.cfg.audio.bluetts,
-            pockettts=self.cfg.audio.pockettts,
-        )
-        if target.startswith(voices.BLUETTS):
-            from jarvis_host.bluetts import SAMPLE_RATE as BLUETTS_RATE
-
-            pcm = self._bluetts(target).synthesize(words)
-            if not len(pcm):
-                msg = "nothing was spoken"
-                raise ValueError(msg)
-            return pcm, BLUETTS_RATE
-        if target.startswith(voices.POCKETTTS):
-            from jarvis_host.pockettts import SAMPLE_RATE as POCKETTTS_RATE
-
-            pcm = self._pockettts(target).synthesize(words)
-            if not len(pcm):
-                msg = "nothing was spoken"
-                raise ValueError(msg)
-            return pcm, POCKETTTS_RATE
-        from jarvis_host.kokoro import SAMPLE_RATE as KOKORO_RATE
-
-        pcm = self._kokoro(target).synthesize(words)
-        if not len(pcm):
-            msg = "nothing was spoken"
-            raise ValueError(msg)
-        return pcm, KOKORO_RATE
-
-    def _pockettts(self, setting: str) -> PocketTTS:
-        if (loaded := self._pocket_voices.get(setting)) is not None:
-            return loaded
-        from jarvis_host.pockettts import PocketTTS
-
-        chosen = voices.find(setting, pockettts=self.cfg.audio.pockettts)
-        if chosen is None or chosen.prefix != voices.POCKETTTS:
-            msg = "not a Pocket TTS voice"
-            raise ValueError(msg)
-        custom = self.cfg.audio.pockettts.voices.get(chosen.id)
-        if custom is None:
-            msg = "unknown Pocket TTS voice"
-            raise ValueError(msg)
-        pocket = PocketTTS(
-            self.cfg.data_dir / "voices" / "pockettts",
-            custom.file,
-            speed=self.cfg.audio.speech_speed,
-            gain_db=custom.gain_db,
-            temperature=custom.temperature,
-            lsd_steps=custom.lsd_steps,
-            precision=custom.precision or None,
-        )
-        if len(self._pocket_voices) >= MAX_CACHED_VOICES:
-            self._pocket_voices.clear()
-        self._pocket_voices[setting] = pocket
-        return pocket
-
-    def _bluetts(self, setting: str) -> BlueTTS:
-        if (loaded := self._blue_voices.get(setting)) is not None:
-            return loaded
-        from jarvis_host.bluetts import BlueTTS
-
-        chosen = voices.find(setting, bluetts=self.cfg.audio.bluetts)
-        if chosen is None or chosen.prefix != voices.BLUETTS:
-            msg = "not a BlueTTS voice"
-            raise ValueError(msg)
-        custom = self.cfg.audio.bluetts.voices.get(chosen.id)
-        blue = BlueTTS(
-            self.cfg.data_dir / "voices" / "bluetts",
-            custom.file if custom is not None else chosen.id,
-            speed=self.cfg.audio.speech_speed,
-            espeak_voice=custom.espeak_voice if custom is not None else "",
-            gain_db=custom.gain_db if custom is not None else None,
-        )
-        if len(self._blue_voices) >= MAX_CACHED_VOICES:
-            self._blue_voices.clear()
-        self._blue_voices[setting] = blue
-        return blue
-
-    def _kokoro(self, setting: str) -> Kokoro:
-        if (loaded := self._voices.get(setting)) is not None:
-            return loaded
-        from jarvis_host.audio.speaker import KOKORO_PREFIX, voice_files  # ruff: ignore[import-outside-top-level] - loads ONNX Runtime
-        from jarvis_host.kokoro import Kokoro
-
-        chosen = voices.find(setting)
-        if chosen is None or chosen.prefix != voices.KOKORO:
-            msg = "not a Kokoro voice"
-            raise ValueError(msg)
-        model, pack = voice_files(self.cfg.data_dir, KOKORO_PREFIX + chosen.id)
-        kokoro = Kokoro(
-            model,
-            pack,
-            chosen.id,
-            speed=self.cfg.audio.speech_speed,
-            phoneme_map=self.cfg.audio.kokoro_phoneme_map,
-        )
-        if len(self._voices) >= MAX_CACHED_VOICES:
-            self._voices.clear()
-        self._voices[setting] = kokoro
-        return kokoro
+        words = speakable(text)[:MAX_SPOKEN_CHARS]
+        return self._models().speak(words, setting, fallback=fallback, stopped=stopped)
 
     def can_speak(self) -> bool:
-        """Whether a voice is there to speak replies, without loading one."""
-        return (
-            self.speaker is not None
-            or bool(self._voices)
-            or bool(self._blue_voices)
-            or bool(self._pocket_voices)
-            or _voice_files(self.cfg)
-        )
+        """Whether a voice is there to speak replies now, without loading one."""
+        return self.speaker is not None or (self.has_voice() and self._models().ready())
 
-    def hearing(self) -> Literal["available", "degraded", "unavailable"]:
+    def has_voice(self) -> bool:
+        """Whether a voice is installed; its process may be down for a moment (`can_speak`)."""
+        return self.speaker is not None or _voice_files(self.cfg)
+
+    def hearing(self) -> State:
         """Whether speech becomes text now; "degraded" is here, while the speech server is off."""
-        here = self.transcribe is not None or shutil.which("voxtype") is not None
-        if self.cfg.audio.speech_server:
-            from jarvis_host.audio.speechserver import SpeechServer  # ruff: ignore[import-outside-top-level] - the audio stack, loaded only when speech is used
-
-            if SpeechServer(self.cfg.audio.speech_server).answers():
-                return "available"
-            return "degraded" if here else "unavailable"
-        return "available" if here else "unavailable"
+        return self._models().hearing()
 
 
-def _vad(cfg: config.Config) -> VadModel:
-    from jarvis_host.audio import Vad  # ruff: ignore[import-outside-top-level] - the audio stack, loaded only when speech is used
-    from jarvis_host.cli.common import VAD_MODEL  # ruff: ignore[import-outside-top-level] - as above
+@contextlib.contextmanager
+def _opened[T](opening: AbstractContextManager[T]) -> Generator[T]:
+    """Enter what the engine opens; what it raises while in use is the user's own to see.
 
-    path = cfg.data_dir / VAD_MODEL
-    if not path.is_file():
-        raise FileNotFoundError
-    return Vad(path)
+    Raises:
+        SpeechError: it could not be opened.
+    """
+    with contextlib.ExitStack() as opened:
+        try:
+            given = opened.enter_context(opening)
+        except HearingError as exc:
+            raise SpeechError from exc
+        yield given
 
 
 def _voice_files(cfg: config.Config) -> bool:
@@ -1031,15 +807,9 @@ def clip_id(value: object) -> str:
 _FENCE_LINE = re.compile(r"^[ \t]*(?:```|~~~)", re.MULTILINE)
 
 
-def _joined(parts: list[NDArray[np.int16]], rate: int) -> NDArray[np.int16]:
+def _joined(parts: list[bytes], rate: int) -> bytes:
     """Join spoken pieces into one recording, with a short pause between them."""
-    gap = np.zeros(int(rate * 0.12), dtype=np.int16)
-    joined: list[NDArray[np.int16]] = []
-    for idx, part in enumerate(parts):
-        if idx:
-            joined.append(gap)
-        joined.append(part)
-    return np.concatenate(joined)
+    return bytes(2 * int(rate * 0.12)).join(parts)
 
 
 def _unclosed_fence_start(text: str) -> int | None:
@@ -1087,7 +857,7 @@ class StreamSpeaker:
         self._spoken_chars = 0
         self._seq = 0
         self._answer = 0  # counts the answers the reply's text began again with
-        self._pcm_parts: list[tuple[int, NDArray[np.int16]]] = []
+        self._pcm_parts: list[tuple[int, bytes]] = []
         self._rate = 0
         self._uniform_rate = True
         self._failed = False
@@ -1182,6 +952,9 @@ class StreamSpeaker:
             if over:
                 return
 
+    def _stopped(self) -> bool:
+        return self._cancelled()  # `finish_later` changes what that is
+
     def _spoken(self) -> list[bytes]:
         return [wav for answer, wav in self._wavs if answer == self._answer]
 
@@ -1221,7 +994,7 @@ class StreamSpeaker:
         self.close()
 
     def _enqueue(self, piece: str) -> None:
-        from jarvis_host.voice.speakable import speakable  # ruff: ignore[import-outside-top-level]
+        from jarvis_host.speakable import speakable  # ruff: ignore[import-outside-top-level]
 
         clean = speakable(piece)
         if not clean:
@@ -1254,7 +1027,7 @@ class StreamSpeaker:
     def _say(self, answer: int, piece: str) -> bool:
         """Speak one piece of answer `answer`; False when speaking ends (it failed or stopped)."""
         try:
-            wav, pcm, rate = self._speech.say_piece(self._root, piece)
+            wav, pcm, rate = self._speech.say_piece(self._root, piece, stopped=self._stopped)
         except SpeechError:
             self._failed = True
             return False

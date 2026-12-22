@@ -37,7 +37,7 @@ Passes over a WebSocket, and the wake word in the browser.
 - `GET /api/listen` is a WebSocket (`webchat/listen.py`, framed by `wsproto`). It is held to the page's own
   origin, the session and the accepted terms, and the session is checked again every second. A profile has one at
   a time, the service eight.
-- `webchat/dictation.py` transcribes the sound since the last cut about every 0.6 s, always with Whisper's full
+- `speechproc/dictation.py` transcribes the sound since the last cut about every 0.6 s, always with Whisper's full
   window. After 20 s the sound is cut at its quietest moment and the words before it are settled, so a pass takes
   as long in the fifth minute as in the first. A pass that would wait is skipped: whole recordings go first.
 - Live words come only from the speech server. Without one, or when it does not answer, the words come once, at

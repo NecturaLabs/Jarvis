@@ -418,6 +418,7 @@ class Apply:
         self.profile = SavedFile.read(services.strata_profile_file())
         self.strata_unit = SavedFile.read(unit_dir / services.STRATA_UNIT)
         self.voice_unit = SavedFile.read(unit_dir / services.JARVIS_UNIT)
+        self.speech_unit = SavedFile.read(unit_dir / services.SPEECH_UNIT)
         self.started_voice = False
 
     def apply(self) -> None:
@@ -433,12 +434,16 @@ class Apply:
         _sync(self.root, self.uv)
         _worker(self.root, "health")
         reload_strata = self.strata and self._strata_stale() and not no_room_for_the_model()
-        if self.strata_unit.changed() or self.voice_unit.changed() or reload_strata:
+        if self._units_changed() or reload_strata:
             _systemctl(self.root, "daemon-reload")
         if reload_strata:
             _systemctl(self.root, "restart", services.STRATA_UNIT)
         self._start_voice()
         self._ensure_ready()
+
+    def _units_changed(self) -> bool:
+        units = (self.strata_unit, self.voice_unit, self.speech_unit)
+        return any(unit.changed() for unit in units)
 
     def _strata_stale(self) -> bool:
         if self.profile.changed() or self.strata_unit.changed():
@@ -473,6 +478,9 @@ class Apply:
             _worker(self.root, "ready", *ready)
 
     def _start_voice(self) -> None:
+        if (services.unit_dir() / services.SPEECH_UNIT).is_file():
+            # The web chat may keep it running with the code of before.
+            _systemctl(self.root, "try-restart", services.SPEECH_UNIT)
         if self.voice:
             if _unit_state(self.root, services.JARVIS_UNIT) == "failed":
                 _systemctl(self.root, "reset-failed", services.JARVIS_UNIT)
@@ -532,9 +540,7 @@ class Apply:
             head = _read_git(self.root, "rev-parse", "--verify", "HEAD")
         except UpdateError:
             return False
-        return head == self.before and not (
-            self.profile.changed() or self.strata_unit.changed() or self.voice_unit.changed()
-        )
+        return head == self.before and not (self.profile.changed() or self._units_changed())
 
     def _restore_services(self) -> None:
         """Put the generated files back and the services as they were before the update.
@@ -543,9 +549,9 @@ class Apply:
         to the new version), and a restart here only reads back a model the server held before
         the update, so no memory check is made for it either.
         """
-        units_changed = self.strata_unit.changed() or self.voice_unit.changed()
+        units_changed = self._units_changed()
         strata_changed = self.profile.changed() or self.strata_unit.changed()
-        for saved in (self.profile, self.strata_unit, self.voice_unit):
+        for saved in (self.profile, self.strata_unit, self.voice_unit, self.speech_unit):
             saved.restore()
         if units_changed:
             _systemctl(self.root, "daemon-reload")

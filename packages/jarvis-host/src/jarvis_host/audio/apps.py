@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from jarvis_host.audio.base import AudioError
 from jarvis_host.audio.graph import (
     GraphWatch,
     app_record_command,
@@ -21,6 +20,7 @@ from jarvis_host.audio.graph import (
     pw_dump,
 )
 from jarvis_host.audio.mic import Microphone
+from jarvis_host.audioerror import AudioError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator

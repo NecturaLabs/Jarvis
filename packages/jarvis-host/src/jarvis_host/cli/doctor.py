@@ -46,7 +46,7 @@ from jarvis_host.cli.common import (
 from jarvis_host.cli.setup import PLAIN_BACKEND, write_mode_profiles
 from jarvis_host.cli.units import unit_state
 from jarvis_host.pc.workspace import workspace_path, workspace_problem
-from jarvis_host.services import STRATA_UNIT
+from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT
 from jarvis_host.spotify.auth import TokenStore, scopes
 from jarvis_host.web import browser
 
@@ -475,6 +475,25 @@ def effort_notes(cfg: config.Config) -> list[str]:
     return notes
 
 
+def speech_process_checks(cfg: config.Config, *, no_service: bool) -> list[tuple[bool, str, str]]:
+    """Return the checks on the speech process, which runs while the voice service or the web does.
+
+    Not essential ones, like the speech server's: without it Jarvis still hears and acts.
+    """
+    if not cfg.audio.speech_process:
+        return []
+    unit = services.unit_dir() / SPEECH_UNIT
+    checks = [(unit.is_file(), f"speech unit {unit}", "run jarvisctl setup")]
+    if not no_service and unit_state(JARVIS_UNIT) == "active":
+        from jarvis_host.speechproc.client import SpeechClient  # ruff: ignore[import-outside-top-level] - only when it is used
+
+        client = SpeechClient(cfg, "tool")
+        with contextlib.closing(client):
+            fix = f"systemctl --user restart {JARVIS_UNIT}, then jarvisctl logs"
+            checks.append((client.ready(), "speech process", fix))
+    return checks
+
+
 def essential_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], list[str]]:
     """Return the local checks shared by doctor and the update health check."""
     from jarvis_host.audio import voice_files  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
@@ -708,6 +727,7 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
         # Not among the essential ones: without the server Jarvis still hears, so an update that
         # finds it off is a good one.
         checks.extend(speech_server_check(cfg))
+        checks.extend(speech_process_checks(cfg, no_service=args.no_service))
     notes.extend(_migration_notes())
     if cfg.strata.mode == "backend":
         return _backend_report(
@@ -869,6 +889,21 @@ def _launch_watched(
                 return subprocess.CompletedProcess(args, proc.returncode, out, err)
 
 
+def _write_service_files(cfg: config.Config) -> None:
+    """Write the units and the Strata profile as this version of Jarvis makes them."""
+    match cfg.strata.mode:
+        case "remote":
+            services.write_voice_unit()
+        case "backend":
+            services.write_strata_profile(cfg)
+            services.write_strata_unit(cfg, services.key_file(cfg))
+        case _:
+            served, _profile = write_mode_profiles(cfg)
+            services.write_units(served, paths.strata_key_file(), pinned_bytes(cfg.audio))
+    if (services.unit_dir() / SPEECH_UNIT).is_file():
+        services.write_speech_unit()
+
+
 def finish_update() -> int:
     """Run the health work in the checkout's newly synced environment."""
     cfg = load_config()
@@ -888,17 +923,15 @@ def finish_update() -> int:
     if sys.argv[1] != "health":
         return 2
     # A stopped service would load its code only on its next start.
-    for name in ("cli.entry", "voice.loop", "webchat.server", "webchat.worker"):
+    for name in (
+        "cli.entry",
+        "voice.loop",
+        "speechproc.server",
+        "webchat.server",
+        "webchat.worker",
+    ):
         import_module(f"jarvis_host.{name}")
-    match cfg.strata.mode:
-        case "remote":
-            services.write_voice_unit()
-        case "backend":
-            services.write_strata_profile(cfg)
-            services.write_strata_unit(cfg, services.key_file(cfg))
-        case _:
-            served, _profile = write_mode_profiles(cfg)
-            services.write_units(served, paths.strata_key_file(), pinned_bytes(cfg.audio))
+    _write_service_files(cfg)
     checks, _notes = essential_checks(cfg)
     return int(bool(print_checks([check for check in checks if not check[0]])))
 

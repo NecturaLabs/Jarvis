@@ -31,6 +31,7 @@ from jarvis_host.cli.settings import (
 )
 from jarvis_host.cli.setup import cmd_setup, cmd_spotify_login
 from jarvis_host.cli.speech import cmd_speech_test
+from jarvis_host.cli.speechproc import cmd_speech
 from jarvis_host.cli.start import printed_lines
 from jarvis_host.cli.status import (
     cmd_hush,
@@ -91,6 +92,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "profile": cmd_profile,
     "speech-test": cmd_speech_test,
     "say": cmd_say,
+    "speech": cmd_speech,
     "webchat": cmd_webchat,
     "migrate-paths": cmd_migrate_paths,
 }
@@ -137,7 +139,9 @@ def run_for_agent(args: argparse.Namespace) -> int:
 
 
 # Commands that wait on a person or follow a live stream: they have no one-line answer.
-INTERACTIVE = frozenset({"acp", "forget", "logs", "run", "speech-test", "spotify-login", "webchat"})
+INTERACTIVE = frozenset(
+    {"acp", "forget", "logs", "run", "speech", "speech-test", "spotify-login", "webchat"}
+)
 
 
 def _agent_speed(_args: argparse.Namespace) -> dict[str, object]:

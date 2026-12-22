@@ -21,10 +21,10 @@ import numpy as np
 import onnxruntime as ort
 
 from jarvis_host import espeak, voices
-from jarvis_host.pcm import to_int16
+from jarvis_host.pcm import joined, nothing, to_int16
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
     from numpy.typing import NDArray
 
@@ -581,12 +581,17 @@ class BlueTTS:
             wav *= PEAK_LIMIT / peak
         return wav
 
-    def synthesize(self, text: str) -> NDArray[np.int16]:
-        """Return `text` spoken as int16 PCM at SAMPLE_RATE."""
-        parts: list[NDArray[np.float32]] = []
+    def pieces(
+        self, text: str, between: Callable[[], object] = nothing
+    ) -> Iterator[NDArray[np.int16]]:
+        """Yield `text` chunk by chunk as int16 PCM at SAMPLE_RATE, each once it is made.
+
+        `between` is called before each chunk: what it raises ends the speaking there.
+        """
         gap = np.zeros(int(self._bundle.sample_rate * 0.12), dtype=np.float32)
         fade_n = int(self._bundle.sample_rate * 0.006)
         for chunk in chunk_text(text, self._bundle.max_tokens):
+            between()
             wav = self._synthesize_chunk(chunk)
             if wav.size:
                 if fade_n > 1 and wav.size > 2 * fade_n:
@@ -594,8 +599,8 @@ class BlueTTS:
                     ramp = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, fade_n, dtype=np.float32)))
                     wav[:fade_n] *= ramp
                     wav[-fade_n:] *= ramp[::-1]
-                parts.extend((wav, gap))
-        if not parts:
-            return np.zeros(0, dtype=np.int16)
-        audio = np.clip(np.concatenate(parts) * self._gain, -1.0, 1.0)
-        return to_int16(audio)
+                yield to_int16(np.clip(np.concatenate((wav, gap)) * self._gain, -1.0, 1.0))
+
+    def synthesize(self, text: str) -> NDArray[np.int16]:
+        """Return `text` spoken as int16 PCM at SAMPLE_RATE."""
+        return joined(self.pieces(text))

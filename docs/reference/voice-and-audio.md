@@ -10,11 +10,17 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Decide what an operation may do (that is `policy.py`). Touch a device directly; it uses `audio/` objects.
 
-### `voice/speakable.py`
+### `speakable.py`
 
 **Owns.** `speakable`: a reply as words a voice can say. No Markdown marks, emoji, code fences or table rules; a dash as a pause ("to" between figures or capitalised names, "minus" in a sum); a unit sign after a number as its word; a currency sign after its figure ("50 dollars"); a web address as its site; a path or file name as its name's words; and no hash or ID.
 
 **Must not.** Change what a reply means, or call anything outside the text it is given.
+
+### `speechproc/`
+
+**Owns.** The speech models at work ([ADR 0069](../adr/0069-one-speech-process.md)). `engine.py` (`SpeechEngine`) speaks, hears, dictates and listens for the web's wake words; `bank.py` keeps up to 16 voices loaded for the voice service and 16 for the others, each once, and loads one again when its file changes; `turns.py` decides whose speech is made next; `dictation.py` finds the words of a recording still being made. `server.py` (`SpeechProcess`) answers with these over the socket whose messages `wire.py` reads and writes. `client.py` asks it, keeps its connections and has the voices loaded again after a restart. `backend.py` gives the web server the engine or the client by `audio.speech_process`; `remote.py` gives the voice service, songs and `jarvisctl say` a synthesizer, a noise removal and a timed Kokoro voice.
+
+**Must not.** Log words or sound, answer another user, or decide who may ask: the web server keeps the limits per person. `wire.py`, `client.py`, `base.py`, `turns.py` and `backend.py` import no NumPy, so the web server loads none.
 
 ### `voice/constants.py`
 
@@ -506,6 +512,6 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
    that only looks something up, `side_effect=False`, does not count; one that acted but did not
    end cleanly, `Result.acted`, does); it challenges the model once, then speaks a plain "I didn't
    manage that". `Agent._deliver` speaks
-   what was not streamed yet. `voice.speakable` turns each part into plain words and
+   what was not streamed yet. `speakable.speakable` turns each part into plain words and
    `audio.Speaker` synthesizes each sentence while the one before plays, through one `pw-play`,
    started while the first sentence is made.

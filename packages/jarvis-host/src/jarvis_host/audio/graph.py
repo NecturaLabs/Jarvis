@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jarvis.jsonutil import obj, objs
-from jarvis_host.audio.base import RATE, STOP_WAIT_S, AudioError, ControlTimeoutError
+from jarvis_host.audio.base import RATE, STOP_WAIT_S
+from jarvis_host.audioerror import AudioError, ControlTimeoutError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence

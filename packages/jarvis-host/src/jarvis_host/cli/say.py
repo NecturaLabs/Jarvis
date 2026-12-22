@@ -1,9 +1,11 @@
 """`jarvisctl say`: speak text into a WAV file, with the time of every word in a JSON file.
 
 For narration made outside Jarvis (a video's voice and captions), in Jarvis's own Kokoro voices
-and blends (`jarvis_host.wordtimes`). Nothing is played and no service is needed.
+and blends (`jarvis_host.wordtimes`). Nothing is played and no service is needed: the speech
+process speaks when it runs (`audio.speech_process`), this command itself when it does not.
 """
 
+import contextlib
 import io
 import json
 import sys
@@ -16,12 +18,14 @@ from jarvis_host import voices
 from jarvis_host.audio.speaker import KOKORO_PREFIX, voice_files
 from jarvis_host.cli.common import load_config
 from jarvis_host.pcm import to_int16
+from jarvis_host.speechproc.client import SpeechClient, SpeechFailedError, SpeechProcessError
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Generator
 
     from jarvis.config import Config
-    from jarvis_host.wordtimes import Spoken
+    from jarvis_host.wordtimes import Spoken, TimedSpeech
 
 MAX_TEXT_CHARS = 20000  # about 25 minutes of speech
 
@@ -87,9 +91,26 @@ def _wav_bytes(spoken: Spoken) -> bytes:
     return out.getvalue()
 
 
+@contextlib.contextmanager
+def _speaking(cfg: Config, chosen: voices.Voice) -> Generator[TimedSpeech]:
+    """Give the voice that speaks; one that cannot be loaded is an `OSError` or `ValueError`."""
+    from jarvis_host.kokoro import Kokoro
+
+    with contextlib.ExitStack() as opened:
+        if cfg.audio.speech_process:
+            from jarvis_host.speechproc.remote import RemoteKokoro  # ruff: ignore[import-outside-top-level] - only when it is used
+
+            client = opened.enter_context(contextlib.closing(SpeechClient(cfg, "tool")))
+            if client.ready():
+                client.load(chosen.setting, speed=1.0)
+                yield RemoteKokoro(client, chosen.setting)
+                return
+        model, pack = voice_files(cfg.data_dir, KOKORO_PREFIX + chosen.id)
+        yield Kokoro(model, pack, chosen.id, phoneme_map=cfg.audio.kokoro_phoneme_map)
+
+
 def cmd_say(args: argparse.Namespace) -> int:
     """Speak the text into `--wav`, and write its word times to `--timings` when given."""
-    from jarvis_host.kokoro import Kokoro
     from jarvis_host.wordtimes import speak  # ruff: ignore[import-outside-top-level] - imports the voice model's module, only here
 
     outputs = [Path(args.wav)] + ([Path(args.timings)] if args.timings else [])
@@ -103,13 +124,17 @@ def cmd_say(args: argparse.Namespace) -> int:
         print(f"jarvis: {', '.join(taken)} exists; --force replaces it", file=sys.stderr)
         return 2
     speed = args.speed if args.speed is not None else cfg.audio.speech_speed
-    model, pack = voice_files(cfg.data_dir, KOKORO_PREFIX + chosen.id)
-    try:
-        kokoro = Kokoro(model, pack, chosen.id, phoneme_map=cfg.audio.kokoro_phoneme_map)
-    except (OSError, ValueError) as exc:
-        print(f"jarvis: the voice could not be loaded: {exc}", file=sys.stderr)
-        return 1
-    spoken = speak(kokoro, text, speed)
+    with contextlib.ExitStack() as opened:
+        try:
+            voice = opened.enter_context(_speaking(cfg, chosen))
+        except (OSError, ValueError) as exc:
+            print(f"jarvis: the voice could not be loaded: {exc}", file=sys.stderr)
+            return 1
+        try:
+            spoken = speak(voice, text, speed)
+        except (SpeechProcessError, SpeechFailedError) as exc:
+            print(f"jarvis: {exc}", file=sys.stderr)
+            return 1
     write_atomic_bytes(outputs[0], _wav_bytes(spoken))
     if args.timings:
         timings = spoken.timings(chosen.setting, speed)

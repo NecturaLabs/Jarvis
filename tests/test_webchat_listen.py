@@ -2,6 +2,7 @@
 
 import base64
 import contextlib
+import errno
 import hashlib
 import os
 import socket
@@ -9,25 +10,28 @@ import threading
 import time
 from dataclasses import replace
 from email.message import Message
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, cast, override
 from unittest.mock import Mock
 
 import httpx
 import numpy as np
 import pytest
 from gateway_client import Computer, WebSocket
+from speech_paths import PATHS, Models, SpeechMaker, making
 from wsproto.events import BytesMessage, CloseConnection, Ping, Pong
 
-from jarvis.config import Config, ModelConfig
+from jarvis.config import AudioConfig, Config, ModelConfig
 from jarvis.model import StrataModel
 from jarvis_host import models
 from jarvis_host.audio.base import FRAME, RATE
+from jarvis_host.audioerror import AudioError, HearingError
+from jarvis_host.speechproc.dictation import STEP_S, WINDOW_S, Dictation
+from jarvis_host.speechproc.engine import SpeechEngine
 from jarvis_host.voice.parts import VadModel
-from jarvis_host.webchat import listen
+from jarvis_host.webchat import listen, wake_listen
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import Tokens
-from jarvis_host.webchat.dictation import STEP_S, WINDOW_S, Dictation
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.speech import (
     MAX_DICTATIONS,
@@ -44,6 +48,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from numpy.typing import NDArray
+
+    from jarvis_host.audio.wake import WakeWord
 
 _NO_MODEL = StrataModel(
     ModelConfig(base_url="http://127.0.0.1:9/v1", model="none"),
@@ -200,13 +206,16 @@ def test_words_settled_in_a_long_dictation_are_cleaned() -> None:
 def test_noise_is_turned_down_only_when_set(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jarvis_host.audio.clean.for_hearing", lambda _folder: _quieter)
+    monkeypatch.setattr("jarvis_host.speechproc.engine.for_hearing", lambda _folder: _quieter)
     cfg = Config(data_dir=tmp_path)
     off = cfg.model_copy(update={"audio": cfg.audio.model_copy(update={"clean_speech": False})})
     for settings, expected in ((cfg, _quieter), (off, None)):
-        speech = Speech(settings, live_words=lambda _s: "", vad=_Vad)
-        with speech.dictation(tmp_path / "local") as dictation:
-            assert dictation.clean is expected
+        with (
+            Models(live_words=lambda _s: "", vad=_Vad)
+            .engine(settings)
+            .dictation(request=False) as listening
+        ):
+            assert listening.dictation.clean is expected
 
 
 def test_a_long_dictation_is_cut_at_a_pause_and_never_heard_twice() -> None:
@@ -267,13 +276,21 @@ class _Page(WebSocket):
         self.send_json(message)
 
 
-def _speech(words: Callable[[NDArray[np.int16]], str | None] = lambda _s: "play jazz") -> Speech:
-    return Speech(Config(), transcribe=lambda _s: "play some jazz", live_words=words, vad=_Vad)
+@pytest.fixture(params=PATHS)
+def speech_maker(request: pytest.FixtureRequest) -> Iterator[SpeechMaker]:
+    with making(request.param) as maker:
+        yield maker
 
 
 @pytest.fixture
-def speech() -> Speech:
-    return _speech()
+def ears() -> Models:
+    """What hears here; a test may change it."""
+    return Models(lambda _s: "play some jazz", lambda _s: "play jazz", _Vad)
+
+
+@pytest.fixture
+def speech(speech_maker: SpeechMaker, ears: Models) -> Speech:
+    return speech_maker(Config(), ears)
 
 
 @pytest.fixture
@@ -383,14 +400,26 @@ def test_a_second_dictation_of_the_same_person_is_refused(
     second.close()
 
 
-def test_a_dictation_that_fails_says_so(
-    page: _Page, speech: Speech, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def broken(_self: Speech, _samples: NDArray[np.int16]) -> str:
-        raise SpeechError
+def test_a_dictation_that_fails_says_so(page: _Page, ears: Models) -> None:
+    def broken(_samples: NDArray[np.int16]) -> str:
+        raise AudioError
 
-    monkeypatch.setattr(Speech, "hear_all", broken)
-    speech.live_words = lambda _s: None
+    ears.transcribe = broken
+    ears.live_words = lambda _s: None
+    page.receive()
+    page.say(1)
+    page.text(type="stop")
+    assert page.receive()["type"] == "error"
+
+
+def test_a_recording_that_cannot_be_written_for_its_transcription_says_so(
+    page: _Page, ears: Models
+) -> None:
+    def full(_samples: NDArray[np.int16]) -> str:
+        raise OSError(errno.ENOSPC, "no space left")
+
+    ears.transcribe = full
+    ears.live_words = lambda _s: None
     page.receive()
     page.say(1)
     page.text(type="stop")
@@ -448,7 +477,7 @@ def test_a_page_gone_before_it_is_answered_frees_its_place(tmp_path: Path, speec
     with server:
         listener = listen.Listener(speech, tmp_path, lambda: True)
         assert listen.serve(server, handshake, listener) is None
-    with speech.dictation(tmp_path):
+    with speech.dictation(tmp_path, request=False):
         pass
 
 
@@ -548,10 +577,13 @@ def test_anything_but_a_websocket_is_refused(
 def test_only_so_many_people_dictate_at_once(tmp_path: Path, speech: Speech) -> None:
     with contextlib.ExitStack() as others:
         for number in range(MAX_DICTATIONS):
-            others.enter_context(speech.dictation(tmp_path / str(number)))
-        with pytest.raises(SpeechBusyError), speech.dictation(tmp_path / "one more"):
+            others.enter_context(speech.dictation(tmp_path / str(number), request=False))
+        with (
+            pytest.raises(SpeechBusyError),
+            speech.dictation(tmp_path / "one more", request=False),
+        ):
             pass
-    with speech.dictation(tmp_path / "one more"):
+    with speech.dictation(tmp_path / "one more", request=False):
         pass
 
 
@@ -563,18 +595,18 @@ def test_no_live_words_while_a_whole_recording_is_heard() -> None:
         assert heard.wait(5)
         return "a whole recording"
 
-    speech = replace(_speech(), transcribe=slowly)
-    whole = threading.Thread(target=speech.hear_all, args=(LOUD,))
+    engine = Models(slowly, lambda _s: "play jazz").engine(Config())
+    whole = threading.Thread(target=engine.hear_all, args=(LOUD,))
     whole.start()
     assert hearing.wait(5)
-    assert speech.live(LOUD) is None
+    assert engine.live(LOUD) is None
     heard.set()
     whole.join()
-    assert speech.live(LOUD) == "play jazz"
+    assert engine.live(LOUD) == "play jazz"
 
 
 def test_without_a_speech_server_there_are_no_live_words() -> None:
-    assert Speech(Config()).live(LOUD) is None
+    assert SpeechEngine(Config()).live(LOUD) is None
 
 
 def test_words_in_another_language_are_left_to_the_whole_recording(
@@ -584,14 +616,16 @@ def test_words_in_another_language_are_left_to_the_whole_recording(
     monkeypatch.setattr(
         "jarvis_host.cli.run.on_server", lambda _audio: lambda _s, _hint: says.pop(0)
     )
-    speech = Speech(Config())
-    assert speech.live(LOUD) is None
-    assert speech.live(LOUD) == "play jazz"
+    engine = SpeechEngine(Config())
+    assert engine.live(LOUD) is None
+    assert engine.live(LOUD) == "play jazz"
 
 
-def test_a_missing_speech_detection_model_is_said(tmp_path: Path) -> None:
-    speech = Speech(Config(data_dir=tmp_path))
-    with pytest.raises(SpeechError), speech.dictation(tmp_path / "local"):
+def test_a_missing_speech_detection_model_is_said(
+    tmp_path: Path, speech_maker: SpeechMaker
+) -> None:
+    speech = speech_maker(Config(data_dir=tmp_path))
+    with pytest.raises(SpeechError), speech.dictation(tmp_path / "local", request=False):
         pass
     assert not speech_folder(tmp_path / "local").exists()
 
@@ -648,8 +682,10 @@ def test_a_short_pause_does_not_end_a_request() -> None:
     assert dictation.ended(audio)
 
 
-def test_words_whisper_hears_in_noise_are_no_request(tmp_path: Path) -> None:
-    speech = _speech(lambda _s: "Thank you for watching.")
+def test_words_whisper_hears_in_noise_are_no_request(
+    tmp_path: Path, speech: Speech, ears: Models
+) -> None:
+    ears.live_words = lambda _s: "Thank you for watching."
     server = Server(0, Site("", tmp_path, ChatService(_NO_MODEL, speech=speech)))
     origin = f"http://127.0.0.1:{server.server_address[1]}"
     server.site = replace(server.site, origin=origin, loopback=origin)
@@ -708,9 +744,7 @@ def test_wake_and_vad_endpoints_come_after_the_terms(site: tuple[Server, str]) -
         assert client.get("/api/me").json()["hands_free"] is False
 
 
-def test_wake_socket_discards_unmatched_bursts(
-    site: tuple[Server, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_wake_socket_discards_unmatched_bursts(site: tuple[Server, str], ears: Models) -> None:
     server, origin = site
     _accept_terms(origin)
     frames = []
@@ -721,8 +755,8 @@ def test_wake_socket_discards_unmatched_bursts(
             frames.append(frame.copy())
             return False
 
-    monkeypatch.setattr(Speech, "open_wake_detector", lambda _self: Detector())
-    monkeypatch.setattr(Speech, "transcribe", lambda *_args: pytest.fail("unmatched audio"))
+    ears.wake = lambda: cast("WakeWord", Detector())
+    ears.transcribe = lambda _s: pytest.fail("unmatched audio")
     page = _Page(server.server_address[1], {"Origin": origin}, "/api/wake-listen")
     try:
         assert page.status == 101
@@ -810,9 +844,9 @@ class _Awake:
 
 
 def test_wake_match_then_cancel_then_dictate_on_same_connection(
-    computer: Computer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    computer: Computer, ears: Models, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(Speech, "open_wake_detector", lambda _self: _Awake())
+    ears.wake = lambda: cast("WakeWord", _Awake())
     with computer.socket("/gateway/v1/wake-listen") as ws:
         for action in ("cancel", "stop"):
             assert ws.receive()["mode"] == "wake"
@@ -833,8 +867,30 @@ def test_wake_match_then_cancel_then_dictate_on_same_connection(
     assert not list(tmp_path.rglob("*.wav"))
 
 
+def test_the_wake_socket_cuts_sound_as_the_detector_takes_it() -> None:
+    # Written apart, as the web server loads no detector; a copy that drifts would hear nothing.
+    assert LOUD.nbytes == wake_listen.FRAME_BYTES
+
+
+def test_wake_listening_that_breaks_off_says_so(computer: Computer, ears: Models) -> None:
+    class Gone:
+        """A detector whose process has ended for good."""
+
+        @staticmethod
+        def heard(_frame: NDArray[np.int16]) -> bool:
+            raise HearingError
+
+    ears.wake = lambda: cast("WakeWord", Gone())
+    with computer.socket("/gateway/v1/wake-listen") as ws:
+        assert ws.receive()["mode"] == "wake"
+        ws.send_json({"type": "burst_start"})
+        ws.send_bytes(LOUD.tobytes())
+        assert ws.receive()["type"] == "error"
+        assert ws.closed().reason == "stopped listening"
+
+
 def test_a_request_after_the_wake_word_is_never_scored_as_one(
-    computer: Computer, speech: Speech, monkeypatch: pytest.MonkeyPatch
+    computer: Computer, ears: Models
 ) -> None:
     detector = _Awake()
     frames_at_end: list[int] = []
@@ -843,9 +899,9 @@ def test_a_request_after_the_wake_word_is_never_scored_as_one(
         frames_at_end.append(detector.frames)
         return "play some jazz"
 
-    speech.live_words = lambda _samples: None
-    speech.transcribe = transcribed
-    monkeypatch.setattr(Speech, "open_wake_detector", lambda _self: detector)
+    ears.live_words = lambda _samples: None
+    ears.transcribe = transcribed
+    ears.wake = lambda: cast("WakeWord", detector)
     with computer.socket("/gateway/v1/wake-listen") as ws:
         for turn in (1, 2):  # after a request ends by itself, the wake word is listened for again
             assert ws.receive()["mode"] == "wake"
@@ -888,10 +944,27 @@ def test_unavailable_voice_endpoints_refuse_a_computer(
             assert answer.status_code == status
 
 
-def test_vad_is_pinned_and_wake_weights_are_private(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_voice_whose_process_restarts_is_down_not_missing(
+    signed_in: tuple[Server, str, AuthStore, str],
+    computer: Computer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    speech = Speech(Config(data_dir=tmp_path))
+    monkeypatch.setattr("jarvis_host.speechproc.client.COMING_S", 0.1)
+    cfg = Config(data_dir=tmp_path / "models", audio=AudioConfig(speech_process=True))
+    chat = signed_in[0].site.chat
+    chat.speech = Speech(cfg)  # no speech process is there
+    with computer.http() as client:
+        missing = client.post("/gateway/v1/speech", json={"text": "ok"})
+        (cfg.data_dir / "voices" / "kokoro").mkdir(parents=True)
+        down = client.post("/gateway/v1/speech", json={"text": "ok"})
+    assert (missing.status_code, down.status_code) == (404, 503)
+
+
+def test_vad_is_pinned_and_wake_weights_are_private(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, speech_maker: SpeechMaker
+) -> None:
+    speech = speech_maker(Config(data_dir=tmp_path))
     pinned = next(m for m in models.KNOWN_MODELS if m.role == "vad")
     digest = hashlib.sha256(b"public").hexdigest()
     monkeypatch.setattr(models, "KNOWN_MODELS", [replace(pinned, file="vad.onnx", sha256=digest)])
@@ -902,8 +975,9 @@ def test_vad_is_pinned_and_wake_weights_are_private(
     assert speech.vad_model_bytes() == (b"public", digest)
     vad_file.unlink()
     assert speech.vad_model_bytes() == (b"public", digest)
-    with pytest.raises(SpeechError, match="no wake word"):
-        speech.open_wake_detector()
+    with pytest.raises(SpeechError) as missing, speech.wake_session(tmp_path):
+        pytest.fail("there is no wake word model")
+    assert "no wake word" in str(missing.value.__cause__)
     folder = tmp_path / "wake"
     folder.mkdir()
     word = speech.cfg.audio.wake_words[0]
@@ -915,30 +989,37 @@ def test_vad_is_pinned_and_wake_weights_are_private(
         "vad": dict(VAD_SETTINGS),
     }
     detector = Mock()
-    monkeypatch.setattr("jarvis_host.audio.wake.WakeWord", detector)
+    monkeypatch.setattr("jarvis_host.speechproc.engine.WakeWord", detector)
     with speech.wake_session(tmp_path) as active:
-        assert active is detector.return_value
+        detector.return_value.heard.side_effect = [False, True]
+        detector.return_value.take_detection.return_value = None
+        assert active.heard(LOUD.tobytes() * 3) == 1
         detector.return_value.note_detections.assert_called_once()
         with pytest.raises(SpeechBusyError), speech.wake_session(tmp_path):
             pytest.fail("duplicate wake session")
     detector.side_effect = ValueError("invalid model")
-    with pytest.raises(SpeechError):
-        speech.open_wake_detector()
+    with pytest.raises(SpeechError), speech.wake_session(tmp_path):
+        pytest.fail("the wake word model is no model")
 
 
 @pytest.mark.parametrize(
     ("engine", "extension", "factory"),
     [("pockettts", "npz", "PocketTTS"), ("bluetts", "json", "BlueTTS")],
 )
-def test_custom_voice_previews_use_cached_audio(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, engine: str, extension: str, factory: str
+def test_custom_voice_previews_use_cached_audio(  # ruff: ignore[too-many-positional-parameters] - three of them are the case
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    speech_maker: SpeechMaker,
+    engine: str,
+    extension: str,
+    factory: str,
 ) -> None:
     path = tmp_path / f"sample.{extension}"
     path.touch()
     audio = {engine: {"voices": {"sample": {"file": path}}}}
-    speech = Speech(Config.model_validate({"data_dir": tmp_path, "audio": audio}))
+    speech = speech_maker(Config.model_validate({"data_dir": tmp_path, "audio": audio}))
     synth = Mock()
-    synth.return_value.synthesize.return_value = LOUD
+    synth.return_value.pieces.return_value = [LOUD]
     monkeypatch.setattr(f"jarvis_host.{engine}.{factory}", synth)
     setting = f"{engine}:sample"
     with pytest.raises(SpeechError, match="previewed"):
@@ -948,7 +1029,7 @@ def test_custom_voice_previews_use_cached_audio(
     assert speech.preview_voice(setting) == wav
     synth.assert_called_once()
     assert synth.call_args.args[1] == path
-    synth.return_value.synthesize.assert_called_once()
-    synth.return_value.synthesize.return_value = QUIET[:0]
+    synth.return_value.pieces.assert_called_once()
+    synth.return_value.pieces.return_value = [QUIET[:0]]
     with pytest.raises(SpeechError, match="preview failed"):
-        Speech(speech.cfg).preview_voice(setting)
+        speech_maker(speech.cfg).preview_voice(setting)

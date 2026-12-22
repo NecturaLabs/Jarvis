@@ -80,7 +80,7 @@ def _profile(tmp_path: Path, age_s: float) -> tuple[Path, Path, Path]:
     folder.mkdir(parents=True)
     tone = (np.sin(np.arange(24_000) / 24_000 * 2 * np.pi * 220) * 8000).astype(np.int16)
     clip = folder / "reply-0123456789abcdef.wav"
-    clip.write_bytes(wav_bytes(tone, 24_000))
+    clip.write_bytes(wav_bytes(tone.tobytes(), 24_000))
     old = time.time() - age_s
     for item in (transcript, clip, folder):
         os.utime(item, (old, old))
@@ -199,7 +199,7 @@ def test_the_sweeper_forgets_recordings_nobody_sent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The person may never dictate again, so the next dictation is not what deletes them."""
-    samples = np.zeros(160, dtype=np.int16)
+    samples = bytes(320)
     folders = {}
     for name in ("quiet", "busy"):
         root = tmp_path / "profiles" / name

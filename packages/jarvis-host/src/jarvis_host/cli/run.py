@@ -162,6 +162,7 @@ def _restart_now(note: Path, stop: threading.Event) -> None:
 
 
 type Transcriber = Callable[[NDArray[np.int16]], str]
+type Clean = Callable[[NDArray[np.int16]], NDArray[np.int16]]  # turns the noise behind speech down
 
 
 def _pc_listening(
@@ -287,8 +288,22 @@ def _server_first(audio: config.AudioConfig, here: Heard) -> Heard:
     return heard
 
 
+def _noise_removal(cfg: config.Config) -> Clean | None:
+    """Return what turns the noise in a recording down, in the speech process when it is used."""
+    if cfg.audio.speech_process:
+        from jarvis_host.speechproc import remote  # ruff: ignore[import-outside-top-level] - loads numpy, which most commands never need
+
+        return remote.cleaner(remote.shared(cfg, "voice"))
+    from jarvis_host.audio.clean import for_hearing  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
+
+    return for_hearing(cfg.data_dir)
+
+
 def transcribers(
-    cfg: config.Config, hint: Callable[[], str], settings_file: str = "voxtype.toml"
+    cfg: config.Config,
+    hint: Callable[[], str],
+    settings_file: str = "voxtype.toml",
+    removal: Callable[[config.Config], Clean | None] = _noise_removal,
 ) -> tuple[Transcriber, Transcriber]:
     """Return the request transcriber (with the vocabulary hint) and the plain one (without).
 
@@ -297,14 +312,14 @@ def transcribers(
     written here to `settings_file` in Jarvis's config folder; the owner's Voxtype config is never
     touched. Voxtype rereads the file for each run, so a command trying another engine beside a
     running Jarvis writes its own. With `audio.clean_speech` the noise behind the speech is turned
-    down first; the recording itself stays as it was for whoever else keeps it.
+    down first, by what `removal` returns; the recording itself stays as it was for whoever else
+    keeps it.
     """
     from jarvis_host.audio import foreign_language  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
-    from jarvis_host.audio.clean import for_hearing  # ruff: ignore[import-outside-top-level] - as above
 
     audio = cfg.audio
     hear = _server_first(audio, _voxtype(audio, paths.config_dir() / settings_file))
-    clean = for_hearing(cfg.data_dir) if audio.clean_speech else None
+    clean = removal(cfg) if audio.clean_speech else None
 
     def heard(samples: NDArray[np.int16], primed: str) -> str:
         text = hear(samples if clean is None else clean(samples), primed)
@@ -336,7 +351,15 @@ def _never() -> bool:
     return False
 
 
-def _speech_synthesizer(cfg: config.Config) -> Callable[[str], tuple[bytes, int]]:
+def speech_synthesizer(
+    cfg: config.Config, *, starting: bool = False
+) -> Callable[[str], tuple[bytes, int]]:
+    """Return what speaks in the voice of `cfg`, loaded; `starting` waits for no speech process."""
+    language = PersonaStore(paths.persona_file()).language  # the language set_persona chose
+    if cfg.audio.speech_process:
+        from jarvis_host.speechproc import remote  # ruff: ignore[import-outside-top-level] - as below
+
+        return remote.synthesizer(cfg, language, load=not starting)
     from jarvis_host.audio import make_synthesizer  # ruff: ignore[import-outside-top-level] - audio is loaded only for speech
 
     return make_synthesizer(
@@ -344,7 +367,7 @@ def _speech_synthesizer(cfg: config.Config) -> Callable[[str], tuple[bytes, int]
         cfg.audio.synth_voice,
         cfg.audio.speech_speed,
         phoneme_map=cfg.audio.kokoro_phoneme_map,
-        language=PersonaStore(paths.persona_file()).language,  # the language set_persona chose
+        language=language,
         fallback_voice=cfg.audio.fallback_voice,
         bluetts=cfg.audio.bluetts,
         pockettts=cfg.audio.pockettts,
@@ -362,7 +385,7 @@ def _load_voice(
     from jarvis_host.rvc import RvcSpeech  # ruff: ignore[import-outside-top-level] - loads NumPy, only for speech
 
     new = voices.with_voice(running, chosen.setting)
-    synthesize = _speech_synthesizer(new)
+    synthesize = speech_synthesizer(new)
     converter = RvcSpeech.for_audio(new.audio)
     if converter is not None:
         try:
@@ -483,7 +506,7 @@ def _reload_speech(
     saved = config.load().audio
     target = _at_speed(running, saved.speech_speed)
     if saved.voice == active_voice:
-        synthesize = _speech_synthesizer(voices.with_voice(target, active_voice))
+        synthesize = speech_synthesizer(voices.with_voice(target, active_voice))
         speaker.set_synthesizer(synthesize, keep_converter=True)
         return active_voice
 
@@ -515,7 +538,7 @@ def _speaker(cfg: config.Config, recording: OutputRecorder | None = None) -> Spe
             livekit_wake(cfg),
             WAKE_NAME if cfg.audio.wake_engine == "azure" else None,
         )
-    synthesize = _speech_synthesizer(cfg)
+    synthesize = speech_synthesizer(cfg, starting=True)
     converter = RvcSpeech.for_audio(cfg.audio)
     if converter is not None:
         converter.warm()
@@ -547,6 +570,10 @@ def _acknowledgements(cfg: config.Config, speaker: Speaker) -> Acknowledgements:
     )
     if cfg.audio.acknowledge == "spoken":
         acknowledgements.refresh()
+        if cfg.audio.speech_process:
+            from jarvis_host.speechproc import remote  # ruff: ignore[import-outside-top-level] - as above
+
+            remote.shared(cfg, "voice").keep(ready=acknowledgements.retry)
     return acknowledgements
 
 

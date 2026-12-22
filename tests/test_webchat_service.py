@@ -20,12 +20,15 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import numpy as np
 import pytest
+from speech_paths import PATHS, Models, SpeechMaker, making
+from waiting import wait_until
 
 from jarvis.config import AudioConfig, Config, ModelConfig
 from jarvis.model import ModelStatus, StrataModel
 from jarvis.pictures import Picture
 from jarvis.transcript import SESSION_ID
 from jarvis_host.audio.speechserver import SpeechServer
+from jarvis_host.speechproc.bank import VoiceBank
 from jarvis_host.web.searxng import Searxng
 from jarvis_host.webchat import workspaces
 from jarvis_host.webchat.auth import GoogleAuth
@@ -87,18 +90,22 @@ def _records(folder: Path) -> list[dict[str, object]]:
     ]
 
 
+@pytest.fixture(params=PATHS)
+def speech_maker(request: pytest.FixtureRequest) -> Iterator[SpeechMaker]:
+    with making(request.param) as maker:
+        yield maker
+
+
 def _speech(cfg: Config | None = None) -> Speech:
     return Speech(
         cfg or Config(),
-        transcribe=lambda _samples: "play something calm",
-        speaker=lambda setting, text: (
-            wav_bytes(np.zeros(2400, np.int16), 24_000) + f"{setting}|{text}".encode()
-        ),
+        engine=Models(lambda _samples: "play something calm").engine(cfg or Config()),
+        speaker=lambda setting, text: wav_bytes(bytes(4800), 24_000) + f"{setting}|{text}".encode(),
     )
 
 
 def _recording(seconds: float = 1.0, rate: int = 16_000) -> bytes:
-    return wav_bytes(np.zeros(int(seconds * rate), np.int16), rate)
+    return wav_bytes(bytes(2 * int(seconds * rate)), rate)
 
 
 # --- the line --------------------------------------------------------------------------------
@@ -248,12 +255,13 @@ def test_a_chat_saved_before_sessions_gets_one_and_unknown_chats_none(tmp_path: 
 
 
 def test_recordings_must_be_short_16_khz_mono_wav() -> None:
-    assert len(read_wav(_recording())) == 16_000
+    assert len(read_wav(_recording())) == 2 * 16_000
     for bad in (
         _recording(0.1),
         _recording(301),
         _recording(1, 8_000),
-        wav_bytes(np.zeros((16_000, 2), np.int16), 16_000)[:44] + b"\0" * 10,
+        _recording(1)[:-1],  # cut in the middle of its last sample
+        wav_bytes(bytes(64_000), 16_000)[:44] + b"\0" * 10,
         b"RIFF not a wave",
     ):
         with pytest.raises(ValueError):  # ruff: ignore[pytest-raises-too-broad] - the one error a bad recording raises
@@ -2965,12 +2973,17 @@ def test_profile_change_accepts_4000_char_personality_and_keeps_jarvis_name(
     [(True, False, "available"), (False, True, "degraded"), (False, False, "unavailable")],
 )
 def test_speech_to_text_is_degraded_without_its_server(
-    monkeypatch: pytest.MonkeyPatch, *, answers: bool, here: bool, state: str
+    monkeypatch: pytest.MonkeyPatch,
+    speech_maker: SpeechMaker,
+    *,
+    answers: bool,
+    here: bool,
+    state: str,
 ) -> None:
     monkeypatch.setattr(SpeechServer, "answers", lambda _self: answers)
     monkeypatch.setattr("shutil.which", lambda _name: "/usr/bin/voxtype" if here else None)
     cfg = Config(audio=AudioConfig(speech_server="http://100.64.0.1:8178"))
-    assert Speech(cfg).hearing() == state
+    assert speech_maker(cfg).hearing() == state
 
 
 @pytest.mark.parametrize(
@@ -3041,7 +3054,6 @@ def _send_spoken(tmp_path: Path, **options: object) -> tuple[list[dict[str, obje
 
     speech = Speech(
         Config(),
-        transcribe=lambda _s: "hello",
         speaker=lambda _v, piece: spoken_pieces.append(piece) or _recording(),
     )
     server = Server(
@@ -3186,11 +3198,13 @@ def test_stream_speaker_speaks_a_new_answer_from_its_start_and_keeps_only_it(
 
     class _Recorder(Speech):
         @override
-        def say_piece(self, root: Path, text: str) -> tuple[bytes, np.ndarray | None, int]:
-            del root
+        def say_piece(
+            self, root: Path, text: str, *, stopped: Callable[[], bool] | None = None
+        ) -> tuple[bytes, bytes | None, int]:
+            del root, stopped
             said.append(text)
             first.set()
-            pcm = np.full(len(text) * 10, len(said), dtype=np.int16)
+            pcm = np.full(len(text) * 10, len(said), dtype=np.int16).tobytes()
             return wav_bytes(pcm, 24000), pcm, 24000
 
         @override
@@ -3216,7 +3230,6 @@ def test_stream_speaker_speaks_a_new_answer_from_its_start_and_keeps_only_it(
 
 
 def test_stream_speaker_handles_fences_clauses_caching_errors_and_abort(tmp_path: Path) -> None:
-    import numpy as np  # ruff: ignore[import-outside-top-level]
 
     from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
     from jarvis_host.webchat.speech import (  # ruff: ignore[import-outside-top-level]
@@ -3228,14 +3241,16 @@ def test_stream_speaker_handles_fences_clauses_caching_errors_and_abort(tmp_path
     root.mkdir()
     session = new_session_id()
     emitted: list[tuple[int, bytes]] = []
-    pcm_chunk = np.zeros(240, dtype=np.int16)
+    pcm_chunk = bytes(480)
 
     from typing import override  # ruff: ignore[import-outside-top-level]
 
     class _PcmSpeech(Speech):
         @override
-        def say_piece(self, root: Path, text: str) -> tuple[bytes, np.ndarray | None, int]:
-            del root, text
+        def say_piece(
+            self, root: Path, text: str, *, stopped: Callable[[], bool] | None = None
+        ) -> tuple[bytes, bytes | None, int]:
+            del root, text, stopped
             return wav_bytes(pcm_chunk, 24000), pcm_chunk, 24000
 
     speech = _PcmSpeech(Config())
@@ -3265,8 +3280,10 @@ def test_stream_speaker_handles_fences_clauses_caching_errors_and_abort(tmp_path
     # Error in say_piece stops cleanly without raising.
     class _FailingSpeech(Speech):
         @override
-        def say_piece(self, root: Path, text: str) -> tuple[bytes, np.ndarray | None, int]:
-            del root, text
+        def say_piece(
+            self, root: Path, text: str, *, stopped: Callable[[], bool] | None = None
+        ) -> tuple[bytes, bytes | None, int]:
+            del root, text, stopped
             raise SpeechError
 
     err_speaker = StreamSpeaker(
@@ -3287,10 +3304,10 @@ def test_stream_speaker_handles_fences_clauses_caching_errors_and_abort(tmp_path
     assert Speech(Config(), speaker=lambda _v, _t: b"x").warm() is None
 
 
-def test_speech_warm_mixed_rates_and_reply_abort(tmp_path: Path) -> None:
-    from typing import Any, override  # ruff: ignore[import-outside-top-level]
-
-    import numpy as np  # ruff: ignore[import-outside-top-level]
+def test_speech_warm_mixed_rates_and_reply_abort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, speech_maker: SpeechMaker
+) -> None:
+    from typing import override  # ruff: ignore[import-outside-top-level]
 
     from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
     from jarvis_host.webchat.speech import (  # ruff: ignore[import-outside-top-level]
@@ -3301,26 +3318,20 @@ def test_speech_warm_mixed_rates_and_reply_abort(tmp_path: Path) -> None:
     root = tmp_path / "profile"
     root.mkdir()
     session = new_session_id()
-    pcm_chunk = np.zeros(240, dtype=np.int16)
+    pcm_chunk = bytes(480)
 
     (tmp_path / "voices" / "kokoro").mkdir(parents=True)
     (tmp_path / "voices" / "bluetts").mkdir(parents=True)
     warmed: list[str] = []
 
-    class _WarmSpeech(Speech):
-        @override
-        def _kokoro(self, setting: str) -> Any:
-            warmed.append(setting)
-            return object()
+    def load(_self: object, _cfg: object, setting: str, *_args: object) -> object:
+        warmed.append(setting)
+        return object()
 
-        @override
-        def _bluetts(self, setting: str) -> Any:
-            warmed.append(setting)
-            return object()
-
-    warm_thread = _WarmSpeech(Config(data_dir=tmp_path)).warm()
+    monkeypatch.setattr(VoiceBank, "get", load)
+    warm_thread = speech_maker(Config(data_dir=tmp_path)).warm()
     assert warm_thread is not None
-    warm_thread.join(5)
+    assert wait_until(lambda: len(warmed) == 2)
     assert any(v.startswith("kokoro:") for v in warmed)
     assert any(v.startswith("bluetts:") for v in warmed)
 
@@ -3331,8 +3342,10 @@ def test_speech_warm_mixed_rates_and_reply_abort(tmp_path: Path) -> None:
 
     class _MixedSpeech(Speech):
         @override
-        def say_piece(self, root: Path, text: str) -> tuple[bytes, np.ndarray | None, int]:
-            del root, text
+        def say_piece(
+            self, root: Path, text: str, *, stopped: Callable[[], bool] | None = None
+        ) -> tuple[bytes, bytes | None, int]:
+            del root, text, stopped
             rate = next(rates, 24000)
             return wav_bytes(pcm_chunk, rate), pcm_chunk, rate
 
@@ -3372,59 +3385,48 @@ def test_speech_warm_mixed_rates_and_reply_abort(tmp_path: Path) -> None:
     assert "stopped" in events_out
 
 
-def test_speech_say_piece_uses_kokoro_and_bluetts_direct_synthesis(tmp_path: Path) -> None:
-    from typing import Any, override  # ruff: ignore[import-outside-top-level]
-
-    import numpy as np  # ruff: ignore[import-outside-top-level]
-
+def test_speech_say_piece_uses_kokoro_and_bluetts_direct_synthesis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, speech_maker: SpeechMaker
+) -> None:
     from jarvis_host.webchat.speech import SpeechError  # ruff: ignore[import-outside-top-level]
 
     root = tmp_path / "profile"
     root.mkdir()
-    pcm_chunk = np.zeros(240, dtype=np.int16)
+    out = [np.arange(240, dtype=np.int16)]
 
     class _Voice:
-        def __init__(self, out: np.ndarray) -> None:
-            self._out = out
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
 
-        def synthesize(self, _text: str) -> np.ndarray:
-            return self._out
+        @staticmethod
+        def pieces(_text: str, _between: object) -> Iterator[np.ndarray]:
+            yield from out
 
-    class _EngineSpeech(Speech):
-        def __init__(self, cfg: Config, out: np.ndarray) -> None:
-            super().__init__(cfg)
-            self._out = out
-
-        @override
-        def _kokoro(self, setting: str) -> Any:
-            del setting
-            return _Voice(self._out)
-
-        @override
-        def _bluetts(self, setting: str) -> Any:
-            del setting
-            return _Voice(self._out)
-
-    cfg = Config(data_dir=tmp_path)
-    wav, pcm, rate = _EngineSpeech(cfg, pcm_chunk).say_piece(root, "Hello world.")
+    monkeypatch.setattr("jarvis_host.kokoro.Kokoro", _Voice)
+    monkeypatch.setattr("jarvis_host.bluetts.BlueTTS", _Voice)
+    speech = speech_maker(Config(data_dir=tmp_path))
+    wav, pcm, rate = speech.say_piece(root, "Hello world.")
     assert wav.startswith(b"RIFF")
-    assert pcm is not None
+    assert pcm == out[0].tobytes()
     assert rate == 24000
 
+    out[:] = [np.zeros(0, dtype=np.int16)]
     with pytest.raises(SpeechError):
-        _EngineSpeech(cfg, np.zeros(0, dtype=np.int16)).say_piece(root, "Hello world.")
+        speech.say_piece(root, "Hello world.")
 
     from jarvis_host import voices  # ruff: ignore[import-outside-top-level]
     from jarvis_host.webchat.profile import change  # ruff: ignore[import-outside-top-level]
 
     change(root, {"name": "Jarvis", "personality": "", "voice": voices.BLUETTS_VOICES[0].setting})
-    wav_b, pcm_b, rate_b = _EngineSpeech(cfg, pcm_chunk).say_piece(root, "Hello world.")
+    out[:] = [np.arange(240, dtype=np.int16), np.arange(9, dtype=np.int16)]
+    wav_b, pcm_b, rate_b = speech.say_piece(root, "Hello world.")
     assert wav_b.startswith(b"RIFF")
-    assert pcm_b is not None
+    assert pcm_b == b"".join(piece.tobytes() for piece in out)
     assert rate_b == 44100
 
+    out[:] = []
     with pytest.raises(SpeechError):
-        _EngineSpeech(cfg, np.zeros(0, dtype=np.int16)).say_piece(root, "Hello world.")
+        speech.say_piece(root, "Hello world.")
 
 
 def test_archive_orphan_transcripts_hides_previously_deleted_chats(tmp_path: Path) -> None:
@@ -3603,19 +3605,21 @@ class _KeptSpeech(Speech):
         return True
 
     @override
-    def say_piece(self, root: Path, text: str) -> tuple[bytes, np.ndarray | None, int]:
-        del root
+    def say_piece(
+        self, root: Path, text: str, *, stopped: Callable[[], bool] | None = None
+    ) -> tuple[bytes, bytes | None, int]:
+        del root, stopped
         if self.release is not None:
             assert self.release.wait(10)
         self.pieces.append(text)
-        pcm = np.zeros(240, np.int16)
+        pcm = bytes(480)
         return wav_bytes(pcm, 24_000), pcm, 24_000
 
     @override
     def _synthesize(self, setting: str, text: str, *, fallback: str = "") -> bytes:
         del setting, fallback
         self.whole.append(text)
-        return wav_bytes(np.zeros(240, np.int16), 24_000)
+        return wav_bytes(bytes(480), 24_000)
 
 
 def test_a_reply_is_spoken_and_kept_as_it_streams_with_speak_off(tmp_path: Path) -> None:
@@ -3714,11 +3718,13 @@ class _GatedSpeech(_KeptSpeech):
         self.gates: list[threading.Event] = [threading.Event() for _ in range(8)]
 
     @override
-    def say_piece(self, root: Path, text: str) -> tuple[bytes, np.ndarray | None, int]:
-        del root
+    def say_piece(
+        self, root: Path, text: str, *, stopped: Callable[[], bool] | None = None
+    ) -> tuple[bytes, bytes | None, int]:
+        del root, stopped
         assert self.gates[len(self.pieces)].wait(10)
         self.pieces.append(text)
-        pcm = np.full(240, len(self.pieces), np.int16)
+        pcm = np.full(240, len(self.pieces), np.int16).tobytes()
         return wav_bytes(pcm, 24_000), pcm, 24_000
 
 

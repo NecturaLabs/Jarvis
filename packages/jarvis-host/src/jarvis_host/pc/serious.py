@@ -111,8 +111,8 @@ _JARVIS_REPORTS = frozenset({"status", "doctor", "help"})
 JARVIS_COMMANDS = frozenset({
     "acp", "archive", "migrate-paths", "webchat", "doctor", "forget", "help", "hush", "language",
     "logs", "memory", "model", "pause", "pc-audio", "plugins", "profile", "restart",
-    "resume", "run", "say", "setup", "speech-test", "speed", "spotify-login", "start", "status",
-    "stop", "tools", "uninstall", "unload", "update", "voice", "wake",
+    "resume", "run", "say", "setup", "speech", "speech-test", "speed", "spotify-login", "start",
+    "status", "stop", "tools", "uninstall", "unload", "update", "voice", "wake",
 })  # fmt: skip
 _JARVIS_STARTERS = frozenset({"uv", "uvx", "pipx", "python"})  # `uv run jarvisctl …`
 # Package runners: the subcommands after which any command starts (`poetry run sudo reboot`), and

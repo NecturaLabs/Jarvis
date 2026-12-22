@@ -23,8 +23,7 @@ from wsproto.events import BytesMessage, CloseConnection, Message, Ping, TextMes
 from wsproto.frame_protocol import CloseReason
 from wsproto.utilities import ProtocolError, generate_accept_token
 
-from jarvis_host.audio.stt import is_phantom
-from jarvis_host.voice.constants import TAIL_GAP_FRAMES
+from jarvis_host.audioerror import HearingError
 from jarvis_host.webchat.speech import MAX_HEARD_S, SpeechBusyError, SpeechError
 
 if TYPE_CHECKING:
@@ -33,8 +32,9 @@ if TYPE_CHECKING:
     from email.message import Message as Headers
     from pathlib import Path
 
-    from jarvis_host.webchat.dictation import Dictation
+    from jarvis_host.speechproc.base import Listening
     from jarvis_host.webchat.speech import Speech
+    from jarvis_host.webchat.wake_listen import WakeListener
 
 log = logging.getLogger(__name__)
 
@@ -216,7 +216,10 @@ def serve(
     if not (token := accept_token(headers)):
         return HTTPStatus.BAD_REQUEST, "Speech is sent here over a WebSocket."
     try:
-        with listener.speech.dictation(listener.root) as dictation, contextlib.suppress(GoneError):
+        with (
+            listener.speech.dictation(listener.root, request=listener.request) as dictation,
+            contextlib.suppress(GoneError),
+        ):
             _converse(Link(sock, token), dictation, listener)
     except SpeechBusyError:
         return HTTPStatus.TOO_MANY_REQUESTS, "Jarvis is already listening to you."
@@ -225,36 +228,53 @@ def serve(
     return None
 
 
-def _converse(link: Link, dictation: Dictation, listener: Listener) -> None:
-    speech, request = listener.speech, listener.request
-    dictation.skip = TAIL_GAP_FRAMES if request else 0
-    dictation.clean_pauses = request
+def _converse(link: Link, dictation: Listening, listener: Listener) -> None:
     link.send("ready")
-    shown = ""
-    for _ in _until_stopped(link, dictation, listener.alive):
-        if dictation.due and (words := dictation.listen()) and words != shown:
-            shown = words
-            link.send("words", text=words)
-        if request and dictation.ended(speech.cfg.audio):
-            break
     try:
-        words = dictation.finish()
-        if request and (not dictation.requested or is_phantom(words)):
-            words = ""
-        clip = (
-            speech.keep_pending(listener.root, dictation.samples(), words)
-            if words and listener.keep_pending
-            else ""
-        )
-    except (SpeechError, OSError) as exc:
-        log.warning("a dictation could not be finished: %s", type(exc).__name__)
-        link.send("error", error="Jarvis couldn't make out that recording.")
-    else:
-        link.send("final", text=words, clip=clip)
+        _follow(link, dictation, listener.alive)
+        finish(link, listener, dictation)
+    except HearingError as exc:
+        could_not_hear(link, exc)
     link.close()
 
 
-def _until_stopped(link: Link, dictation: Dictation, alive: Callable[[], bool]) -> Iterator[None]:
+def _follow(link: Link, dictation: Listening, alive: Callable[[], bool]) -> None:
+    """Send the words as they are heard, until the recording ends."""
+    shown = ""
+    for _ in _until_stopped(link, dictation, alive):
+        heard = dictation.hear()
+        if heard.words and heard.words != shown:
+            shown = heard.words
+            link.send("words", text=shown)
+        if heard.ended:
+            break
+
+
+def finish(link: Link, listener: Listener | WakeListener, dictation: Listening) -> None:
+    """Send the words of the whole recording, kept until its request is sent.
+
+    A recording that can't be made out, or kept, is told to the page (`could_not_hear`).
+    """
+    try:
+        words = dictation.finish()
+        clip = (
+            listener.speech.keep_pending(listener.root, dictation.recording(), words)
+            if words and listener.keep_pending
+            else ""
+        )
+    except (HearingError, OSError) as exc:
+        could_not_hear(link, exc)
+    else:
+        link.send("final", text=words, clip=clip)
+
+
+def could_not_hear(link: Link, why: Exception) -> None:
+    """Tell the page that nothing came of its recording."""
+    log.warning("a dictation could not be finished: %s", type(why).__name__)
+    link.send("error", error="Jarvis couldn't make out that recording.")
+
+
+def _until_stopped(link: Link, dictation: Listening, alive: Callable[[], bool]) -> Iterator[None]:
     """Yield after each piece of the conversation until the page stops or has said enough.
 
     Raises:

@@ -1942,6 +1942,25 @@ def test_setup_with_enable_clears_a_failed_state_before_starting_the_units(
     ]
 
 
+def test_setup_fails_when_only_the_speech_unit_is_not_taken(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _stub_subprocess(monkeypatch)
+    monkeypatch.setattr(cli_setup, "systemctl", lambda *_: 1)
+    run = engine_run_config(home)
+    install_engine(home / "data")
+    config.save(
+        config.Config(
+            strata=config.StrataConfig(vram_reserve_mib=12000),
+            audio=config.AudioConfig(speech_process=True),
+        )
+    )
+
+    assert main(["setup", "--run-config", str(run)]) == 1
+
+    assert ["systemctl", "--user", "daemon-reload"] in calls  # the rest of the setup is done
+
+
 def test_a_config_command_clears_a_failed_state_before_restarting_jarvis(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2587,7 +2606,7 @@ def test_the_spoken_voice_change_saves_only_after_the_new_voice_loads(
             swap,
             raising=False,
         )
-        monkeypatch.setattr(cli_run, "_speech_synthesizer", load)
+        monkeypatch.setattr(cli_run, "speech_synthesizer", load)
         operation = control.operation()
         args = validate_args(operation, {"voice": "bf_emma"})
         with request_scope(foreign=False, words="Use a gentle British voice"):
@@ -2976,7 +2995,7 @@ def test_voice_and_speed_replace_the_running_synthesis_without_restarting(
         (voice_control,) = run.voice_controls
         assert voice_control is not None
         monkeypatch.setattr(speaker, "set_synthesizer", swap, raising=False)
-        monkeypatch.setattr(cli_run, "_speech_synthesizer", load)
+        monkeypatch.setattr(cli_run, "speech_synthesizer", load)
         assert main(["speed", "1.5"]) == 0
         assert main(["voice", "bf_emma"]) == 0
         assert voice_control.setting() == "kokoro:bf_emma"

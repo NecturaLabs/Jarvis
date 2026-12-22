@@ -62,6 +62,10 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ## Threads and processes
 
+Threads in the `jarvisctl speech` process: the main one accepts connections, `jarvis-speech-conn` serves one each, and
+`jarvis-speech-beat` says every 5 s that a request is still worked on. All sleep while nobody asks. Its users run
+`jarvis-speech-keep`, which holds a connection open and has the voices loaded again after a restart.
+
 Threads in the `jarvisctl run` process:
 
 | Thread | Does |

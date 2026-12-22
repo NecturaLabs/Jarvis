@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from jarvis_host.speechproc import wire
 from jarvis_host.webchat import sandbox, usrview
 
 
@@ -100,6 +101,28 @@ def test_jarvis_in_a_browser_chat_sees_the_same_programs(
     at = command.index("--tmpfs")
     assert tuple(command[at : at + len(view)]) == view
     assert command.index("/usr") < at < command.index("/jarvis/src")
+
+
+def test_no_part_of_the_hosts_runtime_folder_is_in_a_browser_chat(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The speech process's socket and Jarvis's own are there, open to every program of the user.
+    monkeypatch.setattr(sandbox, "view", tuple)  # it shows parts of /usr alone, and is slow to make
+    command = sandbox.worker_command(tmp_path / "profile", tmp_path / "workspace")
+
+    runtime = wire.socket_path().parent
+    shared = [
+        Path(command[at + 1])
+        for at, word in enumerate(command)
+        if word in {"--bind", "--bind-try", "--ro-bind", "--ro-bind-try", "--dev-bind"}
+    ]
+    assert shared
+    for folder in shared:
+        assert not runtime.is_relative_to(folder)
+        assert not folder.is_relative_to(runtime)
+        assert not Path("/run/user").is_relative_to(folder)
+        assert not folder.is_relative_to("/run/user")
+    assert command[command.index("/run") - 1] == "--tmpfs"
 
 
 def test_an_update_that_renames_a_library_gets_a_new_view(

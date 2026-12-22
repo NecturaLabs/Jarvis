@@ -17,7 +17,7 @@ from jarvis_host.webchat.coldstore import start_sweeper
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.images import sweep
 from jarvis_host.webchat.profile import SpotifyLink
-from jarvis_host.webchat.sandbox import Limits, Sandbox
+from jarvis_host.webchat.sandbox import Limits, Sandbox, speech_wanted
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.services import ServiceMonitor
 from jarvis_host.webchat.speech import Speech, forget_unsent
@@ -329,13 +329,13 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
         ),
         usage=usage,
     )
-    if site.chat.speech is not None:
-        site.chat.speech.warm()
     try:
         listener: Server | TlsHttp3Server = (
             TlsHttp3Server(args.port, site, *tls_pair) if tls_pair else Server(args.port, site)
         )
-        with listener as server:
+        with speech_wanted(cfg), listener as server:
+            if site.chat.speech is not None:
+                site.chat.speech.warm()
             protocols = " (HTTP/3, HTTP/2, HTTP/1.1)" if tls_pair is not None else ""
             print(f"Jarvis Chat is listening at {site.origin}{protocols}", flush=True)
             drain_on_term(site, server)

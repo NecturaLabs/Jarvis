@@ -12,6 +12,7 @@ stops it when the turn is stopped. The worker checks the frames it gets back as 
 
 import base64
 import binascii
+import functools
 import json
 import logging
 import queue
@@ -35,6 +36,7 @@ from jarvis.operations import (
 from jarvis.pictures import Picture, PictureError, prepare
 from jarvis.policy import Origin
 from jarvis_host.media import watch
+from jarvis_host.speechproc import backend
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
@@ -308,6 +310,9 @@ def _host_watcher() -> watch.Watcher:
     """Return the server's watcher, which hears the sound with the owner's speech settings."""
     from jarvis import config  # ruff: ignore[import-outside-top-level] - only a watch needs the settings
 
+    cfg = config.load()
+    engine = functools.cache(lambda: backend.web_engine(cfg, keep=False))
+
     def refused(_: str) -> Path:
         msg = "the server watches only what the worker allowed."
         raise OperationRefusedError(msg)
@@ -318,7 +323,7 @@ def _host_watcher() -> watch.Watcher:
     return watch.Watcher(
         link_refused,
         refused,
-        watch.transcriber(config.load().audio),
+        lambda pcm, timeout_s: engine().hear_video(pcm, timeout_s),
         single=lambda _path: True,  # a workspace file's other name may be anywhere
     )
 

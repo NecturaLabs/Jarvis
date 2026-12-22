@@ -255,7 +255,8 @@ def test_models_stars_and_recordings_read_as_in_the_client_and_on_the_page() -> 
         page = html.unescape(artifact_view.render_markdown_html(text))
         assert page.strip() == f"<p>{shown}</p>"
     wav = json.loads((CONTRACTS / "cases/wav.json").read_text(encoding="utf-8"))
-    recording = speech.wav_bytes(np.array(wav["samples"], dtype=np.int16), wav["rate"])
+    samples = np.array(wav["samples"], dtype=np.int16)
+    recording = speech.wav_bytes(samples.tobytes(), wav["rate"])
     assert base64.b64encode(recording).decode() == wav["base64"]
 
 

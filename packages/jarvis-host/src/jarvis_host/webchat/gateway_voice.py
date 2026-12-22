@@ -146,7 +146,8 @@ class VoiceGateway:
         if path != SPEECH_ROUTE:
             return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "No such route.")
         speech = self.chat.speech
-        if speech is None or not speech.can_speak():
+        # A voice whose process restarts is asked: it comes back, or the answer is that it is down.
+        if speech is None or not (speech.can_speak() or speech.has_voice()):
             return workspace_api.Answer.error(
                 HTTPStatus.NOT_FOUND, "Speech synthesis is not available on this server."
             )

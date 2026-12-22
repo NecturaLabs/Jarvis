@@ -45,7 +45,6 @@ from jarvis_host.pc.shell import Ran
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-    from numpy.typing import NDArray
 
 URL = "https://video.example/watch?v=abc123"
 FACTS = {
@@ -195,10 +194,10 @@ def _watcher(
             swap(path)  # after the check, before the read
         return path
 
-    def transcribe(samples: NDArray[np.int16], timeout_s: float) -> str:
+    def transcribe(pcm: bytes, timeout_s: float) -> str:
         if heard is not None:
             heard.append(timeout_s)
-        return f"words for {len(samples) // SAMPLE_RATE} seconds"
+        return f"words for {len(pcm) // 2 // SAMPLE_RATE} seconds"
 
     made = Watcher(
         admit,
@@ -438,7 +437,7 @@ def test_the_sound_is_cut_at_its_quietest_moment_near_each_mark() -> None:
     hush = (PIECE_S - 2) * SAMPLE_RATE
     loud[hush : hush + SAMPLE_RATE // 5] = 0
 
-    cuts = pieces(loud)
+    cuts = pieces(watch.samples_of(loud.tobytes()))
 
     assert len(cuts) == 2
     end = cuts[0][1]
@@ -447,9 +446,9 @@ def test_the_sound_is_cut_at_its_quietest_moment_near_each_mark() -> None:
 
 
 def test_a_short_recording_is_one_piece() -> None:
-    samples = np.zeros(10 * SAMPLE_RATE, dtype=np.int16)
+    sound = watch.samples_of(bytes(2 * 10 * SAMPLE_RATE))
 
-    assert pieces(samples) == [(0, len(samples))]
+    assert pieces(sound) == [(0, 10 * SAMPLE_RATE)]
 
 
 def test_frames_are_spread_evenly_over_the_part() -> None:

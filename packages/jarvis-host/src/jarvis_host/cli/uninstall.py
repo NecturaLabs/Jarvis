@@ -23,13 +23,13 @@ from jarvis_host import installed, services, update
 from jarvis_host.cli.units import RUNNING, reset_failed, systemctl, unit_state
 from jarvis_host.pc.workspace import workspace_path
 from jarvis_host.plugins import PLUGINS_DIR
-from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT
+from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT
 
 if TYPE_CHECKING:
     import argparse
 
 # Stopped in this order: the timer before the update it starts, the voice before its model server.
-UNITS = (update.TIMER, update.JOB, JARVIS_UNIT, STRATA_UNIT)
+UNITS = (update.TIMER, update.JOB, JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT)
 # What Jarvis keeps in a model folder that is not its own (`data_dir` set to a shared folder):
 # the wake, VAD and voice files, plugins, the Azure helper, the singer and the speech test set.
 MODEL_ENTRIES = ("wake", "vad", "voices", PLUGINS_DIR, "azure-wake", "sing", "speech-test")

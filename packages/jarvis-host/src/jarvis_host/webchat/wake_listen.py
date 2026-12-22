@@ -19,14 +19,18 @@ from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Final, override
 
-import numpy as np
-
 from jarvis import contract
-from jarvis_host.audio.base import FRAME, RATE
-from jarvis_host.audio.stt import is_phantom
-from jarvis_host.voice.constants import TAIL_GAP_FRAMES
-from jarvis_host.webchat.listen import CHECK_S, MAX_TEXT, GoneError, Link, accept_token
-from jarvis_host.webchat.speech import MAX_HEARD_S, VAD_SETTINGS, SpeechBusyError, SpeechError
+from jarvis_host.audioerror import HearingError
+from jarvis_host.webchat.listen import (
+    CHECK_S,
+    MAX_TEXT,
+    GoneError,
+    Link,
+    accept_token,
+    could_not_hear,
+    finish,
+)
+from jarvis_host.webchat.speech import MAX_HEARD_S, RATE, VAD_SETTINGS, SpeechBusyError, SpeechError
 
 if TYPE_CHECKING:
     import socket
@@ -34,13 +38,12 @@ if TYPE_CHECKING:
     from email.message import Message as Headers
     from pathlib import Path
 
-    from jarvis_host.audio.wake import WakeWord
-    from jarvis_host.webchat.dictation import Dictation
+    from jarvis_host.speechproc.base import Listening, WakeEar
     from jarvis_host.webchat.speech import Speech
 
 log = logging.getLogger(__name__)
 
-FRAME_BYTES: Final = FRAME * 2  # 1280 int16 samples = 80 ms @ 16 kHz
+FRAME_BYTES: Final = 1280 * 2  # `audio.base.FRAME` int16 samples = 80 ms @ 16 kHz
 KEEPALIVE_S: Final = 30.0
 BURST_CAP_S: Final[int] = contract.LIMITS["wake_listen"]["burst_s"]
 BURST_CAP_BYTES: Final = BURST_CAP_S * RATE * 2
@@ -67,15 +70,25 @@ def serve(
         return HTTPStatus.BAD_REQUEST, "Wake-listen audio is sent here over a WebSocket."
     try:
         with (
-            listener.speech.wake_session(listener.root) as detector,
+            listener.speech.wake_session(listener.root) as ear,
             contextlib.suppress(GoneError),
         ):
-            _loop(_WakeLink(sock, token), detector, listener)
+            _listen(_WakeLink(sock, token), ear, listener)
     except SpeechBusyError:
         return HTTPStatus.TOO_MANY_REQUESTS, "Jarvis is already listening for a wake word."
     except SpeechError:
         return HTTPStatus.SERVICE_UNAVAILABLE, "Wake-word listening is not available here."
     return None
+
+
+def _listen(link: _WakeLink, ear: WakeEar, listener: WakeListener) -> None:
+    """Listen until the client leaves; when the detector fails for good, say so and end."""
+    try:
+        _loop(link, ear, listener)
+    except HearingError as exc:
+        log.warning("wake-word listening ended: %s", exc)
+        link.send("error", error="Jarvis stopped listening for its wake word.")
+        link.close("stopped listening")
 
 
 def _parse_control(text: str) -> str:
@@ -89,13 +102,6 @@ def _parse_control(text: str) -> str:
         return ""
     kind = data.get("type")
     return kind if isinstance(kind, str) else ""
-
-
-def _phrase_of(detector: WakeWord) -> str:
-    det = detector.take_detection()
-    if det is not None and det.model:
-        return det.model.replace("_", " ")
-    return "hey jarvis"
 
 
 def _check_session(link: Link, listener: WakeListener) -> None:
@@ -136,7 +142,7 @@ class _Burst:
         self.size = 0
         self.speaking = speaking
 
-    def feed(self, piece: bytes, detector: WakeWord) -> bytes | None:
+    def feed(self, piece: bytes, ear: WakeEar) -> bytes | None:
         if not self.speaking:
             return None
         self.size += len(piece)
@@ -144,13 +150,14 @@ class _Burst:
             self.buf.clear()
             return None
         self.buf.extend(piece)
-        while len(self.buf) >= FRAME_BYTES:
-            raw = bytes(self.buf[:FRAME_BYTES])
-            del self.buf[:FRAME_BYTES]
-            if detector.heard(np.frombuffer(raw, dtype="<i2")):
-                tail = bytes(self.buf)
-                self.clear()
-                return tail
+        whole = len(self.buf) // FRAME_BYTES * FRAME_BYTES
+        if not whole:
+            return None
+        if (frame := ear.heard(bytes(self.buf[:whole]))) is not None:
+            tail = bytes(self.buf[(frame + 1) * FRAME_BYTES :])
+            self.clear()
+            return tail
+        del self.buf[:whole]
         return None
 
 
@@ -166,7 +173,7 @@ def _control(link: Link, burst: _Burst, message: str) -> bool:
     return False
 
 
-def _loop(link: _WakeLink, detector: WakeWord, listener: WakeListener) -> None:
+def _loop(link: _WakeLink, ear: WakeEar, listener: WakeListener) -> None:
     """Alternate between `wake` scoring (in memory) and `dictate` (STT) on one socket.
 
     Raises:
@@ -195,9 +202,9 @@ def _loop(link: _WakeLink, detector: WakeWord, listener: WakeListener) -> None:
             if isinstance(piece, str):
                 if _control(link, burst, piece):
                     return
-            elif (tail := burst.feed(piece, detector)) is not None:
+            elif (tail := burst.feed(piece, ear)) is not None:
                 link.pending = pieces[index + 1 :]
-                link.send("wake", phrase=_phrase_of(detector))
+                link.send("wake", phrase=ear.phrase())
                 _dictate_turn(link, listener, tail)
                 heard_from = pinged = checked = time.monotonic()
                 link.send("ready", mode="wake", vad=dict(VAD_SETTINGS))
@@ -208,16 +215,18 @@ def _dictate_turn(link: Link, listener: WakeListener, initial_pcm: bytes) -> Non
     """Run one post-wake STT turn on the same socket, then return to wake-wait."""
     speech = listener.speech
     try:
-        with speech.dictation(listener.root) as dictation:
+        with speech.dictation(listener.root, request=True) as dictation:
             if _collect(link, listener, initial_pcm, dictation):
-                _finish(link, listener, dictation)
+                finish(link, listener, dictation)
+    except HearingError as exc:
+        could_not_hear(link, exc)
     except SpeechBusyError:
         link.send("error", error="Jarvis is already listening to you.")
     except SpeechError:
         link.send("error", error="Jarvis can't listen live here.")
 
 
-def _consume(link: Link, dictation: Dictation, pieces: list[bytes | str]) -> str:
+def _consume(link: Link, dictation: Listening, pieces: list[bytes | str]) -> str:
     for piece in pieces:
         if isinstance(piece, bytes):
             dictation.add(piece)
@@ -230,9 +239,7 @@ def _consume(link: Link, dictation: Dictation, pieces: list[bytes | str]) -> str
     return ""
 
 
-def _collect(link: Link, listener: WakeListener, initial_pcm: bytes, dictation: Dictation) -> bool:
-    dictation.skip = TAIL_GAP_FRAMES
-    dictation.clean_pauses = True
+def _collect(link: Link, listener: WakeListener, initial_pcm: bytes, dictation: Listening) -> bool:
     if initial_pcm:
         dictation.add(initial_pcm)
     shown = ""
@@ -255,27 +262,11 @@ def _collect(link: Link, listener: WakeListener, initial_pcm: bytes, dictation: 
             return False
         if command == "stop":
             break
-        if dictation.due and (words := dictation.listen()) and words != shown:
-            shown = words
-            link.send("words", text=words)
-        if dictation.ended(listener.speech.cfg.audio):
+        heard = dictation.hear()
+        if heard.words and heard.words != shown:
+            shown = heard.words
+            link.send("words", text=shown)
+        if heard.ended:
             break
 
     return True
-
-
-def _finish(link: Link, listener: WakeListener, dictation: Dictation) -> None:
-    try:
-        words = dictation.finish()
-        if not dictation.requested or is_phantom(words):
-            words = ""
-        clip = (
-            listener.speech.keep_pending(listener.root, dictation.samples(), words)
-            if (words and listener.keep_pending)
-            else ""
-        )
-    except (SpeechError, OSError) as exc:
-        log.warning("post-wake dictation could not finish: %s", type(exc).__name__)
-        link.send("error", error="Jarvis couldn't make out that recording.")
-    else:
-        link.send("final", text=words, clip=clip)

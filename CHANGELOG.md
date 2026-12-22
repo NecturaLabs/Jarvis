@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The voice service and Jarvis Web can share one copy of the speech models. Turn on `audio.speech_process`
+  and run `jarvisctl setup`: `jarvis-speech.service` then holds the voices, the noise removal and the web's
+  listening models. It is off by default.
 - The interactive CLI shows each tool call with its command, file or address and
   the start of the result. Edits show the changed lines. Ctrl+O shows the rest. Words
   Jarvis writes between calls now appear, and the task list stays under the
