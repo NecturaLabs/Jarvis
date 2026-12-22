@@ -1,6 +1,6 @@
 # ADR: An update brings built Rust programs, found by their sources and checked
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-12-22
 **Amends:** [ADR 0070](0070-the-web-server-moves-to-rust.md), [ADR 0019](0019-install-and-update.md)
 

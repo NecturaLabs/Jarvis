@@ -34,7 +34,7 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0023](0023-acp-front-end.md) | Serve Jarvis to coding apps over the Agent Client Protocol; consent stays Jarvis's own | accepted; amended by 0041 |
 | [0024](0024-owner-skills.md) | Read the owner's own skills from Jarvis's config folder | accepted |
 | [0025](0025-workspace-folder.md) | Give Jarvis a workspace folder it can always write in, where a new file needs no yes | accepted; amended by 0041 |
-| [0026](0026-ask-the-owner-never-consent.md) | Let the model put a choice to the owner in the chat, with a timer; an answer is never consent | accepted; amended by 0041; amended 2026-12-03: a marked question's answer carries the mark |
+| [0026](0026-ask-the-owner-never-consent.md) | Let the model put a choice to the owner in the chat, with a timer; an answer is never consent | accepted; amended by 0041; amended 2026-12-03: a marked question's answer carries the mark; amended 2026-12-22: `ask_owner` is gone |
 | [0027](0027-skill-plugins.md) | Use only the skills of plugins from Claude Code-format marketplaces, kept at their newest commit | accepted |
 | [0028](0028-voice-and-chat-as-two-channels.md) | Voice and chat as two cooperating channels: a spoken request is its own, and a typed tool hands the owner's words to the open chat | superseded by 0062 |
 | [0029](0029-refuse-a-load-that-does-not-fit.md) | Refuse to start or load the model when the memory available would be left below a margin | accepted |
@@ -85,4 +85,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0074](0074-one-log-format-for-every-program.md) | One log format for every program, without anybody's words | accepted |
 | [0075](0075-spotify-moves-to-rust.md) | Run each Spotify operation whole in Rust, on the login Python also uses | accepted |
 | [0076](0076-videos-move-to-rust.md) | Download and watch videos in Rust, with the sandbox and its proxy | accepted |
-| [0077](0077-builds-of-the-rust-programs.md) | Bring built Rust programs with an update, found by their sources and checked (amends 0070 and 0019) | proposed |
+| [0077](0077-builds-of-the-rust-programs.md) | Bring built Rust programs with an update, found by their sources and checked (amends 0070 and 0019) | accepted |

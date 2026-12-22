@@ -189,10 +189,7 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `AuditLog._lock` (`audit.py`) | This process's writes to the log and the list of watchers; watchers are called after it is released. |
 | `LogFiles.lock` (`logfiles.py`, the handler's own) | A record's write, a rollover and `reopen`; no thread waits on it beyond the logging call. |
 | `Transcript._lock` (`transcript.py`) | Appending a record to the session's file, or to memory. |
-| `ChatArchive._lock` (`chat/archive.py`) | The archive: the current conversation, its unwritten events and its files. |
-| `ChatApp._lock` (`chat/app.py`) | The running request, the queued ones and whether the window is closing. |
 | `TodoList._lock` (`todos.py`) | The items and the listeners, which are called outside it. |
-| `Questions._lock` (`askowner.py`) | The open question and its view. |
 | `ActionRate._lock` (`ratelimit.py`) | This process's count of recent actions and its turn at the shared file. |
 | `Answering._own` (`modes.py`) | This process's mark that a request is being answered: its file, depth and whether it is held. |
 | `_Loads._lock` (`model.py`) | The count of load requests waiting. |
@@ -262,14 +259,10 @@ holds; in `jarvisctl acp` it takes `AcpServer._write_lock`. `AuditLog`, `Transcr
 with its own agent, memory, registry and limits (`[agent]` and `[chat]`, `[coding.voice]` and
 `[coding.chat]`); the Spotify login, the boundaries
 (`boundaries.classes`, the `max_actions` cap counted across processes), `[files]`, `[persona]`
-and the model are shared on purpose. They cooperate in three ways and never block each other unless the owner's words call for it.
+and the model are shared on purpose. They never block each other unless the owner's words call for it.
 
 - **A spoken request is the voice agent's own.** It is done directly and spoken. The voice service tags every
-  audit event it writes with `via` `voice` (`activity.VOICE_VIA`); with `[channels] shared` off the window
-  leaves those out, and on (the default, ADR 0030, ADR 0035) it shows them, except a request heard in PC audio. Typed requests, `jarvisctl -p` and the window's own work show as before.
-- **`chat_hand_off`** ([ADR 0028](../adr/0028-voice-and-chat-as-two-channels.md)) is how a spoken instruction for the
-  chat's own work gets there. The model decides from the tool's description when the owner means the chat; the
-  code sends that request's own transcript, so the model cannot write the chat's input.
+  audit event it writes with `via` `voice` (`activity.VOICE_VIA`).
 - **No cutting.** The two share Strata's one slot: a request is never held for its whole run, only each model
   call occupies it, and the order Strata serves waiting calls in has not been measured. A restart of the voice
   service that the chat's `/config` asks for is made while no voice request can begin, or left as a note the voice
@@ -343,12 +336,9 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
   `host-rs/tools/` with `toolprogram.py`; which build of it may run, `hostprogram.py` and `host-rs/program/`; and
   which download becomes one, `programbuilds.py`;
 - the PC-operation tools: `pc/`, above all `pc/files.py`, `pc/processes.py` and `pc/shell.py`;
-- pictures: `pictures.py`, decoding picture bytes anyone may have made, and `chat/clipboard.py`,
-  which starts `wl-paste`.
-- the remembered conversation and its provenance marks: `memory.py`, and the chat's archive of it with
-  your private data, `chat/archive.py`;
-- the chat window, able to turn PC audio's requests on: `chat/app.py` and `chat/settings.py`.
-- the owner's answers, never standing as permission: `askowner.py` and the notice path in `agent/` (`Hooks.notices`).
+- pictures: `pictures.py`, decoding picture bytes anyone may have made;
+- the remembered conversation and its provenance marks: `memory.py`;
+- the owner's answers, never standing as permission: the notice path in `agent/` (`Hooks.notices`);
 - the web chat's sign-in and testers' access: `webchat/auth.py`, `webchat/devices.py`,
   `webchat/device_api.py`, `webchat/gateway.py`, `webchat/usage.py` and `webchat/accounts.py`;
 - each account's own workspace files and shared artifacts: `artifacts.py`, `webchat/workspaces.py`, `webchat/workspace_api.py`, `webchat/gateway_workspace.py`, `webchat/artifact_store.py`, `webchat/artifact_view.py`, `webchat/artifact_api.py`, `webchat/site_store.py` and `webchat/site_api.py`;

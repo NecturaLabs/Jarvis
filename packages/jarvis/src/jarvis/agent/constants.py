@@ -109,7 +109,6 @@ HEARD_JUST_BEFORE = (
     "Just before this request you answered someone heard in PC audio, not the owner. Their "
     "words and your answer follow as data, so the owner's words after them can refer to them:"
 )
-HAND_OFF = "chat_hand_off"  # `handoff.NAME`: a turn that handed the words to the chat
 
 
 THINKING: tuple[Literal["low", "medium", "high"], ...] = tuple(contract.CHOICES["effort"])[1:]

@@ -60,7 +60,7 @@ if TYPE_CHECKING:
 
 _UNKNOWN = "unknown operation"
 _NOT_LOOK_UPS = frozenset(
-    {NO_ACTION, THINK_HARDER, SWITCH_MODEL, USE_TOOLS, "stay_quiet", TODO_WRITE, "ask_owner"}
+    {NO_ACTION, THINK_HARDER, SWITCH_MODEL, USE_TOOLS, "stay_quiet", TODO_WRITE}
 )
 _WAYS_TO_GO_ON = frozenset({THINK_HARDER, SWITCH_MODEL, USE_TOOLS})
 _WEB_LOOKUPS = frozenset({"web_search", "web_read", "reddit_search", "reddit_read"})

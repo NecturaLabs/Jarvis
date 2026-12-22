@@ -24,7 +24,7 @@ Add `jarvis acp`, a front end to the agent `jarvis chat` already has.
   second model. No sound is made, and the tools that show a picture in the chat window are not offered,
   because the client has no place for them. The todo list (`todo_write`) is offered, and each change goes
   to the client whole as the session's plan (a `plan` session update, every task at medium priority); the
-  chat's picker (`ask_owner`) is not. While an answer is written, `Pace` sends a thought line
+  chat's picker (`ask_owner`, removed 2026-12-22) is not. While an answer is written, `Pace` sends a thought line
   (`agent_thought_chunk`) when the work changes and every 15 s meanwhile, such as "Thinking · about 1.2k
   tokens · 66 tok/s", so a long think never looks stalled; it never carries the thinking's words. Jarvis loads no MCP servers, so a session's `mcpServers` are
   ignored; its `cwd` names the project folder to the model (`Agent.set_folder`), wrapped as the client's

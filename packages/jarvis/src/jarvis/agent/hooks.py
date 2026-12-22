@@ -126,7 +126,7 @@ class Hooks:
     said over it wait to steer the request (`steering`), and says True for the latter; the model
     then goes on in the same request. `notices` returns, taken
     the same way, words that are not the owner's typed ones: what they picked among options the
-    model wrote, or that a question of the model's went unanswered (`ask_owner`). They join the
+    model wrote, or that a question of the model's went unanswered. They join the
     request as Jarvis's own notes, never as the owner's words. `condensed` gets one line
     saying the remembered conversation was condensed to make room, after the reply (a window
     shows it; a voice need not say it). With `play`, a sound an operation made (a song) is

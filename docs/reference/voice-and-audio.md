@@ -454,8 +454,7 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
    wake word to this request's, null for none) and `pc_echo`: `echo`, `none`, or `not_run` when the
    check failed and the request was kept as heard, with `pc_overlap` set since nothing cleared it.
    A request during which PC audio was muted holds only `pc_echo: muted`.
-   `pc_overlap` also reaches the request's operations (`Request.pc_overlap`): `chat_hand_off` refuses
-   such a request, so a missed echo is not passed to the chat as the owner's words. A request that is not the
+   `pc_overlap` also reaches the request's operations (`Request.pc_overlap`). A request that is not the
    owner's is wrapped as someone else's words and kept out of the history. While Jarvis asks
    first, a chat paste over 200 characters is wrapped as `<data origin="paste">` and marks the
    request as untrusted.

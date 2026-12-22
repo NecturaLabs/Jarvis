@@ -203,7 +203,7 @@ class ChatConfig(AgentConfig):
     thinking_tokens: int = Field(default=1024, ge=32, le=32768)
     thinking_raised_tokens: int = Field(default=4096, ge=32, le=32768)
     browser: bool = True
-    resume: bool = True  # open the chat on the conversation it had last time
+    resume: bool = True  # legacy: the old chat window's; old configs still load
     verbosity: Literal["replies", "steps", "everything"] = "steps"
     toolbar: bool = True  # the line of PC load, model and context under the input
     # Coding mode's footer names the repository the chat was opened in, its test count and
@@ -216,9 +216,8 @@ class ChatConfig(AgentConfig):
     # How replies are written: brief, as the request needs, or explained in full (the prompt).
     response_format: Literal["concise", "normal", "verbose"] = "concise"
     reply_text: Literal["animated", "instant"] = "animated"  # typed out, or each piece at once
-    # How long a question the model put to the owner (`ask_owner`) waits for an answer before it
-    # closes and the model goes on with the safest course that needs no answer, and how long a
-    # yes or no about an action waits before it is a no; 0 waits forever.
+    # How long a question or an approval the CLI puts to the user in a code editor (ACP) waits for
+    # an answer before it closes, an approval as a no; 0 waits forever.
     ask_timeout_s: float = Field(default=300.0, ge=0, le=86400)
     history_size: int = Field(default=1000, ge=0, le=100000)  # typed lines ↑ brings back
     # Chat conversations kept in the archive for /resume and reading back; 0 keeps none.
@@ -769,10 +768,10 @@ class ClockConfig(_Section):
 
 
 class ChannelsConfig(_Section):
-    """How the voice service and the chat window go together (ADR 0030, ADR 0035)."""
+    """The conversation the voice service keeps (ADR 0035)."""
 
-    # One session: the voice and the chat keep one conversation file, with no idle reset, and the
-    # chat window shows spoken requests and their replies. False keeps them apart (ADR 0028).
+    # One session, kept in a file with no idle reset, as once shared with the old chat window.
+    # False keeps it in memory only, and `agent.memory_idle_s` forgets it.
     shared: bool = True
     # Seconds the shared session may go unused before the turns that hold outside text (a page, a
     # search, a file) and a summary written from them are dropped, so their mark ends; the

@@ -160,30 +160,7 @@ def test_a_request_heard_in_pc_audio_is_never_written_to_the_shared_conversation
     assert [turn.request for turn in saved.turns] == ["hello"]
 
 
-def _hand_off() -> Operation:
-    return Operation(
-        "chat_hand_off",
-        "hand off",
-        {"type": "object", "properties": {}, "additionalProperties": False},
-        lambda _args: Result("Handed to the chat."),
-        side_effect=False,
-    )
-
-
-def test_the_voices_turn_that_handed_words_to_the_chat_is_not_kept_twice(tmp_path: Path) -> None:
-    path = tmp_path / "conversation.json"
-    model = ScriptedModel([call("chat_hand_off"), say("")])
-    voice = _agent(model, path, "voice", [_hand_off()])
-
-    voice.handle("write it up in the chat", NO)
-
-    saved = Conversation(100_000)
-    saved.load(path)
-    assert saved.turns == []
-
-
-@pytest.mark.parametrize("via", [VOICE_VIA, "chat"])
-def test_the_chats_saved_conversation_becomes_the_shared_one_once(via: str) -> None:
+def test_the_chats_saved_conversation_becomes_the_shared_one_once() -> None:
     chat_file = chat_memory_file()
     chat_file.parent.mkdir(parents=True, exist_ok=True)
     kept = Conversation(100_000, turns=[Turn("earlier", "Earlier reply.")])
@@ -191,7 +168,7 @@ def test_the_chats_saved_conversation_becomes_the_shared_one_once(via: str) -> N
     old = paths.shared_turns_file()
     old.write_text("{}\n", encoding="utf-8")
 
-    session = shared_turns(Config(), via, "s1")
+    session = shared_turns(Config(), VOICE_VIA)
 
     assert session is not None
     assert session.path == paths.conversation_file()
@@ -205,11 +182,15 @@ def _read(path: Path) -> list[Turn]:
     return conversation.turns
 
 
-def test_sharing_off_keeps_the_two_apart() -> None:
+def test_sharing_off_keeps_no_conversation_in_a_file() -> None:
     config = Config.model_validate({"channels": {"shared": False}})
 
-    assert shared_turns(config, VOICE_VIA, "") is None
-    assert shared_turns(config, "chat", "s1") is None
+    assert shared_turns(config, VOICE_VIA) is None
+
+
+@pytest.mark.parametrize("via", [None, "ask", "acp", "web", "speech-test"])
+def test_only_the_voice_service_holds_the_conversation_in_the_file(via: str | None) -> None:
+    assert shared_turns(Config(), via) is None
 
 
 def test_plain_words_drop_markdown_but_keep_the_words() -> None:
@@ -363,7 +344,7 @@ def test_the_chats_conversation_is_carried_over_privately_and_not_left_behind() 
     chat_file.parent.mkdir(parents=True, exist_ok=True)
     Conversation(100_000, turns=[Turn("earlier", "Earlier reply.")]).save(chat_file)
 
-    session = shared_turns(Config(), "chat", "s1")
+    session = shared_turns(Config(), VOICE_VIA)
 
     assert session is not None
     assert stat.S_IMODE(session.path.stat().st_mode) == 0o600
@@ -376,7 +357,7 @@ def test_an_agent_on_the_carried_over_conversation_remembers_it() -> None:
     chat_file = chat_memory_file()
     chat_file.parent.mkdir(parents=True, exist_ok=True)
     Conversation(100_000, turns=[Turn("my name is Sam", "Hi, Sam.")]).save(chat_file)
-    session = shared_turns(Config(), VOICE_VIA, "")
+    session = shared_turns(Config(), VOICE_VIA)
     assert session is not None
     model = ScriptedModel([say("Sam.")])
     agent = Agent(model, Registry([]), "system", AuditLog(None), {}, shared=session)
@@ -407,7 +388,7 @@ def test_the_old_turns_file_goes_even_when_the_chats_file_cannot_be_carried_over
     old = paths.shared_turns_file()
     old.write_text("{}\n", encoding="utf-8")
 
-    shared_turns(Config(), "chat", "s1")
+    shared_turns(Config(), VOICE_VIA)
 
     assert not old.exists()
 

@@ -47,8 +47,8 @@ from jarvis.toolgroups import USE_TOOLS
 from jarvis.transcript import Index, Transcript, TranscriptSearch
 from jarvis.web.guard import public_client
 from jarvis.web.page import PageReader
+from jarvis_host import modes as mode_state
 from jarvis_host import (
-    askowner,
     osskills,
     plugins,
     privacy,
@@ -58,10 +58,8 @@ from jarvis_host import (
     skills,
     voices,
 )
-from jarvis_host import modes as mode_state
 from jarvis_host.about import AboutOps
 from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
-from jarvis_host.askowner import Questions
 from jarvis_host.media import download, rustmedia
 from jarvis_host.notes import NotesStore
 from jarvis_host.owner import OwnerDetails
@@ -550,7 +548,6 @@ class Jarvis:
     pictures: bool = False
     watch: ScreenWatch | None = None  # the voice service's screen watches (`pc_watch`)
     todos: TodoList | None = None  # the chat's todo list, which its window shows
-    questions: Questions | None = None  # the chat's picker: its window answers and ticks it
 
 
 def voice_busy() -> bool:
@@ -887,7 +884,6 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
     off: Collection[str] = (),
     watching: ScreenWatch | None = None,
     todos: TodoList | None = None,
-    questions: Questions | None = None,
     additional: Sequence[Operation] = (),
     reported_model: str | None = None,
     web_turn: bool = False,
@@ -1014,7 +1010,6 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         *(
             [
                 todo_operation(todos or TodoList()),
-                askowner.operation(questions or Questions(config.chat.ask_timeout_s)),
                 *ArtifactOps.operations_for(files_boundary(config).workspace),
             ]
             if channel == "chat"
@@ -1049,7 +1044,6 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             online.reset,
             *((browsing.reset,) if browsing is not None else ()),
             *((todos.clear,) if todos is not None else ()),
-            *((questions.reset,) if questions is not None else ()),
             *((shell.reset,) if shell is not None else ()),
         ),
         leaves=tuple(op.reset for op in (shell, browsing if web_turn else None) if op),
@@ -1064,8 +1058,8 @@ def switches_itself(config: Config, channel: Channel) -> bool:
 # Operations offered only when their files or programs are installed (and the browser switched on),
 # known to `boundaries.classes` either way.
 INSTALLED_ONLY = frozenset({"read_skill", "os_skill", *browserops.NAMES})
-# ... and only while a setting or a window turns them on (`audio.listen_to_pc`, `tools = "routed"`;
-# an open chat) or in the voice service (the screen watches).
+# ... and only while a setting turns them on (`audio.listen_to_pc`, `tools = "routed"`) or in the
+# voice service (the screen watches).
 SETTING_ONLY = frozenset(
     {
         "pc_audio_listen",
@@ -1092,36 +1086,29 @@ CHANNEL_VIEWS: tuple[tuple[Channel, bool], ...] = (
 MAKES_SOUND = frozenset({"sing"})
 SOUNDLESS = frozenset({"ask", "speech-test", "acp"})
 # Chat-style callers: typed requests answered in writing, with the chat's limits.
-WRITTEN = frozenset({"chat", "acp", "web"})
+WRITTEN = frozenset({"acp", "web"})
 
 
-def shared_turns(config: Config, via: str | None, session: str) -> Session | None:
-    """Return the voice service's or a chat window's hold on the one conversation, if on.
+def shared_turns(config: Config, via: str | None) -> Session | None:
+    """Return the voice service's hold on the conversation it keeps in a file, if on.
 
-    Only those two share it (ADR 0035): `jarvisctl -p`, an ACP session and a speech test keep their
-    own conversation. A chat window without a session (a test) shares nothing. The first time,
-    the chat's saved conversation becomes the shared one, and the turns file the two used to copy
-    each other's requests through (ADR 0030) is removed.
+    `jarvisctl -p`, an ACP session and a speech test keep their own conversation (ADR 0035). The
+    first time, the conversation an earlier version's chat window saved becomes this one, and the
+    turns file the two used to copy each other's requests through (ADR 0030) is removed.
     """
     from jarvis_host.activity import VOICE_VIA  # ruff: ignore[import-outside-top-level] - a plain tool import loads no activity module
 
-    if not config.channels.shared:
-        return None
-    if via == VOICE_VIA:
-        channel: Literal["voice", "chat"] = "voice"
-    elif via == "chat" and session:
-        channel = "chat"
-    else:
+    if not config.channels.shared or via != VOICE_VIA:
         return None
     shared = Session(
-        paths.conversation_file(), channel, outside_idle_s=config.channels.outside_idle_s
+        paths.conversation_file(), "voice", outside_idle_s=config.channels.outside_idle_s
     )
     _start_shared_conversation(shared)
     return shared
 
 
 def _start_shared_conversation(session: Session) -> None:
-    """Carry the chat's saved conversation over once, and remove the old turns file."""
+    """Carry the old chat window's saved conversation over once, and remove the old turns file."""
     try:
         session.adopt(chat_memory_file())
     except (OSError, ValueError) as exc:
@@ -1136,11 +1123,11 @@ def _start_shared_conversation(session: Session) -> None:
             log.warning("the old turns file could not be removed: %s", exc)
 
 
-# Tools that show the owner a picture in the chat window, which `jarvisctl acp` has no place for.
+# Tools that show a picture in the browser chat, which `jarvisctl acp` has no place for.
 SHOWS_PICTURES = frozenset({"image_search", "show_image"})
-# Front ends that show the todo list: the chat's panel, an ACP client's plan (`jarvisctl acp`) and
-# the browser chat's list above the reply, which carries a long run.
-SHOWS_TODOS = frozenset({"chat", "acp", "web"})
+# Front ends that show the todo list: an ACP client's plan (`jarvisctl acp`) and the browser chat's
+# list above the reply, which carries a long run.
+SHOWS_TODOS = frozenset({"acp", "web"})
 # How Jarvis answers, not tools: never switched off.
 ALWAYS_OFFERED = frozenset({"no_action", "think_harder", "stay_quiet", USE_TOOLS})
 
@@ -1161,7 +1148,14 @@ def _spotify_ops(config: Config) -> SpotifyOps:
 
 def unknown_overrides(config: Config, spotify: list[Operation]) -> list[str]:
     """Return the names in `boundaries.classes` that no operation of either channel has."""
-    known = {"site_manage", "workspace_download", *INSTALLED_ONLY, *SETTING_ONLY, *CODING_ONLY}
+    known = {
+        "site_manage",
+        "workspace_download",
+        "ask_owner",  # legacy: a config that switched the old chat window's picker off still loads
+        *INSTALLED_ONLY,
+        *SETTING_ONLY,
+        *CODING_ONLY,
+    }
     for channel, coding in CHANNEL_VIEWS:
         registry = channel_registry(
             config, spotify, channel_limits(config, channel), channel, coding=coding
@@ -1176,7 +1170,7 @@ def chat_pictures() -> PictureCache:
 
 
 def chat_memory_file() -> Path:
-    """Return where the chat keeps its conversation between sessions."""
+    """Return where an earlier version's chat window kept its conversation."""
     return paths.chat_conversation_file()
 
 
@@ -1257,7 +1251,6 @@ def offered_registry(  # ruff: ignore[too-many-parameters] - what a mode offers;
     found: Found | None = None,
     watching: ScreenWatch | None = None,
     todos: TodoList | None = None,
-    questions: Questions | None = None,
     additional: Sequence[Operation] = (),
     reported_model: str | None = None,
     reloads: bool = True,
@@ -1265,19 +1258,17 @@ def offered_registry(  # ruff: ignore[too-many-parameters] - what a mode offers;
     """Return the operations an agent offers in a mode, without what is switched off.
 
     `config` is the mode's own (`mode_state.effective`). A tool switched off is not offered at all:
-    by `boundaries.classes`, by coding mode's `tools_off`, `sing` and `chat_hand_off` where the
-    caller cannot play a sound (`via`), the picture tools where it cannot show one (`jarvisctl
-    acp`), the picker (`ask_owner`) anywhere but in the chat window, the todo list (`todo_write`)
-    anywhere but there and in `jarvisctl acp` (`SHOWS_TODOS`), `media_download` where none could say
-    how it ended (`jarvisctl -p`, `jarvisctl acp`), and `switch_model` where the agent cannot
-    switch. `reloads` says whether its switch loads a model.
+    by `boundaries.classes`, by coding mode's `tools_off`, `sing` where the caller cannot play a
+    sound (`via`), the picture tools where it cannot show one (`jarvisctl acp`), the todo list
+    (`todo_write`) where nothing shows it (`SHOWS_TODOS`), `media_download` where none could say how
+    it ended (`jarvisctl -p`, `jarvisctl acp`), and `switch_model` where the agent cannot switch.
+    `reloads` says whether its switch loads a model.
     """
     off: set[str] = {
         *switched_off(config),
         *(config.coding.tools_off if coding else ()),
         *(MAKES_SOUND if via in SOUNDLESS else ()),
         *(SHOWS_PICTURES if via == "acp" else ()),
-        *(() if via == "chat" else {askowner.NAME}),  # the picker draws in the chat window
         *(() if via in SHOWS_TODOS else {TODO_NAME}),
         *({download.NAME} if via in download.NO_NOTICE else ()),
     }
@@ -1304,7 +1295,6 @@ def offered_registry(  # ruff: ignore[too-many-parameters] - what a mode offers;
         found=found,
         watching=watching,
         todos=todos,
-        questions=questions,
         additional=additional,
         reported_model=reported_model,
         web_turn=via == "web",
@@ -1446,7 +1436,6 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     elsewhere = via in {*WRITTEN, "ask"}  # the voice service says reminders; is one running?
     shared_profile = mode is not None and not mode_state.own_model(config)
     todos = TodoList() if via in SHOWS_TODOS else None  # both modes share them: one conversation
-    questions = Questions(config.chat.ask_timeout_s) if via == "chat" else None
     # Made before the agent, which is made below, after the operations.
     forgetter, transcripts = Forgetter(), TranscriptSearch.here()
     persona = PersonaStore(paths.persona_file())  # one style for every front end
@@ -1512,7 +1501,6 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             found=found,
             watching=watch,
             todos=todos,
-            questions=questions,
             additional=(*additional, *(coding_only if coding else ())),
             reported_model=reported_model,
             reloads=not own_mode,
@@ -1537,14 +1525,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         prompt += web_checks()
         return Setup(prompt, registry, limits, reads_pictures(cfg), client)
 
-    fresh = via == "chat" and not config.chat.resume  # a chat window that starts anew
-    if fresh:
-        chat_memory_file().unlink(missing_ok=True)
-    shared = shared_turns(config, via, session)
-    if shared is not None and fresh:
-        shared.path.unlink(missing_ok=True)  # one conversation: the voice starts anew with it
-    # Without sharing, the chat keeps its own conversation; an ACP session has its own.
-    remembered = chat_memory_file() if via == "chat" and shared is None else None
+    shared = shared_turns(config, via)
     switcher = (
         None
         if units is None
@@ -1587,7 +1568,6 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         notes=lambda: owner.note() + notes.note(),
         language=str if web_turn else persona.language,
         limits=normal.limits,
-        memory_file=remembered,
         pictures=normal.pictures,
         actions=action_rate(config),
         modes=agent_modes,
@@ -1617,5 +1597,4 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         normal.pictures,
         watch,
         todos,
-        questions,
     )

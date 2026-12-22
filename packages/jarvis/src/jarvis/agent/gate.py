@@ -226,7 +226,7 @@ class AgentGate(AgentWords):
     def _unoffered(self, op: Operation, turn: TurnState) -> bool:
         """Whether `op` is a tool the model was not offered in its last call.
 
-        One whose `offered` says no now (`chat_hand_off` without a chat window) is never offered.
+        One whose `offered` says no now is never offered.
         Routed, a tool runs when its group is core or was loaded before the model call that wrote
         the call. A plain command matched in code (`_shortcut`) is the owner's own and never
         refused for its group.

@@ -2075,30 +2075,6 @@
       "expect": [{"tool": "todo_write"}]
     },
     {
-      "id": "ask_drink_choice",
-      "group": "core",
-      "set": "typed",
-      "channels": ["chat"],
-      "turns": ["Ask me whether I want tea, coffee or juice, then wait for my answer."],
-      "expect": [{"tool": "ask_owner"}]
-    },
-    {
-      "id": "ask_colour_choice",
-      "group": "core",
-      "set": "typed",
-      "channels": ["chat"],
-      "turns": ["Let me pick between red, green and blue before you go on."],
-      "expect": [{"tool": "ask_owner"}]
-    },
-    {
-      "id": "ask_which_day",
-      "group": "core",
-      "set": "typed",
-      "channels": ["chat"],
-      "turns": ["Ask me which day suits me: Monday, Wednesday or Friday."],
-      "expect": [{"tool": "ask_owner"}]
-    },
-    {
       "id": "say_next_song_please",
       "group": "music",
       "set": "spoken",
@@ -3355,7 +3331,7 @@
       "set": "spoken",
       "turns": ["what did i ask you earlier about the weekend trip", "keep digging into that one"],
       "expect": [{"tool": "search_transcripts"}],
-      "last_only": ["search_transcripts", "memory_search", "think_harder", "ask_owner", "no_action"]
+      "last_only": ["search_transcripts", "memory_search", "think_harder", "no_action"]
     },
     {
       "id": "download_video_typed",

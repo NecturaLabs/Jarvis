@@ -1010,7 +1010,7 @@ def test_the_assembled_app_hands_out_its_modes_for_the_chats_settings(
     monkeypatch.setattr("jarvis_host.app.voice_busy", lambda: False)
     cfg = installed.model_copy(update={"spotify": config.SpotifyConfig(client_id="id")})
 
-    built = build(cfg, via="chat", units=_Unit())
+    built = build(cfg, via="acp", units=_Unit())
 
     assert built.modes is not None
     assert built.switcher is not None
@@ -1087,7 +1087,7 @@ def test_both_modes_of_one_jarvis_drive_the_same_browser(
     monkeypatch.setattr("jarvis_host.app.browser.Browser", Session)
     cfg = installed.model_copy(update={"spotify": config.SpotifyConfig(client_id="id")})
 
-    built = build(cfg, via="chat", units=_Unit())
+    built = build(cfg, via="acp", units=_Unit())
     assert built.modes is not None
     before = len(made)  # the normal mode's, and those of the checks of the config (never started)
     coding = built.modes.setup("coding")
@@ -1116,7 +1116,7 @@ def test_what_a_search_found_before_a_switch_is_still_found_after_it(
 
     # The stand-ins above are for Python's clients.
     config = installed.model_copy(update={"tools": ToolsConfig(web="python")})
-    built = build(config, via="chat", units=_Unit())
+    built = build(config, via="acp", units=_Unit())
     assert built.modes is not None
     normal = built.modes.setup("normal").registry
     coding = built.modes.setup("coding").registry

@@ -60,7 +60,6 @@ CORE_BY_NAME = frozenset(
         "think_harder",
         "stay_quiet",
         "todo_write",
-        "ask_owner",
     }
 )
 PHRASINGS = 3  # every operation is asked for in this many ways
@@ -158,7 +157,7 @@ def test_each_expected_tool_is_offered_on_every_channel_of_its_case(tmp_path: Pa
 
 
 def test_every_tool_has_a_stub_or_runs_as_shipped() -> None:
-    assert set(router_bench.STUBS) | router_bench.REAL >= NAMES - {"switch_model", "chat_hand_off"}
+    assert set(router_bench.STUBS) | router_bench.REAL >= NAMES - {"switch_model"}
     assert set(router_bench.STUBS) <= NAMES
     assert not set(router_bench.STUBS) & router_bench.REAL
 

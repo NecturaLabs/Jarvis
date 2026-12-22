@@ -388,7 +388,7 @@ def test_in_live_pc_audio_cannot_set_a_style_or_a_language_named_in_its_words(
     assert _outcomes(audit) == ["tool_failed" if granted else "tool_denied"]
 
 
-@pytest.mark.parametrize("via", [VOICE_VIA, "chat"])
+@pytest.mark.parametrize("via", [VOICE_VIA, "acp"])
 def test_in_the_sandbox_pc_audio_saves_memory_notes_and_a_persona_into_the_sandboxs_own_files(
     sandbox: None, monkeypatch: pytest.MonkeyPatch, via: str
 ) -> None:
@@ -420,7 +420,7 @@ def test_sandbox_memory_persona_and_notes_are_empty_at_first_and_lives_are_untou
     sandbox: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     del sandbox
-    jarvis = build(Config(), via="chat")
+    jarvis = build(Config(), via="acp")
     assert MemoryStore(paths.memory_file()).newest() == []
     assert not PersonaStore(paths.persona_file()).style()
     monkeypatch.setattr(
@@ -603,7 +603,7 @@ def test_with_the_sandbox_active_no_file_of_lives_is_opened_but_the_environment_
     _OPENED.clear()
     _WATCHED[:] = live
     try:
-        for via in (VOICE_VIA, "chat"):
+        for via in (VOICE_VIA, "acp"):
             jarvis = build(Config(), via=via)
             monkeypatch.setattr(
                 jarvis.agent,

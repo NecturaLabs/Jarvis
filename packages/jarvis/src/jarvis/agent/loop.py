@@ -156,8 +156,8 @@ class Agent(AgentSteps):
     ) -> str:
         """Answer one spoken request and return the reply.
 
-        With `spoken`, the words are the owner's spoken ones, handed over by the voice service
-        (`chat_hand_off`): the request is audited with that source. `noted` names the note that
+        With `spoken`, the words are the owner's spoken ones, handed over by another front end: the
+        request is audited with that source. `noted` names the note that
         starts the request when none ran, an answer to a question of the model's or that none
         came ("answer", "timed_out", "closed"): the words are shown to the model as Jarvis's
         own note and are none of the owner's own words (`Request.words`), but for `typed`, what
@@ -630,8 +630,6 @@ class Agent(AgentSteps):
                 self._save_memory()
             if closed.call is not None and any(t is closed.call for t in self._call.turns):
                 closed.call.reply = said
-        if kept is not None:
-            self._leave_hand_off(kept, turn)
         if self._forget_next:
             self._forget_next = False
             self.forget()  # asked for in this request: it is forgotten with the rest

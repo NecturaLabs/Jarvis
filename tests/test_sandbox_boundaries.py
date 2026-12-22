@@ -351,7 +351,7 @@ def test_read_jarvis_file_reads_nothing_of_lives_through_a_link_in_the_sandbox(
     live_file = paths.live_config_dir() / "config.toml"
     live_file.write_text('[persona]\nname = "LiveSecretName"\n', encoding="utf-8")
     paths.config_file().symlink_to(live_file)  # made after the process started
-    jarvis = build(Config(), via="chat")
+    jarvis = build(Config(), via="acp")
     model = ScriptedModel([call("read_jarvis_file", {"file": "config"}), say("Done.")])
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(jarvis.agent, "_model", model)
@@ -364,7 +364,7 @@ def test_read_jarvis_file_reads_nothing_of_lives_through_a_link_in_the_sandbox(
 def test_the_sandbox_reads_its_own_config_with_read_jarvis_file(sandbox: None) -> None:
     del sandbox
     paths.config_file().write_text('[persona]\nname = "BoxName"\n', encoding="utf-8")
-    jarvis = build(Config(), via="chat")
+    jarvis = build(Config(), via="acp")
     model = ScriptedModel([call("read_jarvis_file", {"file": "config"}), say("Done.")])
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(jarvis.agent, "_model", model)

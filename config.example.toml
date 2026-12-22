@@ -44,8 +44,8 @@ thinking_temperature = "model"  # a call that thinks: the model card's sampling;
 # How much one spoken request may do, and how much of the talk Jarvis remembers. reply_tokens caps
 # each answer the model writes; memory_tokens is the room the conversation may take of the model's
 # context (older turns are summarized to stay within it); memory_idle_s forgets it after that long
-# without a request (0: never), only with [channels] shared off: shared, the voice and the chat keep
-# one session that lasts until you clear it. memory_detail is what later requests keep of one:
+# without a request (0: never), only with [channels] shared off: shared, the voice keeps one session
+# that lasts until you clear it. memory_detail is what later requests keep of one:
 # "condensed" (its request, reply, actions and look-ups) or "full" (also its tool calls and results,
 # so a follow-up has the pages it read; the default). thinking is how hard the model thinks at the start of each request; it may
 # raise that itself for the rest of a request, up to thinking_max (set it equal to thinking to never
@@ -75,8 +75,7 @@ browser = false
 # the groups it needs (use_tools), so a call carries fewer tokens ([chat] takes it too).
 tools = "all"
 
-# The same for typed requests (Jarvis Web, ACP), with room for longer written work. resume opens the
-# chat on its last conversation (/clear starts a new one).
+# The same for typed requests (Jarvis Web, ACP), with room for longer written work.
 [chat]
 max_steps = 30
 max_lookups = 0
@@ -99,7 +98,6 @@ thinking_max = "high"
 thinking_raised_tokens = 4096
 browser = true
 tools = "all"
-resume = true
 verbosity = "steps"
 toolbar = true
 # Coding mode's footer: the repository the chat was opened in, its test count and its branch's CI
@@ -114,8 +112,8 @@ response_format = "concise"
 history_size = 1000
 # Chat conversations kept for /resume; 0 keeps none.
 archive_keep = 50
-# Seconds a question Jarvis puts to you (a picker) waits before it closes and Jarvis goes on with
-# what it judges best; 0 waits forever.
+# Seconds a question or an approval in a code editor (ACP) waits for your answer before it closes, an
+# approval as a no; 0 waits forever.
 ask_timeout_s = 300
 
 # How the jarvis-strata service runs the model; `jarvisctl setup` writes these into its profile.
@@ -324,11 +322,13 @@ reddit_comments = 6
 read_ahead = 2
 read_first = 0  # results a search reads when the call does not say (up to 3)
 
-# Which side runs the web tools and the Spotify operations: "rust" for the program built in host-rs/, with
-# Python where there is none, or "python" alone (docs/configuration.md). `program` names another build of it.
+# Which side runs the web tools, the Spotify operations and videos (`media`): "rust" for the program built in
+# host-rs/, with Python where there is none, or "python" alone (docs/configuration.md). `program` names another
+# build of it.
 [tools]
 web = "rust"
 spotify = "rust"
+media = "rust"
 program = ""
 
 # The headless browser (agent-browser, when it is on PATH): pages that need scripts, a search
