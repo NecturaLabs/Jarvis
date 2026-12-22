@@ -508,7 +508,7 @@ impl Looker<'_> {
         }
         may_begin(going, "window")?;
         if window.fullscreen && action == Action::Move {
-            return Ok(self.carry(window, target, &with));
+            return Ok(self.carry(window, target, &with, Until::after(CARRYING)));
         }
         if !self.desktop.run(&action.lua(&window.address, target)) {
             return Err(Failed::new(say("window", "not_taken", &with)).outside(""));
@@ -521,9 +521,14 @@ impl Looker<'_> {
     }
 
     /// Moves a fullscreen window: out of fullscreen, to its place, and fullscreen again there. Each step
-    /// is seen before the next, and one that is not ends it.
-    fn carry(&self, window: &Window, target: Option<&str>, with: &[(&str, &str)]) -> Changed {
-        let carrying = Until::after(CARRYING);
+    /// is seen before the next, and one that is not ends it. None is begun after `carrying`.
+    fn carry(
+        &self,
+        window: &Window,
+        target: Option<&str>,
+        with: &[(&str, &str)],
+        carrying: Until,
+    ) -> Changed {
         for (action, stays) in [
             (Action::FullscreenOff, "stays"),
             (Action::Move, "stays_small"),
@@ -578,4 +583,36 @@ fn capital(text: &str) -> String {
     let mut chars = text.chars();
     let first = chars.next().map(|c| c.to_ascii_uppercase());
     first.into_iter().chain(chars).collect()
+}
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
+mod tests {
+    use std::os::unix::net::UnixListener;
+
+    use super::*;
+
+    /// The PC may have slept since the first step, and the user may have done something else since.
+    #[test]
+    fn a_fullscreen_window_is_not_moved_on_after_its_time() {
+        let name = format!("jarvis-carry-{}", std::process::id());
+        let socket = std::env::temp_dir().join(name);
+        let hyprland = UnixListener::bind(&socket).unwrap();
+        hyprland.set_nonblocking(true).unwrap();
+        let window = serde_json::json!({"address": "0xa1", "mapped": true, "fullscreen": 2, "workspace": {"address": "1"}});
+        let window = Window::read(window.as_object().unwrap()).unwrap();
+        let setting = serde_json::from_str(r#"{"caller": null}"#).unwrap();
+        let looker = Looker {
+            setting: &setting,
+            programs: &Programs::new(&[]),
+            desktop: &Desktop {
+                socket: Some(&socket),
+            },
+        };
+        let said = looker.carry(&window, Some("3"), &[], Until::default());
+        let asked = hyprland.accept();
+        std::fs::remove_file(&socket).unwrap();
+        assert!(asked.is_err());
+        assert!(!said.ok && !said.acted, "{said:?}");
+    }
 }

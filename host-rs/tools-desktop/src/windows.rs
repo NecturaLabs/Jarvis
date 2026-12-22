@@ -57,7 +57,7 @@ impl Window {
 
     /// Nothing for one that cannot be acted on. Any other field that is missing takes a harmless value,
     /// so that a fullscreen window is never missed for an odd field.
-    fn read(client: &Object) -> Option<Self> {
+    pub fn read(client: &Object) -> Option<Self> {
         let text = |key: &str| client.get(key).and_then(Value::as_str).unwrap_or_default();
         let number = |key: &str| client.get(key).and_then(Value::as_i64);
         let flag = |key: &str| client.get(key) == Some(&Value::Bool(true));

@@ -424,6 +424,26 @@ fn a_game_is_moved_only_on_the_users_own_words() {
     }
 }
 
+/// A game can crash when what is around it changes.
+#[test]
+fn a_window_beside_a_game_is_neither_changed_nor_closed() {
+    let game = |place: &str| json!({"address": "0xb1", "mapped": true, "class": "x.exe", "workspace": {"address": place}, "fullscreen": 2});
+    for (place, may) in [("1", false), ("5", true)] {
+        let open = listed(&[window(&json!({})), game(place)]);
+        for (name, args) in [
+            ("check_window", moving("3")),
+            ("pc_window", moving("3")),
+            ("check_close", closing()),
+            ("pc_window_close", closing()),
+        ] {
+            let told = takes(&[listed(&[game(place)])]);
+            let (said, ran) = ask(name, args, &setting(), &open, told, false);
+            assert_eq!(said["failed"]["kind"] == "refused", !may, "{name} {said}");
+            assert_eq!(ran.is_empty(), !may || name.starts_with("check"), "{name}");
+        }
+    }
+}
+
 /// The user asked about another window than the one that has the address now.
 #[test]
 fn nothing_is_done_to_another_window_than_the_one_that_was_asked_about() {
