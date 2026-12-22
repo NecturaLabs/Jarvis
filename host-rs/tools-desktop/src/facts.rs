@@ -21,6 +21,12 @@ pub struct Facts {
     pub games: Games,
     /// What starts a program, before its own name.
     pub launch: Vec<String>,
+    /// What gives a web page to the user's browser, before the page's address.
+    pub page_launcher: Vec<String>,
+    /// Where a program opens when the user names no place.
+    pub default_workspace: String,
+    /// What starts the Steam client itself.
+    pub steam: Vec<String>,
     /// What Steam starts a game by, before the game's number.
     pub game_link: String,
     /// What shows between the windows of a workspace that is not on screen.
@@ -32,6 +38,7 @@ pub struct Facts {
 #[derive(Deserialize)]
 pub struct Limits {
     answer_s: f64,
+    start_s: f64,
     pub answer_bytes: u64,
     pub listed: usize,
     pub title: usize,
@@ -49,12 +56,45 @@ pub struct Limits {
     /// The most pixels of one side of a picture.
     pub side: u64,
     pub names: usize,
+    open_s: f64,
+    settle_s: f64,
+    poll_s: f64,
+    /// How alike a name must be to be offered, and to be taken for the one that was meant.
+    pub alike: f64,
+    pub sure: f64,
+    pub closest: usize,
+    /// How alike what the user said and a game's name must sound.
+    pub sounds_like: f64,
+    /// How much of what they said is compared, the newest.
+    pub heard: usize,
+    /// The fewest letters of a name that is told by its sound.
+    pub letters: usize,
+    pub site: usize,
 }
 
 impl Limits {
     /// How long Hyprland has for each step of an answer.
     pub fn answer(&self) -> Duration {
         seconds(self.answer_s)
+    }
+
+    /// How long Hyprland has to say that it started something.
+    pub fn start(&self) -> Duration {
+        seconds(self.start_s)
+    }
+
+    /// How long a program has to show a window.
+    pub fn open(&self) -> Duration {
+        seconds(self.open_s)
+    }
+
+    /// How long until its windows are looked at again: some programs replace the first one.
+    pub fn settle(&self) -> Duration {
+        seconds(self.settle_s)
+    }
+
+    pub fn poll(&self) -> Duration {
+        seconds(self.poll_s)
     }
 }
 

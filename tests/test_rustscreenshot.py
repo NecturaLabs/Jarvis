@@ -134,7 +134,9 @@ def test_the_program_is_told_whose_request_it_is(
     with request_scope(**who):
         _shots(script, tmp_path).screenshot({"of": "screen"})
 
-    caller = {"foreign": False, "delegated": False, "sandboxed": False, "noted": ""}
+    caller = dict.fromkeys(("foreign", "delegated", "sandboxed", "scheduled"), False) | {
+        "noted": ""
+    }
     told = script.told[-1]["setting"]["caller"]
     assert told == {**caller, **{key: value for key, value in who.items() if key in caller}}
 

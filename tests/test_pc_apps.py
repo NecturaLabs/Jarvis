@@ -457,17 +457,19 @@ def test_a_fullscreen_client_with_odd_fields_is_still_seen(monkeypatch: pytest.M
 
 def test_a_stray_is_never_moved_onto_a_workspace_that_turned_fullscreen() -> None:
     fake = FakeHyprland(opens_on="5", shown={"1"})
-    ops = _ops(fake)
-    mine = ops._mine(ops._resolve("spotify")[1])  # the matcher under test
-    fake.open = [
-        Placed("0xs", "5", "Spotify", "Spotify"),
-        Placed("0xg", "4", "a_game", "A game", fullscreen=True),  # came fullscreen meanwhile
-    ]
+    started = fake.run
 
-    strays = ops._gather(mine, "4")  # the mover under test
+    def beside_a_game(lua: str) -> bool:
+        fake.open.append(Placed("0xg", "4", "a_game", "A game", fullscreen=True))  # meanwhile
+        return started(lua)
 
-    assert strays == [Placed("0xs", "5", "Spotify", "Spotify")]
-    assert fake.ran == []
+    fake.run = beside_a_game
+    result = _opened(_ops(fake), "4")
+
+    assert not result.ok
+    assert "stayed on workspace 5, not on workspace 4" in result.text
+    (only,) = fake.ran  # it was opened, and nothing was moved
+    assert only.startswith("hl.exec_cmd(")
 
 
 def test_an_unreadable_read_back_is_not_claimed_as_opened() -> None:
@@ -614,7 +616,7 @@ def test_a_hush_ends_the_wait_for_a_window() -> None:
     fake = FakeHyprland(opens_on=None)
     (op,) = _ops(fake, clock).operations()
 
-    with request_scope(foreign=False, cancelled=lambda: True):
+    with request_scope(foreign=False, cancelled=lambda: bool(fake.ran)):  # once it was started
         result = op.run(validate_args(op, {"app": "spotify", "where": "2"}))
 
     assert result.text.startswith("Uncertain: spotify was started, but the wait for its window")

@@ -27,6 +27,12 @@ pub fn cases<T: DeserializeOwned>() -> T {
     serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
 }
 
+/// A time from now, by the clock that also runs while the PC sleeps.
+pub fn later(seconds: f64) -> f64 {
+    let now = fs::read_to_string("/proc/uptime").unwrap();
+    now.split(' ').next().unwrap().parse::<f64>().unwrap() + seconds
+}
+
 /// A folder with the files of a case, removed at the end.
 pub struct Root(pub PathBuf);
 

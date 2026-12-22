@@ -29,8 +29,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
 - `jarvis-tools` can also list, read, search and write your files, within the same folders and with the same files kept
   shut. It is off by default: set `pc = "rust"` under `[tools]`.
-- `jarvis-tools` can also list the open windows, take screenshots, and find the installed programs and Steam games that
-  Jarvis can open. It is off by default: set `desktop = "rust"` under `[tools]`.
+- `jarvis-tools` can also list the open windows, take screenshots, and find and open your programs, Steam games and web
+  pages. It is off by default: set `desktop = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too) and the owner's pages. It passes the terminal client's model

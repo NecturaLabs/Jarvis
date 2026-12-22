@@ -938,6 +938,7 @@ name = "jarvis-tools-desktop"
 version = "0.1.0"
 dependencies = [
  "caseless",
+ "fancy-regex",
  "jarvis-system",
  "jarvis-tools-web",
  "png",
@@ -945,6 +946,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "unicode-normalization",
  "unicode-properties",
 ]
 

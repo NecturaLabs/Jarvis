@@ -13,6 +13,8 @@ pub enum Kind {
     Refused,
     /// Nobody wants it any more, and nothing was left behind.
     Stopped,
+    /// It may have been done.
+    Uncertain,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -42,6 +44,13 @@ impl Failed {
     pub fn stopped(text: impl Into<String>) -> Self {
         Self {
             kind: Kind::Stopped,
+            ..Self::new(text)
+        }
+    }
+
+    pub fn uncertain(text: impl Into<String>) -> Self {
+        Self {
+            kind: Kind::Uncertain,
             ..Self::new(text)
         }
     }

@@ -14,7 +14,7 @@ use std::{
 
 use jarvis_tools_web::text::{cut, is_space, one_line};
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     facts::{FACTS, expression},
@@ -30,7 +30,7 @@ const DEFAULTS: &str = "DEFAULT";
 static RUNNER: LazyLock<Regex> = LazyLock::new(|| expression(&FACTS.games.runner));
 
 /// How a program is started, and how its windows are known.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Program {
     pub command: Vec<String>,
     /// A regular expression for the class of its windows, whatever its capitals.

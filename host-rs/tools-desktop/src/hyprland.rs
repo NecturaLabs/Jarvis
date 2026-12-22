@@ -4,11 +4,14 @@
 //! sent at once, and closes the connection after its answer.
 
 use std::{
+    fmt::Write as _,
     io::{self, Read as _, Write as _},
     os::unix::net::UnixStream,
     path::Path,
+    time::Duration,
 };
 
+use jarvis_tools_web::text::is_printable;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with};
 use serde_json::{Map, Value};
 
@@ -29,17 +32,70 @@ pub fn listing(socket: Option<&Path>, request: &str) -> Option<Vec<Object>> {
     Some(objects.collect())
 }
 
+/// What became of a command line that Hyprland was told to start.
+pub enum Start {
+    Taken,
+    /// Nothing was started: it refused, or was never told.
+    Not,
+    /// It was told, and did not say.
+    Unknown,
+}
+
+/// Has Hyprland start a command line. It takes one whose program cannot be started, too.
+pub fn start(socket: Option<&Path>, command: &str) -> Start {
+    let request = format!("eval hl.exec_cmd({})", quoted(command));
+    let time = FACTS.limits.start();
+    let Some(Ok(stream)) = socket.map(|socket| tell(socket, &request, time)) else {
+        return Start::Not;
+    };
+    match read(&stream).as_deref().map(<[u8]>::trim_ascii) {
+        Ok(b"ok") => Start::Taken,
+        Ok(b"") | Err(_) => Start::Unknown,
+        Ok(_) => Start::Not,
+    }
+}
+
+/// Has Hyprland run one Lua statement, and says whether it took it. It takes one that moves a window that
+/// is gone.
+pub fn run(socket: Option<&Path>, lua: &str) -> bool {
+    let answer = socket.map(|socket| ask(socket, &format!("eval {lua}")));
+    answer.is_some_and(|answer| answer.is_ok_and(|answer| answer.trim_ascii() == b"ok"))
+}
+
+/// A text as Lua reads it, with every byte escaped that could end or bend it.
+pub fn quoted(text: &str) -> String {
+    let mut quoted = String::from('"');
+    for c in text.chars() {
+        if is_printable(c) && !matches!(c, '\\' | '"' | '\'') {
+            quoted.push(c);
+        } else {
+            let mut bytes = [0; 4];
+            for byte in c.encode_utf8(&mut bytes).bytes() {
+                let _ = write!(quoted, "\\{byte:03}");
+            }
+        }
+    }
+    quoted + "\""
+}
+
 fn ask(socket: &Path, request: &str) -> io::Result<Vec<u8>> {
-    let limits = &FACTS.limits;
+    read(&tell(socket, request, FACTS.limits.answer())?)
+}
+
+/// Sends a request. `time`: how long its answer may take.
+fn tell(socket: &Path, request: &str, time: Duration) -> io::Result<UnixStream> {
     let mut stream = reach(socket)?;
-    stream.set_read_timeout(Some(limits.answer()))?;
-    stream.set_write_timeout(Some(limits.answer()))?;
+    stream.set_read_timeout(Some(time))?;
+    stream.set_write_timeout(Some(FACTS.limits.answer()))?;
     stream.write_all(request.as_bytes())?;
+    Ok(stream)
+}
+
+fn read(stream: &UnixStream) -> io::Result<Vec<u8>> {
+    let most = FACTS.limits.answer_bytes;
     let mut answer = Vec::new();
-    stream
-        .take(limits.answer_bytes + 1)
-        .read_to_end(&mut answer)?;
-    if answer.len() as u64 > limits.answer_bytes {
+    stream.take(most + 1).read_to_end(&mut answer)?;
+    if answer.len() as u64 > most {
         return Err(io::ErrorKind::FileTooLarge.into());
     }
     Ok(answer)

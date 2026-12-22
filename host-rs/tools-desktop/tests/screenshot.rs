@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::{Root, call, cases, hyprland};
+use common::{Root, call, cases, hyprland, later};
 use jarvis_tools_desktop::picture::Picture;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -44,12 +44,6 @@ case $3 in -T | -o) name=$4 last=$5 ;; *) name=screen last=$3 ;; esac
 [ "$last" = - ] || exit 2
 exec /usr/bin/cat "${0%/*}/$name.png"
 "#;
-
-/// A time from now, by the clock that also runs while the PC sleeps.
-fn later(seconds: f64) -> f64 {
-    let now = fs::read_to_string("/proc/uptime").unwrap();
-    now.split(' ').next().unwrap().parse::<f64>().unwrap() + seconds
-}
 
 const SCREEN: &str = r#"[{"id": 0, "name": "DP-1", "width": 8, "height": 8, "x": 0, "y": 0, "scale": 1,
     "activeWorkspace": {"address": "1"}, "specialWorkspace": {"address": ""}}]"#;

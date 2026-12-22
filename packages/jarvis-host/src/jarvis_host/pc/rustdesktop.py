@@ -23,13 +23,16 @@ from jarvis import contract
 from jarvis.config import AppConfig
 from jarvis.operations import (
     OperationError,
+    OperationNudgeError,
     OperationRefusedError,
     OperationStoppedError,
+    Result,
     UncertainOutcomeError,
     current_request,
 )
 from jarvis.policy import Origin
 from jarvis_host.pc import hyprland
+from jarvis_host.pc.apps import STEAM_ONCE, AppOps, PageOps
 from jarvis_host.pc.desktopapps import application_dirs, installed_apps
 from jarvis_host.pc.screenshot import MAX_PICTURE_BYTES, ScreenshotOps, Taken
 from jarvis_host.pc.spawned import SPAWNS, CallerSpawns, WindowId
@@ -37,18 +40,27 @@ from jarvis_host.pc.steamgames import steam_games, steam_roots
 from jarvis_host.pc.windows import Seen, Win, WindowOps
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from jarvis.config_tools import ToolsConfig
+    from jarvis.operations import Request
     from jarvis.pictures import PictureCache
     from jarvis_host.toolprogram import ToolProgram
 
 LOG = logging.getLogger(__name__)
 SESSION: Final = "desktop"  # the program keeps nothing between two calls
-# How long a program that hangs is waited for. It has less than that for a picture, so that it says
-# by itself that one took too long.
-WITHIN_S: Final = {"pc_windows": 10.0, "installed_programs": 10.0, "pc_screenshot": 60.0}
+# How long a program that hangs is waited for. What leaves something behind has less than that to
+# begin it, so that the program says by itself that it is too late.
+WITHIN_S: Final = {
+    "pc_windows": 10.0,
+    "installed_programs": 10.0,
+    "pc_screenshot": 60.0,
+    "check_app": 10.0,
+    "open_app": 45.0,
+    "open_url": 20.0,
+}
 PICTURE_S: Final = 30.0
+BEGIN_S: Final = 10.0
 LOST: Final = "the tool program ended or hung after it was told to do it"
 # What the programs that take and copy a picture need to find the screen.
 SCREEN: Final = ("PATH", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "TMPDIR")
@@ -60,16 +72,18 @@ type _Identity = tuple[str, str, str, int]  # the fields of a `WindowId`
 class _Failed(BaseModel):
     """Why the program did not do it, and what it knew by then."""
 
-    kind: Literal["operation", "refused", "stopped"]
+    kind: Literal["operation", "refused", "stopped", "uncertain"]
     text: str
     note: str
     outside: bool  # `text` holds a program's own words
     open: list[_Identity] | None  # every window, when they were read before it failed
 
-    def error(self) -> OperationError | OperationStoppedError:
+    def error(self) -> OperationError | OperationStoppedError | UncertainOutcomeError:
         """Return the error that Python itself would have raised."""
         if self.kind == "stopped":
             return OperationStoppedError(self.text)
+        if self.kind == "uncertain":
+            return UncertainOutcomeError(self.text)
         kind = OperationRefusedError if self.kind == "refused" else OperationError
         origin = Origin.PROCESS if self.outside else Origin.TOOL_STATUS
         return kind(self.text, origin=origin, note=self.note)
@@ -101,8 +115,38 @@ class _Taken(BaseModel):
     open: list[_Identity] | None  # every window, when a listed one was taken
 
 
+class _Nudge(BaseModel):
+    text: str
+    note: str
+
+
+class _Checked(BaseModel):
+    """The program may be opened, once the model has read the nudge, if there is one."""
+
+    nudge: _Nudge | None
+
+
+class _Opened(BaseModel):
+    """What came of opening a program."""
+
+    text: str
+    note: str
+    spoken: str
+    ok: bool
+    outside: bool
+    opened: list[_Identity]  # its windows, seen where they belong
+    since: int  # when it was started, as `CallerSpawns.moment` tells it
+
+
+class _Handed(BaseModel):
+    text: str
+
+
 _WINDOWS: Final = TypeAdapter(_Windows)
 _TAKEN: Final = TypeAdapter(_Taken)
+_CHECKED: Final = TypeAdapter(_Checked)
+_OPENED: Final = TypeAdapter(_Opened)
+_HANDED: Final = TypeAdapter(_Handed)
 _PROGRAMS: Final = TypeAdapter(dict[str, AppConfig])
 
 
@@ -176,6 +220,11 @@ def _socket() -> str | None:
     return None if path is None else str(path)
 
 
+def _until(seconds: float) -> float:
+    """Return when that is, by the clock that also runs while the PC sleeps."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME) + seconds
+
+
 def _caller() -> dict[str, Any] | None:
     """Return whose request this is. The program refuses by itself what is not the owner's."""
     request = current_request()
@@ -186,6 +235,7 @@ def _caller() -> dict[str, Any] | None:
         "delegated": request.delegated,
         "sandboxed": request.sandboxed,
         "noted": request.noted,
+        "scheduled": request.scheduled,
     }
 
 
@@ -242,8 +292,7 @@ class RustScreenshots(ScreenshotOps):
             "folder": str(folder := self._folder.absolute()),
             "environment": {name: os.environ[name] for name in SCREEN if name in os.environ},
             "largest": MAX_PICTURE_BYTES,
-            # By the clock that also runs while the program is stopped or the PC sleeps.
-            "until": time.clock_gettime(time.CLOCK_BOOTTIME) + PICTURE_S,
+            "until": _until(PICTURE_S),
         }
         request = current_request()
         stopped = None if request is None else request.cancelled
@@ -289,6 +338,102 @@ def _picture(path: Path) -> bytes:
     return data
 
 
+class RustApps(AppOps):
+    """`open_app`, whose program the Rust program finds, starts and sees open.
+
+    Python keeps what PC audio opened, and which refusal a request had already.
+    """
+
+    def __init__(
+        self,
+        program: ToolProgram,
+        apps: Mapping[str, AppConfig],
+        *,
+        installed: Callable[[], Mapping[str, AppConfig]] | None = None,
+        spawns: CallerSpawns = SPAWNS,
+    ) -> None:
+        """Use `program`, which reads the installed programs itself; the rest is as for `AppOps`."""
+        super().__init__(apps, installed=installed, spawns=spawns)
+        self._program = program
+        self._with_installed = installed is not None
+
+    def _setting(self, request: Request) -> dict[str, Any]:
+        return {
+            "caller": _caller(),
+            "socket": _socket(),
+            "apps": {name: app.model_dump() for name, app in self.apps.items()},
+            "installed": self._with_installed,
+            "words": request.words,
+            **_folders(),
+        }
+
+    @override
+    def bind(self, args: dict[str, Any]) -> dict[str, Any]:
+        request = self.allowed()
+        found = _ask(self._program, "check_app", args, self._setting(request), _CHECKED)
+        if found is None:
+            return super().bind(args)
+        if isinstance(found, _Failed):
+            raise found.error()
+        if found.nudge is not None and request.refuse_once(STEAM_ONCE):
+            raise OperationNudgeError(found.nudge.text, note=found.nudge.note)
+        return args
+
+    @override
+    def open_app(self, args: dict[str, Any]) -> Result:
+        request = self.allowed()
+        setting = {**self._setting(request), "until": _until(BEGIN_S)}
+        done = _act(self._program, "open_app", args, setting, _OPENED, stopped=request.cancelled)
+        if done is None:
+            return super().open_app(args)
+        if isinstance(done, _Failed):
+            raise done.error()
+        if request.foreign:
+            for window in itertools.starmap(WindowId, done.opened):
+                self.spawns.add(window, since=done.since)
+        origin = Origin.PROCESS if done.outside else Origin.TOOL_STATUS
+        return Result(
+            done.text, origin, ok=done.ok, spoken=done.spoken, note=done.note, acted=not done.ok
+        )
+
+
+class RustPages(PageOps):
+    """`open_url`, whose address the Rust program gives to the browser.
+
+    Python says which addresses may be opened; the program looks at the address once more.
+    """
+
+    def __init__(self, program: ToolProgram, address: Callable[[dict[str, Any]], str]) -> None:
+        """Use `program`; the rest is as for `PageOps`."""
+        super().__init__(address)
+        self._program = program
+
+    @override
+    def hand_over(self, url: str) -> str:
+        setting = {
+            "caller": _caller(),
+            "socket": _socket(),
+            "until": _until(BEGIN_S),
+            **_folders(),
+        }
+        request = current_request()
+        stopped = None if request is None else request.cancelled
+        done = _act(self._program, "open_url", {"url": url}, setting, _HANDED, stopped=stopped)
+        if done is None:
+            return super().hand_over(url)
+        if isinstance(done, _Failed):
+            raise done.error()
+        return done.text
+
+
+def _folders() -> dict[str, list[str]]:
+    """Return where installed programs and Steam's games are listed, for a call's setting."""
+    return {
+        "entries": [str(folder.absolute()) for folder in application_dirs()],
+        "steam": [str(root.absolute()) for root in steam_roots()],
+    }
+
+
 def _program(tools: ToolsConfig) -> ToolProgram | None:
     """Return the program when `[tools] desktop` chooses it."""
     if tools.desktop != "rust":
@@ -319,13 +464,26 @@ def installed_programs(tools: ToolsConfig) -> dict[str, AppConfig]:
 
     A desktop entry wins over a game of the same name: it is the shortcut the owner made for it.
     """
-    entries, steam = application_dirs(), steam_roots()
     if (program := _program(tools)) is not None:
-        setting = {
-            "entries": [str(folder.absolute()) for folder in entries],
-            "steam": [str(root.absolute()) for root in steam],
-        }
-        found = _ask(program, "installed_programs", {}, setting, _PROGRAMS)
+        found = _ask(program, "installed_programs", {}, _folders(), _PROGRAMS)
         if isinstance(found, dict):
             return found
-    return {**steam_games(steam), **installed_apps(entries)}
+    return {**steam_games(steam_roots()), **installed_apps(application_dirs())}
+
+
+def app_ops(
+    tools: ToolsConfig,
+    apps: Mapping[str, AppConfig],
+    installed: Callable[[], Mapping[str, AppConfig]] | None,
+) -> AppOps:
+    """Return `open_app` as `[tools] desktop` says."""
+    program = _program(tools)
+    if program is None:
+        return AppOps(apps, installed=installed)
+    return RustApps(program, apps, installed=installed)
+
+
+def page_ops(tools: ToolsConfig, address: Callable[[dict[str, Any]], str]) -> PageOps:
+    """Return `open_url` as `[tools] desktop` says."""
+    program = _program(tools)
+    return PageOps(address) if program is None else RustPages(program, address)

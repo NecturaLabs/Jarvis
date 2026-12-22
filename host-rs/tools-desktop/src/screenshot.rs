@@ -20,6 +20,7 @@ use crate::{
     caller::{Caller, may_act},
     facts::{FACTS, say},
     failed::Failed,
+    going::{Going, Over},
     picture::{Bad, Picture},
     run::{Environment, Limits, give, read},
     windows::{Desktop, Identity, Monitor, Window, at, still, workspace_of},
@@ -56,7 +57,7 @@ pub struct Setting {
     largest: u64,
     /// Until when something may be begun, long before nobody waits for the answer any more.
     #[serde(default)]
-    until: Until,
+    pub until: Until,
 }
 
 #[derive(Debug, Serialize)]
@@ -77,14 +78,14 @@ pub fn take(
     asked: &Asked,
     setting: &Setting,
     desktop: &Desktop,
-    is_stopped: &dyn Fn() -> bool,
+    going: &Going,
 ) -> Result<Taken, Failed> {
     may_act(setting.caller.as_ref(), &say("screenshot", "action", &[]))?;
     let mut open = None;
     let camera = Camera {
         setting,
         desktop,
-        is_stopped,
+        going,
     };
     match camera.taken(asked, &mut open) {
         Ok(taken) => Ok(Taken { open, ..taken }),
@@ -119,7 +120,7 @@ fn bad(why: Bad) -> Failed {
 struct Camera<'a> {
     setting: &'a Setting,
     desktop: &'a Desktop<'a>,
-    is_stopped: &'a dyn Fn() -> bool,
+    going: &'a Going<'a>,
 }
 
 fn read_picture(data: &[u8]) -> Result<Picture, Failed> {
@@ -145,17 +146,14 @@ impl Camera<'_> {
 
     /// Says whether something may still be begun.
     fn go_on(&self) -> Result<(), Failed> {
-        if (self.is_stopped)() {
-            return Err(stopped());
-        }
-        if self.setting.until.is_over() {
-            return Err(cannot("late"));
-        }
-        Ok(())
+        self.going.on().map_err(|over| match over {
+            Over::Stopped => stopped(),
+            Over::Late => cannot("late"),
+        })
     }
 
     fn copy(&self, data: Vec<u8>) -> bool {
-        let time = Duration::from_secs(FACTS.limits.copy_s).min(self.setting.until.left());
+        let time = Duration::from_secs(FACTS.limits.copy_s).min(self.going.left());
         let types = ["--type", "image/png"];
         give("wl-copy", &types, &self.setting.environment, data, time).unwrap_or(false)
     }
@@ -261,10 +259,10 @@ impl Camera<'_> {
     fn grim(&self, args: &[&str]) -> Result<Vec<u8>, Failed> {
         self.go_on()?;
         let own = Duration::from_secs(FACTS.limits.capture_s);
-        let left = self.setting.until.left();
+        let left = self.going.left();
         let limits = Limits {
             time: own.min(left),
-            is_stopped: self.is_stopped,
+            is_stopped: &|| self.going.is_stopped(),
             output: self.setting.largest,
         };
         let args = [&["-t", "png"], args, &["-"]].concat();

@@ -67,14 +67,19 @@ from jarvis_host.media import download, rustmedia
 from jarvis_host.notes import NotesStore
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc import hearing
-from jarvis_host.pc.apps import AppOps, PageOps
 from jarvis_host.pc.coding_shell import CodingShell
 from jarvis_host.pc.files import MAX_CONTENT, Boundary
 from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
 from jarvis_host.pc.media import MediaOps
 from jarvis_host.pc.power import PowerOps
 from jarvis_host.pc.processes import ProcessOps
-from jarvis_host.pc.rustdesktop import installed_programs, screenshot_ops, window_ops
+from jarvis_host.pc.rustdesktop import (
+    app_ops,
+    installed_programs,
+    page_ops,
+    screenshot_ops,
+    window_ops,
+)
 from jarvis_host.pc.rustfiles import file_ops
 from jarvis_host.pc.screenshot import save_folder
 from jarvis_host.pc.shell import ShellOps
@@ -737,7 +742,8 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
             config.tools, windows, save_folder(home or Path.home(), os.environ), shown
         ).operations(),
         *([] if watching is None else watching.operations()),
-        *AppOps(
+        *app_ops(
+            config.tools,
             config.apps.programs,
             installed=(
                 functools.partial(installed_programs, config.tools)
@@ -745,7 +751,7 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
                 else None
             ),
         ).operations(),
-        *([] if address is None else PageOps(address).operations()),
+        *([] if address is None else page_ops(config.tools, address).operations()),
         *PowerOps().operations(),
         *ShellOps(
             config.shell,

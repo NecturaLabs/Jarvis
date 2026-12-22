@@ -15,9 +15,17 @@ pub struct Caller {
     sandboxed: bool,
     /// Which note began it, when no words of the user's did.
     noted: String,
+    /// It runs because a job fell due.
+    #[serde(default)]
+    scheduled: bool,
 }
 
 impl Caller {
+    /// Whether it was heard in what the PC plays.
+    pub fn is_foreign(&self) -> bool {
+        self.foreign
+    }
+
     fn is_users(&self) -> bool {
         (!self.foreign || self.sandboxed) && !matches!(&*self.noted, "timed_out" | "closed")
     }
@@ -31,7 +39,17 @@ impl Caller {
 /// Refuses `action` ("take a screenshot") to all but the user and those who may act for them. A call
 /// that does not say whose it is has none.
 pub fn may_act(caller: Option<&Caller>, action: &str) -> Result<(), Failed> {
-    if caller.is_some_and(Caller::may_act) {
+    only(caller.is_some_and(Caller::may_act), action)
+}
+
+/// Refuses `action` to all but the user, asking for it now.
+pub fn asked_now(caller: Option<&Caller>, action: &str) -> Result<(), Failed> {
+    let now = |caller: &Caller| caller.is_users() && !caller.scheduled;
+    only(caller.is_some_and(now), action)
+}
+
+fn only(may: bool, action: &str) -> Result<(), Failed> {
+    if may {
         return Ok(());
     }
     Err(Failed::refused(say("owner", "only", &[("action", action)])))

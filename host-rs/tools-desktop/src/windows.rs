@@ -1,16 +1,17 @@
 //! The open windows, as Hyprland lists them, and their list for the model.
 
-use std::{path::Path, sync::LazyLock};
+use std::{collections::BTreeSet, path::Path, sync::LazyLock};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
+    entries::Programs,
     facts::{FACTS, say, whole},
     failed::Failed,
     game,
-    hyprland::{Object, listing, workspace},
+    hyprland::{Object, Start, listing, run, start, workspace},
     text::printable,
 };
 
@@ -64,18 +65,11 @@ impl Window {
         if !ADDRESS.is_match(address) || !flag("mapped") {
             return None;
         }
-        let stable = text("stableId");
         let (x, y) = pair(client.get("at")).unwrap_or_default();
         let (width, height) = pair(client.get("size")).unwrap_or_default();
-        let full = |key| number(key).is_some_and(|mode| mode > 0);
         Some(Self {
             address: address.to_owned(),
-            stable: if STABLE_ID.is_match(stable) {
-                stable
-            } else {
-                ""
-            }
-            .to_owned(),
+            stable: stable(client),
             class: text("class").to_owned(),
             title: text("title").to_owned(),
             workspace: workspace(client, "workspace")?,
@@ -85,7 +79,7 @@ impl Window {
             width,
             height,
             focused: number("focusHistoryID") == Some(0),
-            fullscreen: full("fullscreen") || full("fullscreenClient"),
+            fullscreen: is_fullscreen(client),
             floating: flag("floating"),
             pid: number("pid").unwrap_or_default(),
             game: game::is_marked(client),
@@ -136,6 +130,56 @@ impl Window {
             ("marks", &marks.join(", ")),
         ];
         say("windows", "row", &with)
+    }
+}
+
+/// Hyprland's own number for a window, or nothing.
+fn stable(client: &Object) -> String {
+    let found = client.get("stableId").and_then(Value::as_str);
+    let stable = found.filter(|stable| STABLE_ID.is_match(stable));
+    stable.unwrap_or_default().to_owned()
+}
+
+fn is_fullscreen(client: &Object) -> bool {
+    ["fullscreen", "fullscreenClient"]
+        .iter()
+        .filter_map(|key| client.get(*key).and_then(Value::as_i64))
+        .any(|mode| mode > 0)
+}
+
+/// One window for `open_app`, also one that cannot be acted on: none beside a game is missed.
+#[derive(Debug)]
+pub struct Placed {
+    pub identity: Identity,
+    pub workspace: String,
+    pub fullscreen: bool,
+    game: bool,
+}
+
+impl Placed {
+    fn read(client: &Object) -> Self {
+        let text = |key: &str| client.get(key).and_then(Value::as_str).unwrap_or_default();
+        let pid = client.get("pid").and_then(Value::as_i64);
+        let (address, class) = (text("address").to_owned(), text("class").to_owned());
+        Self {
+            identity: Identity(address, stable(client), class, pid.unwrap_or_default()),
+            workspace: workspace(client, "workspace").unwrap_or_default(),
+            fullscreen: is_fullscreen(client),
+            game: game::is_marked(client),
+        }
+    }
+
+    pub fn address(&self) -> &str {
+        &self.identity.0
+    }
+
+    pub fn class(&self) -> &str {
+        &self.identity.2
+    }
+
+    /// Whether it is fullscreen and may be a game's.
+    pub fn is_game(&self, programs: &Programs) -> bool {
+        self.fullscreen && game::may_be(self.class(), self.game, programs)
     }
 }
 
@@ -237,6 +281,29 @@ impl Desktop<'_> {
         let found = listing(self.socket, "j/clients");
         let found = found.ok_or_else(|| Failed::new(say("windows", "unreadable", &[])))?;
         Ok(found.iter().filter_map(Window::read).collect())
+    }
+
+    /// Every window that Hyprland lists, or nothing when it does not answer.
+    pub fn placed(&self) -> Option<Vec<Placed>> {
+        let found = listing(self.socket, "j/clients")?;
+        Some(found.iter().map(Placed::read).collect())
+    }
+
+    /// The workspaces that are on screen, special ones included, or nothing when it does not answer.
+    pub fn showing(&self) -> Option<BTreeSet<String>> {
+        let found = listing(self.socket, "j/monitors").filter(|found| !found.is_empty())?;
+        let shows = found.iter().flat_map(|monitor| {
+            ["activeWorkspace", "specialWorkspace"].map(|key| workspace(monitor, key))
+        });
+        Some(shows.flatten().filter(|shown| !shown.is_empty()).collect())
+    }
+
+    pub fn start(&self, command: &str) -> Start {
+        start(self.socket, command)
+    }
+
+    pub fn run(&self, lua: &str) -> bool {
+        run(self.socket, lua)
     }
 
     pub fn monitors(&self) -> Result<Vec<Monitor>, Failed> {
