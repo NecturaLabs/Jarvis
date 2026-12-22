@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Ear, Mic, X } from "lucide-react";
+import { Ear, Mic, X } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import type { HandsFreeView } from "@/lib/useHandsFree";
 import { cn } from "@/lib/utils";

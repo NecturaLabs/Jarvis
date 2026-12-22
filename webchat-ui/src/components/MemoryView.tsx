@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Search, Trash2, X } from "lucide-react";
+import { Search, Trash2, X } from "@/lib/icons";
 import { useReloadOnReturn } from "@/lib/refreshable";
 import { LoadError } from "@/components/ui/load-error";
 import { PageActions } from "@/components/ui/page-actions";

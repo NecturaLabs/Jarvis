@@ -10,7 +10,6 @@ mod files;
 mod head;
 mod link;
 mod plain;
-mod pyjson;
 mod query;
 mod quic;
 mod shown;

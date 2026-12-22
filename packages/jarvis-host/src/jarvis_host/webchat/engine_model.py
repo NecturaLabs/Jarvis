@@ -16,6 +16,7 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final
 
+from jarvis.jsonutil import obj, unbroken_json
 from jarvis.logfiles import carrying
 from jarvis.model import (
     ModelCancelledError,
@@ -165,13 +166,14 @@ class ModelCalls:
     def _answer(self, call: Call) -> dict[str, Any]:
         if call.stopped.is_set():
             raise ModelCancelledError
-        return ask_model(
+        answer = ask_model(
             self.model,
             call.body,
             seconds=call.seconds,
             cancelled=call.stopped.is_set,
             on_delta=self._piece if call.of_the_request else None,
         )
+        return obj(unbroken_json(answer))  # the engine, the page and the chat take UTF-8 only
 
     def _piece(self, delta: Delta) -> None:
         running = self._running
