@@ -9,14 +9,7 @@ use unicode_width::UnicodeWidthStr;
 use url::Url;
 
 pub(crate) fn clean(s: &str) -> String {
-    static ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-        r"(?s)\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[PX^_].*?\x1b\\|[@-Z\\-_])"
-    ).unwrap()
-    });
-    let s = ESCAPE.replace_all(s, "");
-    s.chars().filter(|&c| matches!(c,'\n'|'\t') ||
-        (!c.is_control() && !matches!(c, '\u{061c}'|'\u{200b}'|'\u{200e}'|'\u{200f}'|'\u{2028}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}'))).collect()
+    jarvis_secrets::visible(s).into_owned()
 }
 
 pub(crate) fn credential(s: &str) -> bool {

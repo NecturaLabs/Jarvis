@@ -605,3 +605,7 @@ def test_compaction_and_restart_notes_survive_a_reload() -> None:
     trace.observe({"type": "resumed"})
     assert [item["action"] for item in read_trace(trace.saved())] == ["note", "note"]
     assert not trace.acted()
+
+
+def test_a_coloured_key_in_a_command_s_output_is_masked() -> None:
+    assert steps.mask("\x1b[32msk-abc123def456\x1b[0m ok") == "[redacted] ok"

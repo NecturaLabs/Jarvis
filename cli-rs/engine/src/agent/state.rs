@@ -278,7 +278,7 @@ impl Turn {
                 self.inspection_only = true;
             } else {
                 let text = result["text"].as_str().unwrap_or("Command stopped.");
-                self.stop = Some(redacted(&clean(text)));
+                self.stop = Some(redacted(text));
             }
         }
     }

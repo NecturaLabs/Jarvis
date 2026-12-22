@@ -1,5 +1,4 @@
 //! What the terminal shows for one tool call: a name, its main argument, one result line and a preview.
-use crate::clean;
 use serde_json::{Value, json};
 
 /// Unchanged lines kept on each side of an edit.
@@ -10,7 +9,7 @@ const MAX_ROWS: usize = 400;
 const MAX_INPUT: usize = 4000;
 
 fn safe(text: &str) -> String {
-    crate::redacted(&clean(text))
+    crate::redacted(text)
 }
 
 fn count(n: usize, noun: &str, numbers: &str) -> String {

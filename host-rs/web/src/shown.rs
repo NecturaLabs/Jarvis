@@ -51,7 +51,6 @@ pub struct Told {
 #[derive(Deserialize)]
 struct Masks {
     set_up: SetUp,
-    control: String,
 }
 
 #[derive(Deserialize)]
@@ -66,7 +65,6 @@ pub struct Shown {
     home: Regex,
     mount: Regex,
     address: Regex,
-    control: Regex,
     file: Regex,
     host: Regex,
     receipt_label: String,
@@ -81,7 +79,6 @@ impl Shown {
             home: as_python(&masks.set_up.home)?,
             mount: as_python(&masks.set_up.mount)?,
             address: as_python(&masks.set_up.address)?,
-            control: as_python(&masks.control)?,
             file: as_python(r"\A[\w][\w .-]*\z")?,
             host: as_python(
                 r"\A(?:[a-z0-9][a-z0-9.-]*\.[a-z][a-z0-9-]*|Search result #[1-9][0-9]{0,3})\z",
@@ -96,8 +93,7 @@ impl Shown {
     fn masked(&self, text: &str) -> anyhow::Result<String> {
         const PATH: &str = "[jarvis]";
         const ADDRESS: &str = "[internal address]";
-        let shown = replace(&self.control, text, |_| String::new())?;
-        let mut text = jarvis_secrets::masked(&shown);
+        let mut text = jarvis_secrets::masked(&jarvis_secrets::visible(text));
         for value in &self.private {
             if text.contains(value) {
                 text = text.replace(

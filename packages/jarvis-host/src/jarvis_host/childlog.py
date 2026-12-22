@@ -40,7 +40,7 @@ from jarvis.logline import (
     code,
     event,
 )
-from jarvis.redact import redact
+from jarvis.redact import redact, visible
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -86,7 +86,7 @@ def _line(value: object) -> str:
 
 
 def _text(value: object, most: int) -> str:
-    return _CONTROLS.sub(" ", redact(str(value)[:most]))
+    return _CONTROLS.sub(" ", redact(visible(str(value)[:most])))
 
 
 def _error(text: str) -> str:

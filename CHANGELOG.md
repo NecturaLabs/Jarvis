@@ -241,7 +241,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   hides. The voice service and Jarvis Web now also mask what follows `password=`, `token=`, `api_key=` and `secret=`,
   shorter keys, the user name in a URL's login, and fields such as `password`. No part of a key stays: before, the
   first 6 and last 4 characters did. Long-term memory refuses the same shapes everywhere. The terminal client no longer
-  masks the end of ordinary words such as "risk-assessment".
+  masks the end of ordinary words such as "risk-assessment". Values such as `password=None` and comparisons such as
+  `password==entered` stay. A key that a terminal's colour or an unseen character stands before or in is masked too,
+  also in the titles of chats.
 - Long-term memory refuses a card number that stands among other numbers, as with its expiry date
   ("4111 1111 1111 1111 12/27") or a house number before it. Before, most of these were kept, and a web search that held
   one was sent. Two phone numbers with only a space between them are also refused more often, 18 in 100 instead of 10.

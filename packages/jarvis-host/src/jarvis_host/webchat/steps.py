@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from jarvis import config, contract, paths
 from jarvis.jsonutil import obj
-from jarvis.redact import MARK, redact
+from jarvis.redact import MARK, redact, visible
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, MutableMapping, Sequence
@@ -43,7 +43,6 @@ _HEAVY = ("output", "input", "text", "call", "summary")  # what old steps lose f
 _NAME = re.compile(r"[\w][\w .-]*\Z")
 _HOST = re.compile(r"[a-z0-9][a-z0-9.-]*\.[a-z][a-z0-9-]*\Z")
 _RESULT = re.compile(r"Search result #[1-9][0-9]{0,3}\Z")
-_CONTROL = re.compile(contract.MASKS["control"])  # bidi overrides too
 # Each operation's class and the words shown for it.
 _LABELS: dict[str, tuple[str, str]] = {
     op: (action, label) for op, (action, label) in contract.CHOICES["step_label"].items()
@@ -213,7 +212,7 @@ def mask(text: str) -> str:
     (`private_values`), home folders (the account name in them), Jarvis's own sandbox mounts
     and internal network addresses. The workspace and the public internet stay as they are.
     """
-    text = redact(_CONTROL.sub("", text))
+    text = redact(visible(text))
     for value in private_values():
         text = text.replace(value, _HIDDEN_PATH if value.startswith("/") else _HIDDEN_ADDRESS)
     text = _HOME.sub("/home/[user]", text)
