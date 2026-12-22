@@ -4,6 +4,8 @@
 mod args;
 mod calc;
 mod checks;
+#[cfg(target_os = "linux")]
+pub mod confined;
 mod files;
 mod instructions;
 #[cfg(target_os = "linux")]
@@ -229,6 +231,9 @@ pub struct Local {
     background: Vec<process::Background>,
     #[cfg(target_os = "linux")]
     pub supervisor: Option<std::sync::Arc<dyn isolated::Supervisor>>,
+    /// How commands start where another program of the same user must not reach this one.
+    #[cfg(target_os = "linux")]
+    pub confinement: Option<std::sync::Arc<confined::Confinement>>,
     timeout: Duration,
     budget: usize,
 }
@@ -257,6 +262,8 @@ impl Local {
         let mut local = Self {
             #[cfg(target_os = "linux")]
             supervisor: None,
+            #[cfg(target_os = "linux")]
+            confinement: None,
             root,
             project,
             identity,

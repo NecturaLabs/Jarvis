@@ -5,21 +5,42 @@ not written in Rust, such as the voice agent or the web server. Why it is a proc
 side must check for itself is in [ADR 0071](../../docs/adr/0071-the-engine-is-a-process.md).
 
 ```text
-jarvis-engine [--folder PATH --state PATH]
+jarvis-engine [--folder PATH --state PATH [--commands FILE]]
 ```
 
 `--folder` is the project the file and shell tools work in, and `--state` a private folder outside it.
 Starting the process with a folder grants it access to that folder. Whoever does so must also:
 
-- on Linux, keep that user's other programs, which commands may have left behind, from opening its input and output.
-  Today that means a program file its user cannot read or change: another owner and mode 0711. The process checks
-  this and refuses a folder otherwise. A second way is planned for a PC where one user installs everything: the
-  process starts every command in a process list of its own, where it cannot be seen
-  ([ADR 0071](../../docs/adr/0071-the-engine-is-a-process.md)).
+- on Linux, keep that user's other programs, which commands may have left behind, from opening its input and output,
+  in one of two ways ([ADR 0071](../../docs/adr/0071-the-engine-is-a-process.md)). Either the program file is one its user
+  cannot read or change: another owner and mode 0711. The process checks this and refuses a folder otherwise. Or
+  `--commands` names a file, and every command runs in a sandbox of its own ([below](#a-sandbox-for-each-command)).
 - start it directly, not through a shell, which would hold the same input and output in the open.
 - start it without secrets in its environment, which commands inherit. Set `TMPDIR` to a folder of the user's own.
 - after a stop, a sign-out or the end of the process, end what is left in the sandbox. A killed process cannot
   stop its commands, and a command can detach itself.
+
+## A sandbox for each command
+
+With `--commands` a command sees its own process list, no network and only what the file shows. It ends with all it
+started. The process builds the sandbox with `/usr/bin/bwrap` ([`confined.rs`](../local/src/confined.rs)) and does not
+start if that fails. Linux only.
+
+| Field | Holds |
+|---|---|
+| `mounts` | A list of `from`, `to`, and optionally `write` and `optional` (left out where missing). The project is mounted anyway |
+| `links` | Links by their place, such as `"/bin": "usr/bin"` |
+| `unreadable` | Files under `/proc` that a command cannot read |
+| `environment` | Its whole environment |
+| `filter` | The path of a compiled seccomp filter, as `bwrap --seccomp` reads it |
+| `open_files` | How many files a program may have open |
+| `network` | Optional: the path of a Unix socket where the other side opens a way out |
+
+The process connects to `network` once for each command. The other side answers with one line,
+`{"socket": NAME, "key": NAME}`: two files beside that socket, a Unix socket that speaks HTTP proxy and its
+`user:password`. In the sandbox the usual proxy variables lead there. When the command is over, the process ends its
+side of the connection. The other side closes the way out and answers `{"note": TEXT}`. The model reads that text
+beside the command's output, or nothing if it is empty.
 
 ## The line
 
@@ -118,4 +139,5 @@ An action that was running, and of which neither says anything, is reported to t
 
 ## Tests
 
-[`process.rs`](tests/process.rs) plays the other side. Run `cargo test --locked -p jarvis-engine-process` in `cli-rs/`.
+[`process.rs`](tests/process.rs) plays the other side. [`confined.rs`](tests/confined.rs) runs commands in
+real sandboxes and skips where `bwrap` cannot make one, unless `JARVIS_NEEDS_SANDBOX` is set. Run `cargo test --locked -p jarvis-engine-process` in `cli-rs/`.
