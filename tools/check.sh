@@ -20,12 +20,13 @@ step() {
   fi
 }
 
+# GHSA-rr9w-vmjp-9cg9 is skipped as in .github/workflows/ci.yml, which says why.
 audit() {
   local requirements
   requirements=$(mktemp)
   local status=0
   uv export --frozen --all-groups --no-emit-project --no-emit-workspace --no-hashes -q >"${requirements}" \
-    && uv run pip-audit --strict --disable-pip --no-deps -r "${requirements}" || status=$?
+    && uv run pip-audit --strict --disable-pip --no-deps --ignore-vuln GHSA-rr9w-vmjp-9cg9 -r "${requirements}" || status=$?
   rm -f "${requirements}"
   return "${status}"
 }

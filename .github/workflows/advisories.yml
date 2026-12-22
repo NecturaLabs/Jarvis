@@ -35,4 +35,6 @@ jobs:
           set -euo pipefail
           uv sync --locked --only-group dev
           uv export --frozen --all-groups --no-emit-project --no-emit-workspace --no-hashes -q > "$RUNNER_TEMP/requirements.txt"
-          uv run --no-sync pip-audit --strict --disable-pip --no-deps -r "$RUNNER_TEMP/requirements.txt"
+          # GHSA-rr9w-vmjp-9cg9 (pillow): a crash in ImageMath, which nothing here uses; no fixed version yet.
+          # Remove the skip when one is out.
+          uv run --no-sync pip-audit --strict --disable-pip --no-deps --ignore-vuln GHSA-rr9w-vmjp-9cg9 -r "$RUNNER_TEMP/requirements.txt"
