@@ -241,9 +241,14 @@ impl Runtime {
             &self.media,
             &[],
         );
-        let fixed = (self.system().chars().count() + json!(schemas).to_string().chars().count())
-            .div_ceil(3)
-            + 8;
+        // The model server's own count, once known, so the figure does not jump when a task ends.
+        let ratio = self.conv.meta["token_ratio"].as_f64().unwrap_or(1.);
+        let counted = |estimate: usize| (estimate as f64 * ratio).ceil() as usize;
+        let fixed = counted(
+            (self.system().chars().count() + json!(schemas).to_string().chars().count())
+                .div_ceil(3)
+                + 8,
+        );
         let budget = self.memory_budget();
         let memory = self
             .conv
@@ -257,6 +262,7 @@ impl Runtime {
                 (text + calls).div_ceil(3) + 8
             })
             .sum::<usize>();
+        let memory = counted(memory);
         let used = fixed + memory;
         let percent = ((used as f64 * 100. / self.context.max(1) as f64).round() as usize).min(100);
         let turns = self.conv.turns().len();
@@ -832,6 +838,9 @@ impl Runtime {
             }
             if let Some(count) = response["usage"]["prompt_tokens"].as_u64() {
                 state.window.calibrate(count);
+                if let Some(ratio) = state.window.ratio {
+                    self.conv.meta["token_ratio"] = json!(ratio);
+                }
             }
             if let Some(metrics) = &mut state.window.metrics
                 && metrics["next_input"].is_null()

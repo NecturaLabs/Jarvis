@@ -579,6 +579,16 @@ fn system_prompt_is_stable_across_sessions() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn the_context_figure_uses_the_servers_own_count() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let plain = chat.rt.context_estimate().used;
+    chat.rt.conv.meta["token_ratio"] = json!(0.8);
+    let counted = chat.rt.context_estimate().used;
+    assert!(counted.abs_diff(plain * 4 / 5) <= 2, "{plain} {counted}");
+    Ok(())
+}
+
 fn assert_context(rt: &Runtime, status: &Value) {
     let schemas = crate::tools::schemas(
         &rt.p,

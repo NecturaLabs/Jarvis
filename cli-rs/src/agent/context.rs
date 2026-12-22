@@ -481,7 +481,7 @@ pub(super) struct Window {
     shortened: HashMap<usize, String>,
     /// Tokens the last call was estimated to send, and how many the server counted for each.
     sent: usize,
-    ratio: Option<f64>,
+    pub(super) ratio: Option<f64>,
     pub(super) metrics: Option<Value>,
     pub(super) summary: String,
     pub(super) steers: Vec<usize>,
