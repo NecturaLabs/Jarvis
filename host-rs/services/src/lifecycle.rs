@@ -1,0 +1,335 @@
+//! `jarvisctl start`, `stop` and `restart`: the voice service and the model server.
+
+use std::{fs, path::Path, time::SystemTime};
+
+use serde_json::{Map, Value};
+
+use crate::{
+    Refused,
+    contract::said,
+    memory, mode,
+    place::Place,
+    profile::write_strata_profile,
+    strata::{Role, Strata, set},
+    systemd::Systemd,
+    units::{self, JARVIS, SPEECH, STRATA},
+};
+
+/// Where a command says what it did. Each line is said for `jarvis`.
+pub trait Talk {
+    /// Prints a line of the answer.
+    fn say(&mut self, line: &str);
+    /// Prints a line about something that went wrong.
+    fn warn(&mut self, line: &str);
+    /// Prints a line of the answer that is about something else than `jarvis`.
+    fn say_of(&mut self, who: &str, line: &str);
+}
+
+/// Writes one event to the audit log: its name and what it holds.
+pub type Audit<'a> = &'a dyn Fn(&str, Map<String, Value>);
+
+/// The commands that start and stop Jarvis's units.
+pub struct Lifecycle<'a> {
+    place: &'a Place,
+    systemd: Systemd<'a>,
+    talk: &'a mut dyn Talk,
+    audit: Audit<'a>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Start,
+    Stop,
+    Restart,
+}
+
+impl Action {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Stop => "stop",
+            Self::Restart => "restart",
+        }
+    }
+}
+
+impl<'a> Lifecycle<'a> {
+    pub fn new(place: &'a Place, talk: &'a mut dyn Talk, audit: Audit<'a>) -> Self {
+        Self {
+            place,
+            systemd: Systemd { place },
+            talk,
+            audit,
+        }
+    }
+
+    /// Starts both services, unless the model would take memory that another program needs. Returns
+    /// the exit code.
+    pub fn start(&mut self) -> i32 {
+        let strata = match self.served() {
+            Ok(strata) => strata,
+            Err(why) => return self.unread(&why),
+        };
+        if strata.mode != Role::Local {
+            return self.split(Action::Start, &strata);
+        }
+        if !self.systemd.runs(STRATA) && self.no_room(&strata, "start") {
+            self.talk.warn("nothing was started");
+            return 1;
+        }
+        self.systemd.reset_failed(&[STRATA, JARVIS], self.talk);
+        let code = self.systemd.run(&["start", STRATA, JARVIS], self.talk);
+        self.say_both();
+        match code {
+            0 => i32::from(self.not_started(&strata, "start")),
+            code => code,
+        }
+    }
+
+    /// Stops the voice service, then the model server, which frees the model. Returns the exit
+    /// code.
+    pub fn stop(&mut self) -> i32 {
+        if self.place.sandbox {
+            let code = self.systemd.run(&["stop", JARVIS], self.talk);
+            let state = self.systemd.state(JARVIS);
+            self.talk.say(&said("server_shared", &[("state", state)]));
+            return code;
+        }
+        let strata = match self.served() {
+            Ok(strata) => strata,
+            Err(why) => return self.unread(&why),
+        };
+        if strata.mode != Role::Local {
+            return self.split(Action::Stop, &strata);
+        }
+        let code = self.systemd.run(&["stop", JARVIS, STRATA], self.talk);
+        self.say_both();
+        code
+    }
+
+    /// Restarts the voice service, and the model server too when its settings changed since it
+    /// started. Returns the exit code.
+    ///
+    /// The server's files are written from the settings first. One that needs no restart keeps its
+    /// model. No switch of modes is made meanwhile, and no request begins until the server is back.
+    /// The user asked for this restart, so it is made even while a request is answered, and says
+    /// that it cut one off. It is also made when the locks cannot be opened.
+    pub fn restart(&mut self) -> i32 {
+        if self.place.sandbox {
+            return self.restart_voice();
+        }
+        let strata = match self.served() {
+            Ok(strata) => strata,
+            Err(why) => {
+                self.settings_left(&why);
+                return self.restart_voice();
+            }
+        };
+        if strata.mode != Role::Local {
+            return self.split(Action::Restart, &strata);
+        }
+        self.systemd.reset_failed(&[STRATA, JARVIS], self.talk);
+        let server = self.restart_server(&strata);
+        let (code, changed, cut) = match server {
+            Some(done) => done,
+            None => return 1,
+        };
+        let code = if code == 0 {
+            self.restart_voice()
+        } else {
+            code
+        };
+        let state = self.systemd.state(JARVIS);
+        let server = if changed {
+            ", model server restarted"
+        } else {
+            ""
+        };
+        self.talk.say(&format!("{state}{server}"));
+        if cut {
+            self.talk.say(&said("request_cut", &[]));
+        }
+        code
+    }
+
+    /// Restarts the model server if its files are newer than it, else makes sure that it runs.
+    ///
+    /// Returns the exit code, whether it was restarted and whether that cut off a request, or
+    /// `None` when the voice service is not to be restarted either.
+    fn restart_server(&mut self, strata: &Strata) -> Option<(i32, bool, bool)> {
+        let held = mode::lock(self.place);
+        let locks = held.and_then(|lock| Ok((mode::nobody_answering(self.place)?, lock)));
+        let free = match &locks {
+            Ok((nobody, _)) => nobody.is_some(),
+            Err(error) => {
+                let why = error.to_string();
+                let why = why.split(" (os error").next().unwrap_or_default();
+                self.talk.say(&said("without_lock", &[("why", why.into())]));
+                true
+            }
+        };
+        self.refresh();
+        let started = self.systemd.started(STRATA);
+        let changed = started.is_some_and(|started| self.changed_since(started));
+        if (started.is_none() || changed) && self.no_room(strata, "restart") {
+            self.talk.warn("nothing was restarted");
+            return None;
+        }
+        let verb = if changed { "restart" } else { "start" };
+        let code = self.systemd.run(&[verb, STRATA], self.talk);
+        if code == 0 && self.not_started(strata, "restart") {
+            self.talk.warn(&said("voice_not_restarted", &[]));
+            return None;
+        }
+        Some((code, changed, changed && !free))
+    }
+
+    /// Writes the model server's files from the settings as they are now. Files that say the same
+    /// keep their time. Before setup made the unit nothing is written, and the voice service's unit
+    /// never is: it names the Jarvis that setup ran from.
+    fn refresh(&mut self) {
+        let written = (|| {
+            let strata = self.served()?;
+            let unit = format!("{}/{STRATA}", self.place.unit_folder());
+            let here = strata.mode == Role::Local && set(&strata.run_config).is_some();
+            if !here || !Path::new(&unit).is_file() {
+                return Ok(false);
+            }
+            self.write_server(&strata).map(|()| true)
+        })();
+        match written {
+            Ok(true) => {
+                self.systemd.run(&["daemon-reload"], self.talk);
+            }
+            Ok(false) => {}
+            Err(why) => self.settings_left(&why),
+        }
+    }
+
+    fn write_server(&self, strata: &Strata) -> Result<(), Refused> {
+        write_strata_profile(strata, self.place)?;
+        let text = units::strata_unit(strata, self.place)?;
+        units::write(self.place, &[(STRATA, text)]).map(drop)
+    }
+
+    /// Whether a file of the model server was written after it started.
+    fn changed_since(&self, started: SystemTime) -> bool {
+        let unit = format!("{}/{STRATA}", self.place.unit_folder());
+        let written = |path: String| fs::metadata(path).and_then(|found| found.modified()).ok();
+        let files = [self.place.profile_file(), unit];
+        files.into_iter().filter_map(written).any(|at| at > started)
+    }
+
+    /// Restarts the voice service, and the speech process it uses if that runs.
+    fn restart_voice(&mut self) -> i32 {
+        self.systemd.reset_failed(&[JARVIS], self.talk);
+        let speech = format!("{}/{SPEECH}", self.place.unit_folder());
+        if Path::new(&speech).is_file() {
+            self.systemd.run(&["try-restart", SPEECH], self.talk);
+        }
+        self.systemd.run(&["restart", JARVIS], self.talk)
+    }
+
+    /// A Jarvis whose model server is on another computer: only one of the units is here.
+    fn split(&mut self, action: Action, strata: &Strata) -> i32 {
+        let remote = strata.mode == Role::Remote;
+        let unit = if remote { JARVIS } else { STRATA };
+        let loads = !remote && (action == Action::Restart || !self.systemd.runs(unit));
+        if action != Action::Stop {
+            if loads && self.no_room(strata, action.name()) {
+                self.talk.warn("nothing was changed");
+                return 1;
+            }
+            match self.prepare_split(action, strata) {
+                Ok(0) => {}
+                Ok(_) => return 1,
+                Err(_) => {
+                    let about = [("unit", unit.to_owned())];
+                    self.talk.warn(&said("unit_not_prepared", &about));
+                    return 1;
+                }
+            }
+            self.systemd.reset_failed(&[unit], self.talk);
+        }
+        let code = match (remote, action) {
+            (true, Action::Restart) => self.restart_voice(),
+            _ => self.systemd.run(&[action.name(), unit], self.talk),
+        };
+        let state = self.systemd.state(unit);
+        if remote {
+            self.talk.say(&state);
+        } else {
+            self.talk.say_of("Strata backend", &state);
+        }
+        if code != 0 || action == Action::Stop || remote {
+            return code;
+        }
+        i32::from(self.not_started(strata, action.name()))
+    }
+
+    /// Brings the one unit up to date. Returns the exit code of systemd's reload.
+    fn prepare_split(&mut self, action: Action, strata: &Strata) -> Result<i32, Refused> {
+        if strata.mode == Role::Remote {
+            let voice = format!("{}/{JARVIS}", self.place.unit_folder());
+            if Path::new(&voice).is_file() {
+                let text = fs::read_to_string(&voice);
+                let text = text.map_err(|error| Refused(error.to_string()))?;
+                if text.contains(STRATA) {
+                    let text = units::jarvis_unit(self.place, true, 0)?;
+                    units::write(self.place, &[(JARVIS, text)])?;
+                }
+            }
+        } else if action == Action::Restart {
+            let lock = mode::lock(self.place);
+            let _lock = lock.map_err(|error| Refused(error.to_string()))?;
+            self.write_server(strata)?;
+        } else {
+            return Ok(0);
+        }
+        Ok(self.systemd.run(&["daemon-reload"], self.talk))
+    }
+
+    /// `[strata]` in the mode Jarvis is in, as the settings are now.
+    fn served(&self) -> Result<Strata, Refused> {
+        let settings = self.place.settings()?;
+        Ok(Strata::of(&settings.values, mode::current(self.place)))
+    }
+
+    /// Says why the model must not be loaded now, if so. What the server that runs holds counts as
+    /// free: a restart gives it back first.
+    fn no_room(&mut self, strata: &Strata, action: &str) -> bool {
+        let verdict = memory::check(strata, self.place);
+        if !verdict.short() {
+            return false;
+        }
+        (self.audit)("ram_refused", verdict.event(action));
+        self.talk.warn(&verdict.why());
+        true
+    }
+
+    /// Says so when the model server does not run though systemd took the start. That is how it
+    /// goes when a condition of a unit fails: the memory check, or a model's file that is not there.
+    fn not_started(&mut self, strata: &Strata, action: &str) -> bool {
+        if self.systemd.runs(STRATA) {
+            return false;
+        }
+        self.talk.warn(&said("server_not_started", &[]));
+        self.no_room(strata, action);
+        true
+    }
+
+    fn say_both(&mut self) {
+        let (voice, server) = (self.systemd.state(JARVIS), self.systemd.state(STRATA));
+        self.talk.say(&format!("{voice}, model server: {server}"));
+    }
+
+    fn settings_left(&mut self, why: &Refused) {
+        self.talk
+            .say(&said("settings_left", &[("why", why.0.clone())]));
+    }
+
+    fn unread(&mut self, why: &Refused) -> i32 {
+        self.talk.warn(&why.0);
+        2
+    }
+}

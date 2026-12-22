@@ -59,6 +59,15 @@ pub fn refused(name: &str, about: &[(&str, &str)]) -> Refused {
     Refused(filled(&CONTRACT.said[name], about))
 }
 
+/// The contract's sentence `name` about these things.
+pub fn said(name: &str, about: &[(&str, String)]) -> String {
+    let about: Vec<_> = about
+        .iter()
+        .map(|(name, what)| (*name, what.as_str()))
+        .collect();
+    filled(&CONTRACT.said[name], &about)
+}
+
 /// Puts each value in place of its `{name}`. What a value holds is not looked at again.
 pub fn filled(text: &str, values: &[(&str, &str)]) -> String {
     let mut whole = String::new();

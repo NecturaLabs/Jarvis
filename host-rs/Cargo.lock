@@ -872,6 +872,7 @@ dependencies = [
  "jarvis-program",
  "jarvis-settings",
  "jarvis-system",
+ "jiff",
  "regex",
  "rustix",
  "serde",

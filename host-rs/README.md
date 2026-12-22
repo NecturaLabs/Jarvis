@@ -104,10 +104,12 @@ Python programs compare that with their own reading when they start
 Raise `PROTOCOL` in `ctl/src/main.rs` and `settingscheck.py` when the answer changes its form. A new setting goes
 into the contract, the Python model, `docs/configuration.md` and `config.example.toml`; `tests/test_settings_definition.py` says what is missing.
 
-## `services`: the units and the model server's profile
+## `services`: the units, and what starts and stops them
 
 A library for `jarvisctl`, which does not use it yet: Python's `services.py` still writes these files. Both write from
-`contracts/services.json`, and answer the cases in `contracts/cases/services.json` with the same bytes.
+`contracts/services.json`, and answer the cases in `contracts/cases/services.json` with the same bytes. Those in
+`lifecycle.json` hold `start`, `stop` and `restart` to the same calls, words and exit codes, with a script in the place
+of `systemctl`.
 
 | File | Holds |
 |---|---|
@@ -116,8 +118,12 @@ A library for `jarvisctl`, which does not use it yet: Python's `services.py` sti
 | `services/src/runconfig.rs` | Strata's run config of a model, and the model's name |
 | `services/src/engine.rs` | What is installed of Strata: paths moved to the version in use, the picture reader |
 | `services/src/strata.rs`, `place.rs` | `[strata]` in both modes, and where Jarvis's files are |
+| `services/src/lifecycle.rs` | `start`, `stop` and `restart` |
+| `services/src/systemd.rs` | `systemctl --user`: calls, states and when a unit started |
+| `services/src/memory.rs`, `mode.rs` | Whether the model fits in the free memory; the mode and the locks it shares with Python |
 | `services/src/files.rs` | Files written whole, and private ones |
 | `services/src/python.rs` | Numbers and errors as Python writes them |
+| `services/examples/compare.rs` | Says whether an installed Jarvis has the same units and profile. It only reads. |
 
 ## `engine`: `jarvis-engine`
 

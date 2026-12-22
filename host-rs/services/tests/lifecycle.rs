@@ -1,0 +1,161 @@
+//! The cases in `contracts/cases/lifecycle.json`, recorded from Python's `cli/lifecycle.py`: every
+//! call of `systemctl`, every line, the exit code and the files that are there afterwards.
+
+mod laid_out;
+
+use std::{cell::RefCell, fs, path::Path};
+
+use jarvis_services::{
+    Place, Strata,
+    lifecycle::{Lifecycle, Talk},
+    mode, units, write_strata_profile,
+};
+use rustix::{
+    fs::{FlockOperation, flock},
+    process::getuid,
+};
+use serde_json::{Map, Value, json};
+
+const STAND_IN: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../contracts/cases/systemctl.sh"
+);
+
+#[derive(Default)]
+struct Said {
+    out: String,
+    err: String,
+}
+
+impl Talk for Said {
+    fn say(&mut self, line: &str) {
+        self.say_of("jarvis", line);
+    }
+
+    fn warn(&mut self, line: &str) {
+        self.err.push_str(&format!("jarvis: {line}\n"));
+    }
+
+    fn say_of(&mut self, who: &str, line: &str) {
+        self.out.push_str(&format!("{who}: {line}\n"));
+    }
+}
+
+/// The files in Jarvis's folders, as they are named from `home`.
+fn names(home: &Path, folder: &Path, found: &mut Vec<String>) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.file_type().unwrap().is_dir() {
+            names(home, &entry.path(), found);
+        } else {
+            let path = entry.path();
+            let name = path.strip_prefix(home).unwrap();
+            found.push(name.to_str().unwrap().to_owned());
+        }
+    }
+}
+
+/// Writes what an earlier restart wrote.
+fn serve(place: &Place) {
+    let settings = place.settings().unwrap();
+    let strata = Strata::of(&settings.values, mode::current(place));
+    write_strata_profile(&strata, place).unwrap();
+    let text = units::strata_unit(&strata, place).unwrap();
+    units::write(place, &[(units::STRATA, text)]).unwrap();
+}
+
+fn answer(home: &str, case: &Value, runs: &Value) -> Value {
+    let write = |name: &str, holds: &str| laid_out::write(home, name, &holds.into());
+    laid_out::lay_out(home, case, runs);
+    write(
+        "config/jarvis-host/config.toml",
+        case["settings"].as_str().unwrap(),
+    );
+    for (unit, state) in case["units"].as_object().into_iter().flatten() {
+        write(
+            &format!("units/{unit}"),
+            &format!("{}\n", state.as_str().unwrap()),
+        );
+    }
+    write("units/", "");
+    write("bin/", "");
+    fs::copy(STAND_IN, format!("{home}/bin/systemctl")).unwrap();
+    let free = case["free_kib"].as_u64().unwrap_or(64 << 20);
+    write(
+        "meminfo",
+        &format!("MemTotal: 1 kB\nMemAvailable: {free} kB\n"),
+    );
+    let user = getuid().as_raw();
+    let slice = format!("user.slice/user-{user}.slice/user@{user}.service/background.slice");
+    let held = case["held"].as_u64().unwrap_or(0);
+    let stat = format!("cgroup/{slice}/{}/memory.stat", units::STRATA);
+    write(&stat, &format!("file 5\nanon {held}\n"));
+
+    let mut place = laid_out::place(home, case["sandbox"] == true, case);
+    place.meminfo = format!("{home}/meminfo").into();
+    place.cgroups = format!("{home}/cgroup").into();
+    if case["served"] == true {
+        serve(&place);
+    }
+    let _request = (case["answering"] == true).then(|| {
+        write("state/jarvis-host/mode-answering.lock", "");
+        let file = fs::File::open(format!("{home}/state/jarvis-host/mode-answering.lock"));
+        let file = file.unwrap();
+        flock(&file, FlockOperation::LockShared).unwrap();
+        file
+    });
+
+    let mut said = Said::default();
+    let audited = RefCell::new(Vec::new());
+    let audit = |event: &str, about: Map<String, Value>| {
+        let mut line = Map::from_iter([("event".to_owned(), event.into())]);
+        line.extend(about);
+        audited.borrow_mut().push(Value::Object(line));
+    };
+    let mut lifecycle = Lifecycle::new(&place, &mut said, &audit);
+    let code = match case["command"].as_str().unwrap() {
+        "start" => lifecycle.start(),
+        "stop" => lifecycle.stop(),
+        "restart" => lifecycle.restart(),
+        command => panic!("no such command: {command}"),
+    };
+    let calls = fs::read_to_string(format!("{home}/calls")).unwrap_or_default();
+    let mut files = Vec::new();
+    for folder in ["config", "state"] {
+        names(Path::new(home), &Path::new(home).join(folder), &mut files);
+    }
+    let audited = audited.into_inner();
+    if !audited.is_empty() {
+        files.push("state/jarvis-host/audit.jsonl".into()); // kept by the test here
+    }
+    files.sort();
+    let answer = json!({
+        "code": code,
+        "out": said.out,
+        "err": said.err,
+        "calls": calls.lines().collect::<Vec<_>>(),
+        "audited": audited,
+        "files": files,
+    });
+    serde_json::from_str(&answer.to_string().replace(home, "{home}")).unwrap()
+}
+
+#[test]
+fn every_command_does_what_python_does() {
+    let cases = include_str!("../../../contracts/cases/lifecycle.json");
+    let cases: Value = serde_json::from_str(cases).unwrap();
+    let mut wrong = Vec::new();
+    for case in cases["cases"].as_array().unwrap() {
+        let home = tempfile::tempdir().unwrap();
+        let got = answer(home.path().to_str().unwrap(), case, &cases["runs"]);
+        for (what, asked) in case["does"].as_object().unwrap() {
+            if got[what] != *asked {
+                let (command, about) = (&case["command"], &case["about"]);
+                wrong.push(format!(
+                    "{command}, {about}: {what}\n{}\nnot\n{asked}",
+                    got[what]
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
