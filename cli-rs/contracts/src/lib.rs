@@ -26,6 +26,8 @@ pub const CHOICES: Json = Json::new(include_str!("../../../contracts/choices.jso
 pub const TEXTS: Json = Json::new(include_str!("../../../contracts/texts.json"));
 /// What is masked wherever text is kept or shown, as patterns with look-around.
 pub const MASKS: &str = include_str!("../../../contracts/masks.json");
+/// The words and shapes long-term memory goes by, the same as on the host.
+pub const MEMORY: Json = Json::new(include_str!("../../../contracts/memory.json"));
 /// How the audit log is written, by the client and by the host.
 pub const AUDIT: Json = Json::new(include_str!("../../../contracts/audit.json"));
 /// The numbers that name what went wrong.

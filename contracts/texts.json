@@ -48,7 +48,11 @@
     "newer": "the memory file was written by a newer Jarvis"
   },
   "memory": {
-    "credential": "it holds a key, a token or a password in an address"
+    "credential": "it holds a key, a token or a password in an address",
+    "long_key": "it holds a long key or code",
+    "card": "it holds a card number",
+    "too_long": "a memory takes at most {characters} characters",
+    "no_words": "a memory needs some words"
   },
   "settings": {
     "newer": "schema_version {version} was written by a newer Jarvis (this one reads up to {newest}); update Jarvis or restore the backup kept beside the file"

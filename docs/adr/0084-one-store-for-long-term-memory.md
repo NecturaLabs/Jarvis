@@ -54,8 +54,8 @@ least now, but every change is made twice, and the Rust store has to be written 
   A change that was sent and got no answer is not repeated: Jarvis says that it does not know whether it was kept.
 - **Once the Python store is deleted,** a missing program means that a request goes on without memories, and that a tool says
   the memory cannot be used.
-- **The rules** are data in `contracts/`, with cases for both languages, before the owner changes: the grammar words of all
-  seven languages, the limits, the shapes of a long key and a card number. The ranking is Python's.
+- **The rules** are data in `contracts/`, with cases for both languages, before the owner changes: the grammar words of the
+  five languages that have a list, the limits, the shapes of a long key and a card number. The ranking is Python's.
 - **The file** keeps its format, so either version opens it. Before its first change the new store copies the file beside it, mode
   0600. `jarvisctl forget --everything` deletes the copy with it. A stricter rule never changes or drops what is kept.
 

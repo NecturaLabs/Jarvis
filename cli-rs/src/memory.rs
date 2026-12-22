@@ -4,21 +4,22 @@ use anyhow::{Result, ensure};
 use clap::Args;
 use jarvis_contracts::{Json, TEXTS};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
-use regex::Regex;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     io::{self, Write},
     path::Path,
-    sync::LazyLock,
 };
-use unicode_normalization::UnicodeNormalization;
+
+mod rules;
+#[cfg(test)]
+mod tests;
+use rules::{SEARCH_DEPTH, same};
 
 /// Why the memory file is refused, in the words the host uses.
 const FILE: Json = TEXTS.at("memory_file");
 const SELECT: &str = "SELECT id,text,topics,saved,changed,outside,recalled,revision FROM memories";
-const SEARCH_DEPTH: usize = 200;
 
 #[derive(Args)]
 pub struct Memory {
@@ -175,7 +176,7 @@ fn open(path: &Path, write: bool) -> Result<Option<Connection>> {
         OpenFlags::SQLITE_OPEN_READ_ONLY
     };
     let db = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
-    db.busy_timeout(std::time::Duration::from_secs(2))?;
+    db.busy_timeout(std::time::Duration::from_secs(rules::LOCK_WAIT_S))?;
     db.execute_batch(
         "PRAGMA trusted_schema=OFF; PRAGMA secure_delete=ON; PRAGMA temp_store=MEMORY",
     )?;
@@ -198,15 +199,6 @@ fn open(path: &Path, write: bool) -> Result<Option<Connection>> {
     ensure!(version <= 1, "{}", FILE.at("newer").words());
     Ok((version == 1).then_some(db))
 }
-
-// Grammar terms omitted by jarvis.longterm.words for the CLI's default language.
-const GRAMMAR: &str =
-    "a about after again all also am an and any are as at be because been before being but by can
-could did do does doing don down for from had has have having he her here hers him his how i if
-in into is it its just me more most my no nor not now of off on once only or other our ours out
-over own s same she should so some such t than that the their theirs them then there these they
-this those through to too under until up us very was we were what when where which while who
-whom why with would you your yours";
 
 fn forms(db: &Connection, word: &str) -> Result<Vec<String>> {
     let len = word.chars().count();
@@ -247,7 +239,7 @@ fn search(db: &Connection, query: &str, count: i64) -> Result<Vec<Row>> {
     let mut scores = HashMap::<i64, f64>::new();
     for word in asked.query_map([], |r| r.get::<_, String>(0))? {
         let word = word?;
-        if GRAMMAR.split_whitespace().any(|w| w == word) {
+        if rules::is_grammar(&word) {
             continue;
         }
         let forms = forms(db, &word)?;
@@ -307,12 +299,12 @@ impl Memory {
             search(db, &query, count)?
         } else {
             let limit = if searching || self.all || self.unused.is_some() {
-                100_000
+                rules::KEPT
             } else {
                 20
             };
             db.prepare(&format!("{SELECT} ORDER BY changed DESC,id DESC LIMIT ?1"))?
-                .query_map([limit], Row::read)?
+                .query_map([limit as i64], Row::read)?
                 .collect::<Result<Vec<_>, _>>()?
         };
         let head = if let Some(days) = self.unused {
@@ -520,29 +512,16 @@ impl Memory {
     }
 
     fn correct(&self, p: &Profile, path: &Path, mut row: Row) -> Result<Reply> {
-        let text = one_line(&self.values[1..].join(" "));
-        if text.chars().count() > 300 {
-            return Ok(Reply::error(
-                2,
-                "FAIL a memory takes at most 300 characters",
-            ));
-        }
-        if !text.chars().any(char::is_alphanumeric) {
-            return Ok(Reply::error(2, "FAIL a memory needs some words"));
-        }
-        let mut about = Vec::new();
-        if let Some(raw) = &self.topics {
-            for topic in raw.split(',').take(6).map(one_line) {
-                if topic.chars().count() > 40 {
-                    return Ok(Reply::error(2, "FAIL a memory takes at most 40 characters"));
-                }
-                if !topic.is_empty() && !about.contains(&topic) {
-                    about.push(topic);
-                }
-            }
-        }
+        let text = match rules::line(&self.values[1..].join(" ")) {
+            Ok(text) => text,
+            Err(why) => return Ok(Reply::error(2, format!("FAIL {why}"))),
+        };
+        let about = match rules::topics(self.topics.iter().flat_map(|raw| raw.split(','))) {
+            Ok(about) => about,
+            Err(why) => return Ok(Reply::error(2, format!("FAIL {why}"))),
+        };
         for part in std::iter::once(&text).chain(&about) {
-            if let Some(why) = secret(part) {
+            if let Some(why) = rules::secret(part) {
                 return Ok(Reply::error(
                     1,
                     format!("FAIL long-term memory never keeps a secret, and {why}"),
@@ -576,7 +555,10 @@ impl Memory {
             days.dedup();
             tx.execute(
                 "UPDATE memories SET recalled=?1 WHERE id=?2",
-                params![days[days.len().saturating_sub(10)..].join(" "), known.id],
+                params![
+                    days[days.len().saturating_sub(rules::DAYS_OF_USE)..].join(" "),
+                    known.id
+                ],
             )?;
             tx.commit()?;
             return Ok(Reply::error(
@@ -610,55 +592,4 @@ impl Memory {
         }
         Ok(Reply::fields(0, output, json!({"corrected":row.data()})))
     }
-}
-
-fn one_line(text: &str) -> String {
-    static HIDDEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{C}\p{Z}]+").unwrap());
-    HIDDEN.replace_all(text, " ").trim().to_owned()
-}
-
-fn same(text: &str) -> String {
-    text.nfkc()
-        .flat_map(char::to_lowercase)
-        .collect::<String>()
-        .replace('ß', "ss")
-        .replace('ς', "σ")
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn secret(text: &str) -> Option<&'static str> {
-    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9+/_=-]{32,}").unwrap());
-    static CARD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d(?:[ -]?\d){12,18}").unwrap());
-    if storage::redacted(text) != text || jarvis_local::credential_input(text) {
-        return Some(const { TEXTS.at("memory").at("credential").words() });
-    }
-    if CODE.find_iter(text).any(|m| {
-        m.as_str().bytes().any(|c| c.is_ascii_digit())
-            && m.as_str().bytes().any(|c| c.is_ascii_alphabetic())
-    }) {
-        return Some("it holds a long key or code");
-    }
-    for run in CARD.find_iter(text) {
-        let mut sum = 0;
-        for (index, c) in run
-            .as_str()
-            .chars()
-            .rev()
-            .filter(|c| !matches!(c, ' ' | '-'))
-            .enumerate()
-        {
-            let Some(digit) = c.to_digit(10) else {
-                return Some("it holds a card number");
-            };
-            let value = digit * (1 + index % 2) as u32;
-            sum += if value > 9 { value - 9 } else { value };
-        }
-        if sum % 10 == 0 {
-            return Some("it holds a card number");
-        }
-    }
-    None
 }

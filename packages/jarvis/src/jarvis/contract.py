@@ -29,6 +29,8 @@ TEXTS: Final[dict[str, dict[str, str]]] = _read("texts")
 PATTERNS: Final[dict[str, str]] = _read("patterns")
 # What is masked wherever text is kept or shown: secrets, and what names how Jarvis is set up.
 MASKS: Final[dict[str, Any]] = _read("masks")
+# The words and shapes long-term memory goes by, the same in Python and in the terminal client.
+MEMORY: Final[dict[str, Any]] = _read("memory")
 # How the audit log is written, by Python and by the terminal client.
 AUDIT: Final[dict[str, Any]] = _read("audit")
 # The numbers that name what went wrong, for programs that read them.

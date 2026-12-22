@@ -12,7 +12,6 @@ the page listed.
 
 import logging
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs
@@ -59,23 +58,9 @@ def notes_store(root: Path) -> NotesStore:
     return NotesStore(_state(root) / "notes.json", person="user")
 
 
-def _when(seconds: float) -> str:
-    return datetime.fromtimestamp(seconds, UTC).isoformat(timespec="seconds")
-
-
 def entry(memory: Memory) -> dict[str, object]:
     """Return what the page shows of one memory, with the stamp a forget is held to."""
-    return {
-        "id": memory.id,
-        "text": memory.text,
-        "topics": list(memory.topics),
-        "saved": _when(memory.saved),
-        "changed": _when(memory.changed),
-        "used": _when(memory.used),
-        "recalled": len(memory.recalled),
-        "outside": memory.outside,
-        "stamp": memory.stamp,
-    }
+    return {**memory.entry(), "recalled": len(memory.recalled), "stamp": memory.stamp}
 
 
 def _instructions(notes: NotesStore | None, query: str) -> list[dict[str, object]]:

@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import starmap
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 from jarvis import contract
 from jarvis.longterm.words import grammar_words
@@ -53,22 +53,25 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 SCHEMA = 1  # `PRAGMA user_version` of the file; none before it
-MAX_TEXT = 300  # characters a memory may take
-MAX_ITEMS = 100_000  # memories kept; one more is refused, never an older one dropped
-MAX_TOPICS = 6  # words the model may add for finding a memory
-MAX_TOPIC = 40  # characters of one
+_LIMITS: Final = contract.LIMITS["memory"]
+MAX_TEXT: Final[int] = _LIMITS["characters"]  # a memory may take
+MAX_ITEMS: Final[int] = _LIMITS["kept"]  # one more is refused, never an older one dropped
+MAX_TOPICS: Final[int] = _LIMITS["topics"]  # words the model may add for finding a memory
+MAX_TOPIC: Final[int] = _LIMITS["topic_characters"]  # of one
 SEARCH_HITS = 8  # memories one search gives
 RECALL_ITEMS = 3  # memories given with a request
 RECALL_CHARS = 600  # ... and their characters together
 RECALL_READ = 2_000  # characters of one request that are read for it, from its start
 RECALL_WORDS = 40  # ... and the words of them that are looked up, the longest
-SEARCH_DEPTH = 200  # memories the best of a search reaches, however many share its words
+# Memories the best of a search reaches, however many share its words.
+SEARCH_DEPTH: Final[int] = contract.MEMORY["search_depth"]
 RECALL_CANDIDATES = 64  # memories ranked by the index that a recall weighs in full
 CLOSE_CANDIDATES = 64  # ... and a save weighs for being close to the new one
 SCAN_ROWS = 10_000  # holders of the request's words that the index reads to pick candidates
 COUNT_ROWS = 20_000  # holders of a request's words counted without overlap, in all
-HISTORY = 10  # days of use kept for a memory, the newest
-LOCK_WAIT_S = 2.0  # how long a call waits for the other process (the voice, the chat)
+HISTORY: Final[int] = contract.MEMORY["days_of_use"]  # kept for a memory, the newest
+# How long a call waits for the other process (the voice, the chat).
+LOCK_WAIT_S: Final[float] = contract.MEMORY["lock_wait_s"]
 JOURNAL = "delete"  # the rollback journal: beside the file only while a change is written
 # Ranking. Counts from a store smaller than `SMALL` say little, so a word's weight is worked out
 # as if the store held that many. A request recalls a memory when the words they share weigh at
@@ -136,12 +139,17 @@ _BEFORE = (
     "SELECT id, text, topics, saved, changed, outside, recalled, revision FROM memories"
     " WHERE changed < ?"
 )
+_TEXTS: Final = contract.TEXTS["memory"]
 _WORD = re.compile(r"[^\W_]+")
 # Shapes of a secret beyond the ones `redact` masks: an unbroken run of 32 or more letters and
 # digits that mixes both (a key, a hash, a seed), and 13 to 19 digits that pass a card number's
-# checksum.
-_LONG_TOKEN = re.compile(r"(?<![A-Za-z0-9+/_=-])[A-Za-z0-9+/_=-]{32,}(?![A-Za-z0-9+/_=-])")
-_CARD = re.compile(r"(?<![\d-])\d(?:[ -]?\d){12,18}(?![\d-])")
+# checksum (`_numbers`).
+_LONG_KEY = re.compile(contract.MEMORY["secret"]["long_key"])
+_CARD_DIGITS: Final[dict[str, int]] = contract.MEMORY["secret"]["card_digits"]
+_CARD_GROUPS: Final = [
+    [int(size) for size in shape.split()] for shape in contract.MEMORY["secret"]["card_groups"]
+]
+_DIGITS = re.compile(r"-?\d(?:[ -]?\d)*-?")
 
 
 class StoreError(Exception):
@@ -196,6 +204,22 @@ class Memory:
         day = datetime.fromisoformat(self.recalled[-1]).replace(tzinfo=UTC)
         return max(self.changed, day.timestamp())
 
+    def entry(self) -> dict[str, object]:
+        """Return the memory as programs read it, with its times in UTC."""
+
+        def when(seconds: float) -> str:
+            return datetime.fromtimestamp(seconds, UTC).isoformat(timespec="seconds")
+
+        return {
+            "id": self.id,
+            "text": self.text,
+            "topics": list(self.topics),
+            "saved": when(self.saved),
+            "changed": when(self.changed),
+            "used": when(self.used),
+            "outside": self.outside,
+        }
+
 
 @dataclass(frozen=True, slots=True)
 class Saved:
@@ -242,7 +266,7 @@ def one_line(text: str, most: int = MAX_TEXT) -> str:
     """
     line = " ".join("".join(c if c.isprintable() else " " for c in text).split())
     if len(line) > most:
-        msg = f"a memory takes at most {most} characters"
+        msg = _TEXTS["too_long"].format(characters=most)
         raise ValueError(msg)
     return line
 
@@ -255,6 +279,44 @@ def _luhn(digits: str) -> bool:
     return total % 10 == 0
 
 
+def _numbers(run: str) -> Generator[str]:
+    """Yield the digits of each part of `run` that could be one card number, of any length.
+
+    `run` is digits with at most one space or `-` between two, and maybe a `-` at either end. The
+    parts are its digits cut at the most a card has, as many whole groups between spaces as fit
+    one card (from the start, and on after them), each group alone, and groups as cards are written
+    ("gate 5 4111 1111 1111 1111").
+    """
+    most = _CARD_DIGITS["most"]
+    digits = re.sub(r"[ -]", "", run)
+    for start in range(0, len(digits), most):
+        yield digits[start : start + most]
+    spaced, start = run.split(" "), 0
+    while start < len(spaced):
+        after = start + 1
+        for end in range(len(spaced), start, -1):
+            part = " ".join(spaced[start:end])
+            number = re.sub(r"[ -]", "", part)
+            if _CARD_DIGITS["least"] <= len(number) <= most and part.strip("-") == part:
+                yield number
+                after = end
+                break
+        start = after
+    groups = re.findall(r"\d+", run)
+    yield from groups
+    for shape in _CARD_GROUPS:
+        for start in range(len(groups) - len(shape) + 1):
+            part = groups[start : start + len(shape)]
+            if [len(group) for group in part] == shape:
+                yield "".join(part)
+
+
+def _is_card(number: str) -> bool:
+    """Whether `number` has a card's length and checksum; of another script, the length alone."""
+    fits = _CARD_DIGITS["least"] <= len(number) <= _CARD_DIGITS["most"]
+    return fits and (not number.isascii() or _luhn(number))
+
+
 def looks_secret(text: str) -> str:
     """Return why `text` looks like it holds a secret ("" when it does not).
 
@@ -263,13 +325,12 @@ def looks_secret(text: str) -> str:
     description tells the model not to save one.
     """
     if redact(text) != text:
-        return contract.TEXTS["memory"]["credential"]
-    for run in _LONG_TOKEN.findall(text):
+        return _TEXTS["credential"]
+    for run in _LONG_KEY.findall(text):
         if any(c.isdigit() for c in run) and any(c.isalpha() for c in run):
-            return "it holds a long key or code"
-    for run in _CARD.findall(text):
-        if _luhn(re.sub(r"\D", "", run)):
-            return "it holds a card number"
+            return _TEXTS["long_key"]
+    if any(_is_card(number) for run in _DIGITS.findall(text) for number in _numbers(run)):
+        return _TEXTS["card"]
     return ""
 
 
@@ -836,7 +897,7 @@ class MemoryStore:
         """
         line = one_line(text)
         if not has_words(line):  # nothing a search could find, and every such line "the same"
-            msg = "a memory needs some words"
+            msg = _TEXTS["no_words"]
             raise ValueError(msg)
         found = dict.fromkeys(one_line(topic, MAX_TOPIC) for topic in (topics or ())[:MAX_TOPICS])
         about = tuple(topic for topic in found if topic)

@@ -1391,6 +1391,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "toml_edit",
+ "unicase",
  "unicode-normalization",
  "url",
  "zip",

@@ -242,6 +242,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   shorter keys, the user name in a URL's login, and fields such as `password`. No part of a key stays: before, the
   first 6 and last 4 characters did. Long-term memory refuses the same shapes everywhere. The terminal client no longer
   masks the end of ordinary words such as "risk-assessment".
+- Long-term memory refuses a card number that stands among other numbers, as with its expiry date
+  ("4111 1111 1111 1111 12/27") or a house number before it. Before, most of these were kept, and a web search that held
+  one was sent. Two phone numbers with only a space between them are also refused more often, 18 in 100 instead of 10.
+  What is already kept stays as it is.
+- `jarvis memory correct` sees that a memory is already kept in Hindi and other scripts with vowel signs, as `jarvisctl`
+  does. Before, it kept the same words twice.
 - When a step is refused or fails, the terminal client's model is told which one, why, and what it may do next. An
   answer that claims more than what worked is corrected with the names of the actions that did not.
 - During maintenance, and when the page cannot reach the server, Jarvis Web shows people who are signed out the
