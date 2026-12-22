@@ -56,6 +56,11 @@
     {"text": "020 7946 0001 020 7946 0001", "why": ""},
     {"text": "ref-4111111111111111-", "why": "it holds a card number"},
     {"text": "x4111111111111111y", "why": "it holds a card number"},
+    {"text": "call 050 5555 5555 5555 4444 12/27", "why": "it holds a card number"},
+    {"text": "call 050 2223 0031 2200 3222 12/27", "why": "it holds a card number"},
+    {"text": "call 050 3056 930902 5904 12/27", "why": "it holds a card number"},
+    {"text": "call 050 2200 0000 0000 0004 12/27", "why": "it holds a card number"},
+    {"text": "The number is 1234 5678 9012 3452, 0000 0000 0000 0000 or 2800 0000 0000 0008.", "why": ""},
     {"text": "٤١١١ ١١١١ ١١١١ ١١١٢", "why": "it holds a card number"},
     {"text": "The phone number is 020 7946 0000.", "why": ""}
   ],

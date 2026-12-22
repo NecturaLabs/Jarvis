@@ -86,4 +86,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0075](0075-spotify-moves-to-rust.md) | Run each Spotify operation whole in Rust, on the login Python also uses | accepted |
 | [0076](0076-videos-move-to-rust.md) | Download and watch videos in Rust, with the sandbox and its proxy | accepted |
 | [0077](0077-builds-of-the-rust-programs.md) | Bring built Rust programs with an update, found by their sources and checked (amends 0070 and 0019) | accepted |
-| [0084](0084-one-store-for-long-term-memory.md) | Keep long-term memory in one Rust store that Python asks through `jarvis-tools` (amends 0040) | proposed |
+| [0084](0084-one-store-for-long-term-memory.md) | Keep long-term memory in one Rust store that Python asks through `jarvis-tools` (amends 0040) | accepted |

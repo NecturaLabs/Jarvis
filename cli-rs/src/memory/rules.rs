@@ -38,6 +38,8 @@ static HIDDEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{C}\p{Z}]+").u
 static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{N}]+").unwrap());
 static LONG_KEY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(const { MEMORY.at("secret").at("long_key").words() }).unwrap());
+static CARD_BEGINS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(const { MEMORY.at("secret").at("card_begins").words() }).unwrap());
 static DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"-?\d(?:[ -]?\d)*-?").unwrap());
 
 /// Whether `word`, as the index keeps it, says nothing about what a text is about.
@@ -147,7 +149,7 @@ fn numbers(run: &str) -> Vec<Vec<char>> {
     found
 }
 
-/// Whether `number` has a card's length and checksum; of another script, the length alone.
+/// Whether `number` has a card's length, beginning and checksum; of another script, the length.
 fn is_card(number: &[char]) -> bool {
     let sum = number
         .iter()
@@ -157,5 +159,6 @@ fn is_card(number: &[char]) -> bool {
             let value = digit.to_digit(10)? * if place % 2 == 1 { 2 } else { 1 };
             Some(sum + if value > 9 { value - 9 } else { value })
         });
-    (CARD.0..=CARD.1).contains(&number.len()) && sum.is_none_or(|sum| sum % 10 == 0)
+    let begins = || CARD_BEGINS.is_match(&number.iter().take(2).collect::<String>());
+    (CARD.0..=CARD.1).contains(&number.len()) && sum.is_none_or(|sum| sum % 10 == 0 && begins())
 }

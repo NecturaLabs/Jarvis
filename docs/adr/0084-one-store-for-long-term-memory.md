@@ -1,6 +1,6 @@
 # ADR: One Rust store holds long-term memory, and Python asks it
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-12-22
 **Amends:** [ADR 0040](0040-long-term-memory.md)
 
@@ -46,6 +46,9 @@ Option 2 has the cheapest calls, but every install would need a module built for
 one, `uv sync` would need Cargo. That is a second way to deliver Rust programs, for code that is about to go. Option 3 costs
 least now, but every change is made twice, and the Rust store has to be written anyway before the Python can go.
 
+This departs from the plan for the move to Rust, which named PyO3 for this step. The plan chose it for its cheap calls. The
+numbers above show that a call to `jarvis-tools` is cheap enough, and it needs no second way to deliver a program.
+
 - **The crate** `cli-rs/memory` holds the file, its checks, ranking, refusals and changes. The client links it, later
   `jarvisctl` and the web server too.
 - **Python** keeps what is not the store: which memories go beside a request and in which words, the tools' texts, the marks of
@@ -56,8 +59,15 @@ least now, but every change is made twice, and the Rust store has to be written 
   the memory cannot be used.
 - **The rules** are data in `contracts/`, with cases for both languages, before the owner changes: the grammar words of the
   five languages that have a list, the limits, the shapes of a long key and a card number. The ranking is Python's.
-- **The file** keeps its format, so either version opens it. Before its first change the new store copies the file beside it, mode
-  0600. `jarvisctl forget --everything` deletes the copy with it. A stricter rule never changes or drops what is kept.
+- **The program keeps nothing.** Each call names the file, and nothing of a memory stays in the program after its answer. No
+  log line, error text or panic message holds a memory's words.
+- **A recall has a limit of its own,** 250 ms: 125 times the slowest median above, and short beside the first word of a
+  reply. When it is over, the request goes on without memories, and nothing is asked twice.
+- **The file** keeps its format, so either version opens it. A stricter rule never changes or drops what is kept.
+- **The backup.** Before its first change the new store writes a copy beside the file with SQLite's own backup, under the lock,
+  mode 0600. The copy goes at the first correction or forgetting, before Jarvis says that it is done. If it cannot be deleted,
+  the answer says so. Otherwise it goes after 30 days or with the Python store, whichever is first. `archive` and
+  `forget --everything` know it, in the client and on the host.
 
 ## Consequences
 
@@ -67,7 +77,6 @@ least now, but every change is made twice, and the Rust store has to be written 
   now it holds memories in its own memory, too. The security review has to weigh this. The way out is a program of its own,
   for about 8.5 MB more.
 - **Bad:** until the Python store goes, there are still two, and the cases have to hold them together.
-- **Bad:** the copy holds memories that are forgotten later. It has to be deleted when a memory is forgotten or corrected.
 - **Not measured:** saving and recalling in Rust, which do not exist yet, and the calls on a slow disk. That `uv sync` needs Cargo
   for option 2 is how such builds work; it was not tried here.
 

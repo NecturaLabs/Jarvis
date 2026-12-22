@@ -146,6 +146,7 @@ _WORD = re.compile(r"[^\W_]+")
 # checksum (`_numbers`).
 _LONG_KEY = re.compile(contract.MEMORY["secret"]["long_key"])
 _CARD_DIGITS: Final[dict[str, int]] = contract.MEMORY["secret"]["card_digits"]
+_CARD_BEGINS = re.compile(contract.MEMORY["secret"]["card_begins"])
 _CARD_GROUPS: Final = [
     [int(size) for size in shape.split()] for shape in contract.MEMORY["secret"]["card_groups"]
 ]
@@ -312,9 +313,13 @@ def _numbers(run: str) -> Generator[str]:
 
 
 def _is_card(number: str) -> bool:
-    """Whether `number` has a card's length and checksum; of another script, the length alone."""
-    fits = _CARD_DIGITS["least"] <= len(number) <= _CARD_DIGITS["most"]
-    return fits and (not number.isascii() or _luhn(number))
+    """Whether `number` is as long as a card's, begins as one and passes the checksum.
+
+    Of digits in another script, the length alone counts.
+    """
+    if not _CARD_DIGITS["least"] <= len(number) <= _CARD_DIGITS["most"]:
+        return False
+    return not number.isascii() or (_CARD_BEGINS.match(number) is not None and _luhn(number))
 
 
 def looks_secret(text: str) -> str:
