@@ -19,6 +19,7 @@ use tokio::{
 };
 
 use crate::{
+    api::Content,
     door::{Answered, Door, Look, Reply},
     head::{Framing, LARGEST_HEAD, ReplyHead},
     streams::CUT,
@@ -89,11 +90,18 @@ where
     };
     let _under_way = door.enter().await;
     let mut told = Told::new(Via::Http1);
+    let mut whole = Bytes::new();
     if let Some(wanted) = wanted {
         let (head, length) = wanted.body().unwrap_or_default();
-        let answered = match gather(&mut client, &mut read, head + length).await? {
+        let gathered = if door.takes(&wanted, length).await {
+            gather(&mut client, &mut read, head + length).await?
+        } else {
+            Gathered::Short
+        };
+        whole = read.split().freeze();
+        let answered = match gathered {
             Gathered::Whole => {
-                let body = Bytes::copy_from_slice(&read[head..head + length]);
+                let body = whole.slice(head..head + length);
                 door.answer(&wanted, body, &mut told).await
             }
             Gathered::Short => Answered::HandOn,
@@ -101,15 +109,21 @@ where
         };
         match answered {
             Answered::Reply(reply) => {
-                write_reply(&mut client, &reply).await?;
-                told.ok();
+                if write_reply(&mut client, reply).await? {
+                    told.ok();
+                } else {
+                    told.failed(CUT);
+                }
                 return Ok(());
             }
             Answered::Failed => return client.shutdown().await,
             Answered::HandOn => {}
         }
     }
-    pass_on(client, &read, door, &mut told).await
+    if whole.is_empty() {
+        whole = read.freeze();
+    }
+    pass_on(client, &whole, door, &mut told).await
 }
 
 /// How the body of a request came.
@@ -139,16 +153,43 @@ async fn gather(
     Ok(Gathered::Whole)
 }
 
-async fn write_reply(client: &mut (impl AsyncWrite + Unpin), reply: &Reply) -> io::Result<()> {
-    let reason = reply.status.canonical_reason().unwrap_or_default();
+/// Returns whether nothing was missing.
+async fn write_reply(client: &mut (impl AsyncWrite + Unpin), reply: Reply) -> io::Result<bool> {
+    let reason = match reply.status {
+        StatusCode::PAYLOAD_TOO_LARGE => "Content Too Large", // its name since RFC 9110
+        status => status.canonical_reason().unwrap_or_default(),
+    };
     let mut head = format!("HTTP/1.1 {} {reason}\r\n", reply.status.as_str());
     for (name, value) in &reply.headers {
         head.extend([name, ": ", value, "\r\n"]);
     }
     head.push_str("\r\n");
     write(client, head.as_bytes()).await?;
-    write(client, &reply.body).await?;
-    client.shutdown().await
+    let is_whole = match reply.body {
+        Content::Whole(body) => {
+            write(client, &body).await?;
+            true
+        }
+        Content::Pieces { size, mut taken } => loop {
+            match taken.recv().await {
+                None => break false,
+                Some(piece) if piece.is_empty() => {
+                    if size.is_none() {
+                        write(client, LAST_CHUNK).await?;
+                    }
+                    break true;
+                }
+                Some(piece) if size.is_some() => write(client, &piece).await?,
+                Some(piece) => {
+                    write(client, format!("{:x}\r\n", piece.len()).as_bytes()).await?;
+                    write(client, &piece).await?;
+                    write(client, b"\r\n").await?;
+                }
+            }
+        },
+    };
+    client.shutdown().await?;
+    Ok(is_whole)
 }
 
 /// Writes all of `bytes` to a client, as long as it goes on taking some.

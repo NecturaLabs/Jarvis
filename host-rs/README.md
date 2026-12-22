@@ -31,8 +31,10 @@ Holds Jarvis Web's address in front of the Python server
 | `api/sign_in.rs`, `oauth.rs` | Signing in and out, and what Google or Discord says of a person |
 | `api/own.rs`, `owner.rs` | What an account sees and changes of itself, and the owner's pages |
 | `api/chats.rs` | The list of chats, one chat as the page opens it, and changes to them |
+| `api/files.rs` | The workspace's files as the page lists, reads, changes and downloads them, and how much an hour allows |
+| `workspace/` | What is done to those files: lists and previews, changes, and downloads as they are or as a zip |
 | `store/` | The files of accounts: access list and sessions, computers, consent, usage, settings and chats |
-| `store/inside.rs` | A profile's folders opened without following a link |
+| `store/inside.rs` | The folders of a profile or workspace opened without following a link |
 | `shown.rs` | What is shown of a saved reply: its steps and todos, masked again |
 | `told.rs` | What the log says of each request and sign-in, as the Python server says it |
 | `words.rs`, `query.rs`, `pyjson.rs` | Text and queries read and JSON written exactly as Python does |
@@ -86,7 +88,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --release --locked --bins --examples
 export JARVIS_WEB_PROGRAM=$PWD/target/release/jarvis-web PYTHONPATH=tests
-cd .. && uv run pytest tests/test_webchat_front.py tests/test_webchat_front_accounts.py tests/test_webchat_http3.py
+cd .. && uv run pytest tests/test_webchat_front*.py tests/test_webchat_http3.py
 uv run pytest -p front_plugin tests/test_webchat_service.py
 export JARVIS_TOOLS_RELAYED=$PWD/host-rs/target/release/examples/relayed
 uv run pytest -p rust_web_plugin tests/test_web.py tests/test_web_ops.py tests/test_web_fallbacks.py

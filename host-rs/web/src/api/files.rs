@@ -1,0 +1,617 @@
+//! The files of an account's workspace: `webchat/workspace_api.py` in Rust. What is done to a file
+//! is in `workspace`; here is who may, how much, and what the page is told.
+
+use std::{
+    path::Path,
+    sync::{Arc, LazyLock, atomic::Ordering},
+};
+
+use base64::{
+    Engine as _,
+    alphabet::STANDARD,
+    engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
+};
+use bytes::Bytes;
+use fancy_regex::Regex;
+use http::StatusCode;
+use serde_json::{Map, Value, json};
+use tokio::{
+    sync::{OwnedSemaphorePermit, mpsc},
+    task::spawn_blocking,
+};
+use unicode_normalization::UnicodeNormalization as _;
+
+use super::{AfterChange as _, Answer, Api, Asked, Content, Halt, Said};
+use crate::{
+    link::{Held, Question},
+    query::Query,
+    store::{access::Identity, clock, inside::Inside, usage::Way},
+    workspace::{
+        self, LARGEST_PREVIEW, Wrong, change,
+        download::{self, Download, PIECE, WORKSPACE},
+    },
+};
+
+const EDITED: &str = "Edited workspace";
+const MOST_FIELDS: usize = 4;
+/// A download of more files or bytes than this waits for its turn: whoever reads slowly keeps its
+/// connection for as long.
+const LARGE_FILES: usize = 1000;
+const LARGE_BYTES: i64 = 50 * 1024 * 1024;
+
+/// What the page is told, from `contracts/texts.json`.
+const fn text(name: &str) -> &'static str {
+    jarvis_contracts::TEXTS.at("files").at(name).words()
+}
+
+const UNAVAILABLE: (u16, &str) = (404, text("unavailable"));
+const NOT_MOUNTED: (u16, &str) = (503, text("not_mounted"));
+const BUSY: (u16, &str) = (409, text("busy"));
+const UNREADABLE: (u16, &str) = (404, text("unreadable"));
+const NO_SUCH_CONTENT: (u16, &str) = (400, text("content"));
+
+/// Files that another process or request may change now are the caller's alone while this lives.
+enum Access {
+    Folder(Inside, Option<Held>),
+    Refused((u16, &'static str)),
+}
+
+fn no((status, words): (u16, &str)) -> Said {
+    Said::error(code(status), words)
+}
+
+fn coded((status, words): (u16, &str), why: &str) -> Said {
+    Said::json(code(status), &json!({"error": words, "code": why}))
+}
+
+fn code(status: u16) -> StatusCode {
+    StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+fn incomplete() -> Said {
+    let words = text("not_whole");
+    coded((409, words), "incomplete_read")
+}
+
+/// What a change says of each kind of error: a file that changed, one in the way, a request that
+/// cannot be, a file that is too large, and any other.
+struct Words {
+    stale: (u16, &'static str),
+    exists: (u16, &'static str),
+    value: (u16, &'static str),
+    large: (u16, &'static str),
+    other: (u16, &'static str),
+}
+
+const NEVER: (u16, &str) = (500, "");
+
+impl Words {
+    fn of(&self, wrong: &Wrong) -> Result<Said, Halt> {
+        Ok(match wrong {
+            Wrong::Unsure => return Err(Halt::HandOn),
+            Wrong::Stale => coded(self.stale, "stale_revision"),
+            Wrong::Exists => no(self.exists),
+            Wrong::Value => no(self.value),
+            Wrong::TooLarge => no(self.large),
+            Wrong::Io => no(self.other),
+        })
+    }
+}
+
+const SAVING: Words = Words {
+    stale: (409, text("save_stale")),
+    exists: (404, text("save_failed")),
+    value: (400, text("save_text")),
+    large: (413, "This file is too large to edit here (128 KB limit)."),
+    other: (404, text("save_failed")),
+};
+const CREATING: Words = Words {
+    stale: (409, text("create_stale")),
+    exists: (409, text("create_exists")),
+    value: (400, text("create_invalid")),
+    large: NEVER,
+    other: (400, text("create_failed")),
+};
+const DELETING: Words = Words {
+    stale: (409, text("delete_stale")),
+    exists: (404, text("delete_failed")),
+    value: (400, text("delete_invalid")),
+    large: NEVER,
+    other: (404, text("delete_failed")),
+};
+const RENAMING: Words = Words {
+    stale: (409, text("rename_stale")),
+    exists: (409, text("rename_exists")),
+    value: (400, text("rename_invalid")),
+    large: NEVER,
+    other: (404, text("rename_failed")),
+};
+const DOWNLOADING: Words = Words {
+    stale: NEVER,
+    exists: (404, text("download_failed")),
+    value: (404, text("download_failed")),
+    large: (413, text("download_large")),
+    other: (404, text("download_failed")),
+};
+
+/// Which version of the requests the page speaks. The second must say which file it read.
+fn contract(body: &Map<String, Value>, creates: bool) -> Result<bool, Said> {
+    let version = match body.get("version") {
+        None => 1,
+        Some(version) => version.as_i64().unwrap_or_default(),
+    };
+    if !matches!(version, 1 | 2) {
+        return Err(no((400, text("version"))));
+    }
+    let is_second = version == 2;
+    if creates {
+        let replaces = is_second && body.get("overwrite").is_some_and(is_true);
+        if body.contains_key("revision") || replaces {
+            return Err(no((400, text("use_update"))));
+        }
+        return Ok(is_second);
+    }
+    if body
+        .get("complete")
+        .is_some_and(|complete| *complete != json!(true))
+    {
+        return Err(incomplete());
+    }
+    let revision = body.get("revision");
+    if !is_second {
+        return match revision {
+            Some(revision) if !revision.is_string() => Err(no((400, text("revision")))),
+            _ => Ok(false),
+        };
+    }
+    if revision.and_then(Value::as_str).is_none_or(str::is_empty) {
+        let words = text("read_first");
+        return Err(coded((428, words), "revision_required"));
+    }
+    Ok(true)
+}
+
+/// Whether Python takes a value for true.
+fn is_true(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(is) => *is,
+        Value::Number(number) => number.as_f64() != Some(0.0),
+        Value::String(words) => !words.is_empty(),
+        Value::Array(list) => !list.is_empty(),
+        Value::Object(map) => !map.is_empty(),
+    }
+}
+
+/// A field that is true or false, `None` for anything else.
+fn flag(body: &Map<String, Value>, name: &str) -> Option<bool> {
+    body.get(name).map_or(Some(false), Value::as_bool)
+}
+
+/// The bytes a file is made of.
+fn content(body: &Map<String, Value>) -> Option<Vec<u8>> {
+    /// As Python: the bits left over in the last letter are not looked at.
+    const PLAIN: GeneralPurpose = GeneralPurpose::new(
+        &STANDARD,
+        GeneralPurposeConfig::new()
+            .with_decode_allow_trailing_bits(true)
+            .with_decode_padding_mode(DecodePaddingMode::RequireCanonical),
+    );
+    let content = body.get("content")?.as_str()?;
+    match body.get("encoding").map_or(Some("utf-8"), Value::as_str)? {
+        "utf-8" => Some(content.as_bytes().to_vec()),
+        "base64" => PLAIN.decode(content).ok(),
+        _ => None,
+    }
+}
+
+/// The value of a field of the query, "" without one. `None` when it is there more than once.
+fn field<'a>(query: &'a Query, name: &str) -> Option<&'a str> {
+    if query.has(name) {
+        query.only(name)
+    } else {
+        Some("")
+    }
+}
+
+impl Api {
+    /// Whether accounts have workspaces here.
+    fn has_workspaces(&self) -> anyhow::Result<bool> {
+        if self.has_workspaces.load(Ordering::Relaxed) {
+            return Ok(true);
+        }
+        let can = self.ask(Question::Abilities {
+            profile: None,
+            opens: false,
+        })?;
+        let has = can["sandbox"] == json!(true);
+        self.has_workspaces.store(has, Ordering::Relaxed);
+        Ok(has)
+    }
+
+    /// The account's workspace to read, and the bytes in use there when that `counts`.
+    fn workspace(&self, user: &Identity, counts: bool) -> anyhow::Result<(Access, Value)> {
+        let profile = &user.profile;
+        let mut told = self.ask(Question::Workspace { profile, counts })?;
+        Ok((access(&told, None)?, told["used"].take()))
+    }
+
+    /// The account's workspace to change, for this one request alone.
+    fn hold(&self, user: &Identity) -> anyhow::Result<Access> {
+        let profile = &user.profile;
+        let (told, held) = self.link.hold(Question::WorkspaceChange { profile })?;
+        access(&told, Some(held))
+    }
+
+    /// Counts what is read or written, and the answer when that is too much for this hour.
+    fn meter(
+        &self,
+        user: &Identity,
+        way: Way,
+        bytes: i64,
+        counts: bool,
+    ) -> anyhow::Result<Option<Said>> {
+        let is_owner = || self.access.is_owner(&user.profile);
+        let over = self
+            .usage
+            .transfer(&user.profile, way, bytes, counts, is_owner)?;
+        Ok(over.map(|(words, resets)| {
+            let limit = match way {
+                Way::Up => "upload",
+                Way::Down => "download",
+            };
+            let mut body = json!({"error": words, "limit": limit});
+            let mut extra = Vec::new();
+            if let Some(resets) = resets {
+                body["resets_at"] = resets.into();
+                let wait = (resets - clock()).ceil().max(1.0);
+                extra.push(("Retry-After", format!("{wait}")));
+            }
+            Said {
+                extra,
+                ..Said::json(StatusCode::TOO_MANY_REQUESTS, &body)
+            }
+        }))
+    }
+
+    /// A folder's files, or the start of one file.
+    pub(super) fn files(&self, asked: &Asked<'_>, user: &Identity, lists: bool) -> Answer {
+        if !self.has_workspaces()? {
+            return Ok(shown(asked, no(UNAVAILABLE)));
+        }
+        let query = Query::read(&asked.call.query, MOST_FIELDS);
+        let fields = query
+            .as_ref()
+            .and_then(|query| Some((field(query, "path")?, field(query, "totals")?)));
+        let Some((path, totals)) = fields else {
+            return Ok(shown(asked, no(UNREADABLE)));
+        };
+        let (access, used) = self.workspace(user, lists && totals != "1")?;
+        let root = match access {
+            Access::Folder(root, _) => root,
+            Access::Refused(why) => return Ok(shown(asked, no(why))),
+        };
+        let read = match (lists, totals) {
+            (true, "1") => workspace::totals(&root, path)
+                .map(|totals| Map::from_iter([("folders".to_owned(), totals.into())])),
+            (true, _) => workspace::list(&root, path).map(|mut list| {
+                list.insert("used".to_owned(), used);
+                list.insert("size".to_owned(), WORKSPACE.into());
+                list
+            }),
+            (false, _) => workspace::preview(&root, path, LARGEST_PREVIEW),
+        };
+        let mut read = match read {
+            Ok(read) => read,
+            Err(Wrong::Unsure) => return Err(Halt::HandOn),
+            Err(_) => return Ok(shown(asked, no(UNREADABLE))),
+        };
+        if !lists {
+            let bytes = read["content"].as_str().map_or(0, str::len);
+            let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
+            let is_whole = read["truncated"] == json!(false) && read["binary"] == json!(false);
+            read.insert("complete".to_owned(), is_whole.into());
+            if let Some(refused) = self.meter(user, Way::Down, bytes, true)? {
+                return Ok(shown(asked, refused));
+            }
+        }
+        read.insert("versions".to_owned(), json!([1, 2]));
+        Ok(Said::json(StatusCode::OK, &read.into()))
+    }
+
+    /// Makes one change to the account's workspace. The words `bytes` counts are its upload.
+    fn change_files(
+        &self,
+        user: &Identity,
+        bytes: usize,
+        words: &Words,
+        must_be_whole: Option<&str>,
+        change: impl FnOnce(&Inside) -> workspace::Done<Map<String, Value>>,
+    ) -> Answer {
+        let access = self.hold(user)?;
+        let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
+        if let Some(refused) = self.meter(user, Way::Up, bytes, true)? {
+            return Ok(refused);
+        }
+        let (root, _held) = match access {
+            Access::Folder(root, held) => (root, held),
+            Access::Refused(why) => return Ok(no(why)),
+        };
+        if let Some(path) = must_be_whole {
+            match workspace::preview(&root, path, LARGEST_PREVIEW) {
+                Ok(read) if read["binary"] == json!(true) || read["truncated"] == json!(true) => {
+                    return Ok(incomplete());
+                }
+                Ok(_) => {}
+                Err(wrong) => return words.of(&wrong),
+            }
+        }
+        match change(&root) {
+            Ok(done) => Ok(Said::json(StatusCode::OK, &done.into())),
+            Err(wrong) => words.of(&wrong),
+        }
+    }
+
+    pub(super) fn save_file(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
+        self.access.did(&user.profile, EDITED)?;
+        if let Err(said) = contract(&asked.body, false) {
+            return Ok(shown(asked, said));
+        }
+        let has_workspaces = self.has_workspaces()?;
+        let fields = (|| {
+            Some((
+                asked.words("path")?,
+                asked.words("content")?,
+                asked.words("revision")?,
+            ))
+        })();
+        let said = match fields {
+            _ if !has_workspaces => no(UNAVAILABLE),
+            None => no((400, text("save"))),
+            Some((path, words, revision)) => {
+                self.change_files(user, words.len(), &SAVING, Some(path), |root| {
+                    change::save(root, path, words, revision, LARGEST_PREVIEW)
+                })?
+            }
+        };
+        Ok(shown(asked, said))
+    }
+
+    pub(super) fn create_file(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
+        self.access.did(&user.profile, EDITED)?;
+        if !self.has_workspaces()? {
+            return Ok(shown(asked, no(UNAVAILABLE)));
+        }
+        if let Err(said) = contract(&asked.body, true) {
+            return Ok(shown(asked, said));
+        }
+        let fields = (|| {
+            Some((
+                asked.words("path")?,
+                flag(&asked.body, "overwrite")?,
+                content(&asked.body)?,
+            ))
+        })();
+        let Some((path, overwrite, content)) = fields else {
+            return Ok(shown(asked, no(NO_SUCH_CONTENT)));
+        };
+        let said = self.change_files(user, content.len(), &CREATING, None, |root| {
+            change::create(root, path, &content, overwrite)
+        })?;
+        Ok(shown(asked, said))
+    }
+
+    pub(super) fn delete_file(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
+        self.access.did(&user.profile, EDITED)?;
+        if !self.has_workspaces()? {
+            return Ok(shown(asked, no(UNAVAILABLE)));
+        }
+        let is_second = match contract(&asked.body, false) {
+            Ok(is_second) => is_second,
+            Err(said) => return Ok(shown(asked, said)),
+        };
+        let revision = asked.body.get("revision").filter(|said| !said.is_null());
+        let fields = asked
+            .words("path")
+            .and_then(|path| Some((path, flag(&asked.body, "recursive")?)));
+        let Some((path, recursive)) = fields else {
+            let words = text("delete");
+            return Ok(shown(asked, no((400, words))));
+        };
+        let whole: String = path.nfc().collect();
+        let whole = is_second.then_some(whole.as_str());
+        let said = self.change_files(user, 0, &DELETING, whole, |root| {
+            change::delete(root, path, recursive, revision.and_then(Value::as_str))
+        })?;
+        Ok(shown(asked, said))
+    }
+
+    pub(super) fn rename_file(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
+        self.access.did(&user.profile, EDITED)?;
+        let has_workspaces = self.has_workspaces()?;
+        let fields = (|| {
+            Some((
+                asked.words("path")?,
+                asked.words("name")?,
+                asked.words("revision")?,
+            ))
+        })();
+        let said = match fields {
+            _ if !has_workspaces => no(UNAVAILABLE),
+            None => no((400, text("rename"))),
+            Some((path, name, revision)) => {
+                self.change_files(user, 0, &RENAMING, None, |root| {
+                    let path = change::rename(root, path, name, revision)?;
+                    Ok(Map::from_iter([("path".to_owned(), path.into())]))
+                })?
+            }
+        };
+        Ok(shown(asked, said))
+    }
+
+    /// One file, or a folder as a zip. What is read for it is counted before the first byte, so
+    /// that a download which starts can end. `check=1` only asks.
+    pub(super) fn download(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
+        if asked.call.is_from_elsewhere {
+            // Another site could point a signed-in browser here and spend the hour's allowance.
+            return Ok(shown(asked, no((403, text("download_elsewhere")))));
+        }
+        if !self.has_workspaces()? {
+            return Ok(shown(asked, no(UNAVAILABLE)));
+        }
+        let query = Query::read(&asked.call.query, MOST_FIELDS);
+        let fields = query.as_ref().and_then(|query| {
+            let (path, format) = (field(query, "path")?, field(query, "format")?);
+            Some((path, format, field(query, "check")?))
+        });
+        let Some((path, format, check)) = fields else {
+            return Ok(shown(asked, no(DOWNLOADING.value)));
+        };
+        if !matches!(format, "" | "raw" | "zip") {
+            return Ok(shown(asked, no((400, text("download_format")))));
+        }
+        let root = match self.workspace(user, false)?.0 {
+            Access::Folder(root, _) => root,
+            Access::Refused(why) => return Ok(shown(asked, no(why))),
+        };
+        let is_zip = format == "zip";
+        let found = if is_zip {
+            download::folder(root, path)
+        } else {
+            download::file(root, path)
+        };
+        let found = match found {
+            Ok(found) => found,
+            Err(wrong) => return Ok(shown(asked, DOWNLOADING.of(&wrong)?)),
+        };
+        let mut place = None;
+        if found.size > LARGE_BYTES || found.files > LARGE_FILES {
+            // The Python server counts them all: computers download through it.
+            let profile = &user.profile;
+            let (told, held) = self.link.hold(Question::LargeDownload { profile })?;
+            if told["why"] == json!("busy") {
+                let words = text("download_busy");
+                return Ok(shown(asked, no((429, words))));
+            }
+            place = Some(held);
+        }
+        // Each has a thread for as long as its reader takes. With too many of them slow, the Python
+        // server sends the next, in one of its own connections.
+        let thread = Arc::clone(&self.downloads).try_acquire_owned();
+        let thread = thread.map_err(|_| Halt::HandOn)?;
+        let asks = check == "1";
+        if let Some(refused) = self.meter(user, Way::Down, found.size, !asks)? {
+            return Ok(shown(asked, refused));
+        }
+        if asks {
+            let counted = json!({"files": found.files, "bytes": found.size});
+            return Ok(Said::json(StatusCode::OK, &counted));
+        }
+        Ok(sent(found, is_zip, (place, thread))).after_change()
+    }
+}
+
+/// Where a workspace is, as the Python server says it.
+fn access(told: &Value, held: Option<Held>) -> anyhow::Result<Access> {
+    Ok(match (told["folder"].as_str(), told["why"].as_str()) {
+        (Some(folder), _) => Access::Folder(Inside::root(Path::new(folder))?, held),
+        (None, Some("none")) => Access::Refused(UNAVAILABLE),
+        (None, Some("busy")) => Access::Refused(BUSY),
+        (None, Some("not-mounted")) => Access::Refused(NOT_MOUNTED),
+        _ => anyhow::bail!("the Python server did not say where a workspace is"),
+    })
+}
+
+/// What a browser gets that asked for a page of its own: a refusal must not take the place of the
+/// page, and with it what is being written there.
+fn shown(asked: &Asked<'_>, said: Said) -> Said {
+    if asked.call.navigates && said.status != StatusCode::OK {
+        Said::empty(StatusCode::NO_CONTENT, Vec::new())
+    } else {
+        said
+    }
+}
+
+/// Begins to send a download, read on a thread of its own as fast as the client takes it.
+fn sent(found: Download, is_zip: bool, places: (Option<Held>, OwnedSemaphorePermit)) -> Said {
+    static ODD: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"[^\p{L}\p{N}._-]").ok());
+    let name = ODD.as_ref().map_or_else(String::new, |odd| {
+        odd.replace_all(&found.name, "_").into_owned()
+    });
+    let name = match name.trim_matches(['.', '_']) {
+        "" if is_zip => "workspace.zip",
+        "" => "file",
+        name => name,
+    };
+    let plain: String = name
+        .chars()
+        .map(|letter| if letter.is_ascii() { letter } else { '_' })
+        .collect();
+    let mut quoted = String::new();
+    for byte in name.bytes() {
+        if byte.is_ascii() {
+            quoted.push(char::from(byte));
+        } else {
+            quoted.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    let size = (!is_zip).then(|| found.size.try_into().unwrap_or_default());
+    let (pieces, taken) = mpsc::channel(1);
+    spawn_blocking(move || {
+        let _places = places;
+        let mut out = Pieces {
+            held: Vec::new(),
+            pieces,
+        };
+        // Without its last word the reply is cut short: the file changed, or the reader left.
+        if found.send(&mut out).is_ok() && out.give().is_ok() {
+            let _ = out.pieces.blocking_send(Bytes::new());
+        }
+    });
+    Said {
+        status: StatusCode::OK,
+        kind: if is_zip {
+            "application/zip"
+        } else {
+            "application/octet-stream"
+        }
+        .to_owned(),
+        body: Content::Pieces { size, taken },
+        extra: vec![(
+            "Content-Disposition",
+            format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{quoted}"),
+        )],
+        sign_in: None,
+    }
+}
+
+/// Gathers small writes, and waits until the client has room.
+struct Pieces {
+    held: Vec<u8>,
+    pieces: mpsc::Sender<Bytes>,
+}
+
+impl Pieces {
+    fn give(&mut self) -> std::io::Result<()> {
+        if self.held.is_empty() {
+            return Ok(());
+        }
+        let piece = std::mem::take(&mut self.held).into();
+        let sent = self.pieces.blocking_send(piece);
+        sent.map_err(|_| std::io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+impl std::io::Write for &mut Pieces {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.held.extend_from_slice(bytes);
+        if self.held.len() >= PIECE / 4 {
+            self.give()?;
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}

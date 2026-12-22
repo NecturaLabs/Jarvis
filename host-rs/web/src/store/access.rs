@@ -268,6 +268,21 @@ impl Access {
         })
     }
 
+    /// Notes what the account did last, in a few words, for the owner's page.
+    pub fn did(&self, profile: &str, what: &str) -> anyhow::Result<()> {
+        if profile.is_empty() {
+            return Ok(());
+        }
+        self.db.change(|db| {
+            db.execute(
+                "UPDATE email_account SET last_seen_at = ?1, \
+                 last_activity_at = ?1, last_activity = ?2 WHERE profile = ?3",
+                params![now(), what, profile],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn is_owner(&self, profile: &str) -> anyhow::Result<bool> {
         Ok(self.db.read(owners)?.contains(profile))
     }
