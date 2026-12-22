@@ -299,6 +299,7 @@ def speech_unit(cfg: config.Config) -> dict[str, Path]:
     if path.is_file():
         systemctl("disable", "--now", SPEECH_UNIT)
         path.unlink(missing_ok=True)
+        print("the speech process is gone; `jarvisctl restart` has Jarvis load the voices itself")
     return {}
 
 

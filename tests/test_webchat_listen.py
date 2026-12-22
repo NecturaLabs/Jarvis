@@ -2,6 +2,7 @@
 
 import base64
 import contextlib
+import errno
 import hashlib
 import os
 import socket
@@ -23,7 +24,7 @@ from jarvis.config import Config, ModelConfig
 from jarvis.model import StrataModel
 from jarvis_host import models
 from jarvis_host.audio.base import FRAME, RATE
-from jarvis_host.audioerror import AudioError
+from jarvis_host.audioerror import AudioError, HearingError
 from jarvis_host.speechproc.dictation import STEP_S, WINDOW_S, Dictation
 from jarvis_host.speechproc.engine import SpeechEngine
 from jarvis_host.voice.parts import VadModel
@@ -404,6 +405,20 @@ def test_a_dictation_that_fails_says_so(page: _Page, ears: Models) -> None:
         raise AudioError
 
     ears.transcribe = broken
+    ears.live_words = lambda _s: None
+    page.receive()
+    page.say(1)
+    page.text(type="stop")
+    assert page.receive()["type"] == "error"
+
+
+def test_a_recording_that_cannot_be_written_for_its_transcription_says_so(
+    page: _Page, ears: Models
+) -> None:
+    def full(_samples: NDArray[np.int16]) -> str:
+        raise OSError(errno.ENOSPC, "no space left")
+
+    ears.transcribe = full
     ears.live_words = lambda _s: None
     page.receive()
     page.say(1)
@@ -850,6 +865,23 @@ def test_wake_match_then_cancel_then_dictate_on_same_connection(
         ws.send_json({"type": "stop"})
         assert ws.closed().reason == "stopped"
     assert not list(tmp_path.rglob("*.wav"))
+
+
+def test_wake_listening_that_breaks_off_says_so(computer: Computer, ears: Models) -> None:
+    class Gone:
+        """A detector whose process has ended for good."""
+
+        @staticmethod
+        def heard(_frame: NDArray[np.int16]) -> bool:
+            raise HearingError
+
+    ears.wake = lambda: cast("WakeWord", Gone())
+    with computer.socket("/gateway/v1/wake-listen") as ws:
+        assert ws.receive()["mode"] == "wake"
+        ws.send_json({"type": "burst_start"})
+        ws.send_bytes(LOUD.tobytes())
+        assert ws.receive()["type"] == "error"
+        assert ws.closed().reason == "stopped listening"
 
 
 def test_a_request_after_the_wake_word_is_never_scored_as_one(

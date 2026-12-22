@@ -72,12 +72,22 @@ def serve(
             listener.speech.wake_session(listener.root) as ear,
             contextlib.suppress(GoneError),
         ):
-            _loop(_WakeLink(sock, token), ear, listener)
+            _listen(_WakeLink(sock, token), ear, listener)
     except SpeechBusyError:
         return HTTPStatus.TOO_MANY_REQUESTS, "Jarvis is already listening for a wake word."
     except SpeechError:
         return HTTPStatus.SERVICE_UNAVAILABLE, "Wake-word listening is not available here."
     return None
+
+
+def _listen(link: _WakeLink, ear: WakeEar, listener: WakeListener) -> None:
+    """Listen until the client leaves; when the detector fails for good, say so and end."""
+    try:
+        _loop(link, ear, listener)
+    except HearingError as exc:
+        log.warning("wake-word listening ended: %s", exc)
+        link.send("error", error="Jarvis stopped listening for its wake word.")
+        link.close("stopped listening")
 
 
 def _parse_control(text: str) -> str:

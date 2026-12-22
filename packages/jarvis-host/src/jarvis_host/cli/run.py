@@ -303,7 +303,7 @@ def transcribers(
     cfg: config.Config,
     hint: Callable[[], str],
     settings_file: str = "voxtype.toml",
-    clean: Clean | None = None,
+    removal: Callable[[config.Config], Clean | None] = _noise_removal,
 ) -> tuple[Transcriber, Transcriber]:
     """Return the request transcriber (with the vocabulary hint) and the plain one (without).
 
@@ -312,14 +312,14 @@ def transcribers(
     written here to `settings_file` in Jarvis's config folder; the owner's Voxtype config is never
     touched. Voxtype rereads the file for each run, so a command trying another engine beside a
     running Jarvis writes its own. With `audio.clean_speech` the noise behind the speech is turned
-    down first, by `clean` when it is given; the recording itself stays as it was for whoever else
+    down first, by what `removal` returns; the recording itself stays as it was for whoever else
     keeps it.
     """
     from jarvis_host.audio import foreign_language  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
     audio = cfg.audio
     hear = _server_first(audio, _voxtype(audio, paths.config_dir() / settings_file))
-    clean = (clean or _noise_removal(cfg)) if audio.clean_speech else None
+    clean = removal(cfg) if audio.clean_speech else None
 
     def heard(samples: NDArray[np.int16], primed: str) -> str:
         text = hear(samples if clean is None else clean(samples), primed)

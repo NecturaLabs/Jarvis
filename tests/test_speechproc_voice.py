@@ -168,6 +168,33 @@ def test_a_sentence_cut_by_the_processs_end_is_said_whole_by_the_next(
     assert said == [np.array([3] * 30 + [5] * 50, dtype=np.int16).tobytes()]
 
 
+def test_sentences_made_together_keep_their_own_sample_rates(
+    cfg: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    halfway, done = threading.Event(), threading.Event()
+    rates = {"slow": SAMPLE_RATE, "quick": 44_100}
+
+    def spoken(_self: SpeechClient, text: str, *_: object, **__: object) -> Iterator[object]:
+        if text in rates:
+            yield text.encode(), rates[text]
+        if text == "slow":
+            halfway.set()
+            assert done.wait(5)
+
+    monkeypatch.setattr(SpeechClient, "spoken", spoken)
+    monkeypatch.setattr(SpeechClient, "keep", lambda _self: None)
+    speak = cli_run.speech_synthesizer(cfg, starting=True)
+    said: list[tuple[bytes, int]] = []
+    thread = threading.Thread(target=lambda: said.append(speak("slow")))
+    thread.start()
+    assert halfway.wait(5)
+    assert speak("quick") == (b"quick", 44_100)
+    done.set()
+    thread.join(5)
+    assert said == [(b"slow", SAMPLE_RATE)]
+    assert speak("nothing") == (b"", SAMPLE_RATE)  # as the last one that had sound
+
+
 def test_without_the_process_speaking_fails_at_once_as_a_missing_voice_does(
     cfg: Config, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -247,6 +274,21 @@ def test_say_speaks_with_the_process_when_it_runs_and_by_itself_when_not(
     assert asked == (["load", "timed", "symbols"] if running else [])
     with wave.open(str(wav)) as spoken:
         assert spoken.getnframes() > 0
+
+
+def test_say_tells_why_the_process_could_not_speak(
+    tmp_path: Path, cfg: Config, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config.save(cfg)
+
+    def broken(*_: object, **__: object) -> None:
+        msg = "the voice broke"
+        raise ValueError(msg)
+
+    monkeypatch.setattr(_Kokoro, "timed", broken)
+    with serving(wire.socket_path()):
+        assert main(["say", "ab", "--wav", str(tmp_path / "out.wav")]) == 1
+    assert "the voice broke" in capsys.readouterr().err
 
 
 # --- the process itself -------------------------------------------------------------------------

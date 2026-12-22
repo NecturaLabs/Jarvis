@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, cast
 import numpy as np
 
 from jarvis_host.speechproc import wire
-from jarvis_host.speechproc.client import LostError, SpeechClient, SpeechProcessError
+from jarvis_host.speechproc.client import STRANGE, LostError, SpeechClient, SpeechProcessError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -55,25 +55,25 @@ def synthesizer(
     else:
         client.remember(voice, speed=speed, language=language())
         client.keep()
-    rate = SILENT_RATE
+    last = SILENT_RATE  # of a sentence with no sound: the one before it had this
 
-    def spoken(text: str) -> bytes:
-        nonlocal rate
-        said: list[bytes] = []
-        for pcm, its in client.spoken(
-            text, voice, fallback=audio.fallback_voice, language=language(), speed=speed
-        ):
-            said.append(pcm)
-            rate = its
-        return b"".join(said)
+    def spoken(text: str) -> tuple[bytes, int]:
+        nonlocal last
+        pieces = list(
+            client.spoken(
+                text, voice, fallback=audio.fallback_voice, language=language(), speed=speed
+            )
+        )
+        rate = pieces[-1][1] if pieces else last  # its own: another may be spoken meanwhile
+        last = rate
+        return b"".join(pcm for pcm, _ in pieces), rate
 
     def speak(text: str) -> tuple[bytes, int]:
         try:
-            pcm = spoken(text)
+            return spoken(text)
         except LostError as exc:
             log.warning("%s; asking again", exc)
-            pcm = spoken(text)
-        return pcm, rate
+            return spoken(text)
 
     return speak
 
@@ -100,6 +100,8 @@ def _cleaned(client: SpeechClient, pcm: bytes) -> bytes:
         back = bytearray()
         while not asked.over:
             back += asked.answer()[1]
+            if len(back) > len(pcm):
+                break
     if len(back) != len(pcm):
         msg = "the speech process gave back another length of sound"
         raise SpeechProcessError(msg)
@@ -115,9 +117,13 @@ class RemoteKokoro:
         self._client, self._voice = client, voice
 
     def timed(self, text: str, *, speed: float = 1.0) -> list[Timed]:
-        """Return each chunk of `text` spoken, with how long each of its symbols lasts."""
+        """Return each chunk of `text` spoken, with how long each of its symbols lasts.
+
+        Raises:
+            SpeechProcessError: the process is gone, or its answer has no end.
+        """
         chunks: list[Timed] = []
-        sound = bytearray()
+        sound, size = bytearray(), 0
         asked = {"voice": self._voice, "text": text, "speed": speed}
         with self._client.request("timed", asked) as request:
             while True:
@@ -125,6 +131,9 @@ class RemoteKokoro:
                 if request.over:
                     return chunks
                 sound += more
+                size += len(more) + 1
+                if size > wire.MAX_REPLY:
+                    raise SpeechProcessError(STRANGE)
                 if "frames" in message:
                     chunks.append(_chunk(bytes(sound), message))
                     sound.clear()
@@ -132,15 +141,35 @@ class RemoteKokoro:
     def symbols(self, text: str) -> tuple[str, ...]:
         """Return the phoneme symbols `text` is said with."""
         answer = self._client.ask("symbols", {"voice": self._voice, "text": text})
-        return tuple(cast("list[str]", answer["symbols"]))
+        return _symbols(answer)
+
+
+def _symbols(message: wire.Message) -> tuple[str, ...]:
+    """Return the symbols an answer names.
+
+    Raises:
+        SpeechProcessError: it names none.
+    """
+    symbols = message.get("symbols")
+    if not isinstance(symbols, list):
+        raise SpeechProcessError(STRANGE)
+    return tuple(cast("list[str]", symbols))
 
 
 def _chunk(sound: bytes, message: wire.Message) -> Timed:
+    """Return the chunk an answer ends.
+
+    Raises:
+        SpeechProcessError: it makes no sense.
+    """
     from jarvis_host.kokoro import Timed
 
-    return Timed(
-        np.frombuffer(sound, "<f4").astype(np.float32),
-        tuple(cast("list[str]", message["symbols"])),
-        np.array(message["frames"], dtype=np.int64),
-        int(wire.number_of(message, "lead")),
-    )
+    try:
+        return Timed(
+            np.frombuffer(sound, "<f4").astype(np.float32),
+            _symbols(message),
+            np.array(message["frames"], dtype=np.int64),
+            int(wire.number_of(message, "lead")),
+        )
+    except (TypeError, ValueError) as exc:
+        raise SpeechProcessError(STRANGE) from exc

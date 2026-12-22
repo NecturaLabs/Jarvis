@@ -10,7 +10,9 @@ import contextlib
 import errno
 import itertools
 import logging
+import os
 import socket
+import struct
 import threading
 import time
 from typing import TYPE_CHECKING, override
@@ -19,6 +21,7 @@ from jarvis_host.audioerror import HearingError
 from jarvis_host.speechproc import wire
 from jarvis_host.speechproc.base import Heard, NothingSpokenError
 from jarvis_host.speechproc.turns import StoppedError
+from jarvis_host.unixsocket import peer_credentials
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
@@ -33,7 +36,7 @@ COMING_S = 5.0  # how long a request waits for a process that is starting
 RECENT_S = 10.0  # ... if it was there, or this client was made, at most this long ago
 RETRY_S = 0.05
 ENDING_S = 1.0  # how long a stopped request may take to say so before its connection is dropped
-LONGEST_S = 900.0  # no request takes longer: one that does is given up
+LONGEST_S = 900.0  # no answer, or piece of one, takes longer: a request it does in is given up
 STOP_POLL_S = 0.25  # how often a request that can be stopped looks whether it was
 MAX_IDLE = 4  # connections kept for the next request
 MAX_VOICES = 4  # voices loaded again after the process restarts
@@ -72,14 +75,17 @@ def _error(answer: Mapping[str, object]) -> Exception:
 
 
 class Request:
-    """One request on a connection of its own; `over` once its last answer came."""
+    """One request on a connection of its own; `over` once its last answer came.
+
+    `ends` says that this answer ends the connection too.
+    """
 
     def __init__(self, line: wire.Wire, number: int) -> None:
         """Talk about request `number` on `line`."""
         super().__init__()
         self._line = line
         self._id = number
-        self.over = False
+        self.over = self.ends = False
 
     def send(self, values: Mapping[str, object], sound: bytes = b"") -> None:
         """Send one message, or `sound` in as many as it takes.
@@ -130,6 +136,7 @@ class Request:
                 continue
             self.over = "error" in message or message.get("done") is True
             if "error" in message:
+                self.ends = message["error"] == "too_big"
                 raise _error(message)
             return message, sound
 
@@ -173,6 +180,7 @@ class SpeechClient:
         self._there = time.monotonic()  # when it last answered; at first, when this was made
         self._voices: dict[tuple[str, float | None, str], None] = {}  # the ones to load again
         self._keeper: threading.Thread | None = None
+        self._held: wire.Wire | None = None  # the connection `keep` holds
         self._ready: list[Callable[[], object]] = []
         self._closed = threading.Event()
 
@@ -186,6 +194,8 @@ class SpeechClient:
         """
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
+            # How long it waits for room at a process that takes no more connections.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, _timeval(wire.HELLO_S))
             sock.connect(str(self.path))
         except OSError as exc:
             sock.close()
@@ -193,15 +203,19 @@ class SpeechClient:
             msg = f"the speech process {why}"
             raise SpeechProcessError(msg) from exc
         line = wire.Wire(sock)
+        peer = peer_credentials(sock)
+        if peer is None or peer[1] != os.getuid():
+            line.close()
+            raise SpeechProcessError(STRANGE)
         try:
             line.send(self._hello)
             answer, _ = line.receive(wire.SILENT_S)
         except (wire.WireError, TimeoutError) as exc:
             line.close()
-            raise SpeechProcessError(_STRANGE) from exc
+            raise SpeechProcessError(STRANGE) from exc
         if answer.get("hello") != wire.NAME or answer.get("version") != wire.VERSION:
             line.close()
-            raise _error(answer) if "error" in answer else SpeechProcessError(_STRANGE)
+            raise _error(answer) if "error" in answer else SpeechProcessError(STRANGE)
         self._there = time.monotonic()
         return line
 
@@ -238,17 +252,24 @@ class SpeechClient:
     def request(
         self, does: str, values: Mapping[str, object] | None = None, *, patient: bool = True
     ) -> Generator[Request]:
-        """Begin a request; leaving the block before its last answer stops it."""
+        """Begin a request; leaving the block before its last answer stops it.
+
+        Raises:
+            LostError: the process went away meanwhile.
+        """
         line = self._line(patient=patient)
         asked = Request(line, next(self._numbers))
         try:
             asked.send({"do": does, **(values or {})})
             yield asked
+        except LostError:
+            self._there = time.monotonic()  # it was there until now, so it is waited for
+            raise
         finally:
             if not asked.over:
                 with contextlib.suppress(SpeechProcessError):
                     asked.stop()
-            if asked.over:
+            if asked.over and not asked.ends:
                 self._done_with(line)
             else:
                 line.close()
@@ -274,6 +295,8 @@ class SpeechClient:
         self._closed.set()
         with self._guard:
             idle, self._idle = self._idle, []
+            if self._held is not None:
+                idle.append(self._held)
         for line in idle:
             line.close()
 
@@ -327,12 +350,15 @@ class SpeechClient:
                 continue
             wait = BACKOFF_S[0]
             with contextlib.closing(line):
+                with self._guard:
+                    self._held = line
                 self._load_again()
                 for call in list(self._ready):
                     call()
-                with contextlib.suppress(OSError):
-                    line.receive()  # nothing comes: it ends when the process does
-            self._there = time.monotonic()  # it was there until now, so it is waited for
+                if not self._closed.is_set():
+                    with contextlib.suppress(OSError):
+                        line.receive()  # nothing comes: it ends when the process or `close` does
+            self._there = time.monotonic()  # as in `request`
 
     def _load_again(self) -> None:
         with self._guard:
@@ -367,13 +393,17 @@ class SpeechClient:
                     return
                 size += len(pcm)
                 rate = message.get("rate")
-                if size > wire.MAX_REPLY or not isinstance(rate, int) or rate <= 0:
-                    raise SpeechProcessError(_STRANGE)
+                if not pcm or size > wire.MAX_REPLY or not isinstance(rate, int) or rate <= 0:
+                    raise SpeechProcessError(STRANGE)
                 yield pcm, rate
 
 
-_STRANGE = "what answers at the speech process's socket is not it"
+STRANGE = "what answers at the speech process's socket is not it"
 _DOWN = frozenset({errno.ENOENT, errno.ECONNREFUSED})
+
+
+def _timeval(seconds: float) -> bytes:
+    return struct.pack("ll", int(seconds), int(seconds % 1 * 1_000_000))
 
 
 def _voice(voice: str, speed: float | None, language: str) -> dict[str, object]:
@@ -468,13 +498,12 @@ def _hearing() -> Generator[None]:
 
 
 class _Conversation:
-    """A request that takes sound and answers each piece; begun again once if the process ends."""
+    """A request that takes sound and answers each piece; begun again when the process ends."""
 
     def __init__(self, client: SpeechClient, does: str, values: Mapping[str, object]) -> None:
         super().__init__()
         self._client, self._does, self._values = client, does, values
         self._open = contextlib.ExitStack()
-        self._again = True
         with _hearing():
             self._asked = self._begin()
 
@@ -492,16 +521,12 @@ class _Conversation:
     def _ask[Answer](self, ask: Callable[[], Answer]) -> Answer:
         """Return what `ask` does, asked once more of a process that comes back.
 
-        Raises:
-            LostError: it ended twice.
+        One that stays away, or ends again meanwhile, is a `HearingError`.
         """
         with _hearing():
             try:
                 return ask()
             except LostError:
-                if not self._again:
-                    raise
-                self._again = False
                 log.info("the speech process ended while it listened: beginning again")
                 self._lost()
                 self._asked = self._begin()

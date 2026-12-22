@@ -340,7 +340,9 @@ class SpeechEngine:
 def _transcriber(cfg: Config) -> Callable[[NDArray[np.int16]], str]:
     from jarvis_host.cli.run import transcribers  # ruff: ignore[import-outside-top-level] - `cli.run` uses this package
 
-    _, plain = transcribers(cfg, lambda: "", VOXTYPE_SETTINGS, clean=cleaner(cfg.data_dir))
+    _, plain = transcribers(
+        cfg, lambda: "", VOXTYPE_SETTINGS, removal=lambda used: cleaner(used.data_dir)
+    )
     return plain
 
 

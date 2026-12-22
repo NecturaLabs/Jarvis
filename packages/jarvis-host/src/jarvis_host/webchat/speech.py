@@ -124,6 +124,7 @@ def read_wav(data: bytes) -> bytes:
         raise ValueError from exc
     if (
         shape != (1, 2, RATE, "NONE")
+        or len(frames) % 2
         or not MIN_HEARD_S * RATE <= len(frames) // 2 <= MAX_HEARD_S * RATE
     ):
         raise ValueError

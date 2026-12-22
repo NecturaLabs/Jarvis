@@ -260,6 +260,7 @@ def test_recordings_must_be_short_16_khz_mono_wav() -> None:
         _recording(0.1),
         _recording(301),
         _recording(1, 8_000),
+        _recording(1)[:-1],  # cut in the middle of its last sample
         wav_bytes(bytes(64_000), 16_000)[:44] + b"\0" * 10,
         b"RIFF not a wave",
     ):

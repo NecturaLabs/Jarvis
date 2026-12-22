@@ -18,7 +18,7 @@ from jarvis_host import voices
 from jarvis_host.audio.speaker import KOKORO_PREFIX, voice_files
 from jarvis_host.cli.common import load_config
 from jarvis_host.pcm import to_int16
-from jarvis_host.speechproc.client import SpeechClient, SpeechProcessError
+from jarvis_host.speechproc.client import SpeechClient, SpeechFailedError, SpeechProcessError
 
 if TYPE_CHECKING:
     import argparse
@@ -132,7 +132,7 @@ def cmd_say(args: argparse.Namespace) -> int:
             return 1
         try:
             spoken = speak(voice, text, speed)
-        except SpeechProcessError as exc:
+        except (SpeechProcessError, SpeechFailedError) as exc:
             print(f"jarvis: {exc}", file=sys.stderr)
             return 1
     write_atomic_bytes(outputs[0], _wav_bytes(spoken))

@@ -12,6 +12,8 @@ import logging
 import os
 import socket
 import threading
+import time
+import traceback
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -33,7 +35,10 @@ log = logging.getLogger(__name__)
 
 MAX_CONNECTIONS = 64
 VOICE_CONNECTIONS = 8  # of those, how many only the voice service gets
+RETRY_S = 1.0  # after a connection could not be taken
 MAX_ENGINES = 8  # kinds of client and their settings kept
+MIN_SPEED, MAX_SPEED = 0.1, 10.0  # beyond what any setting allows
+MAX_VIDEO_S = 900.0  # the longest a piece of a video may be listened to
 LANES: tuple[Lane, ...] = ("voice", "web", "tool")
 
 type Make = Callable[[Config, Lane, VoiceBank, Turns], SpeechEngine]
@@ -72,8 +77,12 @@ class SpeechProcess:
         while sock is not None:
             try:
                 conn, _ = sock.accept()
-            except OSError:
-                return  # closed
+            except OSError as exc:
+                if self._sock is None:
+                    return  # closed
+                log.warning("could not take a speech connection: %s", exc)
+                time.sleep(RETRY_S)  # there may be room for one again
+                continue
             threading.Thread(
                 target=self._connection, args=(conn,), name="jarvis-speech-conn", daemon=True
             ).start()
@@ -110,8 +119,8 @@ class SpeechProcess:
                 line.send({"error": "refused", "message": "that is not a request"})
         except OSError:
             pass  # the client is gone, or said nothing
-        except Exception:
-            log.exception("a speech connection failed")
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - it ends this connection alone
+            log.error("a speech connection failed: %s", _where(exc))  # ruff: ignore[logging-error-instead-of-exception] - see `_where`
         finally:
             with self._guard:
                 self._wires.pop(line, None)
@@ -194,6 +203,8 @@ class _Request:
         self._id = number
         self._stopped = False
         self._working = True
+        self._over = False  # the last answer was sent, or is being
+        self._answering = threading.Lock()
 
     def answer(self, engine: SpeechEngine, message: Mapping[str, object]) -> None:
         """Do what `message` asks and say how it ended.
@@ -213,25 +224,31 @@ class _Request:
         beat.start()
         try:
             answer = does(engine, self, message) or {}
-            self._line.send({"id": self._id, "done": True, **answer})
+            self._last({"done": True, **answer})
         except wire.WireError:
             raise
         except _TooBigError:
-            self._send(error="too_big", message="the request is too long")
+            self._last({"error": "too_big", "message": "the request is too long"})
             # What more it sends of that sound is no request.
             raise wire.ClosedError from None
         except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - the client is told, whatever failed
             kind, why = _told(exc)
-            self._send(error=kind, message=why)
+            self._last({"error": kind, "message": why})
         finally:
             over.set()
 
     def _beat(self, over: threading.Event) -> None:
         """Say now and then that the request is being worked on."""
         while not over.wait(wire.BEAT_S):
-            if self._working:
-                with contextlib.suppress(OSError):  # the request's own thread finds out too
+            with self._answering, contextlib.suppress(OSError):  # its own thread finds out too
+                if self._working and not self._over:
                     self._send(alive=True)
+
+    def _last(self, answer: Mapping[str, object]) -> None:
+        """Send the last answer; nothing follows it, so the connection takes the next request."""
+        with self._answering:
+            self._over = True
+            self._line.send({"id": self._id, **answer})
 
     def _send(self, sound: bytes | memoryview = b"", **values: object) -> None:
         self._line.send({"id": self._id, **values}, sound)
@@ -252,15 +269,17 @@ class _Request:
             self._stopped = True
         return True
 
-    def next(self) -> bytes | None:
+    def next(self, timeout: float | None = None) -> bytes | None:
         """Wait for more of the request's sound; None is its end.
+
+        Without a `timeout` it waits for as long as the client is there: somebody may be silent.
 
         Raises:
             GarbledError: something else came.
             StoppedError: the client stopped the request.
         """
         self._working = False
-        message, sound = self._line.receive()
+        message, sound = self._line.receive(timeout)
         self._working = True
         if message.get("cancel") is True:
             raise StoppedError
@@ -269,17 +288,28 @@ class _Request:
         return sound or None
 
     def sound(self) -> bytes:
-        """Return all the sound the request sends.
+        """Return all the sound the request sends; `ClosedError` when it stops coming.
 
         Raises:
             _TooBigError: it is over `wire.MAX_SOUND`.
         """
         came = bytearray()
-        while (more := self.next()) is not None:
+        while (more := self._soon()) is not None:
             came += more
             if len(came) > wire.MAX_SOUND:
                 raise _TooBigError
         return bytes(came)
+
+    def _soon(self) -> bytes | None:
+        """Return more of the sound of a client that has it all.
+
+        Raises:
+            ClosedError: it is stuck.
+        """
+        try:
+            return self.next(wire.SILENT_S)
+        except TimeoutError as exc:
+            raise wire.ClosedError from exc
 
     def reply(self, sound: bytes = b"", **values: object) -> None:
         """Send part of the answer, its sound in pieces the wire takes."""
@@ -297,8 +327,13 @@ def _told(exc: Exception) -> tuple[str, str]:
         return "hearing", str(exc)
     if isinstance(exc, UNLOADABLE):
         return "voice", str(exc) or type(exc).__name__
-    log.error("a speech request failed", exc_info=exc)
+    log.error("a speech request failed: %s", _where(exc))
     return "failed", type(exc).__name__
+
+
+def _where(exc: Exception) -> str:
+    """Return the kind of failure and where it was, without its words: they may quote a request."""
+    return f"{type(exc).__name__}\n{''.join(traceback.format_tb(exc.__traceback__))}"
 
 
 def _text(message: Mapping[str, object]) -> str:
@@ -308,8 +343,12 @@ def _text(message: Mapping[str, object]) -> str:
     return text
 
 
+def _pace(message: Mapping[str, object]) -> float:
+    return wire.number_of(message, "speed", 1.0, least=MIN_SPEED, most=MAX_SPEED)
+
+
 def _speed(message: Mapping[str, object]) -> float | None:
-    return wire.number_of(message, "speed") if "speed" in message else None
+    return _pace(message) if "speed" in message else None
 
 
 def _load(engine: SpeechEngine, _: _Request, message: Mapping[str, object]) -> None:
@@ -335,7 +374,7 @@ def _speak(engine: SpeechEngine, request: _Request, message: Mapping[str, object
 
 
 def _timed(engine: SpeechEngine, request: _Request, message: Mapping[str, object]) -> None:
-    speed = wire.number_of(message, "speed", 1.0)
+    speed = _pace(message)
     for chunk in engine.timed(
         wire.text_of(message, "voice"), _text(message), speed, request.stopped
     ):
@@ -360,7 +399,11 @@ def _hear(
 ) -> Mapping[str, object]:
     sound = request.sound()
     if "video_s" in message:
-        return {"words": engine.hear_video(sound, wire.number_of(message, "video_s"))}
+        return {
+            "words": engine.hear_video(
+                sound, wire.number_of(message, "video_s", least=0, most=MAX_VIDEO_S)
+            )
+        }
     return {"words": engine.hear(sound)}
 
 

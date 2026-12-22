@@ -11,6 +11,7 @@ another writes, and an idle connection uses no processor time.
 
 import contextlib
 import json
+import math
 import select
 import socket
 import threading
@@ -33,7 +34,7 @@ MAX_TEXT: Final = 20_000  # characters one request may have spoken
 HELLO_S: Final = 2.0  # how long a new connection has to say hello
 WRITE_S: Final = 10.0  # how long the other side may leave a message unread
 BEAT_S: Final = 5.0  # while it works on a request, the speech process says so this often
-SILENT_S: Final = 20.0  # a speech process silent for this long during a request is stuck
+SILENT_S: Final = 20.0  # who owes the next message of a request and is silent this long is stuck
 SECOND: Final = 16_000 * 2  # bytes of a second of sound to listen to
 _READ = 256 * 1024
 
@@ -69,8 +70,15 @@ def text_of(message: Mapping[str, object], key: str, default: str = "") -> str:
     return value
 
 
-def number_of(message: Mapping[str, object], key: str, default: float = 0.0) -> float:
-    """Return a number field of a message; anything else there is garbled.
+def number_of(
+    message: Mapping[str, object],
+    key: str,
+    default: float = 0.0,
+    *,
+    least: float = -math.inf,
+    most: float = math.inf,
+) -> float:
+    """Return a number field of a message; anything else, or out of its range, is garbled.
 
     Raises:
         GarbledError: the field holds something else.
@@ -78,7 +86,13 @@ def number_of(message: Mapping[str, object], key: str, default: float = 0.0) -> 
     value = message.get(key, default)
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise GarbledError(key)
-    return float(value)
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise GarbledError(key) from exc
+    if not (math.isfinite(number) and least <= number <= most):  # nor is NaN a number
+        raise GarbledError(key)
+    return number
 
 
 class Wire:

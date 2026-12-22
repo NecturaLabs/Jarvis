@@ -43,21 +43,28 @@ RVC converter, which already runs apart and has one user; Praat; and driving Vox
   little-endian mono samples, or 32-bit floats for `timed`.
 - The client opens with `{"hello": "jarvis-speech", "version": 1, "as": "voice"|"web"|"tool", "data_dir", "audio"}`, where
   `audio` is its `[audio]` table. The answer is the same `hello` and `version`, or
-  `{"error": "version", "version": 1}`.
-- Then one request at a time: `{"id", "do", …}`. Every message about it carries its `id`. It ends with
-  `{"id", "done": true, …}` or `{"id", "error": kind, "message"}`, and `{"id", "alive": true}` comes every 5 s while it is
-  worked on.
+  `{"error": "version", "version": 1}`. Each side checks the other's user ID.
+- Then one request at a time: `{"id", "do", …}`, `id` a whole number. Every message about it carries its `id`. It ends
+  with `{"id", "done": true, …}` or `{"id", "error": kind, "message"}`, and `{"id", "alive": true}` comes every 5 s while
+  it is worked on, never after its end.
 - `speak` (`voice`, `fallback`, `language`, `speed`, `text`) answers with sound in pieces, `{"id", "bytes", "rate"}`. `load`
-  (`voice`, `speed`, `language`) makes a voice ready. `timed` gives a Kokoro voice's sound, then its `symbols`, `frames` and
-  `lead`, for each chunk; `symbols` the phonemes alone.
+  (`voice`, `speed`, `language`) makes a voice ready. `timed` (`voice`, `text`, `speed`) gives a Kokoro voice's sound, then its
+  `symbols`, `frames` and `lead`, for each chunk; `symbols` (`voice`, `text`) the phonemes alone, in its last answer.
 - `hear` and `clean` take sound in pieces and then `{"id", "end": true}`. They answer with `words`, or with the sound
   cleaned. `video_s` in a `hear` is the time limit for a video's sound.
-- `listen` and `wake` answer `ready`, then each piece of sound with `heard`: with `words` and `ended`, or with `frame` and
-  `phrase` at a wake word. `end` finishes a `listen` with its `words`. `status` says whether anything can hear.
+- `listen` and `wake` answer `"ready": true`, then each piece of sound with `"heard": true`: with `words` and `ended`, or
+  with `frame` and `phrase` at a wake word. With `"request": true` a `listen` is a request after the wake word, which
+  `ended` when its speaker stopped. `end` finishes a `listen` with its `words`. `status` answers with `hearing`:
+  `available`, `degraded` (the speech server is off) or `unavailable`.
 - `{"id", "cancel": true}` stops a request before its next piece of speech, and so does closing the connection.
-- Kinds of error: `voice`, `nothing` (no sound for the text), `hearing`, `stopped`, `too_big`, `busy`, `refused`, `failed`.
-- Limits: 20,000 characters of text, 10 MiB of sound and 15 minutes a request, 64 connections, of which 8 are kept for the
-  voice service. A side that hears nothing for 20 s gives up.
+- Kinds of error: `voice`, `nothing` (no sound for the text), `hearing`, `stopped`, `too_big`, `failed`. `busy` (too many
+  connections) and `refused` (what came is no request) have no `id`. After these two, `version` and `too_big` the
+  connection is closed.
+- Limits: 20,000 characters of text, 10 MiB of sound to a request and 256 MiB of its answer, a `speed` from 0.1 to 10, 2 s
+  for a hello and 10 s for a message to be read. There are 64 connections, of which 8 are kept for the voice service.
+- The client gives up a process that is silent for 20 s during a request, and one that takes 15 minutes for the next
+  part of an answer. The process gives up a `hear` or `clean` whose sound stops for 20 s; a `listen` or `wake` may be
+  silent for as long as the client stays.
 
 **Whose turn it is:** the voice service's speech is made at once, beside the one piece another request may be at, and
 no other piece begins until it is done. Web users take turns, a piece each. The limits per person stay in the web
@@ -66,7 +73,8 @@ server.
 **When it is down:** a request fails at once and is handled as a voice that cannot load. It waits up to 5 s only when the
 process was there within the last 10 s or Jarvis has just started. The voice service listens without it, repeats a
 sentence its end cut off, and loads its voice again once it is back; recordings are then transcribed uncleaned. The
-unit restarts it after 1 s, up to 30 s apart. A dictation goes on with the next process, from the recording kept here.
+unit restarts it after 1 s, up to 30 s apart. A dictation goes on with the next process, from the recording kept here, and
+the web's wake word is listened for afresh; when no process comes back, the page is told that listening ended.
 
 **Its unit** starts with the voice service or `jarvis-webchat.service` and stops with the last of them. `jarvisctl setup`
 writes and enables it, or removes it when the setting is off. No text or sound is logged or written to disk, except
@@ -74,7 +82,9 @@ the private file Voxtype reads, as before.
 
 ## Consequences
 
-- **Good:** one copy of each voice. The web server loads no NumPy or ONNX Runtime with the setting on. Either
+- **Good:** one copy of each voice. With the four voices and the noise removal in use, all processes together held
+  2,962 MiB before and 1,913 MiB after (proportional set size, 2026-12-22); the first sound of each voice comes within
+  17 ms of when it did. The web server loads no NumPy or ONNX Runtime with the setting on. Either
   side can be replaced by a program in another language. A crash in a speech model no longer takes the voice loop or
   the web server with it.
 - **Bad:** one more process and unit. A crash there now silences voice and web together until it is back. Both sides

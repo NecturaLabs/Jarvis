@@ -253,16 +253,16 @@ def _follow(link: Link, dictation: Listening, alive: Callable[[], bool]) -> None
 def finish(link: Link, listener: Listener | WakeListener, dictation: Listening) -> None:
     """Send the words of the whole recording, kept until its request is sent.
 
-    A recording that can't be made out raises the engine's `HearingError`.
+    A recording that can't be made out, or kept, is told to the page (`could_not_hear`).
     """
-    words = dictation.finish()
     try:
+        words = dictation.finish()
         clip = (
             listener.speech.keep_pending(listener.root, dictation.recording(), words)
             if words and listener.keep_pending
             else ""
         )
-    except OSError as exc:
+    except (HearingError, OSError) as exc:
         could_not_hear(link, exc)
     else:
         link.send("final", text=words, clip=clip)
