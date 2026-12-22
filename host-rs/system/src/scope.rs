@@ -9,9 +9,12 @@ use std::{
     collections::BTreeSet,
     ffi::OsString,
     fs::{self, File},
-    io::{self, Read},
+    io::{self, Read, Write as _},
     net::SocketAddr,
-    os::{fd::OwnedFd, unix::process::ExitStatusExt as _},
+    os::{
+        fd::{AsRawFd as _, OwnedFd},
+        unix::{net::UnixStream, process::ExitStatusExt as _},
+    },
     pin::Pin,
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
@@ -35,6 +38,10 @@ use crate::{clock::Until, listen};
 pub const SYSTEMD_RUN: &str = "/usr/bin/systemd-run";
 const SETPRIV: &str = "/usr/bin/setpriv";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
+const BASH: &str = "/usr/bin/bash";
+/// Runs where the program will, before it: it says that it is there, and becomes the program only when
+/// it is told to. The other end of the socket is this program's, so it hears its end too.
+const GATE: &str = r#"gate=$1; shift; echo >&"$gate"; read -r -u "$gate" go && [ "$go" = go ] || exit 1; exec {gate}>&-; exec -- "$@""#;
 const PATH: &str = "/usr/local/bin:/usr/bin";
 /// For the user manager to end a scope, and to answer each question about it.
 const END: Duration = Duration::from_secs(10);
@@ -45,16 +52,43 @@ pub type Later<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Says that work is not wanted any more. All copies share it.
 #[derive(Clone, Default)]
-pub struct Stop(Arc<AtomicBool>);
+pub struct Stop {
+    set: Arc<AtomicBool>,
+    asker: Option<Arc<OwnedFd>>,
+}
 
 impl Stop {
+    /// For work that whoever holds the other end of the socket `asker` waits for. Once that is closed
+    /// the work is not wanted, also before anybody has read so from the socket.
+    pub fn asked_by(asker: Arc<OwnedFd>) -> Self {
+        Self {
+            set: Arc::default(),
+            asker: Some(asker),
+        }
+    }
+
+    /// For other work of the same asker.
+    pub fn another(&self) -> Self {
+        Self {
+            set: Arc::default(),
+            asker: self.asker.clone(),
+        }
+    }
+
     pub fn set(&self) {
-        self.0.store(true, Ordering::Release);
+        self.set.store(true, Ordering::Release);
     }
 
     pub fn is_set(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.set.load(Ordering::Acquire) || self.asker.as_deref().is_some_and(is_closed)
     }
+}
+
+/// Whether the other end of a socket was closed.
+fn is_closed(socket: &OwnedFd) -> bool {
+    let closed = PollFlags::RDHUP | PollFlags::HUP;
+    let mut asked = [PollFd::new(socket, PollFlags::RDHUP)];
+    poll(&mut asked, Some(&Timespec::default())).is_ok() && asked[0].revents().intersects(closed)
 }
 
 /// Stops what a call started when the call is given up.
@@ -96,7 +130,8 @@ impl Live {
     }
 }
 
-/// One program to run. The command line starts with [`SYSTEMD_RUN`] and names `unit` as its scope.
+/// One program to run. The command line starts with [`SYSTEMD_RUN`], which names `unit` as the scope,
+/// and its own words end with the first `--`. The program is what follows.
 pub struct Job {
     pub command: Vec<OsString>,
     pub unit: String,
@@ -185,24 +220,30 @@ fn launcher(command: &str) -> Command {
 /// `end` ends the scope it is given the name of, as [`end`] does.
 fn run(job: Job, stop: &Stop, end: impl FnOnce(&str) -> bool) -> Result<Ran, Trouble> {
     let not_started = |error: io::Error| Trouble::NotStarted(error.kind());
-    let (command, args) = job
+    let command = job
         .command
-        .split_first()
+        .first()
         .ok_or(Trouble::NotStarted(io::ErrorKind::InvalidInput))?;
     // One pipe for both, so that what it says stays in its order.
     let (output, writer) = io::pipe().map_err(not_started)?;
     fs::metadata(command).map_err(not_started)?;
-    // It dies with this thread. One that this program left behind would go on before it has a scope by
-    // which the caller can end it.
+    let words = job.command.iter().position(|word| word == "--");
+    let (own, program) = job.command.split_at(words.map_or(0, |at| at + 1));
+    let (gate, theirs) = UnixStream::pair().map_err(not_started)?;
+    let number = theirs.as_raw_fd().to_string();
+    let mut given = job.given;
+    given.push(theirs.into());
+    // It dies with this thread: what this program left behind would run on without a limit of ours.
     let mut launcher = launcher(SETPRIV);
     launcher
         .args(["--pdeathsig", "KILL", "--"])
-        .arg(command)
-        .args(args)
+        .args(own)
+        .args([BASH, "-c", GATE, "jarvis", &number])
+        .args(program)
         .stdin(job.input.map_or_else(Stdio::null, Stdio::from))
         .stdout(writer.try_clone().map_err(not_started)?)
         .stderr(writer)
-        .preserved_fds(job.given);
+        .preserved_fds(given);
     if stop.is_set() {
         return Err(Trouble::Stopped { ended: true });
     }
@@ -210,7 +251,7 @@ fn run(job: Job, stop: &Stop, end: impl FnOnce(&str) -> bool) -> Result<Ran, Tro
         return Err(Trouble::NotStarted(io::ErrorKind::TimedOut));
     }
     let mut child = launcher.spawn().map_err(not_started)?;
-    drop(launcher); // and with it this side's ends of the pipe
+    drop(launcher); // and with it this side's ends of the pipe and of the gate
     job.live.0.pid.store(child.id(), Ordering::Release);
     let (read_all, read) = mpsc::channel::<()>();
     let reader = thread::Builder::new().name("jarvis-scope-output".into());
@@ -222,6 +263,12 @@ fn run(job: Job, stop: &Stop, end: impl FnOnce(&str) -> bool) -> Result<Ran, Tro
         }
     });
     let deadline = Instant::now() + job.limit;
+    if let Err(trouble) = let_go(gate, stop, job.until, deadline) {
+        // It is one process until it is told to go on, so nothing else can be left.
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(trouble);
+    }
     let mut status = None;
     while status.is_none() && !stop.is_set() {
         let left = deadline.saturating_duration_since(Instant::now());
@@ -231,8 +278,6 @@ fn run(job: Job, stop: &Stop, end: impl FnOnce(&str) -> bool) -> Result<Ran, Tro
         status = wait(&mut child, left.min(CHECK));
     }
     let stopped = status.is_none() && stop.is_set();
-    // First, for it may still wait for its scope: that would be made later, and what runs in it would
-    // go on.
     let _ = child.kill();
     let _ = child.wait();
     let ended = end(&job.unit) && reader.is_ok();
@@ -251,6 +296,37 @@ fn run(job: Job, stop: &Stop, end: impl FnOnce(&str) -> bool) -> Result<Ran, Tro
         output: job.live.output(),
         ended,
     })
+}
+
+/// Waits until a program is in its scope and lets it start, if it is still wanted then. Whoever ends
+/// the scope from now on ends the program, and one that this program does not let go never starts, also
+/// when this one is killed. A launcher that failed is no trouble here: its status says so.
+fn let_go(
+    mut gate: UnixStream,
+    stop: &Stop,
+    until: Option<Until>,
+    deadline: Instant,
+) -> Result<(), Trouble> {
+    let mut is_there = false;
+    loop {
+        if stop.is_set() {
+            return Err(Trouble::Stopped { ended: true });
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() || until.is_some_and(Until::is_over) {
+            return Err(Trouble::NotStarted(io::ErrorKind::TimedOut));
+        }
+        if is_there {
+            let _ = gate.write_all(b"go\n");
+            return Ok(());
+        }
+        let _ = gate.set_read_timeout(Some(left.min(CHECK)));
+        match gate.read(&mut [0]) {
+            Ok(0) => return Ok(()),
+            Ok(_) => is_there = true,
+            Err(_) => {}
+        }
+    }
 }
 
 /// Reads to the end and keeps the start, so that a program that writes without end neither waits nor
@@ -340,46 +416,198 @@ fn wait_until(child: &mut Child, deadline: Instant) -> Option<ExitStatus> {
 mod tests {
     #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
+    use std::path::{Path, PathBuf};
+
     use super::*;
 
-    /// `systemd-run` waits for the service manager, and only then starts the program. One that was
-    /// stopped meanwhile went on in a scope that nobody would end.
+    /// A program behind a slow service manager: the launcher waits for the scope, which is there with
+    /// the file `made`. The program writes `began`.
+    struct Slow {
+        folder: PathBuf,
+        stop: Stop,
+    }
+
+    impl Slow {
+        fn new(name: &str) -> Self {
+            let folder = format!("jarvis-slow-{name}-{}", std::process::id());
+            let folder = std::env::temp_dir().join(folder);
+            fs::create_dir_all(&folder).unwrap();
+            let stop = Stop::default();
+            Self { folder, stop }
+        }
+
+        fn has(&self, name: &str) -> bool {
+            self.folder.join(name).exists()
+        }
+
+        fn wait_for(&self, name: &str) {
+            let began = Instant::now();
+            while !self.has(name) {
+                assert!(began.elapsed() < Duration::from_secs(10), "no {name}");
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        fn job(&self) -> Job {
+            let folder = self.folder.display();
+            let launcher = format!(
+                "shift; echo \"$*\" > {folder}/waits; until [ -e {folder}/made ]; do sleep 0.01; done; exec \"$@\""
+            );
+            let program = format!("touch {folder}/began");
+            let command = [
+                "/bin/sh", "-c", &launcher, "sh", "--", "/bin/sh", "-c", &program,
+            ];
+            Job {
+                command: command.map(OsString::from).to_vec(),
+                unit: "jarvis-test-slow".into(),
+                limit: Duration::from_secs(20),
+                until: None,
+                keep: 1000,
+                input: None,
+                given: Vec::new(),
+                live: Live::default(),
+                holds: Box::new(()),
+            }
+        }
+
+        /// Runs the job, does `meanwhile` while it waits for its scope, and makes that.
+        fn run(&self, job: Job, meanwhile: impl FnOnce()) -> Result<Ran, Trouble> {
+            let ran = thread::scope(|threads| {
+                let running = threads.spawn(|| run(job, &self.stop, |_| true));
+                self.wait_for("waits");
+                meanwhile();
+                fs::write(self.folder.join("made"), "").unwrap();
+                running.join().unwrap()
+            });
+            // One that was left behind would start now.
+            thread::sleep(Duration::from_millis(200));
+            ran
+        }
+    }
+
+    impl Drop for Slow {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    #[test]
+    fn a_program_that_is_still_wanted_starts_once_it_has_its_scope() {
+        let slow = Slow::new("wanted");
+        let ran = slow.run(slow.job(), || assert!(!slow.has("began")));
+        assert_eq!(ran.unwrap().status, Some(0));
+        assert!(slow.has("began"));
+        let started = fs::read_to_string(slow.folder.join("waits")).unwrap();
+        assert!(
+            started.starts_with(BASH) && started.contains(GATE),
+            "{started}"
+        );
+    }
+
+    /// It was said to have ended, and went on in a scope that was made later.
     #[test]
     fn a_program_that_is_stopped_before_it_has_a_scope_never_starts() {
-        let folder = std::env::temp_dir().join(format!("jarvis-no-scope-{}", std::process::id()));
-        fs::create_dir_all(&folder).unwrap();
-        let (made, began) = (folder.join("made"), folder.join("began"));
-        let launcher = format!(
-            "until [ -e {} ]; do sleep 0.01; done; touch {}",
-            made.display(),
-            began.display()
-        );
-        let job = Job {
-            command: ["/bin/sh", "-c", &launcher].map(OsString::from).to_vec(),
-            unit: "jarvis-test-slow".into(),
-            limit: Duration::from_secs(20),
-            until: None,
-            keep: 1000,
-            input: None,
-            given: Vec::new(),
-            live: Live::default(),
-            holds: Box::new(()),
-        };
-        let stop = Stop::default();
-        stop.set();
-
-        // The manager is slow: it makes the scope while it is asked to end it.
-        let ran = run(job, &stop, |_| {
-            fs::write(&made, "").unwrap();
-            let asked = Instant::now();
-            while !began.exists() && asked.elapsed() < Duration::from_secs(1) {
-                thread::sleep(Duration::from_millis(10));
-            }
-            true
-        });
-
+        let slow = Slow::new("stopped");
+        let job = slow.job();
+        let live = job.live.clone();
+        let ran = slow.run(job, || slow.stop.set());
         assert!(matches!(ran, Err(Trouble::Stopped { ended: true })));
-        assert!(!began.exists());
-        fs::remove_dir_all(&folder).unwrap();
+        assert!(!slow.has("began"));
+        let launcher = format!("/proc/{}", live.pid());
+        assert!(!Path::new(&launcher).exists(), "it still waits");
+
+        let slow = Slow::new("before");
+        slow.stop.set();
+        let job = slow.job();
+        let live = job.live.clone();
+        let ran = run(job, &slow.stop, |_| true);
+        assert!(matches!(ran, Err(Trouble::Stopped { ended: true })));
+        assert_eq!(live.pid(), 0);
+    }
+
+    /// Whoever asked has said by then that it does not know what the program did, and ended the scope.
+    #[test]
+    fn a_program_that_nobody_asks_for_any_more_never_starts() {
+        let (asker, ours) = UnixStream::pair().unwrap();
+        let mut slow = Slow::new("hung-up");
+        slow.stop = Stop::asked_by(Arc::new(ours.into()));
+        let ran = slow.run(slow.job(), || drop(asker));
+        assert!(matches!(ran, Err(Trouble::Stopped { ended: true })));
+        assert!(!slow.has("began"));
+
+        let slow = Slow::new("late");
+        let mut job = slow.job();
+        job.until = Some(Until(Until::now() + 0.5));
+        let ran = slow.run(job, || thread::sleep(Duration::from_millis(600)));
+        assert!(matches!(
+            ran,
+            Err(Trouble::NotStarted(io::ErrorKind::TimedOut))
+        ));
+        assert!(!slow.has("began"));
+    }
+
+    /// It may have waited for its scope for long.
+    #[test]
+    fn a_program_that_is_there_is_let_go_only_while_it_is_wanted() {
+        let goes = |stop: &Stop, until: Option<Until>, limit: Duration| {
+            let (ours, mut gate) = UnixStream::pair().unwrap();
+            gate.write_all(b"\n").unwrap();
+            let let_go = let_go(ours, stop, until, Instant::now() + limit);
+            let mut heard = String::new();
+            let _ = gate.read_to_string(&mut heard); // an end with something unread is an error
+            assert_eq!(let_go.is_ok(), heard == "go\n");
+            let_go.is_ok()
+        };
+        let (long, later) = (Duration::from_secs(20), Some(Until(Until::now() + 20.0)));
+        assert!(goes(&Stop::default(), later, long));
+        assert!(!goes(&Stop::default(), Some(Until::default()), long));
+        assert!(!goes(&Stop::default(), later, Duration::ZERO));
+        let stopped = Stop::default();
+        stopped.set();
+        assert!(!goes(&stopped, later, long));
+        let (asker, theirs) = UnixStream::pair().unwrap();
+        let asked = Stop::asked_by(Arc::new(theirs.into()));
+        assert!(goes(&asked.another(), later, long));
+        drop(asker);
+        assert!(!goes(&asked, later, long));
+        assert!(!goes(&asked.another(), later, long));
+    }
+
+    /// Nothing else ends it: it has a scope only after its caller has looked for one, and this
+    /// program's end is no signal to it before `setpriv` has asked for that.
+    #[test]
+    fn a_program_never_starts_when_this_one_is_gone() {
+        for when in ["heard", "unread", "before"] {
+            let slow = Slow::new(when);
+            let (mut gate, theirs) = UnixStream::pair().unwrap();
+            let began = slow.folder.join("began");
+            let mut command = Command::new(BASH);
+            command
+                .args([
+                    "-c",
+                    GATE,
+                    "jarvis",
+                    &theirs.as_raw_fd().to_string(),
+                    "touch",
+                ])
+                .arg(&began)
+                .stderr(Stdio::null())
+                .preserved_fds(vec![theirs.into()]);
+            let ended = if when == "before" {
+                drop(gate);
+                command.status()
+            } else {
+                let mut child = command.spawn().unwrap();
+                drop(command);
+                poll(&mut [PollFd::new(&gate, PollFlags::IN)], None).unwrap();
+                if when == "heard" {
+                    assert_eq!(gate.read(&mut [0; 8]).unwrap(), 1);
+                }
+                drop(gate);
+                child.wait()
+            };
+            assert!(!ended.unwrap().success());
+            assert!(!began.exists());
+        }
     }
 }

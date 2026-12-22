@@ -77,8 +77,15 @@ class _Running:
     ended: bool = False
 
     def hand_over(self, said: dict[str, Any]) -> None:
-        """Give a line to the call it belongs to, unless that call has been given up."""
+        """Give a line to the call it belongs to, unless that call has been given up.
+
+        Raises:
+            LookupError: it lacks what every line has.
+        """
         ended = said["type"] == "tool_result"
+        if ended and "result" not in said:
+            msg = "an answer without its result"
+            raise LookupError(msg)
         answers = self.waiting.pop(said["id"], None) if ended else self.waiting.get(said["id"])
         if answers is not None:
             answers.put(said)

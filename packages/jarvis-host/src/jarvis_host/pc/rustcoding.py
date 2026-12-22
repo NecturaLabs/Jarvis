@@ -18,7 +18,16 @@ from jarvis_host.pc import shell
 from jarvis_host.pc.background import START_WAIT_S
 from jarvis_host.pc.coding_shell import CodingShell
 from jarvis_host.pc.rustfiles import boundary_setting
-from jarvis_host.pc.rustshell import ENDING_S, SESSION, command_program, ended_by_program, not_run
+from jarvis_host.pc.rustshell import (
+    DONE,
+    ENDING_S,
+    FAILED,
+    SESSION,
+    command_program,
+    ended_by_program,
+    has,
+    not_run,
+)
 
 if TYPE_CHECKING:
     from jarvis.config import CodingShellConfig
@@ -71,16 +80,18 @@ class RustCodingShell(CodingShell):
             )
         except TimeoutError:
             return {}
-        return said or {}
+        return said if isinstance(said, dict) else {}
 
     @override
     def folder(self, raw: str) -> Path:
         said = self._ask("bind_project", {"folder": raw})
-        if not said:  # nothing was changed, so it is done again
-            return super().folder(raw)
-        if (failed := said.get("failed")) is not None:
-            raise not_run(failed)
-        return Path(said["done"])
+        match said:
+            case {"failed": failed} if has(failed, FAILED):
+                raise not_run(failed)
+            case {"done": str(done)}:
+                return Path(done)
+            case _:  # nothing was changed, so it is done again
+                return super().folder(raw)
 
     @override
     def run(self, args: dict[str, Any]) -> Result:
@@ -113,7 +124,7 @@ class RustCodingShell(CodingShell):
             return super().stop(args)
         said = self._ask("stop_command", {"id": job, "whose": self._whose})
         unit, command = self._kept.pop(job, ("", ""))
-        if (done := said.get("done")) is not None:
+        if has(done := said.get("done"), DONE):
             return Result(done["text"], ok=done["ok"], acted=done["acted"])
         if not unit:
             return super().stop(args)

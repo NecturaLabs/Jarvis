@@ -1280,7 +1280,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
-- A video download that is stopped in its first moments no longer goes on unseen.
+- A video download or a shell command that is stopped in its first moments no longer goes on unseen, in Python as well.
+  When a stopped command was not seen to end, Jarvis says that something of it may still be running.
 - Jarvis Web is told again when to read its guides to designing a page, writing code and handling secrets. The Rust
   engine had them, but its instructions no longer named them.
 - A new chat in Jarvis Web whose first message you interrupt is no longer reported as missing for a moment, which

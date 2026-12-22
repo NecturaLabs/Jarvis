@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import secrets
 import time
-from typing import TYPE_CHECKING, Any, Final, override
+from typing import TYPE_CHECKING, Any, Final, TypeGuard, override
 
 from jarvis import contract
 from jarvis.operations import (
@@ -35,6 +35,9 @@ if TYPE_CHECKING:
 SESSION: Final = "commands"  # the program keeps nothing between two calls
 # To end a scope, see it gone and read what was left takes the program three times `STOP_WAIT_S`.
 ENDING_S: Final = 4 * shell.STOP_WAIT_S
+# What the program says of a command that ran, and of one that did not.
+DONE: Final[dict[str, type]] = {"text": str, "spoken": str, "ok": bool, "acted": bool}
+FAILED: Final[dict[str, type]] = {"kind": str, "text": str, "note": str}
 
 
 class RustShell(ShellOps):
@@ -99,7 +102,8 @@ def ended_by_program(  # ruff: ignore[too-many-parameters] - one command's own
 
     Raises:
         OperationStoppedError: the request was stopped, and the command with it.
-        UncertainOutcomeError: the program ended or hung with it. Its scope is ended here.
+        UncertainOutcomeError: the program ended or hung with it, or said nothing that can be read:
+            its scope is ended here. Or it was stopped, and its scope was not seen to be gone.
     """
     request = current_request()
     # Later the program does not start it: nobody would wait for it, or could end it. The clock
@@ -118,15 +122,26 @@ def ended_by_program(  # ruff: ignore[too-many-parameters] - one command's own
         said = {}
     if said is None:
         return None
-    if not said:  # it had the command and ended, so the command may still run
-        shell.end_scope(unit)
-        raise UncertainOutcomeError(contract.SHELL["said"]["lost"])
-    if said.get("stopped"):
-        raise OperationStoppedError(shell.STOPPED)
-    if (failed := said.get("failed")) is not None:
-        failure = not_run(failed)
-        raise failure
-    return said["done"]
+    match said:
+        case {"stopped": True, "ended": True}:
+            raise OperationStoppedError(shell.STOPPED)
+        case {"stopped": True}:
+            raise UncertainOutcomeError(contract.SHELL["said"]["left"])
+        case {"failed": failed} if has(failed, FAILED):
+            failure = not_run(failed)
+            raise failure
+        case {"done": done} if has(done, DONE):
+            return done
+        case _:  # it had the command and ended, so the command may still run
+            shell.end_scope(unit)
+            raise UncertainOutcomeError(contract.SHELL["said"]["lost"])
+
+
+def has(said: object, fields: dict[str, type]) -> TypeGuard[dict[str, Any]]:
+    """Whether `said` is an object with these `fields`, each of its type."""
+    return isinstance(said, dict) and all(
+        isinstance(said.get(name), kind) for name, kind in fields.items()
+    )
 
 
 def not_run(failed: dict[str, Any]) -> OperationError:

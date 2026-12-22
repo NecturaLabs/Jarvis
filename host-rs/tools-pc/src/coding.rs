@@ -202,7 +202,12 @@ pub(crate) async fn run(
     Ok(done)
 }
 
-pub(crate) async fn start(commands: &Commands, start: Start, setting: Setting) -> Result<Done, No> {
+pub(crate) async fn start(
+    commands: &Commands,
+    start: Start,
+    setting: Setting,
+    stop: &Stop,
+) -> Result<Done, No> {
     let Start { asked, id, whose } = start;
     let made = spawn_blocking(move || {
         let command = asked.command.clone();
@@ -220,7 +225,7 @@ pub(crate) async fn start(commands: &Commands, start: Start, setting: Setting) -
         })
     });
     let new = made.await.map_err(|_| not_started("panic"))??;
-    background::start(commands, new).await
+    background::start(commands, new, stop).await
 }
 
 /// A folder of tools that a command does not get. Its path is the user's, and stays out of the log.

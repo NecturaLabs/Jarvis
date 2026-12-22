@@ -100,7 +100,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `reports/src/page.rs`, `style.css`, `script.js`, `icons.rs` | The page around the sections. The servers allow the script by its hash. |
 | `reports/src/markdown.rs`, `code.rs`, `chart.rs`, `html.rs` | A section's Markdown, code in colour, charts, and text that cannot become markup |
 | `reports/examples/page.rs` | Writes the page of a JSON file, for looking at a change of the design |
-| `system/src/scope.rs` | A program in a systemd scope: its time, its output and its end |
+| `system/src/scope.rs` | A program in a systemd scope: when it may start, its time, its output and its end |
 | `system/src/listen.rs` | Where the programs of a scope listen |
 | `system/src/clock.rs` | Until when something may still be done, by a clock that the caller reads too |
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |

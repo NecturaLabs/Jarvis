@@ -21,7 +21,7 @@ use tokio::{
 
 use crate::{
     commands::{Commands, No},
-    facts::{CODING, say_background},
+    facts::{CODING, say_background, say_shell},
     limits::{Done, general},
 };
 
@@ -29,7 +29,7 @@ use crate::{
 const LOOK: Duration = Duration::from_millis(200);
 
 /// Which command, and whose: each conversation has its own.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize)]
 pub struct Named {
     id: String,
     whose: String,
@@ -55,7 +55,14 @@ pub(crate) struct New {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct Jobs(Arc<Mutex<Vec<Arc<Kept>>>>);
+pub(crate) struct Jobs(Arc<Mutex<All>>);
+
+#[derive(Default)]
+struct All {
+    running: Vec<Arc<Kept>>,
+    /// Which ones have ended, and nothing else of them.
+    ended: Vec<Named>,
+}
 
 struct Kept {
     id: String,
@@ -73,7 +80,10 @@ struct Kept {
 #[derive(Clone)]
 enum Over {
     Ended(Option<i32>),
-    Stopped,
+    /// Whether nothing of it was seen to be left.
+    Stopped {
+        ended: bool,
+    },
     NotStarted(String),
 }
 
@@ -86,7 +96,11 @@ impl Kept {
     async fn end(&self) -> Over {
         let mut over = self.over.clone();
         let ended = over.wait_for(Option::is_some).await;
-        ended.map_or(Over::Stopped, |over| over.clone().unwrap_or(Over::Stopped))
+        let lost = Over::Stopped { ended: false };
+        match ended {
+            Ok(over) => over.clone().unwrap_or(lost),
+            Err(_) => lost,
+        }
     }
 
     /// Where it listens now. One that listens for more than this PC is stopped.
@@ -122,21 +136,29 @@ pub(crate) fn free_port() -> std::io::Result<u16> {
 }
 
 impl Jobs {
-    fn all(&self) -> std::sync::MutexGuard<'_, Vec<Arc<Kept>>> {
+    fn all(&self) -> std::sync::MutexGuard<'_, All> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn running(&self, whose: &str) -> Vec<Arc<Kept>> {
         let all = self.all();
-        let running = all
-            .iter()
-            .filter(|job| job.whose == whose && !job.is_over());
+        let running = all.running.iter().filter(|job| job.whose == whose);
         running.cloned().collect()
+    }
+
+    /// Lets go of a command that has ended, and of what it said.
+    fn ended(&self, job: &Arc<Kept>) {
+        let mut all = self.all();
+        all.running.retain(|other| !Arc::ptr_eq(other, job));
+        all.ended.push(Named {
+            id: job.id.clone(),
+            whose: job.whose.clone(),
+        });
     }
 
     /// Asks every command to end. [`Commands::finish`] then waits until none is left.
     pub fn stop(&self) {
-        for job in self.all().iter() {
+        for job in &self.all().running {
             job.stop.set();
         }
     }
@@ -162,7 +184,7 @@ fn start_of(command: &str, characters: usize) -> String {
 }
 
 /// Starts a command, and waits until it listens, ends, or has had time enough to do either.
-pub(crate) async fn start(commands: &Commands, new: New) -> Result<Done, No> {
+pub(crate) async fn start(commands: &Commands, new: New, stop: &Stop) -> Result<Done, No> {
     let (over, seen) = watch::channel(None);
     let job = Arc::new(Kept {
         id: new.id,
@@ -170,15 +192,16 @@ pub(crate) async fn start(commands: &Commands, new: New) -> Result<Done, No> {
         command: new.command,
         unit: new.job.unit.clone(),
         live: new.job.live.clone(),
-        stop: Stop::default(),
+        stop: stop.another(),
         why: OnceLock::new(),
         over: seen,
     });
     {
         let mut all = commands.jobs.all();
         let running: Vec<_> = all
+            .running
             .iter()
-            .filter(|other| other.whose == job.whose && !other.is_over())
+            .filter(|other| other.whose == job.whose)
             .map(|other| format!("{} ({})", other.id, start_of(&other.command, 40)))
             .collect();
         if running.len() >= new.most {
@@ -187,18 +210,20 @@ pub(crate) async fn start(commands: &Commands, new: New) -> Result<Done, No> {
             let step = say_background("full_step", &[]);
             return Ok(not_run(&say_background("full", &with), &step));
         }
-        all.push(job.clone());
+        all.running.push(job.clone());
     }
     // A call that is given up while it waits leaves nothing that nobody was told of.
     let leash = Leash(job.stop.clone());
     let running = commands.clone();
-    let stop = job.stop.clone();
+    let (stop, kept) = (job.stop.clone(), job.clone());
     tokio::spawn(async move {
         let ended = match running.run(new.job, stop).await {
             Ok(ran) => Over::Ended(ran.status),
             Err(No::Said(text)) => Over::NotStarted(text),
-            Err(_) => Over::Stopped,
+            Err(No::Stopped { ended }) => Over::Stopped { ended },
+            Err(No::Folder(_)) => Over::Stopped { ended: true },
         };
+        running.jobs.ended(&kept);
         let _ = over.send(Some(ended));
     });
     let deadline = Instant::now() + Duration::from_secs_f64(CODING.background.settle_s);
@@ -224,7 +249,7 @@ pub(crate) async fn start(commands: &Commands, new: New) -> Result<Done, No> {
                 let status = status.unwrap_or(-1).to_string();
                 say_background("ended", &[("status", &status)])
             }
-            (Over::Stopped, None) => return Err(No::Stopped),
+            (Over::Stopped { ended }, None) => return Err(No::Stopped { ended }),
         };
         let why = say_background("failed", &[("why", &why)]);
         return Ok(Done {
@@ -280,17 +305,20 @@ async fn watch_over(commands: Commands, job: Arc<Kept>) {
 
 /// Stops one command. Nothing when this program never had it: another may have, and ended.
 pub(crate) async fn stop(commands: &Commands, named: &Named) -> Option<Done> {
-    let known = {
-        let all = commands.jobs.all();
-        let mut all = all.iter();
-        all.find(|job| job.id == named.id && job.whose == named.whose)
-            .cloned()
-    }?;
-    if known.is_over() {
-        return Some(unknown(commands, named));
-    }
+    let running = commands.jobs.running(&named.whose);
+    let Some(known) = running.into_iter().find(|job| job.id == named.id) else {
+        let has_ended = commands.jobs.all().ended.contains(named);
+        return has_ended.then(|| unknown(commands, named));
+    };
     known.stop.set();
-    known.end().await;
+    if matches!(known.end().await, Over::Stopped { ended: false }) {
+        return Some(Done {
+            text: format!("Uncertain: {}.", say_shell("left", &[])),
+            spoken: String::new(),
+            ok: false,
+            acted: true,
+        });
+    }
     let command = start_of(&known.command, 60);
     let text = say_background("stopped", &[("id", &known.id), ("command", &command)]);
     Some(Done {
@@ -322,5 +350,80 @@ pub(crate) async fn stop_all(commands: &Commands, whose: &Whose) {
     for job in &running {
         job.end().await;
     }
-    commands.jobs.all().retain(|job| job.whose != whose.whose);
+    let mut all = commands.jobs.all();
+    all.ended.retain(|job| job.whose != whose.whose);
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
+
+    use jarvis_system::scope::{Later, Ran, Runner, Trouble};
+
+    use super::*;
+
+    /// A server that ends once it is stopped, though nobody sees that.
+    struct Server;
+
+    impl Runner for Server {
+        fn run(&self, _: Job, stop: Stop) -> Later<'_, Result<Ran, Trouble>> {
+            Box::pin(async move {
+                while !stop.is_set() {
+                    sleep(Duration::from_millis(5)).await;
+                }
+                Err(Trouble::Stopped { ended: false })
+            })
+        }
+
+        fn listeners(&self, _: &str) -> BTreeSet<SocketAddr> {
+            BTreeSet::from([(Ipv4Addr::LOCALHOST, 5173).into()])
+        }
+    }
+
+    /// Each may have said 64 KB, and a conversation can go on for days.
+    #[tokio::test]
+    async fn only_the_name_is_kept_of_a_command_that_has_ended() {
+        let commands = Commands::new(Arc::new(Server));
+        let job = Job {
+            command: Vec::new(),
+            unit: "jarvis-coding-test".into(),
+            limit: Duration::from_secs(60),
+            until: None,
+            keep: 100,
+            input: None,
+            given: Vec::new(),
+            live: Live::default(),
+            holds: Box::new(()),
+        };
+        let new = New {
+            id: "a".into(),
+            whose: "me".into(),
+            command: "serve it".into(),
+            port: 5173,
+            hours: 1.0,
+            most: 1,
+            room: 1000,
+            job,
+        };
+        assert!(start(&commands, new, &Stop::default()).await.unwrap().ok);
+        assert_eq!(commands.jobs.all().running.len(), 1);
+
+        let named = Named {
+            id: "a".into(),
+            whose: "me".into(),
+        };
+        let done = stop(&commands, &named).await.unwrap();
+        assert!(done.text.starts_with("Uncertain: "), "{}", done.text);
+        assert!(commands.jobs.all().running.is_empty());
+        let again = stop(&commands, &named).await.unwrap();
+        assert!(
+            again.text.ends_with("a runs (running: none)."),
+            "{}",
+            again.text
+        );
+
+        let whose = Whose { whose: "me".into() };
+        stop_all(&commands, &whose).await;
+        assert!(stop(&commands, &named).await.is_none());
+    }
 }

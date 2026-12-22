@@ -453,6 +453,8 @@ class CodingShell:
                 ),
                 ok=False,
             )
+        if job.left:
+            return Result(wording.line(wording.UNCERTAIN, _ENDS["left"]), ok=False, acted=True)
         return Result(_KEPT["stopped"].format(id=job.id, command=job.command[:60]), acted=True)
 
     def reset(self) -> None:

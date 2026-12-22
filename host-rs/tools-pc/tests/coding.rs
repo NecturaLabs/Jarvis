@@ -51,6 +51,7 @@ impl Runner for Stand {
         named.sort();
         given.sort();
         assert_eq!(named, given, "each open file is mounted");
+        assert_eq!(job.until.map(|until| until.0), Some(1e12));
         self.asked.lock().unwrap().push(job.command);
         let (status, output) = self.ran;
         let ran = Ran {
@@ -214,6 +215,7 @@ struct Servers {
 impl Runner for Servers {
     fn run(&self, job: Job, stop: Stop) -> Later<'_, Result<Ran, Trouble>> {
         self.asked.lock().unwrap().push(job.command.clone());
+        assert_eq!(job.until.map(|until| until.0), Some(1e12));
         let running = self.running.clone();
         running.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {

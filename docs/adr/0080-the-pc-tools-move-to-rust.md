@@ -50,11 +50,14 @@ could say what had changed.
 - **What the sandbox mounts is opened first, without following a link**, and given to `bwrap` by number, as in Python. The
   standard library cannot hand an open file to a program under its own number and the workspace forbids `unsafe`, so
   `command-fds` does it. The network fence is still the script for the system's `python3`; both sides read the same one.
-- **Nothing of a command goes on after Jarvis has given it up.** It must start within 10 seconds, by the same clock as a
-  write, or it does not start. It ends with the program that started it, by `setpriv --pdeathsig`, also before it has a
-  scope. Python then ends the scope by its name, says that what the command did is not known, and does not run it again.
-  Two gaps of an instant are left: the program is stopped after the last look at the time and goes on within the 30 seconds
-  before Python ends it, or it is killed before `setpriv` has done its part. `RuntimeMaxSec` ends the command then.
+- **Nothing of a command goes on after Jarvis has given it up.** What `systemd-run` starts in the scope is first a line of
+  bash that waits. It says over a socket that it is there, and becomes the command only when the program tells it to. Right
+  before that the program looks whether the request was stopped, whether 10 seconds have passed (by the same clock as a
+  write) and whether Python has hung up. So a command that runs always has its scope, and whoever ends the scope ends the
+  command. When the program is killed first, the line of bash hears the end of the socket and never starts the command.
+  Killed later, the program takes the command with it (`setpriv --pdeathsig`), and Python ends the scope by its name, says
+  that what the command did is not known, and does not run it again. Before, a command that was stopped in its first
+  moments could go on in a scope that was made only after it had been "ended".
 - **Commands have a program of their own**, the same one started a second time with the first command. A call that hangs
   past its limit ends the program it was given to, so with one program for all a file or a web call could end a running
   command. The second one keeps about 2.5 MB of memory for itself and uses no processor while it waits.

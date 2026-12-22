@@ -115,6 +115,7 @@ class Job:
     process: Process | None = None
     output: bytearray = field(default_factory=bytearray)
     ended: str = ""  # why it ended; empty while it runs
+    left: bool = False  # whether its scope was not seen to be gone
 
 
 class Background:
@@ -200,12 +201,12 @@ class Background:
             if job.ended:
                 return
             job.ended = why
-        gone = self._end_scope(job.unit)
-        if job.process is not None:
+        if job.process is not None:  # first, as in `run_in_scope`
             if job.process.poll() is None:
                 job.process.kill()
             job.process.wait()
-        if not gone:
+        job.left = not self._end_scope(job.unit)
+        if job.left:
             log.warning("the background scope %s could not be seen ended", job.unit)
 
     def _safe_listeners(self, job: Job) -> set[tuple[str, int]]:

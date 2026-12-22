@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 
@@ -28,7 +28,7 @@ from jarvis_host.pc.shell import Ran, ShellOps
 from jarvis_host.toolprogram import ToolProgram
 
 if TYPE_CHECKING:
-    type Answer = dict[str, Any] | TimeoutError | None
+    type Answer = dict[str, Any] | list[str] | str | TimeoutError | None  # the last may be wrong
 
 ON = ShellConfig(enabled=True, timeout_s=20, memory_max_mib=512, cpu_percent=150, tasks_max=64)
 HOME = Path("/home/me")
@@ -47,7 +47,7 @@ class _Program(ToolProgram):
         self.calls.append((name, args, given))
         if isinstance(self.answer, TimeoutError):
             raise self.answer
-        return self.answer
+        return cast("dict[str, Any] | None", self.answer)
 
 
 @pytest.fixture
@@ -77,7 +77,7 @@ def _made(answer: Answer) -> tuple[RustShell, _Program, list[str]]:
 
 
 def test_the_program_is_given_the_limits_and_its_answer_is_a_programs_words() -> None:
-    done = {"text": "Failed: x.\nout", "spoken": "Aloud.", "ok": False}
+    done = {"text": "Failed: x.\nout", "spoken": "Aloud.", "ok": False, "acted": True}
     ops, program, ran = _made({"done": done})
 
     with request_scope(foreign=False):
@@ -115,7 +115,23 @@ def test_python_runs_the_command_when_there_is_no_program(ended: list[str]) -> N
     assert ended == []
 
 
-@pytest.mark.parametrize("answer", [{}, TimeoutError()], ids=["ended", "hung"])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {},
+        TimeoutError(),
+        {"done": {}},
+        {"done": {"text": "", "spoken": "", "ok": "yes", "acted": True}},
+        {"done": "Exit status 0."},
+        {"failed": {"kind": "failed"}},
+        {"failed": None},
+        {"stopped": "no"},
+        {"x": 1},
+        "Exit status 0.",
+        ["done"],
+    ],
+    ids=str,
+)
 def test_a_command_the_program_never_answered_is_ended_and_not_run_again(
     ended: list[str], answer: Answer
 ) -> None:
@@ -134,17 +150,21 @@ def test_a_refusal_is_an_answer_and_python_does_not_try(ended: list[str]) -> Non
     with request_scope(foreign=False), pytest.raises(OperationError, match=r"^no$"):
         ops.run({"command": "ls"})
 
-    ops, program, _ = _made({"stopped": True})
+    ops, program, _ = _made({"stopped": True, "ended": True})
     stopped = pytest.raises(OperationStoppedError, match="stopped with the request")
     with request_scope(foreign=False, cancelled=lambda: True), stopped:
         ops.run({"command": "ls"})
     assert program.calls[0][2]["stopped"]()
+    ops, _, _ = _made({"stopped": True, "ended": False})
+    uncertain = pytest.raises(UncertainOutcomeError, match="may still be running")
+    with request_scope(foreign=False, cancelled=lambda: True), uncertain:
+        ops.run({"command": "ls"})
     assert ran == ended == []
 
 
 @pytest.mark.parametrize(("foreign", "scheduled"), [(True, False), (False, True)])
 def test_only_the_owners_own_request_reaches_the_program(*, foreign: bool, scheduled: bool) -> None:
-    ops, program, ran = _made({"done": {"text": "", "spoken": "", "ok": True}})
+    ops, program, ran = _made({"done": {"text": "", "spoken": "", "ok": True, "acted": True}})
 
     refused = pytest.raises(OperationError, match="owner's own request")
     with request_scope(foreign=foreign, scheduled=scheduled), refused:

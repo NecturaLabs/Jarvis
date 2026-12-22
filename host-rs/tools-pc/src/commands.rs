@@ -34,8 +34,8 @@ pub enum No {
     Said(String),
     /// The same, for the folder that it was to run in: the words may name what others put there.
     Folder(Failed),
-    /// Its request was stopped, and so was the command.
-    Stopped,
+    /// Its request was stopped, and so was the command. `ended` is as in [`Ran`].
+    Stopped { ended: bool },
 }
 
 impl Commands {
@@ -70,7 +70,7 @@ impl Commands {
                 Ok(folder) => return folder.to_str().map(|folder| json!({"done": folder})),
                 Err(no) => Err(no),
             },
-            "start_command" => coding::start(self, read(args)?, read(setting)?).await,
+            "start_command" => coding::start(self, read(args)?, read(setting)?, &stop).await,
             "stop_command" => {
                 let done = background::stop(self, &read(args)?).await;
                 return Some(
@@ -91,7 +91,7 @@ impl Commands {
                 failed["names_paths"] = true.into();
                 json!({"failed": failed})
             }
-            Err(No::Stopped) => json!({"stopped": true}),
+            Err(No::Stopped { ended }) => json!({"stopped": true, "ended": ended}),
         })
     }
 
@@ -107,7 +107,7 @@ impl Commands {
             failed("end", "unseen");
         }
         ran.map_err(|trouble| match trouble {
-            Trouble::Stopped { .. } => No::Stopped,
+            Trouble::Stopped { ended } => No::Stopped { ended },
             Trouble::NotStarted(error) => not_started(&format!("{error:?}")),
         })
     }
@@ -161,12 +161,14 @@ mod tests {
     struct Stand {
         answer: Mutex<Option<Result<Ran, Trouble>>>,
         asked: Mutex<Vec<(Vec<OsString>, Stop)>>,
+        until: Mutex<Vec<Option<f64>>>,
         held: Mutex<Vec<Box<dyn Any + Send>>>,
     }
 
     impl Runner for Stand {
         fn run(&self, job: Job, stop: Stop) -> Later<'_, Result<Ran, Trouble>> {
             lock(&self.asked).push((job.command, stop));
+            lock(&self.until).push(job.until.map(|until| until.0));
             lock(&self.held).push(job.holds);
             let answer = lock(&self.answer).take();
             Box::pin(async move {
@@ -191,7 +193,8 @@ mod tests {
     }
 
     async fn shell(commands: &Commands, start: &str, stop: Stop) -> Option<Value> {
-        let args = json!({"command": "ls", "start": start, "unit": "jarvis-shell-test"});
+        let unit = "jarvis-shell-test";
+        let args = json!({"command": "ls", "start": start, "unit": unit, "until": 1e12});
         let setting = json!({
             "home": "/home/me",
             "workspace": "/nonexistent",
@@ -220,7 +223,10 @@ mod tests {
         assert_eq!(said["failed"]["text"], "the command could not be started.");
         let (_, commands) = made(Some(Err(Trouble::Stopped { ended: true })));
         let said = shell(&commands, "/home/me", Stop::default()).await;
-        assert_eq!(said, Some(json!({"stopped": true})));
+        assert_eq!(said, Some(json!({"stopped": true, "ended": true})));
+        let (_, commands) = made(Some(Err(Trouble::Stopped { ended: false })));
+        let said = shell(&commands, "/home/me", Stop::default()).await;
+        assert_eq!(said, Some(json!({"stopped": true, "ended": false})));
     }
 
     #[tokio::test]
@@ -232,6 +238,7 @@ mod tests {
         let asked = lock(&stand.asked);
         assert_eq!(asked[0].0.last().unwrap(), "ls");
         assert!(asked[0].1.is_set());
+        assert_eq!(*lock(&stand.until), [Some(1e12)]);
     }
 
     /// The program would leave a command of the user's behind.

@@ -30,6 +30,7 @@ from jarvis.operations import (
     OperationError,
     OperationStoppedError,
     Result,
+    UncertainOutcomeError,
     current_request,
     cut_inert,
 )
@@ -119,6 +120,7 @@ def run_in_scope(
 
     Raises:
         OperationStoppedError: the request was stopped while the command ran.
+        UncertainOutcomeError: the same, but its scope was not seen to be gone.
     """
     import subprocess  # ruff: ignore[import-outside-top-level] - only a command run needs it; building the app must not load it
 
@@ -153,13 +155,17 @@ def run_in_scope(
                     status = None
                     break
     finally:
-        ended = _end_scope(unit)
+        # First, for it may still wait for its scope: that would be made later, and the command
+        # would go on in it.
         if process.poll() is None:
             process.kill()
         process.wait()
+        ended = _end_scope(unit)
         reader.join(STOP_WAIT_S)
         if not reader.is_alive() and process.stdout is not None:
             process.stdout.close()
+    if stopped and not ended:
+        raise UncertainOutcomeError(_SAID["left"])
     if stopped:
         raise OperationStoppedError(STOPPED)
     return Ran(status, bytes(kept).decode(errors="replace"), ended)

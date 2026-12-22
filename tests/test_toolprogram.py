@@ -293,8 +293,11 @@ def test_a_line_longer_than_the_program_reads_is_not_sent(program: Make) -> None
     assert script.starts == 1
 
 
-def test_an_unreadable_answer_ends_the_program(program: Make) -> None:
-    script = program("hear()\nlink.sendall(b'what\\n')\nhear()\n")
+@pytest.mark.parametrize(
+    "said", ["what", '{"type": "tool_result", "id": "1"}', '{"id": "1"}', "[]"]
+)
+def test_an_unreadable_answer_ends_the_program(program: Make, said: str) -> None:
+    script = program(f"hear()\nlink.sendall({said.encode()!r} + b'\\n')\nhear()\n")
 
     assert _ask(script.link) == {}
 
