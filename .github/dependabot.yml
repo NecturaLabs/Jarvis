@@ -9,6 +9,10 @@ updates:
     # pulled first. Security updates are not delayed.
     cooldown:
       default-days: 7
+    ignore:
+      # Our own packages. PyPI has another project named jarvis, and Dependabot takes it for a newer one.
+      - dependency-name: jarvis
+      - dependency-name: jarvis-host
     open-pull-requests-limit: 5
     groups:
       python-minor-and-patch:
