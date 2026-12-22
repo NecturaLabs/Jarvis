@@ -2,7 +2,7 @@
 
 use std::{
     env, fs,
-    io::{BufRead as _, BufReader, Read as _, Write as _},
+    io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _},
     os::unix::net::UnixStream,
     path::PathBuf,
     time::Duration,
@@ -21,7 +21,7 @@ const LONGEST: u64 = 1 << 20;
 
 /// The answer, or `None` for Python: without the service it asks the model server.
 pub fn answer(asked: &Asked, agent: bool) -> Option<String> {
-    if asked.has("--performance") || !is_local()? {
+    if asked.has("--performance") || settings()?["strata"]["mode"] != "local" {
         return None;
     }
     let mut shown = ask()?;
@@ -65,17 +65,17 @@ pub fn answer(asked: &Asked, agent: bool) -> Option<String> {
     Some(format!("jarvis: {state}{model}, profile: {profile}\n"))
 }
 
-/// Whether the model server is this computer's. `None` when the settings are for Python to judge:
-/// it says what is wrong with them.
-fn is_local() -> Option<bool> {
+/// The settings. `None` when Python has something to say about them.
+pub fn settings() -> Option<Map<String, Value>> {
     let folders = Folders::of_user()?;
     let file = folders.config.join("jarvis-host/config.toml");
-    if !file.try_exists().ok()? {
-        return Some(true);
-    }
-    let read = parse(&fs::read_to_string(file).ok()?, &folders).ok()?;
+    let text = match fs::read_to_string(file) {
+        Err(missing) if missing.kind() == ErrorKind::NotFound => String::new(),
+        read => read.ok()?,
+    };
+    let read = parse(&text, &folders).ok()?;
     let said_nothing = read.migration.notes.is_empty();
-    said_nothing.then(|| read.values["strata"]["mode"] == "local")
+    said_nothing.then_some(read.values)
 }
 
 /// Asks the service for its status.

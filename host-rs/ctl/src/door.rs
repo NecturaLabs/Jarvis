@@ -24,7 +24,7 @@ use jarvis_settings::folders::Folders;
 use serde_json::{Value, json};
 
 use crate::{
-    help,
+    help, journal,
     line::{Asked, LINE},
     logs, status,
 };
@@ -33,11 +33,15 @@ use crate::{
 pub fn open(environment: &Path, words: &[OsString]) -> ExitCode {
     let own = || answer(environment, words);
     // What goes wrong in here is no reason to leave a command undone.
-    if let Ok(Some(said)) = panic::catch_unwind(panic::AssertUnwindSafe(own)) {
-        return match io::stdout().write_all(said.as_bytes()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(_) => ExitCode::FAILURE,
-        };
+    match panic::catch_unwind(panic::AssertUnwindSafe(own)) {
+        Ok(Some(Answer::Said(said))) => {
+            return match io::stdout().write_all(said.as_bytes()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            };
+        }
+        Ok(Some(Answer::Goes(on))) => return on(),
+        Ok(None) | Err(_) => {}
     }
     let python = environment.join("bin/python");
     // `-P`: the folder a command is run in holds none of Jarvis's code.
@@ -52,17 +56,28 @@ pub fn open(environment: &Path, words: &[OsString]) -> ExitCode {
     ExitCode::from(127)
 }
 
-/// What this program prints for a command, or `None` for Python to answer.
-fn answer(environment: &Path, words: &[OsString]) -> Option<String> {
+/// How this program answers a command.
+enum Answer {
+    Said(String),
+    /// It says something for as long as someone listens. Once that began, Python cannot take over.
+    Goes(Box<dyn FnOnce() -> ExitCode>),
+}
+
+/// What this program does for a command, or `None` for Python to do it.
+fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
     let words: Option<Vec<_>> = words.iter().map(|word| word.to_str()).collect();
     let words = words?;
     let wanted = env::var_os("JARVIS_AGENT_FORMAT").is_some_and(|wanted| !wanted.is_empty());
     let said = match page(environment, &words) {
         Some(_) if wanted => return None, // Python writes this one as JSON
         Some(page) => page,
-        None => command(&Asked::read(&words)?, wanted)?,
+        None => {
+            let asked = Asked::read(&words)?;
+            let knows = matches!(asked.command, "logs" | "status") && current(environment);
+            return knows.then(|| command(&asked, wanted))?;
+        }
     };
-    current(environment).then_some(said)
+    current(environment).then_some(Answer::Said(said))
 }
 
 /// A help page or the version.
@@ -89,7 +104,7 @@ fn page(environment: &Path, words: &[&str]) -> Option<String> {
 }
 
 /// What a command that only reads answers.
-fn command(asked: &Asked, wanted: bool) -> Option<String> {
+fn command(asked: &Asked, wanted: bool) -> Option<Answer> {
     let agent = asked.agent || (wanted && says_yes(&env::var("JARVIS_AGENT_FORMAT").ok()?)?);
     let state = Folders::of_user()?.state.join("jarvis-host");
     // The sandbox has folders of its own, which are checked before a command uses them.
@@ -97,9 +112,14 @@ fn command(asked: &Asked, wanted: bool) -> Option<String> {
         return None;
     }
     match asked.command {
+        // For an agent, these two have no end and so no answer.
+        "logs" if asked.is_bare() && !agent => Some(Answer::Goes(journal::follow()?)),
+        "logs" if asked.has("--follow") && !agent => {
+            Some(Answer::Goes(logs::follow(state.join("logs"), asked)?))
+        }
         "logs" if !asked.is_bare() && !asked.has("--follow") => {
             let records = logs::read(&state.join("logs"), asked)?;
-            Some(if agent {
+            Some(Answer::Said(if agent {
                 let count = records.len();
                 let records: Vec<_> = records.into_iter().map(Value::Object).collect();
                 let whole = json!({"command": "logs", "count": count, "records": records,
@@ -112,9 +132,9 @@ fn command(asked: &Asked, wanted: bool) -> Option<String> {
                     .iter()
                     .map(|record| logs::shown(record) + "\n")
                     .collect()
-            })
+            }))
         }
-        "status" => status::answer(asked, agent),
+        "status" => status::answer(asked, agent).map(Answer::Said),
         _ => None,
     }
 }

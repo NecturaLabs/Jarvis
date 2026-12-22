@@ -3,6 +3,7 @@
 
 mod door;
 mod help;
+mod journal;
 mod line;
 mod logs;
 mod status;

@@ -5,10 +5,14 @@ Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis
 """
 
 import contextlib
+import io
 import json
 import os
+import pty
+import signal
 import socket
 import subprocess
+import termios
 import threading
 import time
 from datetime import UTC, datetime, timedelta, timezone
@@ -18,10 +22,11 @@ from typing import TYPE_CHECKING
 import pytest
 
 from jarvis import __version__, contract, paths
+from jarvis_host import services
 from jarvis_host.cli import parser, start
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
 
 NAMED = os.environ.get("JARVIS_CTL_PROGRAM", "")
 pytestmark = pytest.mark.skipif(not NAMED, reason="needs the built program")
@@ -292,8 +297,9 @@ def test_python_reads_the_log_lines_it_reads_differently(
 @pytest.mark.parametrize(
     "words",
     [
-        ["logs"],
-        ["logs", "--files", "--follow"],
+        ["logs"],  # no journal here
+        ["logs", "--agent"],
+        ["logs", "--files", "--follow", "--agent"],
         ["logs", "--since", "soon"],
         ["logs", "--level", "bad"],
         ["logs", "--limit", "-1"],
@@ -317,6 +323,160 @@ def test_the_sandbox_is_left_to_python(environment: Path, logs: Path) -> None:
     (logs.parent / "profile").write_text("sandbox\n", encoding="utf-8")
 
     assert _ask(environment, "logs", "--files", **os.environ).returncode == 7
+
+
+UNIT = {"_SYSTEMD_USER_UNIT": services.JARVIS_UNIT, "PRIORITY": "6"}
+SECOND = 1_782_907_200_000_000
+JOURNAL: list[dict[str, object]] = [
+    UNIT | {"MESSAGE": "WARNING jarvis_host.voice: Capture ended\n\tDetail\x07", "x": 1},
+    UNIT | {"MESSAGE": "  a line below it"},
+    UNIT | {"MESSAGE": 'INFO httpx: HTTP Request: GET http://h/v1/models "HTTP/1.1 200 OK"'},
+    UNIT | {"MESSAGE": "Traceback (most recent call last):", "__REALTIME_TIMESTAMP": "later"},
+    UNIT | {"MESSAGE": [104, 105, 255], "PRIORITY": "3"},
+    {"_SYSTEMD_USER_UNIT": services.STRATA_UNIT, "MESSAGE": "[strata] ready\r\nand warm"},
+    {"_SYSTEMD_USER_UNIT": "init.scope", "USER_UNIT": services.SPEECH_UNIT, "MESSAGE": "Started"},
+    {"MESSAGE": "  "},
+]
+
+
+def _journal(place: Callable[..., Path], entries: str, *then: str) -> Path:
+    """Put a stand-in for `journalctl` on the test's search path: it says what it was asked."""
+    kept = paths.state_dir() / "entries"
+    kept.write_text(entries, encoding="utf-8")
+    asked = paths.state_dir() / "asked"
+    said = f'echo "$$" "$@" > "{asked}"\ncat "{kept}"\n'
+    place("journalctl", script=said + "\n".join(then))
+    return place("a-journal", script=said + "\n".join(then))  # `journalctl` itself is refused
+
+
+@pytest.mark.usefixtures("state")
+@pytest.mark.parametrize(
+    "settings",
+    ["", "[audio]\nspeech_process = true\n", '[strata]\nmode = "backend"\n'],
+)
+@pytest.mark.parametrize("terminal", [False, True])
+def test_the_journal_is_asked_for_and_shown_as_python_does(
+    environment: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stub_program: Callable[..., Path],
+    settings: str,
+    *,
+    terminal: bool,
+) -> None:
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    (paths.config_dir() / "config.toml").write_text(settings, encoding="utf-8")
+    entries = [{"__REALTIME_TIMESTAMP": str(SECOND + at)} | e for at, e in enumerate(JOURNAL)]
+    stand_in = _journal(
+        stub_program,
+        "".join(json.dumps(entry) + "\n" for entry in entries) + "no entry\n",
+        "exit 3",
+    )
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    asked = paths.state_dir() / "asked"
+
+    ours, theirs = pty.openpty() if terminal else os.pipe()
+    if terminal:
+        mode = termios.tcgetattr(theirs)
+        mode[1] &= ~termios.OPOST  # line ends stay as they are written
+        termios.tcsetattr(theirs, termios.TCSANOW, mode)
+    with subprocess.Popen([NAMED, "command", environment, "logs"], stdout=theirs) as started:
+        os.close(theirs)
+        said = b""
+        with contextlib.suppress(OSError):  # a terminal whose program ended
+            while piece := os.read(ours, 1 << 16):
+                said += piece
+        os.close(ours)
+    words = asked.read_text(encoding="utf-8").split()[1:]
+    out = io.StringIO()
+    monkeypatch.setattr(out, "isatty", lambda: terminal)
+    popen = subprocess.Popen
+
+    def fake(command: list[str], *, stdout: int, encoding: str) -> subprocess.Popen[str]:
+        assert command[0] == "journalctl"
+        return popen([stand_in, *command[1:]], stdout=stdout, encoding=encoding)
+
+    monkeypatch.setattr(subprocess, "Popen", fake)
+    with contextlib.redirect_stdout(out):
+        code = start.main(["logs"])
+
+    assert (said.decode(), started.returncode) == (out.getvalue(), code)
+    assert words == asked.read_text(encoding="utf-8").split()[1:]
+    assert ("\x1b[" in said.decode()) is terminal
+    assert code == 3
+    assert "200 OK" not in out.getvalue()
+
+
+@contextlib.contextmanager
+def _following(environment: Path, *words: str) -> Generator[subprocess.Popen[str]]:
+    with subprocess.Popen(
+        [NAMED, "command", environment, "logs", *words],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as started:
+        try:
+            yield started
+        finally:
+            started.kill()
+
+
+def _gone(process: int) -> bool:
+    try:
+        os.kill(process, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+@pytest.mark.usefixtures("state")
+@pytest.mark.parametrize("ends", ["interrupt", "closed pipe"])
+def test_whoever_watches_the_journal_can_leave_it(
+    environment: Path, stub_program: Callable[..., Path], ends: str
+) -> None:
+    """Python ends with 0 then as well, and leaves no `journalctl` behind."""
+    line = json.dumps(UNIT | {"MESSAGE": "here"})
+    _journal(stub_program, line + "\n", f"while sleep 0.05; do echo '{line}'; done")
+
+    with _following(environment) as started:
+        assert started.stdout is not None
+        assert "here" in started.stdout.readline()
+        reader = int((paths.state_dir() / "asked").read_text(encoding="utf-8").split()[0])
+        if ends == "interrupt":
+            started.send_signal(signal.SIGINT)
+        else:
+            started.stdout.close()
+
+        assert started.wait(10) == 0
+        assert started.stderr is not None
+        assert not started.stderr.read()
+    until = time.monotonic() + 10
+    while not _gone(reader) and time.monotonic() < until:
+        time.sleep(0.02)
+    assert _gone(reader)
+
+
+def test_new_log_records_are_shown_as_they_are_written(environment: Path, logs: Path) -> None:
+    file = logs / str(NOW.date()) / "run-1.jsonl"
+    at = NOW.isoformat(timespec="milliseconds")
+
+    with _following(environment, "--follow", "--level", "info") as started:
+        assert started.stdout is not None
+        first = [started.stdout.readline() for _ in range(6)]
+        assert "second" in first[-1]
+        with file.open("a", encoding="utf-8") as to:
+            to.write(f'{{"ts": "{at}", "level": "DEBUG", "msg": "not asked for"}}\n')
+            to.write(f'{{"ts": "{at}", "level": "INFO", "msg": "ne')
+            to.flush()
+            time.sleep(0.6)  # longer than from one look to the next
+            to.write('w", "took": NaN, "said": "\\ud800\\ud83d\\ude00"}\n')
+
+        shown = started.stdout.readline()
+
+        # What only Python takes for JSON is shown too: nothing can be left to it any more.
+        assert shown == f"{at[:10]} {at[11:19]} INFO ?: new (took=nan said=\ufffd\U0001f600)\n"
+        started.send_signal(signal.SIGINT)
+        assert started.wait(10) == 0
 
 
 @contextlib.contextmanager

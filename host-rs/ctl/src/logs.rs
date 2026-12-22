@@ -1,17 +1,30 @@
 //! `jarvisctl logs` on the JSON log files, as `jarvis/logread.py` reads and shows them.
 
-use std::{fs, path::Path, sync::LazyLock};
+use std::{
+    collections::HashMap,
+    ffi::OsStr,
+    fs::{self, File},
+    io::{self, Read as _, Seek as _, SeekFrom, Write as _},
+    path::{Path, PathBuf},
+    process::ExitCode,
+    sync::{Arc, atomic::AtomicBool},
+    thread,
+    time::Duration,
+};
 
 use jarvis_program::pyjson;
 use jarvis_settings::words;
-use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
-use regex::Regex;
+use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
+use regex::Captures;
 use serde_json::{Map, Value};
+use signal_hook::{consts::SIGINT, flag};
 
 use crate::line::Asked;
 
 /// Without `--limit`, the newest this many.
 const NEWEST: i64 = 500;
+/// How often the files are looked at while someone follows them.
+const FOLLOW: Duration = Duration::from_millis(500);
 /// What a line says in a place of its own. Everything else is shown as `key=value`.
 const SHOWN: [&str; 14] = [
     "ts", "level", "logger", "msg", "event", "process", "pid", "thread", "exc", "request",
@@ -20,11 +33,14 @@ const SHOWN: [&str; 14] = [
 
 type Record = Map<String, Value>;
 
+/// A pattern that is read once.
 macro_rules! pattern {
     ($name:ident, $text:expr) => {
-        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($text).expect("a pattern"));
+        pub static $name: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new($text).expect("a pattern"));
     };
 }
+pub(crate) use pattern;
 pattern!(DAY, r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z");
 pattern!(
     TIME,
@@ -39,16 +55,21 @@ pattern!(
     r"[\x00-\x08\x0b-\x1f\x7f-\x{9f}\x{2028}-\x{202e}\x{2066}-\x{2069}]"
 );
 // Python reads these otherwise: numbers with no limit, `NaN`, half a letter.
+pattern!(
+    HALF,
+    r"(\\u[dD][89abAB]..\\u[dD][c-fC-F]..)|\\u[dD][89a-fA-F][0-9a-fA-F]{2}"
+);
+pattern!(NO_NUMBER, r"([:,\[]\s*)(NaN|-?Infinity)");
 pattern!(PYTHONS, r"[0-9]{19}|NaN|Infinity|\\u[dD][89a-fA-F]");
 
 /// Which records are asked for.
-struct Query<'a> {
+struct Query {
     /// How many seconds back.
     since: Option<i64>,
     level: u8,
-    request: Option<&'a str>,
-    account: Option<&'a str>,
-    process: Option<&'a str>,
+    request: Option<String>,
+    account: Option<String>,
+    process: Option<String>,
     limit: i64,
 }
 
@@ -63,17 +84,18 @@ fn level(name: &str) -> u8 {
     }
 }
 
-impl<'a> Query<'a> {
+impl Query {
     /// `None` for a value Python has to read or refuse.
-    fn of(asked: &'a Asked) -> Option<Self> {
+    fn of(asked: &Asked) -> Option<Self> {
+        let text = |option| asked.value(option).map(String::from);
         Some(Self {
             since: asked
                 .value("--since")
                 .map_or(Some(None), |span| seconds(span).map(Some))?,
             level: level(&asked.value("--level").unwrap_or("debug").to_uppercase()),
-            request: asked.value("--request"),
-            account: asked.value("--account"),
-            process: asked.value("--program"),
+            request: text("--request"),
+            account: text("--account"),
+            process: text("--program"),
             limit: asked.value("--limit").map_or(Some(NEWEST), |most| {
                 let plain = most.len() < 10 && most.bytes().all(|byte| byte.is_ascii_digit());
                 most.parse().ok().filter(|_| plain)
@@ -82,16 +104,19 @@ impl<'a> Query<'a> {
     }
 
     fn takes(&self, record: &Record) -> bool {
-        let is = |key: &str, asked: Option<&str>| {
-            asked.is_none_or(|asked| record.get(key).and_then(Value::as_str) == Some(asked))
+        let is = |key: &str, asked: &Option<String>| {
+            asked
+                .as_ref()
+                .is_none_or(|asked| record.get(key).and_then(Value::as_str) == Some(asked.as_str()))
         };
         let request = || record.get("request").map(text).unwrap_or_default();
         record.get("level").map_or(0, |name| level(&text(name))) >= self.level
             && self
                 .request
+                .as_ref()
                 .is_none_or(|start| request().starts_with(start))
-            && is("account", self.account)
-            && is("process", self.process)
+            && is("account", &self.account)
+            && is("process", &self.process)
     }
 }
 
@@ -112,50 +137,89 @@ fn seconds(span: &str) -> Option<i64> {
     (seconds > 0).then_some(seconds)
 }
 
+/// What a line of a log file says.
+enum Read {
+    Record(Record),
+    /// No record: a line cut by a full disk, or something else.
+    Nothing,
+    /// Python may read it otherwise.
+    Odd,
+}
+
+fn parse(line: &str) -> Read {
+    if PYTHONS.is_match(line) {
+        return Read::Odd;
+    }
+    match serde_json::from_str::<Record>(line) {
+        Ok(record) if record.contains_key("ts") && record.contains_key("msg") => {
+            Read::Record(record)
+        }
+        Err(_) if line.trim_end().ends_with('}') => Read::Odd,
+        _ => Read::Nothing,
+    }
+}
+
+/// When a record was written, if its time is in the form Jarvis writes.
+fn when(record: &Record) -> Option<Timestamp> {
+    let time = record["ts"].as_str().filter(|time| TIME.is_match(time))?;
+    time.parse().ok()
+}
+
+/// The whole lines of a file from byte `begin` on.
+fn lines(path: &Path, begin: u64) -> Vec<Vec<u8>> {
+    let mut content = Vec::new();
+    // A file that cannot be read has no lines, as for Python.
+    let _ = File::open(path).and_then(|mut file| {
+        file.seek(SeekFrom::Start(begin))?;
+        file.read_to_end(&mut content)
+    });
+    let whole = content.iter().rposition(|&byte| byte == b'\n');
+    content.truncate(whole.map_or(0, |last| last + 1));
+    let lines = content.split_inclusive(|&byte| byte == b'\n');
+    lines.map(<[u8]>::to_vec).collect()
+}
+
+/// How far each file was read.
+type Seen = HashMap<PathBuf, u64>;
+
 /// The records in `root` that are asked for, oldest first. `None` when Python might read them
-/// otherwise.
-pub fn read(root: &Path, asked: &Asked) -> Option<Vec<Record>> {
-    let query = Query::of(asked)?;
+/// otherwise. With `until`, each file is read as far as it says.
+fn records(root: &Path, query: &Query, until: Option<&Seen>) -> Option<Vec<Record>> {
     let now = ZonedDateTime::now();
     let from = match query.since {
         None => None,
         Some(seconds) => {
             let from = now
                 .timestamp()
-                .checked_sub(jiff::SignedDuration::from_secs(seconds));
+                .checked_sub(SignedDuration::from_secs(seconds));
             Some(from.ok()?)
         }
     };
     // Python counts back in the offset of today.
     let first = from.map(|from| from.to_zoned_datetime(TimeZone::fixed(now.offset())).date());
+    let days = fs::read_dir(root).into_iter().flatten().flatten();
+    if !days.into_iter().all(|day| day.file_name().is_ascii()) {
+        return None; // digits of another script are digits to Python
+    }
     let mut kept: Vec<(Timestamp, Record)> = Vec::new();
-    for path in files(root, first)? {
-        let Ok(content) = fs::read(&path) else {
-            continue;
-        };
-        for line in content.split_inclusive(|&byte| byte == b'\n') {
-            let line = String::from_utf8_lossy(line);
-            let Some(line) = line.strip_suffix('\n') else {
-                continue;
+    for path in files(root, first) {
+        path.to_str()?;
+        let end = until.map(|until| until.get(&path).copied().unwrap_or(0));
+        let mut at = 0;
+        for line in lines(&path, 0) {
+            at += line.len() as u64;
+            if end.is_some_and(|end| at > end) {
+                break;
+            }
+            let record = match parse(&String::from_utf8_lossy(&line)) {
+                Read::Record(record) if query.takes(&record) => record,
+                Read::Odd => return None,
+                _ => continue,
             };
-            if PYTHONS.is_match(line) {
-                return None;
+            let time = when(&record)?;
+            if from.is_none_or(|from| time >= from) {
+                kept.push((time, record));
             }
-            let record: Record = match serde_json::from_str(line) {
-                Ok(record) => record,
-                // A line cut by a full disk is none. One that looks whole is for Python.
-                Err(_) if line.trim_end().ends_with('}') => return None,
-                Err(_) => continue,
-            };
-            if !record.contains_key("ts") || !record.contains_key("msg") || !query.takes(&record) {
-                continue;
-            }
-            let time = record["ts"].as_str().filter(|time| TIME.is_match(time))?;
-            let time: Timestamp = time.parse().ok()?;
-            if from.is_some_and(|from| time < from) {
-                continue;
-            }
-            kept.push((time, record));
         }
     }
     kept.sort_by_key(|(time, _)| *time);
@@ -173,39 +237,117 @@ pub fn read(root: &Path, asked: &Asked) -> Option<Vec<Record>> {
     )
 }
 
-/// The files of the date folders from `first` on, in order. `None` for a name Python has to read.
-fn files(root: &Path, first: Option<Date>) -> Option<Vec<std::path::PathBuf>> {
-    let names = |folder: &Path| -> Option<Vec<String>> {
-        let mut names = Vec::new();
-        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-            names.push(entry.file_name().into_string().ok()?);
+/// The records that are asked for. `None` when Python might read them otherwise.
+pub fn read(root: &Path, asked: &Asked) -> Option<Vec<Record>> {
+    records(root, &Query::of(asked)?, None)
+}
+
+/// Shows the records `read` returns, then each new one as it is written, until Ctrl+C or a closed
+/// pipe. What is there already is read first, so that Python can still take over.
+pub fn follow(root: PathBuf, asked: &Asked) -> Option<Box<dyn FnOnce() -> ExitCode>> {
+    let query = Query::of(asked)?;
+    let mut seen: Seen = files(&root, None)
+        .into_iter()
+        .map(|path| {
+            let whole = lines(&path, 0).iter().map(|line| line.len() as u64).sum();
+            (path, whole)
+        })
+        .collect();
+    let mut new = records(&root, &query, Some(&seen))?; // what comes meanwhile is new below
+    Some(Box::new(move || {
+        leave_on_interrupt();
+        loop {
+            if !new.iter().all(|record| tell(&shown(record))) {
+                return ExitCode::SUCCESS;
+            }
+            thread::sleep(FOLLOW);
+            new = fresh(&root, &query, &mut seen);
         }
-        names.sort();
-        Some(names)
+    }))
+}
+
+/// Ctrl+C ends what goes on until then, and that is no failure.
+fn leave_on_interrupt() {
+    let always = Arc::new(AtomicBool::new(true));
+    // Without it Ctrl+C still ends the program, as a failure.
+    let _ = flag::register_conditional_shutdown(SIGINT, 0, always);
+}
+
+/// The records written since the last look, oldest first.
+fn fresh(root: &Path, query: &Query, seen: &mut Seen) -> Vec<Record> {
+    // A program may go on in its file for a moment past midnight.
+    let yesterday = ZonedDateTime::now().date().yesterday().ok();
+    let mut new = Vec::new();
+    for path in files(root, yesterday) {
+        let begin = seen.entry(path.clone()).or_insert(0);
+        for line in lines(&path, *begin) {
+            *begin += line.len() as u64;
+            let line = String::from_utf8_lossy(&line);
+            // Python cannot take over any more. These differ in a word at most.
+            let record = match parse(&line) {
+                Read::Record(record) => Some(record),
+                Read::Nothing => None,
+                Read::Odd => serde_json::from_str(&mended(&line)).ok(),
+            };
+            new.extend(record.filter(|record: &Record| {
+                record.contains_key("ts") && record.contains_key("msg") && query.takes(record)
+            }));
+        }
+    }
+    new.sort_by_key(|record| when(record).unwrap_or(Timestamp::UNIX_EPOCH));
+    new
+}
+
+/// A line with what only Python takes for JSON written in another way: half a letter, `NaN`.
+fn mended(line: &str) -> String {
+    let line = HALF.replace_all(line, |found: &Captures| {
+        let letter = found.get(1); // both halves are there
+        letter.map_or_else(|| "\u{fffd}".into(), |both| both.as_str().to_owned())
+    });
+    let line = NO_NUMBER.replace_all(&line, |found: &Captures| {
+        let word = found[2].replace("NaN", "nan").replace("Infinity", "inf");
+        format!(r#"{}"{word}""#, &found[1])
+    });
+    line.into_owned()
+}
+
+/// Writes a line for whoever watches. Whether they still do.
+pub fn tell(line: &str) -> bool {
+    let mut out = io::stdout().lock();
+    out.write_all(format!("{line}\n").as_bytes())
+        .and_then(|()| out.flush())
+        .is_ok()
+}
+
+/// The files of the date folders from `first` on, in order.
+fn files(root: &Path, first: Option<Date>) -> Vec<PathBuf> {
+    let inside = |folder: &Path| -> Vec<PathBuf> {
+        let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+        let mut entries: Vec<_> = entries.map(|entry| entry.path()).collect();
+        entries.sort();
+        entries
     };
-    let days = names(root)?;
-    if !days.iter().all(|name| name.is_ascii()) {
-        return None; // digits of another script are digits to Python
-    }
+    let name = |path: &Path| {
+        path.file_name()
+            .map(OsStr::to_string_lossy)
+            .map(String::from)
+    };
     let mut found = Vec::new();
-    for day in days.iter().filter(|name| DAY.is_match(name)) {
-        let folder = root.join(day);
-        if folder.is_symlink() {
+    for folder in inside(root) {
+        let Some(day) = name(&folder).filter(|name| DAY.is_match(name) && !folder.is_symlink())
+        else {
+            continue;
+        };
+        let is_early = |first| day.parse::<Date>().map_or(true, |day| day < first);
+        if first.is_some_and(is_early) {
             continue;
         }
-        if let Some(first) = first
-            && day.parse::<Date>().map_or(true, |day| day < first)
-        {
-            continue;
-        }
-        let logs = names(&folder)?.into_iter();
-        let logs = logs.filter(|name| name.trim_start_matches('.').ends_with(".jsonl"));
-        found.extend(
-            logs.map(|name| folder.join(name))
-                .filter(|path| path.is_file()),
-        );
+        found.extend(inside(&folder).into_iter().filter(|path| {
+            let log = |name: String| name.trim_start_matches('.').ends_with(".jsonl");
+            name(path).is_some_and(log) && path.is_file()
+        }));
     }
-    Some(found)
+    found
 }
 
 /// What Python's `str` makes of a value.
