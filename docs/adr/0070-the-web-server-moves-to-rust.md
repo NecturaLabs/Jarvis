@@ -1,0 +1,75 @@
+# ADR: Move the web server to Rust behind a program that holds the address
+
+**Status:** accepted
+**Date:** 2026-12-22
+**Amends:** [ADR 0048](0048-webchat-transport-and-egress.md)
+
+## Context and problem statement
+
+Jarvis Web's server is about 21,500 lines of Python without its worker: sign-in, accounts,
+limits, chats, files, sites and the gateway for the terminal client. It moves to Rust, where it can share code with that client.
+Testers sign in through it every day, so it cannot move in one step, and each step needs a quick way back.
+
+## Considered options
+
+1. A Rust program holds the address and hands the Python server what it does not answer yet. The
+   Python server starts it.
+2. The same, but the Rust program is the service and starts the Python server.
+3. Rewrite the whole server, then switch.
+4. A ready-made reverse proxy in front of both.
+
+## Decision outcome
+
+Chosen option: 1. The program takes over one group of addresses at a time. The service and its
+command stay as they are, and one setting goes back. Option 2
+would change the installed service now, and can follow once little Python is left. Option 3 has no way
+to compare the two halves in use. Option 4 adds a program to install and configure and moves nothing.
+
+- `host-rs/` is a Cargo workspace of its own for programs of the host. `cli-rs/` stays free of
+  host code (ADR 0061), and a change to the server does not build the client on six systems. Both
+  may use the crates that hold shared facts.
+- `[webchat] server` is `python` or `rust`, with `python` as the default. `webchat/front.py` starts
+  `jarvis-web` with an empty environment and one private socket pair as its standard
+  input. The socket pair has no name, so nothing else can connect to it.
+- The Python server opens the listening sockets and passes them over the pair, with what the program
+  must know: the site's origins, the page's files and their types, and the policy and `Alt-Svc`
+  headers. The program holds no second copy of these. It writes the fixed headers itself, and a test
+  compares its replies with the Python server's.
+- The program answers a plain `GET` of the page's files and `/api/status` when the request is whole
+  and from a host of the site. Over HTTP/1.1 it passes on every other request byte for byte, so the
+  Python server's answer to a strange one cannot change. HTTP/2 and HTTP/3 requests become
+  HTTP/1.1 with the checks `webchat/transport.py` makes.
+- For each request it hands on, the program sends the Python server one end of a new socket pair.
+- Many readers of the public status share one answer of the Python server. None gets an answer
+  from before it asked.
+- When either half ends, the other reads the end of the pair. The program then sends the replies
+  already written for up to two seconds and ends. The Python server starts a crashed program again
+  while new connections wait in the listening socket. After five crashes in a minute it serves the
+  address itself. It does the same when the program is missing or speaks another protocol.
+- Everyone reading a page file at the same time shares one copy of it, and HTTP/3 takes 64
+  connections, as many as HTTPS over TCP. So a client that asks for files and takes nothing holds
+  little of the program's memory.
+- A stop signal does not end the program, because the Python server still tells open pages that it
+  is stopping.
+
+HTTP/3 uses `quinn` and `h3`. The `h3` crate is at 0.0.9 and says it is experimental. The live service
+sits behind a tunnel that speaks HTTP/1.1, so only a direct HTTPS setup uses it.
+
+## Consequences
+
+- **Good:** each later group moves behind the same address with its own way back. A crash of the
+  program loses only its open connections: running requests go on and their pages follow them again.
+- **Good:** page files no longer cost the Python server a thread each.
+- **Bad:** two processes until the move ends, and a relayed request passes through one more. Measured
+  on the maintainer's PC, that adds about 5 µs to a round trip on an open connection.
+- **Bad:** the program must be built or installed beside the Python environment.
+- Over HTTP/2 and HTTP/3, some malformed requests that the Python server answered with 400, or by
+  closing the whole connection, now end only their own stream with a protocol error, as the standards ask.
+- When an HTTP/3 client cancels a reply, `h3` tells the program only when it next writes. If that client
+  also grants no more data, the Python server's thread waits up to 60 seconds longer than before.
+
+## Related
+
+- [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md): the client carries no host code
+- [ADR 0068](0068-one-contract-folder.md): where shared facts live
+- `host-rs/web/`, `webchat/front.py`, [web chat](../web-chat.md)

@@ -718,11 +718,24 @@ def _update_notes(cfg: config.Config) -> list[str]:
     ]
 
 
+def web_program_check(cfg: config.Config) -> list[tuple[bool, str, str]]:
+    """Return whether the program that is to hold Jarvis Web's address can (ADR 0070), if one is."""
+    if cfg.webchat.server != "rust":
+        return []
+    from jarvis_host.webchat import front  # ruff: ignore[import-outside-top-level] - loads the web server, which no other check needs
+
+    why = front.problem(front.program(cfg.webchat))
+    said = f": {why}, so the Python server serves alone" if why else ""
+    fix = "run cargo build --release --locked --manifest-path host-rs/Cargo.toml in the checkout"
+    return [(not why, f"Jarvis Web's Rust program{said}", fix)]
+
+
 def doctor_report(args: argparse.Namespace) -> DoctorReport:
     """Run every check `jarvisctl doctor` runs; print nothing."""
     cfg = load_config()
     checks, notes = essential_checks(cfg)
     checks.append(privacy.doctor_check())
+    checks.extend(web_program_check(cfg))
     if cfg.strata.mode != "backend":
         # Not among the essential ones: without the server Jarvis still hears, so an update that
         # finds it off is a good one.
