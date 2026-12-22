@@ -39,7 +39,7 @@ from jarvis import config
 from jarvis.agent import Hooks
 from jarvis.artifacts import ArtifactOps
 from jarvis.model import TODAY, ModelStatus, StrataModel
-from jarvis.operations import ArgumentError, OperationError
+from jarvis.operations import ArgumentError, OperationError, Registry
 from jarvis.policy import TRUSTED_ORIGINS, Origin
 from jarvis.secretfile import write_private
 from jarvis.toolgroups import CORE, GROUPS
@@ -1663,6 +1663,40 @@ def test_the_artifact_stub_holds_what_the_cases_name_and_answers_as_the_real_too
     for path in router_bench.SAVED:
         if not path.endswith(".html"):  # its page is built in Rust: tests/test_artifact_reports.py
             assert stub({"path": path}).text == listed.run({"path": path}).text
+
+
+def test_a_change_to_an_artifact_stays_for_its_case_alone(tmp_path: Path) -> None:
+    # The stand-ins said "Updated" and went on showing the old text, so a model looked and changed
+    # it up to 18 times. `read_file` gave a shopping list for every artifact (2026-12-23).
+    web = Variant("web", "all")
+    plan, heating = "artifacts/plans/trip.md", "artifacts/research/heating.html"
+    with router_bench.isolated(tmp_path), router_bench.offering_everything():
+        first, second = (
+            router_bench.make_session(config.Config(), ScriptedModel([]), web, tmp_path).registry
+            for _ in range(2)
+        )
+
+    def use(name: str, tools: Registry = first, **args: object) -> str:
+        op = tools.get(name)
+        assert op
+        return op.run(args).text
+
+    use("artifact_update", path=plan, content="# Trip\n\nLeave on Friday.")
+    assert use("artifact_list", path=plan) == "# Trip\n\nLeave on Friday."
+    assert use("read_file", path=f"/workspace/{plan}") == "# Trip\n\nLeave on Friday."
+    use("artifact_update", path=heating, sections=[{"name": "Costs", "content": "9,000."}])
+    report = json.loads(use("artifact_list", path=heating))
+    assert [one["content"] for one in report["sections"]][1] == "9,000."
+    assert report["sections"][0]["content"].startswith("> The heat pump")
+    made = use(
+        "artifact_create", title="Tide table", category="notes", kind="markdown", content="x"
+    )
+    assert made == "Saved artifact artifacts/notes/tide-table.md (1 bytes)."
+    assert use("artifact_list", path="artifacts/notes/tide-table.md") == "x"
+    use("artifact_delete", path=plan)
+    assert plan not in use("artifact_list")
+    assert "Monday" in use("artifact_list", second, path=plan)
+    assert "Buy bread" in use("read_file", path="notes.txt")
 
 
 def test_process_stub_ranks_programs_without_inventing_a_target_pid() -> None:

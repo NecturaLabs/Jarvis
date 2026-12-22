@@ -702,10 +702,7 @@ class Proof:
                 props["content"] = {**props["content"], "maxLength": MAX_ARTIFACT_BYTES}
                 props["part"] = {"type": "integer", "minimum": 1, "maximum": MAX_PARTS}
                 props["more"] = {"type": "boolean"}
-                desc += (
-                    " Content may come in parts: 256 KiB UTF-8. Start part=1, same target, "
-                    "more=true until last."
-                )
+                desc += " Content may come in parts: part=1 first, more=true until last."
             if op.name == "write_file":
                 desc = (
                     "New file: create (default). For a change, read the passage and use mode=edit "

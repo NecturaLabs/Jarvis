@@ -47,9 +47,9 @@ class SiteTools:
         """Offer a closed set of server operations without accepting account identifiers."""
         return Operation(
             "site_manage",
-            "Build and host any web page or app the user asks for as a Site: list, inspect, stage "
-            f"the final build after checks, or resume an expired one ({DEFAULT_TTL_HOURS}h "
-            f"default, {MAX_TTL_HOURS}h max).",
+            "Build and host a web app, or a page that needs its own design, as a Site: list, "
+            "inspect, stage the final build after checks, or resume an expired one "
+            f"({DEFAULT_TTL_HOURS}h default, {MAX_TTL_HOURS}h max).",
             {
                 "type": "object",
                 "properties": {

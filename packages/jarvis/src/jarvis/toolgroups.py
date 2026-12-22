@@ -158,7 +158,7 @@ GROUPS = (
     ToolGroup(
         "artifacts",
         "Saved documents sorted under artifacts/ in the workspace: create, update, list and "
-        "delete research reports, plans, standalone HTML pages and reusable code.",
+        "delete reports, plans, notes and reusable code. Also web pages and apps to host.",
         (
             "artifact_create",
             "artifact_update",
