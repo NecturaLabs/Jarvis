@@ -16,7 +16,8 @@ use std::{
 use jarvis_program::build::{HOST, digest};
 use jarvis_services::{
     Place,
-    builds::{self, Ended, NoBuild, Wanted, Ways, built_from},
+    builds::{self, NoBuild, Supply, Wanted, built_from},
+    ways::{Call, Ended, Ways},
 };
 use jarvis_settings::folders::Folders;
 use regex::Regex;
@@ -124,6 +125,8 @@ struct Site {
     files: BTreeMap<String, Vec<u8>>,
     calls: Vec<Vec<String>>,
     offline: bool,
+    /// Nothing more can be written beside the download once it was checked.
+    no_room: bool,
     cargo_code: i32,
     said: Vec<String>,
     warned: Vec<String>,
@@ -192,7 +195,7 @@ impl Site {
         ended(0, "200", "")
     }
 
-    fn gh(args: &[String]) -> Ended {
+    fn gh(&self, args: &[String]) -> Ended {
         assert_eq!(args[1..3], ["attestation", "verify"]);
         assert!(args.iter().any(|arg| arg == "--deny-self-hosted-runners"));
         let attested = fs::read(option(args, "--bundle")).unwrap();
@@ -201,6 +204,10 @@ impl Site {
             "size" => *value == fs::metadata(&args[3]).unwrap().len(),
             name => value == option(args, name),
         });
+        if self.no_room {
+            let work = Path::new(&args[3]).ancestors().nth(2).unwrap();
+            fs::set_permissions(work, Permissions::from_mode(0o500)).unwrap();
+        }
         match right {
             true => ended(0, "", ""),
             false => ended(1, "", "Error: verifying\nexpected another source\n"),
@@ -220,10 +227,11 @@ impl Site {
 }
 
 impl Ways for Site {
-    fn run(&mut self, args: &[String], within: &Path, _: Duration) -> Result<Ended, NoBuild> {
+    fn run(&mut self, call: &Call<'_>) -> Result<Ended, String> {
+        let args = call.args;
         if args[0] == "git" {
             let args: Vec<_> = args[1..].iter().map(String::as_str).collect();
-            return Ok(in_git(within, &args));
+            return Ok(in_git(call.within, &args));
         }
         self.calls.push(args.to_vec());
         let program = if args[0] == "nice" {
@@ -233,12 +241,14 @@ impl Ways for Site {
         };
         Ok(match Path::new(program).file_name().unwrap().to_str() {
             Some("curl") => self.curl(args),
-            Some("gh") => Self::gh(args),
+            Some("gh") => self.gh(args),
             Some("cargo") => self.cargo(args),
             other => panic!("{other:?} is called"),
         })
     }
+}
 
+impl Supply for Site {
     fn say(&mut self, line: &str) {
         self.said.push(line.into());
     }
@@ -543,6 +553,28 @@ fn links_in_the_sources(folder: &Path) {
     }
 }
 
+/// A disk that takes nothing more would not take what Cargo builds either.
+fn a_folder_that_cannot_be_written(folder: &Path) {
+    let case = json!({"does": [], "has": ["curl", "gh", "cargo"]});
+    let mut computer = Computer::new(folder, &case);
+    let shut = |mode: u32, path: &Path| {
+        fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
+    };
+    let programs = computer.target().join("programs");
+    shut(0o500, &programs);
+    let said = computer.step(&json!(["obtain", "second"])).to_string();
+    shut(0o700, &programs);
+    assert!(said.contains("could not be put in place"), "{said}");
+    assert!(computer.site.calls.iter().all(|args| args[0] != "nice"));
+
+    // While the download is written, which is where Cargo would come in.
+    computer.site.calls.clear();
+    computer.site.no_room = true;
+    let said = computer.step(&json!(["obtain", "second"])).to_string();
+    assert!(said.contains("could not be put in place"), "{said}");
+    assert!(computer.site.calls.iter().all(|args| args[0] != "nice"));
+}
+
 /// All in one test: a script that was just written cannot be run while another thread starts a
 /// program, which has the script's file open for a moment.
 #[test]
@@ -554,6 +586,7 @@ fn builds_are_had_and_used_as_recorded() {
         let found = answer(&folder.path().join(at.to_string()), case);
         assert_eq!(found, case["gives"], "{}", case["about"]);
     }
+    a_folder_that_cannot_be_written(&folder.path().join("full"));
     unusable_archives(&folder.path().join("archives"));
     links_in_the_sources(&folder.path().join("links"));
 }

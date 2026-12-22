@@ -16,12 +16,12 @@ use crate::{
 const SHAPE_PARTS: usize = 3;
 
 /// The folder of Strata's components: its engines, its Control and the engines for other models.
-fn components(strata: &Strata) -> String {
+pub(crate) fn components(strata: &Strata) -> String {
     pure(&format!("{}/strata/components", strata.components_parent))
 }
 
 /// A version, or the folder of one such as `0.1.69-linux-x86_64-hip`, in the order of its numbers.
-fn version_key(name: &str) -> Vec<i64> {
+pub(crate) fn version_key(name: &str) -> Vec<i64> {
     let version = name.split('-').next().unwrap_or_default();
     let number = |part: &str| match part.bytes().all(|byte| byte.is_ascii_digit()) {
         true => part.parse().unwrap_or(-1),
@@ -31,13 +31,13 @@ fn version_key(name: &str) -> Vec<i64> {
 }
 
 /// The names in a folder. None when it is not there.
-fn names(folder: &str) -> impl Iterator<Item = String> {
+pub(crate) fn names(folder: &str) -> impl Iterator<Item = String> {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
     entries.filter_map(|entry| entry.file_name().into_string().ok())
 }
 
 /// The folder of the Control in use, if it can be told.
-fn control_in_use(strata: &Strata) -> Option<String> {
+pub(crate) fn control_in_use(strata: &Strata) -> Option<String> {
     let path = format!("{}/control/active.json", components(strata));
     let read: Value = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
     let folder = read.get("folder")?.as_str()?;

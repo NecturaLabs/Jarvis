@@ -31,6 +31,7 @@ use crate::{
     contract::{UPDATES, of_updates},
     place::Place,
     systemd::printed,
+    ways::{Call, Ended, Ways},
 };
 
 /// For a program to say what it was built from.
@@ -69,26 +70,28 @@ fn failed(name: &str, about: &[(&str, &str)]) -> NoBuild {
     NoBuild::Failed(of_updates(name, about))
 }
 
-/// A program that was started and ended.
-pub struct Ended {
-    /// Its exit code.
-    pub code: i32,
-    pub out: String,
-    pub err: String,
-}
-
-/// How other programs are run, and who is told.
-pub trait Ways {
-    /// Runs `args` in the folder `within` to their end.
-    ///
-    /// # Errors
-    ///
-    /// It cannot be started, or takes longer than `most`.
-    fn run(&mut self, args: &[String], within: &Path, most: Duration) -> Result<Ended, NoBuild>;
+/// How the programs that bring a build are run, and who is told.
+pub trait Supply: Ways {
     /// Tells the user what takes time.
     fn say(&mut self, line: &str);
     /// Tells of a refused build, also when Cargo then makes one.
     fn warn(&mut self, line: &str);
+}
+
+/// Runs `args` in the folder `within`.
+fn run(
+    ways: &mut dyn Supply,
+    args: &[String],
+    within: &Path,
+    most: Duration,
+) -> Result<Ended, NoBuild> {
+    let call = Call {
+        args,
+        within,
+        most,
+        with: &[],
+    };
+    ways.run(&call).map_err(NoBuild::Failed)
 }
 
 /// The programs a checkout needs: their names, and the digest of what they are built from.
@@ -179,11 +182,11 @@ impl<'a> Wanted<'a> {
         &self,
         root: &Path,
         revision: &str,
-        ways: &mut dyn Ways,
+        ways: &mut dyn Supply,
     ) -> Result<Option<String>, NoBuild> {
         let listed = format!("{revision}:{}", HOST.name());
         let asked = ["git", "cat-file", "-e", &listed].map(String::from);
-        if ways.run(&asked, root, export_time())?.code != 0 {
+        if run(ways, &asked, root, export_time())?.code != 0 {
             return Ok(None);
         }
         let work = workplace(root)?;
@@ -205,7 +208,7 @@ impl<'a> Wanted<'a> {
     }
 
     /// A new folder with the published build, or else with one Cargo made.
-    fn got(&self, work: &Path, build: &Build, ways: &mut dyn Ways) -> Result<PathBuf, NoBuild> {
+    fn got(&self, work: &Path, build: &Build, ways: &mut dyn Supply) -> Result<PathBuf, NoBuild> {
         ways.say(&of_updates("getting", &[]));
         let refused = match self.published(work, build, ways) {
             Err(refused @ (NoBuild::Failed(_) | NoBuild::Refused(_))) => refused,
@@ -230,7 +233,7 @@ impl<'a> Wanted<'a> {
         &self,
         work: &Path,
         build: &Build,
-        ways: &mut dyn Ways,
+        ways: &mut dyn Supply,
     ) -> Result<PathBuf, NoBuild> {
         let facts = &UPDATES.programs;
         if self.machine != facts.machine {
@@ -267,7 +270,7 @@ impl<'a> Wanted<'a> {
         tag: &str,
         path: &Path,
         most: u64,
-        ways: &mut dyn Ways,
+        ways: &mut dyn Supply,
         time: Duration,
     ) -> Result<(), NoBuild> {
         let curl = find("curl", self.place).ok_or_else(|| failed("no_curl", &[]))?;
@@ -304,7 +307,7 @@ impl<'a> Wanted<'a> {
             &address,
         ];
         let within = path.parent().unwrap_or(path);
-        let done = ways.run(&args.map(String::from), within, time)?;
+        let done = run(ways, &args.map(String::from), within, time)?;
         if done.code != 0 && done.out.trim() == "404" {
             return Err(failed("not_published", &[]));
         }
@@ -325,7 +328,7 @@ struct Download {
 
 impl Download {
     /// Sees that the archive is whole and that Jarvis's workflow made it from its branch.
-    fn check(&self, gh: &Path, ways: &mut dyn Ways, until: Instant) -> Result<(), NoBuild> {
+    fn check(&self, gh: &Path, ways: &mut dyn Supply, until: Instant) -> Result<(), NoBuild> {
         let said = fs::read(&self.sum)?;
         let said = String::from_utf8_lossy(&said);
         let mut whole = Sha256::new();
@@ -357,7 +360,7 @@ impl Download {
             &facts.branch,
             "--deny-self-hosted-runners",
         ];
-        let done = ways.run(&args.map(String::from), &self.folder, left(until)?)?;
+        let done = run(ways, &args.map(String::from), &self.folder, left(until)?)?;
         if done.code != 0 {
             let why = last_line(&done.err);
             return Err(NoBuild::Refused(of_updates("refused", &[("why", &why)])));
@@ -435,7 +438,7 @@ fn compiled(
     work: &Path,
     build: &Build,
     compiler: &Path,
-    ways: &mut dyn Ways,
+    ways: &mut dyn Supply,
 ) -> Result<PathBuf, NoBuild> {
     let target = work.join("build");
     let args = [
@@ -452,7 +455,7 @@ fn compiled(
         &shown(&target),
     ];
     let most = Duration::from_secs(UPDATES.programs.build_s);
-    let done = ways.run(&args.map(String::from), work, most)?;
+    let done = run(ways, &args.map(String::from), work, most)?;
     if done.code != 0 {
         return Err(failed("compile_failed", &[("why", &last_line(&done.err))]));
     }
@@ -470,14 +473,14 @@ fn sources(
     root: &Path,
     revision: &str,
     work: &Path,
-    ways: &mut dyn Ways,
+    ways: &mut dyn Supply,
 ) -> Result<PathBuf, NoBuild> {
     let packed = work.join("sources.tar");
     let output = format!("--output={}", shown(&packed));
     let pack = ["git", "archive", "--format=tar", &output, revision, "--"];
     let mut pack: Vec<_> = pack.map(String::from).into();
     pack.extend(UPDATES.programs.folders.iter().cloned());
-    let done = ways.run(&pack, root, export_time())?;
+    let done = run(ways, &pack, root, export_time())?;
     if done.code != 0 {
         return Err(failed("no_sources", &[("why", &last_line(&done.err))]));
     }

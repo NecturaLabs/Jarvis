@@ -332,7 +332,8 @@ def stranded_files(config: Config, gone: Path) -> list[str]:
     the removal, so the folder has to stay.
     """
     stranded: list[str] = []
-    for path in {config.strata.run_config, config.strata.coding_run_config} - {Path()}:
+    configs = {config.strata.run_config, config.strata.coding_run_config} - {Path()}
+    for path in sorted(configs, key=str):  # so that the same one is named each time
         try:
             loaded: object = json.loads(path.read_text(encoding="utf-8"))
         except OSError, ValueError, RecursionError:

@@ -20,11 +20,14 @@ pub mod record;
 mod runconfig;
 pub mod saving;
 pub mod setup;
+mod statefile;
 mod strata;
+pub mod strataupdate;
 pub mod systemd;
 pub mod terminal;
 pub mod uninstall;
 pub mod units;
+pub mod ways;
 pub mod workspace;
 
 use std::fmt;

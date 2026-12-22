@@ -1,0 +1,32 @@
+//! How the programs an update needs are run, which a test does itself.
+
+use std::{path::Path, time::Duration};
+
+/// One program to run to its end.
+pub struct Call<'a> {
+    /// The program and what it is given.
+    pub args: &'a [String],
+    /// The folder it runs in.
+    pub within: &'a Path,
+    /// How long it may take.
+    pub most: Duration,
+    /// Variables it gets beside its usual ones.
+    pub with: &'a [(&'a str, &'a str)],
+}
+
+/// A program that was started and ended.
+pub struct Ended {
+    /// Its exit code.
+    pub code: i32,
+    pub out: String,
+    pub err: String,
+}
+
+pub trait Ways {
+    /// Runs a program and keeps what it prints.
+    ///
+    /// # Errors
+    ///
+    /// It cannot be started or takes too long, in the words people see.
+    fn run(&mut self, call: &Call<'_>) -> Result<Ended, String>;
+}

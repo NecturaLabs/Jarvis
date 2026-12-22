@@ -1282,6 +1282,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvisctl update --apply` leaves a link that you made among Strata's old versions alone and goes on. It stopped there,
+  so other old versions stayed.
 - `jarvisctl setup` and `uninstall` know the `jarvisctl` link in `~/.local/bin` when the checkout is reached through a
   linked folder. They took it for somebody else's.
 - `jarvisctl setup` saves a relative path you give it, such as `--data-dir models`, as the full path. It was saved as

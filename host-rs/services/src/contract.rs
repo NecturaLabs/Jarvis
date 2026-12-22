@@ -34,6 +34,7 @@ pub static UPDATES: LazyLock<Updates> = LazyLock::new(|| {
 #[derive(Deserialize)]
 pub struct Updates {
     pub programs: Programs,
+    pub strata: StrataUpdates,
     said: HashMap<String, String>,
 }
 
@@ -56,6 +57,18 @@ pub struct Programs {
     pub build_s: u64,
     /// What Git writes out of a commit, to build from.
     pub folders: Vec<String>,
+}
+
+/// How Strata's own update commands are used.
+#[derive(Deserialize)]
+pub struct StrataUpdates {
+    /// For its feed.
+    pub check_s: u64,
+    /// For the download and the test start of the model.
+    pub update_s: u64,
+    pub remove_s: u64,
+    /// The endings of a model's file.
+    pub models: Vec<String>,
 }
 
 #[derive(Deserialize)]

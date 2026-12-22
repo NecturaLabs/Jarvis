@@ -12,6 +12,12 @@
     "build_s": 1800,
     "folders": ["host-rs", "cli-rs", "contracts"]
   },
+  "strata": {
+    "check_s": 30,
+    "update_s": 1800,
+    "remove_s": 120,
+    "models": ["bin", "ckpt", "ggml", "gguf", "onnx", "pt", "pth", "safetensors", "tflite"]
+  },
   "said": {
     "getting": "getting the Rust programs",
     "compiling": "{why}. Building them with Cargo instead, which can take some minutes",
@@ -33,6 +39,19 @@
     "not_there": "the build {digest} of the Rust programs is not there",
     "not_put": "the programs in {folder} are not the ones put there",
     "not_placed": "the Rust programs could not be put in place ({why})",
-    "silent": "it did not say why"
+    "silent": "it did not say why",
+    "not_installed": "not installed",
+    "new_version": "a new version",
+    "exit": "exit {code}",
+    "strata_silent": "strata {what} gave no answer ({why})",
+    "strata_failed": "strata {what} failed: {why}",
+    "strata_unread": "note Strata update check failed: {why}",
+    "strata_behind": "warning: Strata is out of date ({versions}){waited}; jarvisctl update --apply updates it and removes the old versions",
+    "strata_waited": "; the last update waited for free memory, so close a game first",
+    "strata_current": "note Strata: up to date ({versions})",
+    "kept": "kept {what}: {why}",
+    "still_named": "a Strata run config still names {path}",
+    "holds_model": "it holds a model, {path}",
+    "not_read": "it cannot be read: {why}"
   }
 }
