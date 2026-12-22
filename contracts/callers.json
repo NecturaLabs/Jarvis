@@ -1,4 +1,5 @@
 {
+  "running": "jarvis-pc-audio.lock",
   "tools": {
     "no_action": {"reply": true},
     "calculate": {"expression": true},

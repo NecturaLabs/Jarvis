@@ -411,3 +411,30 @@ fn signing_out_ends_the_call() {
     let ended = serve(&mut rt, &state, &rx, &screen, |_, _, _| panic!("said"));
     assert!(ended.unwrap_err().to_string().contains("Sign-in changed"));
 }
+
+/// Whether someone holds the lock, as the voice service asks.
+fn runs(folder: &std::path::Path) -> bool {
+    let file = std::fs::File::open(folder.join(callers::running())).unwrap();
+    file.try_lock().is_err()
+}
+
+#[test]
+fn the_voice_service_can_tell_that_the_mode_runs() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let tmp = tempfile::tempdir().unwrap();
+    let first = announce(tmp.path()).unwrap();
+    let second = announce(tmp.path()).unwrap();
+    assert!(runs(tmp.path()));
+    drop(first);
+    assert!(runs(tmp.path()), "the other client still runs");
+    drop(second);
+    assert!(!runs(tmp.path()));
+    let file = tmp.path().join(callers::running());
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+
+    std::fs::remove_file(&file).unwrap();
+    symlink(tmp.path().join("elsewhere"), &file).unwrap();
+    assert!(announce(tmp.path()).is_err());
+    assert!(!tmp.path().join("elsewhere").exists());
+    assert!(announce(&tmp.path().join("none")).unwrap().is_none());
+}

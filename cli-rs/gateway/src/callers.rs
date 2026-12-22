@@ -34,6 +34,11 @@ pub fn refusal() -> &'static str {
     said("refusal")
 }
 
+/// The file in the runtime folder that is locked while they are heard.
+pub fn running() -> &'static str {
+    said("running")
+}
+
 /// The words of a failure for callers. How the user's account stands is not theirs to know: its
 /// limits, a pause, the terms, the sign-in. Those are most of what the server refuses with.
 pub(crate) fn failure(error: &Failure) -> &str {

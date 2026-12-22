@@ -75,6 +75,11 @@ that silence.
 The same code can also record one process alone, and that would leave Jarvis out. So the documentation asks the user to share the screen, not a window.
 Discord is working on sound per app, which may change all of this.
 
+**The voice service on the same PC** must not take a caller's voice from the speakers for the user at the microphone. So the
+client holds a file in the runtime folder locked (`running` in `contracts/callers.json`) while the mode runs. The kernel
+lets go of the lock when the client ends, even when it is killed. Where the file cannot be locked, the mode does not start.
+The voice service asks for it once PC audio has left it.
+
 ## Consequences
 
 - **Good:** the boundary is one list, checked in two programs, and a new tool is refused until someone adds it.
