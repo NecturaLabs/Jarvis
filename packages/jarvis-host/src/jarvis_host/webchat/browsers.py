@@ -12,7 +12,11 @@ if TYPE_CHECKING:
     import sqlite3
     from contextlib import AbstractContextManager
 
-SESSION_AGE: Final = 14 * 86_400
+SESSION_IDLE: Final = 14 * 86_400  # a sign-in ends when it is unused for so long
+COOKIE_AGE: Final = 400 * 86_400  # the most a browser keeps a cookie
+# Safari keeps a cookie that comes with a background request no longer than this. The one that comes
+# with the sign-in itself, which the browser opens as a page, it keeps in full.
+COOKIE_LEAST: Final = 7 * 86_400
 # The first match names the browser: most of them also claim to be Chrome or Safari.
 _BROWSERS = (
     ("Edg", "Edge"),
@@ -89,7 +93,7 @@ class BrowserSessions:
                 "JOIN email_account a ON a.principal = s.principal "
                 "LEFT JOIN session_browser b ON b.token = s.token "
                 "WHERE a.profile = ? AND s.expires > ? ORDER BY seen DESC, s.rowid DESC",
-                (SESSION_AGE, profile, int(time.time())),
+                (SESSION_IDLE, profile, int(time.time())),
             ).fetchall()
         return [Browser(str(row[0]), str(row[1]), str(row[2]), int(row[3])) for row in rows]
 

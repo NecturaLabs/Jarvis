@@ -176,8 +176,8 @@ message is sent; one not sent within a day is deleted at the next upload or send
 starts. It keeps a hash of their approved email, their Discord ID if they use Discord, a hash
 of their Google account ID if they use Google, their sign-in names and avatar addresses, and
 when they accepted the terms. Discord and Google verify sign-ins and supply those account
-details. Jarvis stores a hash of the browser’s sign-in token. New sessions expire 14 days
-after sign-in, or earlier if the tester signs out or their access is revoked. Their speech
+details. Jarvis stores a hash of the browser’s sign-in token. A session ends once it
+is unused for 14 days, or earlier if the tester signs out or their access is revoked. Their speech
 is transcribed on the machine `audio.speech_server` names, or on this PC when it names none, and spoken on this PC. Speech is sent
 while it is said, and kept only once it is finished and holds words. With hands-free listening on, the
 browser itself listens for the wake word, with the model files it fetches from Jarvis and keeps:

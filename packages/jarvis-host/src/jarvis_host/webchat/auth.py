@@ -18,7 +18,12 @@ import httpx
 
 from jarvis import contract
 from jarvis.secretfile import read_private
-from jarvis_host.webchat.browsers import SESSION_AGE, BrowserSessions
+from jarvis_host.webchat.browsers import (
+    COOKIE_AGE,
+    COOKIE_LEAST,
+    SESSION_IDLE,
+    BrowserSessions,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -34,6 +39,7 @@ VIEWER_FLOW_PREFIX = "viewer:"
 MAX_OAUTH_CODE = 2048
 FLOW_AGE = 600
 LAST_SEEN_INTERVAL = 60
+COOKIE_AGAIN = COOKIE_LEAST - 86_400  # so that it is given once a day at most
 DISCORD_API = "https://discord.com/api/v10"
 GOOGLE_AVATAR_ORIGIN = "https://lh3.googleusercontent.com"
 _READY_LOCK = threading.Lock()
@@ -170,6 +176,14 @@ class AuthStore(BrowserSessions):
                                 REFERENCES email_session(token) ON DELETE CASCADE,
                             name TEXT NOT NULL, system TEXT NOT NULL, seen INTEGER NOT NULL
                         );
+                        CREATE TABLE IF NOT EXISTS session_cookie (
+                            token TEXT PRIMARY KEY
+                                REFERENCES email_session(token) ON DELETE CASCADE,
+                            until INTEGER NOT NULL
+                        );
+                        -- A sign-in from before this table has a cookie that ends with it.
+                        INSERT OR IGNORE INTO session_cookie
+                            SELECT token, expires FROM email_session;
                         CREATE VIEW IF NOT EXISTS approved_email AS
                             SELECT email FROM email_access WHERE permitted = 1
                             UNION
@@ -352,10 +366,13 @@ class AuthStore(BrowserSessions):
                 "INSERT INTO email_session SELECT ?, a.principal, ? FROM email_account a "
                 "JOIN approved_profile p ON p.profile = a.profile "
                 "WHERE a.principal = ? AND a.email = ?",
-                (_digest(token), now + SESSION_AGE, user.principal, key),
+                (_digest(token), now + SESSION_IDLE, user.principal, key),
             )
             if not result.rowcount:
                 return None
+            db.execute(
+                "INSERT INTO session_cookie VALUES (?, ?)", (_digest(token), now + COOKIE_AGE)
+            )
             db.execute(
                 "UPDATE email_account SET name = ?, avatar = ?, "
                 "joined_at = CASE WHEN joined_at = 0 THEN ? ELSE joined_at END, "
@@ -367,9 +384,9 @@ class AuthStore(BrowserSessions):
                 "WHERE principal = ?",
                 (user.name, user.avatar, now, now, now, user.principal),
             )
-            db.execute(
+            db.execute(  # one too many ends the one unused longest
                 "DELETE FROM email_session WHERE rowid IN (SELECT rowid FROM email_session "
-                "WHERE principal = ? ORDER BY rowid DESC LIMIT -1 OFFSET 12)",
+                "WHERE principal = ? ORDER BY expires DESC, rowid DESC LIMIT -1 OFFSET 12)",
                 (user.principal,),
             )
         return token
@@ -448,7 +465,7 @@ class AuthStore(BrowserSessions):
         return self.session_by_key(_digest(token)) if token else None
 
     def session_by_key(self, key: str) -> Identity | None:
-        """Recheck a session without retaining its cookie."""
+        """Recheck a session without retaining its cookie. It then lasts from now on."""
         now = _now()
         with self._open() as db:
             row = db.execute(
@@ -479,10 +496,27 @@ class AuthStore(BrowserSessions):
                     "ON CONFLICT(token) DO UPDATE SET seen = excluded.seen",
                     (now, key),
                 )
+                db.execute(
+                    "UPDATE email_session SET expires = ? WHERE token = ?",
+                    (now + SESSION_IDLE, key),
+                )
                 db.execute("DELETE FROM email_session WHERE expires <= ?", (now,))
         return (
             Identity(row[0], row[1], row[2], bool(row[3]), linked_profile=row[4]) if row else None
         )
+
+    def cookie_due(self, key: str) -> bool:
+        """Say whether the browser may soon drop a session's cookie, and note that it gets it again.
+
+        It never drops one in use: the cookie is given again a week before it may end.
+        """
+        now = _now()
+        with self._open() as db:
+            changed = db.execute(
+                "UPDATE session_cookie SET until = ? WHERE token = ? AND until <= ?",
+                (now + COOKIE_LEAST, key, now + COOKIE_AGAIN),
+            )
+        return changed.rowcount == 1
 
     def approved(self, profile: str) -> bool:
         """Say whether this profile may still use the service (a revoked one may not)."""

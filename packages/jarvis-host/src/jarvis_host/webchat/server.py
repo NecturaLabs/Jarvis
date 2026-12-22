@@ -40,7 +40,6 @@ from jarvis_host.webchat import (
 from jarvis_host.webchat.artifact_store import VIEWER_AGE, VIEWER_COOKIE, ArtifactStore
 from jarvis_host.webchat.auth import (
     FLOW_AGE,
-    SESSION_AGE,
     SESSION_COOKIE,
     VIEWER_FLOW_PREFIX,
     AuthError,
@@ -48,6 +47,7 @@ from jarvis_host.webchat.auth import (
     GoogleAuth,
     Identity,
 )
+from jarvis_host.webchat.browsers import COOKIE_AGE
 from jarvis_host.webchat.chat import (
     ChatBusyError,
     ChatDrainingError,
@@ -272,7 +272,7 @@ class Handler(HttpHandler):
         else:
             auth.store.close(self._cookie(SESSION_COOKIE))
             self._redirect(
-                self._back("/"), expired, self._set_cookie(SESSION_COOKIE, token, SESSION_AGE)
+                self._back("/"), expired, self._set_cookie(SESSION_COOKIE, token, COOKIE_AGE)
             )
 
     @staticmethod
@@ -427,8 +427,12 @@ class Handler(HttpHandler):
             "terms": TERMS_VERSION,
             "consented": consented,
         }
+        cookies: tuple[str, ...] = ()
         if user is not None and (store := self._site.auth_store):
             store.saw_browser(self._session_key(), self.headers.get("User-Agent", ""))
+            if store.cookie_due(self._session_key()):
+                token = self._cookie(SESSION_COOKIE)
+                cookies = (self._set_cookie(SESSION_COOKIE, token, COOKIE_AGE),)
         if user is not None and consented:
             root = self._history(self._profile(user)).file.parent
             payload["preferences"] = webprefs.read(root)
@@ -452,7 +456,7 @@ class Handler(HttpHandler):
                         user, params.get("chat", []), paged=params.get("paged") == ["1"]
                     )
                 )
-        self._json(payload)
+        self._json(payload, cookies=cookies)
 
     def _initial_workspace(
         self, user: Identity, keys: list[str], *, paged: bool = False

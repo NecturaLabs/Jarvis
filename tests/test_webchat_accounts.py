@@ -1,6 +1,7 @@
 """Each account's Usage page and the owner's Accounts page (ADR 0061)."""
 
 import hashlib
+import shutil
 import sqlite3
 import threading
 import time
@@ -434,6 +435,44 @@ def test_a_session_that_ran_out_is_forgotten_while_others_go_on(
     with closing(sqlite3.connect(tmp_path / "access.sqlite3")) as db, db:
         left = db.execute("SELECT COUNT(*) FROM email_session WHERE token = ?", (key,)).fetchone()
     assert left == (0,)
+
+
+def test_the_sign_in_least_used_makes_room_for_one_too_many(
+    running: Running, tmp_path: Path
+) -> None:
+    store = running.site.auth_store
+    assert store is not None
+    phone = _second_browser(running, TESTER)
+    others = [_second_browser(running, TESTER) for _ in range(10)]
+    with closing(sqlite3.connect(tmp_path / "access.sqlite3")) as db, db:
+        db.execute("UPDATE email_session SET expires = expires - 1000")
+        db.execute("DELETE FROM session_browser")
+    for used in (running.tester_cookie, phone):  # the two oldest, and the only ones in use
+        assert store.session(used) is not None
+    _second_browser(running, TESTER)
+    assert store.session(running.tester_cookie) is not None
+    assert store.session(phone) is not None
+    assert [store.session(other) is None for other in others].count(True) == 1
+
+
+@pytest.mark.usefixtures("ready")
+def test_a_sign_in_from_before_goes_on_from_its_last_use(running: Running, tmp_path: Path) -> None:
+    """Its cookie ends when it always would have: a week before, it is given again."""
+    file, day = tmp_path / "access.sqlite3", 86_400
+    key, now = hashlib.sha256(running.tester_cookie.encode()).hexdigest(), int(time.time())
+    for left, again in ((8, False), (5, True)):
+        with closing(sqlite3.connect(file)) as db, db:
+            db.execute("DROP TABLE IF EXISTS session_cookie")
+            db.execute("DELETE FROM session_browser")
+            db.execute("UPDATE email_session SET expires = ?", (now + left * day,))
+        shutil.copy(file, tmp_path / "copy")
+        (tmp_path / "copy").replace(file)  # as a server that starts finds it
+        with running.page(running.tester_cookie) as page:
+            assert ("set-cookie" in page.get("/api/me").headers) is again
+            assert "set-cookie" not in page.get("/api/me").headers
+        with closing(sqlite3.connect(file)) as db, db:
+            row = db.execute("SELECT expires FROM email_session WHERE token = ?", (key,)).fetchone()
+        assert row[0] - now >= 14 * day
 
 
 def test_a_sign_out_while_a_request_is_checked_is_no_error(

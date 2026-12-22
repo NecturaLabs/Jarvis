@@ -102,13 +102,15 @@ class HttpHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(length))
         self.end_headers()
 
-    def _send(self, status: int, kind: str, data: bytes) -> None:
-        self._headers(status, kind, len(data))
+    def _send(self, status: int, kind: str, data: bytes, cookies: tuple[str, ...] = ()) -> None:
+        self._headers(status, kind, len(data), cookies=cookies)
         write_in_pieces(self.wfile, data)
         self.wfile.flush()
 
-    def _json(self, data: object, status: int = HTTPStatus.OK) -> None:
-        self._send(status, "application/json", json.dumps(data).encode())
+    def _json(
+        self, data: object, status: int = HTTPStatus.OK, cookies: tuple[str, ...] = ()
+    ) -> None:
+        self._send(status, "application/json", json.dumps(data).encode(), cookies)
 
     def _error(self, status: int, message: str) -> None:
         self._json({"error": message}, status)
