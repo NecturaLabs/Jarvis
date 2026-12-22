@@ -1957,3 +1957,61 @@ fn a_turn_says_whether_it_read_something_private() {
         assert_eq!(turn["private"] == true, private, "{origin}: {turn}");
     }
 }
+
+#[test]
+fn every_step_is_told_whole_and_no_secret_in_it() {
+    let mut other = Other::new(false);
+    other.hello();
+    let abilities = json!({"channel":"web","outside":"web","steps":true});
+    let start = json!({"tools":tools(&["web_search"], "there"),"abilities":abilities});
+    other.start("r1", "Look up the tide", start);
+    let call = other.next("model_call");
+    let secret = "ghp_0123456789abcdefghijABCDEFGHIJ012345";
+    let args = json!({"query":format!("tide {secret}")}).to_string();
+    let message = json!({"role":"assistant","content":"","reasoning_content":"I should look.",
+        "tool_calls":[{"id":"c7","type":"function","function":{"name":"web_search","arguments":args}}]});
+    let response = json!({"choices":[{"finish_reason":"tool_calls","message":message}],
+        "usage":{"prompt_tokens":900,"total_tokens":1000}});
+    other.answer(&call, "model_result", json!({"response":response}));
+    let step = |other: &Other, kind: &str| {
+        let line = other.find(|line| line["event"]["type"] == kind);
+        line["event"].clone()
+    };
+    assert_eq!(step(&other, "context")["used"], 1000);
+    assert_eq!(step(&other, "thinking")["text"], "I should look.");
+    let told = step(&other, "call");
+    assert_eq!(
+        (&told["id"], &told["name"]),
+        (&json!("c7"), &json!("web_search"))
+    );
+    let query = told["args"]["query"].as_str().unwrap();
+    assert!(
+        query.starts_with("tide ") && !query.contains(secret),
+        "{query}"
+    );
+    let ask = other.next("tool_call");
+    let found =
+        json!({"result":{"ok":false,"reason":"no_results","text":format!("Nothing {secret}")}});
+    other.answer(&ask, "tool_result", found);
+    let done = step(&other, "result");
+    assert_eq!((&done["id"], &done["ok"]), (&json!("c7"), &json!(false)));
+    assert_eq!(done["reason"], "no_results");
+    assert!(done["seconds"].is_number() && done["outcome"].is_string());
+    let text = done["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("Nothing ") && !text.contains(secret),
+        "{text}"
+    );
+    other.reply("I found nothing.");
+    let rest = other.rest();
+    assert_eq!(rest.last().unwrap()["outcome"], "completed");
+    // Unless asked for, none of it is told.
+    other.start(
+        "r2",
+        "Look up the tide",
+        json!({"tools":tools(&["web_search"], "there")}),
+    );
+    other.calls("web_search", json!({"query":"tide"}));
+    let ask = other.find(|line| line["type"] != "audit");
+    assert_eq!(ask["type"], "tool_call", "{ask}");
+}

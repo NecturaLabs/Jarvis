@@ -415,6 +415,13 @@ impl Window {
                 "after": used, "elapsed_ms":rt.host.instant().duration_since(started).as_millis(),
                 "summary_tokens": self.summary.chars().count().div_ceil(3)
             }));
+            if rt.abilities.steps {
+                let sizes = self.metrics.as_ref().expect("made above");
+                ui.emit(
+                    json!({"type":"compacted","of":"work","before":sizes["before"],
+                    "after":used,"failed":sizes["failed"]}),
+                );
+            }
         }
         if !work.is_empty() {
             ui.emit(json!({"type":"status","background":true,"context_pct":used*100/rt.context}));

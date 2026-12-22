@@ -631,3 +631,40 @@ fn no_note_is_saved_unseen_once_the_model_saw_a_picture() {
         .unwrap();
     refused(&world);
 }
+
+#[test]
+fn a_summary_tells_how_much_room_it_made() {
+    let told = |answers: Vec<Value>, history: usize| {
+        let (mut rt, _) = chat(answers);
+        rt.abilities.steps = true;
+        rt.context = 32768;
+        rt.host.notes = Some(say("## Requests\nRead the tides.\n## Files\n- Read some."));
+        for n in 0..history {
+            let reply = format!("Reply {n}. {}", "tide ".repeat(3000));
+            rt.host.conv.append("Tell me", &reply, vec![], "", "", 0.);
+        }
+        rt.host.runs = Box::new(
+            |_, _, args| json!({"ok":true,"text":format!("{args} high water ").repeat(600)}),
+        );
+        let mut ui = person(|_| "once");
+        let go = AtomicBool::new(false);
+        rt.turn("Go on", &go, &mut ui).unwrap();
+        let mut told =
+            ui.1.into_iter()
+                .filter(|event| event["type"] == "compacted");
+        told.next().expect("a summary")
+    };
+    let read = |n: usize| calls(&[("read_file", json!({"path":format!("{n}.md")}))]);
+    let earlier = told(vec![say("Done.")], 6);
+    let work = told((0..20).map(read).chain([say("Done.")]).collect(), 0);
+    for (event, of) in [(earlier, "chat"), (work, "work")] {
+        assert_eq!(
+            (&event["of"], &event["failed"]),
+            (&json!(of), &json!(false))
+        );
+        assert!(
+            event["before"].as_u64() > event["after"].as_u64(),
+            "{event}"
+        );
+    }
+}

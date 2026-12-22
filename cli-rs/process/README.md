@@ -56,7 +56,7 @@ From the engine:
 | `approve` | `id`, `call`, `hash`, `action` | Ask the user about exactly this action. `hash` is the SHA-256, in lowercase hex, of its JSON in UTF-8 with sorted keys, no spaces between tokens and no escapes for letters outside ASCII |
 | `cancel` | `id` | The answer is no longer needed. Stop the work. A tool has two seconds to say how it ended |
 | `steered` | `ids` | The engine took in these words. With `checkpoints` it says so once a checkpoint holds them. What is not confirmed before `finish` was not read |
-| `event` | `event` | What to show: progress, calls, and `draft`, whose `text` replaces the answer from position `from`, counted in Unicode characters |
+| `event` | `event` | What to show: progress, calls (whole with the ability `steps`, see below), and `draft`, whose `text` replaces the answer from position `from`, counted in Unicode characters |
 | `audit` | `event` | A decision or result, for the log |
 | `checkpoint` | `state`, `id` | Store this to go on after a restart. With an `id` an action waits for `saved` |
 | `alive` | | Every ten seconds during a request |
@@ -100,6 +100,10 @@ came first, `finish` says so instead, and nothing may take the request up again.
 - **`pictures`** in the result of a defined tool, as PNG, JPEG, WebP or GIF `data:` URLs, are shown to the model if the
   request has the ability `pictures` and `vision`, up to six in one step. They count as text from outside.
 - **Abilities** are off unless named ([`abilities.rs`](../engine/src/abilities.rs)).
+  With `steps`, every step is told whole, with passwords and keys masked: `call` (`id`, `name`, `args`), `result` (`id`, `name`, `ok`,
+  `outcome`, `reason`, `exit_code`, `text` up to 20,000 characters, `seconds`), `thinking` (`text`), `context` (`used` and
+  `window` in tokens) and `compacted` (`of` `chat` or `work`, `before` and `after` in tokens, `failed`). After a restart,
+  the `result` of a call that was cut off comes without a second `call`.
 - **Modes** are `ask`, `auto_edit`, `plan`, `read_only` and `yolo`. **Efforts** are `none`, `low`, `medium` and `high`.
 - **Instructions, notes and the chat** come from the other side only. The process reads none from the folder.
   `instructions.system` replaces the text the engine opens with, and is handed on unchanged. The engine adds only

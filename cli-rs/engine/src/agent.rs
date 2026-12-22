@@ -38,7 +38,7 @@ pub use checkpoint::{Since, Unreadable, shorten};
 use checkpoint::{interrupted, pending};
 use dispatch::page_address;
 pub use receipts::display_outcome;
-use receipts::{denial, local_receipt, public_receipt, tool_event, tool_receipt};
+use receipts::{denial, local_receipt, masked, public_receipt, tool_event, tool_receipt};
 use replies::{
     ANSWER_RECORDED, Draft, TYPED_COMMAND, explicit_answer, guessed, measured_completion,
     picture_message, second_try, typed_call,
@@ -469,6 +469,7 @@ impl<H: Host> Runtime<H> {
     /// Summarize older turns before or during a request. Either way the request goes on.
     fn compact_earlier(&mut self, cancel: &AtomicBool, ui: &mut dyn Interaction) -> Result<()> {
         ui.emit(json!({"type":"progress","phase":"compacting"}));
+        let before = self.context_estimate().used;
         let text = match self.compact("", cancel) {
             Ok(true) => "Conversation compacted",
             Ok(false) => return Ok(()),
@@ -482,6 +483,10 @@ impl<H: Host> Runtime<H> {
             }
         };
         let quiet = text == "Conversation compacted";
+        if self.abilities.steps {
+            let after = self.context_estimate().used;
+            ui.emit(json!({"type":"compacted","of":"chat","before":before,"after":after,"failed":!quiet}));
+        }
         let mut notice = json!({"type":"notice","text":text,"quiet":quiet});
         if quiet {
             notice["summary"] = self.host.conversation().data["summary"].clone();
