@@ -4,6 +4,7 @@ Each test runs the program itself in its own sandbox, with a scripted model serv
 A test here names what a user gets, never how one of the two programs does it.
 """
 
+import base64
 import contextlib
 import io
 import json
@@ -24,6 +25,7 @@ from jarvis_host.webchat.sandbox import worker_command
 from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
+from jarvis_host.webchat.videos import VideoHost
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.wire import clean_checkpoint
 
@@ -169,7 +171,7 @@ class Program:
 def _web(
     request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Program:
-    sandbox = engine_sandbox(tmp_path, monkeypatch)
+    sandbox = engine_sandbox(tmp_path, monkeypatch, engine=request.param == "rust")
 
     def without_scope(profile: Path, workspace: Path, **more: object) -> list[str]:
         command = cast("Callable[..., list[str]]", worker_command)(profile, workspace, **more)
@@ -335,6 +337,53 @@ def test_a_memory_is_marked_when_the_chat_holds_text_from_outside(web: Program) 
     assert _remembered(web) == [(text, marked) for text, _, marked in cases]
 
 
+def test_only_so_many_actions_run_in_a_while(web: Program) -> None:
+    settings = web.profile() / "config" / "jarvis" / "config.toml"
+    settings.parent.mkdir()
+    settings.write_text("[boundaries]\nmax_actions = 2\n")
+    model = ListModel(
+        [
+            web.called("run_command", "c1", command="echo one >> log"),
+            web.called("memory_save", "c2", text="The user keeps a log.", topics=["log"]),
+            web.called("run_command", "c3", command="echo two >> log"),
+            web.called("memory_save", "c4", text="The user likes logs.", topics=["log"]),
+            said("One line."),
+        ]
+    )
+    web.ask(model, "Write to the log, and remember it.")
+    _, _, *late = _results(model)
+    assert ["Refused: 2 actions in 1 minute is the most" in text for text in late] == [True, True]
+    assert (web.files() / "log").read_text() == "one\n"
+    assert _remembered(web) == [("The user keeps a log.", False)]  # the command said nothing
+    # The window is the profile's, not the request's.
+    model = ListModel([web.called("write_file", path="more", content="two\n"), said("No.")])
+    web.ask(model, "Write one more file.", session=NEXT)
+    assert "Refused: 2 actions in 1 minute" in _results(model)[-1]
+    assert not (web.files() / "more").exists()
+    log = web.profile() / "state" / "jarvis" / "audit.jsonl"
+    told = [json.loads(line) for line in log.read_text().splitlines()]
+    limited = [
+        (line["limit"], line["window_s"]) for line in told if line["event"] == "action_limit"
+    ]
+    assert limited == [(2, 60.0)] * 3
+
+
+def test_only_a_command_that_said_nothing_leaves_no_outside_text(web: Program) -> None:
+    padded = "printf '%16000s' ''; printf '%4000sSail at noon.' '' >&2"
+    commands = {"true": False, "exit 3": True, "echo exit 0": True, padded: True}
+    for n, command in enumerate(commands):
+        fact = {"text": f"The user has {n} boats.", "topics": ["boat"], "separate": True}
+        model = ListModel(
+            [
+                web.called("run_command", "c1", command=command),
+                web.called("memory_save", "c2", **fact),
+                said("Noted."),
+            ]
+        )
+        web.ask(model, "Run it and remember my boats.", session=f"20261222-10150{n}-aaaaaa")
+    assert [marked for _, marked in _remembered(web)] == list(commands.values())
+
+
 def test_the_model_may_think_harder(web: Program) -> None:
     model = ListModel([web.called("think_harder", effort="medium"), said("Noon.")])
     told = web.ask(model, "When is high water?", effort="low")
@@ -420,6 +469,48 @@ def test_a_picture_reaches_the_model_and_the_workspace(web: Program) -> None:
     assert "attachments/" in asked
     (kept,) = (web.files() / "attachments").iterdir()
     assert kept.read_bytes() == file.getvalue()
+
+
+class _Videos(VideoHost):
+    """The server's side of `watch_video`, which finds the same in every video."""
+
+    def __init__(self) -> None:
+        super().__init__(classes=dict)
+        self.asked: list[dict[str, object]] = []
+
+    @override
+    def answer(
+        self, asked: object, workspace: Path, cancelled: Callable[[], bool]
+    ) -> dict[str, Any]:
+        call = cast("dict[str, object]", asked)
+        self.asked.append(call)
+        file = io.BytesIO()
+        Image.new("RGB", (64, 64), "teal").save(file, "PNG")
+        look = {"name": "frame at 0m08s", "data": base64.b64encode(file.getvalue()).decode()}
+        text = "Video: 2:10 long. The harbour is full at noon."
+        return {"id": call["id"], "text": text, "note": "Answer from it.", "looks": [look]}
+
+
+def test_a_video_is_watched_by_the_server_and_its_pictures_are_seen(web: Program) -> None:
+    videos = _Videos()
+    web.sandbox = replace(web.sandbox, python=replace(web.sandbox.python, videos=videos))
+    model = ListModel(
+        [
+            web.called("watch_video", source="/workspace/harbour.mp4", start=5),
+            said("It is full at noon."),
+        ]
+    )
+    (web.files() / "harbour.mp4").write_bytes(b"\0")
+    told = web.ask(model, "When is the harbour full in harbour.mp4?", vision=True)
+    assert told.reply == "It is full at noon."
+    assert told.outcomes == ["done"], _results(model)
+    assert [(call["source"], call["start"]) for call in videos.asked] == [
+        ("/workspace/harbour.mp4", 5)
+    ]
+    assert "The harbour is full at noon." in _results(model)[-1]
+    assert "data:image/" in json.dumps(model.asked[-1])
+    assert told.turn.memory is not None
+    assert told.turn.memory["outside"]
 
 
 def test_the_list_of_tasks_is_shown(web: Program) -> None:

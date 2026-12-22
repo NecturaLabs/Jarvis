@@ -101,7 +101,7 @@ def _expire_files(files: Iterable[Path], cutoff: float) -> int:
         except FileNotFoundError:
             continue  # not kept (never written, or already gone): nothing to delete
         except OSError as exc:
-            log.warning("%s is past the days kept and could not be deleted: %s", path, exc)
+            log.warning("a file past the days kept could not be deleted: %s", exc)
     return gone
 
 

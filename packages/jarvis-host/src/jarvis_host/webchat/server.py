@@ -5,16 +5,14 @@ import hashlib
 import json
 import logging
 import sqlite3
-import threading
 import time
 from dataclasses import dataclass, field, replace
 from functools import partial
 from http import HTTPStatus
-from http.server import ThreadingHTTPServer
 from typing import TYPE_CHECKING, override
 from urllib.parse import parse_qs, urlsplit
 
-from jarvis import __version__, contract
+from jarvis import __version__, contract, logfiles
 from jarvis.config import ConfigError, TestersConfig
 from jarvis_host.spotify.auth import SpotifyAuthError
 from jarvis_host.webchat import (
@@ -34,13 +32,13 @@ from jarvis_host.webchat import (
     site_api,
     site_relay,
     wake_listen,
+    weblog,
     webprefs,
     workspace_api,
 )
 from jarvis_host.webchat.artifact_store import VIEWER_AGE, VIEWER_COOKIE, ArtifactStore
 from jarvis_host.webchat.auth import (
     FLOW_AGE,
-    SESSION_AGE,
     SESSION_COOKIE,
     VIEWER_FLOW_PREFIX,
     AuthError,
@@ -48,7 +46,8 @@ from jarvis_host.webchat.auth import (
     GoogleAuth,
     Identity,
 )
-from jarvis_host.webchat.chat import (
+from jarvis_host.webchat.browsers import COOKIE_AGE
+from jarvis_host.webchat.chaterrors import (
     ChatBusyError,
     ChatDrainingError,
     ChatElsewhereError,
@@ -68,7 +67,7 @@ from jarvis_host.webchat.device_api import (
 from jarvis_host.webchat.devices import DeviceStore
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.hardware import HARDWARE
-from jarvis_host.webchat.http_base import HttpHandler
+from jarvis_host.webchat.http_base import BoundedServer, HttpHandler
 from jarvis_host.webchat.images import (
     ALLOWED_MIMES,
     MAX_IMAGE_BYTES,
@@ -179,10 +178,8 @@ def _assistant_name(root: Path) -> str:
         return ""
 
 
-class Server(ThreadingHTTPServer):
+class Server(BoundedServer):
     """Keep the application behind a loopback-only listener."""
-
-    daemon_threads = True
 
     def __init__(self, port: int, site: Site, *, bind: bool = True) -> None:
         """Bind the site's local port with a bounded number of connections."""
@@ -190,8 +187,7 @@ class Server(ThreadingHTTPServer):
         site.chat.queue_refusal = lambda p, k, o: run_control.queue_refusal(self.site, p, k, o)
         site.chat.hosting = site_relay.SiteRelay(lambda: self.site)
         self.alt_svc: str | None = None
-        self._connections = threading.BoundedSemaphore(MAX_CONNECTIONS)
-        super().__init__(("127.0.0.1", port), Handler, bind_and_activate=bind)
+        super().__init__(("127.0.0.1", port), Handler, MAX_CONNECTIONS, bind=bind)
         if not bind:
             self.socket.close()
 
@@ -201,30 +197,6 @@ class Server(ThreadingHTTPServer):
         client, address = super().get_request()
         client.settimeout(10)
         return client, address
-
-    @override
-    def process_request(
-        self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]
-    ) -> None:
-        """Reserve a connection slot before creating a handler thread."""
-        if not self._connections.acquire(blocking=False):
-            self.shutdown_request(request)
-            return
-        try:
-            super().process_request(request, client_address)
-        except Exception:
-            self._connections.release()
-            raise
-
-    @override
-    def process_request_thread(
-        self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]
-    ) -> None:
-        """Release the slot when the handler exits."""
-        try:
-            super().process_request_thread(request, client_address)
-        finally:
-            self._connections.release()
 
 
 class Handler(HttpHandler):
@@ -248,6 +220,7 @@ class Handler(HttpHandler):
             session_key = self._session_key() if signed_in else ""
             outcome = auth.finish_flow(code, state, self._cookie(auth.flow_cookie), session_key)
         except ValueError, AuthError:
+            weblog.signed_in(auth.flow_cookie, "failed")
             retry = "/?link=failed" if signed_in else "/?access=retry"
             self._redirect(self._back(retry), expired)
             return
@@ -264,15 +237,17 @@ class Handler(HttpHandler):
         user = outcome.user
         if outcome.linking:
             result = "connected" if auth.store.link(session_key, user) else "failed"
+            weblog.linked(auth.flow_cookie, result)
             self._redirect(self._back(f"/?link={result}"), expired)
             return
         token = auth.store.grant(user)
+        weblog.signed_in(auth.flow_cookie, "refused" if token is None else "ok")
         if token is None:
             self._redirect(self._back("/?access=denied"), expired)
         else:
             auth.store.close(self._cookie(SESSION_COOKIE))
             self._redirect(
-                self._back("/"), expired, self._set_cookie(SESSION_COOKIE, token, SESSION_AGE)
+                self._back("/"), expired, self._set_cookie(SESSION_COOKIE, token, COOKIE_AGE)
             )
 
     @staticmethod
@@ -285,11 +260,6 @@ class Handler(HttpHandler):
         if user is None:
             return None
         return hashlib.sha256(f"web-ui:{user.profile}".encode()).hexdigest()[:16]
-
-    def _session_key(self) -> str:
-        """Hash the current session cookie so requests bind to this exact browser session."""
-        token = self._cookie(SESSION_COOKIE)
-        return hashlib.sha256(token.encode()).hexdigest() if token else ""
 
     def _consented(self, user: Identity) -> bool:
         return self._site.terms().accepted(self._profile(user))
@@ -427,8 +397,10 @@ class Handler(HttpHandler):
             "terms": TERMS_VERSION,
             "consented": consented,
         }
+        cookies: tuple[str, ...] = ()
         if user is not None and (store := self._site.auth_store):
             store.saw_browser(self._session_key(), self.headers.get("User-Agent", ""))
+            cookies = self._kept_cookie()
         if user is not None and consented:
             root = self._history(self._profile(user)).file.parent
             payload["preferences"] = webprefs.read(root)
@@ -452,7 +424,7 @@ class Handler(HttpHandler):
                         user, params.get("chat", []), paged=params.get("paged") == ["1"]
                     )
                 )
-        self._json(payload)
+        self._json(payload, cookies=cookies)
 
     def _initial_workspace(
         self, user: Identity, keys: list[str], *, paged: bool = False
@@ -477,7 +449,8 @@ class Handler(HttpHandler):
                 "subject": self._subject(user),
                 "preferences": webprefs.read(self._history(account).file.parent),
             }
-            self._json(*accounts.usage_page(self._site.usage_store(), account, extra))
+            page = accounts.usage_page(self._site.usage_store(), account, extra)
+            self._json(*page, cookies=self._kept_cookie())
             return
         if path in accounts.READS:
             self._json(*accounts.read(self._site, user, account, path))
@@ -850,6 +823,7 @@ class Handler(HttpHandler):
 
     def standing(self, profile: str) -> Standing:
         """Say whether an account may use the gateway now (ADR 0061)."""
+        logfiles.label(account=profile)
         return gateway_workspace.account_standing(self._site, profile)
 
     def _dispatch_public_get(self, path: str, query: str) -> bool:
@@ -1188,7 +1162,9 @@ class Handler(HttpHandler):
             return
         chat, words, clip, images, speak, opus, effort = parsed
         self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
+        logfiles.label(request=request)  # the page's own ID: the run and its agent have it, too
         if refused := self._site.usage_store().usage(profile).refusal(time.time()):
+            weblog.refused("message", "usage-limit")
             self._finished("error", error=refused, limit=True)
             return
         followed: list[Subscription] = []  # from before the run starts: audio is never kept
@@ -1209,18 +1185,21 @@ class Handler(HttpHandler):
                 before_start=lambda started: followed.append(started.subscribe(0)),
             )
         except ChatElsewhereError as exc:
+            weblog.refused("message", "busy-in-another-chat")
             self._finished("error", error=BUSY_ELSEWHERE, busy_chat=exc.chat)
         except ChatBusyError:
+            weblog.refused("message", "busy")
             self._finished(
                 "error",
                 error="You already have a request in line, or the line is full. Try again shortly.",
             )
         except ChatDrainingError:
+            weblog.refused("message", "restarting")
             self._finished("error", error=RESTARTING)
         except ChatStoppedError:  # Stop came first, over a slow link: nothing runs
             self._finished("stopped")
         except sqlite3.Error:
-            LOG.error("Could not read or update a chat database.")  # ruff: ignore[logging-error-instead-of-exception] - paths are private
+            LOG.exception("Could not read or update a chat database.")
             self._finished("error", error="Could not save this reply. Try again.")
         else:
             self._pump(
@@ -1310,7 +1289,7 @@ class Handler(HttpHandler):
         except ValueError:
             self._error(HTTPStatus.BAD_REQUEST, "Record between half a second and five minutes.")
         except OSError as exc:  # the disk, or the connection: the error names no path
-            LOG.warning("A web recording could not be received or kept (%s).", type(exc).__name__)
+            LOG.warning("A web recording could not be received or kept: %s", exc)
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "Jarvis couldn't keep that recording.")
         except SpeechBusyError:
             self._error(
@@ -1416,7 +1395,7 @@ class Handler(HttpHandler):
         except ImageUploadError as exc:
             self._error(HTTPStatus.UNPROCESSABLE_ENTITY, str(exc))
         except OSError as exc:  # the disk, or the connection: the error names no path
-            LOG.warning("A web image could not be received or kept (%s).", type(exc).__name__)
+            LOG.warning("A web image could not be received or kept: %s", exc)
             self._error(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
                 "Jarvis couldn't keep that image. Try again.",
@@ -1475,8 +1454,8 @@ class Handler(HttpHandler):
         """Stream a saved reply's speech as it is ready (`Speech.reply_audio`), then `done`."""
         self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
         try:
-            for event in events:
-                self._event("audio", **event)
+            for piece in events:
+                self._event("audio", **piece)
             self._event("done")
         except SpeechBusyError:
             self._event("error", error="Wait for your previous reply audio to finish loading.")

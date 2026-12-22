@@ -14,20 +14,22 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from http import HTTPStatus
 from itertools import starmap
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import httpx
 
-from jarvis import wording
+from jarvis import contract, wording
 from jarvis.jsonutil import obj, objs
 from jarvis.operations import UncertainOutcomeError
 from jarvis.policy import Origin
 from jarvis_host.spotify.errors import (
+    LIMITS,
     LOGIN_AGAIN,
     NoDeviceError,
     SpotifyAuthError,
     SpotifyError,
     SpotifyLoginExpired,
+    say,
 )
 
 if TYPE_CHECKING:
@@ -37,42 +39,37 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-API = "https://api.spotify.com/v1"
-SEARCH_LIMIT = 10
-PLAYLIST_PAGE = 50
-MAX_PLAYLISTS = 500
-SAVED_PAGE = 50  # saved tracks Spotify returns in one page at most
-RETRY_DELAY_S = 0.3
-MAX_RETRY_AFTER_S = 2.0
-DEFAULT_RETRY_AFTER_S = 1.0
+API: Final = contract.SPOTIFY["api"]
+SEARCH_LIMIT: Final[int] = LIMITS["search_page"]
+PLAYLIST_PAGE: Final[int] = LIMITS["playlist_page"]
+MAX_PLAYLISTS: Final[int] = LIMITS["playlists"]
+SAVED_PAGE: Final[int] = LIMITS["saved_page"]  # saved tracks Spotify returns in a page at most
+RETRY_DELAY_S: Final[float] = LIMITS["retry_delay_s"]
+MAX_RETRY_AFTER_S: Final[float] = LIMITS["max_retry_after_s"]
+DEFAULT_RETRY_AFTER_S: Final[float] = LIMITS["default_retry_after_s"]
 # Calls pause this long after a 429 that gave no usable wait, or one for a used-up quota.
-UNKNOWN_BLOCK_S = 60.0
-QUOTA_BLOCK_S = 3600.0
+UNKNOWN_BLOCK_S: Final[float] = LIMITS["unknown_block_s"]
+QUOTA_BLOCK_S: Final[float] = LIMITS["quota_block_s"]
 # However long a 429 asks for, nothing is held back longer than this; the next request after it
 # goes out as a probe (a 429 again blocks for another hour at most).
-MAX_BLOCK_S = 3600.0
+MAX_BLOCK_S: Final[float] = LIMITS["max_block_s"]
 _MINUTE_S = 60
 _HOUR_S = 3600
 LIBRARY_TTL_S = 6 * 3600.0
-_LIBRARY_RETRY_S = 60.0
+_LIBRARY_RETRY_S = LIMITS["library_retry_s"]
+_TIMEOUT = httpx.Timeout(LIMITS["silence_s"], connect=LIMITS["connect_s"])
 # (part, path, parameters, keys to descend before `items`)
-_LIBRARY_PARTS: tuple[tuple[str, str, dict[str, Any], tuple[str, ...]], ...] = (
-    ("top_artists", "/me/top/artists", {"limit": 50}, ()),
-    ("followed", "/me/following", {"type": "artist", "limit": 50}, ("artists",)),
-    ("top_tracks", "/me/top/tracks", {"limit": 50}, ()),
-    ("recent", "/me/player/recently-played", {"limit": 50}, ()),
+_LIBRARY_PARTS: Final[tuple[tuple[str, str, dict[str, Any], tuple[str, ...]], ...]] = tuple(
+    (part["part"], part["path"], part["query"], (part["inside"],) if part["inside"] else ())
+    for part in contract.SPOTIFY["library"]
 )
-_DETAIL_CHARS = 160
+_DETAIL_CHARS = LIMITS["detail"]
 _REASON = re.compile(r"[A-Z_]{1,40}")
 _NO_DEVICE = "NO_ACTIVE_DEVICE"
 # Spotify's 403 "Player command failed: Restriction violated": what plays now does not allow the
 # command (shuffle or previous in some contexts, a track the device cannot seek). Its reason is a
 # bare "UNKNOWN", so the message is the only sign.
 _RESTRICTED = "restriction violated"
-_RESTRICTED_SAID = (
-    "Spotify does not allow that command for what is playing now (the track, album, playlist or "
-    "device restricts it), so nothing changed"
-)
 _QUOTA = "QUOTA_EXCEEDED"
 _GATEWAY_ERRORS = frozenset(
     {HTTPStatus.BAD_GATEWAY, HTTPStatus.SERVICE_UNAVAILABLE, HTTPStatus.GATEWAY_TIMEOUT}
@@ -149,7 +146,7 @@ class SpotifyApi:
         self._tokens = tokens
         self._my_id = ""
         self._http = http or httpx.Client(
-            base_url=API, http2=True, timeout=httpx.Timeout(10.0, connect=5.0), trust_env=False
+            base_url=API, http2=True, timeout=_TIMEOUT, trust_env=False
         )
         self._sleep = sleep
         self._clock = clock
@@ -212,8 +209,10 @@ class SpotifyApi:
             status = response.status_code
             if status == HTTPStatus.UNAUTHORIZED:
                 if refreshed:
-                    log.warning("Spotify %s %s: 401 again after a token refresh", method, path)
-                    msg = f"Spotify no longer accepts the login. {LOGIN_AGAIN}"
+                    log.warning(
+                        "Spotify %s %s: 401 again after a token refresh", method, _place(path)
+                    )
+                    msg = say("login", "rejected", step=LOGIN_AGAIN)
                     raise SpotifyLoginExpired(msg, status=status)
                 refreshed = force = True
                 continue
@@ -230,26 +229,24 @@ class SpotifyApi:
                 self._sleep(wait)
                 continue
             if not read and status in _UPSTREAM_TIMEOUTS:
-                log.warning("Spotify %s %s: %s after the command was sent", method, path, status)
-                msg = (
-                    "Spotify did not answer after the command was sent; it may or may not have run"
+                log.warning(
+                    "Spotify %s %s: %s after the command was sent", method, _place(path), status
                 )
-                raise UncertainOutcomeError(msg)
+                raise UncertainOutcomeError(say("request", "uncertain"))
             return self._parse(method, path, response)
 
     @staticmethod
     def _transport_failure(
         method: str, path: str, exc: httpx.HTTPError, *, read: bool
     ) -> SpotifyError | UncertainOutcomeError:
-        log.warning("Spotify %s %s failed: %s", method, path, type(exc).__name__)
+        log.warning("Spotify %s %s failed: %s", method, _place(path), type(exc).__name__)
         if not read and isinstance(exc, _MAY_HAVE_BEEN_SENT):
-            msg = "Spotify did not answer after the command was sent; it may or may not have run"
-            return UncertainOutcomeError(msg)
+            return UncertainOutcomeError(say("request", "uncertain"))
         if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
-            return SpotifyError("could not reach Spotify")
+            return SpotifyError(say("request", "unreachable"))
         if isinstance(exc, httpx.TimeoutException):
-            return SpotifyError("Spotify did not answer in time")
-        return SpotifyError("Spotify request failed")
+            return SpotifyError(say("request", "slow"))
+        return SpotifyError(say("request", "failed"))
 
     @staticmethod
     def _error_info(response: httpx.Response) -> tuple[str, str]:
@@ -266,19 +263,23 @@ class SpotifyApi:
     def _limit_message(wait: float | None) -> str:
         """Say how long to wait after a 429 that is not retried, or that it is unknown."""
         if wait is None:
-            return (
-                "Spotify's request limit was reached, and it is not known for how long. "
-                f"{wording.NO_RETRY}"
-            )
-        return (
-            f"Spotify's request limit was reached; it allows requests again in {_spoken(wait)}. "
-            f"{wording.NO_RETRY}"
-        )
+            return say("request", "limit_unknown", step=wording.NO_RETRY)
+        return say("request", "limit", wait=wait_words(wait), step=wording.NO_RETRY)
 
     def _block(self, seconds: float, *, quota: bool = False) -> None:
         """Send nothing to Spotify for `seconds` (after a 429)."""
         self._blocked_until = self._clock() + seconds
         self._blocked_quota = quota
+
+    def held(self) -> tuple[float, bool] | None:
+        """For how long nothing may be sent, and whether the quota is why; None when free."""
+        left = self._blocked_until - self._clock()
+        return (left, self._blocked_quota) if left > 0 else None
+
+    def hold(self, seconds: float, *, quota: bool) -> None:
+        """Send nothing for `seconds`: Spotify said so to someone who asked with this login."""
+        if self._clock() + seconds > self._blocked_until:
+            self._block(seconds, quota=quota)
 
     def _refuse_while_blocked(self) -> None:
         """Refuse a call before the wait Spotify asked for is over, without sending anything.
@@ -290,7 +291,7 @@ class SpotifyApi:
         if remaining <= 0:
             return
         if self._blocked_quota:
-            msg = f"Spotify's daily request limit for this app is used up. {wording.NO_RETRY}"
+            msg = say("request", "quota", step=wording.NO_RETRY)
             raise SpotifyError(msg, status=HTTPStatus.TOO_MANY_REQUESTS, reason=_QUOTA)
         raise SpotifyError(self._limit_message(remaining), status=HTTPStatus.TOO_MANY_REQUESTS)
 
@@ -305,10 +306,10 @@ class SpotifyApi:
             SpotifyError: the 429 says the developer quota is used up; waiting will not help.
         """
         reason, _message = self._error_info(response)
-        log.warning("Spotify %s %s: 429 %s", method, path, reason)
+        log.warning("Spotify %s %s: 429 %s", method, _place(path), reason)
         if reason == _QUOTA:
             self._block(QUOTA_BLOCK_S, quota=True)
-            msg = f"Spotify's daily request limit for this app is used up. {wording.NO_RETRY}"
+            msg = say("request", "quota", step=wording.NO_RETRY)
             raise SpotifyError(msg, status=response.status_code, reason=reason)
         wait = _retry_after(response.headers.get("Retry-After"))
         return None if wait is None else min(wait, MAX_BLOCK_S)
@@ -317,20 +318,20 @@ class SpotifyApi:
         status = response.status_code
         if status >= HTTPStatus.BAD_REQUEST:
             reason, message = self._error_info(response)
-            log.warning("Spotify %s %s: %s %s", method, path, status, reason)
+            log.warning("Spotify %s %s: %s %s", method, _place(path), status, reason)
             no_device = reason == _NO_DEVICE or (
                 status == HTTPStatus.NOT_FOUND
                 and (_NO_DEVICE in response.text or "no active device" in message.casefold())
             )
             if no_device:
-                msg = "no active Spotify device"
+                msg = say("request", "no_device")
                 raise NoDeviceError(msg, status=status, reason=reason)
             if status == HTTPStatus.FORBIDDEN and _RESTRICTED in message.casefold():
-                raise SpotifyError(_RESTRICTED_SAID, status=status, reason=reason)
+                raise SpotifyError(say("request", "restricted"), status=status, reason=reason)
             if message:
-                msg = f"Spotify refused it: {message}"
+                msg = say("request", "refused", message=message)
                 raise SpotifyError(msg, origin=Origin.SPOTIFY, status=status, reason=reason)
-            msg = "Spotify could not do that"
+            msg = say("request", "undone")
             raise SpotifyError(msg, status=status, reason=reason)
         if status == HTTPStatus.NO_CONTENT or not response.content:
             return None
@@ -495,7 +496,12 @@ class SpotifyApi:
         return cache.result, loaded
 
 
-def _spoken(seconds: float) -> str:
+def _place(path: str) -> str:
+    """Return `path` for the log, without the ID of a playlist."""
+    return re.sub(r"(?<=/playlists/)[^/]+", "{id}", path)
+
+
+def wait_words(seconds: float) -> str:
     """Say a wait in seconds, minutes or hours, rounded up ("37 seconds", "5 minutes")."""
     whole = math.ceil(seconds)
     if whole < _MINUTE_S:

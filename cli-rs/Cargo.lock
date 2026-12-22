@@ -1290,6 +1290,7 @@ dependencies = [
  "jarvis-contracts",
  "jarvis-engine",
  "jarvis-local",
+ "jarvis-log",
  "jiff 1.1.1",
  "rustix",
  "serde",
@@ -1338,6 +1339,13 @@ dependencies = [
  "tempfile",
  "unicode-normalization",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "jarvis-log"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

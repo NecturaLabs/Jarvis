@@ -82,3 +82,5 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0071](0071-the-engine-is-a-process.md) | The engine runs as a process that asks for everything it cannot do itself | proposed |
 | [0072](0072-the-web-tools-move-to-rust.md) | Move the web tools to Rust as a library, behind a program that Python asks | accepted |
 | [0073](0073-jarvis-web-on-the-rust-engine.md) | Answer Jarvis Web with the Rust engine, one account at a time (amends 0048) | proposed |
+| [0074](0074-one-log-format-for-every-program.md) | One log format for every program, without anybody's words | accepted |
+| [0075](0075-spotify-moves-to-rust.md) | Run each Spotify operation whole in Rust, on the login Python also uses | accepted |

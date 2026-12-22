@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { failureText, loadInitialProfile, MAINTENANCE, OFFLINE, ServiceUnavailableError, unreachableWords } from "../src/lib/connection";
+import { failureText, loadInitialProfile, MAINTENANCE, OFFLINE, runFailure, ServiceUnavailableError, unreachableWords } from "../src/lib/connection";
 
 describe("initial chat connection", () => {
   test("a rejected fetch reports maintenance without the browser's error text", async () => {
@@ -104,4 +104,12 @@ test("only a device without a network is told so: otherwise the service is under
   } finally {
     Reflect.deleteProperty(globalThis.navigator, "onLine");
   }
+});
+
+describe("a run that failed", () => {
+  test("shows the reference its log lines are found by, when it has one", () => {
+    expect(runFailure({ error: "Try again.", reference: "0f3c5a7e" })).toBe("Try again. (Reference 0f3c5a7e)");
+    expect(runFailure({ error: "Try again." })).toBe("Try again.");
+    expect(runFailure({ reference: "0f3c5a7e" })).toBe("Jarvis couldn’t finish that reply. (Reference 0f3c5a7e)");
+  });
 });

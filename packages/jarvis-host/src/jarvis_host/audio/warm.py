@@ -171,13 +171,13 @@ def pin_into_memory(path: Path, libc: _Libc | None = None) -> PinnedFile | None:
     try:
         fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
     except (OSError, ValueError) as exc:
-        log.warning("audio.transcribe_pin: cannot open %s: %s", path, exc)
+        log.warning("audio.transcribe_pin: cannot open the file: %s", exc)
         return None
     try:
         info = os.fstat(fd)
         size = info.st_size
         if not stat.S_ISREG(info.st_mode) or size <= 0:
-            log.warning("audio.transcribe_pin: %s is not a file with data", path)
+            log.warning("audio.transcribe_pin: that is not a file with data")
             return None
         try:
             c = libc or _c_library()
@@ -187,16 +187,15 @@ def pin_into_memory(path: Path, libc: _Libc | None = None) -> PinnedFile | None:
         address = c.mmap(None, size, mmap.PROT_READ, mmap.MAP_SHARED, fd, 0)
         if address is None or address == _MAP_FAILED:
             log.warning(
-                "audio.transcribe_pin: cannot map %s: %s", path, os.strerror(ctypes.get_errno())
+                "audio.transcribe_pin: cannot map the file: %s", os.strerror(ctypes.get_errno())
             )
             return None
         if c.mlock(address, size) != 0:
             why = os.strerror(ctypes.get_errno())
             c.munmap(address, size)
             log.warning(
-                "audio.transcribe_pin: cannot lock %s (%d MiB) in memory: %s; the service's "
+                "audio.transcribe_pin: cannot lock the file (%d MiB) in memory: %s; the service's "
                 "LimitMEMLOCK must be at least its size",
-                path,
                 size >> 20,
                 why,
             )

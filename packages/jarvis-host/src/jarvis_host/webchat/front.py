@@ -22,10 +22,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, Self
 from urllib.parse import urlsplit
 
+from jarvis.logline import event
 from jarvis_host import hostprogram
 from jarvis_host.hostprogram import END_S, START_S, end
 from jarvis_host.webchat import maintenance
-from jarvis_host.webchat.http_base import PERMISSIONS
+from jarvis_host.webchat.http_base import PERMISSIONS, Handed
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
 from jarvis_host.webchat.pagefiles import ASSET_DIR, ASSETS, CSP
 from jarvis_host.webchat.server import MAX_CONNECTIONS, Server
@@ -51,6 +52,8 @@ HEAD_S = 10.0  # as `Server` gives a connection it accepted
 
 class FrontError(Exception):
     """The program could not be started, and why."""
+
+    wordless = True
 
 
 def program(settings: WebchatConfig) -> Path:
@@ -183,22 +186,23 @@ class FrontServer:
             "tls": {"chain": str(cert), "key": str(key), "alt_svc": self._backend.alt_svc}
             if self._tls
             else None,
+            "log_level": hostprogram.log_level(),
         }
 
     def _start(self) -> tuple[socket.socket, hostprogram.Process]:
         if why := problem(self._path):
-            raise FrontError(why)
+            raise FrontError(hostprogram.nameless(why, self._path))
         try:
             link, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         except OSError as exc:
-            msg = f"no socket to {self._path}: {exc.strerror}"
+            msg = f"no socket to it: {exc.strerror}"
             raise FrontError(msg) from None
         with theirs:
             try:
                 process = hostprogram.start(self._path, theirs)
             except OSError as exc:
                 link.close()
-                msg = f"{self._path}: {exc.strerror}"
+                msg = f"it did not start: {exc.strerror}"
                 raise FrontError(msg) from None
         link.settimeout(START_S)
         try:
@@ -211,7 +215,7 @@ class FrontServer:
         if not ready:
             link.close()
             end(process)
-            msg = f"{self._path} did not get ready"
+            msg = "it did not get ready"
             raise FrontError(msg)
         link.settimeout(None)
         return link, process
@@ -244,13 +248,22 @@ class FrontServer:
                 self._ask_status(link)
             elif sockets:
                 os.set_inheritable(sockets[0], False)  # ruff: ignore[boolean-positional-value-in-call] - as sockets made here are
-                self._take(socket.socket(fileno=sockets[0]))
+                request = Handed(fileno=sockets[0])
+                request.request_id = said.partition(b" ")[2].decode("ascii", "replace")
+                self._take(request)
         link.close()
         code = end(self._process)
         with self._lock:
             if self._stopping:
                 return False
-        LOG.error("Jarvis Web's front program ended by itself (exit %s).", code)
+        event(
+            LOG,
+            "program.ended",
+            "Jarvis Web's front program ended by itself",
+            level=logging.ERROR,
+            program=NAME,
+            exit=code,
+        )
         return True
 
     def _take(self, request: socket.socket) -> None:

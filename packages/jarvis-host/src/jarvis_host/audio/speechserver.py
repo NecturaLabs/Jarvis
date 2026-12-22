@@ -107,6 +107,8 @@ def _unless_stopped[T](ask: Callable[[], T], check_stop: Callable[[], None]) -> 
 class _ServerFaultError(ValueError):
     """The server answered that it failed (5xx)."""
 
+    wordless = True
+
 
 @functools.cache
 def speech_server(url: str) -> SpeechServer | None:

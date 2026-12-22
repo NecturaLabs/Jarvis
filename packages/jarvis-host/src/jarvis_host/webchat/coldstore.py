@@ -113,8 +113,8 @@ def _freeze_recording(ffmpeg: str, clip: Path) -> bool:
         temporary.chmod(0o600)
         temporary.replace(opus)
         clip.unlink()
-    except OSError:
-        log.warning("a quiet recording could not be compressed")
+    except OSError as exc:
+        log.warning("a quiet recording could not be compressed: %s", exc)
         return False
     finally:
         temporary.unlink(missing_ok=True)
@@ -164,8 +164,8 @@ def restore_recording(clip: Path) -> bool:
         temporary.chmod(0o600)
         temporary.replace(clip)
         opus.unlink()
-    except OSError:
-        log.warning("a compressed recording could not be restored")
+    except OSError as exc:
+        log.warning("a compressed recording could not be restored: %s", exc)
         return False
     finally:
         temporary.unlink(missing_ok=True)
@@ -187,8 +187,8 @@ def start_sweeper(
             try:
                 if frozen := freeze_quiet_sessions(profiles):
                     log.info("compressed %d quiet web chat sessions", frozen)
-            except OSError:
-                log.warning("quiet web chat sessions could not be compressed")
+            except OSError as exc:
+                log.warning("quiet web chat sessions could not be compressed: %s", exc)
             wait = SWEEP_EVERY_S
 
     thread = threading.Thread(target=sweep, name="jarvis-webchat-cold", daemon=True)

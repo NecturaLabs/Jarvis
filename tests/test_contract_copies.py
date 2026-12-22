@@ -49,8 +49,6 @@ OWN_NUMBERS = {
     "pc/hearing.py:MAX_LISTEN_S": "how long the PC's sound is recorded",
     "plugins.py:MAX_DIR_NAME": "a plugin's folder",
     "rvc_worker.py:WARM_UP_RATE": "runs in the voice converter's own Python, without this package",
-    "spotify/ops.py:MAX_LISTED_PLAYLISTS": "playlists named to the model",
-    "spotify/ops.py:MAX_SPOKEN_NAME": "a playlist's name when spoken",
     "update.py:WAIT_S": "the wait for a service",
     "voice/constants.py:BARGE_SPEECH_S": "speech that counts as an interruption",
     "webchat/shell.py:OPEN_FILES": "files a program of a command may have open",

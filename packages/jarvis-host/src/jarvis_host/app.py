@@ -111,9 +111,7 @@ from jarvis_host.schedule import JobStore, ScheduleOps
 from jarvis_host.services import StrataSetupError, read_run_config, reads_pictures
 from jarvis_host.session import Session
 from jarvis_host.sing.engines import sing_ops
-from jarvis_host.spotify.api import SpotifyApi
-from jarvis_host.spotify.auth import TokenStore
-from jarvis_host.spotify.ops import SpotifyOps
+from jarvis_host.spotify.rustspotify import spotify_ops
 from jarvis_host.sysinfo import Sampler
 from jarvis_host.voices import SET_VOICE, with_voice
 from jarvis_host.web import browser, browserops, preview, rustclients
@@ -127,6 +125,7 @@ if TYPE_CHECKING:
 
     from jarvis.config import AppConfig, ChatConfig, Config, FormatConfig, PrivacyConfig
     from jarvis.model import ModelStatus
+    from jarvis_host.spotify.ops import SpotifyOps
     from jarvis_host.voices import VoiceControl
 
 
@@ -672,7 +671,7 @@ def files_boundary(config: Config, home: Path | None = None) -> Boundary:
     files = files_in_use(config.files)  # the sandbox's: none of the owner's files (ADR 0043)
     problem = workspace_problem(workspace_path(files, base), create=True)
     if problem:
-        log.warning("files.workspace %s: it is not used until that is fixed", problem)
+        log.warning("files.workspace is not used until it is fixed; jarvisctl doctor says why")
     return Boundary.of(files, base, protected=protected, workspace=not problem)
 
 
@@ -1156,10 +1155,7 @@ def spotify_operations(config: Config) -> list[Operation]:
 
 
 def _spotify_ops(config: Config) -> SpotifyOps:
-    tokens = TokenStore(config.spotify.client_id, spotify_token_file())
-    return SpotifyOps(
-        SpotifyApi(tokens, library_ttl_s=config.spotify.library_refresh_s), config.spotify
-    )
+    return spotify_ops(config.spotify.client_id, spotify_token_file(), config.spotify, config.tools)
 
 
 def unknown_overrides(config: Config, spotify: list[Operation]) -> list[str]:

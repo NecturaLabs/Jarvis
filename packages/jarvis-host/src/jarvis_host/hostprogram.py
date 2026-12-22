@@ -1,4 +1,4 @@
-"""How this process starts Jarvis's own Rust programs, built in `host-rs/` (ADR 0070, 0072, 0073).
+"""How this process starts the Rust programs of `host-rs/` (ADR 0070, 0072, 0073, 0075).
 
 A program gets nothing of this process but one end of a private pair of sockets, as its standard
 input. When either end closes, the other reads its end, so neither outlives the other.
@@ -11,18 +11,33 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import logging
 import os
 import socket
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from jarvis.logline import LEVELS
+from jarvis_host.childlog import ChildLog
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
 type Process = subprocess.Popen[bytes]  # a program that was started
 
-CHECKOUT = Path(__file__).parents[4]
+
+def checkout_above(module: Path) -> Path:
+    """Return the checkout a module of this package lies in.
+
+    A web chat's sandbox has the packages without a checkout: there it is the root, which has no
+    built program, so Python does the work.
+    """
+    above = module.parents
+    return above[min(4, len(above) - 1)]
+
+
+CHECKOUT = checkout_above(Path(__file__))
 BUILT = CHECKOUT / "host-rs" / "target" / "release"
 NAMES: Final = ("jarvis-engine", "jarvis-tools", "jarvis-web")  # what `host-rs/` builds
 # What they are built from, seen from the checkout, and the names below that are left out. They are
@@ -33,12 +48,14 @@ SOURCES: Final = (
     "host-rs/engine",
     "host-rs/program",
     "host-rs/tools",
+    "host-rs/tools-spotify",
     "host-rs/tools-web",
     "host-rs/web",
     "cli-rs/Cargo.toml",
     "cli-rs/contracts",
     "cli-rs/engine",
     "cli-rs/local",
+    "cli-rs/log",
     "cli-rs/process",
     "cli-rs/secrets",
     "contracts",
@@ -62,6 +79,14 @@ def problem(path: Path, name: str, protocol: int) -> str:
         if not _is_current(said, checkout):
             return f"{path} was built from other sources than {checkout} has now"
     return ""
+
+
+def nameless(why: str, path: Path) -> str:
+    """Return why the program at `path` cannot be used as the logs say it: without the paths."""
+    why = why.replace(str(path), "the set path")
+    for checkout in checkouts_of(path):
+        why = why.replace(str(checkout), "its checkout")
+    return why
 
 
 def outdated(checkout: Path) -> list[str]:
@@ -144,10 +169,31 @@ def _is_current(said: list[str], checkout: Path) -> bool:
 
 
 def start(path: Path, theirs: socket.socket) -> Process:
-    """Start the program at `path` with the socket `theirs`. Its errors go to this process's log."""
-    return subprocess.Popen(
-        [str(path)], stdin=theirs.fileno(), stdout=subprocess.DEVNULL, env={}, cwd="/"
-    )
+    """Start the program at `path` with the socket `theirs`. Its log lines join this process's.
+
+    A file that cannot be started raises `OSError`.
+    """
+    said = ChildLog(path.name, trusted=True)
+    try:
+        process = subprocess.Popen(
+            [str(path)],
+            stdin=theirs.fileno(),
+            stdout=subprocess.DEVNULL,
+            stderr=said.fileno(),
+            env={},
+            cwd="/",
+        )
+    except BaseException:
+        said.close()
+        raise
+    said.started(process.pid)
+    return process
+
+
+def log_level() -> str:
+    """Return the least severe level a program should log, as this process does."""
+    name = logging.getLevelName(logging.getLogger().getEffectiveLevel())
+    return name if name in LEVELS else "INFO"
 
 
 def hang_up(link: socket.socket) -> None:
@@ -157,10 +203,10 @@ def hang_up(link: socket.socket) -> None:
     link.close()
 
 
-def end(process: Process) -> int:
+def end(process: Process, within: float = END_S) -> int:
     """Wait for a program whose socket was closed to end, and end it when it does not."""
     try:
-        return process.wait(END_S)
+        return process.wait(within)
     except subprocess.TimeoutExpired:
         process.kill()
         return process.wait()

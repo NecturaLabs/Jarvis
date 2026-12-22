@@ -41,6 +41,7 @@ WINDOW_S = 60.0
 LOCK_WAIT_S = 2.0
 _LOCK_POLL_S = 0.01
 _PRIVATE = 0o600
+_MAX_BYTES = 1 << 20
 
 
 class ActionRate:
@@ -73,6 +74,20 @@ class ActionRate:
         """Count one more action now if the window has room; return whether it had."""
         return self._count(take=True)
 
+    def span(self) -> str:
+        """Return the window as it is said: "10 minutes", "45 seconds"."""
+        minute = 60
+        whole = self.window_s >= minute
+        count = round(self.window_s / minute) if whole else round(self.window_s)
+        return f"{count} {'minute' if whole else 'second'}{'' if count == 1 else 's'}"
+
+    def refusal(self) -> str:
+        """Return what the model reads of an action that had no place in the window."""
+        return (
+            f"Refused: {self.limit} actions in {self.span()} is the most the owner allows, so "
+            "this was not run. Do not retry it now."
+        )
+
     def _count(self, *, take: bool) -> bool:
         """Return whether the window has room, and with `take` count one action in it."""
         with self._lock:
@@ -86,7 +101,9 @@ class ActionRate:
                     shared, now = self._shared(self._path, take=take and own)
                     allowed = shared and own
                 except OSError as exc:
-                    log.warning("the action count in %s could not be used: %s", self._path, exc)
+                    log.warning(
+                        "the action count in %s could not be used: %s", self._path.name, exc
+                    )
                     now = self._clock()  # after the wait, which may have run its whole length
             if allowed and take:
                 self._own.append(now)
@@ -151,10 +168,12 @@ class ActionRate:
     @staticmethod
     def _read(fd: int, path: Path) -> list[float] | None:
         """Return the times in the shared file, [] for none; None when it is damaged."""
-        chunks: list[bytes] = []
-        while chunk := os.read(fd, 65536):
-            chunks.append(chunk)
-        raw = b"".join(chunks)
+        if os.fstat(fd).st_size > _MAX_BYTES:  # no count is that long, and it may not fit in memory
+            log.warning("the action count in %s was too large; it starts again", path.name)
+            return None
+        raw = b""
+        while len(raw) <= _MAX_BYTES and (chunk := os.read(fd, 65536)):
+            raw += chunk
         if not raw:
             return []
         try:
@@ -172,7 +191,7 @@ class ActionRate:
         except ValueError, OverflowError, RecursionError:
             times = None
         if times is None:
-            log.warning("the action count in %s was damaged; it starts again", path)
+            log.warning("the action count in %s was damaged; it starts again", path.name)
         return times
 
 

@@ -21,9 +21,13 @@ from datetime import datetime
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, Final
 
+from jarvis import logfiles
 from jarvis.agent.longrun import heard_row
 from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError
+from jarvis_host.childlog import ChildLog
+from jarvis_host.hostprogram import log_level
+from jarvis_host.webchat.engine_scope import ACTION_LIMIT
 from jarvis_host.webchat.sandbox import WRITE_S, ended, open_sandbox, write_within
 from jarvis_host.webchat.workspaces import WorkspaceError
 
@@ -36,6 +40,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+TOOLS: Final = "web-tools"  # its name in the logs
 START_S: Final = 60.0  # to start Python and read the profile's settings
 END_S: Final = 1.0
 DESCRIBED: Final = 64  # profiles whose tools and instructions are remembered
@@ -91,11 +96,13 @@ class HostTools:
     verify: Callable[[str], bool]  # whether a reply says that all of a site is done
     wake: Callable[[], None] = lambda: None  # tells the request's thread to look here
     names: frozenset[str] = frozenset()  # the tools it was offered with
+    acting: frozenset[str] = frozenset()  # those that change something
     relayed: queue.SimpleQueue[bytes] = field(default_factory=queue.SimpleQueue)
     results: queue.SimpleQueue[tuple[str, str, dict[str, object]]] = field(
         default_factory=queue.SimpleQueue
     )
     _process: Process | None = None
+    _log: ChildLog | None = None
     _ready: threading.Event = field(default_factory=threading.Event)
     _said: dict[str, Any] = field(default_factory=dict[str, Any])
     _asked: dict[str, tuple[str, str]] = field(default_factory=dict[str, tuple[str, str]])
@@ -125,14 +132,19 @@ class HostTools:
     def _started(self) -> None:
         if self._process is not None:
             return
-        process = self._process = open_sandbox(self.command())
+        command = self.command()
+        self._log = ChildLog(TOOLS, trusted=False, labels=logfiles.current())
+        process = self._process = open_sandbox(command, self._log)
         if process.stdin is None:
             raise WorkspaceError
         os.set_blocking(process.stdin.fileno(), False)
         threading.Thread(
-            target=self._read, args=(process,), name="jarvis-web-tools", daemon=True
+            target=logfiles.carrying(self._read),
+            args=(process,),
+            name="jarvis-web-tools",
+            daemon=True,
         ).start()
-        self.write(self.setup)
+        self.write({**self.setup, "log_level": log_level()})
 
     def write(self, message: Mapping[str, object]) -> None:
         """Send one message."""
@@ -151,12 +163,17 @@ class HostTools:
                 pass  # it ended: `_read` tells
 
     def start(
-        self, question: str, call: Mapping[str, object], heard: list[Heard], request: Request
+        self,
+        question: str,
+        call: Mapping[str, object],
+        heard: list[Heard],
+        request: Request,
+        refused: Callable[[str], str],
     ) -> None:
         """Run a call. Its result, or that nobody knows it, comes in `results`.
 
         `heard` is the outside text of `request` that the tools do not know yet, by this server's
-        record. It is emptied once they are told.
+        record. It is emptied once they are told. `refused` says why an action has no place left.
 
         Raises:
             WorkspaceError: more calls wait than the engine ever makes at once.
@@ -168,6 +185,9 @@ class HostTools:
             self._asked[question] = (str(call.get("call") or ""), name)
         if name not in self.names:
             self._over(question, _failed("Not run: there is no such tool.", started=False))
+            return
+        if name in self.acting and (full := refused(name)):
+            self._over(question, _failed(full, started=False) | {"reason": ACTION_LIMIT})
             return
         self._started()
         with self._lock:
@@ -234,6 +254,8 @@ class HostTools:
                 with contextlib.suppress(OSError):
                     process.stdin.close()
         ended(process, END_S)
+        if self._log is not None:
+            self._log.close()
 
     def _read(self, process: Process) -> None:
         output = process.stdout
@@ -297,7 +319,8 @@ def _failed(text: str, *, started: bool) -> dict[str, Any]:
     }
 
 
-def named(tools: object) -> frozenset[str]:
-    """Return the names of the described tools."""
-    functions = (obj(obj(tool.get("schema")).get("function")) for tool in objs(tools))
+def named(tools: object, *, acting: bool = False) -> frozenset[str]:
+    """Return the names of the described tools, with `acting` of those that change something."""
+    asked = [tool for tool in objs(tools) if tool.get("effect") is True or not acting]
+    functions = (obj(obj(tool.get("schema")).get("function")) for tool in asked)
     return frozenset(str(function.get("name", "")) for function in functions)

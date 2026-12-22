@@ -15,12 +15,25 @@ from jarvis.agent.constants import MAINTENANCE
 from jarvis.model import ModelCancelledError, ModelError, ModelStatus
 from jarvis.policy import Origin
 from jarvis.transcript import Transcript, new_session_id
+from jarvis_host import stratalog
 from jarvis_host.webchat import run_meta
+from jarvis_host.webchat.chaterrors import (
+    ChatBusyError,
+    ChatDrainingError,
+    ChatElsewhereError,
+    ChatStoppedError,
+)
 from jarvis_host.webchat.images import ImageUploadError, WebImages
 from jarvis_host.webchat.preview import accepted_tail, persona_prompt, preview_reply, visible_answer
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.queue import Queued, Queues
-from jarvis_host.webchat.runs import ProfileLease, Run, runs_folder, write_private
+from jarvis_host.webchat.runs import (
+    ProfileLease,
+    Run,
+    runs_folder,
+    transcript_folder,
+    write_private,
+)
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.store import MAX_TURNS
 from jarvis_host.webchat.titles import (
@@ -32,6 +45,7 @@ from jarvis_host.webchat.titles import (
 from jarvis_host.webchat.turn_memory import as_read, holds_outside, stopped_turn
 from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.web_state import WebTurn
+from jarvis_host.webchat.weblog import run_ended, run_failed, run_labels, run_started, title_labels
 from jarvis_host.webchat.workspaces import WorkspaceError, meter_written
 
 if TYPE_CHECKING:
@@ -53,37 +67,6 @@ MODEL_WAIT_S = 600.0  # how long a request at the front waits for the model serv
 MODEL_POLL_S = 2.0
 RELEASE_WAIT_S = 5.0  # how long a profile's next request waits for its finished one to let go
 STARTING = frozenset({"loading"})  # model states worth waiting out; others are sent as they are
-
-
-def state_folder(root: Path) -> Path:
-    """Return a web profile's Jarvis state folder, as its sandboxed agent sees it."""
-    return root / "state" / "jarvis"
-
-
-def transcript_folder(root: Path) -> Path:
-    """Return where a web profile's session transcripts are kept, the desktop's layout."""
-    return state_folder(root) / "transcripts"
-
-
-class ChatBusyError(Exception):
-    """This profile already has a request in line or running, or the line is full."""
-
-
-class ChatDrainingError(Exception):
-    """The service is restarting and takes no new request."""
-
-
-class ChatElsewhereError(ChatBusyError):
-    """This profile's request is running in another chat; `chat` is that chat."""
-
-    def __init__(self, chat: str) -> None:
-        """Name the chat the profile is working in."""
-        super().__init__(chat)
-        self.chat = chat
-
-
-class ChatStoppedError(Exception):
-    """The current generation was cancelled or its session ended."""
 
 
 @dataclass(slots=True, eq=False)
@@ -169,6 +152,7 @@ class _TitleJob:
     stop: threading.Event = field(default_factory=threading.Event)
     session: str = ""
     retried: bool = False
+    request: str = ""
 
 
 STOP_KEPT_S = 60.0  # how long a stop for a request not seen yet waits for it
@@ -491,7 +475,8 @@ class ChatService:
                 infer = idle and left > 0 and not job.stop.is_set()
                 self._current_title = job
             try:
-                self._name_chat(job, infer=infer)
+                with title_labels(job.request, job.chats.file.parent.name):
+                    self._name_chat(job, infer=infer)
             finally:
                 with self._turn:
                     self._current_title = None
@@ -791,22 +776,29 @@ class ChatService:
     def _drive(self, job: _Job, request: _Request) -> None:
         """Run the request to its end on its own thread, whoever follows it.
 
-        Once its model turn is let go, the chat's queue may start its next message (`_go_on`)
-        while this reply's last sentences are still spoken.
+        Once its model turn is let go, the chat's queue may go on while it is still spoken.
         """
+        with run_labels(job.run, str(job.meta.get("session", ""))):
+            self._drive_labelled(job, request)
+        stratalog.move_when_full()
+
+    def _drive_labelled(self, job: _Job, request: _Request) -> None:
         speaking: threading.Thread | None = None
+        began, before = time.perf_counter(), self._last.get(job.run.profile)
         try:
             speaking = self._answer_run(job, request)
         except ChatStoppedError:
             job.run.emit("stopped")
-        except sqlite3.Error:
-            LOG.error("Could not read or update a chat database.")  # ruff: ignore[logging-error-instead-of-exception] - paths are private
+        except sqlite3.Error as exc:
+            run_failed(job.run, exc)
             job.run.emit("error", error="Could not save this reply. Try again.")
-        except Exception:
-            LOG.exception("A web chat run failed.")
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - logged and told
+            run_failed(job.run, exc)
             job.run.emit("error", error=MAINTENANCE)
         finally:
             job.ticket.release_run()
+            last = self._last.get(job.run.profile)  # an earlier message's, if this one kept none
+            run_ended(job.run, began, None if last is before else last, cut=job.ticket.cut)
             self._go_on(job, request)
             if speaking is not None:
                 speaking.join()
@@ -861,6 +853,7 @@ class ChatService:
             after = elapsed if isinstance(elapsed, int | float) else time.time() - run.started_at
             run.emit("resumed", after_s=round(float(after)))
         with self.seated(ticket, waiting) as waited:  # the turn is let go before its speech ends
+            run_started(waited, len(request.images), request.queued, request.resume is not None)
             if request.queued and self.queue_refusal is not None:
                 refused = self.queue_refusal(
                     run.profile, ticket.session, meta.get("web_owner") is True
@@ -1141,7 +1134,8 @@ class ChatService:
                 **extra,
             )
             if until:
-                self._queue_title(_TitleJob(chats, key, until, display_words, reply))
+                named = _TitleJob(chats, key, until, display_words, reply, request=web_turn.run_id)
+                self._queue_title(named)
             speaking = stream_speaker.finish_later(reply) if stream_speaker else None
         finally:
             _let_play(stream_speaker, speaking)
@@ -1307,9 +1301,11 @@ class ChatService:
             )
         except ChatStoppedError, ModelCancelledError:
             return _STOPPED
-        except WorkspaceError, OSError:
+        except (WorkspaceError, OSError) as exc:
+            self._failed(ticket, exc)
             send("error", error="This profile's isolated workspace is unavailable.")
-        except ModelError:
+        except ModelError as exc:
+            self._failed(ticket, exc)
             send("error", error=MAINTENANCE)
         finally:
             timings["reply_s"] = round(self.clock() - began, 2)
@@ -1318,6 +1314,10 @@ class ChatService:
                 timings["tps"] = round(float(tps), 1)
             self._last[chats.file.parent.name] = timings
         return None
+
+    def _failed(self, ticket: _Ticket | None, exc: Exception) -> None:
+        job = self._runs.get(ticket.profile) if ticket is not None else None
+        run_failed(job.run if job is not None else None, exc)
 
     def _ready(self, cancelled: Callable[[], bool], send: Callable[..., None]) -> None:
         """Wait while the model server is down or still loading, telling the browser so.

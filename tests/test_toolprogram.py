@@ -4,9 +4,6 @@ A small script stands in for the program, so nothing here needs it built. What t
 does is tested in `host-rs`, and with the web tools' own tests through `rust_web_plugin`.
 """
 
-import json
-import sys
-import textwrap
 import threading
 import time
 from datetime import UTC, datetime
@@ -15,7 +12,9 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
+from scripted_program import VERSION, scripts
 
+from jarvis import logfiles, logline
 from jarvis.config import Config, ToolsConfig, WeatherConfig
 from jarvis.operations import OperationError
 from jarvis.web.page import READ_LIMIT_S, REFUSED_EARLIER, PageError, PageReader
@@ -44,73 +43,15 @@ if TYPE_CHECKING:
     import socket
     from collections.abc import Callable, Iterator
 
+    from scripted_program import Make, Scripted
+
 U = "http://public.example/"
-_HEAD = f"""#!{sys.executable} -IS
-import json, os, socket, sys, time
-if sys.argv[1:] == ["--version"]:
-    print(VERSION)
-    sys.exit()
-with open(LOG, "a") as log:
-    log.write("started\\n")
-link = socket.socket(fileno=0)
-lines = link.makefile("r")
-def say(**said): link.sendall((json.dumps(said) + "\\n").encode())
-def hear():
-    line = lines.readline()
-    if not line: sys.exit()
-    with open(LOG, "a") as log: log.write(line)
-    return json.loads(line)
-hello = hear()
-say(type="hello", version={PROTOCOL}, program="test")
-def answer(call, **result):
-    say(type="tool_result", request=call["request"], id=call["id"], result=result)
-"""
-_VERSION = f"{NAME} 0 protocol {PROTOCOL}"
-
-
-class _Program:
-    """A script in the program's place, and what it was told."""
-
-    def __init__(self, folder: Path, body: str, version: str = _VERSION) -> None:
-        super().__init__()
-        self._log = folder / "said"
-        self.path = folder / NAME
-        head = _HEAD.replace("VERSION", repr(version)).replace("LOG", repr(str(self._log)))
-        self.path.write_text(head + textwrap.dedent(body), encoding="utf-8")
-        self.path.chmod(0o700)
-        self.link = ToolProgram(self.path)
-
-    @property
-    def starts(self) -> int:
-        return self._lines().count("started")
-
-    @property
-    def told(self) -> list[dict[str, Any]]:
-        return [json.loads(line) for line in self._lines() if line != "started"]
-
-    def _lines(self) -> list[str]:
-        return self._log.read_text(encoding="utf-8").splitlines() if self._log.exists() else []
-
-
-type _Make = Callable[..., _Program]
 
 
 @pytest.fixture
-def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Make]:
-    monkeypatch.setattr(
-        hostprogram, "END_S", 1.0
-    )  # some of the scripts end only when they are killed
-    made: list[_Program] = []
-
-    def make(body: str, version: str = _VERSION) -> _Program:
-        folder = tmp_path / str(len(made))
-        folder.mkdir()
-        made.append(_Program(folder, body, version))
-        return made[-1]
-
-    yield make
-    for one in made:
-        one.link.close()
+def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Make]:
+    with scripts(tmp_path, monkeypatch) as make:
+        yield make
 
 
 _CRASH = "hear()\n"  # and the script ends without an answer
@@ -157,23 +98,26 @@ def _ask(
 # --- the program ----------------------------------------------------------------------------------
 
 
-def test_a_call_is_answered_and_the_program_starts_once(program: _Make) -> None:
+def test_a_call_is_answered_and_the_program_starts_once(program: Make) -> None:
     script = program(
         "while True:\n    call = hear()\n    answer(call, ok=True, name=call['name'])\n"
     )
 
     assert _ask(script.link, "one") == {"ok": True, "name": "one"}
-    assert _ask(script.link, "two", setting={"b": 2}) == {"ok": True, "name": "two"}
+    with logfiles.request_labels(channel="web", source="typed", request="0f3c5a7e"):
+        assert _ask(script.link, "two", setting={"b": 2}) == {"ok": True, "name": "two"}
     assert script.starts == 1
-    hello, _, second = script.told
+    hello, first, second = script.told
     assert hello["versions"] == [PROTOCOL]
+    assert hello["log_level"] in logline.LEVELS
+    assert (first["request"], second["request"]) == ("", "0f3c5a7e")  # for its log lines
     assert Path(hello["certificates"]).is_file()
     assert second["args"] == {"a": 1}
     assert (second["session"], second["setting"]) == ("s", {"b": 2})
 
 
 def test_the_program_gets_nothing_of_this_process(
-    program: _Make, monkeypatch: pytest.MonkeyPatch
+    program: Make, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
     monkeypatch.setenv("JARVIS_TEST_SECRET", "x")
@@ -192,7 +136,7 @@ def test_the_program_gets_nothing_of_this_process(
 
 
 def test_a_conversation_that_ends_while_the_program_starts_does_not_block_it(
-    program: _Make, monkeypatch: pytest.MonkeyPatch
+    program: Make, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Its last object may be collected at any moment, in the thread that is starting the program.
     script = program(_CRASH)
@@ -212,7 +156,7 @@ def test_a_conversation_that_ends_while_the_program_starts_does_not_block_it(
     assert script.starts == 2
 
 
-def test_calls_side_by_side_each_get_their_own_answer(program: _Make) -> None:
+def test_calls_side_by_side_each_get_their_own_answer(program: Make) -> None:
     script = program(
         "one, two = hear(), hear()\n"
         "answer(two, name=two['name'])\nanswer(one, name=one['name'])\nhear()\n"
@@ -231,7 +175,7 @@ def test_calls_side_by_side_each_get_their_own_answer(program: _Make) -> None:
 
 
 def test_a_missing_program_and_one_of_another_version_are_named(
-    program: _Make, tmp_path: Path
+    program: Make, tmp_path: Path
 ) -> None:
     assert "no program" in problem(tmp_path / "nothing")
     old = program(_SILENT, version=f"{NAME} 0 protocol {PROTOCOL + 1}")
@@ -249,7 +193,7 @@ def test_a_missing_program_and_one_of_another_version_are_named(
 
 
 def test_a_program_that_crashes_is_started_again_until_it_does_so_too_often(
-    program: _Make,
+    program: Make,
 ) -> None:
     script = program(_CRASH)
 
@@ -259,7 +203,7 @@ def test_a_program_that_crashes_is_started_again_until_it_does_so_too_often(
     assert script.starts == CRASHES
 
 
-def test_every_call_that_waits_learns_of_a_crash(program: _Make) -> None:
+def test_every_call_that_waits_learns_of_a_crash(program: Make) -> None:
     script = program("hear(); hear()\n")
     said: list[object] = []
     calls = [
@@ -276,7 +220,7 @@ def test_every_call_that_waits_learns_of_a_crash(program: _Make) -> None:
     assert time.monotonic() - started < 10
 
 
-def test_a_call_past_its_time_is_cancelled_and_not_asked_for_again(program: _Make) -> None:
+def test_a_call_past_its_time_is_cancelled_and_not_asked_for_again(program: Make) -> None:
     script = program(_SILENT)
 
     with pytest.raises(TimeoutError):
@@ -289,7 +233,7 @@ def test_a_call_past_its_time_is_cancelled_and_not_asked_for_again(program: _Mak
     assert cancel == {"type": "cancel", "id": call["id"]}
 
 
-def test_a_program_that_hangs_is_replaced(program: _Make) -> None:
+def test_a_program_that_hangs_is_replaced(program: Make) -> None:
     script = program(
         "said = os.path.join(os.path.dirname(sys.argv[0]), 'said')\n"
         "if open(said).read().count('started') > 1: answer(hear(), ok=True)\n"
@@ -304,7 +248,7 @@ def test_a_program_that_hangs_is_replaced(program: _Make) -> None:
 
 
 def test_a_program_that_stopped_reading_blocks_no_call(
-    program: _Make, monkeypatch: pytest.MonkeyPatch
+    program: Make, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(toolprogram, "SEND_S", 0.2)
     script = program("while True: time.sleep(9)\n")
@@ -316,7 +260,25 @@ def test_a_program_that_stopped_reading_blocks_no_call(
     assert script.starts == 2  # each time a new one
 
 
-def test_a_line_longer_than_the_program_reads_is_not_sent(program: _Make) -> None:
+def test_closing_leaves_no_program_behind(
+    program: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(toolprogram, "SEND_S", 0.2)
+    script = program(f"""
+        with open({str(tmp_path / "pids")!r}, "a") as pids: pids.write(f"{{os.getpid()}} ")
+        while True: time.sleep(9)
+    """)
+    for _ in range(2):  # neither reads nor ends, so each is given up for the next
+        assert script.link.call("x", {"a": "x" * 250_000}, session="s", within=5.0) is None
+
+    script.link.close()
+
+    pids = (tmp_path / "pids").read_text(encoding="utf-8").split()
+    assert len(pids) == 2
+    assert not [pid for pid in pids if Path(f"/proc/{pid}").exists()]
+
+
+def test_a_line_longer_than_the_program_reads_is_not_sent(program: Make) -> None:
     script = program("while True: answer(hear(), ok=True)\n")
     address = U + "\N{SMILING FACE WITH OPEN MOUTH}" * 65_514  # which `check_url` takes
 
@@ -326,7 +288,7 @@ def test_a_line_longer_than_the_program_reads_is_not_sent(program: _Make) -> Non
     assert script.starts == 1
 
 
-def test_an_unreadable_answer_ends_the_program(program: _Make) -> None:
+def test_an_unreadable_answer_ends_the_program(program: Make) -> None:
     script = program("hear()\nlink.sendall(b'what\\n')\nhear()\n")
 
     assert _ask(script.link) == {}
@@ -335,7 +297,7 @@ def test_an_unreadable_answer_ends_the_program(program: _Make) -> None:
 # --- the web tools when it fails ------------------------------------------------------------------
 
 
-def _pages(script: _Program, web: _Web, clock: Callable[[], float] = time.monotonic) -> RustPages:
+def _pages(script: Scripted, web: _Web, clock: Callable[[], float] = time.monotonic) -> RustPages:
     return RustPages(RustTools(script.link), web.client, clock=clock)
 
 
@@ -348,14 +310,14 @@ def _redirects(*to: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def test_python_reads_a_page_the_program_crashed_on(program: _Make) -> None:
+def test_python_reads_a_page_the_program_crashed_on(program: Make) -> None:
     web = _Web(start=_text("hello"))
 
     assert _pages(program(_CRASH), web).read(U).text == "hello"
     assert web.asked == [U]
 
 
-def test_python_goes_on_from_the_last_redirect(program: _Make) -> None:
+def test_python_goes_on_from_the_last_redirect(program: Make) -> None:
     web = _Web(three=_text("hello"))
     script = program(_redirects(U + "two", U + "three"))
 
@@ -365,7 +327,7 @@ def test_python_goes_on_from_the_last_redirect(program: _Make) -> None:
     assert web.asked == [U + "three"]
 
 
-def test_python_follows_only_the_redirects_that_are_left(program: _Make) -> None:
+def test_python_follows_only_the_redirects_that_are_left(program: Make) -> None:
     web = _Web(**{str(n): _to(f"/{n + 1}") for n in range(20)})
     script = program(_redirects(U + "a", U + "b", U + "0"))
 
@@ -375,7 +337,7 @@ def test_python_follows_only_the_redirects_that_are_left(program: _Make) -> None
     assert web.asked == [U + "0", U + "1", U + "2"]  # six addresses in all, as ever
 
 
-def test_python_has_only_the_time_that_is_left(program: _Make) -> None:
+def test_python_has_only_the_time_that_is_left(program: Make) -> None:
     web = _Web(start=_text("hello"))
     times = iter([0.0])
     pages = _pages(program(_CRASH), web, clock=lambda: next(times, READ_LIMIT_S + 1))
@@ -386,7 +348,7 @@ def test_python_has_only_the_time_that_is_left(program: _Make) -> None:
     assert web.asked == []
 
 
-def test_an_address_the_program_refused_is_not_tried_again(program: _Make) -> None:
+def test_an_address_the_program_refused_is_not_tried_again(program: Make) -> None:
     web = _Web(start=_text("the router's page"))
     script = program(
         "answer(hear(), ok=False, text=\"that site can't be reached from here\", status=0, url='',"
@@ -400,7 +362,7 @@ def test_an_address_the_program_refused_is_not_tried_again(program: _Make) -> No
 
 
 def test_a_redirect_that_was_refused_is_final_whatever_becomes_of_the_program(
-    program: _Make,
+    program: Make,
 ) -> None:
     web = _Web(there=_text("hello"))
     refused = U + "there"
@@ -413,7 +375,7 @@ def test_a_redirect_that_was_refused_is_final_whatever_becomes_of_the_program(
 
 
 @pytest.mark.parametrize("url", ["http://public.example:8080/", "file:///etc/passwd"])
-def test_a_redirect_that_may_not_be_opened_is_refused_here_too(program: _Make, url: str) -> None:
+def test_a_redirect_that_may_not_be_opened_is_refused_here_too(program: Make, url: str) -> None:
     web = _Web()
     script = program(_redirects(url))
 
@@ -425,7 +387,7 @@ def test_a_redirect_that_may_not_be_opened_is_refused_here_too(program: _Make, u
 
 
 def test_a_page_with_encryption_the_program_does_not_know_is_read_by_python(
-    program: _Make,
+    program: Make,
 ) -> None:
     web = _Web(start=_text("old but public"))
     script = program(
@@ -435,7 +397,7 @@ def test_a_page_with_encryption_the_program_does_not_know_is_read_by_python(
     assert _pages(script, web).read(U).text == "old but public"
 
 
-def _archive(script: _Program, web: _Web) -> tuple[RustArchive, list[float], list[float]]:
+def _archive(script: Scripted, web: _Web) -> tuple[RustArchive, list[float], list[float]]:
     """Return the archive on a clock that only its own waits move, and those waits."""
     now, waits = [1000.0], list[float]()
 
@@ -449,7 +411,7 @@ def _archive(script: _Program, web: _Web) -> tuple[RustArchive, list[float], lis
     return archive, now, waits
 
 
-def test_python_keeps_the_archives_pace_after_a_crash(program: _Make) -> None:
+def test_python_keeps_the_archives_pace_after_a_crash(program: Make) -> None:
     web = _Web()
     archive, _, waits = _archive(program(_CRASH), web)
 
@@ -460,7 +422,7 @@ def test_python_keeps_the_archives_pace_after_a_crash(program: _Make) -> None:
     assert len(web.asked) == 1
 
 
-def test_a_program_that_never_ran_holds_nothing_back(program: _Make) -> None:
+def test_a_program_that_never_ran_holds_nothing_back(program: Make) -> None:
     web = _Web()
     script = program(_CRASH)
     script.path.unlink()
@@ -476,7 +438,7 @@ def test_a_program_that_never_ran_holds_nothing_back(program: _Make) -> None:
 
 @pytest.mark.parametrize("name", ["search", "weather", "reddit"])
 def test_a_crash_after_a_while_is_a_failed_call(
-    program: _Make, monkeypatch: pytest.MonkeyPatch, name: str
+    program: Make, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     # Python would begin again with all of its own time, on top of what the program took.
     monkeypatch.setattr("jarvis_host.web.rustclients.AGAIN_S", 0.2)
@@ -503,7 +465,7 @@ def test_a_crash_after_a_while_is_a_failed_call(
 
 
 def test_a_failed_search_still_says_which_engines_answered(
-    program: _Make, caplog: pytest.LogCaptureFixture
+    program: Make, caplog: pytest.LogCaptureFixture
 ) -> None:
     script = program(
         "answer(hear(), ok=False, text='refused', origin='web',"
@@ -516,7 +478,7 @@ def test_a_failed_search_still_says_which_engines_answered(
     assert "did not answer one" in caplog.text
 
 
-def test_python_leaves_a_busy_archive_alone_after_a_crash(program: _Make) -> None:
+def test_python_leaves_a_busy_archive_alone_after_a_crash(program: Make) -> None:
     web = _Web()
     script = program(
         "answer(hear(), ok=False, text='busy', busy=20.0, left=20.0, why='', pause=0.5)\nhear()\n"
@@ -535,7 +497,7 @@ def test_python_leaves_a_busy_archive_alone_after_a_crash(program: _Make) -> Non
     assert len(web.asked) == 1
 
 
-def test_the_program_is_told_what_python_knows_of_the_archive(program: _Make) -> None:
+def test_the_program_is_told_what_python_knows_of_the_archive(program: Make) -> None:
     script = program(
         "answer(hear(), ok=False, text='down', busy=None, left=12.0, why='down', pause=0.4)\n"
         "answer(hear(), ok=True, found=[], pause=0.5)\nhear()\n"
@@ -553,7 +515,7 @@ def test_the_program_is_told_what_python_knows_of_the_archive(program: _Make) ->
     assert second["pause"] == pytest.approx(0.4)
 
 
-def test_a_thread_read_before_a_crash_is_not_asked_for_again(program: _Make) -> None:
+def test_a_thread_read_before_a_crash_is_not_asked_for_again(program: Make) -> None:
     web = _Web()
     comment = {"score": 3, "body": "good"}
     script = program(f"answer(hear(), ok=True, found=[{comment}], pause=0.5)\n")
@@ -567,7 +529,7 @@ def test_a_thread_read_before_a_crash_is_not_asked_for_again(program: _Make) -> 
 
 
 def test_a_silent_program_is_a_failed_call_and_nothing_is_asked_twice(
-    program: _Make, monkeypatch: pytest.MonkeyPatch
+    program: Make, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for name in ("_SEARCH_S", "_SERVICE_S"):
         monkeypatch.setattr(f"jarvis_host.web.rustclients.{name}", 0.2)
@@ -589,7 +551,7 @@ def test_a_silent_program_is_a_failed_call_and_nothing_is_asked_twice(
 
 
 def test_a_conversation_has_its_own_session_and_is_forgotten_with_its_clients(
-    program: _Make,
+    program: Make,
 ) -> None:
     script = program("while True:\n    call = hear()\n    if 'id' in call: answer(call, ok=True)\n")
     one, two = RustTools(script.link), RustTools(script.link)
@@ -605,7 +567,7 @@ def test_a_conversation_has_its_own_session_and_is_forgotten_with_its_clients(
     assert {"type": "forget", "session": second} not in script.told
 
 
-def test_cookies_go_with_the_conversation(program: _Make) -> None:
+def test_cookies_go_with_the_conversation(program: Make) -> None:
     web = _Web(start=httpx.Response(200, headers={"set-cookie": "a=b", "content-type": "x/y"}))
     script = program(
         "while True:\n    call = hear()\n"
@@ -624,7 +586,7 @@ def test_cookies_go_with_the_conversation(program: _Make) -> None:
     assert script.told[-1] == {"type": "forget", "session": script.told[1]["session"]}
 
 
-def test_what_is_told_of_the_owners_settings_is_what_the_tool_needs(program: _Make) -> None:
+def test_what_is_told_of_the_owners_settings_is_what_the_tool_needs(program: Make) -> None:
     script = program("answer(hear(), ok=True, text='Sunny.', spoken=None, note=None)\n")
     config = Config(weather=WeatherConfig(place="Berlin"))
     now = datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
@@ -655,7 +617,7 @@ def test_the_program_is_the_default_and_python_alone_is_chosen_by_name(tmp_path:
         pages=PageReader(http),
     )
     assert Config().tools.web == "rust"
-    alone = Config(tools=ToolsConfig(web="python"))
+    alone = Config(tools=ToolsConfig(web="python", spotify="python"))
     assert chosen_clients(alone, python) is python
     config = Config(tools=ToolsConfig(program=str(tmp_path / "mine")))
 
@@ -669,11 +631,17 @@ def test_the_program_is_the_default_and_python_alone_is_chosen_by_name(tmp_path:
     assert toolprogram.chosen(ToolsConfig()) == toolprogram.BUILT
 
 
-def test_the_doctor_says_whether_the_chosen_program_can_be_used(program: _Make) -> None:
+def test_the_doctor_says_whether_the_chosen_program_can_be_used(program: Make) -> None:
     script = program(_SILENT)
-    config = Config(tools=ToolsConfig(web="rust", program=str(script.path)))
+    config = Config(tools=ToolsConfig(web="rust", spotify="python", program=str(script.path)))
 
-    assert doctor.tools_program_check(config) == ([(True, "the web tools' Rust program", "")], [])
+    assert doctor.tools_program_check(config) == (
+        [(True, "the Rust program for web tools", "")],
+        [],
+    )
+    both = Config(tools=ToolsConfig(web="rust", spotify="rust", program=str(script.path)))
+    (((_, what, _),), _) = doctor.tools_program_check(both)
+    assert what == "the Rust program for web tools and Spotify"
     script.path.write_text("not a program", encoding="utf-8")
     ((ok, what, fix),), _ = doctor.tools_program_check(config)
     assert not ok
@@ -683,16 +651,16 @@ def test_the_doctor_says_whether_the_chosen_program_can_be_used(program: _Make) 
     checks, (note,) = doctor.tools_program_check(config)
     assert not checks
     assert "there is no program at" in note
-    alone = Config(tools=ToolsConfig(web="python"))
+    alone = Config(tools=ToolsConfig(web="python", spotify="python"))
     assert doctor.tools_program_check(alone) == ([], [])
 
 
 def test_a_program_that_was_given_up_is_used_once_it_is_built_again(
-    program: _Make, caplog: pytest.LogCaptureFixture
+    program: Make, caplog: pytest.LogCaptureFixture
 ) -> None:
     script = program("while True:\n    call = hear()\n    answer(call, ok=True)\n")
     good = script.path.read_text(encoding="utf-8")
-    script.path.write_text(good.replace(_VERSION, f"{NAME} 0 protocol 0"), encoding="utf-8")
+    script.path.write_text(good.replace(VERSION, f"{NAME} 0 protocol 0"), encoding="utf-8")
 
     assert script.link.call("x", {}, session="s", within=5.0) is None
     assert script.link.call("x", {}, session="s", within=5.0) is None
@@ -700,6 +668,7 @@ def test_a_program_that_was_given_up_is_used_once_it_is_built_again(
 
     assert script.link.call("x", {}, session="s", within=5.0) == {"ok": True}
     assert len([said for said in caplog.messages if "is not used until" in said]) == 1
+    assert str(script.path) not in caplog.text
 
 
 def test_the_program_is_named_by_a_whole_path() -> None:

@@ -114,7 +114,7 @@ class VoiceScreens(VoiceDue):
                     screens.lines[:0] = lines
                 return False
             for said, written in lines:
-                self._serve(functools.partial(self._announce, said, written))
+                self._serve(functools.partial(self._announce, said, written), "job")
         self._mic.drain()
         self._wake.reset()
         return True

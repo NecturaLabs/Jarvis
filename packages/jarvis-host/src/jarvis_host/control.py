@@ -726,12 +726,12 @@ class ControlServer:
         conn.settimeout(TIMEOUT_S)  # the reply, or a stream's writes, to a client that stalls
         command = _command(line)
         if command == SUBSCRIBE:
-            if (asked := _subscriber_profile(line)) not in {None, paths.profile()}:
+            if _subscriber_profile(line) not in {None, paths.profile()}:
                 # A window or an ACP session of the other profile (ADR 0043): its reminders
                 # are not this one's, and this one's are not for it.
                 refusal = {"ok": False, "error": f"this Jarvis runs in the {paths.profile()}"}
                 conn.sendall(json.dumps(refusal).encode() + b"\n")
-                log.info("refused a subscriber of the %s profile", asked)
+                log.info("refused a subscriber of another profile")
                 return
             self._stream(conn, _after(line), status=_wants_status(line))
             return

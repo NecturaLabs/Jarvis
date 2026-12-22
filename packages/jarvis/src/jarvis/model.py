@@ -16,11 +16,12 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from jarvis import statusbell
+from jarvis import logfiles, statusbell
 from jarvis.addresses import private_endpoint
 from jarvis.config import STRATA_CONTEXT_MAX, STRATA_CONTEXT_MIN
 from jarvis.efforts import Routing
 from jarvis.jsonutil import obj, objs, unbroken_json
+from jarvis.steplog import ModelCall
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Mapping
@@ -945,7 +946,13 @@ class StrataModel:
         limit = self.config.request_timeout_s + load_s
         if timeout_s is not None:
             limit = min(limit, timeout_s)
-        answer = self._complete(body, self.clock() + limit, on_delta, cancelled)
+        call = ModelCall()
+        try:
+            answer = self._complete(body, self.clock() + limit, call.hearing(on_delta), cancelled)
+        except BaseException as exc:
+            call.failed(exc, "stopped" if isinstance(exc, ModelCancelledError) else "failed")
+            raise
+        call.ended(answer)
         if self.on_answer is not None:
             self.on_answer(answer)
         return answer
@@ -1022,7 +1029,9 @@ class StrataModel:
                 ended.set()
                 out.put(("done", answer))
 
-        threading.Thread(target=run, name="jarvis-model-call", daemon=True).start()
+        threading.Thread(
+            target=logfiles.carrying(run), name="jarvis-model-call", daemon=True
+        ).start()
         try:
             return self._awaited(out, deadline, on_delta, cancelled)
         finally:

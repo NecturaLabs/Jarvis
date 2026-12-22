@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import logging
 import select
 import socket
 import threading
@@ -23,17 +24,23 @@ from wsproto.events import CloseConnection, Request, TextMessage
 
 from jarvis import config
 from jarvis.client.research import ROUTES
-from jarvis.config import Config, ModelConfig, ToolsConfig
+from jarvis.config import Config, ModelConfig, SpotifyConfig, ToolsConfig
 from jarvis.config_testers import TierLimits
 from jarvis.efforts import Routing
 from jarvis.model import StrataModel
+from jarvis.secretfile import write_private
 from jarvis.web.page import Page, PageReader
+from jarvis_host.spotify.api import SpotifyApi
+from jarvis_host.spotify.auth import TokenStore
+from jarvis_host.spotify.ops import SpotifyOps
+from jarvis_host.spotify.rustspotify import spotify_ops
 from jarvis_host.web.arctic import ArcticShift, Comment, Post, RedditBusyError
 from jarvis_host.web.searxng import Hit, Searched, Searxng
 from jarvis_host.webchat import gateway_research, gateway_socket, listen
 from jarvis_host.webchat import gateway_spotify as music
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.chaterrors import ChatBusyError
 from jarvis_host.webchat.devices import DeviceStore, Tokens
 from jarvis_host.webchat.gateway import COMPLETIONS, MAX_CALL_BODY, MODELS, USAGE, Gateway
 from jarvis_host.webchat.gateway_research import ResearchGateway
@@ -327,6 +334,27 @@ def test_a_second_call_from_the_same_account_waits_its_turn(served: Served) -> N
     assert gateway.prepared({"messages": "nope"}) is None
 
 
+def test_a_call_the_line_has_no_room_for_is_logged_as_refused(
+    served: Served, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def full(*_args: object) -> None:
+        raise ChatBusyError
+
+    monkeypatch.setattr(type(served.site.chat), "claim", full)
+    with caplog.at_level(logging.INFO), served.cli() as cli:
+        body = {"messages": [{"role": "user", "content": "hi"}]}
+        assert cli.post(COMPLETIONS, json=body).status_code == 503
+        assert wait_until(lambda: any(r.msg == "A web request ended" for r in caplog.records))
+    fields = [r.__dict__.get("fields") for r in caplog.records if r.msg.startswith("A computer's")]
+    assert [found and found["outcome"] for found in fields] == ["refused"]
+    routes = [
+        found["route"]
+        for r in caplog.records
+        if (found := r.__dict__.get("fields")) and "route" in found
+    ]
+    assert routes == [COMPLETIONS]
+
+
 def test_upstream_errors_say_nothing_of_the_owners_server(served: Served) -> None:
     served.strata.fail = 401  # say the owner's key is wrong: no computer must hear that
     with served.cli() as cli:
@@ -404,7 +432,7 @@ def test_device_spotify_consent_is_single_use_and_bound_to_its_profile(
     assert music.start_cli_oauth(link, ticket, callback) is None
     saved: list[Path] = []
 
-    def save(_client: str, path: Path, _callback: str, _code: str, _verifier: str) -> None:
+    def save(_tools: ToolsConfig, _client: str, path: Path, **_: str) -> None:
         saved.append(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("fixture", encoding="utf-8")
@@ -432,6 +460,93 @@ def test_device_spotify_consent_is_single_use_and_bound_to_its_profile(
     assert post(music.DISCONNECT_ROUTE).status == 200
     assert not saved[0].exists()
     assert status() == {"configured": True, "linked": False}
+
+
+@pytest.mark.parametrize("side", ["python", "rust"])
+def test_testers_spotify_goes_the_way_the_owners_settings_say(
+    served: Served, monkeypatch: pytest.MonkeyPatch, side: Literal["python", "rust"]
+) -> None:
+    tools = ToolsConfig(spotify=side, program=str(served.site.root / "missing"))
+    link = SpotifyLink("client", served.store, tools)
+    gateway = music.SpotifyGateway(served.site.computers(), served.site.root, link, served.origin)
+    file = spotify_path(served.site.root / "profiles" / served.profile)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("fixture", encoding="utf-8")
+    asked: list[tuple[Path, ToolsConfig]] = []
+
+    def ops(client: str, path: Path, settings: SpotifyConfig, tools: ToolsConfig) -> SpotifyOps:
+        asked.append((path, tools))
+        return spotify_ops(client, path, settings, tools)
+
+    monkeypatch.setattr(music, "spotify_ops", ops)
+    headers = Message()
+    headers["Authorization"] = f"Bearer {served.access}"
+    body = b'{"op":"unknown"}'
+
+    said = gateway.serve_post(headers, music.ACTION_ROUTE, lambda _: body, lambda _: "ok")
+
+    assert said.status == 400
+    assert asked == [(file, tools)]
+
+
+def test_the_later_of_two_limits_holds_a_testers_spotify(tmp_path: Path, served: Served) -> None:
+    link = SpotifyLink("client", served.store)
+
+    assert link.held(tmp_path) is None
+    link.hold(tmp_path, 3600, quota=True)
+    link.hold(tmp_path, 2, quota=False)  # a request that was on its way when the first was told
+
+    held = link.held(tmp_path)
+    assert held is not None
+    assert 3590 < held[0] <= 3600
+    assert held[1]
+    assert link.held(tmp_path / "another") is None
+
+
+def test_a_testers_spotify_waits_as_spotify_asked_and_its_words_are_marked(
+    served: Served, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    link = SpotifyLink("client", served.store)
+    gateway = music.SpotifyGateway(served.site.computers(), served.site.root, link, served.origin)
+    file = spotify_path(served.site.root / "profiles" / served.profile)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("fixture", encoding="utf-8")
+    write_private(
+        tmp_path / "token.json",
+        json.dumps({"access_token": "a", "refresh_token": "r", "expires_at": 1e11}),
+    )
+    answers = [
+        httpx.Response(403, json={"error": {"status": 403, "message": "Premium required"}}),
+        httpx.Response(429, headers={"Retry-After": "600"}),
+    ]
+
+    def ops(*_: object) -> SpotifyOps:
+        # A new one for each request, as the gateway makes them.
+        client = httpx.Client(
+            base_url="https://spotify.example",
+            transport=httpx.MockTransport(lambda _: answers.pop(0)),
+        )
+        tokens = TokenStore("client", tmp_path / "token.json")
+        return SpotifyOps(SpotifyApi(tokens, client), SpotifyConfig())
+
+    monkeypatch.setattr(music, "spotify_ops", ops)
+    headers = Message()
+    headers["Authorization"] = f"Bearer {served.access}"
+
+    def ask() -> dict[str, Any]:
+        body = b'{"op":"spotify_now_playing","args":{}}'
+        said = gateway.serve_post(headers, music.ACTION_ROUTE, lambda _: body, lambda _: "ok")
+        assert said.body is not None
+        return said.body
+
+    refused, limited, held = ask(), ask(), ask()
+
+    assert (refused["ok"], refused["origin"]) == (False, "spotify")
+    assert "Premium required" in refused["text"]
+    assert limited["origin"] == held["origin"] == "tool_status"
+    assert "again in 10 minutes" in limited["text"]
+    assert "again in 10 minutes" in held["text"]
+    assert not answers  # nothing was sent while Spotify allowed nothing
 
 
 def test_cli_backend_research(served: Served, monkeypatch: pytest.MonkeyPatch) -> None:

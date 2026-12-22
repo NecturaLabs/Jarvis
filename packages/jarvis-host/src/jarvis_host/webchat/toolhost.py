@@ -36,7 +36,6 @@ from jarvis.model import ModelCancelledError, StrataModel
 from jarvis.operations import ArgumentError, Request, Result, request_scope, validate_args
 from jarvis.policy import Origin, Verdict, action_hash, decide
 from jarvis_host.app import build, files_boundary
-from jarvis_host.logsetup import setup_logging
 from jarvis_host.media import watch
 from jarvis_host.webchat import download, shell, worker
 from jarvis_host.webchat.proof import UNFINISHED, WRITERS, Proof
@@ -405,6 +404,7 @@ def _marked(request: Request, marks: Mapping[str, object]) -> None:
 def serve(emit: Callable[[dict[str, object]], None] = worker.emit) -> None:
     """Take the set-up and then calls, until the server's input ends."""
     first = json.loads(sys.stdin.readline())
+    worker.log_at(first.get("log_level"))
     clock = Clock()
     videos = VideoRelay()
     watch.RELAY = videos.watch
@@ -441,7 +441,7 @@ def serve(emit: Callable[[dict[str, object]], None] = worker.emit) -> None:
 
 def main() -> None:
     """Serve one request's tools, with a heartbeat, and log as the worker does."""
-    setup_logging("web", stderr="none")
+    worker.log_to_server("web-tools")
     beating = worker.start_heartbeat()
     with contextlib.suppress(BrokenPipeError):
         try:

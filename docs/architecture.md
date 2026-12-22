@@ -17,7 +17,6 @@
  │    ├─▶ web/openmeteo.py, web/arctic.py ──┼──────▶ Open-Meteo, Arctic Shift (HTTPS)
  │    ├─▶ web/page.py ─▶ web/guard.py ──────┼──────▶ public web pages only
  │    └─▶ web/browserops.py, web/browser.py│
- │         agent-browser, headless Chrome    │
  │           └─▶ web/proxy.py on loopback ───┼──────▶ public web pages only
  │    audit.py ─▶ audit.jsonl               │
  │ audio/    Speaker ─▶ pw-play             │
@@ -38,7 +37,7 @@ Paths are relative to either Python package.
   [`engine/`](../cli-rs/engine/README.md). [`process/`](../cli-rs/process/README.md) runs that for
   Jarvis Web if set ([0073](adr/0073-jarvis-web-on-the-rust-engine.md)).
 - [`host-rs/`](../host-rs/README.md) has `jarvis-web` for Jarvis Web's address
-  (ADR 0070) and `jarvis-tools` for the web tools
+  (ADR 0070) and `jarvis-tools` for web and Spotify tools
   (ADR 0072).
 - `client/` has the document tools: `document_tools.py`, `documents.py`, `document_create.py`,
   `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists a gateway's web lookups.
@@ -113,10 +112,10 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `spotify/ops.py` | `SpotifyOps`: the `spotify_*` operations. | Call Spotify but through `spotify/api.py`. |
-| `spotify/api.py` | The Web API client: retries and rate limits. | Replay a request of unknown outcome. |
+| `spotify/ops.py`, `rustspotify.py` | `SpotifyOps`, the `spotify_*` operations. | Call Spotify but by `api.py` or Rust. |
+| `spotify/api.py` | The Web API client: retries, limits. | Replay a request of unknown outcome. |
 | `spotify/auth.py` | The PKCE login on loopback and `TokenStore`. | Use a client secret; listen beyond `127.0.0.1`. |
-| `spotify/errors.py` | `SpotifyError` and friends, with their words' origin. | Mark Spotify's text trusted. |
+| `spotify/errors.py` | `SpotifyError` and friends, their words' origin. | Mark Spotify's text trusted. |
 
 ### The time, weather, web and Reddit
 
@@ -148,7 +147,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `toolswitch.py` | Each tool's on/off setting for `jarvisctl tools` and the chat. | Switch off how Jarvis answers. |
 | `cli/`: `start.py`, `entry.py`, `common.py`, `units.py`, `webchat_cmd.py`, `parser.py`, `setup.py`, `speechproc.py`, `doctor.py`, `lifecycle.py`, `settings.py`, `status.py`, `performance.py`, `frontends.py`, `run.py`, `speech.py`, `say.py`, `data.py`, `uninstall.py` | `jarvisctl` and the wiring. | Logic tests need elsewhere. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
-| `logsetup.py`, `logview.py`, `logfiles.py` | Log setup; the journal view; JSON logs, 3 days. | Read the journal; run a timer. |
+| `logsetup.py`, `logview.py`, `logfiles.py`, `logline.py`, `logread.py`, `childlog.py`, `stratalog.py`, `steplog.py` | Logs. | Hold words. |
 | `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |
 | `services.py` | The Strata profile and the user units, written. | Write a control character or relative path into a unit. |
 | `install.sh` and `tools/get_models.py` | The installer and verified model downloader. | Run a package manager; replace a user's model. |
@@ -231,7 +230,7 @@ See [Support, threads and state](reference/support-and-state.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `paths.py` | XDG paths. | |
-| `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `writes.py`, `auth.py`, `chat.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
+| `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `writes.py`, `auth.py`, `chat.py`, `chaterrors.py`, `weblog.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
 | `webchat/`: `sandbox.py`, `worker.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `outside_host.py`, `seccomp.py`, `usrview.py`, `profile.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `wire.py` | Isolated workers | |
 | `webchat/`: `engine.py`, `engine_sandbox.py`, `engine_network.py`, `engine_model.py`, `engine_turn.py`, `engine_chat.py`, `engine_scope.py`, `engine_tools.py`, `engine_receipts.py`, `toolhost.py` | Rust, ADR 0073 | |
 | `webchat/`: `speech.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, images, health | |

@@ -205,8 +205,8 @@ def _control(program: str, args: Sequence[str], who: str) -> str:
         raise AudioError(msg) from exc
     if done.returncode != 0:
         said = done.stderr.strip()
-        log.warning("%s refused a command: %s", who, said[:200] or done.returncode)
-        # The program's own words stay in the log; `playerctl` finding no player is told apart.
+        log.warning("%s refused a command: exit %s", who, done.returncode)
+        # `playerctl` finding no player is told apart; its other words may name what plays.
         msg = NO_PLAYERS if NO_PLAYERS in said else f"{who} refused that"
         raise AudioError(msg)
     return done.stdout

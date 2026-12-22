@@ -23,6 +23,7 @@ from jarvis.agent.content import ON_THE_PC_VALUES
 from jarvis.agent.hooks import CallShown, Progress, with_digests
 from jarvis.agent.longrun import heard_again, heard_row, take_in
 from jarvis.jsonutil import obj, objs
+from jarvis.logfiles import carrying
 from jarvis.memory import PRIVATE_ORIGINS, origin_name
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.operations import (
@@ -34,11 +35,12 @@ from jarvis.operations import (
     Heard,
 )
 from jarvis.policy import Origin
+from jarvis.steplog import ENGINE
 from jarvis_host.activity import progress_parts
 from jarvis_host.webchat.engine_chat import kept_summary, kept_turn
 from jarvis_host.webchat.engine_model import Call, ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_receipts import Receipts
-from jarvis_host.webchat.engine_scope import WORKSPACE
+from jarvis_host.webchat.engine_scope import ACTION_LIMIT, WORKSPACE
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.steps import CATEGORIES, COMPACTING, OperationSteps
 from jarvis_host.webchat.turn_memory import clean_turn_memory
@@ -51,6 +53,7 @@ if TYPE_CHECKING:
 
     from jarvis.audit import AuditLog
     from jarvis.operations import Request
+    from jarvis.ratelimit import ActionRate
     from jarvis.transcript import Transcript
     from jarvis_host.webchat.engine_scope import RequestLimits
     from jarvis_host.webchat.engine_tools import HostTools
@@ -90,6 +93,19 @@ _LISTED: Final = {
     "list_files": re.compile(r"dir  (?P<dir>.+)|file (?P<file>.+) \([\d.]+ (?:bytes|KB|MB)\)"),
     "search_files": re.compile(r"(?P<path>.+?):\d+: (?P<text>.*)"),
 }
+_CHECKED: Final = frozenset({"run_command", "write_file"})  # what the engine asks about
+_SILENT: Final = "exit 0"  # all that is told of a command that worked and printed nothing
+# What runs beside the workspace. Everything else the engine has is left out.
+HERE: Final = (
+    "calculate",
+    "list_files",
+    "read_file",
+    "run_command",
+    "search_files",
+    "write_file",
+    "no_action",
+    "todo_write",
+)
 OWN_TOOLS: Final = frozenset({"no_action", "todo_write", "use_tools"})
 _ENDED: Final = {
     "ok": "tool_result",
@@ -99,6 +115,7 @@ _ENDED: Final = {
     "uncertain": "tool_uncertain",
 }
 _REASONS: Final = {
+    ACTION_LIMIT: "blocked",
     "duplicate": "repeat",
     "invalid_arguments": "invalid",
     "edit_scope": "scope",
@@ -115,6 +132,25 @@ class Kept:
     transcript: Transcript
     audit: AuditLog
     session: str
+    actions: ActionRate
+    ended: bool = False
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def refused(self, op: str) -> str:
+        """Take an action's place in the window, or say why there is none (`max_actions`)."""
+        with self._lock:  # the profile's folders stay open until this is through
+            if self.ended:
+                return UNCHECKED
+            if self.actions.take():
+                return ""
+            limit, window_s = self.actions.limit, self.actions.window_s
+            self.audit.record("action_limit", op=op, limit=limit, window_s=window_s)
+            return self.actions.refusal()
+
+    def end(self) -> None:
+        """Let no check that is still under way write here: the folders are about to be closed."""
+        with self._lock:
+            self.ended = True
 
 
 @dataclass(slots=True)
@@ -209,7 +245,7 @@ class EngineLines:
         if kind == "hello":
             return None
         if kind == "error" or message.get("request") != self.id:
-            log.error("The engine of a web request gave up: %.200s", message.get("text"))
+            log.error("The engine of a web request gave up.")  # why is in a line of its own
             raise WorkspaceError
         if kind == "finish":
             return self._finish(message)
@@ -321,7 +357,7 @@ class EngineLines:
         """Start a tool of this server. `HostTools` refuses one this request does not have."""
         self._stop_check()
         self.asked.add(str(message.get("name", "")))
-        self.tools.start(_key(message), message, self._heard, self.request)
+        self.tools.start(_key(message), message, self._heard, self.request, self.kept.refused)
 
     def _check(self, message: dict[str, Any]) -> None:
         """Say whether an edit or command of the engine may begin. The model may be asked.
@@ -337,14 +373,19 @@ class EngineLines:
         def decide() -> None:
             answer: dict[str, object] = {"ok": False, "text": UNCHECKED, "reason": "incomplete"}
             try:
-                answer = self.limits.allows(name, args)
+                allowed = self.limits.allows(name, args)
+                # A yes only once the action has its place.
+                if allowed.get("ok") is True and name not in _CHECKED:
+                    allowed = answer  # a name of the sandbox's choosing reaches no log
+                full = self.kept.refused(name) if allowed.get("ok") is True else ""
+                answer = {"ok": False, "text": full, "reason": ACTION_LIMIT} if full else allowed
             except Exception:  # the engine waits for a word
                 log.exception("What a web request may change could not be checked.")
             finally:
                 self._checks.release()
             self._say("checked", id=key, **answer)
 
-        threading.Thread(target=decide, name="jarvis-web-check", daemon=True).start()
+        threading.Thread(target=carrying(decide), name="jarvis-web-check", daemon=True).start()
 
     def _tool_ended(self, question: str, call: str, result: dict[str, object]) -> None:
         self._tell({"web_state": result.pop("web_state", None)})
@@ -422,7 +463,8 @@ class EngineLines:
             short = {k: v[:LONGEST_ARGUMENT] for k, v in args.items() if isinstance(v, str)}
             told = with_digests(args, HASHED)
             told.update({k: v for k, v in short.items() if k not in HASHED})
-            self.kept.audit.record("tool_call", op=op, args=told)
+            made_up = {} if name in HERE else {"by": ENGINE}  # a tool nobody has: not for the log
+            self.kept.audit.record("tool_call", op=op, args=told, **made_up)
         self.steps.call(CallShown(op, args, key))
         self._show(self.steps.event({"event": "tool_call", "op": op, "action": key, "args": args}))
 
@@ -437,7 +479,9 @@ class EngineLines:
             self._started(key)
         op, ok = STEP_NAMES.get(name, name), outcome == "ok"
         text = str(event.get("text", ""))
-        if (origin := READS.get(name)) is not None:
+        # The text may be cut, so nothing longer than this is known to hold no outside text.
+        silent = name == "run_command" and ok and text == _SILENT
+        if (origin := READS.get(name)) is not None and not silent:
             self._private = True
             self._origins.add(origin.value)
             heard = Heard(origin.value, text)
@@ -480,7 +524,7 @@ class EngineLines:
             for key, value in list(event.items())[:MAX_AUDIT_FIELDS]
             if isinstance(value, str | int | float) and key not in {"ts", "event", "by", "self"}
         }
-        self.kept.audit.record(name, by="engine", **told)
+        self.kept.audit.record(name, by=ENGINE, **told)
 
     def begin(self, resume: Mapping[str, object] | None) -> None:
         """Note, before the engine starts, that it is the one that answers this request."""
@@ -662,7 +706,7 @@ def _failed(code: str, error: str) -> str:
         ModelError: the engine ended early.
     """
     if code == "invalid_start":
-        log.error("The engine refused a web request: %.300s", error)
+        log.error("The engine could not read the request it was given.")
         raise WorkspaceError
     if code == "ended":
         raise ModelError(error)

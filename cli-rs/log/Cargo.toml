@@ -1,0 +1,11 @@
+[package]
+name = "jarvis-log"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "The log lines of the Rust programs that Python starts"
+publish = false
+
+[dev-dependencies]
+serde_json = "=1.0.157"

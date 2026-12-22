@@ -12,7 +12,12 @@ if TYPE_CHECKING:
     import sqlite3
     from contextlib import AbstractContextManager
 
-SESSION_AGE: Final = 14 * 86_400
+SESSION_IDLE: Final = 14 * 86_400  # a sign-in ends when it is unused for so long
+COOKIE_AGE: Final = 400 * 86_400  # the most a browser keeps a cookie
+# Safari, and so every browser on an iPhone, keeps a cookie that comes with a background request no
+# longer than this. The one that comes with the sign-in itself, opened as a page, it keeps in full.
+COOKIE_LEAST: Final = 7 * 86_400
+_KEEP_IN_FULL = ("Chrome/", "Firefox/")  # all with these engines; on an iPhone they say otherwise
 # The first match names the browser: most of them also claim to be Chrome or Safari.
 _BROWSERS = (
     ("Edg", "Edge"),
@@ -43,6 +48,11 @@ def browser_of(agent: str) -> tuple[str, str]:
         return next((name for mark, name in known if mark in agent), "")
 
     return first(_BROWSERS), first(_SYSTEMS)
+
+
+def cookie_kept(agent: str) -> int:
+    """Return for how many seconds a browser surely keeps a cookie from a background request."""
+    return COOKIE_AGE if any(engine in agent for engine in _KEEP_IN_FULL) else COOKIE_LEAST
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +99,7 @@ class BrowserSessions:
                 "JOIN email_account a ON a.principal = s.principal "
                 "LEFT JOIN session_browser b ON b.token = s.token "
                 "WHERE a.profile = ? AND s.expires > ? ORDER BY seen DESC, s.rowid DESC",
-                (SESSION_AGE, profile, int(time.time())),
+                (SESSION_IDLE, profile, int(time.time())),
             ).fetchall()
         return [Browser(str(row[0]), str(row[1]), str(row[2]), int(row[3])) for row in rows]
 

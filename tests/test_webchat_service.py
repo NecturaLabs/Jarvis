@@ -36,8 +36,6 @@ from jarvis_host.webchat.chat import (
     ChatBusyError,
     ChatService,
     ChatStoppedError,
-    state_folder,
-    transcript_folder,
 )
 from jarvis_host.webchat.images import (
     UPLOAD_WINDOW_S,
@@ -48,6 +46,7 @@ from jarvis_host.webchat.images import (
     uploads_folder,
 )
 from jarvis_host.webchat.memories import memory_store, notes_store
+from jarvis_host.webchat.runs import state_folder, transcript_folder
 from jarvis_host.webchat.server import Handler, Server, Site
 from jarvis_host.webchat.services import ServiceMonitor
 from jarvis_host.webchat.speech import Speech, read_wav, speech_folder, wav_bytes
@@ -55,7 +54,7 @@ from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Sequence
 
     from jarvis_host.webchat.runs import Run
     from jarvis_host.webchat.sandbox import Sandbox
@@ -951,7 +950,7 @@ def _google_sign_in(client: httpx.Client, claims: dict[str, object]) -> httpx.Re
     return client.get(GoogleAuth.callback, params=_google_params(start.headers["location"], claims))
 
 
-def test_new_browser_sessions_expire_after_fourteen_days(
+def test_a_browser_stays_signed_in_until_it_is_unused_for_fourteen_days(
     google_site: tuple[Server, str, dict[str, str], dict[str, object]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -972,13 +971,50 @@ def test_new_browser_sessions_expire_after_fourteen_days(
             for value in signed_in.headers.get_list("set-cookie")
             if value.startswith("jarvis-chat=")
         )
-        assert "; Max-Age=1209600;" in session
-        now = issued_at + 86_400 + 1
-        assert client.get("/api/me").json()["name"] == "Alice"
-        now = issued_at + 1_209_600 - 1
-        assert client.get("/api/me").json()["name"] == "Alice"
-        now += 1
+        # The server counts the days. The browser keeps the cookie for as long as browsers do.
+        assert "; Max-Age=34560000;" in session
+        fortnight = 1_209_600
+        for _ in range(4):
+            now += fortnight - 1
+            assert client.get("/api/me").json()["name"] == "Alice"
+        now += fortnight
         assert client.get("/api/me").json()["name"] is None
+
+
+@pytest.mark.parametrize(
+    ("agent", "days"),
+    [("Version/19.0 Safari/605.1.15", [394, 395, 396, 397, 398]), ("Firefox/140.0", range(1, 399))],
+    ids=["safari", "firefox"],
+)
+def test_a_cookie_a_browser_may_soon_drop_is_given_again(
+    google_site: tuple[Server, str, dict[str, str], dict[str, object]],
+    monkeypatch: pytest.MonkeyPatch,
+    agent: str,
+    days: Sequence[int],
+) -> None:
+    """Safari keeps one from a background request for a week only: not before the long one ends."""
+    from jarvis_host.webchat import auth as web_auth  # ruff: ignore[import-outside-top-level]
+
+    server, origin, _, claims = google_site
+    assert server.site.auth is not None
+    server.site.auth.store.allow("tester@example.com", permitted=True)
+    day, now = 86_400, int(time.time())
+    issued_at = now
+    monkeypatch.setattr(web_auth, "_now", lambda: now)
+    with httpx.Client(base_url=origin, trust_env=False, headers={"User-Agent": agent}) as client:
+        _google_sign_in(client, claims)
+        token = client.cookies["jarvis-chat"]
+        given: list[int] = []
+        while now < issued_at + 398 * day:
+            now += day
+            reply = client.get("/api/me")
+            assert reply.json()["name"] == "Alice"
+            if again := reply.headers.get("set-cookie"):
+                assert again.startswith(f"jarvis-chat={token}; Path=/; Max-Age=34560000; HttpOnly")
+                given.append((now - issued_at) // day)
+        assert given == list(days)
+        assert "set-cookie" not in client.get("/api/me").headers
+        assert "set-cookie" not in httpx.get(f"{origin}/api/me", trust_env=False).headers
 
 
 def test_google_sign_in_requires_approval_and_keeps_unrelated_profile_separate(

@@ -33,3 +33,7 @@ ERRORS: Final[dict[str, dict[str, int]]] = _read("errors")
 REPLIES: Final[dict[str, Any]] = _read("replies")
 # What the web tools know and say, the same in Python and in Rust.
 WEB: Final[dict[str, Any]] = _read("web")
+# What the Spotify tools know and say, the same in Python and in Rust.
+SPOTIFY: Final[dict[str, Any]] = _read("spotify")
+# What a line of the logs holds, the same from every program (`jarvis.logline`).
+LOGS: Final[dict[str, Any]] = _read("logs")

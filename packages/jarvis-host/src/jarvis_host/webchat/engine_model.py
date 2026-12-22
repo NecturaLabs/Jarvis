@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from jarvis.jsonutil import obj, objs
+from jarvis.logfiles import carrying
 from jarvis.model import (
     ModelCancelledError,
     ModelContextError,
@@ -128,7 +129,7 @@ class ModelCalls:
             call.given.set()
             return
         thread = threading.Thread(
-            target=self._run, args=(call,), name="jarvis-model-call", daemon=True
+            target=carrying(self._run), args=(call,), name="jarvis-model-call", daemon=True
         )
         self._running = (call, thread)
         thread.start()
@@ -287,10 +288,9 @@ def completion(answer: Mapping[str, Any]) -> dict[str, object]:
 
 
 def failure(exc: ModelError) -> dict[str, object]:
-    """Return why there is no answer. What the model server said stays in this server's log."""
+    """Return why there is no answer. The line of the call in the log (`steplog`) has the error."""
     if isinstance(exc, ModelCancelledError):
         return {"text": "Stopped.", "code": "stopped"}
-    log.warning("The model did not answer a web request: %s", exc)
     if isinstance(exc, ModelContextError):
         text = "This request is too long for the model."
         return {"text": text, "code": "context"}

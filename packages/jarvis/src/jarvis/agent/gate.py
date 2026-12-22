@@ -44,6 +44,7 @@ from jarvis.grounding import (
     workspace_source,
 )
 from jarvis.jsonutil import obj
+from jarvis.logline import event
 from jarvis.operations import (
     ArgumentError,
     Result,
@@ -79,16 +80,6 @@ def _clamped(op: Operation, asked: object, args: dict[str, Any]) -> dict[str, li
         for key in sorted(op.clamped)
         if key in given and key in args and given[key] != args[key]
     }
-
-
-def _span(seconds: float) -> str:
-    """Return a stretch of time as it is said: "10 minutes", "45 seconds"."""
-    minute = 60
-    if seconds >= minute:
-        count = round(seconds / minute)
-        return f"{count} minute{'' if count == 1 else 's'}"
-    count = round(seconds)
-    return f"{count} second{'' if count == 1 else 's'}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -818,6 +809,15 @@ class AgentGate(AgentWords):
         `seconds` is how long it ran, for a front end that shows the work.
         """
         ran = outcome.result if isinstance(outcome, _Failed) else outcome
+        event(
+            log,
+            "tool.call.ended",
+            "A tool call ended",
+            tool=item.op.name,
+            outcome="ok" if ran.ok else "failed",
+            duration_ms=None if seconds is None else round(seconds * 1000),
+            chars=len(ran.text),
+        )
         if hooks.call_shown is not None:
             hooks.call_shown(
                 CallShown(
@@ -877,10 +877,9 @@ class AgentGate(AgentWords):
         self._audit.record(
             "action_limit", op=op.name, action=digest, limit=limit, window_s=window_s
         )
-        span = _span(window_s)
+        span = self._actions.span()
         return Result(
-            f"Refused: {limit} actions in {span} is the most the owner allows, so this was not "
-            "run. Do not retry it now.",
+            self._actions.refusal(),
             ok=False,
             spoken=f"That's {limit} actions in {span}, the most I take, so I didn't do that one. "
             "Ask again in a few minutes.",

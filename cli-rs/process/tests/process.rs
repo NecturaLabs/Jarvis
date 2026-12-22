@@ -79,6 +79,9 @@ impl Other {
         Self::within(folder)
     }
     fn within(folder: tempfile::TempDir) -> Self {
+        Self::logging(folder, Stdio::inherit())
+    }
+    fn logging(folder: tempfile::TempDir, log: Stdio) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_jarvis-engine"));
         if folder.path().join("project").exists() {
             command = Command::new(installed());
@@ -89,6 +92,7 @@ impl Other {
             .env("TMPDIR", folder.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
+            .stderr(log)
             .spawn()
             .unwrap();
         let output = BufReader::new(process.stdout.take().unwrap());
@@ -3759,5 +3763,194 @@ fn a_restart_during_an_action_repeats_no_line_and_keeps_the_silence() {
             let read = next["body"]["messages"].to_string();
             assert!(read.contains("Not run: something failed."), "{read}");
         }
+    }
+}
+
+/// A process that logs to a file, greeted, and the file.
+fn logging() -> (Other, PathBuf) {
+    let folder = tempfile::tempdir().unwrap();
+    for name in ["project", "state"] {
+        std::fs::create_dir(folder.path().join(name)).unwrap();
+    }
+    let log = folder.path().join("log");
+    let mut other = Other::logging(folder, Stdio::from(std::fs::File::create(&log).unwrap()));
+    other.say(json!({"type":"hello","versions":[1],"log_level":"DEBUG"}));
+    other.next("hello");
+    (other, log)
+}
+/// The lines so far, which hold nobody's words, with these fields of each.
+fn logged<const N: usize>(log: &Path, names: [&str; N]) -> Vec<[String; N]> {
+    let said = std::fs::read_to_string(log).unwrap();
+    assert!(!said.to_lowercase().contains("secret"), "{said}");
+    said.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .map(|line: Value| names.map(|name| line[name].as_str().unwrap_or_default().to_owned()))
+        .collect()
+}
+
+/// The other side finds what the process did by its own name for the request, and no one's words.
+#[test]
+fn the_log_names_the_request_and_how_each_step_ended() {
+    let (mut other, log) = logging();
+    let fields = |id: &str| json!({"tools":tools(&["weather"], "there"),"log_request":id});
+    other.start("r1", "The secret plan", fields("0f3c5a7e"));
+    other.runs_there("weather", json!({"place":"Secret plan"}), true);
+    other.reply("A secret answer.");
+    other.next("finish");
+    other.start("r2", "The secret plan", fields("1f3c5a7e"));
+    let call = other.next("model_call");
+    let refused = json!({"text":"No secret plan","code":"limit"});
+    other.answer(&call, "model_error", refused);
+    other.next("finish");
+    other.raw("the secret plan");
+    assert_eq!(other.ends(), Some(2));
+
+    let (first, second) = ("0f3c5a7e", "1f3c5a7e");
+    assert_eq!(
+        logged(&log, ["event", "request", "outcome", "error"]),
+        [
+            ["program.started", "", "", ""],
+            ["model.call.ended", first, "ok", ""],
+            ["tool.call.ended", first, "ok", ""],
+            ["model.call.ended", first, "ok", ""],
+            ["engine.request.ended", first, "ok", ""],
+            ["model.call.ended", second, "failed", "limit"],
+            ["engine.request.ended", second, "failed", "limit"],
+            ["program.failed", "", "failed", ""],
+        ]
+    );
+    let said = std::fs::read_to_string(&log).unwrap();
+    assert!(said.contains(r#""model_calls":2,"tool_calls":1"#), "{said}");
+}
+
+#[test]
+fn a_rule_the_engine_applied_is_no_tool_call_in_the_log() {
+    let (mut other, log) = logging();
+    let glance = definition("glance", false, json!({"narrated":true}));
+    let start = json!({"tools":[glance],"chat":two_turns(1_200_000),
+        "limits":{"forget_outside_after":900}});
+    other.start("r1", "Tell my secret", start);
+    let line = "The secret is at https://harbour.example";
+    other.calls("glance", json!({"query":"tide","progress":line}));
+    let ask = other.find(|line| line["type"] == "tool_call");
+    other.answer(&ask, "tool_result", found("High at nine."));
+    let call = other.find(|line| line["type"] == "model_call");
+    other.says(&call, "High at nine.");
+    other.find(|line| line["type"] == "finish");
+    let lines = logged(&log, ["event", "what", "tool"]);
+    let steps = lines[1..].iter().map(|line| line.join(" "));
+    assert_eq!(
+        steps.collect::<Vec<_>>(),
+        [
+            "model.call.ended  ",
+            "agent.noted narration_dropped ",
+            "tool.call.ended  glance",
+            "model.call.ended  ",
+            "engine.request.ended  ",
+        ]
+    );
+    let said = std::fs::read_to_string(&log).unwrap();
+    assert!(said.contains(r#""forgotten":1"#), "{said}");
+    assert!(said.contains(r#""tool_calls":1"#), "{said}");
+}
+
+#[test]
+fn a_model_call_withdrawn_for_added_words_is_no_fault_in_the_log() {
+    let (mut other, log) = logging();
+    let speaks = json!({"abilities":{"channel":"voice","outside":"web","speaks":true}});
+    other.start("r1", "Tell my secret", speaks);
+    other.next("model_call");
+    other.say(json!({"type":"steer","request":"r1","id":"m1","text":"The other secret"}));
+    other.find(|line| line["type"] == "model_call");
+    other.say(json!({"type":"stop","request":"r1"}));
+    other.find(|line| line["type"] == "finish");
+
+    let lines = logged(&log, ["event", "level", "outcome"]);
+    let calls: Vec<_> = lines
+        .iter()
+        .filter(|line| line[0] == "model.call.ended")
+        .map(|line| (line[1].as_str(), line[2].as_str()))
+        .collect();
+    assert_eq!(calls, [("INFO", "stopped"); 2]);
+}
+
+#[test]
+fn the_log_tells_a_refused_tool_from_a_failed_one_and_the_users_time_from_its_own() {
+    let (mut other, log) = logging();
+    let mut both = tools(&["read_file"], "here");
+    let there = tools(&["use_tools", "site_change"], "there");
+    both.as_array_mut()
+        .unwrap()
+        .extend(there.as_array().unwrap().clone());
+    other.start("r1", "Stop my secret site", json!({"tools":both}));
+    other.calls("read_file", json!({"path":"secret.txt"}));
+    other.calls("my-secret-word", json!({}));
+    other.calls("use_tools", json!({"groups":["sites"]}));
+    for (wait, answer) in [(300, "once"), (0, "deny")] {
+        let site = format!("secret{wait}");
+        other.calls("site_change", json!({"action":"stop","site":site}));
+        let ask = other.next("approve");
+        std::thread::sleep(Duration::from_millis(wait));
+        let said = json!({"hash":ask["hash"],"answer":answer});
+        other.answer(&ask, "approval", said);
+        if answer == "once" {
+            let call = other.next("tool_call");
+            let result = json!({"ok":true,"text":"Secret stopped"});
+            other.answer(&call, "tool_result", json!({"result":result}));
+        }
+    }
+    // The engine may ask for better words before it takes an answer.
+    while let line = other.read()
+        && line["type"] != "finish"
+    {
+        other.says(&line, "One was stopped, and you said no to the other.");
+    }
+
+    let lines = logged(&log, ["event", "tool", "outcome", "reason"]);
+    let of_tools: Vec<_> = lines
+        .iter()
+        .filter(|line| line[0].starts_with("tool.") && line[1] != "use_tools")
+        .collect();
+    assert_eq!(
+        of_tools,
+        [
+            &["tool.call.ended", "read_file", "failed", "invalid"].map(str::to_owned),
+            &["tool.call.refused", "unknown", "refused", "denied"].map(str::to_owned),
+            &["tool.call.ended", "site_change", "ok", ""].map(str::to_owned),
+            &["tool.call.refused", "site_change", "refused", "denied"].map(str::to_owned),
+        ]
+    );
+    let said = std::fs::read_to_string(&log).unwrap();
+    let stopped = said
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|line| line["tool"] == "site_change")
+        .unwrap();
+    assert!(stopped["asked_ms"].as_u64().unwrap() >= 300, "{stopped}");
+    assert!(stopped["duration_ms"].as_u64().unwrap() < 300, "{stopped}");
+}
+
+#[test]
+fn the_log_says_why_a_request_ended_before_its_time() {
+    for (how, outcome) in [("stop", "stopped"), ("revoked", "refused"), ("", "cut")] {
+        let (mut other, log) = logging();
+        other.start("r1", "The secret plan", json!({}));
+        other.next("model_call");
+        if how.is_empty() {
+            other.input = None;
+        } else {
+            other.say(json!({"type":how,"request":"r1"}));
+            other.next("cancel");
+        }
+        other.next("finish");
+        let lines = logged(&log, ["event", "outcome"]);
+        assert_eq!(
+            lines[1..],
+            [
+                ["model.call.ended", outcome].map(str::to_owned),
+                ["engine.request.ended", outcome].map(str::to_owned),
+            ],
+            "{how}"
+        );
     }
 }

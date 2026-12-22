@@ -4,7 +4,7 @@ import signal
 import sys
 from typing import TYPE_CHECKING
 
-from jarvis_host.logsetup import setup_logging
+from jarvis_host.logsetup import log_start, setup_logging
 
 if TYPE_CHECKING:
     import argparse
@@ -15,6 +15,7 @@ def cmd_speech(_args: argparse.Namespace) -> int:
     from jarvis_host.speechproc.server import SpeechProcess  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
     setup_logging("speech")
+    log_start()
     process = SpeechProcess()
     try:
         process.start()

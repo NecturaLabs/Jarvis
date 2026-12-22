@@ -54,6 +54,8 @@ class SpeechFailedError(OSError):
 class LostError(SpeechProcessError):
     """The process went away during a request."""
 
+    wordless = True
+
 
 def _error(answer: Mapping[str, object]) -> Exception:
     """Return what an `error` answer stands for."""

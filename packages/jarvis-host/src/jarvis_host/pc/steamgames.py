@@ -95,7 +95,7 @@ def _game(path: Path) -> tuple[str, AppConfig] | None:
             window=f"^steam_app_{appid}$",
         )
     except ValueError as exc:
-        log.debug("Steam app %s left out: %s", path, exc)
+        log.debug("a Steam app was left out: %s", exc)
         return None
     return name[:80].lower(), app
 

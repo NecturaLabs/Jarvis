@@ -21,6 +21,7 @@ def checkout(tmp_path: Path) -> Path:
         "Cargo.toml",
         "program/a",
         "tools/src/lib.rs",
+        "tools-spotify/a",
         "tools-web/a",
         "engine/a",
         "web/a",
@@ -31,6 +32,7 @@ def checkout(tmp_path: Path) -> Path:
         "cli-rs/contracts/src/lib.rs",
         "cli-rs/engine/a",
         "cli-rs/local/a",
+        "cli-rs/log/src/lib.rs",
         "cli-rs/process/a",
         "cli-rs/secrets/a",
         "contracts/a.json",
@@ -55,6 +57,13 @@ def _built(checkout: Path, sources: str) -> Path:
     return _program(checkout / "host-rs/target/release" / NAME, sources)
 
 
+def test_a_sandbox_that_has_the_packages_has_no_checkout_and_no_program() -> None:
+    module = Path(hostprogram.__file__)
+    assert hostprogram.checkout_above(module) == hostprogram.CHECKOUT == ROOT
+    inside = Path("/jarvis/src/jarvis_host/hostprogram.py")  # as `webchat/sandbox.py` mounts it
+    assert hostprogram.checkout_above(inside) == Path("/")
+
+
 def test_the_digest_is_the_one_the_build_works_out(tmp_path: Path) -> None:
     case = json.loads((ROOT / "contracts/cases/sources.json").read_text(encoding="utf-8"))
     for name, content in case["files"].items():
@@ -77,6 +86,7 @@ def test_the_sources_are_the_ones_the_build_names() -> None:
         ("host-rs/tools/src/lib.rs", None),
         ("contracts/a.json", "changed"),
         ("cli-rs/contracts/src/lib.rs", "changed"),
+        ("cli-rs/log/src/lib.rs", "changed"),
         ("cli-rs/Cargo.toml", None),
     ],
 )

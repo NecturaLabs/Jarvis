@@ -62,10 +62,10 @@ class VoiceDue(VoicePc):
                 return False
             notices = self._ready_notices()
             for text in notices:
-                self._serve(functools.partial(self._say_notice, text))
+                self._serve(functools.partial(self._say_notice, text), "job")
             due = self._take_due()
             for item, taken_at in due:
-                self._serve(functools.partial(self._run_due, item, taken_at))
+                self._serve(functools.partial(self._run_due, item, taken_at), "job")
         if not due and not notices:
             return False
         self._mic.drain()
@@ -89,7 +89,7 @@ class VoiceDue(VoicePc):
             if not admitted:
                 return False
             while (sound := songs.take()) is not None:
-                self._serve(functools.partial(self._sing, sound))
+                self._serve(functools.partial(self._sing, sound), "job")
                 played = True
         if played:
             self._mic.drain()

@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from jarvis import contract, wording
+from jarvis import contract, logfiles, wording
 from jarvis.clock import boot_clock
 from jarvis.operations import (
     Operation,
@@ -451,7 +451,7 @@ class WebOps:
                     del found.ahead[next(iter(found.ahead))]
                 conversation = found.conversation
             threading.Thread(
-                target=self._fetch_ahead,
+                target=logfiles.carrying(self._fetch_ahead),
                 args=(url, ahead, conversation),
                 name="jarvis-read-ahead",
                 daemon=True,

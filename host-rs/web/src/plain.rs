@@ -1,8 +1,16 @@
 //! HTTP/1.1, over TLS or not: one request a connection, as the Python server also has it.
 
-use std::{io, sync::Arc, time::Duration};
+use std::{
+    io,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use bytes::BytesMut;
+use http::StatusCode;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -10,7 +18,12 @@ use tokio::{
     time::timeout,
 };
 
-use crate::door::{Door, Look, Reply};
+use crate::{
+    door::{Door, Look, Reply},
+    head::{Framing, LARGEST_HEAD, ReplyHead},
+    streams::CUT,
+    told::{self, Full, Told, Via},
+};
 
 /// How long a client may stay silent before its request is whole.
 const SILENCE: Duration = Duration::from_secs(10);
@@ -24,7 +37,8 @@ pub async fn accept(listener: TcpListener, most: usize, door: Arc<Door>) {
     loop {
         let client = next(&listener).await;
         let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
-            continue; // full: the connection closes
+            told::full(Full::Http1);
+            continue; // the connection closes
         };
         let door = Arc::clone(&door);
         tokio::spawn(async move {
@@ -38,10 +52,13 @@ pub async fn accept(listener: TcpListener, most: usize, door: Arc<Door>) {
 /// The next connection. Without room for one (too many open files) it waits a moment.
 pub async fn next(listener: &TcpListener) -> TcpStream {
     loop {
-        if let Ok((client, _)) = listener.accept().await {
-            // Each piece of a reply leaves at once.
-            let _ = client.set_nodelay(true);
-            return client;
+        match listener.accept().await {
+            Ok((client, _)) => {
+                // Each piece of a reply leaves at once.
+                let _ = client.set_nodelay(true);
+                return client;
+            }
+            Err(error) => told::no_connection(&error),
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -68,12 +85,16 @@ where
         }
     };
     let _under_way = door.enter().await;
+    let mut told = Told::new(Via::Http1);
     if let Some(wanted) = wanted
         && let Some(reply) = door.answer(&wanted).await
     {
-        return write_reply(&mut client, &reply).await;
+        write_reply(&mut client, &reply).await?;
+        told.ok();
+        Ok(())
+    } else {
+        pass_on(client, &read, door, &mut told).await
     }
-    pass_on(client, &read, door).await
 }
 
 async fn write_reply(client: &mut (impl AsyncWrite + Unpin), reply: &Reply) -> io::Result<()> {
@@ -101,12 +122,13 @@ async fn write(client: &mut (impl AsyncWrite + Unpin), mut bytes: &[u8]) -> io::
 }
 
 /// Joins a client to the Python server, byte for byte, until the reply ends or the client is gone.
-async fn pass_on<S>(client: S, read: &[u8], door: &Door) -> io::Result<()>
+async fn pass_on<S>(client: S, read: &[u8], door: &Door, told: &mut Told) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let (mut from_server, mut to_server) = door.hand_on().await?.into_split();
+    let (mut from_server, mut to_server) = door.hand_on(told).await?.into_split();
     let (mut from_client, mut to_client) = tokio::io::split(client);
+    let gone = AtomicBool::new(false);
     let up = async {
         // The server may answer without reading everything: what follows is read and dropped.
         let mut heard = to_server.write_all(read).await.is_ok();
@@ -118,18 +140,181 @@ where
                 Err(error) => return error,
             }
         }
+        gone.store(true, Ordering::Relaxed);
         let _ = to_server.shutdown().await;
         std::future::pending().await // it only stopped sending: the reply goes on
     };
     let down = async {
         let mut bytes = vec![0; PIECE];
-        while let Ok(count @ 1..) = from_server.read(&mut bytes).await {
-            write(&mut to_client, &bytes[..count]).await?;
-        }
-        to_client.shutdown().await
+        let mut seen = Seen::new(read);
+        let broke_off = loop {
+            match from_server.read(&mut bytes).await {
+                Ok(0) => break false,
+                Ok(count) => {
+                    seen.piece(&bytes[..count]);
+                    write(&mut to_client, &bytes[..count]).await?;
+                }
+                Err(_) => break true,
+            }
+        };
+        to_client.shutdown().await?;
+        io::Result::Ok(seen.problem(broke_off))
     };
-    tokio::select! {
-        ended = down => ended,
-        gone = up => Err(gone),
+    let problem = tokio::select! {
+        ended = down => ended?,
+        error = up => return Err(error),
+    };
+    match problem {
+        None => told.ok(),
+        // The client had ended its side: then the server may well stop before a whole reply.
+        Some(_) if gone.load(Ordering::Relaxed) => {}
+        Some(why) => told.failed(why),
+    }
+    Ok(())
+}
+
+/// Follows a reply that is passed on as it is, to say afterwards whether it was a whole one.
+struct Seen {
+    asked_for_head: bool,
+    /// What came, until the head is whole.
+    head: Vec<u8>,
+    framing: Option<Framing>,
+    /// It became a WebSocket, which may end anyhow.
+    upgraded: bool,
+    body: u64,
+    last: [u8; LAST_CHUNK.len()],
+}
+
+const HEAD_END: &[u8] = b"\r\n\r\n";
+const LAST_CHUNK: &[u8] = b"0\r\n\r\n";
+
+impl Seen {
+    /// `request` is what was read of it, which may be less than its first word.
+    fn new(request: &[u8]) -> Self {
+        Self {
+            asked_for_head: request
+                .iter()
+                .zip(b"HEAD ")
+                .all(|(one, other)| one == other),
+            head: Vec::new(),
+            framing: None,
+            upgraded: false,
+            body: 0,
+            last: [0; LAST_CHUNK.len()],
+        }
+    }
+
+    fn piece(&mut self, piece: &[u8]) {
+        if self.framing.is_some() {
+            return self.of_body(piece);
+        }
+        if self.head.len() > LARGEST_HEAD {
+            return;
+        }
+        let from = self.head.len().saturating_sub(HEAD_END.len() - 1);
+        self.head.extend_from_slice(piece);
+        let ends = |bytes: &[u8]| bytes == HEAD_END;
+        if let Some(at) = self.head[from..].windows(HEAD_END.len()).position(ends) {
+            let mut head = std::mem::take(&mut self.head);
+            let body = head.split_off(from + at + HEAD_END.len());
+            head.truncate(from + at);
+            let reply = ReplyHead::read(&head, self.asked_for_head);
+            self.upgraded = reply.status == StatusCode::SWITCHING_PROTOCOLS;
+            self.framing = Some(reply.framing);
+            self.of_body(&body);
+        }
+    }
+
+    fn of_body(&mut self, piece: &[u8]) {
+        self.body += piece.len() as u64;
+        let new = &piece[piece.len().saturating_sub(self.last.len())..];
+        self.last.rotate_left(new.len());
+        let kept = self.last.len() - new.len();
+        self.last[kept..].copy_from_slice(new);
+    }
+
+    /// What was wrong with the reply, by the names `streams` has for it.
+    fn problem(&self, broke_off: bool) -> Option<&'static str> {
+        let whole = match self.framing {
+            None if self.head.is_empty() => return Some("no-reply"),
+            None => false,
+            Some(Framing::Length(length)) => self.body >= length,
+            Some(Framing::Chunked) => self.last == LAST_CHUNK,
+            Some(Framing::UntilTheEnd) => self.upgraded || !broke_off,
+        };
+        (!whole).then_some(CUT)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reply_that_is_not_whole_is_seen_however_it_is_cut_into_pieces() {
+        let (cut, none) = (Some(CUT), Some("no-reply"));
+        for (request, reply, broke_off, problem) in [
+            ("GET ", "", false, none),
+            ("GET ", "HTTP/1.1 200 OK\r\nContent-Le", false, cut),
+            (
+                "GET ",
+                "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello",
+                false,
+                None,
+            ),
+            // The server closed before it had read a whole body, after a whole reply.
+            (
+                "POST ",
+                "HTTP/1.1 413 No\r\nContent-Length: 0\r\n\r\n",
+                true,
+                None,
+            ),
+            (
+                "GET ",
+                "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhello",
+                false,
+                cut,
+            ),
+            (
+                "HEAD ",
+                "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n",
+                false,
+                None,
+            ),
+            (
+                "HE",
+                "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n",
+                false,
+                None,
+            ),
+            ("GET ", "HTTP/1.1 200 OK\r\n\r\nhello", false, None),
+            ("GET ", "HTTP/1.1 200 OK\r\n\r\nhello", true, cut),
+            (
+                "GET ",
+                "HTTP/1.1 101 Switching Protocols\r\n\r\nhello",
+                true,
+                None,
+            ),
+            (
+                "GET ",
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
+                false,
+                None,
+            ),
+            (
+                "GET ",
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n",
+                false,
+                cut,
+            ),
+        ] {
+            for size in [1, 3, 1000] {
+                let mut seen = Seen::new(request.as_bytes());
+                for piece in reply.as_bytes().chunks(size) {
+                    seen.piece(piece);
+                }
+                assert_eq!(seen.problem(broke_off), problem, "{size} {reply:?}");
+            }
+        }
     }
 }

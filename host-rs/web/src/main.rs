@@ -11,6 +11,7 @@ mod link;
 mod plain;
 mod streams;
 mod tls;
+mod told;
 
 use std::{process::ExitCode, sync::Arc, time::Duration};
 
@@ -36,9 +37,10 @@ fn main() -> ExitCode {
         .and_then(|runtime| runtime.block_on(serve()));
     match served {
         Ok(()) => ExitCode::SUCCESS,
+        // Only a sentence of this program's own is logged: what caused it may name a file.
         Err(error) => {
-            eprintln!("jarvis-web: {error:#}");
-            ExitCode::FAILURE
+            let why = error.downcast_ref::<&'static str>();
+            jarvis_program::failed(why.copied().unwrap_or("something unexpected"))
         }
     }
 }
@@ -59,12 +61,14 @@ async fn serve() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::from_std(listener)?;
     let tls = hello.tls.as_ref().map(tls::Tls::load).transpose()?;
     let connections = hello.connections;
+    let log_level = hello.log_level.clone();
     let door = Arc::new(Door::new(hello, Arc::clone(&link)));
     let quic = match (&tls, sockets.pop()) {
         (Some(tls), Some(socket)) => Some(tls.quic(socket.into())?),
         _ => None,
     };
     link.ready().await?;
+    jarvis_program::ready(env!("CARGO_PKG_VERSION"), &log_level);
     let tcp = match tls {
         Some(tls) => tokio::spawn(tls::accept(listener, tls, Arc::clone(&door))),
         None => tokio::spawn(plain::accept(listener, connections, Arc::clone(&door))),
@@ -76,5 +80,6 @@ async fn serve() -> anyhow::Result<()> {
         udp.abort();
     }
     door.finish(LAST_REPLIES).await;
+    told::rest(true);
     Ok(())
 }

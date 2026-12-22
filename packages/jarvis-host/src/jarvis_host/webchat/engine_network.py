@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from itertools import count
 from typing import TYPE_CHECKING, Final, Self
 
+from jarvis.logfiles import carrying
 from jarvis_host.web.proxy import EgressProxy
 from jarvis_host.webchat.outside_host import named_outside, read_outside
 from jarvis_host.webchat.shell import MAX_EGRESS_BYTES, MAX_EGRESS_CONNECTIONS, shut_note
@@ -88,7 +89,7 @@ class CommandNetwork:
 
     def _start(self, run: Callable[[socket.socket], None], given: socket.socket) -> None:
         thread = threading.Thread(
-            target=run, args=(given,), name="jarvis-command-network", daemon=True
+            target=carrying(run), args=(given,), name="jarvis-command-network", daemon=True
         )
         self._threads = [t for t in self._threads if t.is_alive()] + [thread]
         thread.start()

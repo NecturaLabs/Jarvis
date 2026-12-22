@@ -106,9 +106,12 @@ took is still answered, and the messages waiting in a chat's queue are not start
 Shared artifacts and sites stay online. `off` opens it again, and without either word the command says which it is.
 It works at once, needs no restart and stays on through one.
 
-New browser sessions expire 14 days after sign-in. Using Jarvis does not extend the
-session. Signing out ends it earlier; sessions issued before this change retain their
-original expiry.
+A browser stays signed in until Jarvis is unused there for 14 days. Every request that needs the sign-in starts the 14 days
+again, and an open page sends one all the time. The server counts them, not the browser: the cookie is set for 400 days, the
+longest a browser keeps one. A page in use gets the cookie again once a day. Only Safari and every browser on an iPhone keep a
+cookie from such a background request for a week, but the one from the sign-in in full, so they get it again only when a week or
+less of that may be left. There, from about 13 months after a sign-in on, a week without use may end it. Signing out, a revoked access or a
+thirteenth sign-in with the same login ends a session earlier; the thirteenth ends the one unused longest.
 
 An existing Cloudflare Tunnel connector on the tailnet can route the public hostname to a
 private Tailscale TCP Serve listener on the PC. Publish only the authenticated port.
@@ -646,6 +649,10 @@ profile or a restart. Signing out drops what that browser session queued, the wo
 read, and messages kept over a restart, which records no session; revoking a profile deletes its
 queue file. A page following a chat whose queue is about to send waits up to five seconds for that
 run. Deleting a chat deletes its queue. A queued command has `kind: "compact"`.
+
+An `error` event has a `reference`, the first eight characters of the request's ID, which the page
+shows behind the message. `jarvisctl logs --request <reference>` shows what every program did for
+that request, without its words.
 Entries without a kind are messages, including text beginning with a slash.
 Set `identified: true` on a steer to receive its ID and a `steers` event.
 A chat detail response lists unread steers. The same edit, remove and send routes

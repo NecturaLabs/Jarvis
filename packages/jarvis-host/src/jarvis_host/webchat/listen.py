@@ -25,6 +25,7 @@ from wsproto.utilities import ProtocolError, generate_accept_token
 
 from jarvis_host.audioerror import HearingError
 from jarvis_host.webchat.speech import MAX_HEARD_S, SpeechBusyError, SpeechError
+from jarvis_host.webchat.weblog import speech_timed
 
 if TYPE_CHECKING:
     import socket
@@ -256,7 +257,8 @@ def finish(link: Link, listener: Listener | WakeListener, dictation: Listening) 
     A recording that can't be made out, or kept, is told to the page (`could_not_hear`).
     """
     try:
-        words = dictation.finish()
+        with speech_timed("dictate"):
+            words = dictation.finish()
         clip = (
             listener.speech.keep_pending(listener.root, dictation.recording(), words)
             if words and listener.keep_pending
@@ -270,7 +272,7 @@ def finish(link: Link, listener: Listener | WakeListener, dictation: Listening) 
 
 def could_not_hear(link: Link, listener: Listener | WakeListener, why: Exception) -> None:
     """Tell the page that nothing came of its recording."""
-    log.warning("a dictation could not be finished: %s", type(why).__name__)
+    log.warning("a dictation could not be finished: %s", why)
     error = "Jarvis couldn't make out that recording."
     if isinstance(why, HearingError):
         error = listener.speech.not_heard()[1]

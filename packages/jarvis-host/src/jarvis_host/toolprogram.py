@@ -24,8 +24,10 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Final
 
 import certifi
 
+from jarvis import logfiles
+from jarvis.logline import event
 from jarvis_host import hostprogram
-from jarvis_host.hostprogram import START_S, end, hang_up
+from jarvis_host.hostprogram import START_S, end, hang_up, log_level
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -34,10 +36,13 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/tools/src/lib.rs.
-PROTOCOL: Final = 1
+PROTOCOL: Final = 2
 NAME: Final = "jarvis-tools"
 BUILT = hostprogram.BUILT / NAME
 SEND_S = 5.0  # for the program to take a line
+# For the program to end once its socket is closed. It may be renewing a Spotify login first, and a
+# new token it could not save would be lost.
+LAST_S = 30.0
 CRASHES = 5  # within `CRASH_WINDOW_S`, and it is not started again
 CRASH_WINDOW_S = 60.0
 # As `LONGEST_LINE` in host-rs/tools/src/lib.rs, which ends at a longer one.
@@ -88,6 +93,7 @@ class ToolProgram:
         # conversation is collected, which can be in the thread that holds this already.
         self._lock = threading.RLock()
         self._running: _Running | None = None
+        self._alive: set[_Running] = set()  # started and not seen to end, those given up too
         self._crashes: list[float] = []
         self._given_up: tuple[int, ...] | None = None  # the file that is not used, as it was
         self._ids = itertools.count(1)
@@ -96,7 +102,7 @@ class ToolProgram:
     def pid(self) -> int:
         """The program's process ID, or 0 while it does not run."""
         running = self._running
-        return running.process.pid if running is not None else 0
+        return running.process.pid if running is not None and not running.ended else 0
 
     def call(  # ruff: ignore[too-many-parameters] - one message's fields
         self,
@@ -107,12 +113,14 @@ class ToolProgram:
         within: float,
         setting: dict[str, Any] | None = None,
         redirect: Callable[[str], bool] | None = None,
+        back: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
     ) -> dict[str, Any] | None:
         """Return the result of one call, None when the program does not take it, or an empty one.
 
         An empty one says that the program had the call and ended: it may have asked the network.
         `redirect` is asked before the program follows a redirect to an address; without it none is
-        followed.
+        followed. `back` is given what else the program says while the call runs, and returns the
+        fields to answer with, or None for something that needs no answer.
 
         Raises:
             TimeoutError: the program said nothing `within` that many seconds. It hangs, so it is
@@ -124,7 +132,7 @@ class ToolProgram:
         try:
             line = _line(
                 type="tool_call",
-                request=session,
+                request=logfiles.current().get("request", ""),
                 id=ident,
                 name=name,
                 args=args,
@@ -141,8 +149,8 @@ class ToolProgram:
         hung = False
         try:
             while (said := _next(answers, until)) is not None and said["type"] != "tool_result":
-                go = redirect is not None and redirect(said["url"])
-                self._tell(running, type="redirect", id=ident, go=go)
+                if (answer := _reply(said, redirect, back)) is not None:
+                    self._tell(running, type=said["type"], id=ident, **answer)
             return {} if said is None else said["result"]
         except TimeoutError:
             hung = True
@@ -168,13 +176,18 @@ class ToolProgram:
             self._tell(running, type="forget", session=session)
 
     def close(self) -> None:
-        """End the program. A later call starts it again."""
+        """End the program, and any that was given up and has not ended. A later call starts it."""
         with self._lock:
             running, self._running = self._running, None
+            alive = list(self._alive)
         if running is not None:
             running.ended = True
             hang_up(running.link)
-            end(running.process)
+        until = time.monotonic() + LAST_S
+        for one in alive:
+            end(one.process, max(until - time.monotonic(), 0.0))
+        with self._lock:
+            self._alive.difference_update(alive)
 
     def _send(
         self, line: bytes, ident: str, answers: queue.SimpleQueue[dict[str, Any] | None]
@@ -224,7 +237,8 @@ class ToolProgram:
         link.settimeout(START_S)
         reader = link.makefile("rb")
         try:
-            link.sendall(_line(type="hello", versions=[PROTOCOL], certificates=certifi.where()))
+            hello = {"versions": [PROTOCOL], "certificates": certifi.where()}
+            link.sendall(_line(type="hello", **hello, log_level=log_level()))
             hello = json.loads(reader.readline())
             ready = hello["type"] == "hello" and hello["version"] == PROTOCOL
         except OSError, ValueError, LookupError, TypeError:
@@ -240,6 +254,7 @@ class ToolProgram:
         limit = struct.pack("ll", int(whole), int(part * 1_000_000))
         link.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, limit)
         running = _Running(process, link)
+        self._alive.add(running)
         threading.Thread(
             target=self._listen, args=(running, reader), name=NAME, daemon=True
         ).start()
@@ -254,7 +269,7 @@ class ToolProgram:
         LOG.log(
             logging.ERROR if failed else logging.INFO,
             "The tool program is not used until it is built again or Jarvis starts again: %s.",
-            why,
+            hostprogram.nameless(why, self._path),
         )
 
     def _listen(self, running: _Running, reader: BinaryIO) -> None:
@@ -263,6 +278,8 @@ class ToolProgram:
             with reader:
                 for line in reader:
                     running.hand_over(json.loads(line))
+        except ConnectionError:
+            pass  # it was killed with a line unread: below says that it ended
         except OSError, ValueError, LookupError, TypeError:
             LOG.exception("The tool program said something that cannot be read.")
         with self._lock:
@@ -275,7 +292,27 @@ class ToolProgram:
             if (answers := running.waiting.pop(ident, None)) is not None:
                 answers.put(None)
         if crashed:
-            LOG.error("The tool program ended by itself (exit %s).", end(running.process))
+            event(
+                LOG,
+                "program.ended",
+                "The tool program ended by itself",
+                level=logging.ERROR,
+                program=NAME,
+                exit=end(running.process, LAST_S),
+            )
+            with self._lock:
+                self._alive.discard(running)
+
+
+def _reply(
+    said: dict[str, Any],
+    redirect: Callable[[str], bool] | None,
+    back: Callable[[dict[str, Any]], dict[str, Any] | None] | None,
+) -> dict[str, Any] | None:
+    """Return what to answer the program that asked something back, None for nothing."""
+    if said["type"] == "redirect":
+        return {"go": redirect is not None and redirect(said["url"])}
+    return back(said) if back is not None else None
 
 
 def _as_it_is(path: Path) -> tuple[int, ...]:

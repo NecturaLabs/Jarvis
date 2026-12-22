@@ -18,8 +18,8 @@ from jarvis.model import ModelCancelledError
 from jarvis.operations import OperationRefusedError, handling
 from jarvis_host.pc.boundary import Boundary
 from jarvis_host.webchat import worker
-from jarvis_host.webchat.chat import state_folder
 from jarvis_host.webchat.proof import UNFINISHED, Proof
+from jarvis_host.webchat.runs import state_folder
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -33,6 +33,8 @@ log = logging.getLogger(__name__)
 
 WORKSPACE: Final = "/workspace"  # the user's folder, as the engine names it
 STOPPED: Final = "Stopped before it began."
+# Not "denied", which would tell the engine to try no other change in this request.
+ACTION_LIMIT: Final = "action_limit"
 READ_ONLY: Final = "The workspace was read-only for this command."
 ONE_FOLDER: Final = "Only {} was writable, as the user asked."
 

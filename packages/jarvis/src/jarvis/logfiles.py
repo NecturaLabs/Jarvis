@@ -1,17 +1,24 @@
-"""Structured diagnostic logs: one JSON object a line, in dated folders, kept a few days (#126).
+"""Structured diagnostic logs: one JSON object a line, in dated folders, kept a week (#126).
 
 `LogFiles` is a `logging.Handler` that writes
 `<logs>/<YYYY-MM-DD local>/<HH-MM-SS local>-<process>.jsonl` (folders 0700, files 0600). A file
-rolls over into a new one at its size cap and when the local date changes; folders `keep_days` or
-more days old are deleted when a process starts writing and at each rollover, never on a timer, so
-nothing runs while Jarvis is idle. A record is written where the code logs it: no thread, no queue.
+rolls over into a new one at its size cap and when the local date changes. Folders `keep_days` or
+more days old, and the oldest files past the cap on all of them, are deleted when a process starts
+writing and at each rollover, never on a timer, so nothing runs while Jarvis is idle. A record is
+written where the code logs it: no thread, no queue.
 
-`request_labels` marks everything run inside one request with its id, channel and source, and
-`label` adds the session once it is known; the labels are a context variable, so a log call deep in
-a tool carries them without being passed anything. The audit log is the security record and is
-unchanged; these files are for finding out why something happened.
+What a line may hold is in `contracts/logs.json` and `jarvis.logline`: it is the same for every
+program, and nobody's words are in it. A program that Jarvis starts writes its lines to its
+standard error, and `jarvis_host.childlog` logs them in the process that started it.
+
+`request_labels` marks everything run inside one request with its id, account, channel and source,
+and `label` adds the session once it is known; the labels are a context variable, so a log call
+deep in a tool carries them without being passed anything. A thread takes them along with
+`carrying`. The audit log is the security record and is unchanged; these files are for finding out
+why something happened.
 """
 
+import collections
 import contextlib
 import json
 import logging
@@ -20,31 +27,29 @@ import re
 import secrets
 import shutil
 import sys
-from collections import deque
+import threading
+import time
 from contextvars import ContextVar
-from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING, Any, Literal, cast, override
+from datetime import date, datetime
+from typing import TYPE_CHECKING, Literal, cast, override
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from jarvis.bounds import DEFAULT_LOG_RECORDS
+from jarvis.logline import REQUEST, fields, kind, message, ours, trace
 from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW
 from jarvis.redact import redact, redact_value
 from jarvis.secretfile import private_folder
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator, Mapping
     from pathlib import Path
 
 MAX_MESSAGE_CHARS = 8000  # a longer message is cut; a traceback gets twice as much
 _CUT = " [cut]"
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+SHARE = 20  # one account may fill this part of `max_total_mb` in a day, in one process
+_PAST_THE_CAP = ((2, logging.CRITICAL + 1), (1, logging.WARNING))
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9_-]+")
-_SPAN = re.compile(r"\s*(\d+)\s*([smhd])\s*", re.IGNORECASE)
-_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
-_ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)")
-_CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\ud800-\udfff]")
 # What a log record carries of its own; any other attribute came from `extra=`.
 _STANDARD = frozenset(
     {
@@ -52,43 +57,85 @@ _STANDARD = frozenset(
         "message",
         "asctime",
         "taskName",
+        "fields",  # of `logline.event`, which are told apart
     }
 )
 _CORE = frozenset(
     {"ts", "level", "logger", "msg", "process", "pid", "thread", "exc", *("request", "session")}
-    | {"channel", "source"}
+    | {"channel", "source", "account", "event"}
 )
 
 
 class LoggingConfig(BaseModel):
-    """What the diagnostic logs hold, how big a file grows and how many days of them are kept.
+    """What the diagnostic logs hold, how big a file grows and how much of them is kept.
 
     This is `[logging]` in the config (here, not in `config.py`, to keep the settings with the code
     that reads them). `level` is the least severe record the files and the journal keep
     (`JARVIS_LOG_LEVEL` overrides it); a file rolls over at `max_file_mb`; `keep_days` date folders
-    stay: today's and the ones before it.
+    stay, today's and the ones before it, of which the oldest files go once all of them pass
+    `max_total_mb`. Today's files are never deleted: past the cap they take warnings and errors
+    only, and past twice the cap nothing.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     level: Literal["debug", "info", "warning", "error"] = "info"
     max_file_mb: int = Field(default=10, ge=1, le=1000)
-    keep_days: int = Field(default=3, ge=1, le=365)
+    keep_days: int = Field(default=7, ge=1, le=365)
+    max_total_mb: int = Field(default=500, ge=10, le=100_000)
+
+
+class Pace:
+    """How much something may log: `most` lines in `seconds`, for each key by itself."""
+
+    def __init__(self, most: int, seconds: float) -> None:
+        """Begin with nothing logged."""
+        self._most = most
+        self._seconds = seconds
+        self._lock = threading.Lock()
+        self._began = 0.0
+        self._lines: collections.Counter[str] = collections.Counter()
+
+    def allows(self, key: str = "") -> bool:
+        """Count one more line, and say whether it may be logged."""
+        with self._lock:
+            now = time.monotonic()
+            if now - self._began >= self._seconds:
+                self._began = now
+                self._lines.clear()
+            self._lines[key] += 1
+            return self._lines[key] <= self._most
 
 
 _LABELS: ContextVar[dict[str, str] | None] = ContextVar("jarvis_log_labels", default=None)
 
 
-@contextlib.contextmanager
-def request_labels(*, channel: str, source: str, session: str = "") -> Generator[dict[str, str]]:
-    """Label every log record made inside with a new request id, its channel and its source.
+def new_request() -> str:
+    """Return a new request id."""
+    return secrets.token_hex(4)
 
-    `channel` is where the request came from (voice, chat, acp, ask) and `source` how it was given
-    (mic, pc, typed, job). The session is added with `label` once the request's transcript is open.
+
+def known_request(text: str) -> str:
+    """Return `text` when it is a request id another program made, else ""."""
+    return text if REQUEST.fullmatch(text) else ""
+
+
+@contextlib.contextmanager
+def request_labels(
+    *, channel: str, source: str, session: str = "", request: str = "", account: str = ""
+) -> Generator[dict[str, str]]:
+    """Label every log record made inside with a request id, its channel and its source.
+
+    `channel` is where the request came from (voice, chat, web, acp, ask) and `source` how it was
+    given (mic, pc, typed, job). The id is `request` when it is one (the page made it), else that of
+    the request this one is part of, else a new one. The session is added with `label` once the
+    request's transcript is open.
     """
-    labels = {"request": secrets.token_hex(4), "channel": channel, "source": source}
-    if session:
-        labels["session"] = session
+    outer = _LABELS.get() or {}
+    known = known_request(request) or outer.get("request") or new_request()
+    labels = {"request": known, "channel": channel, "source": source}
+    more = {"session": session, "account": account or outer.get("account", "")}
+    labels |= {name: value for name, value in more.items() if value}
     token = _LABELS.set(labels)
     try:
         yield labels
@@ -96,11 +143,25 @@ def request_labels(*, channel: str, source: str, session: str = "") -> Generator
         _LABELS.reset(token)
 
 
-def label(**fields: str) -> None:
-    """Add `fields` to the labels of the request being handled; outside one it does nothing."""
+def carrying[**P, R](run: Callable[P, R]) -> Callable[P, R]:
+    """Return `run` for another thread, with the labels of the request being handled here."""
     labels = _LABELS.get()
-    if labels is not None:
-        labels.update({name: value for name, value in fields.items() if value})
+
+    def carried(*args: P.args, **kwargs: P.kwargs) -> R:
+        token = _LABELS.set(labels)
+        try:
+            return run(*args, **kwargs)
+        finally:
+            _LABELS.reset(token)
+
+    return carried
+
+
+def label(**labels: str) -> None:
+    """Add `labels` to those of the request being handled; outside one it does nothing."""
+    known = _LABELS.get()
+    if known is not None:
+        known.update({name: value for name, value in labels.items() if value})
 
 
 def current() -> dict[str, str]:
@@ -126,25 +187,36 @@ class JsonFormatter(logging.Formatter):
 
     @override
     def format(self, record: logging.LogRecord) -> str:
-        """Return `record` as a JSON object; secrets are masked, long words are cut."""
+        """Return `record` as a JSON object; secrets are masked, long words are cut.
+
+        A record with a `line` is another program's, checked already, and is that line.
+        """
+        if (line := getattr(record, "line", None)) is not None:
+            return json.dumps(line, ensure_ascii=False)
         entry: dict[str, object] = {
             "ts": _local(record.created).isoformat(timespec="milliseconds"),
             "level": record.levelname,
             "logger": record.name,
-            "msg": _cut(redact(record.getMessage()), MAX_MESSAGE_CHARS),
+            "msg": _cut(redact(message(record)), MAX_MESSAGE_CHARS),
             "process": self._process,
             "pid": record.process,
             "thread": record.threadName,
             **(_LABELS.get() or {}),
         }
+        for name, value in fields(record).items():
+            entry[name if name == "event" or name not in _CORE else f"x_{name}"] = value
         if record.exc_info:
-            entry["exc"] = _cut(
-                redact(self.formatException(record.exc_info)), 2 * MAX_MESSAGE_CHARS
-            )
-        for name, value in record.__dict__.items():
-            if name not in _STANDARD:
+            entry["exc"] = _cut(redact(trace(record.exc_info)), 2 * MAX_MESSAGE_CHARS)
+        # What a library adds may be anything, such as an address.
+        for name, value in record.__dict__.items() if ours(record) else ():
+            if name not in _STANDARD and name != "event":
                 entry[f"x_{name}" if name in _CORE else name] = redact_value(value)
         return json.dumps(entry, ensure_ascii=False, default=str)
+
+
+def _whose(labels: Mapping[str, object]) -> str:
+    named = (labels.get("process"), labels.get("channel"))
+    return str(labels.get("account") or "/".join(str(name or "") for name in named))
 
 
 def _safe(process: str) -> str:
@@ -154,16 +226,25 @@ def _safe(process: str) -> str:
 class LogFiles(logging.Handler):
     """Write each record as a JSON line to today's folder, rolling over by size and by date."""
 
-    def __init__(self, root: Path, process: str, *, max_bytes: int, keep_days: int) -> None:
-        """Log to files under `root`, named for `process`, of at most `max_bytes` each."""
+    def __init__(
+        self, root: Path, process: str, *, max_bytes: int, keep_days: int, max_total: int = 0
+    ) -> None:
+        """Log to files under `root`, named for `process`, of at most `max_bytes` each.
+
+        All the files of all processes take `max_total` bytes at most (0: no limit).
+        """
         super().__init__()
         self._root = root
         self._name = _safe(process)
         self._max = max_bytes
         self._keep_days = keep_days
+        self._max_total = max_total
+        self._least = logging.NOTSET  # what is still written once the files passed `max_total`
         self._fd: int | None = None
         self._day: date | None = None
         self._size = 0
+        self._shares: dict[str, int] = {}  # the bytes each account's requests wrote today
+        self._filled: set[str] = set()  # those whose share is full
         self._failed = False
         self.setFormatter(JsonFormatter(self._name))
 
@@ -171,31 +252,65 @@ class LogFiles(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         """Write the record; a failing disk is said once on standard error and never raises."""
         try:
-            data = (self.format(record) + "\n").encode("utf-8", "replace")
-            self._write(record.created, data)
+            data = self.format(record)
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - logging must never break the program
+            sys.stderr.write(f"jarvis: a record of {record.name} was not logged: {kind(exc)}\n")
+        else:
+            labels = getattr(record, "line", None) or _LABELS.get() or {}
+            whose = _whose(labels) if "request" in labels else None
+            self._put(record.created, record.levelno, data, whose)
+
+    def _put(self, created: float, level: int, line: str, whose: str | None) -> None:
+        try:
+            self._write(created, level, (line + "\n").encode("utf-8", "replace"), whose)
         except OSError as exc:
             self._close_file()
             if not self._failed:
                 self._failed = True
                 sys.stderr.write(f"jarvis: could not write the log files in {self._root}: {exc}\n")
-        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - logging must never break the program
-            self.handleError(record)
         else:
             self._failed = False
 
-    def _write(self, created: float, data: bytes) -> None:
+    def _write(self, created: float, level: int, data: bytes, whose: str | None) -> None:
         day = _local(created).date()
-        # A record stamped before the day the file rolled to (another thread's) stays in it.
+        # A record stamped before the day the file rolled to (another thread's) stays in it, and in
+        # the next one of that day: the day only goes forward.
         newer = self._day is None or day > self._day
+        if self._day is not None and not newer:
+            day = self._day
         full = self._size > 0 and self._size + len(data) > self._max
         if self._fd is None or newer or full:
             self._roll(created, day)
+        if level < self._least or (whose is not None and not self._fits(whose, level, len(data))):
+            return
         fd = cast("int", self._fd)
         os.write(fd, data)
         self._size += len(data)
 
+    def _fits(self, whose: str, level: int, size: int) -> bool:
+        """Say whether the requests of `whose` account may write `size` more bytes today.
+
+        Requests that name none, as before a sign-in, share one per program and channel. Past its
+        share an account's requests write only warnings and errors, and past twice the share
+        nothing: nobody can push the records of others out of the files.
+        """
+        if not self._max_total:
+            return True
+        share = self._max_total // SHARE
+        written = self._shares.get(whose, 0) + size
+        if written > share and whose not in self._filled:
+            self._filled.add(whose)
+            self._say_full("The requests of one account filled its share of today's logs", whose)
+        if written > (2 * share if level >= logging.WARNING else share):
+            return False
+        self._shares[whose] = written
+        return True
+
     def _roll(self, created: float, day: date) -> None:
         self._close_file()
+        if day != self._day:
+            self._shares.clear()
+            self._filled.clear()
         folder = self._root / day.isoformat()
         private_folder(self._root)
         private_folder(folder)
@@ -214,6 +329,35 @@ class LogFiles(logging.Handler):
             raise OSError(msg)
         self._day, self._size = day, 0
         prune(self._root, self._keep_days, day)
+        self._keep_within(day)
+
+    def _keep_within(self, day: date) -> None:
+        """Delete the oldest files past the cap; today's stay, and take less once they are past it.
+
+        A line of its own says so, once a file.
+        """
+        if not self._max_total:
+            return
+        total = shrink(self._root, self._max_total, day)
+        self._least = next(
+            (level for times, level in _PAST_THE_CAP if total >= times * self._max_total),
+            logging.NOTSET,
+        )
+        if self._least:
+            self._say_full("Today's log files passed the size limit, so less is written")
+
+    def _say_full(self, words: str, whose: str = "") -> None:
+        said = {
+            "ts": datetime.now().astimezone().isoformat(timespec="milliseconds"),
+            "level": "WARNING",
+            "logger": __name__,
+            "msg": words,
+            "process": self._name,
+            "pid": os.getpid(),
+            "event": "logs.full",
+            **({"account": whose} if whose and "/" not in whose else {}),
+        }
+        os.write(cast("int", self._fd), json.dumps(said).encode() + b"\n")
 
     def _close_file(self) -> None:
         fd, self._fd = self._fd, None
@@ -249,7 +393,7 @@ class LogFiles(logging.Handler):
 def prune(root: Path, keep_days: int, today: date) -> list[str]:
     """Delete the date folders in `root` at least `keep_days` days before `today`; return them.
 
-    `keep_days` folders stay: today's and the ones before it. Today's is never deleted. Anything
+    `keep_days` folders stay: today's and the ones before it; none with 0. Anything
     else in `root`, and a link, is left alone.
     """
     gone: list[str] = []
@@ -273,14 +417,41 @@ def prune(root: Path, keep_days: int, today: date) -> list[str]:
     return gone
 
 
+def shrink(root: Path, most: int, today: date) -> int:
+    """Delete the oldest files of the date folders in `root` until all take `most` bytes or less.
+
+    Today's are never deleted, and a link is left alone. Return the bytes that are left.
+    """
+    files: list[tuple[str, Path, int]] = []
+    with contextlib.suppress(OSError):
+        for folder in sorted(root.iterdir()):
+            if not _DAY.fullmatch(folder.name) or folder.is_symlink() or not folder.is_dir():
+                continue
+            with contextlib.suppress(OSError):
+                files += [
+                    (folder.name, path, path.lstat().st_size) for path in sorted(folder.iterdir())
+                ]
+    total = sum(size for _, _, size in files)
+    for day, path, size in files:
+        if total <= most or day == today.isoformat():
+            break
+        with contextlib.suppress(OSError):
+            path.unlink()
+            total -= size
+            path.parent.rmdir()  # once it is empty
+    return total
+
+
 _installed: LogFiles | None = None
 
 
-def install(root: Path, process: str, *, level: int, max_bytes: int, keep_days: int) -> LogFiles:
+def install(  # ruff: ignore[too-many-parameters] - the settings, by name
+    root: Path, process: str, *, level: int, max_bytes: int, keep_days: int, max_total: int = 0
+) -> LogFiles:
     """Send the root logger's records at `level` and above to the files; replaces an earlier one."""
     global _installed  # ruff: ignore[global-statement] - one handler per process, swapped here
     uninstall()
-    handler = LogFiles(root, process, max_bytes=max_bytes, keep_days=keep_days)
+    handler = LogFiles(root, process, max_bytes=max_bytes, keep_days=keep_days, max_total=max_total)
     handler.setLevel(level)
     logging.getLogger().addHandler(handler)
     _installed = handler
@@ -296,108 +467,12 @@ def uninstall() -> None:
         handler.close()
 
 
+def installed() -> LogFiles | None:
+    """Return the handler that writes this process's log files, None when it keeps none."""
+    return _installed
+
+
 def reopen() -> None:
     """Make this process's open log file be left: after the logs were deleted, a new one starts."""
     if _installed is not None:
         _installed.reopen()
-
-
-def parse_since(text: str) -> timedelta:
-    """Return the span in `text`: a whole number and s, m, h or d (`90m`, `2h`, `1d`).
-
-    Raises:
-        ValueError: `text` is not a span; the message says what `--since` takes.
-    """
-    found = _SPAN.fullmatch(text)
-    seconds = int(found.group(1)) * _UNITS[found.group(2).lower()] if found else 0
-    if seconds <= 0:
-        msg = f"--since takes a number and a unit, like 30m, 2h or 1d, not {text!r}"
-        raise ValueError(msg)
-    return timedelta(seconds=seconds)
-
-
-def _records(path: Path) -> Generator[dict[str, Any]]:
-    """Yield the records of one file; a line that is not one is skipped."""
-    try:
-        with path.open(encoding="utf-8", errors="replace") as lines:
-            for line in lines:
-                with contextlib.suppress(ValueError):
-                    parsed = json.loads(line)
-                    if isinstance(parsed, dict) and "ts" in parsed and "msg" in parsed:
-                        yield cast("dict[str, Any]", parsed)
-    except OSError:
-        return
-
-
-def _entries(root: Path, first_day: date | None) -> Generator[dict[str, Any]]:
-    try:
-        days = sorted(p for p in root.iterdir() if _DAY.fullmatch(p.name) and not p.is_symlink())
-    except OSError:
-        return
-    for folder in days:
-        try:
-            if first_day is not None and date.fromisoformat(folder.name) < first_day:
-                continue
-            files = sorted(p for p in folder.iterdir() if p.suffix == ".jsonl" and p.is_file())
-        except OSError, ValueError:
-            continue
-        for path in files:
-            yield from _records(path)
-
-
-def _when(entry: dict[str, Any]) -> datetime:
-    try:
-        return datetime.fromisoformat(str(entry["ts"]))
-    except ValueError:
-        return datetime.fromtimestamp(0, UTC)
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class LogQuery:
-    """The filters and result limit for one diagnostic log read."""
-
-    since: timedelta | None = None
-    level: int = logging.NOTSET
-    request: str | None = None
-    limit: int = DEFAULT_LOG_RECORDS
-
-
-def read(
-    root: Path, query: LogQuery = LogQuery(), *, now: datetime | None = None
-) -> list[dict[str, Any]]:
-    """Return the newest matching records of the files in `root`, oldest first.
-
-    Only records matching the query's minimum level, time range and request ID are kept. A line that
-    is not a record (a file cut by a full disk) is skipped.
-    """
-    levels = logging.getLevelNamesMapping()
-    cutoff = (now or datetime.now().astimezone()) - query.since if query.since is not None else None
-    kept: list[dict[str, Any]] = []
-    for entry in _entries(root, cutoff.date() if cutoff is not None else None):
-        if levels.get(str(entry.get("level")), logging.NOTSET) < query.level:
-            continue
-        if query.request is not None and entry.get("request") != query.request:
-            continue
-        if cutoff is not None and _when(entry) < cutoff:
-            continue
-        kept.append(entry)
-    kept.sort(key=_when)
-    return list(deque(kept, maxlen=query.limit)) if query.limit > 0 else kept
-
-
-def _clean(text: str) -> str:
-    return _CONTROLS.sub("\N{REPLACEMENT CHARACTER}", _ESCAPES.sub("", text))
-
-
-def render(entry: dict[str, Any]) -> str:
-    """Return a record as lines for a terminal: local time, level, logger, message, labels."""
-    ts = str(entry.get("ts", ""))
-    head = f"{ts[:10]} {ts[11:19]} {entry.get('level', '?')} {entry.get('logger', '?')}"
-    labels = ""
-    if entry.get("request"):
-        route = "/".join(str(entry[k]) for k in ("channel", "source") if entry.get(k))
-        labels = f" [request {entry['request']}{f' {route}' if route else ''}]"
-    text = f"{head}: {entry.get('msg', '')}{labels}"
-    if entry.get("exc"):
-        text += "\n" + str(entry["exc"])
-    return _clean(text).rstrip()

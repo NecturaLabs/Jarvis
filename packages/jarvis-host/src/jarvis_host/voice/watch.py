@@ -7,6 +7,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Literal
 
+from jarvis import logfiles
 from jarvis.policy import Origin
 from jarvis_host.audio import (
     AudioError,
@@ -91,7 +92,10 @@ class VoiceWatch(VoiceHearing):
                 if self._watcher is None or not self._watcher[0].is_alive():
                     done = threading.Event()
                     watcher = threading.Thread(
-                        target=self._watch_speech, args=(done,), name="jarvis-barge-in", daemon=True
+                        target=logfiles.carrying(self._watch_speech),
+                        args=(done,),
+                        name="jarvis-barge-in",
+                        daemon=True,
                     )
                     self._watcher = (watcher, done)
                     watcher.start()
@@ -389,7 +393,8 @@ class VoiceWatch(VoiceHearing):
 
         `spoken` is speech that held it, the start of the request; else the wake word's lead.
         """
-        threading.Thread(target=self._prewarm, name="jarvis-prewarm", daemon=True).start()
+        prewarm = logfiles.carrying(self._prewarm)
+        threading.Thread(target=prewarm, name="jarvis-prewarm", daemon=True).start()
         chiming = threading.Thread(target=self._chime, name="jarvis-chime", daemon=True)
         chiming.start()
         started = time.perf_counter()

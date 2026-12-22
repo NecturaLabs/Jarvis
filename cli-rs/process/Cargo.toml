@@ -16,6 +16,7 @@ anyhow = "=1.0.105"
 jarvis-contracts = { path = "../contracts" }
 jarvis-engine = { path = "../engine" }
 jarvis-local = { path = "../local" }
+jarvis-log = { path = "../log" }
 jiff = "=1.1.1"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
