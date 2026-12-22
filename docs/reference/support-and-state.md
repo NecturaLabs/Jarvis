@@ -324,8 +324,8 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 - the units and the config that become systemd lines: `services.py`, `config.py`;
 - the system prompt: `prompts/core.md`;
 - the web tools: `web/`, above all `web/guard.py`, `web/page.py`, `web/proxy.py`, `web/browser.py` and
-  `web/browserops.py`, the program that can take their place at the network, `host-rs/tools-web/` with
-  `toolprogram.py`, and downloads, `media/`;
+  `web/browserops.py`, the program that can take their place at the network, `host-rs/tools-web/` and
+  `host-rs/tools/` with `toolprogram.py` and `hostprogram.py`, and downloads, `media/`;
 - the PC-operation tools: `pc/`, above all `pc/files.py`, `pc/processes.py` and `pc/shell.py`;
 - pictures: `pictures.py`, decoding picture bytes anyone may have made, and `chat/clipboard.py`,
   which starts `wl-paste`.

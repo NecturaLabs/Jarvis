@@ -38,13 +38,15 @@ put two large changes in one step. The web server's program faces the internet a
   pages and the same words on 100, measured on 2026-12-22 with 767 pages of free documentation and 200 made-up ones.
 - The program checks every connection: the port, every address the name leads to, and this PC's own networks.
   It connects to an address it checked, never to the name. It asks Python before it follows a redirect.
-- A refusal is an answer. Python tries nothing again that the program refused. When the program is missing, has
-  another protocol or crashes, Python goes on with the call: from the last redirect, with the redirects and time that
-  are left, and with the archive's pauses. Only the address that was being asked when it crashed is asked again.
-  A call that runs out of time has failed and is not made again.
-- After five crashes in a minute, or a program that cannot start, Python answers until Jarvis starts again.
-- One exception: a site whose encryption the program does not know is read by Python, under Python's own guard.
-- Cookies belong to one conversation and go with it. Connections are shared, as they carry nothing of it.
+- A refusal is an answer. Python tries nothing again that the program refused. When the program is missing or has
+  another protocol, Python makes the call. When it crashes, a page read goes on from the last redirect, with the
+  redirects and time that are left, and asks only the unfinished address again. A search, weather or Reddit call
+  starts over if the program had it for at most five seconds, and has failed otherwise. The archive's pauses still
+  hold, and a crash counts as the longest wait it may just have asked for (3 seconds).
+- A program that says nothing in time is ended and replaced. Its call has failed and is not made again.
+- After five such ends in a minute, or when the program cannot start, Python answers until Jarvis starts again.
+- A site whose encryption the program does not know is also read by Python, under Python's own guard.
+- Cookies go when a new conversation starts, in both languages. Connections are shared, as they carry nothing of it.
 - Jarvis Web's sandboxed worker stays on Python, because its sandbox does not hold the program.
 
 ## Consequences

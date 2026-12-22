@@ -29,6 +29,7 @@ from jarvis.web.page import (
 from jarvis_host.web.arctic import (
     BUSY_UNSAID_S,
     REQUEST_GAP_S,
+    SHORT_BUSY_S,
     ArcticShift,
     Comment,
     Post,
@@ -50,6 +51,9 @@ _LIMITS = contract.WEB["limits"]
 _SAID = contract.WEB["said"]
 # How long to wait for the program: longer than it takes itself, so it says what went wrong.
 _MARGIN_S = 5.0
+# How long a program that crashed may have had a call that Python then makes again from its start,
+# with all of its own time. After longer the call has failed.
+AGAIN_S = 5.0
 READ_COMMENTS = 1000  # all of a thread's: how many are shown is decided here
 _SEARCH_S = _LIMITS["search_connect_s"] + _LIMITS["search_s"] + _LIMITS["answer_s"] + _MARGIN_S
 _SERVICE_S = (
@@ -68,6 +72,10 @@ class RustTools:
         self._session = str(next(_SESSIONS))
         weakref.finalize(self, program.forget, self._session).atexit = False
 
+    def forget(self) -> None:
+        """Begin a new conversation."""
+        self._program.forget(self._session)
+
     def ask(
         self,
         name: str,
@@ -77,7 +85,7 @@ class RustTools:
         setting: dict[str, Any] | None = None,
         redirect: Callable[[str], bool] | None = None,
     ) -> dict[str, Any] | None:
-        """Return the program's result, or None when it has none.
+        """Return the program's result, or what `ToolProgram.call` returns without one.
 
         A `TimeoutError` says it did not answer in time (`ToolProgram.call`): that is a failure, not
         a call to make again here.
@@ -85,6 +93,25 @@ class RustTools:
         return self._program.call(
             name, args, session=self._session, within=within, setting=setting, redirect=redirect
         )
+
+    def ask_service(
+        self,
+        name: str,
+        args: dict[str, Any],
+        *,
+        within: float,
+        setting: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        """Return what `ask` does, for a call that Python can only make again from its start.
+
+        Raises:
+            TimeoutError: as `ask`, and when the program crashed after more than `AGAIN_S`.
+        """
+        started = time.monotonic()
+        said = self.ask(name, args, within=within, setting=setting)
+        if said == {} and time.monotonic() - started > AGAIN_S:
+            raise TimeoutError
+        return said
 
     def answer(
         self, name: str, args: dict[str, Any], config: Config, now: datetime
@@ -106,11 +133,11 @@ class RustTools:
             "wind_unit": weather.wind_unit,
         }
         try:
-            said = self.ask(name, args, within=_SERVICE_S, setting=setting)
+            said = self.ask_service(name, args, within=_SERVICE_S, setting=setting)
         except TimeoutError as exc:
             msg = f"{_SAID['weather']['down']}. {wording.NO_RETRY}"
             raise OperationError(msg) from exc
-        if said is None:
+        if not said:
             return None
         if not said["ok"]:
             raise OperationError(said["text"])
@@ -128,15 +155,16 @@ class RustSearch(Searxng):
     def _found(self, name: str, query: str, limit: int, site: str = "") -> dict[str, Any] | None:
         args = {"service": self._base, "query": query, "site": site, "limit": limit}
         try:
-            said = self._tools.ask(name, args, within=_SEARCH_S)
+            said = self._tools.ask_service(name, args, within=_SEARCH_S)
         except TimeoutError as exc:
             raise SearchUnavailableError(_SAID["search"]["down"]) from exc
-        if said is None:
+        if not said:
             return None
+        found: dict[str, Any] = said["found"] if said["ok"] else said
+        if (engines := found["engines"]) is not None:
+            self._note_engines(engines["answered"], engines["silent"])
         if not said["ok"]:
             raise SearchUnavailableError(said["text"], outside=said["origin"] == "web")
-        found: dict[str, Any] = said["found"]
-        self._note_engines(found["engines"]["answered"], found["engines"]["silent"])
         return found
 
     @override
@@ -180,14 +208,16 @@ class RustArchive(ArcticShift):
         seconds, why = self._alone_for(path)
         args |= {"left_alone": {"seconds": seconds, "why": why}, "pause": self._pause()}
         try:
-            said = self._tools.ask(name, args, within=_SERVICE_S)
+            said = self._tools.ask_service(name, args, within=_SERVICE_S)
         except TimeoutError as exc:
             down = _SAID["reddit"]["down"]
             self._leave(path, BUSY_UNSAID_S, down)
             raise RedditUnavailableError(down) from exc
-        finally:
-            self._asked_elsewhere()
         if said is None:
+            return None
+        # One that crashed may just have been told to wait, for at most as long as is waited here.
+        self._hold_back(said["pause"] if said else SHORT_BUSY_S)
+        if not said:
             return None
         if said["ok"]:
             found: list[dict[str, Any]] = said["found"]
@@ -232,6 +262,11 @@ class RustPages(PageReader):
         self._tools = tools
 
     @override
+    def forget(self) -> None:
+        super().forget()
+        self._tools.forget()
+
+    @override
     def _fetched(
         self, url: str, *, picture: bool, limit: int, refuse: Callable[[str], bool] | None
     ) -> Body:
@@ -255,7 +290,7 @@ class RustPages(PageReader):
             raise PageError(_SAID["page"]["slow"]) from exc
         if refusal:
             raise refusal[0]
-        if said is None or said.get("no_shared_tls"):
+        if not said or said.get("no_shared_tls"):
             # From where the program stopped: an address it was sent on from is not asked again.
             left = MAX_REDIRECTS + 1 - (len(reached) - 1)
             return self._follow(
@@ -278,11 +313,12 @@ def chosen_clients(config: Config, python: Clients) -> Clients:
         return python
     from jarvis_host import toolprogram  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
 
-    tools = RustTools(toolprogram.shared(toolprogram.chosen(config.tools)))
+    program = toolprogram.shared(toolprogram.chosen(config.tools))
+    tools = RustTools(program)
     return Clients(
         search=RustSearch(config.research.searxng_url, tools),
         weather=python.weather,
         reddit=RustArchive(tools, public_client),
-        pages=RustPages(tools, public_client),
+        pages=RustPages(RustTools(program), public_client),  # a session that `forget` ends
         tools=tools,
     )

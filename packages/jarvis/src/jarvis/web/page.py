@@ -746,7 +746,11 @@ class PageReader:
                 if not location:
                     msg = _SAID["nowhere"]
                     raise PageError(msg)
-                current = urljoin(current, location)
+                try:
+                    current = urljoin(current, location)
+                except ValueError as exc:
+                    msg = _SAID["unread"]
+                    raise PageError(msg) from exc
                 self._admit(current, refuse)
                 continue
             if status != HTTPStatus.OK:
@@ -755,6 +759,12 @@ class PageReader:
             return Body(current, body.data, body.kind, body.encoding)
         msg = _SAID["redirects"]
         raise PageError(msg)
+
+    def forget(self) -> None:
+        """Drop the cookies that sites set: the next conversation is a new visitor."""
+        with self._lock:
+            if self._http is not None:
+                self._http.cookies.clear()
 
     def _client(self) -> httpx.Client:
         """Return the web client, made on first use (once, however many reads start at once).

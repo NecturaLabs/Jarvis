@@ -223,10 +223,10 @@ class ArcticShift:
         with self._pace_lock:
             return max(self._next_at - self._clock(), 0.0)
 
-    def _asked_elsewhere(self) -> None:
-        """Count a request that was not paced here toward the next one's pause."""
+    def _hold_back(self, seconds: float) -> None:
+        """Let the next request start no sooner than in `seconds`."""
         with self._pace_lock:
-            self._next_at = max(self._next_at, self._clock() + self._gap)
+            self._next_at = max(self._next_at, self._clock() + seconds)
 
     def _ask(self, http: httpx.Client, path: str, params: dict[str, Any]) -> list[dict[str, Any]]:
         """Send the look-up, once more after a short wait it asks for, and read the answer.
@@ -289,8 +289,7 @@ class ArcticShift:
         reset = _seconds(headers, "x-ratelimit-reset")
         if remaining is None or remaining >= 1 or reset is None:
             return
-        with self._pace_lock:
-            self._next_at = max(self._next_at, self._clock() + min(reset, SHORT_BUSY_S))
+        self._hold_back(min(reset, SHORT_BUSY_S))
 
     def _fetch(
         self, http: httpx.Client, path: str, params: dict[str, Any], *, paced: bool = True
@@ -306,7 +305,7 @@ class ArcticShift:
         if paced:
             self._pace()
         else:
-            self._asked_elsewhere()
+            self._hold_back(self._gap)
         try:
             with http.stream("GET", f"{API}{path}", params=params) as response:
                 status = response.status_code

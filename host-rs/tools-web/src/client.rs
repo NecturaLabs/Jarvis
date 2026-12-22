@@ -8,10 +8,7 @@ use std::{
     io,
     net::{IpAddr, SocketAddr},
     path::PathBuf,
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
@@ -299,7 +296,7 @@ struct Owes(Option<Owed>);
 
 impl Owes {
     fn new(owed: &Owed) -> Self {
-        owed.fetch_add(1, Ordering::AcqRel);
+        owed.one_more();
         Self(Some(owed.clone()))
     }
 
@@ -311,14 +308,14 @@ impl Owes {
 impl Drop for Owes {
     fn drop(&mut self) {
         if let Some(owed) = &self.0 {
-            owed.fetch_sub(1, Ordering::AcqRel);
+            owed.one_less();
         }
     }
 }
 
 impl Drop for Answer {
     fn drop(&mut self) {
-        self.owed.fetch_sub(1, Ordering::AcqRel);
+        self.owed.one_less();
     }
 }
 
@@ -344,12 +341,18 @@ impl Answer {
         }
     }
 
-    /// A header's text. Bytes that are not UTF-8 are read as Latin-1.
     pub fn header(&self, name: header::HeaderName) -> String {
-        self.headers.get(name).map_or_else(String::new, words)
+        text_of(&self.headers, name)
     }
 }
 
+/// A header's text, "" without one. One sent more than once is a list, as the Python client reads it.
+pub fn text_of(headers: &HeaderMap, name: impl header::AsHeaderName) -> String {
+    let all: Vec<String> = headers.get_all(name).iter().map(words).collect();
+    all.join(", ")
+}
+
+/// Bytes that are not UTF-8 are read as Latin-1.
 pub fn words(value: &HeaderValue) -> String {
     match std::str::from_utf8(value.as_bytes()) {
         Ok(text) => text.to_owned(),
@@ -370,7 +373,7 @@ fn keep(idle: &Mutex<Vec<Connection>>, connection: Connection) {
 }
 
 async fn handshake(opened: Opened, place: Place, silence: Duration) -> Result<Connection, Trouble> {
-    let owed: Owed = Arc::new(AtomicUsize::new(0));
+    let owed = Owed::default();
     let stream = TokioIo::new(Watched::new(opened.stream, owed.clone(), silence));
     let sender = if opened.http2 {
         let (sender, connection) = http2::Builder::new(TokioExecutor::new())

@@ -18,7 +18,7 @@ use base64::{Engine as _, prelude::BASE64_STANDARD};
 use jarvis_tools_web::{
     Session, Web,
     address::{Target, join},
-    guard::{check, is_public_text},
+    guard::{OwnNetworks, check, is_public_text},
     page::Gate,
     wire::{Later, Opened, Secure, Wire},
 };
@@ -92,6 +92,18 @@ fn a_destination_is_reached_or_refused() {
         let said = check(port, &addresses(&case["resolves"]), &folder.0);
         let said = said.map_or_else(|refusal| refusal.to_string(), |()| String::new());
         assert_eq!(said, text(&case["refused"]), "{}", case["about"]);
+    }
+}
+
+/// Most of the forms are refused for not being public as well: this is the second line.
+#[test]
+fn this_pcs_own_networks_are_known_in_every_form() {
+    let guard = cases("web_guard.json");
+    let folder = Folder::new(&guard["networks"]);
+    let own = OwnNetworks::read(&folder.0).unwrap();
+    for case in list(&guard["own"]) {
+        let address = text(&case["address"]);
+        assert_eq!(own.hold(address.parse().unwrap()), case["own"], "{address}");
     }
 }
 

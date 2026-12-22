@@ -51,8 +51,9 @@ also gets `time_now` and `weather` answered whole. Each client keeps Python's ow
 and for the whole call when the program has none. The result numbers, the pages kept and the sites that refused stay
 in `WebOps`. Both sides are held to `contracts/cases/web_*.json`.
 
-**Must not.** Try again what the program refused; give a call that Python takes over more time, more redirects or a
-shorter pause for the Reddit archive than was left; read on after the program ran out of time.
+**Must not.** Try again what the program refused; give a page read that Python takes over more time or redirects than
+were left; start another call over after more than `AGAIN_S` (5 s); shorten the Reddit archive's pause; make a call
+again after the program ran out of time.
 
 ### `web/page.py`
 

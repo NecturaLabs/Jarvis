@@ -5,10 +5,7 @@ use std::{
     io,
     net::{IpAddr, SocketAddr},
     pin::Pin,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     task::{Context, Poll, ready},
     time::Duration,
 };
@@ -116,8 +113,36 @@ impl Wire for System {
     }
 }
 
-/// How many answers a connection still owes. Only then is its silence an error.
-pub type Owed = Arc<AtomicUsize>;
+/// The answers a connection still owes. Only then is its silence an error.
+#[derive(Clone, Default)]
+pub struct Owed(Arc<Mutex<Debt>>);
+
+#[derive(Default)]
+struct Debt {
+    answers: usize,
+    /// When the first of them was asked for.
+    since: Option<Instant>,
+}
+
+impl Owed {
+    pub fn one_more(&self) {
+        let mut debt = self.debt();
+        debt.answers += 1;
+        debt.since.get_or_insert_with(Instant::now);
+    }
+
+    pub fn one_less(&self) {
+        let mut debt = self.debt();
+        debt.answers = debt.answers.saturating_sub(1);
+        if debt.answers == 0 {
+            debt.since = None;
+        }
+    }
+
+    fn debt(&self) -> MutexGuard<'_, Debt> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 /// A connection that fails when an answer is owed and nothing arrives for `silence`.
 pub struct Watched {
@@ -143,11 +168,18 @@ impl Watched {
     }
 
     fn silent(&mut self, cx: &mut Context<'_>) -> Poll<io::Error> {
-        ready!(self.timer.as_mut().poll(cx));
-        if self.owed.load(Ordering::Acquire) == 0 {
-            return Poll::Pending; // nobody waits: the next request sets the timer again
+        loop {
+            ready!(self.timer.as_mut().poll(cx));
+            let Some(since) = self.owed.debt().since else {
+                return Poll::Pending; // nobody waits
+            };
+            // The connection may have rested before it was asked: that silence does not count.
+            let until = since + self.silence;
+            if until <= Instant::now() {
+                return Poll::Ready(io::ErrorKind::TimedOut.into());
+            }
+            self.timer.as_mut().reset(until);
         }
-        Poll::Ready(io::ErrorKind::TimedOut.into())
     }
 }
 

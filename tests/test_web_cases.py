@@ -95,6 +95,14 @@ def test_a_destination_is_reached_or_refused(case: dict[str, Any]) -> None:
     assert _refusal(case["port"], case["resolves"]) == case["refused"]
 
 
+@pytest.mark.usefixtures("networks")
+@pytest.mark.parametrize("case", GUARD["own"], ids=lambda case: str(case["address"]))
+def test_this_pcs_own_networks_are_known_in_every_form(case: dict[str, Any]) -> None:
+    # Most of the forms are refused for not being public as well: this is the second line.
+    held = guard.on_own_network(case["address"], guard.own_networks())
+    assert held == case["own"]
+
+
 @pytest.mark.parametrize("case", GUARD["tables"], ids=_about)
 def test_nothing_is_reached_while_this_pcs_networks_are_unknown(
     networks: Path, case: dict[str, Any]

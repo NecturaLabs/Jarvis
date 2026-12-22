@@ -61,7 +61,7 @@ export JARVIS_TOOLS_RELAYED=$PWD/host-rs/target/release/examples/relayed
 uv run pytest -p rust_web_plugin tests/test_web.py tests/test_web_ops.py tests/test_web_fallbacks.py
 ~~~
 
-The last two commands run the web server's own tests with `jarvis-web` in front, and the web tools' with
+The two `-p` commands run the web server's own tests with `jarvis-web` in front, and the web tools' with
 `jarvis-tools` at the network. `contracts/cases/web_*.json` holds what both languages must do with addresses,
 redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py` run it. The `Host programs` workflow
-(`.github/workflows/host-programs.yml`) does this for every test file that starts a server.
+(`.github/workflows/host-programs.yml`) runs both, the first on every test file that starts a server.

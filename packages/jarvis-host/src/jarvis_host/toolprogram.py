@@ -8,6 +8,7 @@ caller then answers by itself, as it did before there was a program.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import itertools
 import json
@@ -37,6 +38,8 @@ NAME: Final = "jarvis-tools"
 BUILT = hostprogram.BUILT / NAME
 CRASHES = 5  # within `CRASH_WINDOW_S`, and it is not started again
 CRASH_WINDOW_S = 60.0
+# As `LONGEST_LINE` in host-rs/tools/src/lib.rs, which ends at a longer one.
+LONGEST_LINE = 256 * 1024
 
 
 def problem(path: Path) -> str:
@@ -103,11 +106,15 @@ class ToolProgram:
         setting: dict[str, Any] | None = None,
         redirect: Callable[[str], bool] | None = None,
     ) -> dict[str, Any] | None:
-        """Return the result of one call, or None when the program has none.
+        """Return the result of one call, None when the program does not take it, or an empty one.
 
+        An empty one says that the program had the call and ended: it may have asked the network.
         `redirect` is asked before the program follows a redirect to an address; without it none is
-        followed. A `TimeoutError` says that the program runs and said nothing `within` that many
-        seconds.
+        followed.
+
+        Raises:
+            TimeoutError: the program said nothing `within` that many seconds. It hangs, so it is
+                ended, and the next call starts another.
         """
         ident = str(next(self._ids))
         answers: queue.SimpleQueue[dict[str, Any] | None] = queue.SimpleQueue()
@@ -124,17 +131,33 @@ class ToolProgram:
             )
         except UnicodeEncodeError:  # half a character, which JSON between the two cannot carry
             return None
+        if len(line) > LONGEST_LINE:
+            return None
         running = self._send(line, ident, answers)
         if running is None:
             return None
+        hung = False
         try:
             while (said := _next(answers, until)) is not None and said["type"] != "tool_result":
                 go = redirect is not None and redirect(said["url"])
                 self._tell(running, type="redirect", id=ident, go=go)
-            return None if said is None else said["result"]
+            return {} if said is None else said["result"]
+        except TimeoutError:
+            hung = True
+            raise
         finally:
             if running.waiting.pop(ident, None) is not None:
                 self._tell(running, type="cancel", id=ident)
+            if hung:
+                self._replace(running)
+
+    def _replace(self, running: _Running) -> None:
+        """Hang up on a program that hangs. `_listen` does the rest, as after a crash."""
+        with self._lock:
+            if self._running is running:
+                self._running = None
+            with contextlib.suppress(OSError):
+                running.link.shutdown(socket.SHUT_RDWR)
 
     def forget(self, session: str) -> None:
         """Drop what the program keeps for `session`, if it runs."""

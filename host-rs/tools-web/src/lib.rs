@@ -144,7 +144,12 @@ impl Web {
                     Ok(found) => json!({"ok": true, "text": "", "origin": "web", "found": found}),
                     Err(failed) => {
                         let origin = if failed.outside { "web" } else { "tool" };
-                        json!({"ok": false, "text": failed.words, "origin": origin})
+                        json!({
+                            "ok": false,
+                            "text": failed.words,
+                            "origin": origin,
+                            "engines": failed.engines,
+                        })
                     }
                 })
             }
@@ -179,22 +184,24 @@ impl Web {
             }
             "reddit_posts" => {
                 let Posts { ids, before } = read(args)?;
-                Ok(archived(session.archive.posts(client, &ids, &before).await))
+                let found = session.archive.posts(client, &ids, &before).await;
+                Ok(archived(found, session.archive.pause()))
             }
             "reddit_comments" => {
                 let Comments { id, limit, before } = read(args)?;
-                Ok(archived(
-                    session.archive.comments(client, &id, limit, &before).await,
-                ))
+                let found = session.archive.comments(client, &id, limit, &before).await;
+                Ok(archived(found, session.archive.pause()))
             }
             _ => Err(Unknown),
         }
     }
 }
 
-fn archived(found: Result<Vec<Value>, archive::Failed>) -> Value {
+fn archived(found: Result<Vec<Value>, archive::Failed>, pause: f64) -> Value {
     match found {
-        Ok(found) => json!({"ok": true, "text": "", "origin": "web", "found": found}),
+        Ok(found) => {
+            json!({"ok": true, "text": "", "origin": "web", "found": found, "pause": pause})
+        }
         Err(failed) => {
             let (left, why) = failed.left;
             json!({
@@ -204,6 +211,7 @@ fn archived(found: Result<Vec<Value>, archive::Failed>) -> Value {
                 "busy": failed.busy,
                 "left": left,
                 "why": why,
+                "pause": pause,
             })
         }
     }

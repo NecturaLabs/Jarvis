@@ -21,8 +21,8 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 How each side reads them:
 
 - **Rust:** the crate `cli-rs/contracts` embeds the files the client needs.
-  `host-rs/tools-web` reads `web.json`.
   `LIMITS.at("message").at("characters").whole()` is read while the client is compiled, so a name that is missing is a build error.
+  `host-rs/tools-web` reads `web.json`.
 - **Python:** `jarvis/contract.py` reads them once at import: `contract.LIMITS["message"]["characters"]`.
   The folder `contracts` beside it holds a link to each JSON file that `contract.py` reads. A new one needs its
   link. The security guide is read as a skill, through its link in `jarvis/prompts/skills/`.

@@ -60,9 +60,9 @@ class _Sure(RustTools):
     @override
     def ask(self, name: str, args: dict[str, Any], **how: Any) -> dict[str, Any]:
         said = super().ask(name, args, **how)
-        if said is None and self.over:
+        if not said and self.over:
             raise PageError("over")
-        if said is None or said.get("no_shared_tls"):
+        if not said or said.get("no_shared_tls"):
             pytest.fail(f"the program has no answer to {name}")
         return said
 

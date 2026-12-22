@@ -313,7 +313,7 @@ class WebOps:
         self.browse: Callable[[str], Page] | None = None
 
     def reset(self) -> None:
-        """Forget every address, post and picture earlier searches returned."""
+        """Forget every address, post and picture earlier searches returned, and sites' cookies."""
         with self._found.lock:
             self._found.urls.clear()
             self._found.posts.clear()
@@ -330,6 +330,7 @@ class WebOps:
             self._found.read.clear()
             self._found.ahead.clear()
             self._found.conversation += 1
+        self._pages.forget()
 
     def _page(self, url: str) -> Page:
         """Return the page at `url`, through the headless browser when a plain read could not.
@@ -514,9 +515,8 @@ class WebOps:
 
     def _answered(self, name: str, args: dict[str, Any]) -> Result | None:
         """Return what the Rust program answers `time_now` or `weather`, or None to answer here."""
-        if self._tools is None:
-            return None
-        return self._tools.answer(name, args, self._config, self._here())
+        tools, here = self._tools, self._here()
+        return None if tools is None else tools.answer(name, args, self._config, here)
 
     def _here(self) -> datetime:
         """Return the time now on this PC's clock."""

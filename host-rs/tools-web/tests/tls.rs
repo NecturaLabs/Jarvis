@@ -5,7 +5,11 @@
 use std::{
     io,
     net::{IpAddr, SocketAddr},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
 };
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
@@ -45,6 +49,7 @@ struct Net {
     site: Site,
     /// The HTTP version of each request, and whether it kept its connection.
     asked: Arc<Mutex<Vec<String>>>,
+    opened: Arc<AtomicUsize>,
 }
 
 impl Wire for Net {
@@ -58,6 +63,7 @@ impl Wire for Net {
         secure: Option<Secure<'a>>,
     ) -> Later<'a, io::Result<Opened>> {
         Box::pin(async move {
+            self.opened.fetch_add(1, Ordering::Relaxed);
             let (ours, theirs) = duplex(1 << 16);
             tokio::spawn(serve(theirs, self.site.clone(), self.asked.clone()));
             self.system.secure(Box::new(ours), secure.unwrap()).await
@@ -138,15 +144,22 @@ impl Gate for Any {
 struct Read {
     said: Value,
     asked: Vec<String>,
+    connections: usize,
 }
 
-/// Reads two pages of one site, and returns the second answer and all that was asked.
 async fn read_twice(site: Site, roots: RootCertStore) -> Read {
-    let asked = Arc::default();
+    read_twice_after(site, roots, Duration::ZERO).await
+}
+
+/// Reads two pages of one site with `rest` between them, and returns the second answer and all that
+/// was asked.
+async fn read_twice_after(site: Site, roots: RootCertStore, rest: Duration) -> Read {
+    let (asked, opened) = (Arc::default(), Arc::<AtomicUsize>::default());
     let net = Net {
         system: System::new(roots).unwrap(),
         site,
         asked: Arc::clone(&asked),
+        opened: Arc::clone(&opened),
     };
     let networks = std::env::temp_dir().join(format!("jarvis-tls-{}", std::process::id()));
     std::fs::create_dir_all(&networks).unwrap();
@@ -157,6 +170,9 @@ async fn read_twice(site: Site, roots: RootCertStore) -> Read {
     let session = Session::default();
     let mut said = Value::Null;
     for path in ["one", "two"] {
+        if path == "two" {
+            tokio::time::sleep(rest).await;
+        }
         let args = json!({"url": format!("https://site.example/{path}"), "limit": 1000});
         said = web
             .call(&session, "fetch", args, &Value::Null, &Any)
@@ -164,7 +180,11 @@ async fn read_twice(site: Site, roots: RootCertStore) -> Read {
             .unwrap();
     }
     let asked = asked.lock().unwrap().clone();
-    Read { said, asked }
+    Read {
+        said,
+        asked,
+        connections: opened.load(Ordering::Relaxed),
+    }
 }
 
 fn text(read: &Read) -> String {
@@ -191,6 +211,21 @@ async fn a_site_without_it_is_read_over_http_1_1() {
     let read = read_twice(Site::Speaks(server.into(), Challenge::No), roots).await;
     assert_eq!(text(&read), "hello");
     assert_eq!(read.asked, ["HTTP/1.1 /one", "HTTP/1.1 /two"]);
+}
+
+/// A connection may rest for longer than an answer may take, and is then used again.
+#[tokio::test(start_paused = true)]
+async fn a_connection_that_rested_answers_the_next_request() {
+    for protocol in [&b"h2"[..], b"http/1.1"] {
+        for rest in [9, 11, 25] {
+            let (mut server, roots) = certified("site.example", |_| {});
+            server.alpn_protocols = vec![protocol.to_vec()];
+            let site = Site::Speaks(server.into(), Challenge::No);
+            let read = read_twice_after(site, roots, Duration::from_secs(rest)).await;
+            assert_eq!(text(&read), "hello", "after {rest} s: {}", read.said);
+            assert_eq!(read.connections, 1, "after {rest} s");
+        }
+    }
 }
 
 #[tokio::test]

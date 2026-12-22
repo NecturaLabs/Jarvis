@@ -24,6 +24,7 @@ from jarvis_host.cli import doctor
 from jarvis_host.toolprogram import CRASHES, NAME, PROTOCOL, ToolProgram, problem
 from jarvis_host.web.arctic import (
     REQUEST_GAP_S,
+    SHORT_BUSY_S,
     ArcticShift,
     RedditBusyError,
     RedditUnavailableError,
@@ -192,7 +193,7 @@ def test_a_conversation_that_ends_while_the_program_starts_does_not_block_it(
 ) -> None:
     # Its last object may be collected at any moment, in the thread that is starting the program.
     script = program(_CRASH)
-    assert _ask(script.link) is None
+    assert _ask(script.link) == {}
     start = hostprogram.start
 
     def start_and_forget(path: Path, theirs: socket.socket) -> hostprogram.Process:
@@ -249,7 +250,9 @@ def test_a_program_that_crashes_is_started_again_until_it_does_so_too_often(
 ) -> None:
     script = program(_CRASH)
 
-    assert [_ask(script.link) for _ in range(CRASHES + 3)] == [None] * (CRASHES + 3)
+    said = [_ask(script.link) for _ in range(CRASHES + 3)]
+
+    assert said == [{}] * CRASHES + [None] * 3  # it had the first ones, and never the others
     assert script.starts == CRASHES
 
 
@@ -266,7 +269,7 @@ def test_every_call_that_waits_learns_of_a_crash(program: _Make) -> None:
     for call in calls:
         call.join(10)
 
-    assert said == [None, None]
+    assert said == [{}, {}]
     assert time.monotonic() - started < 10
 
 
@@ -281,10 +284,34 @@ def test_a_call_past_its_time_is_cancelled_and_not_asked_for_again(program: _Mak
     assert cancel == {"type": "cancel", "id": call["id"]}
 
 
+def test_a_program_that_hangs_is_replaced(program: _Make) -> None:
+    script = program(
+        "said = os.path.join(os.path.dirname(sys.argv[0]), 'said')\n"
+        "if open(said).read().count('started') > 1: answer(hear(), ok=True)\n"
+        "while True: time.sleep(9)\n"
+    )
+
+    with pytest.raises(TimeoutError):
+        _ask(script.link, within=0.3)
+
+    assert _ask(script.link) == {"ok": True}
+    assert script.starts == 2
+
+
+def test_a_line_longer_than_the_program_reads_is_not_sent(program: _Make) -> None:
+    script = program("while True: answer(hear(), ok=True)\n")
+    address = U + "\N{SMILING FACE WITH OPEN MOUTH}" * 65_514  # which `check_url` takes
+
+    assert script.link.call("fetch", {"url": address}, session="s", within=5.0) is None
+
+    assert _ask(script.link) == {"ok": True}
+    assert script.starts == 1
+
+
 def test_an_unreadable_answer_ends_the_program(program: _Make) -> None:
     script = program("hear()\nlink.sendall(b'what\\n')\nhear()\n")
 
-    assert _ask(script.link) is None
+    assert _ask(script.link) == {}
 
 
 # --- the web tools when it fails ------------------------------------------------------------------
@@ -410,14 +437,66 @@ def test_python_keeps_the_archives_pace_after_a_crash(program: _Make) -> None:
 
     assert archive.posts(["abc"]) == {}
 
-    assert waits == [REQUEST_GAP_S]  # the program may just have asked
+    # The program may just have been told to wait, for as long as is ever waited here.
+    assert waits == [SHORT_BUSY_S]
     assert len(web.asked) == 1
+
+
+def test_a_program_that_never_ran_holds_nothing_back(program: _Make) -> None:
+    web = _Web()
+    script = program(_CRASH)
+    script.path.unlink()
+    archive, now, waits = _archive(script, web)
+
+    for post in ("abc", "def"):
+        assert archive.posts([post]) == {}
+        now[0] += 60
+
+    assert waits == []
+    assert len(web.asked) == 2
+
+
+@pytest.mark.parametrize("name", ["search", "weather", "reddit"])
+def test_a_crash_after_a_while_is_a_failed_call(
+    program: _Make, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    # Python would begin again with all of its own time, on top of what the program took.
+    monkeypatch.setattr("jarvis_host.web.rustclients.AGAIN_S", 0.2)
+    web = _Web()
+    script = program("hear()\ntime.sleep(0.4)\n")
+    archive, _, _ = _archive(script, web)
+
+    tools = RustTools(script.link)
+    calls: dict[str, Callable[[], object]] = {
+        "search": lambda: RustSearch("http://127.0.0.1:9", tools).find("x", limit=1),
+        "weather": lambda: tools.answer("weather", {}, Config(), datetime.now(tz=UTC)),
+        "reddit": lambda: archive.posts(["abc"]),
+    }
+
+    with pytest.raises((SearchUnavailableError, OperationError, RedditUnavailableError)):
+        calls[name]()
+
+    assert web.asked == []
+
+
+def test_a_failed_search_still_says_which_engines_answered(
+    program: _Make, caplog: pytest.LogCaptureFixture
+) -> None:
+    script = program(
+        "answer(hear(), ok=False, text='refused', origin='web',"
+        " engines={'answered': [], 'silent': ['one']})\nhear()\n"
+    )
+
+    with caplog.at_level("INFO"), pytest.raises(SearchUnavailableError, match="refused"):
+        RustSearch("http://127.0.0.1:9", RustTools(script.link)).find("x", limit=1)
+
+    assert "did not answer one" in caplog.text
 
 
 def test_python_leaves_a_busy_archive_alone_after_a_crash(program: _Make) -> None:
     web = _Web()
     script = program(
-        "answer(hear(), ok=False, text='busy', busy=20.0, left=20.0, why='')\nhear()\n"
+        "answer(hear(), ok=False, text='busy', busy=20.0, left=20.0, why='', pause=0.5)\nhear()\n"
     )
     archive, now, _ = _archive(script, web)
 
@@ -435,8 +514,8 @@ def test_python_leaves_a_busy_archive_alone_after_a_crash(program: _Make) -> Non
 
 def test_the_program_is_told_what_python_knows_of_the_archive(program: _Make) -> None:
     script = program(
-        "answer(hear(), ok=False, text='down', busy=None, left=12.0, why='down')\n"
-        "answer(hear(), ok=True, found=[])\nhear()\n"
+        "answer(hear(), ok=False, text='down', busy=None, left=12.0, why='down', pause=0.4)\n"
+        "answer(hear(), ok=True, found=[], pause=0.5)\nhear()\n"
     )
     archive, _, _ = _archive(script, _Web())
 
@@ -448,13 +527,14 @@ def test_the_program_is_told_what_python_knows_of_the_archive(program: _Make) ->
     assert first["left_alone"] == {"seconds": 0.0, "why": ""}
     assert first["pause"] == 0
     assert second["left_alone"] == {"seconds": 12.0, "why": "down"}
-    assert second["pause"] == REQUEST_GAP_S
+    assert second["pause"] == pytest.approx(0.4)
 
 
 def test_a_thread_read_before_a_crash_is_not_asked_for_again(program: _Make) -> None:
     web = _Web()
     comment = {"score": 3, "body": "good"}
-    archive, _, _ = _archive(program(f"answer(hear(), ok=True, found=[{comment}])\n"), web)
+    script = program(f"answer(hear(), ok=True, found=[{comment}], pause=0.5)\n")
+    archive, _, _ = _archive(script, web)
 
     first = archive.top_comments("abc", 5)
 
@@ -500,6 +580,25 @@ def test_a_conversation_has_its_own_session_and_is_forgotten_with_its_clients(
 
     assert {"type": "forget", "session": first} in script.told
     assert {"type": "forget", "session": second} not in script.told
+
+
+def test_cookies_go_with_the_conversation(program: _Make) -> None:
+    web = _Web(start=httpx.Response(200, headers={"set-cookie": "a=b", "content-type": "x/y"}))
+    script = program(
+        "while True:\n    call = hear()\n"
+        "    if 'id' in call: answer(call, ok=False, text='x', no_shared_tls=True)\n"
+    )
+    client = web.client()
+    pages = RustPages(RustTools(script.link), lambda: client)
+    with pytest.raises(PageError):
+        pages.read(U)
+    assert dict(client.cookies) == {"a": "b"}
+
+    pages.forget()
+    script.link.close()
+
+    assert not client.cookies
+    assert script.told[-1] == {"type": "forget", "session": script.told[1]["session"]}
 
 
 def test_what_is_told_of_the_owners_settings_is_what_the_tool_needs(program: _Make) -> None:

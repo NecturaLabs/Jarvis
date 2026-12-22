@@ -181,15 +181,12 @@ impl Split {
 /// address of another kind (`mailto:`) has no host to go to.
 pub fn leads_somewhere(to: &str) -> bool {
     split(to).is_some_and(|parts| {
+        let path = without_dots(&parts.path);
         let nowhere = parts.scheme.is_some()
             && parts.netloc.as_deref().unwrap_or_default().is_empty()
-            && !parts.path.is_empty()
-            && !parts.path.starts_with('/');
-        // A port past the last is a number, and refused as an address like any other.
-        let port_past_last = parts.host_and_port().1.is_some_and(|port| {
-            port.bytes().all(|byte| byte.is_ascii_digit()) && port.parse::<u16>().is_err()
-        });
-        !nowhere && (port_past_last || Target::requested(to).is_some())
+            && !path.is_empty()
+            && !path.starts_with('/');
+        !nowhere && Target::requested(to).is_some()
     })
 }
 
@@ -293,7 +290,7 @@ impl Target {
     }
 
     /// Reads an address as it is requested, or `None` when no request can be made of it. Inside,
-    /// `None` is an address that is well formed but has no host or another scheme.
+    /// `None` is an address that is well formed but has no host, no possible port or another scheme.
     fn requested(address: &str) -> Option<Option<Self>> {
         if address.chars().count() > 65_536 || address.chars().any(|c| c.is_ascii_control()) {
             return None;
@@ -303,20 +300,24 @@ impl Target {
             .starts_with(':')
             .then(|| address[..scheme_end].to_lowercase())
             .filter(|scheme| {
-                scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-                    && scheme
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+                // A colon with nothing before it is skipped.
+                scheme.is_empty()
+                    || scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                        && scheme
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
             });
         let rest = match &scheme {
             Some(_) => &address[scheme_end + 1..],
             None => address,
         };
-        let Some(after) = rest.strip_prefix("//") else {
-            return Some(None);
+        let (place, rest) = match rest.strip_prefix("//") {
+            Some(after) => after.split_at(after.find(['/', '?', '#']).unwrap_or(after.len())),
+            None => ("", rest),
         };
-        let end = after.find(['/', '?', '#']).unwrap_or(after.len());
-        let (place, rest) = after.split_at(end);
+        let named = place
+            .rsplit_once('@')
+            .is_some_and(|(user, _)| !user.is_empty());
         let place = after_last_at(place);
         let (host, port) = if place.starts_with('[')
             && let Some(close) = place.rfind(']')
@@ -327,18 +328,27 @@ impl Target {
         };
         let host = ascii_host(host)?;
         let port = port.strip_prefix(':').unwrap_or(port);
-        let port: Option<u16> = match port {
+        let port = match port {
             "" => None,
-            port => Some(port.parse().ok()?),
+            port if !whole_number(port) => return None,
+            port => Some(port),
         };
+        // Without a scheme or a host, a path like these would be read as one of them.
+        if scheme.as_deref().unwrap_or_default().is_empty()
+            && !(named || port.is_some() || !host.is_empty())
+            && (rest.starts_with("//") || rest.starts_with(':'))
+        {
+            return None;
+        }
         let secure = match scheme.as_deref() {
             Some("http") => false,
             Some("https") => true,
             _ => return Some(None),
         };
-        if host.is_empty() {
+        let port = port.map_or(Ok(if secure { 443 } else { 80 }), str::parse);
+        let (false, Ok(port)) = (host.is_empty(), port) else {
             return Some(None);
-        }
+        };
         let rest = rest.split_once('#').map_or(rest, |(rest, _)| rest);
         let (path, query) = rest
             .split_once('?')
@@ -358,7 +368,7 @@ impl Target {
         Some(Some(Self {
             secure,
             host,
-            port: port.unwrap_or(if secure { 443 } else { 80 }),
+            port,
             path: whole,
         }))
     }
@@ -381,6 +391,14 @@ impl Target {
         let scheme = if self.secure { "https" } else { "http" };
         format!("{scheme}://{}{}", self.authority(), self.path)
     }
+}
+
+/// Whether Python's `int` takes the text. A number that is no port is refused later, as one.
+fn whole_number(text: &str) -> bool {
+    let text = text.trim();
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let mut parts = digits.split('_');
+    parts.all(|part| !part.is_empty() && part.chars().all(char::is_numeric))
 }
 
 /// The host in ASCII, or `None` when it cannot be one.

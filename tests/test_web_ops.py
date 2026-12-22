@@ -1380,6 +1380,26 @@ def test_a_forgotten_search_leaves_no_numbers() -> None:
         _run(ops, "web_read", result=1)
 
 
+def test_a_new_conversation_starts_without_the_cookies_of_the_last() -> None:
+    sent: list[str] = []
+
+    class Visited(Net):
+        @override
+        def handle(self, request: httpx.Request) -> httpx.Response:
+            sent.append(request.headers.get("cookie", ""))
+            headers = {"set-cookie": "visit=1", "content-type": "text/plain"}
+            return httpx.Response(200, headers=headers, content=iter([b"hello"]))
+
+    ops = _ops(Visited())
+    for page in ("a", "b"):
+        _run(ops, "web_read", url=f"https://kettles.example/{page}")
+
+    ops.reset()
+    _run(ops, "web_read", url="https://kettles.example/c")
+
+    assert sent == ["", "visit=1", ""]
+
+
 def test_a_result_number_opens_nothing_an_address_could_not() -> None:
     # The number stands for an address the search returned; the checks on it are the same.
     net = Net()

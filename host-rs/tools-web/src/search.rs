@@ -19,6 +19,8 @@ const LARGEST: usize = 16 * 1024 * 1024; // pictures come with small ones writte
 pub struct Failed {
     pub words: String,
     pub outside: bool,
+    /// Which engines answered and which did not, when the service said.
+    pub engines: Option<Value>,
 }
 
 fn clean(value: Option<&Value>, characters: usize) -> String {
@@ -29,6 +31,7 @@ fn failed(name: &str) -> Failed {
     Failed {
         words: say("search", name, &[]),
         outside: false,
+        engines: None,
     }
 }
 
@@ -60,6 +63,7 @@ async fn answer(
             return Err(Failed {
                 words: say("search", "engines", &[("refused", &refused)]),
                 outside: true,
+                engines: Some(engines(&answer)),
             });
         }
     }

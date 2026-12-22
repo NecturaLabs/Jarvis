@@ -1208,8 +1208,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
-- Asking for a week's forecast says so when the weather service has no days for it, where the look-up failed without
-  a reason.
+- A week's forecast for which the weather service has no days now says so, instead of failing without a reason.
+- A new conversation starts without the cookies that sites set in the one before.
+- A page that sends Jarvis on to a broken address (`//[`) is reported as unreadable, instead of failing without a
+  reason.
 - Pages can no longer be read from two more address ranges that are never public sites: `5f00::/16` and
   `100:0:0:1::/64`.
 - Jarvis no longer sends you to the chat window, which is gone: PC audio is turned on in its settings

@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::{
-    client::{Client, Manner},
+    client::{Client, Manner, text_of},
     facts::{FACTS, say, seconds},
     service::{self, Problem, words},
     text::one_line,
@@ -324,6 +324,14 @@ impl Archive {
         }
     }
 
+    /// Seconds until the next request may start.
+    pub fn pause(&self) -> f64 {
+        let next = *lock(&self.next);
+        next.map_or(0.0, |next| {
+            next.saturating_duration_since(Instant::now()).as_secs_f64()
+        })
+    }
+
     fn with_what_is_left(&self, path: &str, mut failed: Failed) -> Failed {
         if let Some((until, why)) = lock(&self.left_alone).get(path) {
             let left = until.saturating_duration_since(Instant::now());
@@ -542,14 +550,15 @@ fn remember(kept: &Mutex<Vec<(String, Kept)>>, id: &str, said: &Value) {
 }
 
 fn number(headers: &HeaderMap, name: &str) -> Option<f64> {
-    let value: f64 = headers.get(name)?.to_str().ok()?.trim().parse().ok()?;
+    let value: f64 = text_of(headers, name).trim().parse().ok()?;
     value.is_finite().then_some(value)
 }
 
 /// How long a 429 asks to wait: its reset or its Retry-After, which may be a date.
 fn asked_to_wait(headers: &HeaderMap) -> f64 {
     let date = || {
-        let date = headers.get("retry-after")?.to_str().ok()?.trim();
+        let date = text_of(headers, "retry-after");
+        let date = date.trim();
         if date.parse::<f64>().is_ok() {
             return None;
         }

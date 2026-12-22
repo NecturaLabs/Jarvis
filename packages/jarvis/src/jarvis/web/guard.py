@@ -198,7 +198,8 @@ def own_networks() -> list[_Network]:
     return [*ipv4, *_links_v6(routes), *_own_v6(addresses)]
 
 
-def _on_own_network(address: str, networks: list[_Network]) -> bool:
+def on_own_network(address: str, networks: list[_Network]) -> bool:
+    """Return whether an address is on one of `networks`, in IPv6 also the IPv4 one it carries."""
     ip = ipaddress.ip_address(address.split("%", 1)[0])
     embedded = None
     if isinstance(ip, ipaddress.IPv6Address):
@@ -258,7 +259,7 @@ def public_addresses(host: str, port: int, resolve: Resolver | None = None) -> l
         msg = f"{host!r} is not a public internet address"
         raise BlockedDestinationError(msg)
     networks = own_networks()
-    if any(_on_own_network(a, networks) for a in addresses):
+    if any(on_own_network(a, networks) for a in addresses):
         msg = f"{host!r} is on this PC's own network, not out on the internet"
         raise BlockedDestinationError(msg)
     return addresses
