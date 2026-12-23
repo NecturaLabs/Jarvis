@@ -34,7 +34,7 @@ def _schemas(value: object) -> list[dict[str, Any]]:
 def _define(monkeypatch: pytest.MonkeyPatch, **said: object) -> None:
     """Add `a_test` to the contract, for one test."""
     raw = {"parameters": {"type": "object", "properties": {}}, "description": "d", **said}
-    monkeypatch.setitem(operationdata._RAW, "a_test", raw)
+    monkeypatch.setitem(operationdata.DEFINED, "a_test", raw)
     fresh = operationdata.definition.__wrapped__  # the one that remembers would keep it
     monkeypatch.setattr(operationdata, "definition", fresh)
 
@@ -80,7 +80,7 @@ def test_a_definition_says_what_the_model_and_the_checks_need(name: str) -> None
         # Memory's own bindings are hashed too, which are no arguments of the model.
         assert set(said.fields.get(rule, ())) - {"was", "had", "window_identity"} <= set(props)
     assert set(said.web.get("arguments", {})) <= set(props)
-    pattern = operationdata._RAW[name].get("summary", "")
+    pattern = said.raw.get("summary", "")
     assert set(re.findall(r"\{([a-z_]+)", pattern)) <= set(props)
 
 
