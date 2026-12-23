@@ -62,8 +62,8 @@ pub trait Modes: Sync {
 
 /// The tools of a conversation, by the settings of a mode.
 pub type Groups = fn(&Map<String, Value>, &Place, &str) -> Vec<Box<dyn Group>>;
-/// Asks the model of a mode.
-pub type Models = dyn Fn(&Setup) -> Result<Box<dyn Model>, String> + Sync;
+/// Who answers the questions of a request in a mode, by the request's name in the logs.
+pub type Models<'a> = dyn Fn(&Setup, &str) -> Result<Box<dyn Model>, String> + Sync + 'a;
 
 /// Jarvis, as one front of this program has it.
 pub struct Jarvis<'a> {
@@ -76,7 +76,7 @@ pub struct Jarvis<'a> {
     pub part: String,
     pub toolbox: Arc<Toolbox>,
     pub groups: Groups,
-    pub models: &'a Models,
+    pub models: &'a Models<'a>,
     pub modes: &'a dyn Modes,
     pub files: Option<&'a LogFiles>,
 }
@@ -233,7 +233,7 @@ impl Jarvis<'_> {
             groups.iter().for_each(|group| group.heard(words));
             let rules = Rules::of(&Value::Object(setup.values.clone()), self.place)
                 .map_err(|error| error.to_string())?;
-            let model = (self.models)(&setup)?;
+            let model = (self.models)(&setup, &audit.request)?;
             let switch = |to: &str| {
                 let to = if to == "coding" {
                     Mode::Coding

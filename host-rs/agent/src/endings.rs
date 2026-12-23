@@ -3,10 +3,11 @@
 
 use std::sync::LazyLock;
 
+use jarvis_model::fault::{Fault, Kind, SAID as SAYS};
 use jarvis_program::words::fill;
 use serde_json::{Value, json};
 
-use crate::{audit::Audit, limits::Limits, model::NoAnswer, room, turn::Turn};
+use crate::{audit::Audit, limits::Limits, room, turn::Turn};
 
 /// The most actions that the reply of a stopped request tells of.
 const MOST_TOLD: usize = 5;
@@ -19,6 +20,11 @@ static SAID: LazyLock<Value> = LazyLock::new(|| {
 /// A sentence of `endings` in `contracts/replies.json`.
 pub fn said(name: &str) -> &'static str {
     SAID[name].as_str().unwrap_or_default()
+}
+
+/// What is said of a model that gave no answer, by its name in `contracts/model_server.json`.
+fn of_model(name: &str) -> &'static str {
+    SAYS.at(name).words()
 }
 
 /// What stands in the conversation where the user stopped a request. The model never says it.
@@ -141,11 +147,12 @@ pub fn without_answer(turn: &mut Turn, code: &str, audit: &Audit<'_>) -> String 
 fn too_long(turn: &mut Turn) -> String {
     turn.has_failed = true;
     if has_acted(turn) {
-        return after_acting(turn, said("too_long_after"));
+        return after_acting(turn, of_model("too_long_alone_after"));
     }
     // What the calls brought is the most of it then, and not the user's words.
-    said(if turn.actions.is_empty() {
-        "too_long"
+    let is_short = turn.actions.is_empty();
+    of_model(if is_short {
+        "too_long_alone"
     } else {
         "too_long_work"
     })
@@ -153,27 +160,24 @@ fn too_long(turn: &mut Turn) -> String {
 }
 
 /// For a model that did not answer. No conversation came before the request, so none makes room.
-pub fn failed(turn: &mut Turn, why: &NoAnswer, limits: &Limits, audit: &Audit<'_>) -> String {
-    audit.record("model_error", json!({"error": why.words()}));
+pub fn failed(turn: &mut Turn, why: &Fault, limits: &Limits, audit: &Audit<'_>) -> String {
+    let words = crate::tool::audited(&why.text);
+    audit.record("model_error", json!({"error": words}));
     turn.has_failed = true;
-    let name = match why {
-        NoAnswer::TooLong(Some(counted)) if *counted > room::window(limits) => {
-            audit.record("request_too_long", json!({"tokens": counted}));
-            return too_long(turn);
-        }
-        NoAnswer::TooLong(_) => {
-            audit.record("memory_trimmed", json!({"turns": 0}));
-            if has_acted(turn) {
-                "full_after"
-            } else {
-                "full"
-            }
-        }
-        NoAnswer::Off => "model_off",
-        NoAnswer::Missing => "model_missing",
-        NoAnswer::NoRoom => "model_no_room",
-        NoAnswer::Far => "remote_model_down",
-        NoAnswer::Stopped | NoAnswer::Lost => "model_down",
+    let counted = match why.kind {
+        Kind::TooLong(counted) => counted,
+        _ => return after_acting(turn, why.said().unwrap_or(of_model("down"))),
     };
-    after_acting(turn, said(name))
+    if let Some(counted) = counted.filter(|counted| *counted > room::window(limits)) {
+        audit.record("request_too_long", json!({"tokens": counted}));
+        return too_long(turn);
+    }
+    audit.record("memory_trimmed", json!({"turns": 0}));
+    let has_acted = has_acted(turn);
+    let name = if has_acted {
+        "context_full_after"
+    } else {
+        "context_full"
+    };
+    after_acting(turn, of_model(name))
 }

@@ -1025,6 +1025,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -1240,11 +1241,15 @@ dependencies = [
  "hyper-util",
  "jarvis-contracts",
  "jarvis-program",
+ "jarvis-services",
+ "jarvis-settings",
  "jarvis-tools-web",
+ "regex",
  "rustls",
  "rustls-webpki",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-rustls",
 ]

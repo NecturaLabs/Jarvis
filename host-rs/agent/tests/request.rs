@@ -12,16 +12,16 @@ use std::{
 
 use home::{Home, Nowhere};
 use jarvis_agent::{
-    model::{Model, NoAnswer, Patience, Piece},
     request::{Jarvis, Modes, Reply},
     run::Hears,
     tool::{Done, Group},
 };
+use jarvis_model::fault::Kind;
 use jarvis_operations::Front;
 use jarvis_services::{Mode, Place, mode};
 use jarvis_system::scope::Stop;
 use jarvis_toolbox::Toolbox;
-use script::{Answers, Script, Scripted, answer, calls, replies, waits};
+use script::{Answers, Script, Scripted, answer, calls, fault, replies, waits};
 use serde_json::{Map, Value, json};
 
 const SETTINGS: &str = "[agent]\ntools = \"all\"\n[coding.voice]\nauto = true\n[spotify]\n\
@@ -44,24 +44,6 @@ fn tools(_: &Map<String, Value>, _: &Place, _: &str) -> Vec<Box<dyn Group>> {
             },
         })
     })))]
-}
-
-struct Lent(Arc<Scripted>);
-
-impl Model for Lent {
-    fn is_loaded(&self) -> Option<bool> {
-        self.0.is_loaded()
-    }
-
-    fn ask(
-        &self,
-        body: &Value,
-        patience: Patience,
-        stop: &Stop,
-        hear: Option<&mut (dyn FnMut(Piece<'_>) + Send)>,
-    ) -> Result<Value, NoAnswer> {
-        self.0.ask(body, patience, stop, hear)
-    }
 }
 
 struct Quiet;
@@ -131,7 +113,7 @@ fn ask(home: &Home, words: &str, answers: Vec<Answers>, stop: &Stop) -> After {
         part: "part".into(),
         toolbox: Arc::new(Toolbox::new(here, Arc::new(Nowhere::default())).unwrap()),
         groups: tools,
-        models: &move |_| Ok(Box::new(Lent(lent.clone()))),
+        models: &move |_, _| Ok(Box::new(lent.clone())),
         modes: &Changes(&home.place, Mutex::new(Mode::Normal)),
         files: None,
     };
@@ -292,19 +274,19 @@ fn a_request_without_an_answer_says_why() {
     let said = |answers: Vec<Answers>| {
         ask(&Home::new(SETTINGS), "Pause.", answers, &Stop::default()).reply
     };
-    let fails = |why: NoAnswer| -> Answers { Box::new(|_, _| Err(why)) };
-    let off = said(vec![fails(NoAnswer::Off)]);
+    let fails = |why: Kind| -> Answers { Box::new(move |_, _| Err(fault(why))) };
+    let off = said(vec![fails(Kind::Off)]);
     assert!(
         off.text.starts_with("My model is turned off") && off.outcome == "failed",
         "{off:?}"
     );
     let pause = || calls(&[("spotify_pause", json!({}))]);
-    let lost = said(vec![pause(), fails(NoAnswer::Lost)]);
+    let lost = said(vec![pause(), fails(Kind::Lost)]);
     assert_eq!(
         lost.text,
         "I paused it. My model isn't answering right now."
     );
-    let long = said(vec![fails(NoAnswer::TooLong(Some(9_000_000)))]);
+    let long = said(vec![fails(Kind::TooLong(Some(9_000_000)))]);
     assert!(long.text.starts_with("That's too long"), "{long:?}");
     let empty = |_: &Stop, _: Duration| Ok(answer(json!({}), "stop"));
     let silent = said(vec![pause(), Box::new(empty), Box::new(empty)]);

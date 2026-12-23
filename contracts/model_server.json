@@ -1,0 +1,38 @@
+{
+  "said": {
+    "down": "My model isn't answering right now.",
+    "remote": "The remote model server isn't answering. Check the backend and connection.",
+    "missing": "My model's file is missing, so I can't answer. Is its drive mounted?",
+    "off": "My model is turned off, so I can't answer. Run jarvisctl start to turn it on.",
+    "no_room": "I can't load my model: there isn't enough free memory. Close something heavy, a game maybe, then ask again, or run jarvisctl start if the model server is stopped.",
+    "context_full": "That didn't fit in what my model can read at once, so I made room by forgetting the oldest part of our conversation. Please ask again.",
+    "context_full_after": "The rest didn't fit in what my model can read at once, so I stopped there and made room by forgetting the oldest part of our conversation.",
+    "too_long_alone": "That's too long for what my model can read at once, even without our earlier conversation. Please send it shorter, or in parts.",
+    "too_long_alone_after": "The rest didn't fit in what my model can read at once, so I stopped there.",
+    "too_long_work": "What I found was too long for what my model can read at once, even without our earlier conversation, so I couldn't finish."
+  },
+  "failed": {
+    "answered": "model server answered {status}: {why}",
+    "remote_answered": "remote model server returned HTTP {status}",
+    "late": "model server took too long to answer",
+    "unreached": "model server unreachable: {why}",
+    "remote_unreached": "remote model server unreachable or timed out",
+    "elsewhere": "remote model server host resolves outside your own machine or private network",
+    "untrusted": "remote model server TLS CA could not be read",
+    "missing": "model server down and its model file is missing: {file}",
+    "off": "the model server is turned off",
+    "unread": "model server sent an unexpected answer: {why}",
+    "no_message": "model server sent an answer without a message",
+    "no_position": "model server streamed a tool call without its position",
+    "cut_off": "model server's answer ended before it was finished"
+  },
+  "openers": {
+    "words": [
+      "Sure",
+      "Certainly",
+      "Absolutely",
+      "Definitely"
+    ],
+    "bias": -10.0
+  }
+}

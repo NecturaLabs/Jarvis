@@ -15,7 +15,6 @@ use jarvis_agent::{
     audit::{Audit, rules},
     calls::Calls,
     gate::Rules,
-    model::NoAnswer,
     run::{Ended, Hears, Keeps, Works},
     setup::Setup,
     start::{Asked, Before},
@@ -23,9 +22,10 @@ use jarvis_agent::{
     turn::{Remembered, Turn},
 };
 use jarvis_gate::Request;
+use jarvis_model::fault::Kind;
 use jarvis_services::Mode;
 use jarvis_system::scope::Stop;
-use script::{Answers, Script, Scripted, calls, replies, waits};
+use script::{Answers, Script, Scripted, calls, fault, replies, waits};
 use serde_json::{Map, Value, json};
 
 /// Hears and keeps all that a request says.
@@ -415,20 +415,24 @@ fn a_stop_waits_for_what_an_action_did() {
 
 #[test]
 fn a_model_that_is_lost_ends_the_request_and_says_why() {
-    let answers: Vec<Answers> = vec![Box::new(|_, _| Err(NoAnswer::Off))];
+    let answers: Vec<Answers> = vec![Box::new(|_, _| Err(fault(Kind::Off)))];
     let after = Ask::default().run(answers, nothing);
     assert_eq!(after.finish()["outcome"], "failed");
-    assert_eq!(after.ended.failure, Some(NoAnswer::Off));
+    assert_eq!(after.ended.failure, Some(fault(Kind::Off)));
     let broken: Vec<Answers> = vec![Box::new(|_, _| panic!("a fault that was made up"))];
     let after = Ask::default().run(broken, nothing);
-    assert_eq!(after.ended.failure, Some(NoAnswer::Lost));
+    let lost = after.ended.failure.unwrap();
+    assert_eq!((lost.kind, &*lost.text), (Kind::Lost, "a fault of Jarvis"));
 }
 
 #[test]
 fn a_question_that_is_too_long_is_told_apart() {
-    let answers: Vec<Answers> = vec![Box::new(|_, _| Err(NoAnswer::TooLong(Some(90_000))))];
+    let answers: Vec<Answers> = vec![Box::new(|_, _| Err(fault(Kind::TooLong(Some(90_000)))))];
     let after = Ask::default().run(answers, nothing);
-    assert_eq!(after.ended.failure, Some(NoAnswer::TooLong(Some(90_000))));
+    assert_eq!(
+        after.ended.failure,
+        Some(fault(Kind::TooLong(Some(90_000))))
+    );
     assert_ne!(after.finish()["outcome"], "completed");
 }
 
