@@ -6,16 +6,15 @@
 
 use std::{
     fs::{File, OpenOptions, Permissions},
-    io::{self, Read as _, Write as _},
-    os::unix::fs::{
-        DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
-    },
+    io::{self, Write as _},
+    os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
     sync::Arc,
 };
 
+use jarvis_system::{file::read_private, until::Until};
 use jarvis_tools_web::{client::Client, service, text};
-use rustix::{fs::OFlags, io::Errno, process};
+use rustix::{fs::OFlags, io::Errno};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, RwLock};
@@ -145,11 +144,14 @@ impl Tokens {
             return Ok(record.access_token);
         }
         let grant = self
-            .grant(&[
-                ("grant_type", "refresh_token"),
-                ("refresh_token", &record.refresh_token),
-                ("client_id", &self.login.client_id),
-            ])
+            .grant(
+                &[
+                    ("grant_type", "refresh_token"),
+                    ("refresh_token", &record.refresh_token),
+                    ("client_id", &self.login.client_id),
+                ],
+                None,
+            )
             .await?;
         let renewed = Record {
             access_token: grant.access_token,
@@ -167,28 +169,34 @@ impl Tokens {
     }
 
     /// Exchanges the code a login came back with, and saves what it grants over any older login.
-    pub async fn exchange(&self, code: &str, callback: &str, verifier: &str) -> Done<()> {
+    /// After `until` the code is not sent.
+    pub async fn exchange(
+        &self,
+        code: &str,
+        callback: &str,
+        verifier: &str,
+        until: Until,
+    ) -> Done<()> {
         let this = self.clone();
         let form = [code, callback, verifier].map(str::to_owned);
         let under_way = self.refreshing.clone().read_owned().await;
         let exchange = tokio::spawn(async move {
-            let done = this.exchanged(&form).await;
+            let done = this.exchanged(&form, until).await;
             drop(under_way);
             done
         });
         exchange.await.unwrap_or_else(|_| Err(down()))
     }
 
-    async fn exchanged(&self, [code, callback, verifier]: &[String; 3]) -> Done<()> {
-        let grant = self
-            .grant(&[
-                ("grant_type", "authorization_code"),
-                ("code", code),
-                ("redirect_uri", callback),
-                ("client_id", &self.login.client_id),
-                ("code_verifier", verifier),
-            ])
-            .await?;
+    async fn exchanged(&self, [code, callback, verifier]: &[String; 3], until: Until) -> Done<()> {
+        let form = [
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", callback),
+            ("client_id", &self.login.client_id),
+            ("code_verifier", verifier),
+        ];
+        let grant = self.grant(&form, Some(until)).await?;
         let Some(refresh_token) = grant.refresh_token else {
             return Err(Failed::new(Kind::Auth, say("login", "no_refresh", &[])));
         };
@@ -205,13 +213,14 @@ impl Tokens {
         save(&self.login.file, &record).map_err(|_| auth("unreadable"))
     }
 
-    async fn grant(&self, form: &[(&str, &str)]) -> Done<Grant> {
+    async fn grant(&self, form: &[(&str, &str)], until: Option<Until>) -> Done<Grant> {
         let pairs: Vec<(&str, String)> = form.iter().map(|(k, v)| (*k, (*v).to_owned())).collect();
         let letter = Letter {
             method: http::Method::POST,
             url: &FACTS.token,
             body: Some(("application/x-www-form-urlencoded", text::query(&pairs))),
             token: None,
+            until,
         };
         let said = net::send(&self.client, letter, FACTS.limits.token_s, false)
             .await
@@ -287,27 +296,6 @@ fn record(text: &str) -> Option<Record> {
         scope: of("scope").unwrap_or_default().to_owned(),
         authorized_at: data.get("authorized_at").and_then(Value::as_f64),
     })
-}
-
-/// Reads a file that only this user can: opened once, and checked through what was opened.
-fn read_private(path: &Path) -> io::Result<Option<String>> {
-    let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
-    let opened = OpenOptions::new()
-        .read(true)
-        .custom_flags(flags.bits().cast_signed())
-        .open(path);
-    let mut file = match opened {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        opened => opened?,
-    };
-    let found = file.metadata()?;
-    let mine = found.is_file() && found.uid() == process::getuid().as_raw();
-    if !mine || found.mode() & 0o077 != 0 {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    let mut text = String::new();
-    file.read_to_string(&mut text)?;
-    Ok(Some(text))
 }
 
 /// Replaces the file whole, so a reader finds the old login or the new one and nothing between.

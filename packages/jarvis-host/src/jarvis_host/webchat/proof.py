@@ -111,14 +111,22 @@ def _instruction_is_bound(words: str, args: dict[str, Any]) -> bool:
 # The permission check could not finish (cut off, timed out, malformed or failed). It then holds
 # nothing back, and never stands for a wish to publish (ADR 0067).
 UNFINISHED = "UNFINISHED"
+SCOPE_LIMITS = ("no_commands", "no_changes")
+# What an earlier check of this request found that still holds when the next one does not finish.
+SCOPE_KEPT = (
+    *SCOPE_LIMITS,
+    "only_project",
+    "project",
+    "referenced_project",
+    "named_file",
+    "constraints",
+    "goal",
+)
 _CHANGES = frozenset({"CHANGE", "FILES", "SHELL", UNFINISHED})
 WRITERS: frozenset[str] = frozenset(contract.CHOICES["web_writers"])
 CHECKS = {"run_command", "browser_preview", "browser_act", "browser_screenshot"}
 TRANSIENT = {"switch_model", "todo_write", "think_harder", "no_action", "browser_act"}
-INTERRUPTED = (
-    "This run was interrupted. I couldn't reconcile the last action with its checkpoint. "
-    "I stopped without repeating it. Inspect the workspace before continuing."
-)
+INTERRUPTED: str = contract.TEXTS["service"]["interrupted"]
 MAX_SEARCH_FAILURES = 3
 MAX_PARTS = 64
 MAX_CHECKS = 32
@@ -520,11 +528,7 @@ class Proof:
             self._save()
         code = entry.get("outcome")
         if event in {"steer", "steered"}:
-            self._parts = None
-            self.generation += 1
-            with self._search_lock:
-                self._search_failures = {}
-            self.task.clear()
+            self._words_added()
         if event == "tool_outcome" and isinstance(code, str) and code in CATEGORIES:
             # A truncated proposal has no action. A truncated result follows dispatch.
             if entry.get("op") == "read_file" and (
@@ -533,6 +537,15 @@ class Proof:
                 self.record.inspected_file = True
             counts = self.record.counters
             counts[code] = counts.get(code, 0) + 1
+
+    def _words_added(self) -> None:
+        """Ask again what the user's words allow. What they ruled out holds until that is known."""
+        self._parts = None
+        self.generation += 1
+        with self._search_lock:
+            self._search_failures = {}
+        for grant in self.task.keys() - set(SCOPE_KEPT):
+            del self.task[grant]
 
     def guidance(self) -> str:
         """Only host-owned labels may join the instructions."""

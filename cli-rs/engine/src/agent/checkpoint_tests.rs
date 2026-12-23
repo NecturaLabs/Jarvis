@@ -669,6 +669,41 @@ fn no_note_is_saved_unseen_once_the_model_saw_a_picture() {
 }
 
 #[test]
+fn a_summary_after_a_restart_knows_that_the_words_were_heard() {
+    let read = |n: usize| calls(&[("read_file", json!({"path":format!("{n}.md")}))]);
+    let (mut rt, world) = with_checkpoints((0..20).map(read).chain([say("Done.")]).collect());
+    rt.context = 32768;
+    rt.host.runs =
+        Box::new(|_, _, args| json!({"ok":true,"text":format!("{args} high water ").repeat(600)}));
+    let asked = Asked {
+        input: "(From a call.) <heard>Write the plan</heard>",
+        typed: "",
+        references: &["Write the plan".into()],
+        beside: "",
+        overheard: Some(&[]),
+        submission: Submission::default(),
+        ran: None,
+    };
+    let go = AtomicBool::new(false);
+    rt.resume(
+        todays(),
+        Since::default(),
+        asked,
+        &go,
+        &mut person(|_| "once"),
+    )
+    .ok();
+    let asked = world.asked.borrow();
+    let brief = asked.iter().map(|body| body["messages"].to_string());
+    let brief = brief.filter(|words| words.contains("(the goal)"));
+    let brief = brief.collect::<Vec<_>>();
+    assert!(!brief.is_empty());
+    for words in brief {
+        assert!(words.contains("The request (the goal):\\n<data origin=\\\"pc_audio\\\">"));
+    }
+}
+
+#[test]
 fn a_summary_tells_how_much_room_it_made() {
     let told = |answers: Vec<Value>, history: usize| {
         let (mut rt, _) = chat(answers);

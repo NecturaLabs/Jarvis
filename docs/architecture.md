@@ -169,9 +169,9 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `speechlang.py`, `languages.py` | The language of each piece of a reply; the languages heard and spoken. | Speak a language Kokoro lacks. |
 | `persona.py` | `set_persona` and `PersonaStore`: the style and language kept. | Change a tool, rule or class. |
 | `notes.py` | `remember` and `NotesStore`: the standing instructions the owner asked to keep. | Keep anything else; change a rule. |
-| `longterm/cli.py` | `jarvisctl memory`: list, search, correct and forget memories. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |
+| `longterm/cli.py` | `jarvisctl memory` without `host-rs/ctl`. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |
 | `longterm/ops.py` | `memory_save`, `memory_search`, `memory_forget`, each request's recall. | Serve a request not the owner's; return a memory as instructions. |
-| `longterm/store.py` | `MemoryStore`: long-term memory in a private SQLite file (ADR 0040). | Keep a secret; drop a memory the owner did not ask to drop; load a model. |
+| `longterm/store.py`, `memoryprogram.py` | Long-term memory in a private SQLite file (ADR 0040, 0084). | Keep a secret; drop a memory the owner did not ask to drop; load a model. |
 | `longterm/words.py` | Grammar words left out when memories are ranked. | Read or route a request. |
 | `owner.py` | `set_owner_details` and `OwnerDetails`: the owner's details in `[owner]`, read into each request. | Change any other setting. |
 | `transcript.py` | `Transcript`: each session in JSON Lines; `search_transcripts` (ADR 0036). | Send it anywhere; read the session in progress back. |
@@ -212,18 +212,18 @@ See [PC operations](reference/pc-tools.md).
 | `pc/windows.py`, `rustdesktop.py`, `crashrisk.py` | Window tools; game check. | Act on an unlisted window or a game. |
 | `pc/screenshot.py` | `pc_screenshot` through `grim`. | Move, focus or resize anything. |
 | `pc/watch.py` | `pc_watch`: a screen condition watched. | Act, run a tool or keep a picture. |
-| `pc/processes.py` | `find_processes` and `stop_process`. | Stop by name or pattern. |
-| `pc/shell.py` | `pc_shell`, in a limited user scope. | Run a command the owner did not say, or a serious one for anyone else. |
+| `pc/processes.py` | List and stop programs. | Stop by name or pattern. |
+| `pc/shell.py`, `rustshell.py` | `pc_shell`, in a limited user scope. | Run a command the owner did not say, or a serious one for anyone else. |
 | `pc/serious.py` | `serious_command`: why a shell command is serious. | Be the boundary. |
-| `pc/coding_shell.py` | `run_command` in a `bwrap` sandbox. | Write outside the project; leave a process. |
-| `pc/background.py` | Servers `run_command` keeps running, each ended by its own scope; one listening off this PC. | Stop another scope's; leave a server open to the network. |
+| `pc/coding_shell.py`, `rustcoding.py` | `run_command` in a `bwrap` sandbox. | Write outside the project; leave a process. |
+| `pc/background.py` | Servers `run_command` keeps running, each ended by its own scope. | Stop another scope's; leave a server open to the network. |
 | `pc/ownerrequest.py` | `refuse_unless_owner`: the one owner-only refusal. | Run for a request not the owner's. |
 | `pc/power.py` | `pc_power`: suspend, restart, shut down, cancel. | Act from PC audio or a scheduled request. |
-| `pc/stats.py` | `pc_stats`: what is near its limit, then specs. | Start a program. |
-| `pc/volume.py` | `pc_volume`: the default output's volume. | Change one program's volume. |
+| `pc/stats.py` | `pc_stats`: what nears its limit, then specs. | Start a program. |
+| `pc/volume.py` | `pc_volume`: the output's volume. | Change one program's volume. |
 | `pc/hearing.py` | `pc_audio_listen` and the PC-audio grant. | Open its own capture; write audio. |
-| `pc/media.py` | `pc_media`: other MPRIS players. | Open a player; seek. |
-| `pc/regexwork.py`, `pc/regexcost.py` | `search_files`' expressions: matched in a child by a deadline, or refused. | Read a file. |
+| `pc/media.py`, `soundcontrol.py` | `pc_media`: other MPRIS players. | Open a player; seek. |
+| `pc/regexwork.py`, `pc/regexcost.py` | `search_files`' expressions: matched in a child in time, or refused. | Read a file. |
 
 ### Support
 

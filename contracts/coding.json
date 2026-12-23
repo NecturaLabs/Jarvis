@@ -1,0 +1,83 @@
+{
+  "sandbox": [
+    "--unshare-all", "--share-net", "--die-with-parent", "--new-session", "--clearenv"
+  ],
+  "system": [
+    ["--ro-bind", "/usr", "/usr"],
+    ["--symlink", "usr/bin", "/bin"],
+    ["--symlink", "usr/bin", "/sbin"],
+    ["--symlink", "usr/lib", "/lib"],
+    ["--symlink", "usr/lib", "/lib64"],
+    ["--ro-bind", "/etc", "/etc"],
+    ["--proc", "/proc"],
+    ["--dev", "/dev"],
+    ["--tmpfs", "/tmp"],
+    ["--tmpfs", "/run"],
+    ["--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve"]
+  ],
+  "home": "/tmp/home",
+  "environment": {
+    "LANG": "C.UTF-8",
+    "TERM": "dumb",
+    "CI": "1"
+  },
+  "email": "jarvis@localhost",
+  "most_links": 40,
+  "git": {
+    "files": ["config", "config.worktree"],
+    "folders": ["hooks", "info"]
+  },
+  "fence": {
+    "python": "/usr/bin/python3",
+    "landlock": 6,
+    "ports": [53, 80, 443],
+    "failed": 126,
+    "script": [
+      "import ctypes, os, struct, sys",
+      "libc = ctypes.CDLL(None, use_errno=True)",
+      "call = libc.syscall",
+      "call.restype = ctypes.c_long",
+      "need, ports, command = int(sys.argv[1]), sys.argv[2].split(\",\"), sys.argv[3]",
+      "abi = call(444, None, ctypes.c_size_t(0), ctypes.c_uint32(1))",
+      "if abi < need:",
+      "    sys.stderr.write(f\"run_command: this kernel's Landlock (ABI {abi}) cannot fence the network\\n\")",
+      "    sys.exit(126)",
+      "attr = ctypes.create_string_buffer(struct.pack(\"QQQ\", 0, 2, 3), 24)",
+      "fd = call(444, attr, ctypes.c_size_t(24), ctypes.c_uint32(0))",
+      "ok = fd >= 0",
+      "for port in ports:",
+      "    rule = ctypes.create_string_buffer(struct.pack(\"QQ\", 2, int(port)), 16)",
+      "    ok = ok and call(445, ctypes.c_int(fd), ctypes.c_int(2), rule, ctypes.c_uint32(0)) == 0",
+      "ok = ok and libc.prctl(38, 1, 0, 0, 0) == 0",
+      "ok = ok and call(446, ctypes.c_int(fd), ctypes.c_uint32(0)) == 0",
+      "if not ok:",
+      "    sys.stderr.write(f\"run_command: the network fence failed: {os.strerror(ctypes.get_errno())}\\n\")",
+      "    sys.exit(126)",
+      "os.close(fd)",
+      "os.execv(\"/bin/sh\", [\"/bin/sh\", \"-c\", command])"
+    ]
+  },
+  "background": {
+    "host": "127.0.0.1",
+    "settle_s": 8,
+    "watch_s": 2,
+    "kept_bytes": 64000,
+    "full": "{count} background commands already run: {running}",
+    "full_step": "Stop one with stop_command first.",
+    "failed": "the background command stopped: {why}",
+    "ended": "it ended with exit status {status}",
+    "wide": "it listened beyond this PC ({addresses}), so it was ended",
+    "silent": "nothing yet (it was given port {port} in $PORT)",
+    "started": "Started in the background as {id} (scope {unit}, process {pid}); it listens on {where}. It keeps running while you work, at most {hours} hours, until stop_command {id}, the conversation is cleared or coding mode ends. Give the owner the link to try it.",
+    "stopped": "Stopped background command {id} ({command}).",
+    "unknown": "no background command {id} runs (running: {running})",
+    "lost": "background command {id} ({command}) no longer runs: it ended when the program that kept it ended"
+  },
+  "said": {
+    "changed": "the project folder changed after the command was checked. Nothing was run.",
+    "write_root": "that is a folder projects go in, not a project: a command runs in a project's own folder inside it. Make that folder first (write_file a file into it), then run the command there.",
+    "not_folder": "that is not a folder. Make the project folder first.",
+    "late": "the command ran out of time after {seconds} seconds, and everything it started was ended",
+    "fenced": "the command's sandbox could not be set up, so nothing ran"
+  }
+}

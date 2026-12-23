@@ -31,13 +31,16 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.policy import Origin
-from jarvis_host.pc import hyprland
+from jarvis_host.pc import hyprland, soundcontrol
 from jarvis_host.pc.apps import STEAM_ONCE, AppOps, PageOps
 from jarvis_host.pc.desktopapps import application_dirs, installed_apps
+from jarvis_host.pc.media import MediaOps
 from jarvis_host.pc.ownerrequest import LISTING_OR_REMEMBERED
+from jarvis_host.pc.power import SYSTEMCTL, PowerOps
 from jarvis_host.pc.screenshot import MAX_PICTURE_BYTES, ScreenshotOps, Taken
 from jarvis_host.pc.spawned import SPAWNS, CallerSpawns, WindowId
 from jarvis_host.pc.steamgames import steam_games, steam_roots
+from jarvis_host.pc.volume import VolumeOps
 from jarvis_host.pc.windows import UNNAMED, Seen, Win, WindowOps, naming
 
 if TYPE_CHECKING:
@@ -63,12 +66,28 @@ WITHIN_S: Final = {
     "pc_window": 45.0,
     "check_close": 10.0,
     "pc_window_close": 20.0,
+    "check_volume": 10.0,
+    "pc_volume": 30.0,
+    "check_media": 60.0,
+    "pc_media": 60.0,
+    "check_power": 10.0,
+    "pc_power": 60.0,
 }
 PICTURE_S: Final = 30.0
 BEGIN_S: Final = 10.0
 LOST: Final = "the tool program ended or hung after it was told to do it"
 # What the programs that take and copy a picture need to find the screen.
 SCREEN: Final = ("PATH", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "TMPDIR")
+
+# What those that talk to the sound server, the media players and systemd need to find them.
+SOUND: Final = (
+    "PATH",
+    "XDG_RUNTIME_DIR",
+    "PIPEWIRE_RUNTIME_DIR",
+    "PIPEWIRE_REMOTE",
+    "DBUS_SESSION_BUS_ADDRESS",
+)
+SESSION_BUS: Final = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
 
 
 type _Identity = tuple[str, str, str, int]  # the fields of a `WindowId`
@@ -174,6 +193,42 @@ class _Changed(BaseModel):
     open: list[_Identity]
 
 
+class _Step(BaseModel):
+    """What a change of the volume starts from and leads to."""
+
+    current: int
+    target: int
+
+
+class _Volume(BaseModel):
+    text: str
+    spoken: str
+    acted: bool
+
+
+class _Players(BaseModel):
+    """The media players that a command is for."""
+
+    players: list[str]
+
+
+class _Media(BaseModel):
+    text: str
+    outside: bool  # it names a player, by the player's own word
+    acted: bool
+    ok: bool
+
+
+class _MayPower(BaseModel):
+    """The power may be changed so."""
+
+
+class _Power(BaseModel):
+    text: str
+    ok: bool
+    acted: bool
+
+
 _WINDOWS: Final = TypeAdapter(_Windows)
 _TAKEN: Final = TypeAdapter(_Taken)
 _CHECKED: Final = TypeAdapter(_Checked)
@@ -181,6 +236,12 @@ _OPENED: Final = TypeAdapter(_Opened)
 _HANDED: Final = TypeAdapter(_Handed)
 _MAY_CHANGE: Final = TypeAdapter(_MayChange)
 _CHANGED: Final = TypeAdapter(_Changed)
+_STEP: Final = TypeAdapter(_Step)
+_VOLUME: Final = TypeAdapter(_Volume)
+_PLAYERS: Final = TypeAdapter(_Players)
+_MEDIA: Final = TypeAdapter(_Media)
+_MAY_POWER: Final = TypeAdapter(_MayPower)
+_POWER: Final = TypeAdapter(_Power)
 _PROGRAMS: Final = TypeAdapter(dict[str, AppConfig])
 
 
@@ -343,14 +404,13 @@ class RustWindows(WindowOps):
         found = self._known(found)
         if found.leaves:
             self.asked_for(request, found.window.address, found.window.app)
-        window = found.window.model_dump(exclude={"stable"})
-        return {**naming(args), "action": action, **moves, **window}
+        return {**naming(args), "action": action, **moves, **found.window.model_dump()}
 
     @override
     def act(self, args: dict[str, Any]) -> Result:
         bound = args if "address" in args else self.bind(args)
         request = self.owner_request()
-        asked = {"named": self._whose(bound), "action": bound["action"], "bound": bound["address"]}
+        asked = {"named": self._whose(bound), "action": bound["action"], "bound": _bound(bound)}
         if bound["action"] == "move":
             asked["workspace"] = self.moved_to(bound)
         done = self._do("pc_window", asked, request)
@@ -369,8 +429,7 @@ class RustWindows(WindowOps):
     def close(self, args: dict[str, Any]) -> Result:
         bound = args if "address" in args else self.bind_close(args)
         request = self.may_close()
-        window = {name: str(bound.get(name, "")) for name in _Bound.model_fields}
-        asked = {"named": self._whose(bound), "bound": window}
+        asked = {"named": self._whose(bound), "bound": _bound(bound)}
         done = self._do("pc_window_close", asked, request)
         return super().close(bound) if done is None else done
 
@@ -382,6 +441,11 @@ class RustWindows(WindowOps):
             return None
         done = self._known(done)
         return Result(done.text, Origin.PROCESS, ok=done.ok, acted=done.acted, note=done.note)
+
+
+def _bound(args: dict[str, Any]) -> dict[str, str]:
+    """Return the window that a call was looked at for, as the program gave it."""
+    return {name: str(args.get(name, "")) for name in _Bound.model_fields}
 
 
 class RustScreenshots(ScreenshotOps):
@@ -551,6 +615,131 @@ class RustPages(PageOps):
         return done.text
 
 
+class RustVolume(VolumeOps):
+    """`pc_volume`, whose `wpctl` the Rust program runs."""
+
+    def __init__(self, program: ToolProgram) -> None:
+        """Use `program`."""
+        super().__init__(soundcontrol.wpctl)
+        self._program = program
+
+    @override
+    def prepare(self, args: dict[str, Any]) -> dict[str, Any]:
+        if self._way(args) != "delta":
+            return args
+        step = {"delta": int(args["delta"])}
+        found = _ask(self._program, "check_volume", step, _environment(SOUND), _STEP)
+        if found is None:
+            return super().prepare(args)
+        return {**args, **_found(found).model_dump()}
+
+    @override
+    def run(self, args: dict[str, Any]) -> Result:
+        way = self._way(args)
+        if not way:
+            done = _ask(self._program, "pc_volume", {}, _environment(SOUND), _VOLUME)
+        else:
+            args = self.prepare(args) if way == "delta" and "target" not in args else args
+            name = "target" if way == "delta" else way
+            done = _begin(
+                self._program, "pc_volume", {name: args[name]}, _environment(SOUND), _VOLUME
+            )
+        if done is None:
+            return super().run(args)
+        done = _found(done)
+        return Result(done.text, spoken=done.spoken, acted=done.acted)
+
+
+class RustMedia(MediaOps):
+    """`pc_media`, whose `playerctl` the Rust program runs."""
+
+    def __init__(self, program: ToolProgram) -> None:
+        """Use `program`."""
+        super().__init__(soundcontrol.playerctl)
+        self._program = program
+
+    @override
+    def prepare(self, args: dict[str, Any]) -> dict[str, Any]:
+        if args["action"] == "status":
+            return args
+        found = _ask(self._program, "check_media", args, _environment(SOUND), _PLAYERS)
+        if found is None:
+            return super().prepare(args)
+        return {**args, **_found(found).model_dump()}
+
+    @override
+    def run(self, args: dict[str, Any]) -> Result:
+        if args["action"] == "status":
+            done = _ask(self._program, "pc_media", args, _environment(SOUND), _MEDIA)
+        else:
+            args = args if "players" in args else self.prepare(args)
+            done = _begin(self._program, "pc_media", args, _environment(SOUND), _MEDIA)
+        if done is None:
+            return super().run(args)
+        done = _found(done)
+        origin = Origin.PROCESS if done.outside else Origin.TOOL_STATUS
+        spoken = done.text if done.ok else ""
+        return Result(done.text, origin, ok=done.ok, spoken=spoken, acted=done.acted)
+
+
+class RustPower(PowerOps):
+    """`pc_power`, whose timer the Rust program sets and stops."""
+
+    def __init__(self, program: ToolProgram) -> None:
+        """Use `program`."""
+        super().__init__()
+        self._program = program
+
+    @override
+    def allowed(self, args: dict[str, Any]) -> dict[str, Any]:
+        self.asked_by_owner()
+        found = _ask(self._program, "check_power", args, _power(), _MAY_POWER)
+        if found is None:
+            return super().allowed(args)
+        _found(found)
+        return args
+
+    @override
+    def set_change(self, args: dict[str, Any]) -> Result:
+        self.asked_by_owner()
+        done = _begin(self._program, "pc_power", args, _power(), _POWER)
+        if done is None:
+            return super().set_change(args)
+        done = _found(done)
+        return Result(done.text, ok=done.ok, acted=done.acted)
+
+
+def _environment(names: tuple[str, ...]) -> dict[str, Any]:
+    """Return what a program that is run needs of the environment, for a call's setting."""
+    return {"environment": {name: os.environ[name] for name in names if name in os.environ}}
+
+
+def _power() -> dict[str, Any]:
+    programs = str(Path(SYSTEMCTL).parent)
+    return {"caller": _caller(), "programs": programs, **_environment(SESSION_BUS)}
+
+
+def _found[T: BaseModel](found: T | _Failed) -> T:
+    """Return what the program did. What it did not do is raised, as Python itself would have."""
+    if isinstance(found, _Failed):
+        raise found.error()
+    return found
+
+
+def _begin[T](
+    program: ToolProgram,
+    name: str,
+    args: dict[str, Any],
+    setting: dict[str, Any],
+    form: TypeAdapter[T],
+) -> T | _Failed | None:
+    """Have the program change something with one short command, unless the request ended."""
+    setting = {**setting, "until": _until(BEGIN_S)}
+    request = current_request()
+    stopped = None if request is None else request.cancelled
+    return _act(program, name, args, setting, form, stopped=stopped)
+
+
 def _folders() -> dict[str, list[str]]:
     """Return where installed programs and Steam's games are listed, for a call's setting."""
     return {
@@ -606,6 +795,24 @@ def app_ops(
     if program is None:
         return AppOps(apps, installed=installed)
     return RustApps(program, apps, installed=installed)
+
+
+def volume_ops(tools: ToolsConfig) -> VolumeOps:
+    """Return `pc_volume` as `[tools] desktop` says."""
+    program = _program(tools)
+    return VolumeOps(soundcontrol.wpctl) if program is None else RustVolume(program)
+
+
+def media_ops(tools: ToolsConfig) -> MediaOps:
+    """Return `pc_media` as `[tools] desktop` says."""
+    program = _program(tools)
+    return MediaOps(soundcontrol.playerctl) if program is None else RustMedia(program)
+
+
+def power_ops(tools: ToolsConfig) -> PowerOps:
+    """Return `pc_power` as `[tools] desktop` says."""
+    program = _program(tools)
+    return PowerOps() if program is None else RustPower(program)
 
 
 def page_ops(tools: ToolsConfig, address: Callable[[dict[str, Any]], str]) -> PageOps:

@@ -43,6 +43,7 @@ UNITS = {"bytes", "characters", "chars", "s", "ms", "hz", "max", "min", "default
 # names its file below `jarvis_host/`, or whole.
 OWN_NUMBERS = {
     "app.py:MAX_HINT_NAME_CHARS": "a playlist's name in the hints for speech to text",
+    "packages/jarvis/src/jarvis/agent/constants.py:MEMORY_IDLE_S": "how long a chat is remembered",
     "audio/speaker.py:SPEECH_BOOST_DB": "decibels",
     "audio/warm.py:_CACHE_SAMPLES": "samples kept against clicks between two sounds",
     "azure_wake_helper.py:RATE": "runs in Azure's own Python, without this package",
@@ -57,6 +58,7 @@ OWN_NUMBERS = {
     "voice/constants.py:BARGE_SPEECH_S": "speech that counts as an interruption",
     "webchat/shell.py:OPEN_FILES": "files a program of a command may have open",
     "webchat-ui/src/components/ChartCard.tsx:MAX_TITLE": "a chart's title",
+    "host-rs/web/src/engine/sandbox.rs:OPEN_FILES": "the files one command may hold open",
 }
 
 _STRINGS = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'|`((?:[^`\\]|\\.)*)`')

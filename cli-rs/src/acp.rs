@@ -595,9 +595,14 @@ impl Server {
         let replay = method == "session/load";
         session.task = Some(thread::spawn(move || {
             if let Some(answer) = open_response(&mut rt, &out, &id, replay, &cancel) {
+                let notice = rt.host.session.notice.take();
                 shared.get_or_init(|| Mutex::new(rt));
                 busy.store(false, Ordering::Release);
                 result(&out, &request, answer);
+                // The editor knows the session only now.
+                if let Some(text) = notice {
+                    checked_text(&out, &id, "agent_message_chunk", &text);
+                }
             } else {
                 let signed_in = rt.host.gateway.active();
                 drop(rt);

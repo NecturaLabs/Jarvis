@@ -41,7 +41,7 @@ from jarvis_host.webchat.engine_turn import HERE, EngineLines, Kept
 from jarvis_host.webchat.memories import recalled
 from jarvis_host.webchat.profile import settings
 from jarvis_host.webchat.profilefiles import checked, held
-from jarvis_host.webchat.proof import CHECKS, TRANSIENT, WRITERS
+from jarvis_host.webchat.proof import CHECKS, INTERRUPTED, TRANSIENT, WRITERS
 from jarvis_host.webchat.runs import state_folder, transcript_folder
 from jarvis_host.webchat.sandbox import (
     WRITE_S,
@@ -164,7 +164,10 @@ class EngineSandbox:
         window: int | None = None,
     ) -> str:
         """Run one request and return its reply. The parameters are those of `Sandbox.reply`."""
-        if not self.takes(profile.name, web_turn, resume) or not self.usable():
+        ours = self.takes(profile.name, web_turn, resume)
+        if ours and resume is not None and not self.usable():
+            return INTERRUPTED  # nobody else knows what was done, and could do it again
+        if not ours or not self.usable():
             return self.python.reply(
                 profile, model, history, words,
                 cancelled=cancelled, draft=draft, session=session, vision=vision,
@@ -643,7 +646,7 @@ class _Run:
             return  # the checkpoint holds what stood beside the words
         beside = [attachment_note(workspace, self.pictures)]
         if "memory_search" in tools.names:
-            found = recalled(self.profile, self.words)
+            found = recalled(self.profile, self.words, self.sandbox.tools)
             if found.text:
                 beside.append(found.text)
                 kept.audit.record("memory_recall", ids=list(found.ids))

@@ -150,6 +150,12 @@
     "after_burst_s": 10,
     "ping_s": 60
   },
+  "memory": {
+    "characters": 300,
+    "topics": 6,
+    "topic_characters": 40,
+    "kept": 100000
+  },
   "model_call": {
     "bytes": 25165824,
     "last_id": 2147483647,

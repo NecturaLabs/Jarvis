@@ -8,25 +8,27 @@ use crate::logs;
 
 logs::pattern!(COLOUR, r"\x1b\[[0-9;]*m");
 /// Where Python's `splitlines` breaks a text.
-const BREAKS: [char; 10] = [
+pub const BREAKS: [char; 10] = [
     '\n', '\r', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}', '\u{2029}',
 ];
 
-/// The answer of a command that has fields of its own.
-pub fn fields(command: &str, fields: Map<String, Value>) -> String {
-    written(command, fields, 0, Map::new())
-}
-
-/// The answer of one that has none: the lines it says to people, without colour.
-pub fn lines(command: &str, said: &str, code: u8) -> String {
+/// The answer of one that has none: the lines it says to people, without colour, and what it says as
+/// errors.
+pub fn lines(command: &str, said: &str, errors: &[String], code: u8) -> String {
     let lines = said.split(BREAKS).filter(|line| !strip(line).is_empty());
     let lines: Vec<_> = lines.map(|line| COLOUR.replace_all(line, "")).collect();
-    let after = [
-        ("output", lines.into()),
-        ("errors", Vec::<Value>::new().into()),
-    ];
+    let after = [("output", lines.into()), ("errors", errors.into())];
     let after = after.map(|(name, value)| (name.to_owned(), value));
     written(command, Map::new(), code, Map::from_iter(after))
+}
+
+/// The answer of a command that said something to people as errors, with its own fields when it did
+/// its work all the same.
+pub fn told(command: &str, fields: Map<String, Value>, errors: &[String], code: u8) -> String {
+    let lines = errors.iter().flat_map(|error| error.split(BREAKS));
+    let lines: Vec<_> = lines.filter(|line| !strip(line).is_empty()).collect();
+    let after = (!lines.is_empty()).then(|| ("errors".to_owned(), lines.into()));
+    written(command, fields, code, after.into_iter().collect())
 }
 
 fn written(

@@ -15,7 +15,7 @@ use crate::{
     door::Answer,
     journal,
     line::{LINE, filled},
-    logs, private, status,
+    logs, private,
     strata::Server,
 };
 
@@ -30,8 +30,7 @@ static LOGIN_DAYS: LazyLock<Option<f64>> = LazyLock::new(|| {
 });
 
 /// The overview, and on a terminal the live log. `None` for Python.
-pub fn answer(state: &Path, python: &Path) -> Option<Answer> {
-    let settings = status::settings()?;
+pub fn answer(settings: &Map<String, Value>, state: &Path, python: &Path) -> Option<Answer> {
     if settings["strata"]["mode"] != "local" {
         return None;
     }
@@ -41,8 +40,8 @@ pub fn answer(state: &Path, python: &Path) -> Option<Answer> {
     let unit = |name| Some(systemd.state(name)).filter(|state| state != "unknown");
     let (voice, server) = (unit(journal::JARVIS)?, unit(journal::STRATA)?);
     let model = if server == "active" {
-        let strata = Strata::of(&settings, Mode::Normal);
-        let state = Server::of(&settings, &strata, &place)?.state()?;
+        let strata = Strata::of(settings, Mode::Normal);
+        let state = Server::of(settings, &strata, &place)?.state()?;
         state.map_or_else(String::new, |state| said("model", &[("state", &state)]))
     } else {
         String::new()
@@ -60,7 +59,7 @@ pub fn answer(state: &Path, python: &Path) -> Option<Answer> {
         lines.push(said("not_running", &[]));
     } else if stdout().is_terminal() {
         lines.push(said("log", &[]));
-        let follow = journal::follow()?;
+        let follow = journal::follow(settings)?;
         return Some(Answer::Goes(Box::new(move || {
             // One that cannot be written ends the log, too.
             let _ = logs::tell(&lines.join("\n"));
@@ -103,7 +102,7 @@ pub fn audio(settings: &Value, state: &Path) -> Option<String> {
 /// Whether the saved authority is on for these programs. One given for others is off. `None` for a
 /// file that is not as Jarvis writes it: Python sets it aside.
 fn granted(apps: &[&str], saved: &Path) -> Option<bool> {
-    let Some(text) = private::text(saved)? else {
+    let Some(text) = private::text(saved, private::SHORT)? else {
         return Some(false);
     };
     let saved: Map<String, Value> = serde_json::from_str(&text).ok()?;
@@ -131,7 +130,7 @@ fn login(saved: &Path) -> Option<String> {
             &[("login", &said(name, &[])), ("fix", &fix)],
         ))
     };
-    let Some(text) = private::text(saved)? else {
+    let Some(text) = private::text(saved, private::SHORT)? else {
         return to_mend("login_missing");
     };
     let saved: Map<String, Value> = serde_json::from_str(&text).ok()?;

@@ -170,11 +170,7 @@ fn changes_as_said(folders: &[PathBuf], case: &Case) -> Result<(), String> {
     if case.done.is_null() {
         return Ok(());
     }
-    args["bound"] = if case.close {
-        bound
-    } else {
-        bound["address"].clone()
-    };
+    args["bound"] = bound;
     let (done, ran) = ask(act, args, &setting, &case.then, case.told.clone(), false);
     let done = plain(done, &case.done);
     if done != case.done {
@@ -258,11 +254,15 @@ fn setting() -> Value {
 }
 
 fn moving(place: &str) -> Value {
-    json!({"named": {"program": "editor"}, "action": "move", "workspace": place, "bound": "0xa1"})
+    json!({"named": {"program": "editor"}, "action": "move", "workspace": place, "bound": bound()})
 }
 
 fn closing() -> Value {
-    json!({"named": {"program": "editor"}, "bound": {"address": "0xa1", "stable": "1a", "app": "org.omarchy.editor", "title": "Notes"}})
+    json!({"named": {"program": "editor"}, "bound": bound()})
+}
+
+fn bound() -> Value {
+    json!({"address": "0xa1", "stable": "1a", "app": "org.omarchy.editor", "title": "Notes"})
 }
 
 /// It is put into what Hyprland runs, so nothing else than a place is, whatever Python let through.
@@ -405,7 +405,7 @@ fn a_game_is_moved_only_on_the_users_own_words() {
         game(json!({"workspace": there})),
         game(json!({"workspace": there, "fullscreen": 2})),
     ];
-    let args = json!({"named": {"program": "editor.exe"}, "action": "move", "workspace": "3", "bound": "0xa1"});
+    let args = json!({"named": {"program": "editor.exe"}, "action": "move", "workspace": "3", "bound": bound()});
     for (name, value, may) in [
         ("overlap", json!(false), true),
         ("overlap", json!(true), false),
@@ -449,21 +449,29 @@ fn a_window_beside_a_game_is_neither_changed_nor_closed() {
 fn nothing_is_done_to_another_window_than_the_one_that_was_asked_about() {
     let open = listed(&[window(&json!({}))]);
     let without_number = listed(&[window(&json!({"stableId": "", "title": "Other"}))]);
-    let bound = |name: &str, value: &str| {
-        let mut args = closing();
+    let bound = |mut args: Value, name: &str, value: &str| {
         args["bound"][name] = json!(value);
         args
     };
-    let mut moves = moving("3");
-    moves["bound"] = json!("0xa2");
+    let moves = || moving("3");
     let mut unbound = moving("3");
     unbound.as_object_mut().unwrap().remove("bound");
     for (name, args, open) in [
-        ("pc_window", moves, &open),
+        ("pc_window", bound(moves(), "address", "0xa2"), &open),
+        ("pc_window", bound(moves(), "stable", "1b"), &open),
+        ("pc_window", bound(moves(), "stable", ""), &without_number),
         ("pc_window", unbound, &open),
-        ("pc_window_close", bound("address", "0xa2"), &open),
-        ("pc_window_close", bound("stable", "1b"), &open),
-        ("pc_window_close", bound("stable", ""), &without_number),
+        (
+            "pc_window_close",
+            bound(closing(), "address", "0xa2"),
+            &open,
+        ),
+        ("pc_window_close", bound(closing(), "stable", "1b"), &open),
+        (
+            "pc_window_close",
+            bound(closing(), "stable", ""),
+            &without_number,
+        ),
         (
             "pc_window_close",
             json!({"named": {"program": "editor"}}),
@@ -508,4 +516,64 @@ fn a_change_is_waited_for() {
     let (said, _) = ask("pc_window_close", closing(), &setting(), &open, told, false);
     assert_eq!(said["done"]["ok"], true, "{said}");
     assert!(start.elapsed() > Duration::from_millis(300));
+}
+
+/// The programs and the screens are read before the windows, which are then as they are when one is
+/// changed: the entry that tells that the program beside is no game goes with the look at them.
+#[test]
+fn the_windows_are_the_last_thing_looked_at_before_a_change() {
+    let files = [(
+        "entries/viewer.desktop",
+        "[Desktop Entry]\nName=Viewer\nExec=viewer\n",
+    )];
+    let files = files.map(|(name, text)| (name.to_owned(), text.to_owned()));
+    for fullscreen in [0, 2] {
+        let root = Root::new(&BTreeMap::from(files.clone()));
+        let (socket, entries) = (root.0.join("s"), root.0.join("entries"));
+        let listener = UnixListener::bind(&socket).unwrap();
+        let answers = thread::spawn(move || {
+            let mut asked_for = Vec::new();
+            let mut own = window(&json!({"fullscreen": fullscreen}));
+            let viewer = window(&json!({"address": "0xb1", "class": "viewer", "fullscreen": 2}));
+            loop {
+                let mut stream = listener.accept().unwrap().0;
+                let mut asked = [0; 4096];
+                let size = stream.read(&mut asked).unwrap();
+                let asked = str::from_utf8(&asked[..size]).unwrap().to_owned();
+                let answer = match &*asked {
+                    "" => return asked_for,
+                    "j/monitors" => takes(&[]).screens,
+                    "j/clients" => {
+                        let _ = std::fs::remove_dir_all(&entries);
+                        listed(&[own.clone(), viewer.clone()])
+                    }
+                    lua => {
+                        if lua.contains("window.move") {
+                            own["workspace"] = json!({"address": "special:jarvis"});
+                        } else {
+                            own["fullscreen"] = json!(if lua.contains("unset") { 0 } else { 2 });
+                        }
+                        "ok".to_owned()
+                    }
+                };
+                asked_for.push(asked);
+                stream.write_all(answer.as_bytes()).unwrap();
+            }
+        });
+        let mut setting = setting();
+        setting["socket"] = json!(socket);
+        setting["entries"] = json!([root.0.join("entries")]);
+        let said = call("pc_window", moving("background"), setting).unwrap();
+        UnixStream::connect(&socket).unwrap(); // the end
+        let asked = answers.join().unwrap();
+        assert_eq!(said["done"]["ok"], true, "{said}");
+        let steps = if fullscreen == 0 { 1 } else { 3 };
+        let looks: Vec<_> = asked
+            .iter()
+            .enumerate()
+            .filter(|(_, asked)| asked.starts_with("eval "))
+            .map(|(at, _)| &asked[at - 2..at])
+            .collect();
+        assert_eq!(looks, vec![["j/monitors", "j/clients"]; steps], "{asked:?}");
+    }
 }

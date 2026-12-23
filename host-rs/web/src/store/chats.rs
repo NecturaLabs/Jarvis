@@ -24,10 +24,10 @@ const WITH_STEPS: usize = 8;
 /// How many accounts keep their file open.
 const MOST_OPEN: usize = 32;
 const CHECKS: &str = "state/jarvis/checks";
-const TRANSCRIPTS: &str = "state/jarvis/transcripts";
-const TRANSCRIPT: &str = "jsonl";
+pub const TRANSCRIPTS: &str = "state/jarvis/transcripts";
+pub const TRANSCRIPT: &str = "jsonl";
 /// A transcript that was compressed while its chat was quiet.
-const COLD: &str = "jsonl.zst";
+pub const COLD: &str = "jsonl.zst";
 
 /// The files of the accounts, the ones used last kept open.
 pub struct Files {
@@ -298,7 +298,7 @@ pub fn new_session() -> anyhow::Result<String> {
 }
 
 /// Whether `name` is the name of a transcript: a day, a time and six hex digits.
-fn is_session(name: &str) -> bool {
+pub fn is_session(name: &str) -> bool {
     let mut parts = name.split('-');
     let mut next = |length: usize, fits: fn(&u8) -> bool| {
         parts

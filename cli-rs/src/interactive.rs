@@ -331,7 +331,7 @@ fn service_status(
     })
 }
 
-fn apply_model(rt: &mut Runtime, model: &Value) {
+pub fn apply_model(rt: &mut Runtime, model: &Value) {
     // Servers before 2026-12-22 never said, and a model taken for blind checks its pages unseen.
     rt.vision = model["pictures"] != false;
     rt.host.model = model["name"].as_str().unwrap_or("Jarvis").to_owned();
@@ -378,9 +378,9 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         .setting("chat", "toolbar")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let mut initial = json!({"version":crate::display_version(),"build":option_env!("JARVIS_BUILD_NUMBER").unwrap_or("dev"),"date":option_env!("JARVIS_BUILD_DATE").unwrap_or("development"),"folder":folder,"session_id":session.conv.sid,"model":model_name,"effort":effort,"mode":mode,"history":session.history(),"plan":session.conv.data["plan"],"input_history":sessions::input_history(&p),"title":session.conv.meta["title"],"trusted":trusted||forced,"time_format":p.text("chat","time_format","12h"),"number_format":p.text("chat","number_format","comma"),"while_working":p.text("chat","while_working","steer"),"spotify_linked":spotify["linked"].as_bool(),"voice":"off","ptt_key":p.text("client","ptt_key","c-g"),"no_voice":args.no_voice,"vision":model["pictures"],"attachments":true,"monitor_resources":monitor,"starting_wake":wake_at_start});
-    // A startup status event can be mistaken for the first slash reply by a
-    // line reader. Supply trusted sessions' estimates with the initial frame.
+    let mut initial = json!({"version":crate::display_version(),"build":option_env!("JARVIS_BUILD_NUMBER").unwrap_or("dev"),"date":option_env!("JARVIS_BUILD_DATE").unwrap_or("development"),"folder":folder,"session_id":session.conv.sid,"model":model_name,"effort":effort,"mode":mode,"history":session.history(),"notice":session.notice,"plan":session.conv.data["plan"],"input_history":sessions::input_history(&p),"title":session.conv.meta["title"],"trusted":trusted||forced,"time_format":p.text("chat","time_format","12h"),"number_format":p.text("chat","number_format","comma"),"while_working":p.text("chat","while_working","steer"),"spotify_linked":spotify["linked"].as_bool(),"voice":"off","ptt_key":p.text("client","ptt_key","c-g"),"no_voice":args.no_voice,"vision":model["pictures"],"attachments":true,"monitor_resources":monitor,"starting_wake":wake_at_start});
+    // A startup event can be mistaken for the first slash reply by a line reader.
+    // So the notice and trusted sessions' estimates come with the initial frame.
     enum Startup {
         Ready(Box<Runtime>),
         Review(Box<Session>),
@@ -1143,6 +1143,9 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
             rt.context = context;
             ensure!(rt.active(), "Sign-in or session changed");
             ui.status(rt, true);
+            if let Some(text) = &rt.host.session.notice {
+                ui.notice(text);
+            }
         }
         _ => ui.notice(UNKNOWN_COMMAND),
     }

@@ -118,6 +118,18 @@ def test_a_program_that_cannot_run_leaves_all_to_python(
         assert (code, said) == (6, f"python {pid} {' '.join([AS_PYTHON, *words])}\n")
 
 
+@pytest.mark.parametrize(("says", "code"), [(TRIED.replace("&& exit 0", "|| exit 5"), 5), ("", 6)])
+def test_a_process_the_program_leaves_behind_holds_nothing_up(
+    command: Path, says: str, code: int
+) -> None:
+    """It has the output of the try, which so has no end."""
+    _program(_rust(command), f"#!/bin/sh\n{says}sleep 15 &\nexit 0\n")
+    began = time.monotonic()
+
+    assert _run(command, "logs")[1] == code
+    assert time.monotonic() - began < 8
+
+
 @pytest.mark.parametrize("word", ["update", "doctor", "restart"])
 def test_what_mends_an_install_never_starts_the_rust_program(command: Path, word: str) -> None:
     """It may start and yet fail in the middle of the command."""
@@ -246,6 +258,30 @@ def test_a_program_that_others_could_have_put_there_is_never_run(
     assert not ran.exists()
 
 
+@pytest.mark.local
+def test_a_program_in_a_folder_of_another_user_is_never_run(command: Path, tmp_path: Path) -> None:
+    """`/usr` is root's. Laid over `host-rs`, with the same program in it, it makes that root's."""
+    host = command.parents[2] / "host-rs"
+    alone = ["/usr/bin/unshare", "--map-root-user", "--mount", "/bin/sh", "-euc"]
+    lay = 'mount -t overlay -o ro,lowerdir="$1:$2" none "$2"; shift 2; exec "$@"'
+    said: list[str] = []
+    for top in ("/usr", str(tmp_path / "mine")):
+        (tmp_path / "mine").mkdir(exist_ok=True)
+        done = subprocess.run(
+            [*alone, lay, "sh", top, host, command, "logs"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=20,
+            env={"PATH": "/usr/bin:/bin"},
+        )
+        said.append(done.stdout.partition(" ")[0])
+        if "mount" in done.stderr or "unshare" in done.stderr:
+            pytest.skip(f"this PC lets no user lay a folder over another: {done.stderr.strip()}")
+
+    assert said == ["python", "rust"]
+
+
 @pytest.mark.parametrize("mode", [0o757, 0o775, 0o1777])
 def test_a_checkout_that_others_can_write_to_has_no_rust_program(command: Path, mode: int) -> None:
     command.parents[2].chmod(mode)
@@ -350,7 +386,9 @@ def test_ctrl_c_ends_it_while_the_program_is_tried(command: Path, tmp_path: Path
         f'mv "{group}.new" "{group}"\nexec sleep 30\n',
     )
     keyboard, terminal = pty.openpty()
-    on_it = ["/usr/bin/setsid", "--ctty", command, "logs"]  # becomes the command
+    # Each becomes the next. A shell starts what it runs in the background deaf to Ctrl+C.
+    hears = ["/usr/bin/env", "--default-signal=INT"]
+    on_it = ["/usr/bin/setsid", "--ctty", *hears, command, "logs"]
     with subprocess.Popen(
         on_it, stdin=terminal, stdout=terminal, stderr=terminal, env={}
     ) as started:
