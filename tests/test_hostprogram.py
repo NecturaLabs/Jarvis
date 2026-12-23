@@ -46,6 +46,7 @@ def checkout(tmp_path: Path) -> Path:
         "cli-rs/Cargo.toml",
         "cli-rs/contracts/src/lib.rs",
         "cli-rs/disks/a",
+        "cli-rs/documents/a",
         "cli-rs/engine/a",
         "cli-rs/grounding/a",
         "cli-rs/local/a",

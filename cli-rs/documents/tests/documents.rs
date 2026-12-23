@@ -1,5 +1,5 @@
 use jarvis_documents::{available, execute};
-use lopdf::{Document, Object, decode_text_string, dictionary};
+use lopdf::{Document, Object, Stream, decode_text_string, dictionary, text_string};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -11,6 +11,7 @@ use tempfile::tempdir;
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const X: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
 fn call(root: &Path, name: &str, args: Value) -> Value {
@@ -576,13 +577,20 @@ fn pdf_unsafe_add_ambiguous_match_and_active_catalog_fail_closed() {
 fn isolated_poppler_rasterizes_masks_and_rejects_image_inputs() {
     if !available("redact_pdf") {
         assert!(
-            ["bwrap", "prlimit", "pdftotext", "pdftoppm", "pdfimages"]
-                .iter()
-                .any(|name| {
-                    use std::os::unix::fs::PermissionsExt;
-                    let path = Path::new("/usr/bin").join(name);
-                    !path.is_file() || path.metadata().unwrap().permissions().mode() & 0o111 == 0
-                })
+            [
+                "bwrap",
+                "prlimit",
+                "pdffonts",
+                "pdftotext",
+                "pdftoppm",
+                "pdfimages"
+            ]
+            .iter()
+            .any(|name| {
+                use std::os::unix::fs::PermissionsExt;
+                let path = Path::new("/usr/bin").join(name);
+                !path.is_file() || path.metadata().unwrap().permissions().mode() & 0o111 == 0
+            })
         );
         let dir = tempdir().unwrap();
         let result = execute(
@@ -637,6 +645,174 @@ fn isolated_poppler_rasterizes_masks_and_rejects_image_inputs() {
         false
     );
     assert!(!root.join("bad.pdf").exists());
+    // Slanted text comes in pieces, and a font that numbers its glyphs says nothing of what they are.
+    let straight = "BT /F 12 Tf 54 700 Td (Write a@example.org) Tj ET";
+    let slanted = "q .7 .7 -.7 .7 200 200 cm BT /F 24 Tf 0 0 Td";
+    let coded = [(50, coded_font(None)), (51, descendant())];
+    for (text, objects, ok) in [
+        (straight.to_owned(), &coded[..0], true),
+        (format!("{straight} {slanted} (DRAFT) Tj ET Q"), &[], true),
+        (
+            format!("{straight} {slanted} (b@example.org) Tj ET Q"),
+            &[],
+            false,
+        ),
+        (
+            format!("{straight} BT /G 12 Tf 54 600 Td <0001000200030004> Tj ET"),
+            &coded,
+            false,
+        ),
+        (
+            format!("{straight} BT /G 12 Tf 54 600 Td <0024002500260027> Tj ET"),
+            &coded,
+            false,
+        ),
+    ] {
+        let dir = tempdir().unwrap();
+        page(dir.path(), &text, objects, &[], &[]);
+        let asked = json!({"path":"in.pdf","output":"out.pdf","fields":["email"]});
+        assert_eq!(call(dir.path(), "redact_pdf", asked)["ok"], ok, "{text}");
+    }
+}
+
+/// A font that writes its glyphs by number. `letters` is what the numbers from 1 on say.
+fn coded_font(letters: Option<(&str, u32)>) -> Object {
+    let mut font = dictionary! {"Type"=>"Font","Subtype"=>"Type0","BaseFont"=>"Some","Encoding"=>"Identity-H",
+    "DescendantFonts"=>vec![(51, 0).into()]};
+    if let Some((_, id)) = letters {
+        font.set("ToUnicode", (id, 0));
+    }
+    font.into()
+}
+
+fn descendant() -> Object {
+    let system = dictionary! {"Registry"=>Object::string_literal("Adobe"),"Ordering"=>Object::string_literal("Identity"),"Supplement"=>0};
+    dictionary! {"Type"=>"Font","Subtype"=>"CIDFontType2","BaseFont"=>"Some","CIDSystemInfo"=>system,"DW"=>600}.into()
+}
+
+#[test]
+fn a_phrase_in_the_numbers_of_a_font_or_in_a_name_is_not_passed_over() {
+    const SAYS: &str = "BT /F 12 Tf 54 700 Td (Here is Mira Stern) Tj ET";
+    let letters = "Mira Stern";
+    let map: String = (1..)
+        .zip(letters.chars())
+        .map(|(n, c)| format!("<{n:04x}> <{:04x}>\n", c as u32))
+        .collect();
+    let map = format!(
+        "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /X def\n1 begincodespacerange\n<0000> <ffff>\nendcodespacerange\n{} beginbfchar\n{map}endbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend",
+        letters.len()
+    );
+    let numbers: String = (1..=letters.len()).map(|n| format!("{n:04x}")).collect();
+    let coded = format!("BT /G 12 Tf 54 600 Td <{numbers}> Tj ET");
+    let part = |kind: (&str, Object)| {
+        let own = dictionary! {"Font"=>dictionary!{"G"=>(50, 0)}};
+        let size: Vec<Object> = vec![0.into(), 0.into(), 612.into(), 792.into()];
+        let mut dict = dictionary! {"BBox"=>size,"Resources"=>own};
+        dict.set(kind.0, kind.1);
+        Object::from(Stream::new(dict, coded.clone().into_bytes()))
+    };
+    let look = dictionary! {"Type"=>"Annot","Subtype"=>"Stamp","AP"=>dictionary!{"N"=>(53, 0)},
+    "Rect"=>vec![9.into(),9.into(),90.into(),90.into()]};
+    let link = |to: &str| {
+        let act = dictionary! {"S"=>"URI","URI"=>Object::string_literal(to)};
+        Object::from(
+            dictionary! {"Type"=>"Annot","Subtype"=>"Link","A"=>act,"Rect"=>vec![9.into(),9.into(),90.into(),90.into()]},
+        )
+    };
+    let known = coded_font(Some((letters, 52)));
+    let with = |font: &Object, more: Vec<Object>| {
+        let map = Stream::new(dictionary! {}, map.clone().into_bytes());
+        [vec![font.clone(), descendant(), map.into()], more].concat()
+    };
+    type On<'a> = &'a [(&'a str, u32)];
+    type Case<'a> = (&'a str, String, Vec<Object>, On<'a>, On<'a>, bool);
+    let cases: [Case; 9] = [
+        (
+            "a page",
+            format!("{SAYS} {coded}"),
+            with(&known, vec![]),
+            &[],
+            &[],
+            false,
+        ),
+        (
+            "nobody can read it",
+            format!("{SAYS} {coded}"),
+            with(&coded_font(None), vec![]),
+            &[],
+            &[],
+            false,
+        ),
+        (
+            "other words",
+            format!("{SAYS} BT /G 12 Tf 9 9 Td <00010002> Tj ET"),
+            with(&known, vec![]),
+            &[],
+            &[],
+            true,
+        ),
+        (
+            "a note",
+            SAYS.into(),
+            with(&known, vec![part(("Subtype", "Form".into())), look.into()]),
+            &[("Annots", 54)],
+            &[],
+            false,
+        ),
+        (
+            "a pattern",
+            SAYS.into(),
+            with(&known, vec![part(("PatternType", 1.into()))]),
+            &[("Some", 53)],
+            &[],
+            false,
+        ),
+        (
+            "a name",
+            SAYS.into(),
+            vec![dictionary! {"Mira Stern"=>1}.into()],
+            &[],
+            &[("Dests", 50)],
+            false,
+        ),
+        (
+            "a name of a mark",
+            format!("/Mira#20Stern BMC EMC {SAYS}"),
+            vec![],
+            &[],
+            &[],
+            false,
+        ),
+        (
+            "a link",
+            SAYS.into(),
+            vec![link("https://example.org/?q=Mira%20Stern&n=1")],
+            &[("Annots", 50)],
+            &[],
+            true,
+        ),
+        (
+            "another space",
+            SAYS.into(),
+            vec![link("Mira\u{a0}Stern")],
+            &[("Annots", 50)],
+            &[],
+            true,
+        ),
+    ];
+    for (name, text, objects, on_page, top, ok) in cases {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let objects: Vec<_> = (50..).zip(objects).collect();
+        page(root, &text, &objects, on_page, top);
+        let redacted = json!([{"action":"redact","target":"Mira Stern"}]);
+        let result = edit(root, "in.pdf", "out.pdf", redacted);
+        assert_eq!(result["ok"], ok, "{name}: {result}");
+        if ok {
+            let left = everything(root, "out.pdf");
+            assert!(!left.contains("Stern"), "{name}: {left}");
+        }
+    }
 }
 
 #[test]
@@ -898,4 +1074,320 @@ fn blank_external_pdf_can_gain_a_widget_and_refuses_calculated_forms() {
     );
     assert_eq!(result["ok"], false);
     assert!(!root.join("bad.pdf").exists());
+}
+
+/// `contracts/cases/document.json`, which the Python tools are held to as well.
+#[test]
+fn nothing_that_was_taken_out_is_left_anywhere_in_the_file() {
+    let cases: Value =
+        serde_json::from_str(include_str!("../../../contracts/cases/document.json")).unwrap();
+    let tag = regex::Regex::new("<[^>]*>").unwrap();
+    let mut wrong = vec![];
+    for case in cases["documents"].as_array().unwrap() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let name = case["name"].as_str().unwrap();
+        let ext = name.split(' ').next().unwrap();
+        let parts: Vec<_> = case["parts"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(part, text)| {
+                let text = text.as_str().unwrap().replace("{w}", W).replace("{x}", X);
+                (part.as_str(), text.replace("{r}", REL))
+            })
+            .collect();
+        let parts: Vec<_> = parts.iter().map(|(n, t)| (*n, t.as_str())).collect();
+        doc(root, &format!("in.{ext}"), &parts);
+        let mut args = json!({"path": format!("in.{ext}"), "output": format!("out.{ext}")});
+        let tool = if case["fields"].is_array() {
+            args["fields"] = case["fields"].clone();
+            format!("redact_{ext}")
+        } else {
+            args["changes"] = case["changes"].clone();
+            "edit_document".into()
+        };
+        let result = call(root, &tool, args);
+        let refused = case["refused"] == true;
+        if result["ok"] == refused {
+            wrong.push(format!("{name}: {result}"));
+        }
+        if result["ok"] != true || refused {
+            continue;
+        }
+        let text = xml(root, &format!("out.{ext}"));
+        let bare = tag.replace_all(&text, "");
+        for (key, there) in [("gone", false), ("kept", true)] {
+            for value in case[key].as_array().into_iter().flatten() {
+                let value = value.as_str().unwrap();
+                if (text.contains(value) || bare.contains(value)) != there {
+                    wrong.push(format!("{name}: {value} is not {key}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Another program holds a folder for a moment while it changes a file there, and so does a program
+/// that this one just starts.
+#[cfg(unix)]
+#[test]
+fn a_folder_another_program_holds_for_a_moment_is_waited_for() {
+    let dir = tempdir().unwrap();
+    let held = fs::File::open(dir.path()).unwrap();
+    held.lock().unwrap();
+    let let_go = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        drop(held);
+    });
+    created(dir.path(), "form.docx");
+    let_go.join().unwrap();
+}
+
+/// One page that says "The secret is Bluebird", with more objects and keys.
+fn page(
+    root: &Path,
+    text: &str,
+    objects: &[(u32, Object)],
+    on_page: &[(&str, u32)],
+    top: &[(&str, u32)],
+) {
+    let mut doc = Document::with_version("1.7");
+    let mut page = dictionary! {"Type"=>"Page","Parent"=>(2, 0),"Contents"=>(4, 0),
+    "MediaBox"=>vec![0.into(),0.into(),612.into(),792.into()],
+    "Resources"=>dictionary!{"Font"=>dictionary!{"F"=>dictionary!{
+        "Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Helvetica","Encoding"=>"WinAnsiEncoding"}}}};
+    if objects
+        .first()
+        .is_some_and(|(_, one)| one.as_dict().is_ok_and(|d| d.has(b"DescendantFonts")))
+    {
+        let resources = page.get_mut(b"Resources").unwrap().as_dict_mut().unwrap();
+        let fonts = resources.get_mut(b"Font").unwrap().as_dict_mut().unwrap();
+        fonts.set("G", (50, 0));
+    }
+    let mut catalog = dictionary! {"Type"=>"Catalog","Pages"=>(2, 0)};
+    for (dict, more) in [(&mut page, on_page), (&mut catalog, top)] {
+        for (key, id) in more {
+            let array = matches!(*key, "Annots" | "AF");
+            let to = Object::Reference((*id, 0));
+            dict.set(*key, if array { vec![to].into() } else { to });
+        }
+    }
+    let all = [
+        (1, catalog.into()),
+        (
+            2,
+            dictionary! {"Type"=>"Pages","Kids"=>vec![(3, 0).into()],"Count"=>1}.into(),
+        ),
+        (3, page.into()),
+        (
+            4,
+            Stream::new(dictionary! {}, text.as_bytes().to_vec()).into(),
+        ),
+    ];
+    for (id, object) in all.iter().chain(objects) {
+        doc.set_object((*id, 0), object.clone());
+    }
+    doc.max_id = 99;
+    doc.trailer.set("Root", (1, 0));
+    doc.save(root.join("in.pdf")).unwrap();
+}
+
+/// All strings and streams of a file, unpacked.
+fn everything(root: &Path, path: &str) -> String {
+    let mut doc = Document::load(root.join(path)).unwrap();
+    doc.decompress();
+    let mut out = vec![];
+    for object in doc.objects.values() {
+        out.extend(format!("{object:?}").into_bytes());
+        if let Object::Stream(stream) = object {
+            out.extend(&stream.content);
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+const SECRET: &str = "BT /F 12 Tf 54 700 Td (The secret is Bluebird) Tj ET";
+
+#[test]
+fn a_phrase_is_taken_out_of_what_a_pdf_says_beside_its_pages() {
+    let said = |key: &str| Object::from(dictionary! {key => Object::string_literal("a Bluebird")});
+    let stream = |kind: &str| {
+        Object::from(Stream::new(
+            dictionary! {"Type"=>kind},
+            b"Bluebird".to_vec(),
+        ))
+    };
+    let note = dictionary! {"Type"=>"Annot","Subtype"=>"Text","Contents"=>text_string("Größe Bluebird"),
+    "Rect"=>vec![9.into(),9.into(),20.into(),20.into()]};
+    let outline = dictionary! {"First"=>(51, 0),"Last"=>(51, 0),"Count"=>1};
+    type On<'a> = &'a [(&'a str, u32)];
+    type Case<'a> = (&'a str, &'a str, Vec<Object>, On<'a>, On<'a>, bool);
+    let cases: [Case; 9] = [
+        (
+            "outline",
+            SECRET,
+            vec![outline.into(), said("Title")],
+            &[],
+            &[("Outlines", 50)],
+            true,
+        ),
+        (
+            "note",
+            SECRET,
+            vec![note.into()],
+            &[("Annots", 50)],
+            &[],
+            true,
+        ),
+        (
+            "structure",
+            SECRET,
+            vec![said("Alt")],
+            &[],
+            &[("StructTreeRoot", 50)],
+            true,
+        ),
+        (
+            "page metadata",
+            SECRET,
+            vec![stream("Metadata")],
+            &[("Metadata", 50)],
+            &[],
+            true,
+        ),
+        (
+            "program data",
+            SECRET,
+            vec![said("Private")],
+            &[("PieceInfo", 50)],
+            &[],
+            true,
+        ),
+        (
+            "reader text",
+            &format!("/Span <</ActualText (Bluebird)>> BDC {SECRET} EMC"),
+            vec![],
+            &[],
+            &[],
+            true,
+        ),
+        (
+            "attached file",
+            SECRET,
+            vec![stream("EmbeddedFile")],
+            &[],
+            &[("AF", 50)],
+            false,
+        ),
+        (
+            "drawn in pieces",
+            &format!("{SECRET} BT /F 9 Tf 9 9 Td [(Blue) -10 (bird)] TJ ET"),
+            vec![],
+            &[],
+            &[],
+            false,
+        ),
+        (
+            "next line",
+            &format!("{SECRET} BT /F 9 Tf 9 TL 9 9 Td (Blue) Tj (bird) ' ET"),
+            vec![],
+            &[],
+            &[],
+            false,
+        ),
+    ];
+    for (name, text, objects, on_page, top, ok) in cases {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let objects: Vec<_> = (50..).zip(objects).collect();
+        page(root, text, &objects, on_page, top);
+        let redacted = json!([{"action":"redact","target":"Bluebird"}]);
+        let result = edit(root, "in.pdf", "out.pdf", redacted);
+        assert_eq!(result["ok"], ok, "{name}: {result}");
+        if ok {
+            let left = everything(root, "out.pdf");
+            assert!(!left.contains("Bluebird"), "{name}: {left}");
+        }
+    }
+}
+
+#[test]
+fn a_field_shows_its_value_as_its_kind_says() {
+    let field = |flags: i64, longest: i64| {
+        let rect = vec![100.into(), 100.into(), 200.into(), 160.into()];
+        let mut field = dictionary! {"Type"=>"Annot","Subtype"=>"Widget","FT"=>"Tx",
+        "T"=>text_string("Name"),"Rect"=>rect,"Ff"=>flags};
+        if longest > 0 {
+            field.set("MaxLen", longest);
+        }
+        [
+            (50, field.into()),
+            (51, dictionary! {"Fields"=>vec![(50, 0).into()]}.into()),
+        ]
+    };
+    let long = "one two three four five six seven";
+    let cases = [
+        (0, 0, "two\nlines", Some(vec!["two lines"])),
+        (
+            1 << 12,
+            0,
+            long,
+            Some(vec!["one two three four", "five six seven"]),
+        ),
+        (1 << 13, 0, "hidden", Some(vec!["******"])),
+        (1 << 24, 4, "abc", Some(vec!["a", "b", "c"])),
+        (0, 4, "abcde", None),
+    ];
+    for (flags, longest, value, shown) in cases {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        page(
+            root,
+            SECRET,
+            &field(flags, longest),
+            &[("Annots", 50)],
+            &[("AcroForm", 51)],
+        );
+        let change = json!([{"action":"set","target":"Name","value":value}]);
+        let result = edit(root, "in.pdf", "out.pdf", change);
+        assert_eq!(result["ok"], shown.is_some(), "{value}: {result}");
+        let Some(shown) = shown else { continue };
+        let doc = Document::load(root.join("out.pdf")).unwrap();
+        let form = doc.objects.values().filter_map(|o| o.as_stream().ok());
+        let form = form.into_iter().find(|s| s.dict.has(b"BBox")).unwrap();
+        let drawn = lopdf::content::Content::decode(&form.decompressed_content().unwrap()).unwrap();
+        let lines = drawn.operations.iter().filter(|op| op.operator == "Tj");
+        let lines: Vec<_> = lines
+            .map(|op| String::from_utf8_lossy(op.operands[0].as_str().unwrap()))
+            .collect();
+        assert_eq!(lines, shown);
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_name_may_hold_a_colon() {
+    let dir = tempdir().unwrap();
+    created(dir.path(), "Notes: May.docx");
+    assert!(dir.path().join("Notes: May.docx").is_file());
+}
+
+#[test]
+fn a_page_with_too_many_operations_is_refused() {
+    let dir = tempdir().unwrap();
+    let redacted = json!([{"action":"redact","target":"Bluebird"}]);
+    for (many, ok) in [(1000, true), (1_500_000, false)] {
+        let out = format!("out{many}.pdf");
+        page(
+            dir.path(),
+            &format!("{} {SECRET}", "n\n0 g\n".repeat(many)),
+            &[],
+            &[],
+            &[],
+        );
+        let result = edit(dir.path(), "in.pdf", &out, redacted.clone());
+        assert_eq!(result["ok"], ok, "{many}");
+    }
 }

@@ -1,47 +1,74 @@
 //! Only fixed Poppler filters see input PDFs. Each filter has a fresh offline
 //! namespace. No source objects or raw streams enter the output PDF.
 use crate::{
-    MAX_BYTES, Result, active,
-    matches::{self, Counts},
+    MAX_BYTES, Over, Result, active,
+    matches::{self, Counts, Field, Sought},
     require,
 };
+use flate2::{Compression, write::ZlibEncoder};
 use jarvis_contracts::TEXTS;
 use lopdf::{Document, Stream, dictionary};
 use rustix::fs::{Access, MemfdFlags, access, memfd_create};
 use std::{
+    collections::HashMap,
     fs::File,
-    io::{Cursor, Read, Seek, Write},
+    io::{Read, Seek, Write},
     ops::Range,
     path::Path,
     process::{Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
 
 const LIMIT: usize = 32 * 1024 * 1024;
+/// Of the pictures of all pages: nine pixels of three bytes for each point, and what stands before them.
+const PICTURES: usize = MAX_AREA as usize * 27 + 1024 * 1024;
 const MAX_PAGES: usize = 10;
 const MAX_POINTS: f64 = 1440.;
 const MAX_AREA: f64 = 5_000_000.;
 
 pub(super) fn available() -> bool {
-    ["bwrap", "prlimit", "pdfimages", "pdftotext", "pdftoppm"]
-        .iter()
-        .all(|name| {
-            let path = Path::new("/usr/bin").join(name);
-            path.is_file() && access(&path, Access::EXEC_OK).is_ok()
-        })
+    [
+        "bwrap",
+        "prlimit",
+        "pdffonts",
+        "pdfimages",
+        "pdftotext",
+        "pdftoppm",
+    ]
+    .iter()
+    .all(|name| {
+        let path = Path::new("/usr/bin").join(name);
+        path.is_file() && access(&path, Access::EXEC_OK).is_ok()
+    })
 }
 
 enum Mode {
+    Fonts,
     Images,
     Layout,
+    /// This many pages, one picture after the other. Each start of the program looks for the fonts anew.
     Render(usize),
     Text,
+    /// The lines as they were written, all of them or only those that are not slanted.
+    Written {
+        slanted: bool,
+    },
 }
 
-fn filter(data: &[u8], mode: Mode, cancel: &AtomicBool) -> Result<Vec<u8>> {
-    active(cancel)?;
+fn filter(data: &[u8], mode: Mode, over: Over<'_>) -> Result<Vec<u8>> {
+    let mut result = vec![];
+    read(data, mode, over)?.read_to_end(&mut result)?;
+    Ok(result)
+}
+
+/// Have one of the programs read the file, and return what it says, which is within its limit.
+fn read(data: &[u8], mode: Mode, over: Over<'_>) -> Result<File> {
+    active(over)?;
+    let (limit, pages) = match mode {
+        Mode::Render(n) => (PICTURES, n as u64),
+        _ => (LIMIT, 1),
+    };
     let mut input = File::from(memfd_create("input", MemfdFlags::CLOEXEC)?);
     input.write_all(data)?;
     input.rewind()?;
@@ -57,6 +84,9 @@ fn filter(data: &[u8], mode: Mode, cancel: &AtomicBool) -> Result<Vec<u8>> {
         "--ro-bind",
         "/etc/fonts",
         "/etc/fonts",
+        "--ro-bind-try",
+        "/var/cache/fontconfig",
+        "/var/cache/fontconfig",
         "--symlink",
         "usr/lib",
         "/lib",
@@ -73,30 +103,30 @@ fn filter(data: &[u8], mode: Mode, cancel: &AtomicBool) -> Result<Vec<u8>> {
         "/tmp",
         "/usr/bin/prlimit",
         "--as=805306368",
-        "--cpu=12",
-        &format!("--fsize={LIMIT}"),
+        &format!("--cpu={}", 12 * pages),
+        &format!("--fsize={limit}"),
         "--",
     ]);
     match mode {
+        Mode::Fonts => cmd.args(["/usr/bin/pdffonts", "-"]),
+        Mode::Written { slanted: true } => {
+            cmd.args(["/usr/bin/pdftotext", "-cropbox", "-raw", "-", "-"])
+        }
+        Mode::Written { slanted: false } => cmd.args([
+            "/usr/bin/pdftotext",
+            "-cropbox",
+            "-raw",
+            "-nodiag",
+            "-",
+            "-",
+        ]),
         Mode::Images => cmd.args(["/usr/bin/pdfimages", "-list", "-"]),
         Mode::Layout => cmd.args(["/usr/bin/pdftotext", "-cropbox", "-tsv", "-", "-"]),
         Mode::Text => cmd.args(["/usr/bin/pdftotext", "-", "-"]),
         Mode::Render(n) => {
             require((1..=MAX_PAGES).contains(&n))?;
             let n = n.to_string();
-            cmd.args([
-                "/usr/bin/pdftoppm",
-                "-cropbox",
-                "-singlefile",
-                "-f",
-                &n,
-                "-l",
-                &n,
-                "-r",
-                "216",
-                "-png",
-                "-",
-            ])
+            cmd.args(["/usr/bin/pdftoppm", "-cropbox", "-l", &n, "-r", "216", "-"])
         }
     };
     let mut child = cmd
@@ -108,14 +138,14 @@ fn filter(data: &[u8], mode: Mode, cancel: &AtomicBool) -> Result<Vec<u8>> {
         .stdout(output.try_clone()?)
         .stderr(Stdio::null())
         .spawn()?;
-    let deadline = Instant::now() + Duration::from_secs(18);
+    let deadline = Instant::now() + Duration::from_secs(18 * pages);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
                 require(status.success())?;
                 break;
             }
-            Ok(None) if Instant::now() < deadline && !cancel.load(Ordering::Acquire) => {
+            Ok(None) if Instant::now() < deadline && !over() => {
                 thread::sleep(Duration::from_millis(10))
             }
             _ => {
@@ -125,13 +155,10 @@ fn filter(data: &[u8], mode: Mode, cancel: &AtomicBool) -> Result<Vec<u8>> {
             }
         }
     }
-    active(cancel)?;
-    require(output.metadata()?.len() < LIMIT as u64)?;
+    active(over)?;
+    require(output.metadata()?.len() < limit as u64)?;
     output.rewind()?;
-    let mut result = vec![];
-    output.take(LIMIT as u64).read_to_end(&mut result)?;
-    require(result.len() < LIMIT)?;
-    Ok(result)
+    Ok(output)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -148,6 +175,21 @@ struct Page {
     masks: Vec<Rect>,
 }
 
+impl Rect {
+    fn height(self) -> f64 {
+        self.bottom - self.top
+    }
+
+    fn join(self, other: Self) -> Self {
+        Self {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Line {
     text: String,
@@ -156,7 +198,12 @@ struct Line {
 
 impl Line {
     fn add(&mut self, text: &str, rect: Rect) -> Result<()> {
-        if !self.text.is_empty() {
+        // Letters set wide apart come one by one.
+        let one = |word: &str| word.chars().count() == 1;
+        let spread = self.words.last().is_some_and(|(span, last)| {
+            one(text) && one(&self.text[span.clone()]) && rect.left - last.right < last.height()
+        });
+        if !self.text.is_empty() && !spread {
             self.text.push(' ');
         }
         let begin = self.text.len();
@@ -167,53 +214,158 @@ impl Line {
     }
 
     fn cover(&self, span: Range<usize>) -> Result<Rect> {
-        let mut boxes = self
-            .words
+        self.words
             .iter()
             .filter(|(word, _)| word.start < span.end && word.end > span.start)
-            .map(|(_, r)| *r);
-        let mut result = boxes.next().ok_or("empty mask")?;
-        for r in boxes {
-            result.left = result.left.min(r.left);
-            result.top = result.top.min(r.top);
-            result.right = result.right.max(r.right);
-            result.bottom = result.bottom.max(r.bottom);
-        }
-        Ok(result)
+            .map(|(_, r)| *r)
+            .reduce(Rect::join)
+            .ok_or_else(|| "empty mask".into())
+    }
+
+    fn rect(&self) -> Option<Rect> {
+        self.words.iter().map(|(_, r)| *r).reduce(Rect::join)
     }
 }
 
-fn mark(page: &mut Page, lines: &[Line], counts: &mut Counts) -> Result<()> {
-    require(lines.iter().any(|l| !l.words.is_empty()))?;
-    for (&key, count) in counts {
-        let anchors = lines
-            .iter()
-            .filter(|l| matches::label(&l.text) == Some(key))
-            .filter_map(|l| l.words.first().map(|(_, rect)| *rect))
-            .collect::<Vec<_>>();
-        require(anchors.len().saturating_mul(lines.len()) <= 10_000_000)?;
-        for l in lines {
-            let Some((_, first)) = l.words.first() else {
-                continue;
-            };
-            let (x, y) = (first.left, first.top);
-            let labeled = anchors.iter().any(|r| {
-                ((x - r.left).abs() <= 8. && (r.bottom..=r.bottom + 24.).contains(&y))
-                    || ((y - r.top).abs() <= 4. && (r.right..=r.right + 200.).contains(&x))
-            });
-            for span in key.find(&l.text, labeled) {
-                page.masks.push(l.cover(span)?);
-                require(page.masks.len() <= 32768)?;
-                *count += 1;
-            }
+/// The field that a label on the page tells each line of: the next one in its row, or, where that
+/// holds no such value, the ones below it.
+fn labels(lines: &[Line]) -> Result<Vec<Option<Field>>> {
+    let mut found = vec![None; lines.len()];
+    let own: Vec<_> = lines.iter().map(|l| matches::label(&l.text)).collect();
+    let rects: Vec<_> = lines.iter().map(Line::rect).collect();
+    let count = own.iter().flatten().count();
+    require(count.saturating_mul(lines.len()) <= 10_000_000)?;
+    for (i, field) in own.iter().enumerate() {
+        let (Some(field), Some(r)) = (*field, rects[i]) else {
+            continue;
+        };
+        let others = || {
+            let line = |j: usize| rects[j].filter(|_| own[j].is_none()).map(|rect| (j, rect));
+            (0..lines.len()).filter_map(line)
+        };
+        let valued = |j: usize| !field.beside_label(&lines[j].text).1.is_empty();
+        let row = || others().filter(|(_, o)| (o.top - r.top).abs() <= 4. && o.left >= r.right);
+        let next = row().min_by(|(_, a), (_, b)| a.left.total_cmp(&b.left));
+        for (j, _) in row().filter(|(_, o)| o.left <= r.right + 200.).chain(next) {
+            found[j].get_or_insert(field);
         }
+        let given = next.is_some_and(|(j, _)| valued(j));
+        let mut below: Vec<_> = (0..lines.len())
+            .filter_map(|j| rects[j].map(|rect| (j, rect)))
+            .filter(|(j, o)| *j != i && o.top >= r.bottom - 1.)
+            .filter(|(_, o)| {
+                let middle = |r: Rect| (r.left + r.right) / 2.;
+                (o.left - r.left).abs() <= 8.
+                    || (o.right - r.right).abs() <= 8.
+                    || (middle(*o) - middle(r)).abs() <= 8.
+            })
+            .collect();
+        below.sort_by(|(_, a), (_, b)| a.top.total_cmp(&b.top));
+        let mut bottom = r.bottom;
+        for (n, (j, o)) in below.into_iter().enumerate() {
+            let near = o.top <= r.bottom + 24. && (o.left - r.left).abs() <= 8.;
+            if own[j].is_some() || o.top > bottom + 48. {
+                break;
+            }
+            if near || (!given && (n == 0 || field.beside_label(&lines[j].text).0)) {
+                found[j].get_or_insert(field);
+            }
+            bottom = o.bottom;
+        }
+    }
+    Ok(found)
+}
+
+/// Whether a line is written in a font's own numbers: a search finds nothing in it, and a reader does.
+fn coded(line: &str) -> bool {
+    let count = line.chars().filter(|c| c.is_control()).count();
+    count > 1 && count * 2 >= line.chars().filter(|c| !c.is_whitespace()).count()
+}
+
+/// Refuse a font whose glyphs have numbers only: what they say is not known.
+fn named(fonts: &[u8]) -> Result<()> {
+    for row in String::from_utf8_lossy(fonts).lines().skip(2) {
+        // The name and the kind before these may hold spaces: encoding, emb, sub, uni, object.
+        let mut columns = row.split_whitespace().rev().skip(2);
+        let (map, encoding) = (columns.next(), columns.nth(2));
+        let numbered = encoding.ok_or("fonts")?.starts_with("Identity");
+        require(!numbered || map == Some("yes"))?;
     }
     Ok(())
 }
 
+/// Refuse slanted text that may hold one of the fields: its words come in pieces, so they are not covered.
+fn straight(all: &[u8], level: &[u8], counts: &Counts) -> Result<()> {
+    let (all, level) = (std::str::from_utf8(all)?, std::str::from_utf8(level)?);
+    let mut known: HashMap<&str, usize> = HashMap::new();
+    for line in level.lines() {
+        *known.entry(line.trim()).or_default() += 1;
+    }
+    let mut slanted = vec![];
+    for line in all.lines().map(str::trim) {
+        match known.get_mut(line) {
+            Some(n) if *n > 0 => *n -= 1,
+            _ => slanted.push(line),
+        }
+    }
+    let text = slanted.join(" ");
+    let bare: String = text.split_whitespace().collect();
+    let digits = bare.chars().filter(|c| c.is_numeric()).count();
+    let holds = |field: &Field| match field {
+        Field::Email => bare.contains(['@', '\u{ff20}', '\u{fe6b}']),
+        Field::Phone => [&text, &bare]
+            .iter()
+            .any(|t| !field.beside_label(t).1.is_empty()),
+        Field::DateOfBirth | Field::RecordNumber => digits >= matches::TELLING,
+    };
+    require(!counts.keys().any(holds))
+}
+
+fn mark(page: &mut Page, lines: &[Line], sought: &mut Sought, labeled: bool) -> Result<()> {
+    require(lines.iter().any(|l| !l.words.is_empty()))?;
+    let labels = if labeled {
+        labels(lines)?
+    } else {
+        vec![None; lines.len()]
+    };
+    let mut spans = vec![];
+    for (line, label) in lines.iter().zip(&labels) {
+        require(!coded(&line.text))?;
+        let found = sought.spans(&line.text, *label);
+        for span in &found {
+            let rect = line.cover(span.clone())?;
+            if !page.masks.contains(&rect) {
+                page.masks.push(rect);
+            }
+        }
+        require(page.masks.len() <= 32768)?;
+        spans.push(found);
+    }
+    for (i, pair) in lines.windows(2).enumerate().filter(|_| labeled) {
+        let (Some(a), Some(b)) = (pair[0].rect(), pair[1].rect()) else {
+            continue;
+        };
+        let follows = b.top > a.top
+            && b.top - a.bottom < 1.5 * a.height()
+            && b.left < a.right
+            && a.left < b.right;
+        if !follows {
+            continue;
+        }
+        let label = labels[i].filter(|f| *f == Field::DateOfBirth);
+        for [first, second] in sought.across([&pair[0].text, &pair[1].text], &spans[i + 1], label) {
+            for (line, span) in pair.iter().zip([first, second]) {
+                if !span.is_empty() {
+                    page.masks.push(line.cover(span)?);
+                }
+            }
+        }
+    }
+    require(page.masks.len() <= 32768)
+}
+
 fn plan(tsv: &[u8], counts: &mut Counts) -> Result<Vec<Page>> {
-    let mut pages: Vec<Page> = vec![];
-    let mut lines: Vec<Line> = vec![];
+    let mut pages: Vec<(Page, Vec<Line>)> = vec![];
     let mut area = 0.;
     for row in std::str::from_utf8(tsv)?.lines() {
         let cols = row.splitn(12, '\t').collect::<Vec<_>>();
@@ -226,75 +378,78 @@ fn plan(tsv: &[u8], counts: &mut Counts) -> Result<Vec<Page>> {
         let w = cols[8].parse::<f64>()?;
         let h = cols[9].parse::<f64>()?;
         require([x, y, w, h].iter().all(|n| n.is_finite()))?;
-        match cols[0] {
-            "1" => {
-                if let Some(page) = pages.last_mut() {
-                    mark(page, &lines, counts)?;
-                }
-                lines.clear();
-                area += w * h;
-                require(
-                    w > 0.
-                        && w <= MAX_POINTS
-                        && h > 0.
-                        && h <= MAX_POINTS
-                        && area <= MAX_AREA
-                        && pages.len() < MAX_PAGES,
-                )?;
-                pages.push(Page {
+        if cols[0] == "1" {
+            area += w * h;
+            require(
+                w > 0.
+                    && w <= MAX_POINTS
+                    && h > 0.
+                    && h <= MAX_POINTS
+                    && area <= MAX_AREA
+                    && pages.len() < MAX_PAGES,
+            )?;
+            pages.push((
+                Page {
                     width: w,
                     height: h,
                     masks: vec![],
-                });
-            }
-            "4" => {
-                require(!pages.is_empty() && lines.len() < 65536)?;
-                lines.push(Line::default());
-            }
-            _ => {
-                let p = pages.last().ok_or("missing page")?;
-                require(
-                    !cols[11].is_empty()
-                        && x >= 0.
-                        && y >= 0.
-                        && w > 0.
-                        && h > 0.
-                        && x + w <= p.width + 1.
-                        && y + h <= p.height + 1.,
-                )?;
-                lines.last_mut().ok_or("missing line")?.add(
-                    cols[11],
-                    Rect {
-                        left: x,
-                        top: y,
-                        right: x + w,
-                        bottom: y + h,
-                    },
-                )?;
-            }
+                },
+                vec![],
+            ));
+            continue;
+        }
+        let (page, lines) = pages.last_mut().ok_or("missing page")?;
+        if cols[0] == "4" {
+            require(lines.len() < 65536)?;
+            lines.push(Line::default());
+            continue;
+        }
+        require(
+            !cols[11].is_empty()
+                && x >= 0.
+                && y >= 0.
+                && w > 0.
+                && h > 0.
+                && x + w <= page.width + 1.
+                && y + h <= page.height + 1.,
+        )?;
+        lines.last_mut().ok_or("missing line")?.add(
+            cols[11],
+            Rect {
+                left: x,
+                top: y,
+                right: x + w,
+                bottom: y + h,
+            },
+        )?;
+    }
+    require(!pages.is_empty())?;
+    let mut sought = Sought::new(std::mem::take(counts));
+    for labeled in [true, false] {
+        // The second time finds what a label told where nothing names it.
+        let before = sought.counts.clone();
+        for (page, lines) in &mut pages {
+            mark(page, lines, &mut sought, labeled)?;
+        }
+        if !labeled {
+            sought.counts = before;
         }
     }
-    mark(pages.last_mut().ok_or("empty document")?, &lines, counts)?;
+    *counts = sought.counts;
     require(!counts.is_empty() && counts.values().all(|n| *n > 0))?;
-    Ok(pages)
+    Ok(pages.into_iter().map(|(page, _)| page).collect())
 }
 
-fn image(page: &Page, bytes: &[u8]) -> Result<Stream> {
-    let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info()?;
+/// Take the next picture, which is of this page, and cover what is masked on it.
+fn image(page: &Page, pictures: &mut impl Read) -> Result<Stream> {
     let w = (page.width * 3.).ceil() as usize;
     let h = (page.height * 3.).ceil() as usize;
-    let info = reader.info();
-    require(
-        info.width as usize == w
-            && info.height as usize == h
-            && info.color_type == png::ColorType::Rgb
-            && info.bit_depth == png::BitDepth::Eight
-            && info.animation_control.is_none()
-            && reader.output_buffer_size() == Some(w * h * 3),
-    )?;
+    let size = format!("P6\n{w} {h}\n255\n");
+    let mut head = vec![0; size.len()];
+    pictures.read_exact(&mut head)?;
+    require(head == size.as_bytes())?;
     let mut pixels = vec![0; w * h * 3];
-    let frame = reader.next_frame(&mut pixels)?;
-    require(frame.buffer_size() == pixels.len())?;
+    pictures.read_exact(&mut pixels)?;
     let mut budget = w * h * 8;
     for rect in &page.masks {
         let left = ((rect.left * 3.) as usize).saturating_sub(3);
@@ -314,33 +469,38 @@ fn image(page: &Page, bytes: &[u8]) -> Result<Stream> {
             }
         }
     }
-    let mut stream = Stream::new(
+    // The densest packing takes five times as long and saves a twentieth.
+    let mut packed = ZlibEncoder::new(vec![], Compression::default());
+    packed.write_all(&pixels)?;
+    Ok(Stream::new(
         dictionary! {
             "Type"=>"XObject","Subtype"=>"Image","Width"=>w as i64,"Height"=>h as i64,
-            "ColorSpace"=>"DeviceRGB","BitsPerComponent"=>8
+            "ColorSpace"=>"DeviceRGB","BitsPerComponent"=>8,"Filter"=>"FlateDecode"
         },
-        pixels,
-    );
-    stream.compress()?;
-    Ok(stream)
+        packed.finish()?,
+    ))
 }
 
 pub(super) fn redact(
     data: &[u8],
     counts: &mut Counts,
-    cancel: &AtomicBool,
+    over: Over<'_>,
 ) -> Result<(Vec<u8>, usize, &'static str)> {
     require(data.starts_with(b"%PDF-"))?;
-    let images = filter(data, Mode::Images, cancel)?;
+    let images = filter(data, Mode::Images, over)?;
     require(std::str::from_utf8(&images)?.lines().count() == 2)?;
-    let pages = plan(&filter(data, Mode::Layout, cancel)?, counts)?;
+    named(&filter(data, Mode::Fonts, over)?)?;
+    let pages = plan(&filter(data, Mode::Layout, over)?, counts)?;
+    let written = |slanted| filter(data, Mode::Written { slanted }, over);
+    straight(&written(true)?, &written(false)?, counts)?;
     let mut doc = Document::with_version("1.7");
     let tree = doc.new_object_id();
     let mut kids = vec![];
     let mut remaining = MAX_BYTES;
-    for (index, page) in pages.iter().enumerate() {
-        let png = filter(data, Mode::Render(index + 1), cancel)?;
-        let img = image(page, &png)?;
+    let mut pictures = read(data, Mode::Render(pages.len()), over)?;
+    for page in &pages {
+        active(over)?;
+        let img = image(page, &mut pictures)?;
         remaining = remaining
             .checked_sub(img.content.len())
             .ok_or("image size")?;
@@ -354,6 +514,7 @@ pub(super) fn redact(
         });
         kids.push(p.into());
     }
+    require(pictures.read(&mut [0])? == 0)?;
     doc.set_object(
         tree,
         dictionary! {"Type"=>"Pages","Count"=>pages.len() as i64,"Kids"=>kids},
@@ -364,7 +525,7 @@ pub(super) fn redact(
     doc.save_to(&mut out)?;
     require(
         out.len() <= MAX_BYTES
-            && filter(&out, Mode::Text, cancel)?
+            && filter(&out, Mode::Text, over)?
                 .iter()
                 .all(|b| b.is_ascii_whitespace()),
     )?;
@@ -433,6 +594,121 @@ mod tests {
         assert!(!pages[0].masks.iter().any(|r| r.top == 49. || r.top == 160.));
     }
 
+    /// The words that are covered, in the order they stand.
+    fn covered(rows: &[(usize, usize, &str)], field: matches::Field) -> Vec<String> {
+        let tsv = layout(rows);
+        let pages = plan(tsv.as_bytes(), &mut Counts::from([(field, 0)])).unwrap();
+        let words = tsv
+            .lines()
+            .filter(|row| row.starts_with('5'))
+            .filter(|row| {
+                let cols: Vec<&str> = row.split('\t').collect();
+                let [x, y, w]: [f64; 3] = [6, 7, 8].map(|i| cols[i].parse().unwrap());
+                let within =
+                    |r: &Rect| r.left <= x && x + w <= r.right && r.top <= y && y < r.bottom;
+                pages[0].masks.iter().any(within)
+            });
+        words
+            .map(|row| row.rsplit('\t').next().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn values_over_two_lines_spread_out_or_far_from_their_label_are_covered() {
+        let phone = [
+            (10, 10, "Call (212) 555-"),
+            (10, 22, "0147 or +44 20"),
+            (10, 34, "7946 0958 today"),
+        ];
+        assert_eq!(
+            covered(&phone, Phone),
+            ["(212)", "555-", "0147", "+44", "20", "7946", "0958"]
+        );
+        let mail = [
+            (10, 10, "x@example.org or second-name@"),
+            (10, 22, "example.com today."),
+            (10, 34, "a b"),
+        ];
+        assert_eq!(
+            covered(&mail, Email),
+            ["x@example.org", "second-name@", "example.com"]
+        );
+        let spread = [(10, 10, "s e c @ e x a m p l e . o r g now")];
+        assert_eq!(covered(&spread, Email).concat(), "sec@example.org");
+        let table = [
+            (10, 10, "MRN"),
+            (100, 10, "Visit"),
+            (10, 30, "AB-1001"),
+            (100, 30, "Room 12"),
+            (10, 60, "AB-1002"),
+            (100, 60, "Room 13"),
+            (10, 90, "AB-1003 sent"),
+            (100, 90, "File AB-1001 closed"),
+        ];
+        assert_eq!(
+            covered(&table, RecordNumber),
+            ["AB-1001", "AB-1002", "AB-1001"]
+        );
+        let far = [
+            (10, 10, "Date of birth"),
+            (240, 10, "1/2/1950"),
+            (10, 60, "3/4/2026"),
+        ];
+        assert_eq!(covered(&far, DateOfBirth), ["1/2/1950"]);
+        let broken = [
+            (10, 10, "Born on 12 Mar"),
+            (10, 22, "1986 in Haifa"),
+            (10, 70, "MRN:"),
+            (10, 82, "AB-7"),
+        ];
+        assert_eq!(covered(&broken, DateOfBirth), ["12", "Mar", "1986"]);
+    }
+
+    #[test]
+    fn text_that_no_search_can_read_is_refused() {
+        let head = "name type encoding emb sub uni object ID\n---- ---- ---- --- --- --- ----\n";
+        let row = |encoding: &str, map: &str| {
+            format!("{head}AAAAAA+Some Sans  CID TrueType  {encoding}  yes yes {map}  6  0\n")
+        };
+        for (encoding, map, fine) in [
+            ("Identity-H", "yes", true),
+            ("Identity-H", "no", false),
+            ("Identity-V", "no", false),
+            ("WinAnsi", "no", true),
+        ] {
+            assert_eq!(
+                named(row(encoding, map).as_bytes()).is_ok(),
+                fine,
+                "{encoding} {map}"
+            );
+        }
+        assert!(named(head.as_bytes()).is_ok() && named(b"").is_ok());
+        let codes = layout(&[(10, 10, "a@example.org"), (10, 30, "\u{8}\u{6}\u{3} \u{4}")]);
+        assert!(plan(codes.as_bytes(), &mut Counts::from([(Email, 0)])).is_err());
+        let mark = layout(&[(10, 10, "a@example.org"), (10, 30, "\u{2} first point")]);
+        assert!(plan(mark.as_bytes(), &mut Counts::from([(Email, 0)])).is_ok());
+    }
+
+    #[test]
+    fn slanted_text_that_may_hold_a_field_is_refused() {
+        let page = "Write a@example.org\nor 2026\n";
+        for (slanted, field, fine) in [
+            ("", Email, true),
+            ("DRAFT 2026", DateOfBirth, true),
+            ("DRAFT a@example.org", Phone, true),
+            ("a@example.org", Email, false),
+            ("Write a@example.org", Email, false), // once more than the straight text has it
+            ("2 1 2 5 5\n5 0 1 4 7", Phone, false),
+            ("D O B 1 2 / 0 3 / 1 9 8 6", DateOfBirth, false),
+            ("MRN 72612", RecordNumber, false),
+        ] {
+            let all = format!("{page}{slanted}\n\u{c}");
+            let counts = Counts::from([(field, 1)]);
+            let result = straight(all.as_bytes(), page.as_bytes(), &counts);
+            assert_eq!(result.is_ok(), fine, "{slanted} {field:?}");
+        }
+    }
+
     #[test]
     fn malformed_geometry_missing_text_and_budget_overruns_fail() {
         let data = layout(&[(12, 20, "212-555-0181")]);
@@ -453,25 +729,29 @@ mod tests {
 
     #[test]
     fn mismatched_render_size_is_refused_before_masking() {
-        let mut png = vec![];
-        {
-            let mut enc = png::Encoder::new(&mut png, 4, 3);
-            enc.set_color(png::ColorType::Rgb);
-            enc.write_header()
-                .unwrap()
-                .write_image_data(&[0; 36])
-                .unwrap();
-        }
+        let picture = |head: &str, size| [head.as_bytes(), &vec![0; size]].concat();
+        let page = |width| Page {
+            width,
+            height: 1.,
+            masks: vec![],
+        };
         assert!(
             image(
-                &Page {
-                    width: 1.,
-                    height: 1.,
-                    masks: vec![]
-                },
-                &png
+                &page(4. / 3.),
+                &mut picture("P6\n4 3\n255\n", 36).as_slice()
             )
-            .is_err()
+            .is_ok()
         );
+        for (width, head, size) in [
+            (1., "P6\n4 3\n255\n", 36),
+            (4. / 3., "P6\n4 3\n255\n", 35),
+            (4. / 3., "P5\n4 3\n255\n", 36),
+            (4. / 3., "", 0),
+        ] {
+            assert!(
+                image(&page(width), &mut picture(head, size).as_slice()).is_err(),
+                "{head}"
+            );
+        }
     }
 }

@@ -87,7 +87,7 @@ FILES_GUIDE = "files"
 # Of these the engine takes the words from here, as its own catalog tells of the user's computer.
 SAME_ARGUMENTS = ("calculate", "run_command")
 # The groups of `[tools]` that the Rust program may do in this sandbox.
-GROUPS = ("web", "artifacts")
+GROUPS = ("web", "artifacts", "documents")
 GATE = "gate"  # and what says that it is asked beside the gate here
 # The engine's own tools by the operation whose setting holds for them too.
 THEIRS = {
@@ -479,7 +479,7 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
         web_found=found,
         web_registry=guarded,
         additional=(
-            *proof.edits.document_operations(cfg.boundaries.classes),
+            *proof.edits.document_operations(cfg.boundaries.classes, cfg.tools),
             sites.operation(),
             download.operation(proof.edits.root, found),
             shell.operation(),  # its words only: the engine runs commands
