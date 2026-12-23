@@ -1,7 +1,7 @@
-"""Answers a request with the turn in Rust, in place of `EngineSandbox.reply`.
+"""Answers a request of Jarvis Web with its turn in Rust, for tests that have no server.
 
 The program is `host-rs/web/examples/turn.rs`. It says in lines of JSON what happens, and this
-passes each on as the Python server would have it.
+passes each on to whoever listens, as `turn_front.py` does.
 """
 
 import base64
@@ -18,15 +18,14 @@ import certifi
 import PIL
 import pytest
 from turn_line import Asks, Relay, TurnProgram
-from webchat_engine import judged
+from web_turn import AskedTurn, unscoped
 
 import jarvis_host
 from jarvis import logfiles
-from jarvis.config import Config
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis_host.hostprogram import log_level
-from jarvis_host.webchat import engine, filterswitch, steps, verification
-from jarvis_host.webchat.engine_shut import Shut
+from jarvis_host.webchat import filterswitch, steps, verification
+from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.reply_images import clean_reply_image
 from jarvis_host.webchat.sandbox import Sandbox, find_agent_browser
 from jarvis_host.webchat.toolhost import GATE, GROUPS
@@ -37,8 +36,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
 
     from jarvis.pictures import Picture
-    from jarvis_host.webchat.engine import EngineSandbox
-    from jarvis_host.webchat.engine_sandbox import Prepared
     from jarvis_host.webchat.store import Message
     from jarvis_host.webchat.web_state import WebTurn
     from jarvis_host.webchat.workspaces import Workspaces
@@ -46,8 +43,20 @@ if TYPE_CHECKING:
 HOST = Path(__file__).parents[1] / "host-rs"
 PROGRAM = Path(os.environ.get("JARVIS_TURN_PROGRAM", HOST / "target/debug/examples/turn"))
 STOPS_S = 2
-# What they are before a test puts its own in their place.
-PREPARED, CHAT = engine.prepared, vars(StrataModel)["chat"]
+CHAT = vars(StrataModel)["chat"]  # what it is before a test puts its own in its place
+
+
+@dataclass
+class Instead:
+    """What a test starts in the place of the real programs."""
+
+    # The engine, and whether all that the user shut is kept from its commands.
+    engine: tuple[list[str], bool] | None = None
+    # The tools beside it: a command, or what makes one of the real command.
+    tools: list[str] | Callable[[list[str]], list[str]] | None = None
+
+
+INSTEAD = Instead()
 
 
 def require_turn() -> None:
@@ -71,7 +80,7 @@ class _Nowhere:
 
 @dataclass
 class _Ask:
-    """A request as `EngineSandbox.reply` was given it."""
+    """A request as `reply` was given it."""
 
     sandbox: EngineSandbox
     profile: Path
@@ -124,13 +133,22 @@ class _Ask:
             "resume": more.get("resume"),
             "goes_on": bool(turn and turn.recovering),
             "web_state": turn.previous if turn else "",
-            "sites": turn.sites if turn else [],
+            "sites": turn.sites if isinstance(turn, AskedTurn) else [],
             "is_owner": bool(turn and turn.web_owner),
             "watches": self.setup.videos is not None,
             "todos": turn.todos if turn else None,
         }
 
-    def server(self, address: str, ready: Prepared | None) -> dict[str, object]:
+    def _tools(self) -> list[str]:
+        """The command of the tools beside the engine."""
+        if isinstance(INSTEAD.tools, list):
+            return INSTEAD.tools
+        browser = find_agent_browser(self.setup.agent_browser)
+        program = self.sandbox.tool_program()
+        real = unscoped(self.profile, self.workspace, agent_browser=browser, tool_program=program)
+        return real if INSTEAD.tools is None else INSTEAD.tools(real)
+
+    def server(self, address: str) -> dict[str, object]:
         """What this server has. The model is asked at `address`."""
         sandbox, setup, cfg = self.sandbox, self.setup, self.model.config
         limits, thinking, home = setup.limits, cfg.thinking_temperature, Path.home()
@@ -144,16 +162,9 @@ class _Ask:
         return {
             "is_usable": sandbox.usable(),
             "engine": {"program": program}
-            if ready is None
-            else {"command": [ready.command, ready.commands]},
-            "tools": {
-                "command": engine.worker_command(
-                    self.profile,
-                    self.workspace,
-                    agent_browser=find_agent_browser(setup.agent_browser),
-                    tool_program=sandbox.tool_program(),
-                )
-            },
+            if INSTEAD.engine is None
+            else {"command": [*INSTEAD.engine]},
+            "tools": {"command": self._tools()},
             "modules": str(Path(jarvis_host.__file__).parents[1]),
             "model": {
                 "address": address,
@@ -218,6 +229,7 @@ class _Ask:
         if self.turn is not None:
             self.turn.memory, self.turn.summary = said.get("memory"), said.get("summary")
             self.turn.current = said.get("web_state")
+        if isinstance(self.turn, AskedTurn):
             self.turn.site_change = said.get("site_change") or {}
         self.stats.update(said.get("stats") or {})
         match said.get("end"):
@@ -235,17 +247,6 @@ class _Ask:
                 raise ModelError(msg)
 
 
-@contextlib.contextmanager
-def _engine(ask: _Ask) -> Generator[Prepared | None]:
-    """What a test put in the engine's place, or None for the real one."""
-    if engine.prepared is PREPARED:
-        yield None
-        return
-    shut = Shut.of(Config().files.deny, ask.workspace)
-    with engine.prepared(ask.sandbox.program, ask.profile, ask.workspace, shut) as ready:
-        yield ready
-
-
 def python_answers(model: StrataModel) -> Asks | None:
     """What answers by the Python class where a test has changed it, or None where none has."""
     if vars(StrataModel)["chat"] is CHAT:
@@ -254,6 +255,8 @@ def python_answers(model: StrataModel) -> Asks | None:
     def chat(asked: dict[str, Any], *, wanted: bool | str) -> dict[str, Any]:
         try:
             if wanted == "verdict":
+                from webchat_engine import judged  # ruff: ignore[import-outside-top-level] - it has `RustEngine` from here
+
                 return judged(model.chat, asked)
             return model.chat(
                 asked["messages"],
@@ -304,7 +307,7 @@ def _watch(program: TurnProgram, ask: _Ask, call: dict[str, Any]) -> None:
     program.say("watched", answer=answer)
 
 
-def reply(  # ruff: ignore[too-many-parameters] - as `EngineSandbox.reply`
+def reply(  # ruff: ignore[too-many-parameters] - one request and who hears of it
     self: EngineSandbox,
     profile: Path,
     model: StrataModel,
@@ -317,11 +320,17 @@ def reply(  # ruff: ignore[too-many-parameters] - as `EngineSandbox.reply`
     web_turn: WebTurn | None = None,
     **more: Any,  # ruff: ignore[any-type] - whatever else a request has
 ) -> str:
-    """Run one request and return its reply. It raises what `EngineSandbox.reply` raises."""
+    """Run one request and return its reply. It raises what `FrontTurn.reply` raises."""
     told = stats if stats is not None else {}
     ask = _Ask(self, profile, model, history, words, web_turn, pictures, more, told)
-    with _address(model) as address, _engine(ask) as ready:
+    with _address(model) as address:
         steering, is_lost = more.get("steering"), bool(more.get("lost"))
         program = TurnProgram(PROGRAM, cancelled, steering, is_lost=is_lost)
-        said = _follow(program, ask, ask.server(address, ready))
+        said = _follow(program, ask, ask.server(address))
     return ask.ends(said)
+
+
+class RustEngine(EngineSandbox):
+    """An `EngineSandbox` that answers without a server."""
+
+    reply = reply  # ty: ignore[incompatible-method-override] - a request is always asked so

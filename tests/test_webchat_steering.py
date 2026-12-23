@@ -14,7 +14,6 @@ from jarvis.config import ChatConfig, ModelConfig
 from jarvis.model import StrataModel
 from jarvis_host.webchat import webconfig
 from jarvis_host.webchat.chat import ChatBusyError, ChatService
-from jarvis_host.webchat.sandbox import WorkerEvents
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.steering import MAX_STEERS, Steering
 from jarvis_host.webchat.store import Chats
@@ -53,6 +52,7 @@ def test_steering_sends_each_word_once_and_counts_only_what_was_sent() -> None:
     assert steering.took(True) is None
     assert steering.took(1) == 1
     assert steering.took(1) is None  # never falls back
+    assert steering.left() == ("two",)
     assert steering.close() == ("one",)
     assert not steering.add("late")
 
@@ -92,19 +92,6 @@ def test_the_chosen_effort_is_what_the_model_is_asked_to_think_at() -> None:
     assert payloads[0]["reasoning_budget_tokens"] == 4096
 
 
-def test_worker_events_accept_only_steered_counts_that_were_sent() -> None:
-    steering = Steering()
-    steering.add("one")
-    told: list[int] = []
-    events = WorkerEvents(lambda _d: None, None, None, steering=steering, steered=told.append)
-    events.accept(b'{"steered": 1}')  # nothing was sent yet
-    steering.pending()
-    events.accept(b'{"steered": 1}')
-    events.accept(b'{"steered": 5}')
-    assert told == [1]
-    assert steering.close() == ("one",)
-
-
 class _SteeredSandbox:
     """Holds its reply until the test has steered, then takes the words as the worker does."""
 
@@ -123,14 +110,13 @@ class _SteeredSandbox:
     ) -> str:
         self.efforts.append(effort)
         self.running.set()
-        events = WorkerEvents(lambda _d: None, None, None, steering=steering, steered=steered)
         sent: list[str] = []
         end = time.monotonic() + 5
         while not self.steered or len(sent) < self.steered:
             assert time.monotonic() < end
             time.sleep(0.01)
             sent += steering.pending()
-        events.accept(json.dumps({"steered": len(sent)}).encode())
+        steered(steering.took(len(sent)) or 0)
         return "Short and in French."
 
 

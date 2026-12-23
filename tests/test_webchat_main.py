@@ -15,13 +15,10 @@ import pytest
 
 from jarvis import config
 from jarvis.config import Config
-from jarvis.model import ModelError
-from jarvis.pictures import Picture
 from jarvis_host import hostprogram, services
 from jarvis_host.enginelink import NAME, PROTOCOL
 from jarvis_host.webchat import __main__ as entry
 from jarvis_host.webchat import sandbox
-from jarvis_host.webchat.attachments import UNREAD_PICTURES
 from jarvis_host.webchat.auth import AuthStore, Identity
 from jarvis_host.webchat.usage import Spent, UsageStore
 
@@ -105,17 +102,8 @@ def test_an_engine_refused_at_the_start_answers_nobody_until_one_fits(
     _build(program, said, mode)
     named = config.WebchatConfig(engine_program=str(program))
     answers = entry.with_engine(sandbox.Sandbox(cast("Any", None)), named, config.ToolsConfig())
-    model = cast("Any", None)
-
-    def ask() -> str:
-        return answers.reply(
-            tmp_path, model, [], "When?", cancelled=lambda: False, draft=lambda _text: None,
-            pictures=[Picture("A tide", "image/png", b"", 1, 1)],
-        )  # fmt: skip
-
-    for _ in range(2):
-        with pytest.raises(ModelError, match="no usable engine"):
-            ask()
+    assert not answers.usable()
+    assert not answers.usable()
     told = [r.getMessage() for r in caplog.records if "answers nobody" in r.getMessage()]
     assert len(told) == 1
     assert why in told[0]
@@ -126,7 +114,7 @@ def test_an_engine_refused_at_the_start_answers_nobody_until_one_fits(
         moved_on[0] = False
     else:
         _build(program, f"{NAME} 0.1.0 protocol {PROTOCOL}")
-    assert ask() == UNREAD_PICTURES
+    assert answers.usable()
 
 
 def test_a_start_takes_up_the_runs_the_last_stop_set_aside(tmp_path: Path) -> None:
@@ -136,7 +124,7 @@ def test_a_start_takes_up_the_runs_the_last_stop_set_aside(tmp_path: Path) -> No
         asked.append(root)
         return 2
 
-    chat = SimpleNamespace(resume_runs=resume_runs)
+    chat = SimpleNamespace(resume_runs=resume_runs, sandbox=None)
     site = SimpleNamespace(chat=chat, auth_store=None, root=tmp_path)
     entry.front.resume(cast("Any", site))
     assert asked == [tmp_path]

@@ -1,5 +1,5 @@
 //! What a profile's Jarvis is told and may do, remembered until something of it changes: asking for it
-//! takes the start of a program. `Described` and `fingerprint` of `webchat/engine_tools.py` in Rust.
+//! takes the start of a program.
 
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -158,7 +158,6 @@ mod tests {
         Object::from_iter([("window".to_owned(), 1.into())])
     }
 
-    /// `tests/test_webchat_engine_cases.py` holds Python to the same.
     #[test]
     fn a_profile_has_another_mark_when_it_has_in_python() -> anyhow::Result<()> {
         let place = place()?;

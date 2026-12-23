@@ -13,9 +13,9 @@ import httpx
 import pytest
 from test_voice import CFG, REQUEST, SILENCE, Idle, Mic, PcAudio, Speaker, Vad, Wake
 from test_voice import Agent as VoiceAgent
+from turn_program import RustEngine
 from waiting import wait_until
-from web_turn import unscoped
-from webchat_engine import PROGRAM, FilterProgram, require_sandbox
+from webchat_engine import PROGRAM, require_sandbox
 
 from jarvis import logfiles, logline, steplog
 from jarvis.agent import Hooks
@@ -31,7 +31,6 @@ from jarvis_host.voice import PcListener, VoiceLoop
 from jarvis_host.webchat import sandbox, weblog
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.chaterrors import ChatStoppedError
-from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.server import Handler, Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.workspaces import Workspaces
@@ -82,9 +81,18 @@ def logs(
     def written() -> str:
         return "".join(file.read_text(encoding="utf-8") for file in sorted(folder.glob("*/*")))
 
+    printed = [""]
+
+    def lines() -> list[dict[str, Any]]:
+        """Return what this process logged, and what the program for a web request did."""
+        printed[0] += capfd.readouterr().err
+        program = [line for line in printed[0].splitlines() if line.startswith('{"ts"')]
+        said = [json.loads(line) for line in written().splitlines()]
+        return said + [{"process": "jarvis-web", **json.loads(line)} for line in program]
+
     try:
-        yield lambda: [json.loads(line) for line in written().splitlines()]
-        everything = written() + capfd.readouterr().err
+        yield lines
+        everything = written() + printed[0] + capfd.readouterr().err
         assert everything
         assert not [word for word in WORDS if word in everything.casefold()]
     finally:
@@ -247,12 +255,9 @@ def _send(
     ids: tuple[str, ...] = (REQUEST_ID,),
 ) -> list[dict[str, Any]]:
     """Send messages to a whole Jarvis Web on the real engine; return the last one's events."""
-    monkeypatch.setattr("jarvis_host.webchat.engine_sandbox.SCOPE", ())
-    monkeypatch.setattr("jarvis_host.webchat.engine.worker_command", unscoped)
     monkeypatch.setattr(Handler, "_session_key", lambda _self: DIGEST)
     python = sandbox.Sandbox(_Folders(tmp_path / "workspaces"))
-    tools = ToolsConfig.without_program()
-    engine = EngineSandbox(python, PROGRAM, tools=tools, filters=FilterProgram())
+    engine = RustEngine(python, PROGRAM, tools=ToolsConfig.without_program())
     service = ChatService(strata.model(), sandbox=engine)
     server = Server(0, Site("", tmp_path / "web", service))
     before = set(threading.enumerate())
@@ -291,8 +296,9 @@ def test_a_web_message_is_followed_by_the_pages_own_id_through_its_engine(
     by_process: dict[str, set[str | None]] = {}
     for line in lines:
         by_process.setdefault(line["process"], set()).add(line.get("event"))
-    assert {"jarvis-engine", "web-tools"} <= by_process.keys()
-    assert "model.call.ended" in by_process["jarvis-engine"]
+    # It passes on what the engine and the tools log, too.
+    from_all = {"model.call.ended", "engine.request.ended", "program.refused"}
+    assert from_all <= by_process["jarvis-web"]
     assert len({line["account"] for line in lines if "account" in line}) == 1
 
     def naming() -> set[str]:  # the call that names the chat, which starts once the answer is out
@@ -312,8 +318,8 @@ def test_a_web_message_the_model_fails_says_so_under_the_same_id(
     _send(tmp_path, strata, monkeypatch)
 
     calls = [line for line in _named(logs, "model.call.ended") if line.get("request") == REQUEST_ID]
-    (failed,) = (line for line in calls if line["process"] == "jarvis-engine")  # asked once
-    assert (failed["outcome"], failed["error"]) == ("failed", "model")
+    (failed,) = (line for line in calls if line["process"] == "jarvis-web")  # asked once
+    assert failed["outcome"] == "failed"
     (ended,) = _named(logs, "web.run.ended")  # the page shows a reply that says so, not an error
     assert (ended["outcome"], ended["error"], ended["level"]) == ("failed", "ModelError", "WARNING")
 
@@ -326,7 +332,7 @@ def test_a_web_message_that_fails_is_found_by_the_reference_the_page_shows(
         msg = f"cannot answer: Buy {ASKED}."
         raise RuntimeError(msg)
 
-    monkeypatch.setattr(EngineSandbox, "reply", fail)
+    monkeypatch.setattr(RustEngine, "reply", fail)
 
     events = _send(tmp_path, strata, monkeypatch)
 

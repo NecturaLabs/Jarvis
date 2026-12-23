@@ -1,5 +1,5 @@
 //! The tools the engine leaves to this server, run by a program of their own in a second sandbox of
-//! the same profile (`webchat/toolhost.py`). `webchat/engine_tools.py` in Rust.
+//! the same profile (`webchat/toolhost.py`).
 //!
 //! It is started once for a request, when it is first needed, and ends with it. What it says is data:
 //! it runs only the calls it was given, and its questions are answered by this server's own record.

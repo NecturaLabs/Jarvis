@@ -16,7 +16,7 @@ aws-lc-rs = "=1.20.0"
 base64 = "=0.23.1"
 bytes = "=1.12.2"
 command-fds = "=0.3.4"
-fancy-regex = "=0.21.0"
+fancy-regex = "=0.22.0"
 flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
 form_urlencoded = "=1.2.3"
 h2 = "=0.4.21"
@@ -58,12 +58,12 @@ pulldown-cmark = { version = "=0.13.6", default-features = false }
 quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 regex-lite = "=0.1.9"
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
-rustix = { version = "=1.1.6", features = ["event", "fs", "net", "pipe", "process", "time"] }
+rustix = { version = "=1.1.7", features = ["event", "fs", "net", "pipe", "process", "time"] }
 rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 ruzstd = "=0.9.1"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["float_roundtrip", "preserve_order", "raw_value"] }
-tokio = { version = "=1.54.2", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "=1.55.0", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 unicode-normalization = "=0.1.26"
 unicode-properties = { version = "=0.1.5", default-features = false, features = ["general-category"] }
@@ -76,4 +76,4 @@ jarvis-program = { path = "../program" }
 jarvis-accounts = { path = "../accounts", features = ["trials"] }
 jarvis-model = { path = "../model", features = ["stand"] }
 tempfile = "=3.27.0"
-tokio = { version = "=1.54.2", features = ["test-util"] }
+tokio = { version = "=1.55.0", features = ["test-util"] }

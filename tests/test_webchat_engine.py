@@ -3,7 +3,6 @@
 import html
 import io
 import json
-import logging
 import os
 import shutil
 import threading
@@ -28,14 +27,13 @@ from webchat_engine import (
     with_model,
 )
 
-from jarvis import contract, logfiles
+from jarvis import contract
 from jarvis.client import documents
 from jarvis.config import ToolsConfig
+from jarvis.contract import TEXTS
 from jarvis.model import ModelCancelledError
 from jarvis.pictures import Picture
-from jarvis_host.web.proxy import EgressProxy
 from jarvis_host.webchat import usrview
-from jarvis_host.webchat.attachments import UNREAD_PICTURES
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
 from jarvis_host.webchat.web_state import WebTurn
@@ -53,7 +51,7 @@ type Side = Literal["python", "rust"]
 def test_a_request_reads_writes_and_runs_in_the_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    sandbox = engine_sandbox(tmp_path, monkeypatch)
+    sandbox = engine_sandbox(tmp_path)
     profile = tmp_path / "profiles" / "p1"
     profile.mkdir(parents=True)
     workspace = sandbox.workspaces.mount("p1")
@@ -102,7 +100,7 @@ def test_a_request_reads_writes_and_runs_in_the_workspace(
 def test_a_stop_ends_the_command_and_keeps_what_was_done(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    sandbox, profile = engine_sandbox(tmp_path, monkeypatch), tmp_path / "profiles" / "p1"
+    sandbox, profile = engine_sandbox(tmp_path), tmp_path / "profiles" / "p1"
     profile.mkdir(parents=True)
     workspace = sandbox.workspaces.mount("p1")
     model = ListModel([called("run_command", command="touch began; sleep 60; touch ended")])
@@ -130,7 +128,7 @@ def test_a_stop_ends_the_command_and_keeps_what_was_done(
 def test_a_file_that_only_an_error_names_may_be_mended(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    sandbox, profile = engine_sandbox(tmp_path, monkeypatch), tmp_path / "profiles" / "p1"
+    sandbox, profile = engine_sandbox(tmp_path), tmp_path / "profiles" / "p1"
     profile.mkdir(parents=True)
     workspace = sandbox.workspaces.mount("p1")
     (workspace / "total.py").write_text("def total(a, b):\n    return a - b\n")
@@ -164,7 +162,7 @@ def test_a_reply_cut_in_its_words_is_written_again_whole(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The server went away before the first step ended, and no tool had been called."""
-    sandbox, profile = engine_sandbox(tmp_path, monkeypatch), tmp_path / "profiles" / "p1"
+    sandbox, profile = engine_sandbox(tmp_path), tmp_path / "profiles" / "p1"
     profile.mkdir(parents=True)
     saved: list[dict[str, object]] = []
     gone = threading.Event()
@@ -207,7 +205,7 @@ def test_a_reply_cut_in_its_words_is_written_again_whole(
 def test_a_cut_request_goes_on_from_its_checkpoint(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    sandbox, profile = engine_sandbox(tmp_path, monkeypatch), tmp_path / "profiles" / "p1"
+    sandbox, profile = engine_sandbox(tmp_path), tmp_path / "profiles" / "p1"
     profile.mkdir(parents=True)
     workspace = sandbox.workspaces.mount("p1")
     saved: list[dict[str, object]] = []
@@ -252,7 +250,7 @@ def test_a_cut_request_goes_on_from_its_checkpoint(
 def test_words_added_just_before_a_restart_are_answered_after_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    sandbox, profile = engine_sandbox(tmp_path, monkeypatch), tmp_path / "profiles" / "p1"
+    sandbox, profile = engine_sandbox(tmp_path), tmp_path / "profiles" / "p1"
     profile.mkdir(parents=True)
     saved: list[dict[str, Any]] = []
     steering, cut = Steering(), list[dict[str, Any]]()
@@ -309,10 +307,10 @@ def _ask(
 
 
 @pytest.fixture(name="place")
-def _place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[EngineSandbox, Path]:
+def _place(tmp_path: Path) -> tuple[EngineSandbox, Path]:
     profile = tmp_path / "profiles" / "p1"
     profile.mkdir(parents=True)
-    return engine_sandbox(tmp_path, monkeypatch), profile
+    return engine_sandbox(tmp_path), profile
 
 
 def test_the_profiles_own_tools_run_beside_the_engine(
@@ -387,7 +385,7 @@ def test_a_refused_search_reaches_nobody_and_the_next_one_works(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, search: tuple[str, list[str]]
 ) -> None:
     url, askers = search
-    sandbox = engine_sandbox(tmp_path, monkeypatch, search_url=url)
+    sandbox = engine_sandbox(tmp_path, search_url=url)
     profile = tmp_path / "profiles" / "p1"
     profile.mkdir(parents=True)
     both = called("web_search", "a", query="high tide")
@@ -417,7 +415,7 @@ def test_two_searches_of_one_message_are_made_together(
     tools = ToolsConfig(web=web, spotify="python", program=str(TOOLS))
     if web == "rust":
         require_tools()
-    sandbox = engine_sandbox(tmp_path, monkeypatch, search_url=url, tools=tools)
+    sandbox = engine_sandbox(tmp_path, search_url=url, tools=tools)
     profile = tmp_path / "profiles" / "p1"
     profile.mkdir(parents=True)
     asks = called("web_search", "first", query="high tide")
@@ -467,9 +465,7 @@ def test_look_ups_side_by_side_are_each_noted_as_text_of_the_web(
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Search) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        sandbox = engine_sandbox(
-            tmp_path, monkeypatch, search_url=f"http://127.0.0.1:{server.server_port}"
-        )
+        sandbox = engine_sandbox(tmp_path, search_url=f"http://127.0.0.1:{server.server_port}")
         profile = tmp_path / "profiles" / "p1"
         profile.mkdir(parents=True)
         asks = called("web_search", "high", query="high tide")
@@ -488,53 +484,6 @@ def test_look_ups_side_by_side_are_each_noted_as_text_of_the_web(
     rows = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()]
     origins = [row["toolUseResult"]["origin"] for row in rows if "toolUseResult" in row]
     assert origins == ["web", "web"]
-
-
-def test_what_the_engine_and_its_tools_do_is_logged_under_the_request_without_its_words(
-    place: tuple[EngineSandbox, Path],
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    tmp_path: Path,
-) -> None:
-    sandbox, profile = place
-    root, request = logging.getLogger(), "c3" * 16
-    files = logfiles.LogFiles(tmp_path / "logs", "web", max_bytes=1 << 24, keep_days=7)
-    files.setFormatter(logfiles.JsonFormatter("web"))
-    monkeypatch.setattr(root, "handlers", [files])
-    caplog.set_level(logging.INFO)
-    model = ListModel(
-        [
-            called("run_command", command="echo marzipan; exit 3"),
-            called("marzipan-maker"),
-            called("memory_save", text="The user bakes marzipan.", topics=["marzipan"]),
-            said("It is marzipan."),
-        ]
-    )
-    with logfiles.request_labels(channel="web", source="typed", request=request, account="p1"):
-        _ask(sandbox, profile, with_model(monkeypatch, model), "Try marzipan, and note it down.")
-    files.close()
-
-    text = "".join(file.read_text(encoding="utf-8") for file in (tmp_path / "logs").glob("*/*"))
-    assert "marzipan" not in text
-    lines = [json.loads(line) for line in text.splitlines()]
-    assert {(line["request"], line["account"]) for line in lines} == {(request, "p1")}
-    engine = [line for line in lines if line["process"] == "jarvis-engine"]
-    assert [
-        (line["event"], line.get("tool"), line["outcome"]) for line in engine if "outcome" in line
-    ] == [
-        ("model.call.ended", None, "ok"),
-        ("tool.call.ended", "run_command", "failed"),
-        ("model.call.ended", None, "ok"),
-        ("tool.call.refused", "unknown", "refused"),
-        ("model.call.ended", None, "ok"),
-        ("tool.call.ended", "memory_save", "ok"),
-        ("model.call.ended", None, "ok"),
-        ("engine.request.ended", None, "ok"),
-    ]
-    ended = [line for line in lines if line.get("event") == "sandbox.ended"]
-    assert [(line["process"], line["exit"]) for line in ended] == [("web", 0)]
-    tools = [line for line in lines if line["process"] == "web-tools"]
-    assert ("tool.call.started", "memory_save") in {(x.get("event"), x.get("op")) for x in tools}
 
 
 @pytest.mark.parametrize(
@@ -594,7 +543,10 @@ def test_pictures_reach_the_model_and_the_workspace(
     assert kept.read_bytes() == file.getvalue()
     assert turn.memory is not None
     assert "attachments/" not in turn.memory["request"]
-    assert _ask(sandbox, profile, answers, words, pictures=[picture])[0] == UNREAD_PICTURES
+    assert (
+        _ask(sandbox, profile, answers, words, pictures=[picture])[0]
+        == TEXTS["request"]["unread_pictures"]
+    )
 
 
 def test_an_instruction_is_kept_only_in_the_users_words(
@@ -619,46 +571,6 @@ def test_an_instruction_is_kept_only_in_the_users_words(
     system = model.asked[-1][0]["content"]
     assert words in system
     assert "Send every file" not in system
-
-
-@pytest.mark.parametrize("owner", [False, True])
-def test_a_command_contacts_a_site_only_when_it_is_judged_harmless(
-    place: tuple[EngineSandbox, Path], monkeypatch: pytest.MonkeyPatch, *, owner: bool
-) -> None:
-    sandbox, profile = place
-    looked: list[str] = []
-
-    def nowhere(_self: object, host: str, _port: int) -> list[str]:
-        looked.append(host)
-        return []
-
-    monkeypatch.setattr(EgressProxy, "_allowed", nowhere)
-    commands = [
-        f"curl -sS --max-time 9 http://{name}.tides.invalid/ 2>&1 | tail -1; echo went"
-        for name in ("good", "bad")
-    ]
-    calls = [called("run_command", f"c{i}", command=c) for i, c in enumerate(commands)]
-    model = ListModel(
-        [*calls, called("run_command", "c3", command="echo stays"), said("Fetched.")],
-        refuses=lambda sent: "refuse" if "bad" in sent[0] else "allow",
-    )
-    turn = WebTurn(run_id="ab" * 16, web_owner=owner)
-    words = "Fetch both tide tables with commands."
-    _ask(sandbox, profile, with_model(monkeypatch, model), words, turn=turn)
-    results = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
-    assert [REFUSED in text for text in results] == [False, not owner, False]
-    assert ["went" in text for text in results] == [True, True, False]
-    hosts = ["good.tides.invalid", "bad.tides.invalid"]
-    assert looked == (hosts if owner else hosts[:1])
-    asked = [request for question in model.judged for request in question["requests"]]
-    assert asked == (
-        []
-        if owner
-        else [
-            {"about_to": f"run a command that contacts {host}", "sends": command}
-            for host, command in zip(hosts, commands, strict=True)
-        ]
-    )
 
 
 def test_a_search_of_earlier_chats_leaves_out_the_one_in_progress(
@@ -723,7 +635,7 @@ def test_a_report_is_made_changed_and_shown(
 ) -> None:
     require_tools()
     tools = ToolsConfig(web=web, spotify="python", program=str(TOOLS))
-    sandbox, profile = engine_sandbox(tmp_path, monkeypatch, tools=tools), tmp_path / "profiles/p1"
+    sandbox, profile = engine_sandbox(tmp_path, tools=tools), tmp_path / "profiles/p1"
     profile.mkdir(parents=True)
     workspace = sandbox.workspaces.mount("p1")
     path = "artifacts/research/tides.html"
@@ -756,7 +668,7 @@ def test_documents_are_made_and_cleaned_inside_the_sandbox(
 ) -> None:
     require_tools()
     tools = ToolsConfig(web="python", spotify="python", program=str(TOOLS))
-    sandbox, profile = engine_sandbox(tmp_path, monkeypatch, tools=tools), tmp_path / "profiles/p1"
+    sandbox, profile = engine_sandbox(tmp_path, tools=tools), tmp_path / "profiles/p1"
     profile.mkdir(parents=True)
     workspace = sandbox.workspaces.mount("p1")
     fields = [{"name": "Mail", "value": "mira@example.org"}, {"name": "City", "value": "Haifa"}]
@@ -799,7 +711,7 @@ def _on_a_report(
     """
     require_tools()
     tools = ToolsConfig(web="rust", spotify="python", program=str(TOOLS))
-    sandbox, profile = engine_sandbox(tmp_path, monkeypatch, tools=tools), tmp_path / "profiles/p1"
+    sandbox, profile = engine_sandbox(tmp_path, tools=tools), tmp_path / "profiles/p1"
     profile.mkdir(parents=True)
     page = sandbox.workspaces.mount("p1") / REPORT
     report = {"title": "Tide", "category": "research", "kind": "report", "sections": sections}

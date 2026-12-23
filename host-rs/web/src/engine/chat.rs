@@ -1,5 +1,5 @@
-//! A chat as the engine reads it, and what the chat keeps of a request. `webchat/engine_chat.py` in
-//! Rust, with the parts of `webchat/turn_memory.py` and `jarvis/memory.py` that it needs.
+//! A chat as the engine reads it, and what the chat keeps of a request, with the parts of
+//! `webchat/turn_memory.py` and `jarvis/memory.py` that it needs.
 //!
 //! What came from outside or from private files is marked so on every turn. A mark is never lost
 //! because a turn is too long or a kept turn says less of itself than its results show.
@@ -644,7 +644,6 @@ mod tests {
         what.map_or(Value::Null, Value::Object)
     }
 
-    /// `tests/test_webchat_engine_cases.py` holds Python to the same, here and below.
     #[test]
     fn a_kept_chat_is_read_as_python_reads_it() -> anyhow::Result<()> {
         for case in cases("chats")? {

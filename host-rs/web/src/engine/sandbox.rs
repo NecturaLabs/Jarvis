@@ -1,5 +1,4 @@
 //! The sandbox the engine works in for one request, and that of its commands.
-//! `webchat/engine_sandbox.py` in Rust.
 //!
 //! The engine sees the programs of the web chat, the profile's workspace and a private folder of
 //! its own. It has no network and nothing else of the profile. Its commands run in a second
@@ -560,7 +559,6 @@ mod tests {
         Private::new(&std::env::temp_dir(), "jarvis-web-")
     }
 
-    /// `tests/test_webchat_engine_cases.py` holds Python to the same.
     #[test]
     fn a_sandbox_holds_what_pythons_does() -> anyhow::Result<()> {
         let place = place()?;

@@ -6,7 +6,6 @@ A todo or an answer never enters this record.
 import contextlib
 import hashlib
 import json
-import os
 import re
 from dataclasses import replace
 from functools import partial
@@ -14,11 +13,10 @@ from threading import Lock
 from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field
 
 from jarvis import contract, operationdata
 from jarvis.artifacts import ARTIFACTS_DIR, MAX_ARTIFACT_BYTES, PAGE_REFUSED, artifact_kind
-from jarvis.files import write_atomic
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
     Operation,
@@ -30,8 +28,6 @@ from jarvis.operations import (
     current_request,
     reached,
 )
-from jarvis.posixutil import O_NOFOLLOW, O_NONBLOCK
-from jarvis.transcript import SESSION_ID
 from jarvis_host.notes import BOUND as NOTE_DROPS
 from jarvis_host.web.inspection import EXPECT, Observation
 from jarvis_host.webchat.edits import (
@@ -122,7 +118,6 @@ def _instruction_is_bound(words: str, args: dict[str, Any]) -> bool:
 UNFINISHED = "UNFINISHED"
 _WEB: Final[dict[str, Any]] = contract.GATE["web"]
 _REFUSED: Final[dict[str, str]] = _WEB["refused"]
-SCOPE_LIMITS: Final = tuple(_WEB["limits"])
 # What an earlier check of this request found that still holds when the next one does not finish.
 SCOPE_KEPT: Final = tuple(_WEB["kept"])
 _CHANGES: Final = frozenset(_WEB["changes"])
@@ -134,7 +129,6 @@ MAX_SEARCH_FAILURES = 3
 MAX_PARTS: Final[int] = contract.LIMITS["artifact"]["parts"]
 MAX_CHECKS = 32
 MAX_RECEIPTS = 256
-MAX_RECORD = 65536
 
 
 def digest(value: object) -> str:
@@ -159,16 +153,11 @@ class Check(BaseModel):
 
 
 class Record(BaseModel):
-    """One private journal, replaced on every request to the same chat.
+    """What one request did and checked."""
 
-    One of an earlier version of Jarvis may hold more.
-    """
-
-    model_config = ConfigDict(extra="ignore", strict=True)
-    version: Literal[2] = 2
+    model_config = ConfigDict(extra="forbid", strict=True)
     run: str
     task: str
-    unfinished_goal: str = ""
     pending: str = ""
     unresolved: bool = False
     effects: list[str] = Field(default_factory=list, max_length=MAX_RECEIPTS)
@@ -180,8 +169,6 @@ class Record(BaseModel):
     stale_builds: list[str] = Field(default_factory=list, max_length=MAX_CHECKS)
     write_refused: bool = False
     refused_targets: list[str] = Field(default_factory=list, max_length=MAX_RECEIPTS)
-    prior_project: str = Field(default="", max_length=512)
-    prior_project_file: bool = False
     reviews: dict[str, str] = Field(default_factory=dict, max_length=MAX_COPIES)
 
 
@@ -232,33 +219,22 @@ class _ExtraArtifactError(OperationRefusedError):
     """An out-of-scope artifact is independent of the requested site build."""
 
 
-def _no_link(path: str, flags: int) -> int:
-    return os.open(path, flags | O_NOFOLLOW | O_NONBLOCK)
-
-
 class Proof:
     """One Web request shares one bounded record and read set."""
 
-    def __init__(  # ruff: ignore[too-many-parameters] - isolated profile and run identity
+    def __init__(
         self,
         boundary: Boundary,
         *,
         root: Path,
         run: str,
         words: str,
-        session: str = "",
-        records: Path | None = None,
     ) -> None:
-        """Begin the record of one request.
-
-        `records` is the folder of the profile's chats' records: what this one leaves to do is kept
-        there for the next request of `session`.
-        """
+        """Begin the record of one request."""
         self.edits = Edits(root, boundary)
         self.complete = False
         self.generation = 0
         self._search_lock = Lock()
-        self._saving = Lock()
         self.outputs: set[str] = set()
         self.began: int | None = None  # when the request did, if others change files too
         self.preview_content = ""
@@ -267,69 +243,13 @@ class Proof:
         self.change_check: Callable[[Request], str] | None = None
         self._overflow_here = False
         self._wrote_files = False
-        named = records is not None and SESSION_ID.fullmatch(session)
-        self.file = records / f"{session}.json" if records is not None and named else None
         self.record = Record(run=run or uuid4().hex, task=digest(words))
         self.active = False
         self.preview_stamp = self.preview_build = ""
         self.preview_path = ""
         self._has_sources = self._has_more = False  # of a page that was looked at
-        self._prior_task = ""
-        self._prior_goal = ""
-        self.prior_project = ""
-        self.prior_project_file = False
         self._search_failures: dict[str, int] = {}
-        self._load()
         self.edits.reviews = self.record.reviews
-
-    def _load(self) -> None:
-        """Take over what the request before this one in the chat left to do."""
-        if self.file is None:
-            return
-        try:
-            with open(self.file, "rb", opener=_no_link) as source:
-                prior = Record.model_validate_json(source.read(MAX_RECORD + 1))
-        except OSError, ValidationError:
-            return
-        if prior.run != self.record.run and not prior.pending:
-            self._prior_task, self._prior_goal = prior.task, prior.unfinished_goal
-            self.prior_project = prior.prior_project
-            self.prior_project_file = prior.prior_project_file
-
-    def unfinished(self, previous: str) -> str:
-        """Match an unfinished task only to the immediately preceding user turn in this chat."""
-        return self._prior_goal if previous and digest(previous) == self._prior_task else ""
-
-    def keep_goal(self, *, complete: bool) -> None:
-        """Keep whether the request's work is done, for the next one to go on with it."""
-        rec = self.record
-        if words := self.task.get("words"):
-            rec.task = digest(words)
-        rec.unfinished_goal = ""
-        if not complete and self.task.get("scope") in _CHANGES | {"COMMAND"}:
-            rec.unfinished_goal = self.task.get("goal", rec.task)
-            rec.prior_project = self.project()
-            rec.prior_project_file = self._named_file(rec.prior_project)
-        with self._saving:
-            self._write(self.file)
-
-    def close(self) -> None:
-        """Write nothing from now on: the folder of the records is about to be closed."""
-        with self._saving:
-            self.file = None
-
-    def _write(self, file: Path | None) -> None:
-        if file is None:
-            return
-        data = self.record.model_dump_json()
-        if len(data.encode()) > MAX_RECORD:
-            msg = "The private receipt limit was reached. Stop and inspect the changes."
-            raise OperationRefusedError(msg)
-        try:
-            write_atomic(file, data, 0o600)
-        except OSError as exc:
-            msg = "The private run record could not be saved."
-            raise OperationRefusedError(msg) from exc
 
     def words_added(self) -> None:
         """Ask again what the user's words allow. What they ruled out holds until that is known."""
@@ -410,42 +330,19 @@ class Proof:
             return op
         return replace(op, run=partial(self._call, op), concurrent=False)
 
-    def _continued_project(self) -> str:
-        # The stored name was resolved against the earlier user turn. The immediately
-        # preceding instruction can refer to it without repeating that name.
-        return self.prior_project if self.task.get("constraints") else ""
-
     def project(self) -> str:
         """Retain the named target even if a directory disappears or becomes a file."""
         root = self.edits.root
         project = self.task.get("project", "").strip().removeprefix("./").rstrip("/")
-        continued = self._continued_project()
-        if continued:
-            project = continued
         base = root / project
         if not project or not base.is_relative_to(root) or ".." in base.parts or base == root:
             return ""
         current = self.task.get("words", "") + "\n" + self.task.get("constraints", "")
-        if (
-            not continued
-            and project not in current
-            and project != self.task.get("referenced_project")
-        ):
+        if project not in current and project != self.task.get("referenced_project"):
             return ""
         return str(base.relative_to(root))
 
-    def bind_target(self) -> None:
-        """Bind the file exception once, before any operation can change the target type."""
-        project = self.project()
-        self.task.pop("named_file", None)
-        if not project or self.task.get("referenced_project") or self._continued_project():
-            return
-        if (self.edits.root / project).is_file(follow_symlinks=False):
-            self.task["named_file"] = project
-
     def _named_file(self, project: str) -> bool:
-        if self._continued_project():
-            return bool(project and project == self.prior_project and self.prior_project_file)
         return bool(project and project == self.task.get("named_file"))
 
     def _named_by_user(self, target: Path) -> bool:

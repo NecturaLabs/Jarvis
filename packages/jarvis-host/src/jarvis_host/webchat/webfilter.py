@@ -12,14 +12,12 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-import queue
 import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from jarvis import contract
 from jarvis.jsonutil import obj, objs
-from jarvis.logfiles import carrying
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis_host.web.found import one_site
 
@@ -245,36 +243,3 @@ class Judge:
             return obj(self.program.call(name, args, session="", within=PROGRAM_S))
         except TimeoutError, OSError:
             return {}
-
-
-@dataclass(slots=True)
-class Checks:
-    """Judges beside the reader's thread. What waits meanwhile goes into the next question."""
-
-    judge: Judge
-    wake: Callable[[], None]
-    done: queue.SimpleQueue[tuple[str, Refusal | None]] = field(default_factory=queue.SimpleQueue)
-    _waiting: list[tuple[str, Leaving]] = field(default_factory=list[tuple[str, Leaving]])
-    _busy: bool = False
-    _lock: threading.Lock = field(default_factory=threading.Lock)
-
-    def ask(self, key: str, about: Leaving) -> None:
-        """Have it judged. The answer comes in `done` under `key`."""
-        with self._lock:
-            self._waiting.append((key, about))
-            if self._busy:
-                return
-            self._busy = True
-        threading.Thread(target=carrying(self._work), name="jarvis-web-filter", daemon=True).start()
-
-    def _work(self) -> None:
-        while True:
-            with self._lock:
-                asked, self._waiting = self._waiting, []
-                if not asked:
-                    self._busy = False
-                    return
-            answers = self.judge.several([about for _, about in asked])
-            for (key, _), answer in zip(asked, answers, strict=True):
-                self.done.put((key, answer))
-            self.wake()

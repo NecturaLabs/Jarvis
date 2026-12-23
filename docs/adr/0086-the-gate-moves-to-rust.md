@@ -6,7 +6,7 @@
 ## Context and problem statement
 
 Python decides whether a tool call may run: `callgate.py`, `policy.py` and `grounding.py`, and for Jarvis Web also
-`webchat/proof.py` and `webchat/taskcheck.py`. The loop that makes the calls moves to Rust, so the decision has to move
+`webchat/proof.py` and `webchat/taskcheck.py` (removed since). The loop that makes the calls moves to Rust, so the decision has to move
 with it. It is the most sensitive code Jarvis has: the product rules want each boundary enforced in code, with default
 deny. Both languages must decide the same until Python's part goes, and nobody may notice the change.
 

@@ -11,7 +11,7 @@ publish = false
 workspace = true
 
 [dependencies]
-fancy-regex = "=0.21.0"
+fancy-regex = "=0.22.0"
 jarvis-grounding = { path = "../../cli-rs/grounding", features = ["host"] }
 jarvis-program = { path = "../program" }
 jarvis-settings = { path = "../settings" }

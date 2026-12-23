@@ -1,5 +1,4 @@
-//! Whether an edit or a command of the engine may begin: `EngineLines._check` of
-//! `webchat/engine_turn.py` in Rust.
+//! Whether an edit or a command of the engine may begin.
 
 use std::{collections::HashMap, sync::Arc};
 

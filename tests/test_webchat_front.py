@@ -635,17 +635,22 @@ def test_doctor_says_whether_the_program_can_hold_the_address(tmp_path: Path) ->
     _script(path, "echo jarvis-web 0.1.0 protocol 0")
     ((ok, what, fix),), notes = doctor.web_program_check(cfg)
     assert not ok
-    assert "another version of Jarvis, so Python does this" in what
+    assert "another version of Jarvis, so Jarvis Web answers no message" in what
     assert "run cargo build --release" in fix
     assert str(path) in fix  # where the new one goes, as it lies in no checkout
     assert not notes
     path.unlink()
-    checks, (note,) = doctor.web_program_check(cfg)
-    assert not checks
-    assert note.startswith("note Jarvis Web's Rust program: there is no program at")
-    assert note.endswith("so Python does this")
+    ((ok, what, _),), notes = doctor.web_program_check(cfg)
+    assert not ok
+    assert what.startswith("Jarvis Web's Rust program: there is no program at")
+    assert what.endswith("so Jarvis Web answers no message")
+    assert not notes
     alone = Config(webchat=WebchatConfig(server="python"))
-    assert doctor.web_program_check(alone) == ([], [])
+    ((ok, what, fix),), notes = doctor.web_program_check(alone)
+    assert not ok
+    assert what == '`[webchat] server` is "python", so Jarvis Web answers no message'
+    assert 'server = "rust"' in fix
+    assert not notes
 
 
 @needs_program

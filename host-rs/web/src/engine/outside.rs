@@ -1,5 +1,4 @@
 //! Which hosts a command may not reach: those only outside text named (ADR 0067).
-//! `webchat/outside_host.py` in Rust.
 //!
 //! A page Jarvis reads can ask the model to send the workspace's files to a place the page chose.
 //! Every connection of a command goes through a proxy that asks here before it dials. How the
@@ -207,7 +206,6 @@ mod tests {
 
     const CASES: &str = include_str!("../../../../contracts/cases/web_engine.json");
 
-    /// `tests/test_webchat_engine_cases.py` holds Python to the same.
     #[test]
     fn a_host_only_outside_text_named_is_told_as_in_python() -> anyhow::Result<()> {
         let cases: Value = serde_json::from_str(CASES)?;

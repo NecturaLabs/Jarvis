@@ -183,7 +183,7 @@ def test_the_server_gives_only_the_error_codes_the_client_knows() -> None:
 def test_saved_steps_read_as_the_page_showed_them(case: dict[str, Any]) -> None:
     trace = steps.StepTrace()
     for event in case["events"]:
-        trace.observe(sandbox.clean_step(event) or {})
+        trace.observe(event)
     assert json.loads(trace.saved(stopped=case.get("end") == "stopped")) == case["rows"]
 
 

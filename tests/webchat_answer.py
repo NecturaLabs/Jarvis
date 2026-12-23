@@ -9,13 +9,12 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from turn_program import python_answers, require_turn
-from web_turn import web_turn
+from web_turn import AskedTurn, web_turn
 from webchat_engine import PROGRAM, require_sandbox
 
 from jarvis import paths
 from jarvis.contract import TEXTS
 from jarvis_host.webchat.steering import Steering
-from jarvis_host.webchat.web_state import WebTurn
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -24,6 +23,7 @@ if TYPE_CHECKING:
 
     from jarvis.model import StrataModel
     from jarvis_host.webchat.store import Message
+    from jarvis_host.webchat.web_state import WebTurn
 
 BROWSER = Path(__file__).with_name("webchat_browser.py")
 NO_TOOL: str = TEXTS["request"]["no_such_tool"]
@@ -61,7 +61,7 @@ def answer(  # ruff: ignore[too-many-parameters] - what a request of the web has
     """
     require_sandbox()
     require_turn()
-    turn = turn or WebTurn(run_id=run_id, sites=sites or [], web_owner=True)
+    turn = turn or AskedTurn(run_id=run_id, sites=sites or [], web_owner=True)
     if not isinstance(steers, Steering):
         words_to_add, steers = steers, Steering()
         for text in words_to_add:
@@ -90,6 +90,7 @@ def answer(  # ruff: ignore[too-many-parameters] - what a request of the web has
         **more,
     )
     if remembered is not None:
-        kept = {"memory": turn.memory, "summary": turn.summary, "site_change": turn.site_change}
+        change = turn.site_change if isinstance(turn, AskedTurn) else None
+        kept = {"memory": turn.memory, "summary": turn.summary, "site_change": change}
         remembered.update({key: value for key, value in kept.items() if value})
     return reply

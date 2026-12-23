@@ -91,17 +91,6 @@ class Spent:
         return {"prompt": self.prompt, "completion": self.completion, "cached": self.cached}
 
 
-def clean_spent(raw: object) -> Spent | None:
-    """A `spent` report from the sandboxed worker, when it is one: three token counts."""
-    if not isinstance(raw, Mapping):
-        return None
-    counts = [raw.get(key) for key in ("prompt", "completion", "cached")]
-    if not all(type(value) is int and 0 <= value <= MAX_TOKENS_A_CALL for value in counts):
-        return None
-    prompt, completion, cached = (int(str(value)) for value in counts)
-    return Spent(prompt, completion, min(cached, prompt))
-
-
 @dataclass(frozen=True, slots=True)
 class Window:
     """One window's use: `resets` is when it ends, None while it has not started."""

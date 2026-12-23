@@ -1,14 +1,13 @@
-"""Project each step of a web chat request for the browser: its call, its result and thinking.
+"""Keep the steps of a web chat request for the history: each call, its result and thinking.
 
 The web chat shows the person who asked the work done for their own request in full (ADR 0049):
 each call's arguments as the model gave them, the text its result gave back, and the model's
-thinking. Every string is masked by `redact` and bounded here, in the worker, and checked again
-at the sandbox boundary (`clean_operation_step`) before it reaches the browser or the history.
+thinking. `jarvis-web` makes the steps, masked and bounded (`host-rs/web/src/engine/turn/steps.rs`),
+and every string is masked and bounded again here before the history keeps it.
 """
 
 import json
 import re
-import time
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -17,12 +16,11 @@ from urllib.parse import urlsplit
 
 from jarvis import config, contract, paths
 from jarvis.jsonutil import obj
-from jarvis.redact import MARK, redact, redact_value, visible
+from jarvis.redact import MARK, redact, visible
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, MutableMapping, Sequence
 
-    from jarvis.agent.hooks import CallShown, Progress
 
 _LIMITS: dict[str, int] = contract.LIMITS["trace"]
 # Calls and thoughts of one request: a runaway's ceiling, since bytes are the bound.
@@ -35,7 +33,6 @@ MAX_INPUT: int = _LIMITS["arguments_characters"]
 MAX_OUTPUT: int = _LIMITS["output_characters"]
 MAX_THOUGHT: int = _LIMITS["thought_characters"]
 MAX_SECONDS: int = _LIMITS["seconds"]
-_MAX_RESULT = 9999
 _MAX_SAVED: int = _LIMITS["saved_characters"]  # one reply's saved steps, as JSON
 _MAX_LIVE = 8_000_000  # the steps of a request still running, kept in memory, as text
 _MIN_CUT = 200  # an output this short is kept whole when saved steps are cut to fit
@@ -47,35 +44,9 @@ _RESULT = re.compile(r"Search result #[1-9][0-9]{0,3}\Z")
 _LABELS: dict[str, tuple[str, str]] = {
     op: (action, label) for op, (action, label) in contract.CHOICES["step_label"].items()
 }
-# The short name shown for a call, as a coding agent's log names its tools.
-_NAMES: dict[str, str] = contract.CHOICES["step_name"]
-# What a search's result lists, one match for each result, and what a result is called.
-_COUNTED = {
-    op: (re.compile(listed), (one, many))
-    for op, (listed, one, many) in contract.CHOICES["step_counted"].items()
-}
-_PAGE_ADDRESS = re.compile(r":(?: +https?://\S*)?\Z")  # how a page's first line ends
-# The argument that says what a call is about, in the order looked for; quoted when it is words.
-_MAIN: list[str] = contract.CHOICES["step_about"]
-_QUOTED = frozenset(contract.CHOICES["step_quoted"])
 _OTHER = ("other", "Using a tool")
-# `todo_write` too: the page shows the list itself, docked above the message box.
-_HIDDEN = frozenset({"no_action", "think_harder", "stay_quiet", "todo_write"})
-_RESULTS = {
-    "tool_failed": "failed",
-    "tool_blocked": "blocked",
-    "tool_stopped": "stopped",
-    "tool_uncertain": "unconfirmed",
-    "action_limit": "blocked",
-}
 CATEGORIES = frozenset(contract.CHOICES["step_category"])
 _OUTCOMES = frozenset(contract.CHOICES["step_outcome"])
-# The audit events that start a compaction, and the line the page shows while it runs (a
-# `status` step): it ends with the `compacted` event or the next step.
-COMPACTING = {
-    "request_compacting": "Compacting the run's notes",
-    "memory_summarizing": contract.TEXTS["compaction"]["running"],
-}
 
 
 class StepRow(TypedDict):
@@ -184,46 +155,6 @@ def _bounded(raw: object, limit: int) -> str:
     return clean if len(clean) <= limit + 64 else ""  # room for `shown`'s note
 
 
-def _value(raw: object) -> str:
-    return raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False, default=str)
-
-
-def _call(args: Mapping[str, object]) -> str:
-    """Return the argument line shown beside a call's name: what the call is about."""
-    for key in _MAIN:
-        value = args.get(key)
-        if isinstance(value, str) and value.strip():
-            text = " ".join(value.split())
-            if key in {"url", "source"}:  # masked first: the password pattern needs the scheme
-                text = re.sub(r"\Ahttps?://", "", mask(text))
-            # In quotes, as a coding agent's log shows a search; one with quotes of its own is
-            # shown as written, never escaped and never in a second pair.
-            return f'"{text}"' if key in _QUOTED and '"' not in text else text
-    if type(number := args.get("result")) is int:
-        return f"search result #{number}"
-    return ", ".join(f"{key}={_value(value)}" for key, value in args.items())
-
-
-def _input(args: Mapping[str, object]) -> str:
-    return "\n".join(f"{key}: {_value(value)}" for key, value in args.items())
-
-
-def _summary(op: str, text: str, *, ok: bool) -> str:
-    """Return the line under a call: what it found, not the words it was asked with.
-
-    A search says how many results it listed ("8 results"); a page read names the page ("Title
-    (host)"); anything else gives its first line, without a closing colon.
-    """
-    if ok and (counted := _COUNTED.get(op)) is not None:
-        listed, nouns = counted
-        if count := len(listed.findall(text)):
-            return f"{count} {nouns[count != 1]}"
-    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
-    if ok and op in {"web_read", "browser_open"} and first.startswith("Page "):
-        first = _PAGE_ADDRESS.sub("", first.removeprefix("Page "))
-    return first.removesuffix(":").strip() or ("Done" if ok else "Failed")
-
-
 def _target(action: str, raw: object) -> str:
     if not isinstance(raw, str) or not 0 < len(raw) <= MAX_TARGET or MARK in redact(raw):
         return ""
@@ -232,35 +163,6 @@ def _target(action: str, raw: object) -> str:
     if action in {"page", "open_page"}:
         return raw if _HOST.fullmatch(raw) or _RESULT.fullmatch(raw) else ""
     return ""
-
-
-def _describe(action: str, args: object) -> str:
-    values = obj(args)
-    if action in {"folder", "read", "write", "file_search"}:
-        path = values.get("path")
-        if isinstance(path, str) and not any(
-            part.startswith(".") for part in path.removeprefix("./").split("/")
-        ):
-            if path.startswith("/") and not path.startswith("/workspace/"):
-                return ""
-            return _target(action, path.rstrip("/").rsplit("/", 1)[-1])
-    if action in {"page", "open_page"}:
-        number = values.get("result")
-        if type(number) is int and 1 <= number <= _MAX_RESULT:
-            return f"Search result #{number}"
-        url = values.get("url", values.get("source"))  # `watch_video` names a link `source`
-        if isinstance(url, str):
-            try:
-                parts = urlsplit(url)
-            except ValueError:
-                return ""
-            if parts.scheme in {"http", "https"} and parts.hostname:
-                return _target(action, parts.hostname)
-    return ""
-
-
-def _name(op: str) -> str:
-    return _NAMES.get(op) or op.replace("_", " ").strip().capitalize()[:MAX_NAME] or "Tool"
 
 
 def _seconds(raw: object) -> float | None:
@@ -329,243 +231,6 @@ def _add_results(row: StepRow, raw: dict[str, object]) -> None:
         row["summary"] = summary
     if output and "output" not in row:
         row["output"] = output
-
-
-@dataclass(slots=True)
-class OperationSteps:
-    """Turn a request's audit events, calls and thinking into numbered browser steps.
-
-    Audit events give each step its place and outcome; `call` gives the arguments as the model
-    wrote them (the audit log keeps some only as digests) and the text each call returned;
-    `thought` gives each answer's thinking. A call's result may be told before or after its
-    outcome is audited, so it goes to the browser as its own `tool_detail` event.
-    """
-
-    count: int = 0
-    terminals: dict[tuple[str, str], list[int]] = field(default_factory=dict)
-    pending: dict[tuple[str, str], list[int]] = field(default_factory=dict)
-    waiting: dict[tuple[str, str], list[int]] = field(default_factory=dict)
-    given: dict[tuple[str, str], list[Mapping[str, object]]] = field(default_factory=dict)
-    began: dict[int, float] = field(default_factory=dict)
-    took: dict[int, float] = field(default_factory=dict)  # each call's own run time, when told
-    thinking_s: float = 0.0
-    clock: Callable[[], float] = time.monotonic
-
-    def event(self, entry: dict[str, object]) -> dict[str, object] | None:
-        """Turn one audit event into a step event, or None when it is not one."""
-        kind = entry.get("event")
-        op = entry.get("op")
-        if not isinstance(kind, str) or not isinstance(op, str) or op in _HIDDEN:
-            return None
-        key = ("other" if entry.get("unavailable") else op, str(entry.get("action", "")))
-        if kind in {"tool_call", "tool_rejected", "tool_denied"}:
-            start = self._called(kind, op, key, entry)
-            if start:
-                self.terminals.setdefault(key, []).append(self.count)
-            return start
-        if kind == "tool_outcome":
-            return self._terminal(op, key, entry)
-        outcome = (
-            ("done" if entry.get("ok") is True else "failed")
-            if kind == "tool_result"
-            else _RESULTS.get(kind)
-        )
-        if outcome and (ids := self.pending.get(key)):
-            step_id = ids.pop(0)
-            if not ids:
-                del self.pending[key]
-            payload: dict[str, object] = {
-                "kind": "tool_done",
-                "label": "Thinking",
-                "step_id": step_id,
-                "outcome": outcome,
-                "ok": outcome == "done",
-            }
-            began = self.began.pop(step_id, None)
-            if (took := self.took.pop(step_id, None)) is not None:
-                payload["seconds"] = round(took, 1)  # beside others, it ended before the slowest
-            elif began is not None:
-                payload["seconds"] = round(self.clock() - began, 1)
-            return payload
-        return None
-
-    def _terminal(
-        self, op: str, key: tuple[str, str], entry: dict[str, object]
-    ) -> dict[str, object] | None:
-        code = entry.get("outcome")
-        if not isinstance(code, str) or code not in CATEGORIES:
-            return None
-        if ids := self.terminals.get(key):
-            step = ids.pop(0)
-            if not ids:
-                del self.terminals[key]
-            return {"kind": "tool_detail", "step_id": step, "category": code}
-        if start := self._called("tool_outcome", op, key, entry):
-            start["category"] = code
-        return start
-
-    def _called(
-        self, kind: str, op: str, key: tuple[str, str], entry: dict[str, object]
-    ) -> dict[str, object] | None:
-        given = self.given.get(key)
-        args = given.pop(0) if given else None
-        if given is not None and not given:
-            del self.given[key]
-        if self.count >= MAX_STEPS:
-            return None
-        self.count += 1
-        action, label = _LABELS.get(op, _OTHER)
-        blocked = kind != "tool_call" or entry.get("verdict") == "deny" or entry.get("not_run")
-        payload: dict[str, object] = {
-            "kind": "tool",
-            "label": label,
-            "op": op if op in _LABELS else "",
-            "action": action,
-            "step_id": self.count,
-            "name": _name(op),
-        }
-        if op in {"create_document", "edit_document", "redact_docx", "redact_xlsx", "redact_pdf"}:
-            args = None
-        if args is not None:
-            # By the names of the arguments first: a password alone has no shape that shows it.
-            args = cast("dict[str, object]", redact_value(dict(args), mask))
-            payload["call"] = shown(_call(args), MAX_CALL)
-            payload["input"] = shown(_input(args), MAX_INPUT)
-        if blocked:
-            payload["outcome"] = "blocked"
-            if kind != "tool_call" and isinstance(reason := entry.get("reason"), str) and reason:
-                payload["summary"] = shown(reason[:1].upper() + reason[1:], MAX_SUMMARY)
-            return payload
-        self.pending.setdefault(key, []).append(self.count)
-        self.waiting.setdefault(key, []).append(self.count)
-        self.began[self.count] = self.clock()
-        if detail := _describe(action, entry.get("args")):
-            payload["detail"] = detail
-        return payload
-
-    def call(self, info: CallShown) -> dict[str, object] | None:
-        """Keep a call's arguments for its audit event, or give the result of one that ran."""
-        if info.op in _HIDDEN:
-            return None
-        key = (info.op, info.digest)
-        if info.text is None:
-            self.given.setdefault(key, []).append(dict(info.args))
-            return None
-        ids = self.waiting.get(key)
-        if not ids:
-            return None
-        step_id = ids.pop(0)
-        if not ids:
-            del self.waiting[key]
-        if info.seconds is not None:
-            self.took[step_id] = info.seconds
-        return {
-            "kind": "tool_detail",
-            "step_id": step_id,
-            "summary": shown(_summary(info.op, info.text, ok=info.ok), MAX_SUMMARY),
-            "output": shown(info.text, MAX_OUTPUT),
-        }
-
-    def progress(self, info: Progress) -> None:
-        """Note how long the answer being written has been thinking."""
-        if info.doing == "thinking":
-            self.thinking_s = info.seconds
-
-    def thought(self, text: str) -> dict[str, object] | None:
-        """Give one answer's thinking as a step, with how long it took."""
-        seconds, self.thinking_s = self.thinking_s, 0.0
-        if not text.strip() or self.count >= MAX_STEPS:
-            return None
-        self.count += 1
-        return {
-            "kind": "thought",
-            "step_id": self.count,
-            "text": shown(text.strip(), MAX_THOUGHT),
-            "seconds": round(seconds, 1),
-        }
-
-
-def _clean_tool(raw: dict[str, object]) -> dict[str, object] | None:
-    blocked = raw.get("outcome") == "blocked"
-    row = _row(raw, "blocked" if blocked else "running")
-    if row is None:
-        return None
-    payload: dict[str, object] = {
-        "kind": "tool",
-        "step_id": row["step_id"],
-        "label": row["label"],
-        "action": row["action"],
-        "op": raw["op"] if raw["op"] in _LABELS else "",
-    }
-    payload.update(
-        {
-            key: value
-            for key, value in row.items()
-            if key in {"name", "call", "input", "summary", "category"}
-        }
-    )
-    if blocked:
-        payload["outcome"] = "blocked"
-    elif "detail" in row:
-        payload["detail"] = row["detail"]
-    return payload
-
-
-def _clean_done(raw: dict[str, object]) -> dict[str, object] | None:
-    step_id, outcome = _step_id(raw.get("step_id")), raw.get("outcome")
-    if step_id is None or not isinstance(outcome, str) or outcome not in _OUTCOMES:
-        return None
-    payload: dict[str, object] = {
-        "kind": "tool_done",
-        "step_id": step_id,
-        "label": "Thinking",
-        "outcome": outcome,
-        "ok": outcome == "done",
-    }
-    if (seconds := _seconds(raw.get("seconds"))) is not None:
-        payload["seconds"] = seconds
-    return payload
-
-
-def _clean_detail(raw: dict[str, object]) -> dict[str, object] | None:
-    step_id = _step_id(raw.get("step_id"))
-    summary, output = _results(raw)
-    code = raw.get("category")
-    if not isinstance(code, str) or code not in CATEGORIES:
-        code = ""
-    if step_id is None or not (summary or output or code):
-        return None
-    payload: dict[str, object] = {"kind": "tool_detail", "step_id": step_id}
-    if code:
-        payload["category"] = code
-    if summary:
-        payload["summary"] = summary
-    if output:
-        payload["output"] = output
-    return payload
-
-
-def _clean_thought(raw: dict[str, object]) -> dict[str, object] | None:
-    row = _thought_row(raw)
-    if row is None:
-        return None
-    kept = {key: value for key, value in row.items() if key in {"step_id", "text", "seconds"}}
-    return {"kind": "thought", **kept}
-
-
-_CLEANERS = {
-    "tool": _clean_tool,
-    "tool_done": _clean_done,
-    "tool_detail": _clean_detail,
-    "thought": _clean_thought,
-}
-
-
-def clean_operation_step(raw: dict[str, object]) -> dict[str, object] | None:
-    """Validate typed events at the sandbox boundary before sending them to a browser."""
-    kind = raw.get("kind")
-    cleaner = _CLEANERS.get(kind) if isinstance(kind, str) else None
-    return cleaner(raw) if cleaner is not None else None
 
 
 @dataclass(slots=True)

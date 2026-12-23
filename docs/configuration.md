@@ -1462,7 +1462,7 @@ switches of earlier versions, `calculate`, `documents`, `about`, `guides` and `a
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `server` | `"rust"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-web` holds the address and answers every request, with the Python server behind it for the work of a request. Without a usable program the Python server serves alone and the log says why. |
+| `server` | `"rust"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-web` holds the address and answers every request, with the Python server behind it for the work of a request. Without a usable program while `start = "python"`, and with `server = "python"`, the Python server holds the address alone and tells people that Jarvis is under maintenance; `jarvisctl doctor` names the cause and the repair. |
 | `start` | `"rust"` | `"python"`, `"rust"` | Which of the two is started first. With `"python"` the Python server reads the settings, makes the tables of accounts and starts `jarvis-web` in front of it. With `"rust"` `jarvis-web` does that itself and starts the Python server for what only that one does. This needs `server = "rust"` and a usable program. Without one Jarvis Web does not start and says what to do. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-web` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. |
 | `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` that answers the requests. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. Without a usable program the server runs and tells people that it is under maintenance; the log says why. |

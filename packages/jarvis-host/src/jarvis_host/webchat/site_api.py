@@ -48,7 +48,6 @@ OWNER_READS: Final = frozenset({"/api/sites"})
 OWNER_WRITES: Final = frozenset({"/api/sites/create", "/api/sites/update", "/api/sites/delete"})
 _SITE_ID: Final = re.compile(SITE_ID)
 _TITLE_MAX: Final[int] = contract.LIMITS["site"]["title_characters"]
-RECEIPT: Final[dict[str, str]] = contract.TEXTS["site_receipt"]
 _TEXT: Final = "text/plain; charset=utf-8"
 _HTML: Final = "text/html; charset=utf-8"
 CONTENT_TYPES: Final[dict[str, str]] = {
@@ -505,82 +504,3 @@ def _serve_file(site: ServerSite, record: Site, site_id: str, rest: str) -> View
 def _redirect(location: str) -> ViewReply:
     """A permanent redirect that keeps relative links inside the hosted folder working."""
     return ViewReply(HTTPStatus.MOVED_PERMANENTLY, _TEXT, b"", extra=(("Location", location),))
-
-
-def finish_chat(  # ruff: ignore[too-many-parameters] - immutable turn snapshot and output
-    site: ServerSite,
-    profile: str,
-    rows: list[dict[str, object]],
-    plan: dict[str, object],
-    cancelled: Callable[[], bool],
-    *,
-    delivery: dict[str, object] | None = None,
-) -> str:
-    """Apply a single completed turn's proposal using server-owned identity and revisions."""
-    if cancelled():
-        return ""
-    action = plan.get("action")
-    key = plan.get("id")
-    row = next((r for r in rows if r["id"] == key), None)
-    conflict = RECEIPT["conflict"]
-    if not isinstance(action, str) or (
-        key is not None and (not row or row["revision"] != plan.get("revision"))
-    ):
-        return conflict
-    if action != "build" and not row:
-        return conflict
-    if row and action == "build" and row["path"] != plan.get("path"):
-        return conflict
-    answer = _chat_action(site, profile, plan, cancelled)
-    if action == "stop" and answer.status == HTTPStatus.OK:
-        return RECEIPT["stopped"]
-    return _receipt(site, profile, answer, delivery)
-
-
-def _chat_action(
-    site: ServerSite, profile: str, plan: dict[str, object], cancelled: Callable[[], bool]
-) -> workspace_api.Answer:
-    key = plan.get("id")
-    action = plan.get("action")
-    target = {"id": key, "revision": plan.get("revision")}
-    if action == "build" and isinstance(plan.get("build"), str):
-        if not key:
-            return create_site(site, profile, plan, cancelled=cancelled)
-        target.update(action="release", build=plan["build"])
-        if "ttl_hours" in plan:
-            target["ttl_hours"] = plan["ttl_hours"]
-    elif action == "resume":
-        target["action"] = "resume"
-        if "ttl_hours" in plan:
-            target["ttl_hours"] = plan["ttl_hours"]
-    elif action == "stop":
-        return delete_site(site, profile, target, cancelled=cancelled)
-    elif action == "rename":
-        target["title"] = plan.get("title")
-    elif action == "rollback":
-        target["action"] = "rollback"
-    elif isinstance(action, str) and action in contract.CHOICES["site_visibility"]:
-        target["visibility"] = action
-    else:
-        return _error(HTTPStatus.BAD_REQUEST, RECEIPT["action"])
-    return update_site(site, profile, target, cancelled=cancelled)
-
-
-def _receipt(
-    site: ServerSite, profile: str, answer: workspace_api.Answer, delivery: dict[str, object] | None
-) -> str:
-    conflict = RECEIPT["refresh"]
-    body = answer.body or {}
-    item = body.get("site")
-    if not isinstance(item, dict):
-        return RECEIPT["unchanged"].format(why=body.get("error", conflict))
-    try:
-        live = store_for(site).owner(profile, item["id"])
-    except SiteError:
-        return conflict
-    if live.revision != item["revision"] or not store_for(site).asset(live, "index.html"):
-        return conflict
-    if delivery is not None:
-        delivery.update(url=item["url"], visibility=live.visibility, revision=live.revision)
-    url = site.origin.rstrip("/") + str(item["url"])
-    return RECEIPT["released"].format(url=url, visibility=live.visibility, revision=live.revision)

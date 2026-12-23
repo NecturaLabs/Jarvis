@@ -1,6 +1,5 @@
 //! What a request does with its account's sites: it begins with how they are, and once its reply is done
-//! the one change it proposed is made. `webchat/site_relay.py` in Rust, with `finish_chat` of
-//! `webchat/site_api.py`.
+//! the one change it proposed is made.
 
 use jarvis_contracts::{Json, TEXTS};
 use serde_json::{Map, Value, json};

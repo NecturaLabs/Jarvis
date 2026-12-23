@@ -1,5 +1,5 @@
 //! The calls that the engine leaves to the tools beside it: when each begins, whether it may, and what
-//! has to be judged before. The half of `EngineLines` in `webchat/engine_turn.py` that is about them.
+//! has to be judged before.
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},

@@ -1,5 +1,5 @@
-//! One request of Jarvis Web from its start to its end, answered by the engine: `webchat/engine.py` and
-//! `webchat/engine_turn.py` in Rust. Nothing calls it yet but its tests and `examples/turn.rs`.
+//! One request of Jarvis Web from its start to its end, answered by the engine. `runs/engine.rs` calls it,
+//! and so does `examples/turn.rs` for the tests and the benchmarks.
 //!
 //! The caller owns the line for the model, keeps what is told and saves the end. This owns the engine,
 //! its tools, the transcript, the audit log and the files of the workspace, and leaves nothing running.
