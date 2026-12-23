@@ -38,6 +38,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
 - `jarvis-tools` can also keep your reminders and scheduled requests, in the same file as before. It is off until
   `schedule = "rust"` under `[tools]`; without the program Python does it.
+- An answer of `jarvis-tools` that Jarvis cannot read ends only the call it belongs to. The others go on.
 - `jarvis-tools` can also list, read, search and write your files, within the same folders and with the same files kept
   shut. It is off by default: set `pc = "rust"` under `[tools]`.
 - `jarvis-tools` can also list, change and close the open windows, take screenshots, find and open your programs,
