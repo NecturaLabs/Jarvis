@@ -148,7 +148,7 @@ def set_tool(name: str, cls: OpClass | None, *, source: str = "cli") -> ToolSett
     cfg = config.load()
     found = next((s for s in all_tool_settings(cfg) if s.name == name), None)
     if found is None:
-        msg = f"no tool is called {name!r}; `jarvisctl tools` lists them"
+        msg = _SHOWN["tool_unknown"].format(name=repr(name))
         raise config.ConfigError(msg)
     changed = with_class(cfg, found, found.shipped if cls is None else cls)
     now = next(s for s in all_tool_settings(changed) if s.name == name)
@@ -196,9 +196,10 @@ def cmd_tools(args: argparse.Namespace) -> int:
     width = max(len(s.name) for s in rows)
     label = max(len(s.label) for s in rows)
     for s in rows:
-        mark = "" if s.state is s.shipped else " *"
-        print(f"{s.name:<{width}}  {s.label + mark:<{label + 2}}  {s.summary}")
-    print("* set in your config; `jarvisctl tools NAME default` puts it back")
+        said = s.label if s.state is s.shipped else _SHOWN["tool_changed"].format(label=s.label)
+        about = {"name": f"{s.name:<{width}}", "label": f"{said:<{label + 2}}"}
+        print(_SHOWN["tool_listed"].format(**about, summary=s.summary))
+    print(_SHOWN["tools_note"])
     return 0
 
 
