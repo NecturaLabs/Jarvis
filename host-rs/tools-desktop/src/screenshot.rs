@@ -83,14 +83,61 @@ pub fn take(
     may_act(setting.caller.as_ref(), &say("screenshot", "action", &[]))?;
     let mut open = None;
     let camera = Camera {
-        setting,
+        environment: &setting.environment,
+        largest: setting.largest,
         desktop,
         going,
     };
-    match camera.taken(asked, &mut open) {
+    match camera.taken(asked, &setting.folder, &mut open) {
         Ok(taken) => Ok(Taken { open, ..taken }),
         Err(failed) => Err(Failed { open, ..failed }),
     }
+}
+
+/// What a watch looks at.
+pub enum View<'a> {
+    Screen,
+    Workspace(&'a str),
+    Window(&'a Window),
+}
+
+/// Why there is no picture, in words.
+pub struct Why(pub String);
+
+impl From<String> for Why {
+    fn from(why: String) -> Self {
+        Self(why)
+    }
+}
+
+impl From<Failed> for Why {
+    fn from(failed: Failed) -> Self {
+        Self(failed.text)
+    }
+}
+
+/// Takes one picture for a watch, as `take` does. It is neither saved nor copied.
+pub fn look(
+    view: &View,
+    desktop: &Desktop,
+    environment: &Environment,
+    largest: u64,
+    until: Until,
+    is_stopped: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, Why> {
+    let camera = Camera {
+        environment,
+        largest,
+        desktop,
+        going: &Going::new(until, is_stopped),
+    };
+    Ok(match view {
+        View::Screen => camera.grim(&[])?,
+        View::Workspace(workspace) => {
+            camera.workspace(workspace, &desktop.monitors()?, &desktop.windows()?)?
+        }
+        View::Window(window) => camera.window(window)?,
+    })
 }
 
 /// No picture could be taken, and `why`.
@@ -118,7 +165,8 @@ fn bad(why: Bad) -> Failed {
 }
 
 struct Camera<'a> {
-    setting: &'a Setting,
+    environment: &'a Environment,
+    largest: u64,
     desktop: &'a Desktop<'a>,
     going: &'a Going<'a>,
 }
@@ -129,11 +177,16 @@ fn read_picture(data: &[u8]) -> Result<Picture, Failed> {
 }
 
 impl Camera<'_> {
-    fn taken(&self, asked: &Asked, open: &mut Option<Vec<Identity>>) -> Result<Taken, Failed> {
+    fn taken(
+        &self,
+        asked: &Asked,
+        folder: &Path,
+        open: &mut Option<Vec<Identity>>,
+    ) -> Result<Taken, Failed> {
         let (data, what, names_program) = self.take(asked, open)?;
         read_picture(&data)?;
         self.go_on()?;
-        let path = save(&self.setting.folder, &asked.stamp, &data)?;
+        let path = save(folder, &asked.stamp, &data)?;
         let copied = self.go_on().is_ok() && self.copy(data);
         Ok(Taken {
             path,
@@ -155,7 +208,7 @@ impl Camera<'_> {
     fn copy(&self, data: Vec<u8>) -> bool {
         let time = Duration::from_secs(FACTS.limits.copy_s).min(self.going.left());
         let types = ["--type", "image/png"];
-        give("wl-copy", &types, &self.setting.environment, data, time).unwrap_or(false)
+        give("wl-copy", &types, self.environment, data, time).unwrap_or(false)
     }
 
     /// The picture, what it shows, and whether that names a program.
@@ -263,10 +316,10 @@ impl Camera<'_> {
         let limits = Limits {
             time: own.min(left),
             is_stopped: &|| self.going.is_stopped(),
-            output: self.setting.largest,
+            output: self.largest,
         };
         let args = [&["-t", "png"], args, &["-"]].concat();
-        let ran = read("grim", &args, &self.setting.environment, &limits);
+        let ran = read("grim", &args, self.environment, &limits);
         let ran = ran.map_err(|error| match error.kind() {
             io::ErrorKind::NotFound => cannot("missing"),
             io::ErrorKind::Interrupted => stopped(),
@@ -280,7 +333,7 @@ impl Camera<'_> {
         if !ran.done || ran.output.is_empty() {
             return Err(cannot("error"));
         }
-        if ran.output.len() as u64 > self.setting.largest {
+        if ran.output.len() as u64 > self.largest {
             return Err(cannot("large"));
         }
         Ok(ran.output)

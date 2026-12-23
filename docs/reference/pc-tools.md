@@ -99,6 +99,12 @@ program may not make it (`until`).
 
 **Must not.** Act on the desktop, run a tool, keep a picture, or say what the screen shows.
 
+### `pc/rustwatch.py`
+
+**Owns.** `RustWatch`: the looks of a watch through `jarvis-tools`, when `[tools] processes` is `rust` (`screen_watch` chooses). The program looks at the process, then the window, then takes the picture with `grim`, compares each with the last look and says what is new; a picture that the model has not judged comes back with it and is never written to disk. It keeps nothing: `Wait`, `Freeze` and the hash of the last picture are in `Watch` and go with each look. Whose request it is, the list, the limits, the audit, the model's question, the cool-down and the lines stay in `ScreenWatch`. Process, windows and picture are each waited for only so long (`watch` in `contracts/processes.json`); what hangs is not begun again until it comes back, and the look has failed. A look is left as soon as the voice service is busy. Without a program, or with an answer in another form, Python looks; one that hangs is a failed check.
+
+**Must not.** Keep a picture, or log what was seen.
+
 ### `pc/processes.py`
 
 **Owns.** `ProcessOps`: `find_processes` (`safe`; without a name, every program of the owner's with its processes' resident memory and CPU over `CPU_SAMPLE_S` added up, sorted by memory, CPU or newest, binding no PID; with one, the owner's own processes matching a spoken name by command, executable, argv[0], or Hyprland window class and title read from Hyprland's socket, at most 8, children folded into their program; a name nothing matches, which may be misheard, comes with the programs that have a window open) and `stop_process`: only a PID `find_processes` listed in the same request and the model read (an earlier model message, `_Shown.message`, as for window numbers), bound to its program and start time in `prepare`, checked again once held by a pidfd, then SIGTERM (SIGKILL with `force`); refused when a window of the process or its children shares a workspace with another program's fullscreen window that may be a game (the fullscreen program itself may be stopped); requires an authority grant for PC audio, and stops for it only a program one of its requests opened (`pc/spawned.py`) while every window of the program and its children was opened that way too (a window whose process is not known counts as one of them), and refuses outside text the request read itself, other than its own listing (`Request.outside`, noted by `Agent`; text it only remembers from earlier turns does not count, `LISTING_OR_REMEMBERED`). The protected list (`PROTECTED_PROGRAMS`, `PROTECTED_UNITS`, `PROTECTED_RULES`), each entry with its reason.
@@ -107,7 +113,7 @@ program may not make it (`until`).
 
 ### `pc/rustprocesses.py`
 
-**Owns.** `RustProcesses`: `find_processes` and `stop_process` through `jarvis-tools`, when `[tools] processes` is `rust` (`process_ops` chooses). The program reads the processes and Hyprland's windows, writes the list, checks that a listed process may be stopped (`check`), and ends it (`end`). Each call says where the processes are, whose they are, which one is Jarvis, the time, Hyprland's socket and where desktop entries are, and the program keeps nothing. It counts itself as Jarvis too. Whose request it is, which PIDs it was shown, watching and `usage` stay in `ProcessOps`. Lists and checks only read: when the program is missing, ends, hangs or answers in another form, Python makes them. What is never stopped, the words and the limits are in `contracts/processes.json`; `contracts/cases/processes.json` and `stops.json` hold both sides to the same answers.
+**Owns.** `RustProcesses`: `find_processes` and `stop_process` through `jarvis-tools`, when `[tools] processes` is `rust` (`process_ops` chooses). The program reads the processes and Hyprland's windows, writes the list, checks that a listed process may be stopped (`check`), and ends it (`end`). Each call says where the processes are, whose they are, which one is Jarvis, the time, Hyprland's socket and where desktop entries are, and the program keeps nothing. It counts itself as Jarvis too. It also finds the window and the process a watch is to be set on (`target`). Whose request it is, which PIDs it was shown and `usage` stay in `ProcessOps`. Lists and checks only read: when the program is missing, ends, hangs or answers in another form, Python makes them. What is never stopped, the words and the limits are in `contracts/processes.json`; `contracts/cases/processes.json` and `stops.json` hold both sides to the same answers.
 
 **Must not.** Take a PID the program did not list as shown, or tell a process to stop again when the program had the stop and gave no answer: `end` then looks whether it is gone, or raises `UncertainOutcomeError`.
 
@@ -162,6 +168,12 @@ can say so, and ends one that the program let run just before it was told of a s
 **Owns.** `StatsOps`: `pc_stats` (first what is near its limit, `HOT_C` and `NEARLY_FULL`, or that nothing is; then specs, CPU, memory with what is free, swap, graphics card, VRAM, temperatures, disks (a file system once by its mount source, so its btrfs subvolumes count once), uptime, and the three programs using the most memory and CPU, from `ProcessOps.usage`, which makes the result `process` data (the processor's name and the disk labels are cut down to a few plain characters, `_safe_name`, so they are Jarvis's own words); `programs=false`, which the shortcuts pass, leaves them out and skips the sample; the CPU share is taken over `CPU_WINDOW_S` on every call, so it is the load now, not since the last question; the CPU counts as swamped only when the load average and the tasks able to run right now both pass the thread count, so tasks stalled on a disk do not) with its shortcuts, its spoken sentence and the same laid out as a Markdown list for a window (`Result.written`, never with program names).
 
 **Must not.** Start a program.
+
+### `pc/ruststats.py`
+
+**Owns.** `RustStats`: `pc_stats` through `jarvis-tools`, when `[tools] processes` is `rust` (`stats_ops` chooses). The program reads each part (the processor, the sensors, the graphics card, each disk, the programs) on a thread of its own and words the answer; a part that does not come in time is left out and not begun again until it comes back. The words and limits are in `contracts/processes.json` (`stats`). Without a program, or with an answer in another form, `StatsOps` reads it all.
+
+**Must not.** Read the same figures in Python after the program did not answer in time.
 
 ### `pc/volume.py`
 

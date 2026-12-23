@@ -2,12 +2,13 @@
 
 use std::{
     collections::HashMap,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
 use jarvis_tools_desktop::text::folded;
 use jarvis_tools_web::text::is_space;
+use rustix::io::Errno;
 
 use crate::{
     facts::FACTS,
@@ -38,12 +39,22 @@ pub struct Process {
     pub state: String,
     /// Ticks it had a processor for.
     pub used: u64,
+    threads: u64,
 }
 
 impl Process {
     /// Whether it has ended and only its number is left.
     pub fn has_ended(&self) -> bool {
         self.state == "Z" || self.state == "X"
+    }
+
+    /// Its state, but for a program whose first thread ended while others run: that one goes on.
+    pub fn condition(&self) -> &str {
+        if self.state == "Z" && self.threads > 1 {
+            "S"
+        } else {
+            &self.state
+        }
     }
 
     /// Whether it runs as `user` with no rights of another.
@@ -67,7 +78,17 @@ impl Table {
             let digits = name.bytes().all(|c| c.is_ascii_digit());
             digits.then(|| name.parse().ok()).flatten()
         });
-        let processes: Vec<_> = numbers.filter_map(|pid| process(folder, pid)).collect();
+        Self::with(folder, numbers)
+    }
+
+    /// One process alone, if it could be read.
+    pub fn of(folder: &Path, pid: u32) -> Self {
+        Self::with(folder, [pid].into_iter())
+    }
+
+    fn with(folder: &Path, numbers: impl Iterator<Item = u32>) -> Self {
+        let read = |pid| process(folder, pid, |file| Ok(text(file))).ok().flatten();
+        let processes: Vec<_> = numbers.filter_map(read).collect();
         let places = processes.iter().enumerate();
         Self {
             folder: folder.to_owned(),
@@ -190,16 +211,41 @@ fn text(file: &Path) -> String {
         .replace('\r', "\n")
 }
 
-fn process(folder: &Path, pid: u32) -> Option<Process> {
-    let file = |name| text(&folder.join(pid.to_string()).join(name));
-    let stat = file("stat");
+/// A process as it is now, or nothing once it is gone. An error says nothing about whether it runs.
+pub fn now(folder: &Path, pid: u32) -> io::Result<Option<Process>> {
+    process(folder, pid, |file| match fs::read(file) {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        // One that ends while it is read gives "not found" or "no such process".
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                || error.raw_os_error() == Some(Errno::SRCH.raw_os_error()) =>
+        {
+            Ok(String::new())
+        }
+        Err(error) => Err(error),
+    })
+}
+
+fn process(
+    folder: &Path,
+    pid: u32,
+    read: impl Fn(&Path) -> io::Result<String>,
+) -> io::Result<Option<Process>> {
+    let file = |name| read(&folder.join(pid.to_string()).join(name));
+    let stat = file("stat")?;
+    if stat.is_empty() {
+        return Ok(None);
+    }
+    Ok(parsed(pid, &stat, &file("status")?))
+}
+
+fn parsed(pid: u32, stat: &str, status: &str) -> Option<Process> {
     let (head, tail) = stat.rsplit_once(')')?;
     let fields: Vec<_> = tail
         .split(is_space)
         .filter(|field| !field.is_empty())
         .collect();
     let number = |field: usize| fields.get(field)?.parse::<u64>().ok();
-    let status = file("status");
     let mut users = status.lines().filter_map(|line| {
         let users = line.strip_prefix("Uid:")?.split(is_space);
         let users = users.filter(|user| !user.is_empty());
@@ -207,6 +253,10 @@ fn process(folder: &Path, pid: u32) -> Option<Process> {
         (!users.is_empty()).then_some(users)
     });
     let users = users.next_back()?;
+    let threads = status.lines().find_map(|line| {
+        let threads = line.strip_prefix("Threads:")?;
+        threads.trim_matches(is_space).parse().ok()
+    });
     let parent = u32::try_from(number(PARENT)?).ok()?;
     let session = u32::try_from(number(SESSION)?).ok()?;
     let [in_programs, in_kernel] = USED;
@@ -223,5 +273,6 @@ fn process(folder: &Path, pid: u32) -> Option<Process> {
         kernel: number(FLAGS)? & KERNEL_THREAD != 0 || [pid, parent].contains(&KERNEL_THREADS),
         state: (*fields.first()?).to_owned(),
         used: number(in_programs)? + number(in_kernel)?,
+        threads: threads.unwrap_or(1),
     })
 }

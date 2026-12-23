@@ -45,7 +45,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis-tools` can also list, change and close the open windows, take screenshots, find and open your programs,
   Steam games and web pages, and change the PC's volume, media players and power. It is off by default: set
   `desktop = "rust"` under `[tools]`.
-- `jarvis-tools` can also list your running programs and stop the one you mean. Python still watches them. It is off by
+- `jarvis-tools` can also list your running programs and stop the one you mean, tell how your PC is doing and look at what
+  you have Jarvis watch. A graphics driver or disk that hangs then costs a few seconds and its own figures. It is off by
   default: set `processes = "rust"` under `[tools]`.
 - `jarvis-tools` can also read the guides Jarvis works by: its own, yours, those of the plugins you enabled and
   Omarchy's. It is off by default: set `guides = "rust"` under `[tools]`.

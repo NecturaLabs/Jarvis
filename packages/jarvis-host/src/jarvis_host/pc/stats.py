@@ -13,8 +13,9 @@ import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
+from jarvis import contract
 from jarvis.operations import Operation, Result
 from jarvis.policy import Origin
 from jarvis.shortcuts import Shortcut
@@ -27,18 +28,21 @@ if TYPE_CHECKING:
     from jarvis_host.sysinfo import Sampler, Specs, Stats, TemperatureUnit
 
 GIB = 1024**3  # shown as "GB", the unit people say, as file sizes are (`jarvis_host.pc.files`)
-CPU_WINDOW_S = 0.25  # between the two samples a CPU share needs
-TOP = 3  # programs named as using the most memory and CPU
-BUSY_PERCENT = 1.0  # a program below this much CPU is not named as busy
+_FACTS: Final = contract.PROCESSES["stats"]
+_SAID: Final[dict[str, str]] = contract.PROCESSES["said"]["stats"]
+CPU_WINDOW_S: Final[float] = _FACTS["cpu_sample_s"]  # between the two samples a CPU share needs
+TOP: Final[int] = _FACTS["top"]  # programs named as using the most memory and CPU
+BUSY_PERCENT: Final[float] = _FACTS["busy_percent"]  # one below this much CPU is not named as busy
 MIB = 1024**2
 MOUNT_POINT = 4  # the mount point's field in a /proc/self/mountinfo line
-HOT_C = 90  # a processor or graphics card at this temperature (in °C) is named as hot
-NEARLY_FULL = 0.9  # memory, video memory or a disk used this far is named as nearly full
-ALL_WELL = "Nothing is near its limit."
+HOT_C: Final[float] = _FACTS["hot_c"]  # a part at this temperature (in °C) is named as hot
+# Memory, video memory or a disk used this far is named as nearly full.
+NEARLY_FULL: Final[float] = _FACTS["nearly_full"]
+ALL_WELL: Final[str] = _SAID["well"]
 DAY_S = 86400
 HOUR_S = 3600
 MINUTE_S = 60
-NAME_LIMIT = 80  # the longest hardware name or label kept
+NAME_LIMIT: Final[int] = _FACTS["hardware"]  # the longest hardware name or label kept
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9 ()@.,+\-_/]")
 
 
@@ -74,6 +78,11 @@ class Disk:
     name: str
     total: int
     used: int
+
+
+def _said(what: str, /, **with_: object) -> str:
+    """Return one of the texts that Rust says as well."""
+    return _SAID[what].format(**with_)
 
 
 def _unescape(field: str) -> str:
@@ -139,7 +148,9 @@ def _safe_name(name: str) -> str:
 
 
 def _size(value: int) -> str:
-    return f"{_gib(value)} GB" if value >= GIB else f"{value // MIB} MB"
+    if value >= GIB:
+        return _said("gigabytes", size=_gib(value))
+    return _said("megabytes", size=value // MIB)
 
 
 def _gib(value: int) -> str:
@@ -150,48 +161,32 @@ def _share(used: int, total: int) -> str:
     return f"{round(100 * used / total)}%" if total else "?"
 
 
-_SIGNS: dict[TemperatureUnit, str] = {"celsius": "°C", "fahrenheit": "°F"}
-_SCALES: dict[TemperatureUnit, str] = {
-    "celsius": "degrees Celsius",
-    "fahrenheit": "degrees Fahrenheit",
-}
-
-
 def _degrees(celsius: float, unit: TemperatureUnit, *, words: bool = False) -> str:
     """Return a temperature read in °C in `unit`: "54 °C", or "129 degrees Fahrenheit"."""
-    scale = _SCALES[unit] if words else _SIGNS[unit]
-    return f"{round(in_unit(celsius, unit))} {scale}"
-
-
-_WORDS = (
-    (re.compile(r"(\d)%"), r"\1 percent"),
-    (re.compile(r" °C"), " degrees Celsius"),
-    (re.compile(r" °F"), " degrees Fahrenheit"),
-    (re.compile(r" GB VRAM"), " gigabytes of video memory"),
-    (re.compile(r" GB RAM"), " gigabytes of memory"),
-    (re.compile(r" GB"), " gigabytes"),
-    (re.compile(r" MB"), " megabytes"),
-    (re.compile(r" \(\?\)"), ""),
-)
+    return _said(f"{unit}_said" if words else unit, degrees=round(in_unit(celsius, unit)))
 
 
 def _in_words(line: str) -> str:
     """Return a figure line with its units in words ("12 percent", "54 degrees Celsius")."""
-    for pattern, words in _WORDS:
-        line = pattern.sub(words, line)
+    line = re.sub(r"(\d)%", r"\1 percent", line)
+    for unit, words in _FACTS["in_words"]:
+        line = line.replace(unit, words)
     return line
 
 
 def _uptime(seconds: float) -> str:
     days, rest = divmod(int(seconds), DAY_S)
     hours, rest = divmod(rest, HOUR_S)
-    parts = [f"{days} day{'' if days == 1 else 's'}"] if days else []
+    parts = [_counted(days, "day")] if days else []
     if hours or days:
-        parts.append(f"{hours} hour{'' if hours == 1 else 's'}")
+        parts.append(_counted(hours, "hour"))
     if not days:
-        minutes = rest // MINUTE_S
-        parts.append(f"{minutes} minute{'' if minutes == 1 else 's'}")
+        parts.append(_counted(rest // MINUTE_S, "minute"))
     return " ".join(parts)
+
+
+def _counted(count: int, unit: str) -> str:
+    return _said(unit if count == 1 else f"{unit}s", count=count)
 
 
 class StatsOps:
@@ -254,24 +249,29 @@ class StatsOps:
         lines.extend(top)
         disks = self._disks()
         lines.extend(
-            f"{_disk_label(d.name)}: {round(d.used / GIB)} of {round(d.total / GIB)} GB used "
-            f"({_share(d.used, d.total)}), {round((d.total - d.used) / GIB)} GB free."
+            _said(
+                "disk",
+                disk=_disk_label(d.name),
+                used=round(d.used / GIB),
+                total=round(d.total / GIB),
+                share=_share(d.used, d.total),
+                free=round((d.total - d.used) / GIB),
+            )
             for d in disks
         )
         up = self._read("uptime")[:1]
         with contextlib.suppress(ValueError):
-            lines.append(f"Up {_uptime(float(up[0]))}." if up else "")
+            lines.append(_said("up", time=_uptime(float(up[0]))) if up else "")
         strained = _strained(sample, disks, self._unit, swamped=swamped)
         verdict = ""
         if strained:
-            noted = "; ".join(f"{what} at {how}" if how else what for what, how in strained)
-            verdict = f"Worth a look: {noted}."
+            verdict = _said("worth", what="; ".join(strained))
         elif any(lines[1:]):  # with nothing measured, nothing is known to be well
             verdict = ALL_WELL
         figures = [line for line in lines if line]
         # The model's text: the verdict first, the figures below it in words, to give only if asked.
         details = "\n".join(_in_words(line) for line in figures)
-        text = f"{verdict}\nDetails, only if the owner asks:\n{details}" if verdict else details
+        text = f"{verdict}\n{_said('details')}\n{details}" if verdict else details
         spoken = _spoken(sample, strained, disks, about, self._unit)
         if top:
             return Result(text, Origin.PROCESS, spoken=spoken)
@@ -301,22 +301,23 @@ class StatsOps:
     def _cpu_lines(
         specs: Specs, sample: Stats, unit: TemperatureUnit, *, swamped: bool
     ) -> list[str]:
-        about = [_safe_name(specs.cpu_model) or "Processor"]
+        model = _safe_name(specs.cpu_model) or _said("processor")
         if specs.cpu_threads:
-            about.append(f"({specs.cpu_threads} threads)")
-        head = "PC: " + " ".join(about)
+            model = f"{model} {_said('threads', count=specs.cpu_threads)}"
+        parts = [model]
         if specs.ram_total:
-            head += f", {_gib(specs.ram_total)} GB RAM"
+            parts.append(_said("ram", size=_gib(specs.ram_total)))
         if specs.gpu_vram_total:
-            head += f", graphics card with {_gib(specs.gpu_vram_total)} GB VRAM"
+            parts.append(_said("vram", size=_gib(specs.gpu_vram_total)))
         cpu: list[str] = []
         if sample.cpu_percent is not None:
-            cpu.append(f"{round(sample.cpu_percent)}% busy")
+            cpu.append(_said("busy", percent=round(sample.cpu_percent)))
         if sample.cpu_temperature_c is not None:
             cpu.append(_degrees(sample.cpu_temperature_c, unit))
         if swamped:
-            cpu.append(f"more work waiting than its {os.cpu_count()} threads can run at once")
-        return [head + ".", f"CPU: {', '.join(cpu)}." if cpu else ""]
+            cpu.append(_said("swamped", count=os.cpu_count()))
+        head = _said("pc", parts=", ".join(parts))
+        return [head, _said("cpu", parts=", ".join(cpu)) if cpu else ""]
 
     def _swap_line(self) -> str:
         values: dict[str, int] = {}
@@ -332,7 +333,7 @@ class StatsOps:
         if not total or free is None:
             return ""
         used = total - free
-        return f"Swap: {_gib(used)} of {_gib(total)} GB used ({_share(used, total)})."
+        return _said("swap", used=_gib(used), total=_gib(total), share=_share(used, total))
 
     def _top_lines(self) -> list[str]:
         """Name the programs using the most memory and CPU, when a process reader is given."""
@@ -345,20 +346,14 @@ class StatsOps:
         lines: list[str] = []
         by_memory = sorted(usage, key=lambda u: -u.rss)[:TOP]
         if by_memory:
-            lines.append(
-                "Using the most memory: "
-                + ", ".join(f"{u.name} {_size(u.rss)}" for u in by_memory)
-                + "."
-            )
+            programs = ", ".join(f"{u.name} {_size(u.rss)}" for u in by_memory)
+            lines.append(_said("most_memory", programs=programs))
         busy = [
             u for u in sorted(usage, key=lambda u: -u.cpu_percent) if u.cpu_percent >= BUSY_PERCENT
         ]
         if busy:
-            lines.append(
-                "Using the most CPU: "
-                + ", ".join(f"{u.name} {round(u.cpu_percent)}%" for u in busy[:TOP])
-                + "."
-            )
+            programs = ", ".join(f"{u.name} {round(u.cpu_percent)}%" for u in busy[:TOP])
+            lines.append(_said("most_cpu", programs=programs))
         return lines
 
     @staticmethod
@@ -367,24 +362,33 @@ class StatsOps:
         if sample.ram_used is not None and sample.ram_total:
             free = sample.ram_total - sample.ram_used
             lines.append(
-                f"Memory: {_gib(sample.ram_used)} of {_gib(sample.ram_total)} GB used "
-                f"({_share(sample.ram_used, sample.ram_total)}), {_gib(free)} GB free."
+                _said(
+                    "memory",
+                    used=_gib(sample.ram_used),
+                    total=_gib(sample.ram_total),
+                    share=_share(sample.ram_used, sample.ram_total),
+                    free=_gib(free),
+                )
             )
         gpu = sample.gpu
         if gpu is None:
             return lines
         parts: list[str] = []
         if gpu.busy_percent is not None:
-            parts.append(f"{gpu.busy_percent}% busy")
+            parts.append(_said("busy", percent=gpu.busy_percent))
         if gpu.vram_used is not None and gpu.vram_total:
             parts.append(
-                f"{_gib(gpu.vram_used)} of {_gib(gpu.vram_total)} GB VRAM used "
-                f"({_share(gpu.vram_used, gpu.vram_total)})"
+                _said(
+                    "vram_used",
+                    used=_gib(gpu.vram_used),
+                    total=_gib(gpu.vram_total),
+                    share=_share(gpu.vram_used, gpu.vram_total),
+                )
             )
         if gpu.temperature_c is not None:
             parts.append(_degrees(gpu.temperature_c, unit))
         if parts:
-            lines.append(f"Graphics card: {', '.join(parts)}.")
+            lines.append(_said("graphics", parts=", ".join(parts)))
         return lines
 
     def operations(self) -> list[Operation]:
@@ -428,48 +432,49 @@ STATS_NOTE = (
 )
 
 # The disks by name in a verdict, which is also spoken: a voice would read "~" and "/" as signs.
-_DISK_WORDS = {"~": "the home disk", "/": "the root disk"}
+_DISK_WORDS: Final = {"~": _SAID["home_disk"], "/": _SAID["root_disk"]}
 
 
 def _disk_words(name: str) -> str:
-    return _DISK_WORDS.get(name, "another disk")
+    return _DISK_WORDS.get(name, _SAID["other_disk"])
 
 
 def _disk_label(name: str) -> str:
     """Return a disk's label in the figures ("Home disk"), named as the verdict names it."""
-    words = _DISK_WORDS.get(name, f"disk {_safe_name(name)}").removeprefix("the ")
+    words = _DISK_WORDS.get(name) or _said("disk_named", name=_safe_name(name))
+    words = words.removeprefix("the ")
     return words[0].upper() + words[1:]
 
 
-def _percent(share: str) -> str:
-    """Return a share ("95%") in words ("95 percent"), or "" for an unknown one."""
-    return share.replace("%", " percent") if share != "?" else ""
+def _percent(used: int, total: int) -> str:
+    return _share(used, total).removesuffix("%")
 
 
 def _strained(
     sample: Stats, disks: list[Disk], unit: TemperatureUnit, *, swamped: bool
-) -> list[tuple[str, str]]:
-    """Return what is near its limit, each as words and the figure that says so ("" for none).
+) -> list[str]:
+    """Return what is near its limit, each in words with the figure that says so.
 
     The figures are in words ("93 degrees Celsius", "95 percent"), as they are said. Hot is
     judged in °C whatever `unit` the figure is given in.
     """
-    found: list[tuple[str, str]] = []
+    found: list[str] = []
     if sample.cpu_temperature_c is not None and sample.cpu_temperature_c >= HOT_C:
-        found.append(("the CPU is hot", _degrees(sample.cpu_temperature_c, unit, words=True)))
+        degrees = _degrees(sample.cpu_temperature_c, unit, words=True)
+        found.append(_said("cpu_hot", degrees=degrees))
     if swamped:
-        found.append(("the CPU has more work than it can run at once", ""))
+        found.append(_said("cpu_swamped"))
     ram_used, ram_total = sample.ram_used, sample.ram_total
     if ram_used is not None and ram_total and ram_used >= NEARLY_FULL * ram_total:
-        found.append(("memory is nearly full", _percent(_share(ram_used, ram_total))))
+        found.append(_said("memory_full", percent=_percent(ram_used, ram_total)))
     gpu = sample.gpu
     if gpu is not None and gpu.temperature_c is not None and gpu.temperature_c >= HOT_C:
-        found.append(("the graphics card is hot", _degrees(gpu.temperature_c, unit, words=True)))
+        found.append(_said("card_hot", degrees=_degrees(gpu.temperature_c, unit, words=True)))
     vram_used, vram_total = (gpu.vram_used, gpu.vram_total) if gpu is not None else (None, 0)
     if vram_used is not None and vram_total and vram_used >= NEARLY_FULL * vram_total:
-        found.append(("video memory is nearly full", _percent(_share(vram_used, vram_total))))
+        found.append(_said("vram_full", percent=_percent(vram_used, vram_total)))
     found.extend(
-        (f"{_disk_words(d.name)} is nearly full", _percent(_share(d.used, d.total)))
+        _said("disk_full", disk=_disk_words(d.name), percent=_percent(d.used, d.total))
         for d in disks
         if d.total and d.used >= NEARLY_FULL * d.total
     )
@@ -491,7 +496,7 @@ def _written(verdict: str, figures: list[str]) -> str:
 
 def _spoken(
     sample: Stats,
-    strained: list[tuple[str, str]],
+    strained: list[str],
     disks: list[Disk],
     about: str,
     unit: TemperatureUnit,
@@ -504,36 +509,32 @@ def _spoken(
     figures = _asked(sample, disks, about, unit)
     if not figures:
         return ""
-    said = [f"{what} at {how}" if how else what for what, how in strained]
-    return f"{_sentence(said) if said else ALL_WELL} {_sentence(figures)}"
+    return f"{_sentence(strained) if strained else ALL_WELL} {_sentence(figures)}"
 
 
 def _asked(sample: Stats, disks: list[Disk], about: str, unit: TemperatureUnit) -> list[str]:
     """Return the figures to say aloud: the part asked about, else the CPU and memory."""
     parts: list[str] = []
     if about in {"", "cpu"} and sample.cpu_percent is not None:
-        cpu = f"the CPU is at {round(sample.cpu_percent)} percent"
+        cpu = _said("cpu_said", percent=round(sample.cpu_percent))
         if about == "cpu" and sample.cpu_temperature_c is not None:
             cpu += f" and {_degrees(sample.cpu_temperature_c, unit, words=True)}"
         parts.append(cpu)
     if about in {"", "memory"} and sample.ram_used is not None and sample.ram_total:
-        parts.append(
-            f"memory is {round(sample.ram_used / GIB)} of {round(sample.ram_total / GIB)} gigabytes"
-        )
+        used, total = round(sample.ram_used / GIB), round(sample.ram_total / GIB)
+        parts.append(_said("memory_said", used=used, total=total))
     gpu = sample.gpu
     if about == "graphics" and gpu is not None and gpu.busy_percent is not None:
-        card = f"the graphics card is at {gpu.busy_percent} percent"
+        card = _said("card_said", percent=gpu.busy_percent)
         if gpu.vram_used is not None and gpu.vram_total:
-            card += (
-                f" with {round(gpu.vram_used / GIB)} of {round(gpu.vram_total / GIB)} gigabytes "
-                "of video memory used"
-            )
+            used, total = round(gpu.vram_used / GIB), round(gpu.vram_total / GIB)
+            card += " " + _said("vram_said", used=used, total=total)
         if gpu.temperature_c is not None:
             card += f" and {_degrees(gpu.temperature_c, unit, words=True)}"
         parts.append(card)
     if about == "disks":
         parts.extend(
-            f"{_disk_words(d.name)} is {_percent(_share(d.used, d.total))} full"
+            _said("disk_said", disk=_disk_words(d.name), percent=_percent(d.used, d.total))
             for d in disks
             if d.total
         )

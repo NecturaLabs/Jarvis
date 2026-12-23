@@ -8,6 +8,7 @@ use std::{
     io,
     net::{IpAddr, SocketAddr},
     os::fd::AsRawFd,
+    path::Path,
     process::ExitCode,
     sync::Arc,
     time::Duration,
@@ -15,6 +16,7 @@ use std::{
 
 use jarvis_system::scope::{self, Job, Ran, Runner, Stop, Systemd, Trouble};
 use jarvis_tools::Place;
+use jarvis_tools_processes::{Pc, Space};
 use jarvis_tools_spotify::world::{Computer, World};
 use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
 use serde_json::{Value, json};
@@ -104,6 +106,36 @@ impl World for Relay {
     }
 }
 
+impl Pc for Relay {
+    fn pause(&self, time: Duration) {
+        self.waits(&format!("pause {}", time.as_secs_f64()));
+    }
+
+    fn space(&self, folder: &Path) -> Option<Space> {
+        let said = self.waits(&format!("space {}", folder.display()));
+        let (total, used) = said.trim_end().split_once(' ')?;
+        Some(Space {
+            total: total.parse().ok()?,
+            used: used.parse().ok()?,
+        })
+    }
+}
+
+impl Relay {
+    /// Asks from a thread that may wait.
+    #[expect(clippy::expect_used, reason = "this is a test's own program")]
+    fn waits(&self, line: &str) -> String {
+        use std::io::{BufRead as _, Write as _};
+
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", self.0)).expect("the test");
+        writeln!(stream, "{line}").expect("the test's PC");
+        let mut answer = String::new();
+        let read = std::io::BufReader::new(stream).read_line(&mut answer);
+        read.expect("the test's PC");
+        answer
+    }
+}
+
 impl Runner for Relay {
     /// The test stands in for a program that runs, as far as it has one: it is given the command line,
     /// the file on standard input by its place in `/proc`, and the numbers of the other open ones.
@@ -156,15 +188,19 @@ fn main() -> anyhow::Result<ExitCode> {
         anyhow::bail!("a port, a folder and whose clock");
     };
     let relay = Relay(port.parse()?);
-    let world: Arc<dyn World> = if clock == "test" {
-        Arc::new(relay)
+    let (world, pc): (Arc<dyn World>, Arc<dyn Pc>) = if clock == "test" {
+        (Arc::new(relay), Arc::new(relay))
     } else {
-        Arc::new(Computer::default())
+        (
+            Arc::new(Computer::default()),
+            Arc::new(jarvis_tools_processes::Computer),
+        )
     };
     let place = Place {
         networks: networks.into(),
         world,
         runner: Arc::new(relay),
+        pc,
         program: "/proc/self/exe".into(),
     };
     jarvis_tools::serve(place, |_| Ok(Arc::new(relay)))?;
