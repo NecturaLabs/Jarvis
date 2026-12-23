@@ -745,12 +745,31 @@ def test_the_doctor_says_whether_the_server_answers(
     asked = _with_server(monkeypatch)
     monkeypatch.setattr(asked, "answers", lambda: answers, raising=False)
 
-    ((ok, what, fix),) = doctor.speech_server_check(config.Config(audio=_audio()))
+    ((ok, what, fix),), _ = doctor.speech_server_check(config.Config(audio=_audio()))
 
     assert ok is answers
     assert URL in what
     assert "docs/speech-server.md" in fix
     assert "Voxtype" not in fix
+
+
+@pytest.mark.parametrize(
+    ("server", "is_noted"),
+    [(URL, True), ("http://127.0.0.1:8178", False), ("http://[::1]:8178", False)],
+)
+def test_a_server_of_another_computer_that_is_off_does_not_end_an_installation(
+    monkeypatch: pytest.MonkeyPatch, server: str, is_noted: bool
+) -> None:
+    asked = _with_server(monkeypatch)
+    monkeypatch.setattr(asked, "answers", lambda: False, raising=False)
+    cfg = config.Config(audio=_audio(speech_server=server))
+
+    checks, notes = doctor.speech_server_check(cfg, essential=True)
+
+    assert (len(checks), len(notes)) == ((0, 1) if is_noted else (1, 0))
+    if is_noted:
+        assert "Jarvis hears no speech until that computer is on" in notes[0]
+    assert doctor.speech_server_check(cfg)[1] == []
 
 
 @pytest.mark.parametrize(

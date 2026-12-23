@@ -52,7 +52,7 @@ use tokio::{
     task::{AbortHandle, JoinError},
 };
 
-/// Both ends must speak the same one: raise it with `PROTOCOL` in `jarvis_host/toolprogram.py`.
+/// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
 pub const PROTOCOL: u32 = 4;
 /// The longest line Python may send: a page of 256 KiB, of which each byte may be six in JSON, and
 /// the changes to it. As `LONGEST_LINE` in `jarvis_host/toolprogram.py`.

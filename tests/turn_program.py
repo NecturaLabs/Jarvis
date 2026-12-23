@@ -20,6 +20,7 @@ import certifi
 import PIL
 import pytest
 
+import jarvis_host
 from jarvis import contract, logfiles
 from jarvis.config import Config
 from jarvis.jsonutil import unbroken_json
@@ -27,6 +28,7 @@ from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis_host.hostprogram import log_level
 from jarvis_host.webchat import engine, filterswitch, steps, verification
 from jarvis_host.webchat.engine_shut import Shut
+from jarvis_host.webchat.reply_images import clean_reply_image
 from jarvis_host.webchat.sandbox import Sandbox, find_agent_browser
 from jarvis_host.webchat.toolhost import GATE, GROUPS
 from jarvis_host.webchat.usage import Spent
@@ -145,6 +147,8 @@ class _Ask:
                 agent_browser=find_agent_browser(setup.agent_browser),
                 tool_program=sandbox.tool_program(),
             ),
+            "modules": str(Path(jarvis_host.__file__).parents[1]),
+            "watches": setup.videos is not None,
             "model": {
                 "address": address,
                 "key": self.model.api_key,
@@ -187,6 +191,9 @@ class _Ask:
         if kind == "spent":
             before, now = self.stats.get("spent"), Spent(*value)
             self.stats["spent"] = before + now if isinstance(before, Spent) else now
+        elif kind == "picture":
+            if self.turn is not None and (picture := clean_reply_image(*value)) is not None:
+                self.turn.images.append(picture)
         elif (hears := self.more.get(kind)) is not None:
             hears(value)
 
@@ -200,6 +207,8 @@ class _Ask:
         """
         if self.turn is not None:
             self.turn.memory, self.turn.summary = said.get("memory"), said.get("summary")
+            self.turn.current = said.get("web_state")
+            self.turn.site_change = said.get("site_change") or {}
         self.stats.update(said.get("stats") or {})
         match said.get("end"):
             case "reply":
@@ -343,11 +352,22 @@ class _Program:
                 case "checkpoint":
                     ask.hear("checkpoint", said["state"])
                     self.say("kept")
+                case "watch":
+                    threading.Thread(
+                        target=self._watch, args=(ask, said["call"]), daemon=True
+                    ).start()
                 case "event":
                     ask.hear(said["kind"], said["value"])
                 case "end":
                     return said
         return {}
+
+    def _watch(self, ask: _Ask, call: object) -> None:
+        """Watch a video as the server does, until the request is over."""
+        videos = ask.setup.videos
+        answer = videos.answer(call, ask.workspace, self.over.is_set) if videos else {}
+        answer.pop("id", None)
+        self.write({"say": "watched", "answer": answer})
 
     def close(self) -> None:
         self.over.set()

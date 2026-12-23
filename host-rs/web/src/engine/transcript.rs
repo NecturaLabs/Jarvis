@@ -39,6 +39,8 @@ const LONGEST: usize = 1_000_000;
 const CUT: &str = TEXTS.at("transcript").at("cut").words();
 /// In place of a call's arguments that cannot be read: nobody can tell a password among them.
 const UNREAD: &str = TEXTS.at("transcript").at("unread").words();
+/// In place of what was heard in PC audio, which is a stranger's speech.
+const HEARD: &str = TEXTS.at("transcript").at("heard").words();
 /// How many lists and objects of a call's arguments may lie in one another. With more, a line could not
 /// be read again.
 const DEEPEST: usize = LIMITS.at("call_arguments").at("nested").whole();
@@ -148,6 +150,9 @@ impl Transcript {
             ok,
             origin,
         } = *result;
+        let heard = (origin == "pc_audio")
+            .then(|| HEARD.replace("{length}", &text.chars().count().to_string()));
+        let text = heard.as_deref().unwrap_or(text);
         self.write(json!({
             "type": "user",
             "toolUseResult": {"name": name, "ok": ok, "origin": origin},

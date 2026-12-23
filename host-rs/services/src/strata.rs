@@ -1,5 +1,6 @@
 //! The settings of `[strata]`, and what coding mode changes of them.
 
+use jarvis_settings::is_this_computer;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -134,6 +135,11 @@ impl Strata {
             "conversation_cache_min_tokens" => self.conversation_cache_min_tokens,
             _ => unreachable!("the contract names no other size"),
         }
+    }
+
+    /// Whether other computers reach the server here, without encryption.
+    pub fn serves_others(&self) -> bool {
+        self.mode == Role::Backend && !is_this_computer(&self.listen)
     }
 
     /// The host in the address of the server on another computer.

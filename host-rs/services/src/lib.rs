@@ -8,6 +8,7 @@ mod apply;
 pub mod builds;
 mod checkout;
 mod contract;
+pub mod efforts;
 mod engine;
 mod environment;
 pub mod files;
@@ -26,7 +27,7 @@ mod runconfig;
 pub mod runner;
 pub mod saving;
 pub mod setup;
-mod signals;
+pub mod signals;
 mod statefile;
 pub mod steps;
 mod strata;
@@ -42,12 +43,17 @@ pub mod workspace;
 
 use std::fmt;
 
-pub use engine::stranded_files;
+pub use engine::{control_in_use, stranded_files, version_key};
 pub use place::Place;
 pub use profile::{due_expert_seed, strata_profile, write_strata_profile};
 pub use python::{general, holds, reason, text_of, trouble};
 pub use runconfig::{RunConfig, model_name, model_title, read_run_config, reads_pictures};
 pub use strata::{Mode, Role, Strata};
+
+/// The sentence `name` of `contracts/services.json`, which is about nothing else.
+pub fn said(name: &str) -> String {
+    contract::said(name, &[])
+}
 
 /// Why something cannot be served or written, in the words people see.
 #[derive(Clone, Debug, PartialEq, Eq)]

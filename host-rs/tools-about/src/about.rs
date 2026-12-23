@@ -388,7 +388,7 @@ impl Here {
     fn workspace(&self, folders: &Folders) -> String {
         let folder = workspace::folder(&self.settings, &self.files.boundary.home);
         let about = [("folder", &*folders.workspace)];
-        match workspace::problem(Path::new(&folder)) {
+        match workspace::trouble(Path::new(&folder), false) {
             Some(problem) => say("workspace_no", &[about[0], ("problem", &problem)]),
             None => say("workspace", &about),
         }

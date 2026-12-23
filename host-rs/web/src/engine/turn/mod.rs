@@ -3,23 +3,26 @@
 //!
 //! The caller owns the line for the model, keeps what is told and saves the end. This owns the engine,
 //! its tools, the transcript, the audit log and the files of the workspace, and leaves nothing running.
-//!
-//! Until its next part is here, no tool beside the engine runs: each gets a no.
 
 mod actions;
 mod allowed;
+mod beside;
 mod checks;
 mod events;
 mod heard;
 mod kept;
+mod links;
+mod lookups;
 mod made;
 mod reads;
 mod start;
 mod steps;
+mod videos;
 
 use std::{
+    os::fd::OwnedFd,
     path::PathBuf,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -35,16 +38,21 @@ use tokio::{
 
 pub use events::TurnEvent;
 pub use start::Limits;
+pub use videos::Videos;
 
 use self::{
     actions::Actions,
     allowed::{Allowed, Given},
+    beside::Beside,
     checks::{Checks, Decides},
     events::Events,
     heard::Outside,
     kept::Kept,
-    reads::Reads,
+    links::Links,
+    lookups::Lookups,
+    reads::{Finished, Reads, With},
     start::Start,
+    videos::Watched,
 };
 use super::{
     calls::{self, Calls},
@@ -52,11 +60,11 @@ use super::{
     childlog::{ChildLog, Speaker},
     described::Described,
     earlier::earlier,
-    filter::{Judge, is_nothing},
+    filter::{Judge, Refusal, is_nothing},
     model::Client,
     network::Network,
     sandbox::{Cut, Engine, Prepared},
-    tools::{Answers, Object, Starts, Tools},
+    tools::{Answers, Object, Said, Starts, Tools},
     transcript::Picture,
 };
 use crate::{
@@ -81,6 +89,10 @@ const TOLD_AFTER: Duration = Duration::from_secs(2);
 const HOLDS: Duration = Duration::from_secs(1800);
 /// How long the engine has after a stop to end its commands and say what was done.
 const LAST_WORDS: Duration = Duration::from_secs(3);
+/// How long the tools may take to say how their work went. The wait for the model is not theirs.
+const FINISHES: Duration = Duration::from_secs(60);
+/// What the tools beside the engine are in the log.
+const TOOLS: &str = "web-tools";
 /// How often is looked at how far an answer is.
 const LOOKS: Duration = Duration::from_millis(200);
 
@@ -123,10 +135,19 @@ pub struct Replied {
     pub memory: Option<Object>,
     pub summary: Option<Object>,
     pub stats: Object,
+    /// What the user has yet to agree to of one of their sites.
+    pub site_change: Option<Object>,
 }
 
 #[derive(Debug, PartialEq)]
-pub enum TurnEnd {
+pub struct TurnEnd {
+    pub how: How,
+    /// What the chat's web tools found so far, to keep with it. None changes nothing.
+    pub web_state: Option<String>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum How {
     Reply(Box<Replied>),
     /// With what the chat keeps of what was done.
     Stopped {
@@ -136,6 +157,16 @@ pub enum TurnEnd {
         why: Why,
         memory: Option<Object>,
     },
+}
+
+impl From<How> for TurnEnd {
+    /// The end of a request that no engine worked on.
+    fn from(how: How) -> Self {
+        Self {
+            how,
+            web_state: None,
+        }
+    }
 }
 
 /// Whose failure it was. The words for the user are the caller's.
@@ -159,8 +190,10 @@ pub trait Programs: Send + Sync {
     fn is_usable(&self) -> bool;
     /// Makes the sandbox of the engine. `deny` is what the user shut.
     fn engine(&self, asked: &TurnAsked, deny: Vec<String>) -> Later<'_, anyhow::Result<Prepared>>;
-    /// What starts the tools beside it.
-    fn tools(&self, asked: &TurnAsked) -> Starts;
+    /// What starts the tools beside it, with `said` as their standard error.
+    fn tools(&self, asked: &TurnAsked, said: OwnedFd) -> Starts;
+    /// Where the Python modules of the tools are, while those are in Python.
+    fn modules(&self) -> Option<PathBuf>;
 }
 
 /// What this server has for every request.
@@ -175,6 +208,8 @@ pub struct Server {
     /// What the tools beside the engine are told of this server: `in_rust`, `spotify`, `search_url`,
     /// `videos`.
     pub setup: Object,
+    /// What watches videos, if anything does.
+    pub videos: Option<Arc<dyn Videos>>,
     pub log_level: String,
     /// The way of a command to the web, and where this computer's own networks are told.
     pub wire: Arc<dyn Wire>,
@@ -187,9 +222,16 @@ pub struct Server {
 struct Waits {
     turns: Arc<dyn Turns>,
     told: mpsc::UnboundedSender<Option<usize>>,
-    waited: Mutex<Duration>,
+    waited: Mutex<Waited>,
     /// Since when it has the model.
     held: watch::Sender<Option<Instant>>,
+}
+
+#[derive(Default)]
+struct Waited {
+    before: Duration,
+    /// Since when it waits again.
+    since: Option<Instant>,
 }
 
 impl calls::Turns for Waits {
@@ -199,7 +241,7 @@ impl calls::Turns for Waits {
 
     fn turn(&self) -> Later<'_, ()> {
         Box::pin(async move {
-            let began = Instant::now();
+            self.lock().since = Some(Instant::now());
             let mut told = None;
             let waits = async {
                 sleep(TOLD_AFTER).await;
@@ -214,7 +256,7 @@ impl calls::Turns for Waits {
                 () = self.turns.turn() => {}
                 () = waits => {}
             }
-            *self.waited.lock().unwrap_or_else(PoisonError::into_inner) += began.elapsed();
+            self.over();
             if told.is_some() {
                 let _ = self.told.send(None);
             }
@@ -223,14 +265,29 @@ impl calls::Turns for Waits {
     }
 
     fn leaves(&self) {
+        self.over();
         self.held.send_replace(None);
         self.turns.leaves();
     }
 }
 
 impl Waits {
+    fn lock(&self) -> MutexGuard<'_, Waited> {
+        self.waited.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// It waits no more.
+    fn over(&self) {
+        let mut waited = self.lock();
+        if let Some(since) = waited.since.take() {
+            waited.before += since.elapsed();
+        }
+    }
+
     fn waited(&self) -> Duration {
-        *self.waited.lock().unwrap_or_else(PoisonError::into_inner)
+        let waited = self.lock();
+        let now = waited.since.map(|since| since.elapsed());
+        waited.before + now.unwrap_or_default()
     }
 
     /// Returns when one call has had the model for too long.
@@ -265,21 +322,35 @@ impl From<events::Unheard> for Ends {
     }
 }
 
-/// Until its tools are here, a request has no question of theirs to answer.
-struct NoAnswers;
+/// Answers what the tools beside the engine ask.
+struct Asked {
+    allowed: Arc<Allowed>,
+    calls: Arc<Calls>,
+    /// None: nobody judges where the owner's own requests go.
+    judge: Option<Arc<Judge>>,
+    words: String,
+}
 
-impl Answers for NoAnswers {
+impl Answers for Asked {
     fn scope(&self) -> Later<'_, (String, Object)> {
-        Box::pin(async { ("READ".to_owned(), Object::new()) })
+        Box::pin(self.allowed.scope())
     }
 
-    fn is_complete<'a>(&'a self, _reply: &'a str) -> Later<'a, bool> {
-        Box::pin(async { false })
+    fn is_complete<'a>(&'a self, reply: &'a str) -> Later<'a, bool> {
+        Box::pin(self.calls.is_site_complete(&self.words, reply))
     }
 
     fn follow(&self, addresses: Vec<String>) -> Later<'_, Vec<String>> {
-        let no = reads::UNCHECKED.to_owned();
-        Box::pin(async move { vec![no; addresses.len()] })
+        Box::pin(async move {
+            let Some(judge) = &self.judge else {
+                return vec![String::new(); addresses.len()];
+            };
+            let told = judge.links(&addresses).await;
+            let why = told
+                .into_iter()
+                .map(|refused| refused.map_or("", |it| it.text()));
+            why.map(str::to_owned).collect()
+        })
     }
 }
 
@@ -296,31 +367,37 @@ pub async fn turn(
     let is_cut = resumes.is_some() || asked.goes_on;
     let is_usable = server.programs.is_usable();
     let told = |text: &str| {
-        TurnEnd::Reply(Box::new(Replied {
+        TurnEnd::from(How::Reply(Box::new(Replied {
             text: text.to_owned(),
             ..Replied::default()
-        }))
+        })))
     };
     if is_cut && !(is_ours && is_usable) {
         return told(INTERRUPTED); // Nobody knows what was done, and it is not to be done twice.
     }
     if !is_usable {
-        return TurnEnd::Failed {
+        return TurnEnd::from(How::Failed {
             why: Why::Model,
             memory: None,
-        };
+        });
     }
     if !asked.pictures.is_empty() && !asked.sees {
         return told(UNREAD_PICTURES);
     }
     let mut run = Run::new(server, &asked, events, turns, stop);
-    match run.reply().await {
-        Ok(reply) => TurnEnd::Reply(Box::new(reply)),
-        Err(Ends::Stopped) => TurnEnd::Stopped { memory: run.memory },
-        Err(Ends::Failed(why)) => TurnEnd::Failed {
+    let how = match run.reply().await {
+        Ok(reply) => How::Reply(Box::new(reply)),
+        Err(Ends::Stopped) => How::Stopped { memory: run.memory },
+        Err(Ends::Failed(why)) => How::Failed {
             why,
             memory: run.memory,
         },
+    };
+    let has_reply = matches!(how, How::Reply(_));
+    let links = run.links.unwrap_or_else(|| Links::new(&asked.web_state));
+    TurnEnd {
+        how,
+        web_state: links.kept(&asked.words, has_reply),
     }
 }
 
@@ -350,6 +427,7 @@ struct Run<'a> {
     limit: Duration,
     /// What the chat keeps of a request that gave no reply.
     memory: Option<Object>,
+    links: Option<Links>,
 }
 
 impl<'a> Run<'a> {
@@ -368,6 +446,7 @@ impl<'a> Run<'a> {
             stop,
             limit: Duration::from_secs_f64(start::longest_s(&server.limits)),
             memory: None,
+            links: None,
         }
     }
 
@@ -401,7 +480,13 @@ impl<'a> Run<'a> {
         kept.unwrap_or_else(|| jiff::Timestamp::now().as_second())
     }
 
-    fn tools(&self, window: u64, began: i64) -> Tools {
+    fn tools(
+        &self,
+        window: u64,
+        began: i64,
+        starts: Starts,
+        answers: Asked,
+    ) -> (Tools, mpsc::UnboundedReceiver<Said>) {
         let (asked, server) = (self.asked, self.server);
         let words: Vec<_> = std::iter::once(asked.words.clone())
             .chain(self.steers())
@@ -420,18 +505,13 @@ impl<'a> Run<'a> {
             "web_owner": asked.is_owner,
             "sites": asked.sites,
             "words": words.join("\n"),
+            "log_level": server.log_level,
         });
         if let Value::Object(own) = own {
             setup.extend(own);
         }
-        // Nothing is said by them yet: they only tell what they are.
-        let (said, _) = mpsc::unbounded_channel();
-        Tools::new(
-            server.programs.tools(asked),
-            setup,
-            Arc::new(NoAnswers),
-            said,
-        )
+        let (says, said) = mpsc::unbounded_channel();
+        (Tools::new(starts, setup, Arc::new(answers), says), said)
     }
 
     /// What the user's words let this request change.
@@ -478,7 +558,7 @@ impl<'a> Run<'a> {
         let (kept, records) = kept.map_err(|error| workspace(&error.into()))?;
         let prepared = server.programs.engine(asked, deny).await;
         let prepared = prepared.map_err(|error| workspace(&error))?;
-        let (told, answers) = mpsc::unbounded_channel();
+        let (told, model_said) = mpsc::unbounded_channel();
         let (waiting, waits) = mpsc::unbounded_channel();
         let turns = Arc::new(Waits {
             turns: self.turns.clone(),
@@ -489,19 +569,26 @@ impl<'a> Run<'a> {
         let calls = Calls::new(server.model.clone(), turns.clone(), told);
         let words = std::iter::once(asked.words.clone()).chain(self.steers());
         let outside = Arc::new(Outside::new(words.collect(), server.filters.clone()));
-        // The web is the owner's own: nobody judges where their commands go.
+        // The web is the owner's own: nobody judges where their requests go.
         let judge = Judge::new(calls.clone(), outside.clone());
         let judge = (!asked.is_owner).then(|| Arc::new(judge));
         let network = Network::open(
             prepared.shared.path(),
             outside.clone(),
-            judge,
+            judge.clone(),
             server.wire.clone(),
             &server.networks,
         );
+        let allowed = Arc::new(self.allowed(&calls, records));
+        let actions = Arc::new(Actions::of(&settings["boundaries"]));
+        let work = asked.resume.as_ref().and_then(|it| it.get("work"));
+        let lookups = &work.unwrap_or(&Value::Null)["lookups"];
+        let lookups = Lookups::of(&start::Budgets::of(&server.limits), lookups);
+        let lookups = Arc::new(lookups);
         let checks = Decides {
-            allowed: self.allowed(&calls, records),
-            actions: Actions::of(&settings["boundaries"]).into(),
+            allowed: allowed.clone(),
+            actions: actions.clone(),
+            lookups: lookups.clone(),
             network: network.map_err(|error| workspace(&error.into()))?,
             no_command: prepared.no_command(),
         };
@@ -512,29 +599,45 @@ impl<'a> Run<'a> {
             account: asked.account.clone(),
             modules: None,
         };
+        let of_tools = Speaker {
+            program: TOOLS,
+            modules: server.programs.modules(),
+            ..speaker.clone()
+        };
         let (log, said) = ChildLog::new(speaker).map_err(|error| workspace(&error.into()))?;
+        let (tools_log, tools_say) =
+            ChildLog::new(of_tools).map_err(|error| workspace(&error.into()))?;
         let engine = prepared.start(said).await;
         let engine = engine.map_err(|error| workspace(&error.into()))?;
         let window = start::window(asked.window);
         let started = self.began();
-        let mut tools = self.tools(window, started);
+        let answers = Asked {
+            allowed,
+            calls: calls.clone(),
+            judge: judge.clone(),
+            words: asked.words.clone(),
+        };
+        let starts = server.programs.tools(asked, tools_say);
+        let (tools, tools_said) = self.tools(window, started, starts, answers);
+        let beside = Beside::new(tools, tools_said, judge, lookups, actions, kept.clone());
         let events = self.events.take().ok_or(Ends::Stopped)?;
         let events = Events::new(events, server.shown.clone());
-        let reads = Reads::new(
-            asked,
-            &self.steers(),
-            started,
+        let with = With {
             events,
             kept,
             checks,
             outside,
-        );
+            beside,
+            videos: Watched::new(server.videos.clone(), asked.workspace.clone()),
+            stop: self.stop.clone(),
+        };
+        let reads = Reads::new(asked, &self.steers(), started, with);
         let began = Instant::now();
         let mut talk = Talk {
             engine,
             calls: calls.clone(),
             turns,
-            answers,
+            model_said,
             waits,
             stop: self.stop.clone(),
             reads,
@@ -542,20 +645,21 @@ impl<'a> Run<'a> {
             began,
             leaves: None,
         };
-        let said = self.talk(&mut talk, &mut tools, &prepared, window).await;
+        let said = self.talk(&mut talk, &prepared, window).await;
         calls.close().await;
-        tools.close().await;
+        talk.reads.videos.end().await;
+        talk.reads.beside.tools.close().await;
         let Talk {
             engine, mut reads, ..
         } = talk;
         let has_ended = engine.end().await;
         reads.close().await;
         log.close().await;
+        tools_log.close().await;
         ended(has_ended, began.elapsed());
-        let (reply, memory) = reads.over();
-        self.memory = memory;
-        let mut replied = said?;
-        replied.memory = self.memory.take();
+        let (reply, memory, links) = reads.over();
+        (self.memory, self.links) = (memory, Some(links));
+        let replied = said?;
         reply.replied(&replied.text, began.elapsed()).await;
         Ok(replied)
     }
@@ -564,7 +668,6 @@ impl<'a> Run<'a> {
     async fn talk(
         &self,
         talk: &mut Talk,
-        tools: &mut Tools,
         prepared: &Prepared,
         window: u64,
     ) -> Result<Replied, Ends> {
@@ -581,6 +684,7 @@ impl<'a> Run<'a> {
         talk.reads.begin(&chat).await?;
         let hello = json!({"type": "hello", "versions": [PROTOCOL], "log_level": server.log_level});
         talk.write(&hello).await;
+        let tools = &mut talk.reads.beside.tools;
         let described = async {
             let said = server.described.of(tools, &asked.profile).await?;
             let (profile, session) = (asked.profile.clone(), asked.session.clone());
@@ -610,7 +714,7 @@ impl<'a> Run<'a> {
             beside: if resumed.is_some() {
                 Vec::new() // The checkpoint holds what stood beside the words.
             } else {
-                talk.reads.beside(asked, tools).await
+                talk.reads.stands_beside(asked).await
             },
             pictures: &asked.pictures,
             effort: start::starts_at(&asked.effort, !asked.pictures.is_empty()),
@@ -623,7 +727,7 @@ impl<'a> Run<'a> {
         };
         let line = line.line(&budgets, &said, &told);
         talk.write(&line).await;
-        talk.reads.offers(&line["tools"]);
+        talk.reads.offered();
         talk.until_reply().await
     }
 }
@@ -637,12 +741,41 @@ fn ended(has_ended: bool, took: Duration) {
     Log::new(level, "sandbox.ended", words).took(took).write();
 }
 
+/// What is heard beside the lines of the engine.
+enum Heard {
+    Model(calls::Told),
+    Waits(Option<usize>),
+    /// The answer to a question of the engine.
+    Check(String, Value),
+    /// What was said of a call that is about to send something.
+    Judged(String, Option<Refusal>),
+    Watched(Value),
+    Tools(Said),
+}
+
+/// The next of them. Whoever stops waiting for it loses nothing.
+async fn hears(
+    reads: &mut Reads,
+    model: &mut mpsc::UnboundedReceiver<calls::Told>,
+    waits: &mut mpsc::UnboundedReceiver<Option<usize>>,
+) -> Heard {
+    tokio::select! {
+        biased;
+        Some(told) = model.recv() => Heard::Model(told),
+        Some(ahead) = waits.recv() => Heard::Waits(ahead),
+        Some((question, answer)) = reads.checks.next() => Heard::Check(question, answer),
+        Some(said) = reads.beside.said.recv() => Heard::Tools(said),
+        Some((number, refused)) = reads.beside.answers.recv() => Heard::Judged(number, refused),
+        answer = reads.videos.next() => Heard::Watched(answer),
+    }
+}
+
 /// A request while the engine works on it.
 struct Talk {
     engine: Engine,
     calls: Arc<Calls>,
     turns: Arc<Waits>,
-    answers: mpsc::UnboundedReceiver<calls::Told>,
+    model_said: mpsc::UnboundedReceiver<calls::Told>,
     waits: mpsc::UnboundedReceiver<Option<usize>>,
     stop: watch::Receiver<bool>,
     reads: Reads,
@@ -664,33 +797,33 @@ impl Talk {
 
     async fn until_reply(&mut self) -> Result<Replied, Ends> {
         let said = self.lines().await;
-        if said == Err(Ends::Stopped) && !self.reads.is_over() {
+        if said.is_err() && !self.reads.is_over() && *self.stop.borrow() {
             self.last_words().await;
         }
-        said
+        self.told(said?).await
     }
 
-    async fn lines(&mut self) -> Result<Replied, Ends> {
+    /// When the request is out of time. Waiting for the model and for a video is not its own.
+    fn late(&self) -> Instant {
+        self.began + self.limit + self.turns.waited() + self.reads.videos.spent()
+    }
+
+    async fn lines(&mut self) -> Result<Finished, Ends> {
         let turns = self.turns.clone();
         let held = turns.is_held_too_long();
         tokio::pin!(held);
         let mut looks = tokio::time::interval(LOOKS);
         let mut stop = self.stop.clone();
         loop {
-            let limit = self.began + self.limit + self.turns.waited();
+            let limit = self.late();
             let ends = self.leaves.map_or(limit, |leaves| leaves.min(limit));
             self.engine.output.until(ends);
             tokio::select! {
                 biased;
                 _ = stop.wait_for(|is_set| *is_set) => return Err(Ends::Stopped),
-                Some(told) = self.answers.recv() => self.answered(told).await?,
-                Some(ahead) = self.waits.recv() => {
-                    self.reads.events.tell(TurnEvent::ModelWait(ahead)).await?;
-                }
                 () = &mut held => return Err(Ends::Failed(Why::Model)),
-                Some((question, answer)) = self.reads.checks.next() => {
-                    self.reads.checked(&question, answer);
-                    self.says().await;
+                heard = hears(&mut self.reads, &mut self.model_said, &mut self.waits) => {
+                    self.hear(heard).await?;
                 }
                 line = self.engine.output.next() => {
                     let line = match line {
@@ -700,14 +833,67 @@ impl Talk {
                             return Err(Ends::Failed(Why::Model));
                         }
                     };
-                    if let Some(reply) = self.reads.line(&line, &self.calls, false).await? {
-                        return Ok(reply);
+                    if let Some(finished) = self.reads.line(&line, &self.calls, false).await? {
+                        return Ok(finished);
                     }
                     self.says().await;
                 }
                 _ = looks.tick() => self.reads.progress(self.calls.written()).await?,
             }
         }
+    }
+
+    /// Does what follows from something that was heard beside the engine. The word of the tools on all
+    /// of their work, if it was that.
+    async fn hear(&mut self, heard: Heard) -> Result<Option<Option<Object>>, Ends> {
+        let mut finished = None;
+        match heard {
+            Heard::Model(told) => {
+                let line = self.reads.answered(told).await?;
+                self.reads.says.extend(line);
+            }
+            Heard::Waits(ahead) => self.reads.events.tell(TurnEvent::ModelWait(ahead)).await?,
+            Heard::Check(question, answer) => self.reads.checked(&question, answer),
+            Heard::Judged(number, refused) => self.reads.judged(&number, refused).await?,
+            Heard::Watched(answer) => self.reads.beside.tools.watched(answer),
+            Heard::Tools(said) => finished = self.reads.tools_said(said).await?,
+        }
+        self.says().await;
+        Ok(finished)
+    }
+
+    /// The reply, with what the tools beside the engine say of their work.
+    async fn told(&mut self, mut finished: Finished) -> Result<Replied, Ends> {
+        if !self.reads.asks_the_tools(&mut finished).await {
+            return self.reads.replied(finished, None).await;
+        }
+        let turns = self.turns.clone();
+        let (began, waited) = (Instant::now(), turns.waited());
+        let held = turns.is_held_too_long();
+        tokio::pin!(held);
+        let mut looks = tokio::time::interval(LOOKS);
+        let mut stop = self.stop.clone();
+        let said = loop {
+            tokio::select! {
+                biased;
+                _ = stop.wait_for(|is_set| *is_set) => return Err(Ends::Stopped),
+                () = &mut held => return Err(Ends::Failed(Why::Model)),
+                heard = hears(&mut self.reads, &mut self.model_said, &mut self.waits) => {
+                    if let Some(said) = self.hear(heard).await? {
+                        break said;
+                    }
+                }
+                _ = looks.tick() => {
+                    if began.elapsed() > FINISHES + turns.waited().saturating_sub(waited) {
+                        break None;
+                    }
+                }
+            }
+        };
+        if said.is_none() {
+            self.reads.nobody_knows(&mut finished);
+        }
+        self.reads.replied(finished, said).await
     }
 
     /// Sends what the line just read is answered with.
@@ -717,24 +903,31 @@ impl Talk {
         }
     }
 
-    async fn answered(&mut self, told: calls::Told) -> Result<(), Ends> {
-        let line = self.reads.answered(told).await?;
-        if let Some(line) = line {
-            self.write(&line).await;
-        }
-        Ok(())
-    }
-
     /// Has the engine end its commands, and takes what it says was done.
     async fn last_words(&mut self) {
+        self.reads.beside.tools.stop();
         let stop = json!({"type": "stop", "request": self.reads.request});
         self.engine.output.until(Instant::now() + LAST_WORDS);
         self.write(&stop).await;
         let words = async {
-            while let Ok(Some(line)) = self.engine.output.next().await {
-                let said = self.reads.line(&line, &self.calls, true).await;
-                if !matches!(said, Ok(None)) {
-                    return;
+            loop {
+                tokio::select! {
+                    biased;
+                    heard = hears(&mut self.reads, &mut self.model_said, &mut self.waits) => {
+                        if self.hear(heard).await.is_err() {
+                            return;
+                        }
+                    }
+                    line = self.engine.output.next() => {
+                        let Ok(Some(line)) = line else {
+                            return;
+                        };
+                        let said = self.reads.line(&line, &self.calls, true).await;
+                        if !matches!(said, Ok(None)) {
+                            return;
+                        }
+                        self.says().await;
+                    }
                 }
             }
         };

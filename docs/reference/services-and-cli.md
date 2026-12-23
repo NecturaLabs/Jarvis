@@ -54,9 +54,17 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `cli/doctor.py`
 
-**Owns.** `jarvisctl doctor`: every check and note; the program launcher and health step of `jarvisctl update`.
+**Owns.** The checks of `jarvisctl update`'s health step and its program launcher; `jarvisctl doctor` where the Rust program
+(`host-rs/ctl/src/doctor/`) does not start. The words of both are in `contracts/doctor.json`.
 
 **Must not.** Load the model or generate tokens.
+
+### `doctorfacts.py`
+
+**Owns.** What only Python can tell the Rust doctor, as one line of JSON: whether the wake word models load, how the plugins
+are, whether a model server on another computer answers, and the state of one here at an address that Rust cannot ask.
+
+**Must not.** Start anything, load another model or change a file.
 
 ### `cli/lifecycle.py`
 

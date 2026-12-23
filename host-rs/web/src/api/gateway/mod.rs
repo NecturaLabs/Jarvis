@@ -56,7 +56,7 @@ const SITES_UPDATE: &str = "/gateway/v1/sites/update";
 const SITES_DELETE: &str = "/gateway/v1/sites/delete";
 const SPOTIFY_ACTION: &str = "/gateway/v1/spotify/action";
 const NO_CALL: &str = "invalid_request";
-const TEXTS: Json = jarvis_contracts::TEXTS.at("gateway");
+pub(super) const TEXTS: Json = jarvis_contracts::TEXTS.at("gateway");
 
 /// Whether an account may use Jarvis from a computer now.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -169,7 +169,7 @@ pub(super) fn route(is_post: bool, path: &str) -> Option<Route> {
     }))
 }
 
-/// A computer's socket that is let in.
+/// A socket that is let in.
 pub enum Opened {
     Chat(chat::Chat),
     Voice(voice::Voice),
@@ -198,13 +198,16 @@ struct Guest {
 }
 
 impl Api {
-    /// Lets a computer have a socket, or says why not, or leaves it to the Python server. With the
-    /// account.
+    /// Lets a computer or the page have a socket, or says why not, or leaves it to the Python server.
+    /// With the account.
     pub async fn open(
         self: &Arc<Self>,
         wanted: &Wanted,
         request: String,
     ) -> (Result<Opened, Result<Said, Halt>>, String) {
+        if super::is_socket(&wanted.path) {
+            return self.open_for_page(wanted, request).await;
+        }
         let is_chat = wanted.path == CHAT;
         let call = wanted.call.as_ref();
         let Some(call) = call.filter(|_| !is_chat || self.model.is_some()) else {
@@ -225,18 +228,24 @@ impl Api {
             Ok(Ok(Err((said, account)))) => return (Err(Ok(said)), account),
             _ => return (Err(Err(Halt::HandOn)), String::new()),
         };
-        let guest = Guest {
-            api: Arc::clone(self),
-            bearer: call.bearer.clone(),
-            request,
-            account: account.clone(),
-            is_owner,
-        };
         let opened = if is_chat {
+            let guest = Guest {
+                api: Arc::clone(self),
+                bearer: call.bearer.clone(),
+                request,
+                account: account.clone(),
+                is_owner,
+            };
             guest.chat(call.abilities).map(Opened::Chat).map_err(Ok)
         } else {
-            let voice = guest.voice(&wanted.path, &call.query).await;
-            voice.map(Opened::Voice)
+            let speaker = voice::Speaker {
+                api: Arc::clone(self),
+                pass: voice::Pass::Computer(call.bearer.clone()),
+                request,
+                account: account.clone(),
+            };
+            let voice = speaker.voice(wanted.path == voice::WAKE_LISTEN, &call.query);
+            voice.await.map(Opened::Voice)
         };
         (opened, account)
     }

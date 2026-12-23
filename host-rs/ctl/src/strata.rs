@@ -70,6 +70,10 @@ impl Server {
         let (address, base) = match set.strip_prefix("http://") {
             Some(set) => {
                 let (address, base) = set.split_at(set.find('/')?);
+                let address = match address.strip_prefix("localhost") {
+                    Some(port) => format!("127.0.0.1{port}"),
+                    None => address.to_owned(),
+                };
                 (address.parse().ok()?, base)
             }
             None if set.is_empty() => {

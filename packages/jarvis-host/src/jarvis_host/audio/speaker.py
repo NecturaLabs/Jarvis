@@ -17,10 +17,11 @@ import time
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Final, Literal, Protocol
 
 import numpy as np
 
+from jarvis import contract
 from jarvis.logfiles import carrying
 from jarvis_host.audioerror import AudioError, AudioProgramStoppedError
 from jarvis_host.espeak import letter_a
@@ -70,26 +71,9 @@ if TYPE_CHECKING:
 KOKORO_PREFIX = "kokoro:"
 BLUETTS_PREFIX = "bluetts:"
 POCKETTTS_PREFIX = "pockettts:"
-BLUETTS_FILES: tuple[str, ...] = (
-    "duration_predictor_style.onnx",
-    "text_encoder.onnx",
-    "vector_estimator.int8.onnx",
-    "vocoder.onnx",
-    "stats.npz",
-    "uncond.npz",
-    "vocab.json",
-    "tts.json",
-    "renikud_int8.onnx",
-)
-POCKETTTS_FILES: tuple[str, ...] = (
-    "bundle.json",
-    "bos_before_voice.npy",
-    "tokenizer.model",
-    "text_conditioner.onnx",
-    "flow_lm_main_int8.onnx",
-    "flow_lm_flow.onnx",
-    "mimi_decoder.onnx",
-)
+_VOICE_FILES: Final[dict[str, list[str]]] = contract.models()["voices"]
+BLUETTS_FILES: Final[tuple[str, ...]] = tuple(_VOICE_FILES["bluetts"])
+POCKETTTS_FILES: Final[tuple[str, ...]] = tuple(_VOICE_FILES["pockettts"])
 BOOST_FRESH_S = 2.0  # how long one reading of whether other audio plays is used
 SPEECH_BOOST_DB = 3.0  # how much louder speech is while another program plays audio
 
@@ -104,7 +88,7 @@ def voice_files(
     """Return the files a voice setting needs (`kokoro:`, `bluetts:`, `pockettts:`, or Piper)."""
     if voice.startswith(KOKORO_PREFIX):
         base = data_dir / "voices" / "kokoro"
-        return [base / "kokoro-v1.0.onnx", base / "voices-v1.0.bin"]
+        return [base / file for file in _VOICE_FILES["kokoro"]]
     if voice.startswith(BLUETTS_PREFIX):
         base = data_dir / "voices" / "bluetts"
         name = voice.removeprefix(BLUETTS_PREFIX)

@@ -17,24 +17,16 @@ pub fn folder(values: &Map<String, Value>, home: &Path) -> String {
     }
 }
 
-/// Makes the folder if there is none, and says why it cannot be used. One that is there is never
-/// changed.
-pub fn trouble(folder: &Path) -> Option<String> {
-    fault(folder, true, real).map(|fault| said(&fault))
-}
-
-/// Why the folder cannot be used, without making one that is missing.
-pub fn problem(folder: &Path) -> Option<String> {
-    fault(folder, false, real).map(|fault| said(&fault))
-}
-
-fn said(fault: &Fault) -> String {
+/// Says why the folder cannot be used. With `create` one that is missing is made. One that is there
+/// is never changed.
+pub fn trouble(folder: &Path, create: bool) -> Option<String> {
+    let fault = fault(folder, create, real)?;
     let with = |name, value: String| of_workspace(fault.name(), &[(name, &value)]);
-    match fault {
+    Some(match &fault {
         Fault::Unread(error) | Fault::Unmade(error) => with("why", reason(error)),
         Fault::AboveOwner(folder) | Fault::AboveWrite(folder) => {
             with("folder", folder.display().to_string())
         }
         _ => of_workspace(fault.name(), &[]),
-    }
+    })
 }

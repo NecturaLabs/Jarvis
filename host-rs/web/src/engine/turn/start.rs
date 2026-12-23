@@ -128,6 +128,13 @@ impl Budgets {
     }
 }
 
+impl Budgets {
+    /// A budget of time, 0 when it is not set.
+    pub fn seconds(&self, name: &str) -> f64 {
+        self.0.get(name).and_then(Value::as_f64).unwrap_or(0.0)
+    }
+}
+
 /// How long the server waits for a request at most: its longest budget, and the time around it.
 pub fn longest_s(limits: &Limits) -> f64 {
     let budget = |of: &Object, name: &str| {
