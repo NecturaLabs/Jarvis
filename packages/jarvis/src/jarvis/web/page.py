@@ -914,7 +914,7 @@ def public_download(
     """
     try:
         return _public_file(url, limit, cancelled, refuse)
-    except httpx.HTTPError, ValueError:
+    except httpx.HTTPError, httpx.InvalidURL, ValueError:
         raise PageError("Download unavailable.") from None
 
 

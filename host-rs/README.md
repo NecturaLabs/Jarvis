@@ -49,7 +49,7 @@ Holds Jarvis Web's address in front of the Python server
 | `api/spotify.rs` | An account's Spotify: its sign-in from the page or a computer, and what a computer asks |
 | `api/gateway/trust.rs` | Which certificate a model server on another machine may show |
 | `api/gateway/calls.rs`, `messages.rs`, `model.rs` | A computer's model calls: the wait for a turn, what goes to the model server and what that cost |
-| `workspace/` | What is done to those files: lists and previews, changes, and downloads as they are or as a zip |
+| `workspace/` | What is done to those files: lists and previews, changes, downloads as they are or as a zip, and a file fetched from the web for a request (`fetch.rs`) |
 | `api/shared.rs`, `pages/` | Artifacts as visitors see them, their sign-in for that alone, and Markdown as safe HTML |
 | `store/` | The files of accounts: access list and sessions, computers, consent, usage, settings and chats |
 | `store/inside.rs` | The folders of a profile or workspace opened without following a link |
@@ -79,7 +79,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-web/src/client.rs`, `wire.rs` | HTTP/1.1 and HTTP/2, TLS, names and sockets |
 | `tools-web/src/proxy.rs` | The only way out of a download's sandbox: public addresses, a credential and one count of bytes |
 | `tools-web/src/body.rs` | A body up to its limit, decompressed |
-| `tools-web/src/page.rs` | One page or picture, a checked redirect at a time, and cookies |
+| `tools-web/src/page.rs` | One page, picture or file, a checked redirect at a time, and cookies |
 | `tools-web/src/search.rs`, `archive.rs` | SearXNG, and Reddit's archive with its pauses |
 | `tools-web/src/weather.rs`, `forecast.rs`, `places.rs`, `tools.rs` | Weather, clocks and regions, and their sentences |
 | `tools-spotify/src/lib.rs` | `Spotify::call`, one step of one operation, and what an account's calls share |

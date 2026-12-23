@@ -1,0 +1,2006 @@
+{
+  "hosts": {
+    "a.example": [
+      [
+        "93.184.215.14"
+      ]
+    ],
+    "www.a.example": [
+      [
+        "93.184.215.14"
+      ]
+    ],
+    "b.example": [
+      [
+        "93.184.215.14"
+      ]
+    ],
+    "c.example": [
+      [
+        "93.184.215.14"
+      ]
+    ],
+    "inside.example": [
+      [
+        "192.168.1.5"
+      ]
+    ],
+    "moves.example": [
+      [
+        "93.184.215.14"
+      ],
+      [
+        "10.0.0.7"
+      ]
+    ]
+  },
+  "cases": [
+    {
+      "about": "a file of any kind",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a page",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "page.html"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {
+            "Content-Type": "text/html"
+          },
+          "text": "<html>"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 6 bytes in Files at page.html.",
+        "files": {
+          "page.html": "<html>"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "an empty file",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": ""
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 0 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": ""
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "another good status",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 206,
+          "headers": {},
+          "text": "part"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": "part"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "in new folders",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "new/deep/bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at new/deep/bird.bin.",
+        "files": {
+          "new": null,
+          "new/deep": null,
+          "new/deep/bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "by the name the sandbox has for the workspace",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "/workspace/new/bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at /workspace/new/bird.bin.",
+        "files": {
+          "new": null,
+          "new/bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "three slashes before it",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "///workspace/new/bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at ///workspace/new/bird.bin.",
+        "files": {
+          "new": null,
+          "new/bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a hidden name",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": ".config/bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at .config/bird.bin.",
+        "files": {
+          ".config": null,
+          ".config/bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a name written twice with slashes",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "new//./bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at new//./bird.bin.",
+        "files": {
+          "new": null,
+          "new/bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "into the artifacts",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "artifacts/demo/bird.html"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at artifacts/demo/bird.html.",
+        "files": {
+          "artifacts": null,
+          "artifacts/demo": null,
+          "artifacts/demo/bird.html": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a compressed answer",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {
+            "Content-Encoding": "gzip"
+          },
+          "base64": "H4sIAAAAAAAC/0vKLEoBAA6uu6AEAAAA"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "broken compression",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {
+            "Content-Encoding": "gzip"
+          },
+          "text": "no gzip"
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "compression without its end",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {
+            "Content-Encoding": "gzip"
+          },
+          "base64": "H4sIAAAAAAAC/0vKLEoBAA=="
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "unknown compression",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {
+            "Content-Encoding": "br"
+          },
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "the largest file",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "repeat": 51200
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 52428800 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": 52428800
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "more than the largest",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "repeat": 51201
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a site that ends too early",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "raw": "HTTP/1.1 200 OK\r\nContent-Length: 90\r\n\r\nbird"
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a site that says nothing clear",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "raw": "hello\r\n\r\n"
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a body that takes too long",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789",
+          "every": [
+            10,
+            4
+          ]
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "status 204",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 204,
+          "headers": {},
+          "text": ""
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 0 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": ""
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "status 304",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 304,
+          "headers": {},
+          "text": ""
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "status 404",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 404,
+          "headers": {},
+          "text": "no"
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "status 500",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 500,
+          "headers": {},
+          "text": "no"
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a site that is not there",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "refuse": "refused"
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit."
+      }
+    },
+    {
+      "about": "an address within the network",
+      "words": "https://inside.example/a",
+      "args": {
+        "url": "https://inside.example/a",
+        "path": "bird.bin"
+      },
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit."
+      }
+    },
+    {
+      "about": "a name nobody knows",
+      "words": "https://nowhere.example/a",
+      "args": {
+        "url": "https://nowhere.example/a",
+        "path": "bird.bin"
+      },
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit."
+      }
+    },
+    {
+      "about": "a redirect on the site",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 302,
+          "headers": {
+            "Location": "/two",
+            "Set-Cookie": "a=b"
+          },
+          "text": ""
+        },
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin",
+          "a.example /two"
+        ]
+      }
+    },
+    {
+      "about": "a redirect to the site's other name",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 302,
+          "headers": {
+            "Location": "https://www.a.example/two"
+          },
+          "text": ""
+        },
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin",
+          "www.a.example /two"
+        ]
+      }
+    },
+    {
+      "about": "a redirect elsewhere",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 302,
+          "headers": {
+            "Location": "https://b.example/x"
+          },
+          "text": ""
+        },
+        {
+          "status": 302,
+          "headers": {
+            "Location": "https://b.example/y"
+          },
+          "text": ""
+        },
+        {
+          "status": 302,
+          "headers": {
+            "Location": "https://a.example/bird.bin"
+          },
+          "text": ""
+        },
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin",
+          "b.example /x",
+          "b.example /y",
+          "a.example /bird.bin"
+        ],
+        "met": [
+          "https://b.example/x"
+        ]
+      }
+    },
+    {
+      "about": "a redirect of another kind",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 300,
+          "headers": {
+            "Location": "https://b.example/x"
+          },
+          "text": ""
+        },
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin",
+          "b.example /x"
+        ],
+        "met": [
+          "https://b.example/x"
+        ]
+      }
+    },
+    {
+      "about": "a redirect to a closed site",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "closed": {
+        "https://b.example/x": "Not there."
+      },
+      "answers": [
+        {
+          "status": 302,
+          "headers": {
+            "Location": "https://b.example/x"
+          },
+          "text": ""
+        }
+      ],
+      "expect": {
+        "how": "refused",
+        "text": "Not there.",
+        "reason": "blocked",
+        "sent": [
+          "a.example /bird.bin"
+        ],
+        "met": [
+          "https://b.example/x"
+        ]
+      }
+    },
+    {
+      "about": "a redirect to a second site that is closed",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "closed": {
+        "https://c.example/x": "Not there."
+      },
+      "answers": [
+        {
+          "status": 302,
+          "headers": {
+            "Location": "https://b.example/x"
+          },
+          "text": ""
+        },
+        {
+          "status": 302,
+          "headers": {
+            "Location": "https://c.example/x"
+          },
+          "text": ""
+        }
+      ],
+      "expect": {
+        "how": "refused",
+        "text": "Not there.",
+        "reason": "blocked",
+        "sent": [
+          "a.example /bird.bin",
+          "b.example /x"
+        ],
+        "met": [
+          "https://b.example/x",
+          "https://c.example/x"
+        ]
+      }
+    },
+    {
+      "about": "a redirect into the network",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 302,
+          "headers": {
+            "Location": "https://inside.example/x"
+          },
+          "text": ""
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin"
+        ],
+        "met": [
+          "https://inside.example/x"
+        ]
+      }
+    },
+    {
+      "about": "a redirect to a name that moved there",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 302,
+          "headers": {
+            "Location": "https://moves.example/x"
+          },
+          "text": ""
+        },
+        {
+          "status": 302,
+          "headers": {
+            "Location": "https://moves.example/y",
+            "Connection": "close"
+          },
+          "text": ""
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin",
+          "moves.example /x"
+        ],
+        "met": [
+          "https://moves.example/x"
+        ]
+      }
+    },
+    {
+      "about": "a redirect to another kind of address",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 302,
+          "headers": {
+            "Location": "file:///etc/passwd"
+          },
+          "text": ""
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a redirect to half an address",
+      "words": "Keep http://a.example/bird.bin for me.",
+      "args": {
+        "url": "http://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 302,
+          "headers": {
+            "Location": "https:/x"
+          },
+          "text": ""
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a redirect to another port",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 302,
+          "headers": {
+            "Location": "https://a.example:8443/x"
+          },
+          "text": ""
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a redirect with a password",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 302,
+          "headers": {
+            "Location": "https://me:pw@a.example/x"
+          },
+          "text": ""
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a redirect without a place",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 302,
+          "headers": {},
+          "text": ""
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a redirect to where it is",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 302,
+          "headers": {
+            "Location": ""
+          },
+          "text": ""
+        },
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin",
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "five redirects",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 302,
+          "headers": {
+            "Location": "/0"
+          },
+          "text": ""
+        },
+        {
+          "status": 302,
+          "headers": {
+            "Location": "/1"
+          },
+          "text": ""
+        },
+        {
+          "status": 302,
+          "headers": {
+            "Location": "/2"
+          },
+          "text": ""
+        },
+        {
+          "status": 302,
+          "headers": {
+            "Location": "/3"
+          },
+          "text": ""
+        },
+        {
+          "status": 302,
+          "headers": {
+            "Location": "/4"
+          },
+          "text": ""
+        },
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin",
+          "a.example /0",
+          "a.example /1",
+          "a.example /2",
+          "a.example /3",
+          "a.example /4"
+        ]
+      }
+    },
+    {
+      "about": "six redirects",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 302,
+          "headers": {
+            "Location": "/0"
+          },
+          "text": ""
+        },
+        {
+          "status": 302,
+          "headers": {
+            "Location": "/1"
+          },
+          "text": ""
+        },
+        {
+          "status": 302,
+          "headers": {
+            "Location": "/2"
+          },
+          "text": ""
+        },
+        {
+          "status": 302,
+          "headers": {
+            "Location": "/3"
+          },
+          "text": ""
+        },
+        {
+          "status": 302,
+          "headers": {
+            "Location": "/4"
+          },
+          "text": ""
+        },
+        {
+          "status": 302,
+          "headers": {
+            "Location": "/5"
+          },
+          "text": ""
+        }
+      ],
+      "expect": {
+        "how": "failed",
+        "text": "Public download failed. Check the address and 50 MiB limit.",
+        "sent": [
+          "a.example /bird.bin",
+          "a.example /0",
+          "a.example /1",
+          "a.example /2",
+          "a.example /3",
+          "a.example /4"
+        ]
+      }
+    },
+    {
+      "about": "not asked by the user",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "asked": false,
+      "expect": {
+        "how": "refused",
+        "text": "Download requires a user request."
+      }
+    },
+    {
+      "about": "not asked, and a wrong path",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "../bird.bin"
+      },
+      "asked": false,
+      "expect": {
+        "how": "refused",
+        "text": "/bird.bin is outside the folders that may be written to.",
+        "is_data": true
+      }
+    },
+    {
+      "about": "an address the user did not write",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://b.example/x",
+        "path": "bird.bin"
+      },
+      "expect": {
+        "how": "refused",
+        "text": "Use a user-supplied URL or a search result number."
+      }
+    },
+    {
+      "about": "only the start of an address",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird",
+        "path": "bird.bin"
+      },
+      "expect": {
+        "how": "refused",
+        "text": "Use a user-supplied URL or a search result number."
+      }
+    },
+    {
+      "about": "an address within quotes",
+      "words": "See \"https://a.example/bird.bin\", please",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "an address with what the sentence puts after it",
+      "words": "Is it (https://a.example/bird.bin).?",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "an address that itself ends so",
+      "words": "Get https://a.example/bird.bin?!",
+      "args": {
+        "url": "https://a.example/bird.bin?!",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin?!"
+        ]
+      }
+    },
+    {
+      "about": "an address in capitals",
+      "words": "HTTPS://A.EXAMPLE/bird.bin",
+      "args": {
+        "url": "HTTPS://A.EXAMPLE/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a second address in the words",
+      "words": "Not http:// or https://b.example/x but <https://a.example/bird.bin>",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "two addresses in one word",
+      "words": "https://b.example/https://a.example/bird.bin",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "expect": {
+        "how": "refused",
+        "text": "Use a user-supplied URL or a search result number."
+      }
+    },
+    {
+      "about": "words in other letters",
+      "words": "שמור את https://a.example/bird.bin בבקשה",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a listed result",
+      "words": "Keep the second one.",
+      "args": {
+        "result": 2,
+        "path": "bird.bin"
+      },
+      "listed": {
+        "2": "https://a.example/bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a listed result with an empty address given",
+      "words": "Keep it.",
+      "args": {
+        "result": 2,
+        "url": null,
+        "path": "bird.bin"
+      },
+      "listed": {
+        "2": "https://a.example/bird.bin"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at bird.bin.",
+        "files": {
+          "bird.bin": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a result nobody listed",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "result": 5,
+        "path": "bird.bin"
+      },
+      "listed": {
+        "2": "https://a.example/bird.bin"
+      },
+      "expect": {
+        "how": "refused",
+        "text": "No matching search result."
+      }
+    },
+    {
+      "about": "a result and an address",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "result": 2,
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "listed": {
+        "2": "https://a.example/bird.bin"
+      },
+      "expect": {
+        "how": "refused",
+        "text": "Use a user-supplied URL or a search result number."
+      }
+    },
+    {
+      "about": "neither of them",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "path": "bird.bin"
+      },
+      "expect": {
+        "how": "refused",
+        "text": "Use a user-supplied URL or a search result number."
+      }
+    },
+    {
+      "about": "a file that is there",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "files": {
+        "bird.bin": "mine"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "uncertain",
+        "text": "The write could not be confirmed. Inspect the workspace before continuing.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a folder that is there",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "files": {
+        "bird.bin": null
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "uncertain",
+        "text": "The write could not be confirmed. Inspect the workspace before continuing.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "below a file",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "a/bird.bin"
+      },
+      "files": {
+        "a": "mine"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "uncertain",
+        "text": "The write could not be confirmed. Inspect the workspace before continuing.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "the workspace itself",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "/workspace"
+      },
+      "expect": {
+        "how": "failed",
+        "text": "/workspace is the workspace folder, not a file.",
+        "is_data": true
+      }
+    },
+    {
+      "about": "the folder above",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "../bird.bin"
+      },
+      "expect": {
+        "how": "refused",
+        "text": "/bird.bin is outside the folders that may be written to.",
+        "is_data": true
+      }
+    },
+    {
+      "about": "a way out and in",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "new/../bird.bin"
+      },
+      "expect": {
+        "how": "refused",
+        "text": "Use the exact workspace path without aliases, links or parent traversal.",
+        "reason": "target"
+      }
+    },
+    {
+      "about": "another folder",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "/etc/passwd"
+      },
+      "expect": {
+        "how": "refused",
+        "text": "/etc/passwd is outside the folders that may be written to.",
+        "is_data": true
+      }
+    },
+    {
+      "about": "home",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "~/bird.bin"
+      },
+      "expect": {
+        "how": "refused",
+        "text": "~/bird.bin is outside the folders that may be written to.",
+        "is_data": true
+      }
+    },
+    {
+      "about": "another home",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "~root/bird.bin"
+      },
+      "expect": {
+        "how": "refused",
+        "text": "~root/bird.bin is outside the folders that may be used.",
+        "is_data": true
+      }
+    },
+    {
+      "about": "the scratch folder",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": ".tmp/bird.bin"
+      },
+      "expect": {
+        "how": "refused",
+        "text": "/workspace/.tmp/bird.bin is internal scratch storage, so it cannot be written.",
+        "is_data": true
+      }
+    },
+    {
+      "about": "no name",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "  "
+      },
+      "expect": {
+        "how": "failed",
+        "text": "That is not a path.",
+        "is_data": true
+      }
+    },
+    {
+      "about": "a space before it",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": " bird.bin"
+      },
+      "expect": {
+        "how": "refused",
+        "text": "Use the exact workspace path without aliases, links or parent traversal.",
+        "reason": "target"
+      }
+    },
+    {
+      "about": "two slashes before it",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "//workspace/bird.bin"
+      },
+      "expect": {
+        "how": "refused",
+        "text": "Use the exact workspace path without aliases, links or parent traversal.",
+        "reason": "target"
+      }
+    },
+    {
+      "about": "letters that are put together otherwise",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "café.bin"
+      },
+      "expect": {
+        "how": "refused",
+        "text": "Use the exact workspace path without aliases, links or parent traversal.",
+        "reason": "target"
+      }
+    },
+    {
+      "about": "a name with an end of line",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "a\nb.bin"
+      },
+      "late": true,
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "refused",
+        "text": "The file could not be changed. Check its path, encoding, size and permissions.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "the disk's own folder",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "lost+found/a"
+      },
+      "late": true,
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "refused",
+        "text": "The file could not be changed. Check its path, encoding, size and permissions.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "the folder of the artifacts",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "artifacts"
+      },
+      "late": true,
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "refused",
+        "text": "The file could not be changed. Check its path, encoding, size and permissions.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a name with a slash that is none",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "a∕b"
+      },
+      "late": true,
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "refused",
+        "text": "The file could not be changed. Check its path, encoding, size and permissions.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a very long name",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+      },
+      "late": true,
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "refused",
+        "text": "The file could not be changed. Check its path, encoding, size and permissions.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "many folders",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d"
+      },
+      "late": true,
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "refused",
+        "text": "The file could not be changed. Check its path, encoding, size and permissions.",
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a name the user closed",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "keys/bird.key"
+      },
+      "deny": [
+        "*.KEY"
+      ],
+      "expect": {
+        "how": "refused",
+        "text": "/workspace/keys/bird.key looks private (keys, tokens or logins), so it was not written.",
+        "is_data": true
+      }
+    },
+    {
+      "about": "a folder the user closed",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "private/bird.bin"
+      },
+      "deny": [
+        "private"
+      ],
+      "expect": {
+        "how": "refused",
+        "text": "/workspace/private/bird.bin looks private (keys, tokens or logins), so it was not written.",
+        "is_data": true
+      }
+    },
+    {
+      "about": "a key's name in the user's own workspace",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": ".ssh/id_rsa"
+      },
+      "answers": [
+        {
+          "status": 200,
+          "headers": {},
+          "text": "bird"
+        }
+      ],
+      "expect": {
+        "how": "done",
+        "text": "Saved 4 bytes in Files at .ssh/id_rsa.",
+        "files": {
+          ".ssh": null,
+          ".ssh/id_rsa": "bird"
+        },
+        "sent": [
+          "a.example /bird.bin"
+        ]
+      }
+    },
+    {
+      "about": "a link to a file",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "files": {
+        "real.txt": "mine",
+        "bird.bin": {
+          "to": "/workspace/real.txt"
+        }
+      },
+      "expect": {
+        "how": "refused",
+        "text": "Use the exact workspace path without aliases, links or parent traversal.",
+        "reason": "target"
+      }
+    },
+    {
+      "about": "a link to nothing",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "bird.bin"
+      },
+      "files": {
+        "bird.bin": {
+          "to": "/workspace/none"
+        }
+      },
+      "expect": {
+        "how": "refused",
+        "text": "Use the exact workspace path without aliases, links or parent traversal.",
+        "reason": "target"
+      }
+    },
+    {
+      "about": "a link to a folder",
+      "words": "Keep https://a.example/bird.bin for me.",
+      "args": {
+        "url": "https://a.example/bird.bin",
+        "path": "l/bird.bin"
+      },
+      "files": {
+        "real/a": "mine",
+        "l": {
+          "to": "/workspace/real"
+        }
+      },
+      "expect": {
+        "how": "refused",
+        "text": "Use the exact workspace path without aliases, links or parent traversal.",
+        "reason": "target",
+        "files": {
+          "l": {
+            "to": "/workspace/real"
+          },
+          "real": null,
+          "real/a": "mine"
+        }
+      }
+    }
+  ]
+}

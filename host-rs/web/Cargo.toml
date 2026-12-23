@@ -40,6 +40,7 @@ jarvis-secrets = { path = "../../cli-rs/secrets" }
 jarvis-settings = { path = "../settings" }
 jarvis-system = { path = "../system" }
 jarvis-tools-memory = { path = "../tools-memory" }
+jarvis-tools-pc = { path = "../tools-pc" }
 jarvis-tools-processes = { path = "../tools-processes" }
 jarvis-tools-spotify = { path = "../tools-spotify" }
 jarvis-tools-web = { path = "../tools-web" }

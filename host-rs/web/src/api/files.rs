@@ -30,7 +30,7 @@ use crate::{
     runs::Editing,
     store::{clock, inside::Inside, usage::Way},
     workspace::{
-        self, LARGEST_PREVIEW, Wrong, change,
+        self, LARGEST_FILE, LARGEST_PREVIEW, Wrong, change,
         download::{self, Download, PIECE, WORKSPACE},
     },
 };
@@ -135,8 +135,6 @@ impl Words {
 }
 
 const TOO_LARGE: (u16, &str) = (413, text("upload_large"));
-/// The largest file a request may make.
-const LARGEST_UPLOAD: usize = 50 * 1024 * 1024;
 
 const SAVING: Words = Words {
     stale: (409, text("save_stale")),
@@ -585,7 +583,7 @@ impl Api {
         let Some((path, overwrite, content)) = fields else {
             return Ok(shown(asked, no(NO_SUCH_CONTENT)));
         };
-        if content.len() > LARGEST_UPLOAD {
+        if content.len() > LARGEST_FILE {
             return Ok(shown(asked, no(TOO_LARGE)));
         }
         let done = self.change_files(asked, profile, content.len(), &CREATING, None, |root| {
@@ -606,7 +604,7 @@ impl Api {
         let (Some(path), Some(content)) = (asked.words("path"), content(&asked.body)) else {
             return Ok(shown(asked, no(NO_SUCH_CONTENT)));
         };
-        if content.len() > LARGEST_UPLOAD {
+        if content.len() > LARGEST_FILE {
             return Ok(shown(asked, no(TOO_LARGE)));
         }
         let whole: String = path.nfc().collect();

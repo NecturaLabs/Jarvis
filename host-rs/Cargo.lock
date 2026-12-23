@@ -1486,6 +1486,7 @@ dependencies = [
  "jarvis-settings",
  "jarvis-system",
  "jarvis-tools-memory",
+ "jarvis-tools-pc",
  "jarvis-tools-processes",
  "jarvis-tools-spotify",
  "jarvis-tools-web",

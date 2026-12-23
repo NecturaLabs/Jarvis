@@ -1,10 +1,10 @@
-//! Fetching one page or picture: every redirect checked, a type that can be read, a size and a time.
+//! Fetching one page, picture or file: every redirect checked, a size and a time.
 
 use std::sync::{Mutex, PoisonError};
 
 use cookie_store::{CookieStore, RawCookie};
 use http::{HeaderMap, HeaderValue, StatusCode, header};
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, timeout, timeout_at};
 use url::Url;
 
 use crate::{
@@ -73,6 +73,15 @@ impl Failed {
             no_shared_tls: false,
         }
     }
+
+    fn status(status: StatusCode, address: String) -> Self {
+        Self {
+            words: say("page", "status", &[("status", status.as_str())]),
+            status: status.as_u16(),
+            address,
+            no_shared_tls: false,
+        }
+    }
 }
 
 /// Fetches `ask.address`, following a few redirects one checked step at a time.
@@ -96,60 +105,91 @@ async fn steps(
     gate: &dyn Gate,
 ) -> Result<Fetched, Failed> {
     let mut address = ask.address.to_owned();
+    let accept = if ask.picture {
+        PICTURES.join(",")
+    } else {
+        FACTS.accept.clone()
+    };
     for _ in 0..=FACTS.limits.redirects {
         let target = Target::read(&address).map_err(Failed::because)?;
-        let mut answer = request(client, cookies, &target, ask.picture).await?;
+        let mut answer = request(client, cookies, &target, &accept).await?;
         match answer.status {
             StatusCode::MOVED_PERMANENTLY
             | StatusCode::FOUND
             | StatusCode::SEE_OTHER
             | StatusCode::TEMPORARY_REDIRECT
             | StatusCode::PERMANENT_REDIRECT => {
-                let to = answer.header(header::LOCATION);
-                if to.is_empty() {
+                if answer.header(header::LOCATION).is_empty() {
                     return Err(Failed::because("nowhere"));
                 }
-                address = Some(to)
-                    .filter(|to| leads_somewhere(to))
-                    .and_then(|to| join(&address, &to))
-                    .ok_or_else(|| Failed::because("unread"))?;
-                Target::read(&address).map_err(Failed::because)?;
-                if !gate.may_open(&address).await {
-                    return Err(Failed {
-                        status: StatusCode::FORBIDDEN.as_u16(),
-                        address,
-                        ..Failed::because("refused_earlier")
-                    });
-                }
+                address = onward(&answer, &address, gate).await?;
             }
             StatusCode::OK => return read(&mut answer, address, &ask).await,
-            other => {
-                return Err(Failed {
-                    words: say("page", "status", &[("status", other.as_str())]),
-                    status: other.as_u16(),
-                    address,
-                    no_shared_tls: false,
-                });
-            }
+            other => return Err(Failed::status(other, address)),
         }
     }
     Err(Failed::because("redirects"))
+}
+
+/// Fetches a file of any type: the whole of it, or an error when it has more than `limit` bytes.
+///
+/// No cookie goes along, also none that a site on the way there set.
+pub async fn download(
+    client: &Client,
+    address: &str,
+    limit: usize,
+    gate: &dyn Gate,
+) -> Result<Vec<u8>, Failed> {
+    let mut address = address.to_owned();
+    for _ in 0..=FACTS.limits.redirects {
+        let target = Target::read(&address).map_err(Failed::because)?;
+        let mut answer = request(client, &Cookies::default(), &target, "*/*").await?;
+        if answer.status.is_redirection() && answer.headers.contains_key(header::LOCATION) {
+            address = onward(&answer, &address, gate).await?;
+            continue;
+        }
+        if !answer.status.is_success() {
+            return Err(Failed::status(answer.status, address));
+        }
+        let body = body::read(&mut answer, limit + 1);
+        let body = timeout(seconds(FACTS.limits.answer_s), body).await;
+        let body = body.map_err(|_| Failed::because("slow"))?;
+        return body
+            .map_err(|fault| unread(&fault))
+            .and_then(|body| match body.len() {
+                size if size > limit => Err(Failed::because("unread")),
+                _ => Ok(body),
+            });
+    }
+    Err(Failed::because("redirects"))
+}
+
+/// Where a redirect leads, if it may be opened.
+async fn onward(answer: &Answer, from: &str, gate: &dyn Gate) -> Result<String, Failed> {
+    let address = Some(answer.header(header::LOCATION))
+        .filter(|to| to.is_empty() || leads_somewhere(to))
+        .and_then(|to| join(from, &to))
+        .ok_or_else(|| Failed::because("unread"))?;
+    Target::read(&address).map_err(Failed::because)?;
+    if gate.may_open(&address).await {
+        return Ok(address);
+    }
+    Err(Failed {
+        status: StatusCode::FORBIDDEN.as_u16(),
+        address,
+        ..Failed::because("refused_earlier")
+    })
 }
 
 async fn request(
     client: &Client,
     cookies: &Cookies,
     target: &Target,
-    picture: bool,
+    accept: &str,
 ) -> Result<Answer, Failed> {
     let mut headers = HeaderMap::new();
-    let accept = if picture {
-        PICTURES.join(",")
-    } else {
-        FACTS.accept.clone()
-    };
     let from = Url::parse(&target.whole()).ok();
-    if let Ok(accept) = HeaderValue::from_str(&accept) {
+    if let Ok(accept) = HeaderValue::from_str(accept) {
         headers.insert(header::ACCEPT, accept);
     }
     if let Some(kept) = from.as_ref().and_then(|from| kept(cookies, from)) {
@@ -201,6 +241,14 @@ fn failed(trouble: &Trouble) -> Failed {
     failed
 }
 
+fn unread(fault: &Fault) -> Failed {
+    match fault {
+        Fault::Trouble(trouble) => failed(trouble),
+        Fault::UnknownCompression => Failed::because("compression"),
+        Fault::BrokenCompression => Failed::because("broken"),
+    }
+}
+
 async fn read(answer: &mut Answer, address: String, ask: &Ask<'_>) -> Result<Fetched, Failed> {
     let content_type = answer.header(header::CONTENT_TYPE);
     let start = content_type.split(';').next().unwrap_or_default();
@@ -217,11 +265,7 @@ async fn read(answer: &mut Answer, address: String, ask: &Ask<'_>) -> Result<Fet
     }
     let data = body::read(answer, ask.limit.min(LARGEST))
         .await
-        .map_err(|fault| match fault {
-            Fault::Trouble(trouble) => failed(&trouble),
-            Fault::UnknownCompression => Failed::because("compression"),
-            Fault::BrokenCompression => Failed::because("broken"),
-        })?;
+        .map_err(|fault| unread(&fault))?;
     if unnamed {
         kind = told_by_start(&data)
             .ok_or_else(|| Failed::because(other))?

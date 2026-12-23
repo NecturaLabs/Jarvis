@@ -1437,6 +1437,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- When a site sends a download in Jarvis Web on to an address that cannot be read, Jarvis says that the download failed.
 - Keys of GitLab, Hugging Face, npm, Google and Stripe are masked wherever Jarvis hides secrets.
 - A watch on a program that cannot be checked any more names the program instead of the screen.
 - A watch on a program ends when three looks in a row fail, not after any three. The same goes for a watch for a freeze
