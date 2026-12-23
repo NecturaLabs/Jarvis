@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import contract
 from jarvis.artifacts import (
-    CHANGED,
     MAX_ARTIFACT_BYTES,
+    SAID,
     artifact_extension,
     slugify,
     stamp,
@@ -344,7 +344,7 @@ class Edits:
         rel = str(path.relative_to(self.root))
         old = _content(path, rev)
         if stamp(old.decode("utf-8", "replace")) != args["built"]:
-            raise OperationRefusedError(CHANGED, category="stale")
+            raise OperationRefusedError(SAID["changed"], category="stale")
         workspaces.update_file(self.root, rel, args["content"].encode(), revision=rev)
         self.reads.pop(path, None)  # what was read is no longer there
         return Result(f"Changed {rel}.")

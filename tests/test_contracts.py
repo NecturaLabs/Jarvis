@@ -13,15 +13,15 @@ from typing import Any, get_args
 import messages
 import numpy as np
 import pytest
-from rust_reports import MadeReports
 
 import jarvis
 from jarvis import config, config_migrate, contract, model, operationdata, todos
-from jarvis.artifacts import ArtifactOps
 from jarvis_host import activity
+from jarvis_host.rustartifacts import ArtifactOps
 from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
+from jarvis_host.toolprogram import ToolProgram
 from jarvis_host.webchat import (
     artifact_store,
     artifact_view,
@@ -136,7 +136,9 @@ def test_the_client_catalog_agrees_with_the_shared_limits() -> None:
     status = tools["todo_write"]["todos"]["items"]["properties"]["status"]
     assert status["enum"] == list(choices["todo_status"])
     # The same as Jarvis Web's own tools: what a report is made from, and no HTML of the model's.
-    ours = {op.name: op for op in ArtifactOps.operations_for(Path("/none"), MadeReports())}
+    ours = {
+        op.name: op for op in ArtifactOps(Path("/none"), ToolProgram(Path("/none"))).operations()
+    }
     for name in ("artifact_create", "artifact_update"):
         assert tools[name] == ours[name].parameters["properties"]
     assert tools["artifact_create"]["kind"]["enum"] == list(choices["artifact_made"])

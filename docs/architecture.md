@@ -175,7 +175,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `transcript.py`, `rustsessions.py` | `Transcript`: each session in JSON Lines; `search_transcripts`. | Send it anywhere; read the session in progress back. |
 | `announce.py`, `statusbell.py` | What it says unasked; a ring when the status changes. | Notify the desktop; write to disk. |
 | `todos.py` | `todo_write`: the chat conversation's todo list. | Reach the agent or model. |
-| `artifacts.py`, `rustartifacts.py` | `artifact_*` tools: files under `artifacts/`. | Follow symlinks, write elsewhere or take model HTML. |
+| `artifacts.py`, `rustartifacts.py` | `artifact_*` tools, by `jarvis-tools`: files under `artifacts/`. | Follow symlinks, write elsewhere or take model HTML. |
 | `posixutil.py` | POSIX file flags, permissions and locks on every OS. | Drop POSIX security checks on Linux/macOS. |
 | `model.py` | `StrataModel`: the chat client, status, load, warm, unload. | Generate tokens for health; reach beyond Strata. |
 | `schedule.py`, `rustschedule.py` | `ScheduleOps`: reminders, scheduled requests. | Say or run a job; write a unit or cron line. |

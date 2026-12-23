@@ -443,7 +443,7 @@ jobs:
           uv run --no-sync pytest -q -p rust_plugins_plugin -m "not local" \
             tests/test_plugins.py tests/test_pluginsync_git.py
 
-      - name: The artifact tools' tests, by Python and by the program, which writes the reports of both
+      - name: The artifact tools' tests
         env:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
         run: uv run --no-sync pytest -q -m "not local" tests/test_artifact_reports.py tests/test_artifacts.py tests/test_artifact_tool_cases.py tests/test_rustartifacts.py

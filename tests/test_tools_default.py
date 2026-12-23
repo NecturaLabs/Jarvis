@@ -29,12 +29,13 @@ if TYPE_CHECKING:
 
 PROGRAM: Final = Path(os.environ.get("JARVIS_TOOLS_PROGRAM", "/nonexistent"))
 GROUPS: Final = (
-    *("pc", "desktop", "memory", "commands", "processes", "artifacts"),
+    *("pc", "desktop", "memory", "commands", "processes"),
     "schedule",
 )
 # What has no switch any more, and is the program's work in both.
 ALWAYS: Final = {
     *("calculate", "about_jarvis", "read_jarvis_file"),
+    *("artifact_made", "artifact_create", "artifact_list", "artifact_delete"),
     *("list_guides", "guides_prompt", "read_skill", "os_skill"),
 }
 # Of each switched group: calls that change nothing outside the test's own home.

@@ -20,14 +20,14 @@ import pytest
 import rust_reports
 
 from jarvis import files as locks
-from jarvis.artifacts import SAID, ArtifactOps, LocalArtifactBackend, stamp
+from jarvis.artifacts import SAID, stamp
 from jarvis.config import FilesConfig
 from jarvis.contract import FILES
 from jarvis.operations import OperationError, OperationRefusedError, Result
 from jarvis_host.pc.boundary import Boundary
 from jarvis_host.pc.files import FileOps
 from jarvis_host.pc.rustfiles import RustFiles
-from jarvis_host.rustartifacts import RustArtifacts
+from jarvis_host.rustartifacts import ArtifactOps
 from jarvis_host.webchat import edits, workspaces
 
 if TYPE_CHECKING:
@@ -84,13 +84,11 @@ def _second(file: Path, change: Callable[[], object]) -> str:
     return said[0]
 
 
-def _in_rust(workspace: Path) -> ArtifactOps:
+def _artifacts(workspace: Path) -> ArtifactOps:
+    if not rust_reports.PROGRAM:
+        pytest.skip("needs the program")
     program = rust_reports.Answering(Path(rust_reports.PROGRAM))
-    return RustArtifacts(workspace, rust_reports.reports(), program, rust_reports.MOST)
-
-
-def _in_python(workspace: Path) -> ArtifactOps:
-    return ArtifactOps(LocalArtifactBackend(workspace), rust_reports.reports())
+    return ArtifactOps(workspace, program, rust_reports.MOST)
 
 
 @pytest.fixture(params=rust_reports.both_sides())
@@ -106,9 +104,9 @@ def written(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[Path, FileO
     return file, RustFiles(boundary, program, max_chars=2000, part_chars=2000)
 
 
-@pytest.fixture(params=rust_reports.both_sides())
-def saved(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[Path, ArtifactOps]:
-    ops = (_in_rust if request.param == "rust" else _in_python)(tmp_path)
+@pytest.fixture
+def saved(tmp_path: Path) -> tuple[Path, ArtifactOps]:
+    ops = _artifacts(tmp_path)
     ops.create({**_NEW, "content": "old"})
     return tmp_path / NOTE, ops
 
@@ -152,17 +150,6 @@ def test_an_artifact_that_was_deleted_meanwhile_is_not_written_again(
     assert not list(file.parent.iterdir())
 
 
-def test_a_name_that_was_taken_meanwhile_is_not_written_over(tmp_path: Path) -> None:
-    # Rust gives a new file its name at once, and only when nothing has it.
-    ops = _in_python(tmp_path)
-    ops.create({**_NEW, "title": "b", "content": "x"})
-    file = tmp_path / NOTE
-    new = {**_NEW, "content": "mine"}
-    said = _meanwhile(file.parent, lambda: ops.create(new), lambda: file.write_text("another's"))
-    assert said == f"refused {SAID['changed']}"
-    assert file.read_text("utf-8") == "another's"
-
-
 @pytest.mark.parametrize("is_link", [True, False], ids=["link", "folder"])
 @of_each_change
 def test_nothing_is_changed_in_a_folder_put_there_meanwhile(
@@ -180,27 +167,12 @@ def test_nothing_is_changed_in_a_folder_put_there_meanwhile(
         else:
             other.rename(file.parent)
 
-    # Rust goes on in the folder that it has open, wherever that is now.
-    said = _meanwhile(file.parent, lambda: change(ops), swap)
-    assert said.startswith("refused ") or isinstance(ops, RustArtifacts)
+    # It goes on in the folder that it has open, wherever that is now.
+    _meanwhile(file.parent, lambda: change(ops), swap)
+
     assert [(path.name, path.read_text("utf-8")) for path in file.parent.iterdir()] == [
         (file.name, "old")
     ]
-
-
-def test_a_new_artifact_is_not_saved_through_a_link_put_there_meanwhile(tmp_path: Path) -> None:
-    ops = _in_python(tmp_path)
-    ops.create({**_NEW, "title": "b", "content": "x"})
-    folder, other = (tmp_path / NOTE).parent, tmp_path / "other"
-    other.mkdir()
-
-    def swap() -> None:
-        folder.rename(tmp_path / "away")
-        folder.symlink_to(other)
-
-    said = _meanwhile(folder, lambda: ops.create({**_NEW, "content": "mine"}), swap)
-    assert said == f"refused {SAID['folder_link']}"
-    assert not list(other.iterdir())
 
 
 @of_each_change
@@ -211,35 +183,6 @@ def test_nothing_is_changed_where_the_folder_was_deleted_meanwhile(
     said = _meanwhile(file.parent, lambda: change(ops), lambda: shutil.rmtree(file.parent))
     assert said == f"refused {SAID['changed']}"
     assert not file.parent.exists()
-
-
-def test_a_new_artifact_is_not_saved_where_its_folder_was_deleted_meanwhile(
-    tmp_path: Path,
-) -> None:
-    # Whoever makes the folder anew would not wait for this one, and one of two would be lost.
-    ops = _in_python(tmp_path)
-    folder = (tmp_path / NOTE).parent
-    folder.mkdir(parents=True)
-    said = _meanwhile(folder, lambda: ops.create({**_NEW, "content": "mine"}), folder.rmdir)
-    assert said == f"refused {SAID['changed']}"
-    assert not folder.exists()
-
-
-def test_a_change_waits_for_the_folder_that_is_there_after_the_wait(tmp_path: Path) -> None:
-    ops = _in_python(tmp_path)
-    folder = (tmp_path / NOTE).parent
-    folder.mkdir(parents=True)
-    with ThreadPoolExecutor(1) as pool, _held(folder) as before:
-        late = pool.submit(ops.create, {**_NEW, "content": "mine"})
-        assert not wait([late], 0.3).done
-        folder.rename(tmp_path / "away")
-        folder.mkdir()
-        with _held(folder) as now:
-            before.kill()
-            assert not wait([late], 0.4).done
-            now.kill()
-            late.result(10)
-    assert (tmp_path / NOTE).read_text("utf-8") == "mine"
 
 
 @of_each_change
@@ -261,7 +204,7 @@ def test_where_there_are_no_locks_changes_are_made_as_before(
         raise OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))
 
     monkeypatch.setattr(locks, "flock_exclusive", none)
-    ops = _in_python(tmp_path)
+    ops = _artifacts(tmp_path)
     ops.create({**_NEW, "content": "old"})
     ops.update({"path": NOTE, "content": "new"})
     assert (tmp_path / NOTE).read_text("utf-8") == "new"
@@ -279,12 +222,11 @@ def test_an_artifact_whose_folder_stays_held_is_left_alone(
     assert [path.name for path in file.parent.iterdir()] == ["a.md"]
 
 
-@pytest.mark.parametrize("side", rust_reports.both_sides())
-def test_two_first_artifacts_at_once_are_both_saved(tmp_path: Path, side: str) -> None:
-    # In Rust each of the two has a program of its own, as two conversations do.
+def test_two_first_artifacts_at_once_are_both_saved(tmp_path: Path) -> None:
+    # Each of the two has a program of its own, as two conversations do.
     for round_ in range(40):
         empty = tmp_path / str(round_)
-        made = [_in_rust(empty), _in_rust(empty)] if side == "rust" else [_in_python(empty)] * 2
+        made = [_artifacts(empty), _artifacts(empty)]
         for ops in made:
             ops.listed({})  # the program runs before the two begin
         start = threading.Barrier(2)
@@ -505,7 +447,7 @@ def test_what_a_change_on_the_page_tells_of_the_file_is_read_before_another_can_
 def test_a_chat_says_that_nothing_was_changed_in_a_folder_that_stays_held(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ops = _in_python(tmp_path)
+    ops = _artifacts(tmp_path)
     ops.create({**_NEW, "content": "old"})
     boundary = Boundary.of(FilesConfig(workspace=str(tmp_path)), tmp_path.parent)
     changes = edits.Edits(tmp_path, boundary)

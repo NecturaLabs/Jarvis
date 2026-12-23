@@ -717,14 +717,12 @@ def test_a_host_only_outside_text_named_stays_shut_after_a_restart_too(
     assert "refused: only a web page or other outside text named it" in last, last
 
 
-@pytest.mark.parametrize(
-    ("web", "side"), [("rust", "python"), ("rust", "rust"), ("python", "python")]
-)
+@pytest.mark.parametrize("web", ["rust", "python"])
 def test_a_report_is_made_changed_and_shown(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, web: Side, side: Side
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, web: Side
 ) -> None:
     require_tools()
-    tools = ToolsConfig(web=web, artifacts=side, spotify="python", program=str(TOOLS))
+    tools = ToolsConfig(web=web, spotify="python", program=str(TOOLS))
     sandbox, profile = engine_sandbox(tmp_path, monkeypatch, tools=tools), tmp_path / "profiles/p1"
     profile.mkdir(parents=True)
     workspace = sandbox.workspaces.mount("p1")
@@ -793,7 +791,6 @@ def _on_a_report(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     sections: list[dict[str, str]],
-    side: Side,
     *calls: dict[str, object],
 ) -> tuple[list[str], str, str]:
     """Make a report, then ask for `calls` in a request of their own.
@@ -801,7 +798,7 @@ def _on_a_report(
     Returns what the model was told, and the page before and after.
     """
     require_tools()
-    tools = ToolsConfig(web="rust", artifacts=side, spotify="python", program=str(TOOLS))
+    tools = ToolsConfig(web="rust", spotify="python", program=str(TOOLS))
     sandbox, profile = engine_sandbox(tmp_path, monkeypatch, tools=tools), tmp_path / "profiles/p1"
     profile.mkdir(parents=True)
     page = sandbox.workspaces.mount("p1") / REPORT
@@ -815,9 +812,8 @@ def _on_a_report(
     return told, before, page.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("side", ["python", "rust"])
 def test_a_report_shown_after_a_refusal_takes_the_same_change(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, side: Side
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     section = {"name": "Answer", "icon": "summary", "content": "High at noon."}
     change = {"path": REPORT, "status": "Checked"}
@@ -825,7 +821,6 @@ def test_a_report_shown_after_a_refusal_takes_the_same_change(
         tmp_path,
         monkeypatch,
         [section],
-        side,
         called("artifact_update", "early", **change),
         called("artifact_list", "show", path=REPORT),
         called("artifact_update", "again", **change),
@@ -836,9 +831,8 @@ def test_a_report_shown_after_a_refusal_takes_the_same_change(
     assert "Checked" in after
 
 
-@pytest.mark.parametrize("side", ["python", "rust"])
 def test_a_long_report_is_changed_only_where_it_was_shown_whole(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, side: Side
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     names = [f"Part {number}" for number in range(6)]
     sections = [
@@ -849,7 +843,6 @@ def test_a_long_report_is_changed_only_where_it_was_shown_whole(
         tmp_path,
         monkeypatch,
         sections,
-        side,
         called("artifact_list", "show", path=REPORT),
         called("artifact_update", "early", **change),
         called("artifact_list", "one", path=REPORT, section="Part 5"),

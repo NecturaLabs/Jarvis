@@ -33,13 +33,12 @@ from router_bench import (
     load_cases,
     parse_case,
 )
-from rust_reports import MadeReports
+from rust_reports import artifact_ops
 from test_agent import Clock, ScriptedModel
 from webchat_engine import PROGRAM, require_engine, require_sandbox
 
 from jarvis import config
 from jarvis.agent import Hooks
-from jarvis.artifacts import ArtifactOps
 from jarvis.model import ModelStatus, StrataModel
 from jarvis.operations import ArgumentError, OperationError
 from jarvis.policy import TRUSTED_ORIGINS, Origin
@@ -1834,10 +1833,12 @@ def test_the_artifact_stub_holds_what_the_cases_name_and_answers_as_the_real_too
     for path, text in router_bench.SAVED.items():
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text(text, encoding="utf-8")
-    ops = {op.name: op for op in ArtifactOps.operations_for(tmp_path, MadeReports())}
+    ops = {op.name: op for op in artifact_ops(tmp_path)}
     listed, stub = ops["artifact_list"], router_bench.STUBS["artifact_list"]
     for args in ({}, *({"category": name} for name in ("plans", "research", "notes", "code"))):
-        assert set(stub(args).text.splitlines()) == set(listed.run(args).text.splitlines())
+        # A page here holds only its fields, so the program does not take it for a report.
+        shown = stub(args).text.replace(".html (html,", ".html (code,")
+        assert set(shown.splitlines()) == set(listed.run(args).text.splitlines())
     for path in router_bench.SAVED:
         if not path.endswith(".html"):  # its page is built in Rust: tests/test_artifact_reports.py
             assert stub({"path": path}).text == listed.run({"path": path}).text

@@ -4019,7 +4019,9 @@ def test_doctor_treats_unconfigured_spotify_as_optional(
     cli.main(["doctor"])
     lines = _doctor_lines(capsys)
     assert any(line.startswith("note") and "Spotify" in line for line in lines)
-    assert not any(line.startswith("FAIL") and "Spotify" in line for line in lines)
+    # The program of the tools is needed for more than Spotify.
+    fails = [line for line in lines if line.startswith("FAIL") and "program for" not in line]
+    assert not any("Spotify" in line for line in fails)
 
 
 def test_setup_reports_failed_systemd_reload(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -4041,7 +4043,9 @@ def test_essential_doctor_does_not_require_spotify_login(
     cli.main(["doctor", "--essential", "--no-service"])
     lines = _doctor_lines(capsys)
     assert any(line.startswith("note") and "Spotify login" in line for line in lines)
-    assert not any(line.startswith("FAIL") and "Spotify" in line for line in lines)
+    # The program of the tools is needed for more than Spotify.
+    fails = [line for line in lines if line.startswith("FAIL") and "program for" not in line]
+    assert not any("Spotify" in line for line in fails)
 
 
 def _agent_answer(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:

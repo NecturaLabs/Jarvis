@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from rust_reports import PROGRAM, SIDE, artifact_ops, both_sides
+from rust_reports import artifact_ops
 
 from jarvis.operations import OperationError, OperationRefusedError, inert, request_scope
 
@@ -17,7 +17,6 @@ if TYPE_CHECKING:
 
 _FILE = Path("contracts/cases/artifact_tools.json")
 CASES: list[dict[str, Any]] = json.loads(_FILE.read_text(encoding="utf-8"))
-pytestmark = pytest.mark.skipif(not PROGRAM, reason="only the program writes the pages of these")
 
 
 def _lay(root: Path, tree: list[list[str]]) -> None:
@@ -51,12 +50,8 @@ def _done(ops: dict[str, Operation], step: dict[str, Any]) -> dict[str, Any]:
     return {"text": result.text, **({"note": result.note} if result.note else {})}
 
 
-@pytest.mark.parametrize("side", both_sides())
 @pytest.mark.parametrize("case", CASES, ids=[case["about"] for case in CASES])
-def test_the_tools_answer_as_the_cases_say(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: dict[str, Any], side: str
-) -> None:
-    monkeypatch.setitem(SIDE, "now", side)
+def test_the_tools_answer_as_the_cases_say(tmp_path: Path, case: dict[str, Any]) -> None:
     root = tmp_path / "workspace"
     root.mkdir()
     _lay(root, case.get("before", []))

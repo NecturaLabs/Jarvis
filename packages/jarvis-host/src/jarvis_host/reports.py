@@ -29,7 +29,7 @@ MISSING: Final = (
 )
 
 
-def _check_readable(args: dict[str, Any]) -> None:
+def check_readable(args: dict[str, Any]) -> None:
     """Refuse what the program could not read. Whoever sent it is told, not that nothing answers.
 
     Raises:
@@ -50,7 +50,7 @@ def _check(fields: dict[str, Any]) -> None:
     Raises:
         OperationError: they are no report.
     """
-    _check_readable(fields)
+    check_readable(fields)
     # Without spaces, as `host-rs/reports` measures them for the server in Rust.
     if len(json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode()) > LONGEST:
         raise OperationError(TOO_LONG)
@@ -102,7 +102,7 @@ class BuiltReports:
         return str(self._ask("report_update", {"page": page, "changes": changes})["page"])
 
     def _ask(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
-        _check_readable(args)
+        check_readable(args)
         try:
             said = self._program().call(name, args, session=SESSION, within=WITHIN_S)
         except TimeoutError:

@@ -4,10 +4,10 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from rust_reports import SIDE, artifact_ops, both_sides
+from rust_reports import artifact_ops
 
 from jarvis import config, contract
-from jarvis.artifacts import BUILT, NOT_BUILT, PAGE_REFUSED, UNSEEN, ArtifactOps
+from jarvis.artifacts import BUILT, NOT_BUILT, PAGE_REFUSED, SAID
 from jarvis.operations import (
     ArgumentError,
     OperationError,
@@ -21,7 +21,7 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis_host.app import files_boundary
-from jarvis_host.reports import MISSING, BuiltReports
+from jarvis_host.rustartifacts import ArtifactOps
 from jarvis_host.toolprogram import ToolProgram
 from jarvis_host.webchat.proof import Proof
 
@@ -45,16 +45,6 @@ REPORT: dict[str, Any] = {
     ],
     "sources": [{"text": "A page", "url": "https://example.com/a"}],
 }
-
-
-pytestmark = pytest.mark.usefixtures("side")
-
-
-@pytest.fixture(params=both_sides())
-def side(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
-    """Have Python do the operations, then Rust."""
-    monkeypatch.setitem(SIDE, "now", request.param)
-    return request.param
 
 
 def _turn(root: Path) -> Proof:
@@ -144,7 +134,9 @@ def test_a_report_is_changed_only_as_it_was_shown(tmp_path: Path) -> None:
     use = again()
     with pytest.raises(OperationRefusedError) as refused:
         use("artifact_update", path=PATH, status="x")
-    assert str(refused.value) == UNSEEN  # and nothing of the file, whose words are not Jarvis's
+    assert (
+        str(refused.value) == SAID["unseen"]
+    )  # and nothing of the file, whose words are not Jarvis's
     _shown(use)
     again()("artifact_create", **{**REPORT, "status": "Another chat's", "overwrite": True})
     with pytest.raises(OperationRefusedError, match="Not changed"):
@@ -392,14 +384,11 @@ def test_a_report_edited_by_hand_is_shown_as_its_text(use: Use, tmp_path: Path) 
 
 
 def test_without_the_program_there_is_no_page_and_the_model_is_told_so(tmp_path: Path) -> None:
-    missing = BuiltReports(lambda: ToolProgram(tmp_path / "none"))
-    use = _bound({op.name: op for op in ArtifactOps.operations_for(tmp_path, missing)})
-    with pytest.raises(OperationError) as failed:
+    ops = ArtifactOps(tmp_path, ToolProgram(tmp_path / "none")).operations()
+    use = _bound({op.name: op for op in ops})
+    with pytest.raises(OperationError, match="artifacts could not be opened"):
         use("artifact_create", **REPORT)
-    assert str(failed.value) == MISSING
     assert not list(tmp_path.rglob("*.html"))
-    use("artifact_create", title="Notes", category="notes", kind="markdown", content="# Notes")
-    assert (tmp_path / "artifacts/notes/notes.md").read_text() == "# Notes"
 
 
 def test_the_shared_list_names_what_can_be_made() -> None:

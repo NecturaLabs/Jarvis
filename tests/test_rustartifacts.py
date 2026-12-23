@@ -1,7 +1,7 @@
-"""The artifact tools with the Rust program behind them, and without it (ADR 0085).
+"""What the program is asked for the artifact tools, and what is said without its answer (ADR 0085).
 
-What the program itself does is in `test_artifact_tool_cases.py`, `test_artifacts.py` and
-`test_artifact_reports.py`, which run for both sides.
+What it does is in `test_artifact_tool_cases.py`, `test_artifacts.py` and
+`test_artifact_reports.py`.
 """
 
 import json
@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any, override
 
 import pytest
 import rust_reports
-from rust_reports import MadeReports
 
 from jarvis.config_tools import ToolsConfig
 from jarvis.operations import (
@@ -21,12 +20,10 @@ from jarvis.operations import (
     request_scope,
 )
 from jarvis_host import toolprogram
-from jarvis_host.rustartifacts import RustArtifacts, artifact_operations
+from jarvis_host.rustartifacts import ArtifactOps, artifact_operations
 from jarvis_host.toolprogram import ToolProgram
 
 if TYPE_CHECKING:
-    from jarvis.operations import Operation, Result
-
     type Answer = dict[str, Any] | TimeoutError | None
 
 NOTE: dict[str, Any] = {
@@ -61,22 +58,30 @@ class _Program(ToolProgram):
         return self.answer
 
 
-def _ops(root: Path, answer: Answer) -> tuple[RustArtifacts, _Program]:
+def _ops(root: Path, answer: Answer) -> tuple[ArtifactOps, _Program]:
     program = _Program(answer)
-    return RustArtifacts(root, MadeReports(), program, 5000), program
+    return ArtifactOps(root, program, 5000), program
 
 
-def test_python_does_it_when_there_is_no_program(tmp_path: Path) -> None:
-    ops, program = _ops(tmp_path, None)
-    assert ops.made(NOTE) == NOTE
-    assert "Saved" in ops.create(NOTE).text
-    assert "High" in ops.listed({"path": PATH}).text
-    assert PATH in ops.listed({}).text
-    assert "Updated" in ops.update({"path": PATH, "content": "x"}).text
-    assert "Deleted" in ops.delete({"path": PATH}).text
-    assert ops.create(ops.made(REPORT)).text
-    assert ops.changed({"path": PAGE, "status": "x"})["built"]
-    assert len(program.calls) == 9
+def test_nothing_is_done_without_the_program(tmp_path: Path) -> None:
+    ops, _ = _ops(tmp_path, None)
+    for asked in (
+        lambda: ops.made(NOTE),
+        lambda: ops.changed({"path": PAGE, "status": "x"}),
+        lambda: ops.listed({"path": PATH}),
+        lambda: ops.listed({}),
+    ):
+        with pytest.raises(OperationError, match="could not be opened"):
+            asked()
+    for write in (
+        lambda: ops.create(NOTE),
+        lambda: ops.update({"path": PATH, "content": "x"}),
+        lambda: ops.delete({"path": PATH}),
+    ):
+        with pytest.raises(OperationError) as failed:
+            write()
+        assert not isinstance(failed.value, UncertainOutcomeError)  # it was never asked
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("answer", [{}, TimeoutError()], ids=["ended", "hung"])
@@ -92,7 +97,8 @@ def test_a_write_without_an_answer_is_not_made_again(tmp_path: Path, answer: Ans
         with pytest.raises(UncertainOutcomeError):
             write()
     assert [path.name for path in (tmp_path / PATH).parent.iterdir()] == ["tides.md"]
-    assert ops.listed({"path": PATH}).text == "old"  # what only reads is done again
+    with pytest.raises(OperationError, match="could not be opened"):
+        ops.listed({"path": PATH})
 
 
 def test_what_the_model_writes_is_never_what_it_was_shown(tmp_path: Path) -> None:
@@ -136,9 +142,9 @@ def test_a_result_that_was_lost_was_not_shown(tmp_path: Path) -> None:
 @pytest.mark.skipif(not rust_reports.PROGRAM, reason="needs the program")
 def test_a_program_that_crashed_after_its_result_changes_nothing_of_it(tmp_path: Path) -> None:
     program = ToolProgram(Path(rust_reports.PROGRAM))
-    ops = RustArtifacts(tmp_path, rust_reports.reports(), program, 5000)
+    ops = ArtifactOps(tmp_path, program, 5000)
     ops.create(ops.made(REPORT))
-    later = RustArtifacts(tmp_path, rust_reports.reports(), program, 5000)
+    later = ArtifactOps(tmp_path, program, 5000)
     shown = later.listed({"path": PAGE})
     program.close()
     with pytest.raises(OperationNudgeError):  # a new one is started, and knows nothing else
@@ -149,20 +155,13 @@ def test_a_program_that_crashed_after_its_result_changes_nothing_of_it(tmp_path:
     assert later.changed({"path": PAGE, "status": "x"})["built"]
 
 
-def test_the_setting_chooses_the_side(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    program = _Program({"done": {"text": "From Rust.", "of_files": False}})
+def test_only_a_workspace_has_artifacts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    program = _Program({"done": {"text": "None yet.", "of_files": False}})
     monkeypatch.setattr(toolprogram, "shared", lambda _: program)
+    ops = {op.name: op for op in artifact_operations(ToolsConfig(), tmp_path, 5000)}
 
-    def says(side: str) -> str:
-        tools = ToolsConfig.model_validate({"artifacts": side})
-        ops: dict[str, Operation] = {
-            op.name: op for op in artifact_operations(tools, tmp_path, 5000)
-        }
-        with request_scope(foreign=False, words="x"):
-            listed: Result = ops["artifact_list"].run({})
-        return listed.text
+    with request_scope(foreign=False, words="x"):
+        assert ops["artifact_list"].run({}).text == "None yet."
 
-    assert says("rust") == "From Rust."
-    assert says("python") == "No saved artifacts."
-    assert artifact_operations(ToolsConfig(artifacts="rust"), None, 5000) == []
+    assert artifact_operations(ToolsConfig(), None, 5000) == []
     assert json.dumps(program.calls[0][1]) == "{}"

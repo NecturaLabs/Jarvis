@@ -16,13 +16,12 @@ from jarvis.config import FilesConfig
 from jarvis.failures import failure
 from jarvis.jsonutil import answered
 from jarvis.longterm.store import UnknownError
-from jarvis.operations import Result, UncertainOutcomeError, request_scope
+from jarvis.operations import OperationError, Result, UncertainOutcomeError, request_scope
 from jarvis_host.memoryprogram import ProgramStore
 from jarvis_host.pc.boundary import Boundary
 from jarvis_host.pc.rustfiles import RustFiles
 from jarvis_host.pc.rustprocesses import RustProcesses
-from jarvis_host.reports import BuiltReports
-from jarvis_host.rustartifacts import RustArtifacts
+from jarvis_host.rustartifacts import ArtifactOps
 from jarvis_host.rustmemory import RustMemoryOps
 from jarvis_host.rustnotes import RustNotesStore
 from jarvis_host.rustpersona import RustOwnerDetails, RustPersonaStore
@@ -58,7 +57,7 @@ class _Odd(ToolProgram):
     @override
     def call(self, name: str, args: dict[str, Any], **_given: Any) -> dict[str, Any] | None:
         if name in STEPS or args.get("step") == "prepare":
-            return None
+            return {"done": {}} if name == "artifact_made" else None  # no page to build
         self.changes.append(name)
         return self._answer
 
@@ -74,8 +73,8 @@ def _memory(root: Path, program: ToolProgram) -> RustMemoryOps:
     return RustMemoryOps(ProgramStore(file, program), program, file)
 
 
-def _artifacts(root: Path, program: ToolProgram) -> RustArtifacts:
-    return RustArtifacts(root, BuiltReports(lambda: program), program)
+def _artifacts(root: Path, program: ToolProgram) -> ArtifactOps:
+    return ArtifactOps(root, program)
 
 
 def _said(operations: Iterable[Operation], name: str, args: dict[str, Any]) -> Result:
@@ -160,7 +159,8 @@ def test_python_reads_when_such_an_answer_only_read(tmp_path: Path, odd: dict[st
     )
 
     assert "mine" in files.read_file({"path": "~/a.md"}).text
-    assert artifacts.listed({}).text == "No saved artifacts."
+    with pytest.raises(OperationError, match="could not be opened"):
+        artifacts.listed({})
     found = _said([sessions.operation(room=4000)], "search_transcripts", {"query": "boats"})
     assert found.ok, found.text
 

@@ -1,52 +1,90 @@
 """The artifact tools through the Rust program `jarvis-tools` (ADR 0085).
 
 The program builds, changes, shows, saves and deletes. It keeps nothing between two calls: what the
-model was shown of a file is kept here and sent along. Python keeps what each operation is (its
-schema, its spoken form), and all of it for when there is no program.
+model was shown of a file is kept here and sent along. Python keeps what each operation is: its
+schema and its spoken form.
 """
 
 from __future__ import annotations
 
+import itertools
 import time
-from dataclasses import replace
-from typing import TYPE_CHECKING, Any, Final, override
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import contract
-from jarvis.artifacts import MAX_SHOWN, ArtifactOps, LocalArtifactBackend, NotBuiltError
+from jarvis.artifacts import (
+    ARTIFACTS_DIR,
+    CATEGORIES,
+    MAX_ARTIFACT_BYTES,
+    MAX_SHOWN,
+    PATH_PATTERN,
+    SAID,
+    NotBuiltError,
+)
 from jarvis.jsonutil import answered
-from jarvis.operations import OperationError, OperationNudgeError, Result, UncertainOutcomeError
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    OperationNudgeError,
+    Result,
+    UncertainOutcomeError,
+    reached,
+)
 from jarvis.policy import Origin
-from jarvis_host.reports import BuiltReports
+from jarvis_host.reports import check_readable
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from jarvis.artifacts import Reports
     from jarvis.config_tools import ToolsConfig
-    from jarvis.operations import Operation
     from jarvis_host.toolprogram import ToolProgram
 
 SESSION: Final = "artifacts"  # the program keeps nothing between two calls
 WITHIN_S: Final = 30.0  # for a program that hangs: a call takes milliseconds
 
 
-class RustArtifacts(ArtifactOps):
-    """The artifact operations, done by the program and by Python where there is none."""
+@dataclass(slots=True)
+class Known:
+    """What the model got whole of one version: each a section ("": the rest) and its part.
 
-    def __init__(
-        self, workspace: Path, reports: Reports, program: ToolProgram, room: int = MAX_SHOWN
-    ) -> None:
-        """Use `program`; the rest is as for `ArtifactOps`."""
-        super().__init__(LocalArtifactBackend(workspace), reports, room)
+    Part 0 is all of them.
+    """
+
+    version: str
+    parts: set[tuple[str, int]] = field(default_factory=set[tuple[str, int]])
+
+    def has(self, name: str, count: int) -> bool:
+        """Whether the model got a section whole, which has `count` parts."""
+        numbers = range(1, count + 1)
+        return (name, 0) in self.parts or all((name, part) in self.parts for part in numbers)
+
+
+class ArtifactOps:
+    """The operations that create, change, list and delete workspace artifacts."""
+
+    def __init__(self, workspace: Path, program: ToolProgram, room: int = MAX_SHOWN) -> None:
+        """Have `program` do them in `workspace`; `room` is how many characters the model gets."""
+        super().__init__()
         self._program = program
         self._setting = {"workspace": str(workspace), "room": room}
+        self.seen: dict[str, Known] = {}
 
-    @override
+    def operations(self) -> list[Operation]:
+        """Return the four artifact operations."""
+        path = {"path": PATH_PATTERN}
+        categories = {"categories": [name for name in CATEGORIES if name != "html"]}
+        return [
+            Operation.of("artifact_create", self.create, categories, prepare=self.made),
+            Operation.of("artifact_update", self.update, path, prepare=self.changed),
+            Operation.of("artifact_list", self.listed, path),
+            Operation.of("artifact_delete", self.delete, path),
+        ]
+
     def made(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Return the arguments with the page of a report or plan as their content."""
         done = self._ask("artifact_made", args, _page)
-        if done is None:
-            return super().made(args)
         if "content" not in done:
             return args
         self.wrote(done["path"], done["version"], done["known"])
@@ -54,39 +92,65 @@ class RustArtifacts(ArtifactOps):
         kept = {name: value for name, value in args.items() if name not in given}
         return {**kept, "content": done["content"]}
 
-    @override
     def changed(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Return the arguments with the whole new page of a report or plan as their content."""
         done = self._ask("artifact_changed", args, _page)
-        if done is None:
-            return super().changed(args)
         if "content" not in done:
             return args
         rel = str(args["path"])
         self.wrote(rel, done["version"], done["known"])
         return {"path": rel, "content": done["content"], "built": done["built"]}
 
-    @override
+    def wrote(self, rel: str, version: str, known: set[str]) -> None:
+        """Note what the model knows of a page it wrote: what is new there, and what it had seen."""
+        self.seen[rel] = Known(version, {(name, 0) for name in known})
+
     def create(self, args: dict[str, Any]) -> Result:
-        done = self._ask("artifact_create", args, _written, writes=True)
-        return super().create(args) if done is None else done
+        """Save a new artifact."""
+        return self._ask("artifact_create", args, _written, writes=True)
 
-    @override
     def update(self, args: dict[str, Any]) -> Result:
-        done = self._ask("artifact_update", args, _written, writes=True)
-        return super().update(args) if done is None else done
+        """Put new text in the place of an artifact's."""
+        return self._ask("artifact_update", args, _written, writes=True)
 
-    @override
     def listed(self, args: dict[str, Any]) -> Result:
+        """List the artifacts, or show one."""
         if "path" not in args:
-            listed = self._ask("artifact_list", args, _listed)
-            return super().listed(args) if listed is None else listed
-        done = self._ask("artifact_list", args, _shown)
-        return super().listed(args) if done is None else self.told(str(args["path"]), *done)
+            return self._ask("artifact_list", args, _listed)
+        return self.told(str(args["path"]), *self._ask("artifact_list", args, _shown))
 
-    @override
     def delete(self, args: dict[str, Any]) -> Result:
-        done = self._ask("artifact_delete", args, _written, writes=True)
-        return super().delete(args) if done is None else done
+        """Delete one artifact."""
+        return self._ask("artifact_delete", args, _written, writes=True)
+
+    def told(
+        self,
+        rel: str,
+        version: str,
+        result: Result,
+        got: set[tuple[str, int]],
+        counts: dict[str, int],
+    ) -> Result:
+        """Return `result` so that the model knows what it `got`, once that has reached it.
+
+        `counts` is how many parts each section of this version has.
+        """
+
+        def delivered(body: str) -> bool:
+            if not reached(result, body):
+                return False
+            known = self.known(rel, version)
+            known.parts |= got
+            return all(itertools.starmap(known.has, counts.items()))
+
+        return replace(result, delivered=delivered)
+
+    def known(self, rel: str, version: str) -> Known:
+        """Return what the model got of this version, nothing when it saw only another."""
+        known = self.seen.get(rel)
+        if known is None or known.version != version:
+            known = self.seen[rel] = Known(version)
+        return known
 
     def _ask[T](
         self,
@@ -95,13 +159,16 @@ class RustArtifacts(ArtifactOps):
         made: Callable[[dict[str, Any]], T],
         *,
         writes: bool = False,
-    ) -> T | None:
-        """Return what `made` makes of what the program did, or None when Python must do it.
+    ) -> T:
+        """Return what `made` makes of what the program did.
 
         Raises:
-            UncertainOutcomeError: it ended or hung with a write, or said nothing that can be read:
-                the write may be done.
+            OperationError: the program refused it, or did not get to it. An `UncertainOutcomeError`
+                when it ended or hung with a write, which may be done.
         """
+        if isinstance(content := args.get("content"), str):
+            _check_size(content)
+        check_readable(args)
         # The program changes nothing after this, long before nobody waits for its answer any more.
         # The clock is the one that runs on while the program is stopped.
         until = time.clock_gettime(time.CLOCK_BOOTTIME) + WITHIN_S / 2
@@ -112,16 +179,27 @@ class RustArtifacts(ArtifactOps):
             said = self._program.call(name, args, session=SESSION, within=WITHIN_S, setting=setting)
         except TimeoutError:
             said = {}
-        if said is None:
-            return None
-        done = answered(said, made, _refusal)
-        if done is None and writes:
-            raise UncertainOutcomeError(contract.FILES["written"]["uncertain"])
-        return done  # without a write nothing was changed, so it is done again
+        done = answered(said, made, _refusal) if said is not None else None
+        if done is not None:
+            return done
+        if not writes:
+            raise OperationError(SAID["unopened"].format(path=args.get("path", ARTIFACTS_DIR)))
+        uncertain = contract.FILES["written"]["uncertain"]
+        raise OperationError(uncertain) if said is None else UncertainOutcomeError(uncertain)
+
+
+def _check_size(content: str) -> None:
+    """Refuse what is longer than an artifact may be, however much longer it is.
+
+    Raises:
+        OperationError: it is.
+    """
+    if len(content.encode()) > MAX_ARTIFACT_BYTES:
+        raise OperationError(SAID["size"].format(limit=MAX_ARTIFACT_BYTES // 1024))
 
 
 def _refusal(failed: dict[str, Any]) -> NotBuiltError | OperationError:
-    """Return what the program refused, as Python raises it."""
+    """Return what the program refused."""
     if failed["kind"] == "not_built":  # the page is somebody else's
         return NotBuiltError()
     if failed["kind"] == "incomplete":  # the model has to see something first
@@ -153,11 +231,10 @@ def _shown(
 
 
 def artifact_operations(tools: ToolsConfig, workspace: Path | None, room: int) -> list[Operation]:
-    """Return the artifact operations of a workspace as `[tools] artifacts` says."""
-    reports = BuiltReports.of(tools)
-    if workspace is None or tools.artifacts != "rust":
-        return ArtifactOps.operations_for(workspace, reports, room)
+    """Return the artifact operations of a workspace, none without one."""
+    if workspace is None:
+        return []
     from jarvis_host import toolprogram  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
 
     program = toolprogram.shared(toolprogram.chosen(tools))
-    return RustArtifacts(workspace, reports, program, room).operations()
+    return ArtifactOps(workspace, program, room).operations()

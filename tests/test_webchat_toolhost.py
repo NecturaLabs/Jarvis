@@ -20,7 +20,7 @@ from PIL import Image
 from test_web_browser import FakeAgentBrowser, FakeProxy, Timers
 from test_web_browser import Page as ShownPage
 
-from jarvis import artifacts, config, contract, paths
+from jarvis import config, contract, paths
 from jarvis.audit import AuditLog
 from jarvis.operations import (
     Operation,
@@ -659,15 +659,15 @@ def test_the_rust_program_does_what_the_settings_give_it_where_the_sandbox_has_i
     there = tmp_path / "jarvis-tools"
     there.touch()
     monkeypatch.setattr(toolhost, "TOOL_PROGRAM", str(there))
-    for given, web, saved in (
-        (["web"], "rust", "python"),
-        (["web", "artifacts", "spotify"], "rust", "rust"),
-        ([], "python", "python"),
-        (None, "python", "python"),
+    for given, web in (
+        (["web"], "rust"),
+        (["web", "spotify"], "rust"),
+        ([], "python"),
+        (None, "python"),
     ):
         tools = toolhost.program(given)
         assert tools is not None
-        assert (tools.web, tools.artifacts) == (web, saved)
+        assert tools.web == web
         assert (tools.spotify, tools.program) == ("python", str(there))
 
 
@@ -692,23 +692,7 @@ def test_added_words_and_a_stop_reach_the_tools(serve: Callable[..., Host]) -> N
     host.send(stop=True)
 
 
-def test_an_artifact_is_not_changed_after_the_engine_cut_what_was_shown(
-    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    host = serve()
-    host.next("ready")
-    path = "artifacts/notes/tides.md"
-    file = host.root / path
-    file.parent.mkdir(parents=True)
-    file.write_text("High at noon\n" * 2000)
-    monkeypatch.setattr(artifacts.ArtifactOps, "_fits", lambda *_: True)  # as if it were short
-
-    host.call("artifact_list", path=path)
-    late = host.call("artifact_delete", path=path)
-    assert (late["ok"], late["retry"]) == (False, True), late
-    assert file.exists()
-
-
+@pytest.mark.skipif(not toolprogram.BUILT.is_file(), reason="needs the built jarvis-tools")
 def test_an_artifact_is_changed_and_deleted_once_it_was_shown(serve: Callable[..., Host]) -> None:
     host = serve()
     host.next("ready")
@@ -924,6 +908,7 @@ def test_videos_are_offered_only_where_the_server_watches_them(
     assert ("watch_video" in names) is watched
 
 
+@pytest.mark.skipif(not toolprogram.BUILT.is_file(), reason="needs the built jarvis-tools")
 def test_a_download_of_the_server_counts_as_one_of_a_tool_here(serve: Callable[..., Host]) -> None:
     def notes(*fetched: tuple[str, str]) -> list[str]:
         for path, how in fetched:

@@ -105,6 +105,7 @@ class _Skills:
         folder: Path | None = None, *, extra: tuple[Skill, ...] = ()
     ) -> tuple[Skill, ...]:
         """Return every guide on this PC, with the plugins' of a `plugins.load`."""
+        _program()  # without which nothing was loaded by it
         places = _LOADED[extra] if extra else _EMPTY
         own = _skills.owner_folder() if folder is None else folder
         return read(replace(places, own=own)).desktop

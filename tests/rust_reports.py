@@ -14,10 +14,10 @@ from typing import TYPE_CHECKING, Any, override
 import pytest
 
 from jarvis import contract
-from jarvis.artifacts import ArtifactOps, NotBuiltError
+from jarvis.artifacts import NotBuiltError
 from jarvis.operations import OperationError
 from jarvis_host.reports import BuiltReports
-from jarvis_host.rustartifacts import RustArtifacts
+from jarvis_host.rustartifacts import ArtifactOps
 from jarvis_host.toolprogram import LONGEST_LINE, ToolProgram
 
 if TYPE_CHECKING:
@@ -27,7 +27,6 @@ if TYPE_CHECKING:
 PROGRAM = os.environ.get("JARVIS_TOOLS_PROGRAM", "")
 MOST: int = contract.LIMITS["report"]["all_bytes"]
 _START = "<!doctype html>"
-SIDE = {"now": "python"}
 
 
 def _name(name: str) -> str:
@@ -90,7 +89,7 @@ def reports() -> Reports:
 
 
 class Answering(ToolProgram):
-    """The Rust program, which has to answer every call: Python would do it otherwise."""
+    """The program, which has to answer every call."""
 
     answered = 0
 
@@ -98,7 +97,7 @@ class Answering(ToolProgram):
     def call(self, name: str, args: dict[str, Any], **given: Any) -> dict[str, Any] | None:
         said = super().call(name, args, **given)
         if not said and len(json.dumps(args)) > LONGEST_LINE:
-            return said  # more than is ever sent: Python says that it is too long
+            return said  # more than is ever sent
         if not said:
             pytest.fail(f"{name} went unanswered")
         type(self).answered += 1
@@ -110,14 +109,14 @@ def both_sides() -> list[str]:
     return ["python", "rust"] if PROGRAM else ["python"]
 
 
-def artifact_ops(workspace: Path, room: int = MOST, side: str = "") -> list[Operation]:
+def artifact_ops(workspace: Path, room: int = MOST) -> list[Operation]:
     """Return the artifact operations of `workspace`, for results of at most `room` characters.
 
-    `side` does them, else the one that a test chose in `SIDE`.
+    Without the program the test is skipped.
     """
-    if (side or SIDE["now"]) == "rust":
-        return RustArtifacts(workspace, reports(), Answering(Path(PROGRAM)), room).operations()
-    return ArtifactOps.operations_for(workspace, reports(), room)
+    if not PROGRAM:
+        pytest.skip("needs the program")
+    return ArtifactOps(workspace, Answering(Path(PROGRAM)), room).operations()
 
 
 def forged(page: str, shown: str) -> str:
