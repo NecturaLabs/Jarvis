@@ -16,10 +16,12 @@ from jarvis_host.webchat.steps import StepTrace
 MAX_STATE = 32_768
 MAX_URL = 2_048
 MAX_POST_HEAD = 200
+MAX_GIVEN = 120  # addresses given in a chat that are kept with it, as digests
 _MAX_DIMENSION = 100_000
 _MAX_NUMBER = 2**53 - 1
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 _HOST = re.compile(r"[A-Za-z0-9.:-]{1,253}")
+_GIVEN = re.compile(r"[a-f0-9]{32}")
 _POST_ID = re.compile(r"[a-z0-9]{1,12}")
 _IMAGE_ID = re.compile(r"img_([1-9][0-9]{0,9})")
 _Number = Annotated[int, Field(ge=1, le=_MAX_NUMBER)]
@@ -91,6 +93,7 @@ class _Snapshot(BaseModel):
     )
     image_number: Annotated[int, Field(ge=0, le=_MAX_NUMBER)] = 0
     images: Annotated[list[_ImageEntry], Field(max_length=REMEMBERED)] = Field(default_factory=list)
+    given: Annotated[list[str], Field(max_length=MAX_GIVEN)] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _validate_links(self) -> Self:
@@ -100,8 +103,10 @@ class _Snapshot(BaseModel):
         ):
             msg = "Invalid search result."
             raise ValueError(msg)
-        if any(not _SHA256.fullmatch(value) for value in self.owner_hashes) or any(
-            not _HOST.fullmatch(value) for value in self.blocked
+        if (
+            any(not _SHA256.fullmatch(value) for value in self.owner_hashes)
+            or any(not _HOST.fullmatch(value) for value in self.blocked)
+            or any(not _GIVEN.fullmatch(value) for value in self.given)
         ):
             msg = "Invalid remembered address."
             raise ValueError(msg)
@@ -191,6 +196,7 @@ def restore_web_state(raw: str) -> Found:
         found.listed.last = state.last
         found.listed.items.update(state.results)
         found.urls.extend(dict.fromkeys(url for _, url in state.results))
+        found.given.restore(state.given)
         found.blocked.extend(state.blocked)
         found.unreadable.extend(state.unreadable)
         found.listed_posts.last = state.post_last
@@ -248,6 +254,7 @@ def snapshot_web_state(found: Found) -> str:
             and int(matched[1]) <= image_number
             and _web_url(hit.image_url)
         ][-REMEMBERED:]
+        given = found.given.newest(MAX_GIVEN)
     while True:
         kept_posts = {post_id for _, post_id in posts}
         post_heads = [
@@ -265,6 +272,7 @@ def snapshot_web_state(found: Found) -> str:
             post_heads=post_heads,
             image_number=image_number,
             images=images,
+            given=given,
         ).model_dump_json()
         if len(state.encode()) <= MAX_STATE:
             return state
@@ -272,5 +280,7 @@ def snapshot_web_state(found: Found) -> str:
             images.pop(0)
         elif posts:
             posts.pop(0)
+        elif given:
+            given.pop(0)
         else:
             results.pop(0)

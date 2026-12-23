@@ -247,7 +247,8 @@ def one_line(text: str, most: int = MAX_TEXT) -> str:
     return line
 
 
-def _luhn(digits: str) -> bool:
+def luhn(digits: str) -> bool:
+    """Whether digits pass the checksum of a card number."""
     total = 0
     for place, digit in enumerate(reversed(digits)):
         value = int(digit) * (2 if place % 2 else 1)
@@ -268,7 +269,7 @@ def looks_secret(text: str) -> str:
         if any(c.isdigit() for c in run) and any(c.isalpha() for c in run):
             return "it holds a long key or code"
     for run in _CARD.findall(text):
-        if _luhn(re.sub(r"\D", "", run)):
+        if luhn(re.sub(r"\D", "", run)):
             return "it holds a card number"
     return ""
 

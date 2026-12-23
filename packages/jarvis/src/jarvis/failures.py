@@ -26,8 +26,13 @@ MAX_AUDIT_TEXT = 300  # characters the audit log keeps of a reason, an error or 
 
 
 def audit_args(op: Operation | None, args: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the arguments as the audit log keeps them: an operation's `hashed` ones as digests."""
-    return with_digests(args, op.hashed if op is not None else ())
+    """Return the arguments as the audit log keeps them.
+
+    An operation's `hashed` ones are digests, and so are those it has `withheld` of this call.
+    """
+    if op is None:
+        return with_digests(args, ())
+    return with_digests(args, {*op.hashed, *(op.withheld(args) if op.withheld else ())})
 
 
 def with_digests(args: Mapping[str, Any], hashed: Collection[str]) -> dict[str, Any]:

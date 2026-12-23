@@ -17,7 +17,7 @@ from jarvis.policy import Origin
 from jarvis.toolgroups import CORE, CORE_NAME, GROUPS, ToolGroup
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Generator, Iterable
+    from collections.abc import Callable, Collection, Generator, Iterable, Mapping
     from fractions import Fraction
 
     from jarvis.pictures import Picture
@@ -619,7 +619,8 @@ class Operation:
     current" binds the exact target the audit log records.
     `shortcuts` are the phrasings that mean this operation without the model's help.
     `hashed` names the arguments the audit log keeps only as a SHA-256 and a length, never as
-    text. `verbatim` names the string arguments kept exactly as written, not trimmed: file text,
+    text. `withheld` names more of them for one call: an address with a secret in it. `verbatim`
+    names the string arguments kept exactly as written, not trimmed: file text,
     whose leading spaces and line breaks matter. With `audit_text=False` the audit log keeps a
     result's text only as a SHA-256 and a length (a shell command's output can hold anything the
     owner's user can read).
@@ -675,6 +676,7 @@ class Operation:
     prepare: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     shortcuts: tuple[Shortcut, ...] = ()
     hashed: frozenset[str] = frozenset()
+    withheld: Callable[[Mapping[str, Any]], Collection[str]] | None = None
     verbatim: frozenset[str] = frozenset()
     clamped: frozenset[str] = frozenset()
     audit_text: bool = True

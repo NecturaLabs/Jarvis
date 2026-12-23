@@ -70,7 +70,7 @@ from jarvis_host.web.found import (
     one_site,
 )
 from jarvis_host.web.openmeteo import OpenMeteo, Place, WeatherUnavailableError
-from jarvis_host.web.outgoing import after_outside, check_place, refusal
+from jarvis_host.web.outgoing import Addresses, after_outside, check_place, refusal
 from jarvis_host.web.passages import best
 from jarvis_host.web.regions import also_meant, find_region, kind_of
 from jarvis_host.web.searxng import Hit, Searched, SearchUnavailableError, Searxng
@@ -313,6 +313,8 @@ class WebOps:
         self._deepens = spoken or deepens
         self._owner = owner or (lambda: config.owner)
         self._memories = memories or (lambda _query: [])
+        self.addresses = Addresses(self._found, self._mine, self._memories)
+        self.knows_given = True  # whether this conversation is the one the user is in
         # Where the channel offers the browser, what reads a page a plain read could not (#164).
         self.browse: Callable[[str], Page] | None = None
 
@@ -320,6 +322,7 @@ class WebOps:
         """Forget every address, post and picture earlier searches returned, and sites' cookies."""
         with self._found.lock:
             self._found.urls.clear()
+            self._found.given.clear()
             self._found.posts.clear()
             self._found.listed.clear()
             self._found.listed_posts.clear()
@@ -716,6 +719,11 @@ class WebOps:
 
     # --- web --------------------------------------------------------------------------------
 
+    def _mine(self) -> tuple[str, str, str]:
+        """Return the owner's details as they are set now."""
+        owner = self._owner()
+        return owner.name, owner.birthday, owner.about
+
     def _may_send(self, query: str) -> None:
         """Refuse a query the search engines may not be sent (`jarvis_host.web.outgoing`).
 
@@ -727,10 +735,9 @@ class WebOps:
                 kept memory after outside text.
         """
         request = current_request()
-        owner = self._owner()
         why = refusal(
             query,
-            mine=(owner.name, owner.birthday, owner.about),
+            mine=self._mine(),
             outside=(outside := after_outside()),
             kept=self._memories(query) if outside else (),
             said=request.words if request is not None else "",
@@ -765,8 +772,11 @@ class WebOps:
         query = str(args["query"])
         reading = min(max(int(args.get("read", self._research.read_first)), 0), MAX_READ)
         self._may_send(query)
+        conversation = self._found.conversation
         searched = self._searched(query, int(args.get("count", self._research.results)))
         hits = searched.hits
+        told = (part for hit in hits for part in (hit.url, hit.title, hit.snippet))
+        self._found.take(conversation, *told, *searched.answers)
         answers = "".join(f"\nDirect answer: {answer}" for answer in searched.answers)
         if not hits:
             if answers:
@@ -788,6 +798,7 @@ class WebOps:
         if not reading:
             return Result(listing, Origin.WEB, note=self._with_times("", listing))
         read, cut = self._read_first(hits, first, query, reading, len(listing))
+        self._found.take(conversation, read)
         text = f"{listing}\n{read}"
         note = self._with_times(PASSAGES_NOTE if cut else "", text)
         return Result(text, Origin.WEB, note=note)
@@ -850,13 +861,19 @@ class WebOps:
     def admit(self, url: str) -> str:
         """Return the address to open for `url`, and remember it for follow-ups.
 
-        Reuse known spellings. Fetchers enforce network access independently.
+        Reuse known spellings. Fetchers enforce network access independently. An address the model
+        put together is refused when it holds a secret, or private details after outside text
+        (`Addresses.check`).
         """
+        if self.knows_given:
+            self.addresses.check(url)
         if self.check_sources:
             self._found.admit(url)
         known = self._remembered(url)
         if known is None and is_one_word(url):  # a clean one is never given back as an unclean one
             self._remember(self._found.urls, url)
+        if known and known != url and self.knows_given and self.addresses.why(known):
+            return url  # what was private in it then may not leave now
         return known or url
 
     def _remembered(self, url: str) -> str | None:
@@ -894,6 +911,7 @@ class WebOps:
             # Reddit refuses to serve pages to Jarvis; the archive has the thread.
             self._remember(self._found.posts, thread[0])
             return self.reddit_read({"post_id": thread[0]})
+        conversation = self._found.conversation
         try:
             page = self._page(url)
         except NotSentError as exc:
@@ -918,6 +936,7 @@ class WebOps:
             own = self._listing_of(url, args.get("result"))
         text, note = self._passages(page.text, str(args.get("find") or "").strip(), own)
         shown = cut_inert(text, self._research.page_chars)
+        self._found.take(conversation, page.title, text[: self._research.page_chars])
         return Result(f"{head}\n{shown}", Origin.WEB, note=self._with_times(note, shown))
 
     def _passages(self, text: str, find: str, own: Listing | None) -> tuple[str, str]:
@@ -1012,6 +1031,7 @@ class WebOps:
         """
         query = str(args["query"])
         self._may_send(query)
+        conversation = self._found.conversation
         try:
             found = self._search.images(query, limit=int(args.get("count", self._research.results)))
         except SearchUnavailableError as exc:
@@ -1021,6 +1041,8 @@ class WebOps:
         found = [hit for hit in found if not self._refused(hit.image_url)]
         if not found:
             return Result("The search found no pictures.")
+        for hit in found:
+            self._found.take(conversation, hit.title, hit.page_url, hit.image_url)
         lines: list[str] = []
         for number, hit in enumerate(found, 1):
             host = urlsplit(hit.page_url or hit.image_url).hostname
@@ -1068,6 +1090,7 @@ class WebOps:
             widened = f"{subreddit!r} is not a subreddit name, so all of Reddit was searched. "
             query, subreddit = f"{query} {words}".strip(), ""
         count = int(args.get("count", self._research.results))
+        conversation = self._found.conversation
         site = f"reddit.com/r/{subreddit}" if subreddit else "reddit.com"
         found: list[tuple[str, str, Hit]] = []
         for hit in self._hits(query, count * 2, site):
@@ -1094,6 +1117,7 @@ class WebOps:
                 f"r/{post.subreddit}: {post.title}" if post is not None else f"r/{sub}: {hit.title}"
             )
             self._remember_head(post_id, head)
+            self._found.take(conversation, head, hit.snippet)
             if post is not None:
                 line = (
                     f"{number}. {head} (score {post.score}, "
@@ -1116,6 +1140,7 @@ class WebOps:
             msg = "that is not a Reddit post id"
             raise OperationError(msg)
         self._remember(self._found.posts, post_id)
+        conversation = self._found.conversation
         refused: RedditUnavailableError | None = None
         try:
             post: Post | None = self._reddit.posts([post_id]).get(post_id)
@@ -1147,6 +1172,7 @@ class WebOps:
             parts.extend(f"- (score {c.score}) {c.body[:MAX_COMMENT]}" for c in comments)
         else:
             parts.append("No comments archived.")
+        self._found.take(conversation, *parts)
         return Result(cut_inert("\n".join(parts), self._research.page_chars), Origin.WEB)
 
     def _named(self, args: dict[str, Any], key: str, listed: Numbered, search: str) -> str:

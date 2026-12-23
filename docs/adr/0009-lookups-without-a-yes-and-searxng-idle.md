@@ -1,6 +1,6 @@
 # ADR: Keep read-only lookups free of a yes after web text, and keep SearXNG running while idle
 
-**Status:** accepted; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended 2026-12-08 (below): a search may not carry a secret, or private details after outside text
+**Status:** accepted; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended 2026-12-08 (below): a search may not carry a secret, or private details after outside text; amended 2026-12-23: nor may an address the model put together
 **Date:** 2026-11-21
 
 Settles the two points [ADR 0007](0007-outside-services-for-answers.md) left open to the owner. The owner
@@ -107,3 +107,36 @@ Three gaps of the check above are closed, in `jarvis_host.web.outgoing`:
   both, and asking for its weather is an ordinary request.
 
 `contracts/cases/outgoing.json` holds the cases.
+
+Characters that never show (control and format characters, blank letters, variation selectors: `outgoing.unseen` in
+`contracts/web.json`) hide nothing. The text is checked twice: with them dropped, and with a space in their place.
+
+## Amendment (2026-12-23): the addresses of pages
+
+A site sees the address that is asked of it, so an address is held to the rule for searches. It is checked in
+`WebOps.admit`, which `web_read`, `see_pictures`, `browser_open`, `open_url` and `watch_video` go through, and in
+`browser_act`, for an address among the words typed into a page's form.
+
+- **Always refused:** an address that holds a key, a token, a password or a card number, also spelled with percent
+  signs, cut over several parts of the address, or before the site's name.
+- **Refused after outside text:** one that holds what a search may not carry then. The same function decides
+  (`outgoing._private`), so there is one list of private details.
+- **An address that was given opens, whatever it holds.** It was given when it stood, letter for letter, in the user's own words, in
+  a search's results or in a page read in the conversation. Many links carry a signature, and they tell a
+  site only what it knows. The two sides are compared in one spelling (`page.canonical`) that keeps the part after `#`,
+  which a page's scripts can read. A given address with anything added was put together by the model. A link followed on
+  a page is the page's own. A cleared conversation forgets what was given, and a request set for later gives nothing: the
+  model wrote it.
+- **A redirect is the site's own** and is followed without this check. Where it may lead is still checked (ADR 0007).
+- **Digits in a word or a date of the path** ("article-1234567890") are part of a name and no phone number. In the query, after
+  `#` or alone between two slashes they are one.
+- `media_download` and `workspace_download` take only addresses in the user's own words, or a search result's number.
+- The refusal is one sentence that names the kind of text and never the text. The audit log keeps such an address
+  as a length and a SHA-256 (`Operation.withheld`).
+
+A long code is told from words by how often it changes between letters and digits. `looks_secret` takes any 32 letters,
+digits, slashes and hyphens for a code, which most paths of articles are. Of 1,800 invented addresses of ordinary pages, the check
+refuses only numbers alone in a path, such as a preprint's, and those only after outside text. Of 2,500 given ones,
+700 of them with a signature, a token or a long id, it refuses none.
+
+`contracts/cases/addresses.json` holds the cases.
