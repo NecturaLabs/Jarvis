@@ -1,6 +1,7 @@
 #[path = "pending.rs"]
 mod pending;
 use crate::{
+    callers,
     draft::{Draft, large, media_path},
     field,
     history::{History, Role, timing},
@@ -734,6 +735,7 @@ impl App {
                     && self.panel.is_none()
                     && self.draft.text.is_empty()
                     && !self.awaiting_trust
+                    && callers::heard(&self.data).is_none()
                     && let Some(picker) = Picker::clarification(text)
                 {
                     self.panel = Some(Panel::Choice(picker));
@@ -817,6 +819,7 @@ impl App {
                 }
             }
             Local::Notice(msg) => self.say(&msg),
+            _ if callers::heard(&self.data).is_some() => {}
             _ if self.panel.is_some() => {}
             Local::Text(s) => self.paste(&s),
             Local::Media(source, video, size) => self.attach(source, video, size),
@@ -842,6 +845,9 @@ impl App {
         }
     }
     pub fn paste(&mut self, s: &str) {
+        if callers::heard(&self.data).is_some() {
+            return;
+        }
         if let Some(Panel::Choice(picker)) = &mut self.panel
             && picker.type_answer(s)
         {
@@ -1280,7 +1286,7 @@ impl App {
         // Keep Up/Down for recall, even when the recalled text is a slash command.
         self.suggestions.clear();
     }
-    fn cancel(&mut self) {
+    pub fn cancel(&mut self) {
         if let Some(b) = &mut self.busy
             && !b.cancelled
         {
@@ -1292,6 +1298,10 @@ impl App {
         if key.kind == KeyEventKind::Release
             || (key.code == K::Esc && !key.modifiers.difference(M::SHIFT).is_empty())
         {
+            return;
+        }
+        if callers::heard(&self.data).is_some() {
+            callers::key(self, key, height);
             return;
         }
         if let Some(menu) = &mut self.panel {

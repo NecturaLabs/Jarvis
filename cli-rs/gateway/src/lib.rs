@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod auth;
+pub mod callers;
 mod chat;
 mod chat_socket;
 mod http;
@@ -56,6 +57,7 @@ pub struct Gateway {
     observed: HashMap<String, workspace::Revision>,
     in_chat: AtomicBool,
     disabled: HashSet<String>,
+    for_callers: bool,
     text_budget: usize,
 }
 
@@ -74,6 +76,7 @@ impl Gateway {
             observed: HashMap::new(),
             in_chat: AtomicBool::default(),
             disabled: HashSet::new(),
+            for_callers: false,
             text_budget: 20_000,
         })
     }
@@ -176,6 +179,12 @@ impl Gateway {
     /// Clear observed revisions when changing project, permission mode or session.
     pub fn clear_revisions(&mut self) {
         self.observed.clear()
+    }
+
+    /// From now on this carries out only what the people in a call may have done, and tells the
+    /// server that they ask. There is no way back.
+    pub fn serve_callers(&mut self) {
+        self.for_callers = true;
     }
 
     /// Use the same result limit and disabled tools as the calling agent, including

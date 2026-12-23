@@ -12,9 +12,13 @@
 #![forbid(unsafe_code)]
 
 mod audio;
+mod followup;
 mod stream;
 mod vad;
 
+pub use followup::FollowUp;
+
+use followup::Direct;
 use jarvis_contracts::LIMITS;
 use jarvis_gateway::Gateway;
 use serde_json::{Value, json};
@@ -128,10 +132,12 @@ pub fn dictate(g: &Gateway, stop: &AtomicBool, cancel: &AtomicBool) -> Result<St
 /// `vad/silero_vad.onnx`. Events are `wake` (phrase), `final` (nonempty text),
 /// and `error` (error). Errors marked `fatal` are also returned to the caller.
 /// Forward events promptly. The callback runs on the audio processing thread.
+/// While `follow_up` allows it, a request needs no wake word. Its `final` says `follow_up`.
 pub fn listen(
     g: &Gateway,
     vad: &Path,
     sound: Sound<'_>,
+    follow_up: Option<&FollowUp>,
     cancel: &AtomicBool,
     notify: &mut dyn FnMut(Value),
 ) -> Result<(), String> {
@@ -156,8 +162,13 @@ pub fn listen(
         let detector = vad::Silero::load(bytes)?;
         let mut socket = g.voice_socket("/gateway/v1/wake-listen", cancel)?;
         let mut wake = stream::Wake::new(detector, gate, sound);
+        let mut connect = || g.voice_socket("/gateway/v1/listen?request=1", cancel);
         audio::capture(sound, cancel, cancel, |frames| {
-            wake.listen(&mut socket, frames, cancel, notify)
+            let direct = follow_up.map(|when| Direct {
+                when,
+                connect: &mut connect,
+            });
+            wake.listen(&mut socket, frames, direct, cancel, notify)
         })
     });
     if let Err(error) = &result {

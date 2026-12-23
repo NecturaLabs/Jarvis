@@ -800,6 +800,7 @@ dependencies = [
  "signal-hook",
  "tempfile",
  "tokio",
+ "zip",
 ]
 
 [[package]]

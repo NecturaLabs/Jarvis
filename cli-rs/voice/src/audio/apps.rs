@@ -271,17 +271,16 @@ struct Programs {
 
 impl Programs {
     fn of_pipewire() -> Result<Self, String> {
-        let watch = tool("pw-dump").ok_or(MISSING)?;
-        let record = tool("pw-cat").ok_or(MISSING)?;
+        tool("pw-dump").and(tool("pw-cat")).ok_or(MISSING)?;
         Ok(Self {
             pause: Duration::from_millis(500),
-            watch: Box::new(move || {
-                let mut command = Command::new(&watch);
+            watch: Box::new(|| {
+                let mut command = tool("pw-dump")?;
                 command.args(["--monitor", "--no-colors"]);
                 Some(quiet(command))
             }),
-            record: Box::new(move |serial| {
-                let mut command = Command::new(&record);
+            record: Box::new(|serial| {
+                let mut command = tool("pw-cat")?;
                 command
                     .args(["--record", "--raw", "--channels=1", "--format=s16"])
                     .arg(format!("--rate={RATE}"))
