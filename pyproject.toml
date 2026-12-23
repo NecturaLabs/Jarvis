@@ -21,8 +21,8 @@ dev = [
     "pytest==9.2.0",
     "pytest-timeout==2.4.0",
     "reuse==6.3.0",
-    "ruff==0.17.7",
-    "ty==1.4.0",
+    "ruff==0.17.8",
+    "ty==1.5.0",
 ]
 
 [tool.uv]
