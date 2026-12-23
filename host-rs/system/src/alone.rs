@@ -5,7 +5,7 @@
 //! of two changes the second sees the first. One that ends lets go of it.
 //!
 //! Who needs several takes that of a folder before those of the folders in it, so that no two programs
-//! wait for each other. The engine does: its project's, then the file's.
+//! wait for each other. The engine does for its project and the file, in the order of their paths.
 
 use std::{
     os::fd::{AsFd, OwnedFd},
