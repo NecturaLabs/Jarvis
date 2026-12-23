@@ -3,6 +3,7 @@
   "operations": {
     "os_skill": {
       "description": "Read one part of a file of Omarchy's guides (listed in your instructions).",
+      "offered": {"not_to": ["web"], "when": ["os_guides"]},
       "parameters": {
         "type": "object",
         "properties": {

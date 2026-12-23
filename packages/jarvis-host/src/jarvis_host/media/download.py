@@ -3,7 +3,7 @@
 `yt-dlp` (the system's, Unlicense) does the download, as a job of its own that the request does
 not wait for: the call says it started, and the line saying how it ended is said by the voice
 service (`tell`, its notices) or, in the chat window, shown there. One job runs at a time in each
-process; `jarvisctl -p` and `jarvisctl acp` do not offer it (`NO_NOTICE`): one exits before a
+process; `jarvisctl -p` and `jarvisctl acp` do not offer it (`offers`): one exits before a
 download ends, the other has no way to show how it ended.
 
 What it may reach is held by the system, not left to the program. The job runs in a user scope of
@@ -59,7 +59,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 NAME = "media_download"
-NO_NOTICE = frozenset({"ask", "speech-test", "acp"})  # front ends that cannot say how one ended
 FOLDER = Path("~/Downloads")
 SANDBOX_FOLDER = Path(SANDBOX_WORKSPACE) / "Downloads"  # the sandbox profile's own (ADR 0043)
 YT_DLP = "/usr/bin/yt-dlp"

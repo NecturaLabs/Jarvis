@@ -40,7 +40,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from jarvis import contract
+from jarvis import contract, operationdata
 from jarvis.files import FolderBusyError, alone_in
 from jarvis.operations import (
     DATA_WRAP_CHARS,
@@ -63,7 +63,6 @@ from jarvis_host.pc.boundary import (
 from jarvis_host.pc.filereport import Reports, Row, matches
 from jarvis_host.pc.regexcost import why_costly
 from jarvis_host.pc.workspace import (
-    file_ops_wording,
     folder_problem,
     workspace_problem,
 )
@@ -75,7 +74,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-MAX_CONTENT = 20000
+MAX_CONTENT: int = operationdata.INDEX["answer"]["write_file_characters"]
 _LIMITS: dict[str, Any] = contract.FILES["limits"]
 MAX_ENTRIES: int = _LIMITS["entries"]
 MAX_SCANNED: int = _LIMITS[
@@ -1084,40 +1083,33 @@ class FileOps:
         part = self._part_chars
         ws = self._boundary.workspace
         label = self._boundary.show(ws) if ws is not None else "/workspace"
-        path_desc, list_desc, list_note, search_path_desc = file_ops_wording(
-            ws, self._boundary.read_roots, self._boundary.write_roots, label, LIST_NOTE
-        )
+        # A sandbox's file tools see the workspace and nothing else.
+        in_workspace = self._boundary.read_roots == self._boundary.write_roots == (ws,)
+        where = {"in_workspace": in_workspace, "label": label}
         return [
             Operation.of(
                 "list_dir",
                 self.list_dir,
-                {"path": path_desc, "listing": list_desc, "note": list_note},
+                where,
             ),
             Operation.of(
                 "read_file",
                 self.read_file,
-                {"path": path_desc, "every_name": self._boundary.opens_every_name},
+                {**where, "every_name": self._boundary.opens_every_name},
             ),
             Operation.of(
                 "search_files",
                 self.search_files,
-                {"folder": search_path_desc},
+                where,
             ),
             Operation.of(
                 "write_file",
                 self.write_file,
-                {"path": path_desc, "part": part},
+                {**where, "part": part},
                 spoken_summary=self.write_summary,
                 prepare=self.bind_write,
             ),
         ]
-
-
-# What the tool says of itself the first time it works in a conversation (`first_note`).
-LIST_NOTE = (
-    "Paths start with ~/. Narrow a big folder with pattern, and list a subfolder rather than guess "
-    "a path."
-)
 
 
 @dataclass(frozen=True, slots=True)

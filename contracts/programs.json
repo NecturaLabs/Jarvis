@@ -13,6 +13,7 @@
     "host-rs/engine",
     "host-rs/filter",
     "host-rs/gate",
+    "host-rs/operations",
     "host-rs/program",
     "host-rs/reports",
     "host-rs/schedule",

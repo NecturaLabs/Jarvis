@@ -18,6 +18,7 @@
           "$say": "Open a page in a real browser when web_read can't read it (built by scripts): a url, or a link ref the open page shows. Read-only; returns text and element refs; part reads on."
         }
       ],
+      "offered": {"when": ["browser"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -50,6 +51,7 @@
     },
     "browser_preview": {
       "description": "Open what you built (an HTML page, or its folder for index.html) in a browser that reaches only that folder, to check it works; then use browser_act and its link refs on it (a ?query or #hash after a path goes to the page). Never open your own files as file:// in browser_open.",
+      "offered": {"when": ["browser", "preview"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -81,6 +83,7 @@
           "$say": "Click an element or type into a text box, only on the open browser_preview page (then Enter unless submit is false). Or action key (key), wheel (dx, dy), resize (width, height), reload or observe. Set expect to test one result."
         }
       ],
+      "offered": {"when": ["browser", "acts"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -89,12 +92,48 @@
             "type": "string",
             "enum": ["element", "key", "wheel", "resize", "reload", "observe"]
           },
-          "key": {"$when": "web", "type": "string", "enum": "{keys}"},
+          "key": {
+            "$when": "web",
+            "type": "string",
+            "enum": [
+              "Tab",
+              "Shift+Tab",
+              "Enter",
+              "Escape",
+              "Space",
+              "PageDown",
+              "PageUp",
+              "Home",
+              "End",
+              "ArrowLeft",
+              "ArrowRight",
+              "ArrowDown",
+              "ArrowUp"
+            ]
+          },
           "dx": {"$when": "web", "type": "integer", "minimum": -3000, "maximum": 3000},
           "dy": {"$when": "web", "type": "integer", "minimum": -3000, "maximum": 3000},
           "width": {"$when": "web", "type": "integer", "minimum": 240, "maximum": 2048},
           "height": {"$when": "web", "type": "integer", "minimum": 240, "maximum": 2048},
-          "expect": {"$when": "web", "type": "string", "enum": "{expect}"},
+          "expect": {
+            "$when": "web",
+            "type": "string",
+            "enum": [
+              "down",
+              "up",
+              "right",
+              "left",
+              "stationary",
+              "fits",
+              "dialog_open",
+              "dialog_closed",
+              "focus_kept",
+              "focus_moved",
+              "focus_inside",
+              "focus_selected",
+              "inner_scroll"
+            ]
+          },
           "element": {
             "type": "string",
             "minLength": 2,
@@ -113,6 +152,7 @@
     },
     "browser_screenshot": {
       "description": "Show the owner a picture of the open page: part 1 is the top, each next part a screen lower. You see it too when you can read pictures.",
+      "offered": {"channel": "chat", "when": ["browser"]},
       "parameters": {
         "type": "object",
         "properties": {

@@ -8,6 +8,7 @@
         {"$when": "!aloud", "$say": "repeat"},
         ", queue or like something, or for the time, the weather or facts you would have to look up."
       ],
+      "offered": {"always": true},
       "parameters": {
         "type": "object",
         "properties": {
@@ -36,6 +37,7 @@
     },
     "stay_quiet": {
       "description": "Call this alone when the owner wants you to stop talking, be quiet or say nothing more, however they put it, or after an action whose result they notice at once went as asked: the request ends in silence, with no reply. Not for stopping music or a program.",
+      "offered": {"channel": "voice", "always": true},
       "parameters": {"type": "object", "properties": {}, "additionalProperties": false},
       "summary": "stay quiet",
       "side_effect": false
@@ -195,6 +197,7 @@
     },
     "search_transcripts": {
       "description": "Search earlier sessions (voice and chat) only when the user explicitly refers to a past conversation or asks what was discussed earlier (this conversation you already know). Never call this or mention earlier sessions unprompted. `session`: a [tag] from the index or a hit, to read that session's exchanges.",
+      "offered": {"when": ["transcripts"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -211,11 +214,13 @@
     },
     "forget_conversation": {
       "description": "Forget this conversation and start fresh, when the owner asks you to clear your context or memory of the talk so far, in any words. Long-term settings stay.",
+      "offered": {"not_to": ["web"]},
       "parameters": {"type": "object", "properties": {}, "additionalProperties": false},
       "summary": "forget our conversation"
     },
     "todo_write": {
       "description": "Keep a todo list for multi-step work, shown to the owner in the chat. Send the whole list each call; an empty list clears it.",
+      "offered": {"channel": "chat"},
       "parameters": {
         "type": "object",
         "properties": {
@@ -239,6 +244,7 @@
     },
     "think_harder": {
       "description": "Call this alone, without other tools in the same reply, when the request needs careful thought to get right: several steps to plan, something to work out or compare, or a try in this request that failed. You then work the request out again, thinking first. Never for a simple, short or misheard request: read it as most likely meant. Thinking makes the answer slower.",
+      "offered": {"when": ["raises"], "always": true},
       "parameters": {
         "type": "object",
         "properties": {
@@ -282,6 +288,7 @@
           "$say": " This changes Jarvis's settings. Strata continues serving the same model."
         }
       ],
+      "offered": {"when": ["switches"]},
       "parameters": {
         "type": "object",
         "properties": {"mode": {"type": "string", "enum": ["{to}"]}},
@@ -292,6 +299,7 @@
     },
     "read_skill": {
       "description": "Read the instructions for a kind of task (see Skills in your instructions) before doing it, once per request. A long one is read in parts.",
+      "offered": {"when": ["skills"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -315,6 +323,7 @@
     },
     "pc_audio_authority": {
       "description": "Grant or revoke owner-level tool access for people heard on the monitored audio. A grant stays on until revoked. Call only when the owner's own words in this request ask to grant or revoke it: never to check it, after a refusal, or to get another tool working.",
+      "offered": {"channel": "voice", "when": ["authority"]},
       "parameters": {
         "type": "object",
         "properties": {"action": {"type": "string", "enum": ["grant", "revoke"]}},
@@ -325,6 +334,7 @@
     },
     "use_tools": {
       "description": "Ask for the tools of the groups in your toolbox that the request needs, before calling them. Name every group the request needs in one call. They are offered from your next reply to the end of this request. Never needed for what no_action answers.",
+      "offered": {"when": ["routed"], "always": true},
       "parameters": {
         "type": "object",
         "properties": {

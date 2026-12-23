@@ -20,6 +20,7 @@ def checkout(tmp_path: Path) -> Path:
         "Cargo.lock",
         "Cargo.toml",
         "ctl/a",
+        "operations/a",
         "program/a",
         "schedule/a",
         "acp/a",

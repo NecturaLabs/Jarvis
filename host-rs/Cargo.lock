@@ -1176,6 +1176,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-operations"
+version = "0.1.0"
+dependencies = [
+ "jarvis-program",
+ "jarvis-secrets",
+ "jarvis-settings",
+ "jarvis-tools-guides",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "jarvis-outgoing"
 version = "0.1.0"
 dependencies = [
@@ -1461,8 +1474,8 @@ dependencies = [
  "getrandom 0.4.4",
  "http",
  "jarvis-contracts",
+ "jarvis-operations",
  "jarvis-program",
- "jarvis-secrets",
  "jarvis-system",
  "jarvis-tools-web",
  "jiff",
@@ -1533,6 +1546,7 @@ dependencies = [
  "jarvis-gate",
  "jarvis-local",
  "jarvis-memory",
+ "jarvis-operations",
  "jarvis-outgoing",
  "jarvis-program",
  "jarvis-reports",

@@ -355,6 +355,52 @@ async fn a_stopped_request_keeps_what_the_engine_says_was_done() {
 }
 
 #[tokio::test]
+async fn an_action_waits_until_its_checkpoint_is_kept() {
+    let engine = format!(
+        r#"say '"type": "checkpoint", "id": "q1", "state": {{"at": 1}}'
+        take
+        {DONE}"#
+    );
+    for is_kept in [true, false] {
+        let place = Place::new(&engine).await;
+        let (events, mut told) = mpsc::channel(4);
+        let follows = async {
+            while let Some(event) = told.recv().await {
+                let TurnEvent::Checkpoint(state, kept) = event else {
+                    continue;
+                };
+                if state["state"].is_null() {
+                    kept.send(()).unwrap(); // The one before the engine starts.
+                    continue;
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                assert_eq!(place.heard().len(), 2, "it is not kept yet");
+                if is_kept {
+                    kept.send(()).unwrap();
+                }
+            }
+        };
+        let stop = place.stop.subscribe();
+        let turns = Arc::new(Line::default());
+        let works = turn(
+            &place.server,
+            place.asked(),
+            events,
+            turns,
+            &place.inbox,
+            stop,
+        );
+        let (end, ()) = timeout(PATIENCE, async { tokio::join!(works, follows) })
+            .await
+            .unwrap();
+        assert_eq!(matches!(end.how, How::Reply(_)), is_kept, "{:?}", end.how);
+        let heard = place.heard();
+        let saved: Vec<_> = heard.iter().filter(|it| it["type"] == "saved").collect();
+        assert_eq!(saved.len(), usize::from(is_kept));
+    }
+}
+
+#[tokio::test]
 async fn an_engine_that_does_not_hear_a_stop_is_ended() {
     let place = Place::new(
         r#"say '"type": "event", "event": {"type": "context", "used": 5, "window": 10}'
