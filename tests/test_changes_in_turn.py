@@ -4,11 +4,12 @@ The programs in Rust and Python wait for the same lock, on the folder of the fil
 process has it, which then ends without letting go of it.
 """
 
+import errno
 import os
 import subprocess
 import sys
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -20,12 +21,12 @@ from jarvis import files as locks
 from jarvis.artifacts import SAID, ArtifactOps, LocalArtifactBackend, stamp
 from jarvis.config import FilesConfig
 from jarvis.contract import FILES
-from jarvis.operations import OperationError
+from jarvis.operations import OperationError, OperationRefusedError, Result
 from jarvis_host.pc.boundary import Boundary
 from jarvis_host.pc.files import FileOps
 from jarvis_host.pc.rustfiles import RustFiles
 from jarvis_host.rustartifacts import RustArtifacts
-from jarvis_host.webchat import workspaces
+from jarvis_host.webchat import edits, workspaces
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -35,6 +36,7 @@ _HOLDS = (
     " print('held', flush=True); sys.stdin.read()"
 )
 NOTE = "artifacts/notes/a.md"
+_NEW = {"title": "a", "category": "notes", "kind": "markdown"}
 
 
 @contextmanager
@@ -105,35 +107,111 @@ def written(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[Path, FileO
 @pytest.fixture(params=rust_reports.both_sides())
 def saved(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[Path, ArtifactOps]:
     ops = (_in_rust if request.param == "rust" else _in_python)(tmp_path)
-    ops.create({"title": "a", "category": "notes", "kind": "markdown", "content": "old"})
+    ops.create({**_NEW, "content": "old"})
     return tmp_path / NOTE, ops
 
 
-def test_a_change_to_an_artifact_waits_for_the_one_before(saved: tuple[Path, ArtifactOps]) -> None:
+_CHANGES: dict[str, Callable[[ArtifactOps], Result]] = {
+    "update": lambda ops: ops.update({"path": NOTE, "content": "mine"}),
+    "built": lambda ops: ops.update({"path": NOTE, "content": "mine", "built": stamp("old")}),
+    "overwrite": lambda ops: ops.create({**_NEW, "content": "mine", "overwrite": True}),
+    "delete": lambda ops: ops.delete({"path": NOTE}),
+}
+of_each_change = pytest.mark.parametrize("change", _CHANGES.values(), ids=_CHANGES)
+
+
+@of_each_change
+def test_a_change_to_an_artifact_waits_for_the_one_before(
+    saved: tuple[Path, ArtifactOps], change: Callable[[ArtifactOps], Result]
+) -> None:
     file, ops = saved
-    change = {"path": NOTE, "content": "mine", "built": stamp("old")}
-    assert SAID["changed"] in _second(file, lambda: ops.update(change).text)
+    assert SAID["changed"] in _second(file, lambda: change(ops).text)
 
 
-@pytest.mark.skipif(not rust_reports.PROGRAM, reason="JARVIS_TOOLS_PROGRAM names no jarvis-tools")
-def test_rust_deletes_no_artifact_that_changed_meanwhile(tmp_path: Path) -> None:
-    ops = _in_rust(tmp_path)
-    ops.create({"title": "a", "category": "notes", "kind": "markdown", "content": "old"})
-    said = _second(tmp_path / NOTE, lambda: ops.delete({"path": NOTE}).text)
-    assert SAID["changed"] in said
+def _meanwhile(folder: Path, change: Callable[[], Result], other: Callable[[], object]) -> str:
+    """Begin a change while another holds the folder and does something, and return what it said."""
+    with ThreadPoolExecutor(1) as pool, _held(folder) as holder:
+        late = pool.submit(change)
+        assert not wait([late], 0.4).done
+        other()
+        holder.kill()
+        try:
+            return f"done {late.result(10).text}"
+        except OperationError as exc:
+            return f"refused {exc}"
 
 
-def test_a_delete_waits_for_a_change(tmp_path: Path) -> None:
-    store = LocalArtifactBackend(tmp_path)
-    store.create(NOTE, b"old", overwrite=False)
-    done: list[str] = []
-    with _held((tmp_path / NOTE).parent):
-        late = threading.Thread(target=lambda: done.append(store.delete(NOTE)))
-        late.start()
-        late.join(0.3)
-        assert (tmp_path / NOTE).exists()
-    late.join(10)
-    assert done == [NOTE]
+@of_each_change
+def test_an_artifact_that_was_deleted_meanwhile_is_not_written_again(
+    saved: tuple[Path, ArtifactOps], change: Callable[[ArtifactOps], Result]
+) -> None:
+    file, ops = saved
+    assert _meanwhile(file.parent, lambda: change(ops), file.unlink).startswith("refused ")
+    assert not list(file.parent.iterdir())
+
+
+def test_a_name_that_was_taken_meanwhile_is_not_written_over(tmp_path: Path) -> None:
+    # Rust gives a new file its name at once, and only when nothing has it.
+    ops = _in_python(tmp_path)
+    ops.create({**_NEW, "title": "b", "content": "x"})
+    file = tmp_path / NOTE
+    new = {**_NEW, "content": "mine"}
+    said = _meanwhile(file.parent, lambda: ops.create(new), lambda: file.write_text("another's"))
+    assert said == f"refused {SAID['changed']}"
+    assert file.read_text("utf-8") == "another's"
+
+
+@pytest.mark.parametrize("is_link", [True, False], ids=["link", "folder"])
+@of_each_change
+def test_nothing_is_changed_in_a_folder_put_there_meanwhile(
+    saved: tuple[Path, ArtifactOps], change: Callable[[ArtifactOps], Result], *, is_link: bool
+) -> None:
+    file, ops = saved
+    other = file.parents[2] / "other"
+    other.mkdir()
+    (other / file.name).write_text("old")
+
+    def swap() -> None:
+        file.parent.rename(file.parents[2] / "away")
+        if is_link:
+            file.parent.symlink_to(other)
+        else:
+            other.rename(file.parent)
+
+    # Rust goes on in the folder that it has open, wherever that is now.
+    said = _meanwhile(file.parent, lambda: change(ops), swap)
+    assert said.startswith("refused ") or isinstance(ops, RustArtifacts)
+    assert [(path.name, path.read_text("utf-8")) for path in file.parent.iterdir()] == [
+        (file.name, "old")
+    ]
+
+
+def test_a_new_artifact_is_not_saved_through_a_link_put_there_meanwhile(tmp_path: Path) -> None:
+    ops = _in_python(tmp_path)
+    ops.create({**_NEW, "title": "b", "content": "x"})
+    folder, other = (tmp_path / NOTE).parent, tmp_path / "other"
+    other.mkdir()
+
+    def swap() -> None:
+        folder.rename(tmp_path / "away")
+        folder.symlink_to(other)
+
+    said = _meanwhile(folder, lambda: ops.create({**_NEW, "content": "mine"}), swap)
+    assert said == f"refused {SAID['folder_link']}"
+    assert not list(other.iterdir())
+
+
+def test_where_there_are_no_locks_changes_are_made_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def none(_fd: int, **_how: bool) -> None:
+        raise OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))
+
+    monkeypatch.setattr(locks, "flock_exclusive", none)
+    ops = _in_python(tmp_path)
+    ops.create({**_NEW, "content": "old"})
+    ops.update({"path": NOTE, "content": "new"})
+    assert (tmp_path / NOTE).read_text("utf-8") == "new"
 
 
 def test_an_artifact_whose_folder_stays_held_is_left_alone(
@@ -170,13 +248,14 @@ def test_two_first_artifacts_at_once_are_both_saved(tmp_path: Path, side: str) -
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="nothing is closed to root")
 @pytest.mark.parametrize("closed", ["artifacts/notes", "artifacts"])
+@pytest.mark.parametrize("rights", [0, 0o400], ids=["shut", "names only"])
 @pytest.mark.parametrize("asked", [{}, {"category": "notes"}])
 def test_a_folder_that_cannot_be_read_is_not_called_empty(
-    saved: tuple[Path, ArtifactOps], closed: str, asked: dict[str, str]
+    saved: tuple[Path, ArtifactOps], closed: str, rights: int, asked: dict[str, str]
 ) -> None:
     file, ops = saved
     folder = file.parents[2] / closed
-    folder.chmod(0)
+    folder.chmod(rights)
     try:
         with pytest.raises(OperationError, match="Permission denied"):
             ops.listed(asked)
@@ -253,3 +332,87 @@ def test_a_change_on_the_page_waits_for_the_one_before(tmp_path: Path, change: s
         "overwrite": lambda: workspaces.create_file(tmp_path, "notes/a.md", b"x", overwrite=True),
     }
     assert _second(file, changes[change]).startswith("WorkspaceStaleError")
+
+
+def test_a_file_is_deleted_from_the_page_after_the_change_before(tmp_path: Path) -> None:
+    file = tmp_path / "a.md"
+    file.write_text("old")
+    with ThreadPoolExecutor(1) as pool, _held(tmp_path) as holder:
+        late = pool.submit(workspaces.delete_file, tmp_path, "a.md")
+        assert not wait([late], 0.3).done
+        holder.kill()
+        late.result(10)
+    assert not file.exists()
+
+
+@pytest.mark.parametrize("held", ["notes", "notes/deeper"])
+def test_a_folder_is_deleted_whole_after_the_change_in_it(tmp_path: Path, held: str) -> None:
+    (tmp_path / "notes/deeper").mkdir(parents=True)
+    (tmp_path / "notes/deeper/a.md").write_text("old")
+    (tmp_path / "notes/away").symlink_to(tmp_path)
+    with ThreadPoolExecutor(1) as pool, _held(tmp_path / held) as holder:
+        late = pool.submit(workspaces.delete_file, tmp_path, "notes", recursive=True)
+        assert not wait([late], 0.3).done
+        assert (tmp_path / "notes/deeper/a.md").exists()
+        holder.kill()
+        late.result(10)
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_folder_of_any_depth_is_deleted_whole(tmp_path: Path) -> None:
+    (tmp_path / "/".join(["deep"] * 300)).mkdir(parents=True)
+    workspaces.delete_file(tmp_path, "deep", recursive=True)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("change", ["update", "save", "overwrite", "create"])
+def test_what_a_change_on_the_page_tells_of_the_file_is_read_before_another_can_come(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    file = tmp_path / "a.md"
+    if change != "create":
+        file.write_text("old")
+    old = workspaces.file_revision(file.lstat()) if file.exists() else ""
+    seen: list[bool] = []
+
+    def looked(name: str) -> None:
+        look = getattr(workspaces, name)
+
+        def held(*args: object, **more: object) -> object:
+            monkeypatch.setattr(locks, "FOLDER_WAIT_S", 0)
+            with pytest.raises(TimeoutError), locks.alone_in(tmp_path):
+                pass
+            seen.append(True)
+            return look(*args, **more)
+
+        monkeypatch.setattr(workspaces, name, held)
+
+    looked("read_preview")
+    looked("_file_meta")
+    changes: dict[str, Callable[[], dict[str, object]]] = {
+        "update": lambda: workspaces.update_file(tmp_path, "a.md", b"mine", revision=old),
+        "save": lambda: workspaces.write_file(tmp_path, "a.md", "mine", old),
+        "overwrite": lambda: workspaces.create_file(tmp_path, "a.md", b"mine", overwrite=True),
+        "create": lambda: workspaces.create_file(tmp_path, "a.md", b"mine"),
+    }
+    told = changes[change]()["revision"]
+    assert seen == [True]
+    assert told == workspaces.file_revision(file.lstat())
+
+
+def test_a_chat_says_that_nothing_was_changed_in_a_folder_that_stays_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ops = _in_python(tmp_path)
+    ops.create({**_NEW, "content": "old"})
+    boundary = Boundary.of(FilesConfig(workspace=str(tmp_path)), tmp_path.parent)
+    changes = edits.Edits(tmp_path, boundary)
+    changes.reads[tmp_path / NOTE] = workspaces.file_revision((tmp_path / NOTE).lstat())
+    delete = next(op for op in ops.operations() if op.name == "artifact_delete")
+    monkeypatch.setattr(locks, "FOLDER_WAIT_S", 0.1)
+    with (
+        _held((tmp_path / NOTE).parent),
+        pytest.raises(OperationRefusedError, match="Try again"),
+    ):
+        changes.write(delete, {"path": NOTE})
+    assert (tmp_path / NOTE).read_text("utf-8") == "old"

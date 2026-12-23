@@ -384,6 +384,13 @@ impl Edit {
             }
             Ok(())
         })?;
+        // The tools of the host hold only the folder of the file. That of a folder is always taken
+        // before those of the folders in it, so here the project's comes first. When both are one
+        // folder, a second lock would wait for the first.
+        #[cfg(unix)]
+        if dir.identity()? != project.identity()? {
+            dir.lock_folder()?;
+        }
         if trust::chain(parent)? != chain {
             return Err(Error::stale());
         }

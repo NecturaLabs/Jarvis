@@ -195,7 +195,7 @@ impl Files<'_> {
                 if !is_path(&path) {
                     continue;
                 }
-                let Ok((spot, found)) = self.spot(&path, "missing") else {
+                let Some((spot, found)) = self.found(&path)? else {
                     continue;
                 };
                 // A report is HTML to the model, as it can change it. Any other HTML is code.
@@ -237,17 +237,21 @@ impl Files<'_> {
 
     /// The place of a file that is there, and which file it is. `none` is what to say when it is not.
     fn spot<'a>(&self, path: &'a str, none: &str) -> Result<(Spot<'a>, State), Failed> {
+        self.found(path)?.ok_or_else(|| no(none, path))
+    }
+
+    fn found<'a>(&self, path: &'a str) -> Result<Option<(Spot<'a>, State)>, Failed> {
         let (category, name) = split(path)?;
-        let folder = self.folder(category, "", false)?;
-        let spot = Spot {
-            path,
-            folder: folder.ok_or_else(|| no(none, path))?,
-            name,
+        let Some(folder) = self.folder(category, "", false)? else {
+            return Ok(None);
         };
-        match spot.found()? {
-            Some(found) if kind(&found) == FileType::RegularFile => Ok((spot, State::from(&found))),
-            _ => Err(no(none, path)),
-        }
+        let spot = Spot { path, folder, name };
+        Ok(match spot.found()? {
+            Some(found) if kind(&found) == FileType::RegularFile => {
+                Some((spot, State::from(&found)))
+            }
+            _ => None,
+        })
     }
 
     /// Opens the folder of a category, none when it is missing.

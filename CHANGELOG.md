@@ -1367,9 +1367,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
-- Changes to one file come one after the other, whether a tool or the web page makes them: the second looks again and
-  says that the file changed. A folder of artifacts that Jarvis may not read is no longer called empty, and
-  two first artifacts can be saved at the same time.
+- Changes to one file come one after the other, whether a tool, the terminal client or the web page makes them: the
+  second looks again and says that the file changed. When a folder stays in use, Jarvis Web says to wait for the other
+  change. A folder of artifacts that Jarvis may not read is no longer called empty, and two first artifacts can be
+  saved at the same time.
 - A report that the terminal client reads counts for the hour's downloads only when it is sent.
 - Jarvis cannot stop the service of Jarvis Web on this PC any more, as it could not stop its voice service, its model
   server and its speech models before.

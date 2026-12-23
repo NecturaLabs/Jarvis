@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from jarvis import contract
-from jarvis.files import alone_in
+from jarvis.files import FolderBusyError, alone_in
 from jarvis.operations import (
     DATA_WRAP_CHARS,
     FileReference,
@@ -1064,7 +1064,7 @@ class FileOps:
         except FileExistsError as exc:
             msg = _say("written", "exists", shown)
             raise FileRefusalError(msg, note=_say("written", "exists_note")) from exc
-        except TimeoutError as exc:  # others held the folder
+        except FolderBusyError as exc:
             raise FileRefusalError(_say("written", "late", shown)) from exc
         except FileRefusalError:
             raise

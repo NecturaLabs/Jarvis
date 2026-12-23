@@ -523,6 +523,30 @@ def test_a_change_waits_for_the_one_before(
         assert not (file.parent / "moved.txt").exists()
 
 
+def test_a_folder_that_stays_held_is_said_to_be_busy(sides: tuple[Side, Side]) -> None:
+    change = _change("update", {"path": "edit.txt", "revision": "NOW", "content": "mine"})
+    folders = [files_of(side) for side in sides]
+    before = [(folder / "edit.txt").read_bytes() for folder in folders]
+    with alone_in(folders[0]), alone_in(folders[1]), ThreadPoolExecutor(2) as pool:
+        said = list(pool.map(words, sides, [change, change]))
+    for answer in said:
+        assert " 409 " in answer.splitlines()[0]
+        assert contract.TEXTS["files"]["busy"] in answer
+    assert [(folder / "edit.txt").read_bytes() for folder in folders] == before
+
+
+def test_a_whole_folder_is_deleted_after_the_change_in_it(sides: tuple[Side, Side]) -> None:
+    delete = _change("delete", {"path": "Sub", "recursive": True})
+    for side in sides:
+        folder = files_of(side) / "Sub"
+        with ThreadPoolExecutor(1) as pool:
+            with alone_in(folder / "deeper"):
+                late = pool.submit(words, side, delete)
+                assert not wait([late], 0.5).done
+            assert " 200 " in late.result(10).splitlines()[0]
+        assert not folder.exists()
+
+
 @needs_reports
 def test_what_a_report_was_made_from_counts_before_it_is_sent(sides: tuple[Side, Side]) -> None:
     read = ask(f"{WORKSPACE}file?path={TIDES}")

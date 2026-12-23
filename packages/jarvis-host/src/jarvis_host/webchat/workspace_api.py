@@ -20,6 +20,7 @@ from urllib.parse import parse_qs
 
 from jarvis import contract
 from jarvis.artifacts import MAX_ARTIFACT_BYTES
+from jarvis.files import FolderBusyError
 from jarvis_host.webchat.chat import ChatBusyError
 from jarvis_host.webchat.workspaces import (
     MAX_DOWNLOAD_BYTES,
@@ -247,6 +248,7 @@ def _failed(error: Exception, answers: dict[type[Exception], Answer]) -> Answer:
 
 _CHANGE_ERRORS: dict[type[Exception], Answer] = {
     ChatBusyError: Answer.error(HTTPStatus.CONFLICT, BUSY),
+    FolderBusyError: Answer.error(HTTPStatus.CONFLICT, BUSY),
     WorkspaceError: Answer.error(HTTPStatus.SERVICE_UNAVAILABLE, NOT_MOUNTED),
 }
 _SAVE_ERRORS: dict[type[Exception], Answer] = {

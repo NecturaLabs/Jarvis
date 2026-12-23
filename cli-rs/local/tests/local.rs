@@ -777,6 +777,29 @@ fn concurrent_session_writer_must_refresh_before_changing_files() {
     );
 }
 
+/// The tools of the host hold the folder of the file, not that of the project.
+#[cfg(unix)]
+#[test]
+fn a_file_is_left_alone_while_another_change_is_at_work_in_its_folder() {
+    let f = Fixture::new();
+    let mut l = f.local("auto_edit", false);
+    let notes = f.root.join("notes");
+    fs::create_dir(&notes).unwrap();
+    let held = fs::File::open(&notes).unwrap();
+    held.lock().unwrap();
+    let mut write = |path: &str| {
+        let args = json!({"path":path,"content":"mine"});
+        call(&mut l, "write_file", args)
+    };
+    let said = write("notes/a");
+    assert_eq!(said["ok"], false, "{said}");
+    assert!(said.to_string().contains("Try again in a moment"), "{said}");
+    assert_eq!(fs::read_dir(&notes).unwrap().count(), 0);
+    assert_eq!(write("beside")["ok"], true); // the folder of the project is not held twice
+    drop(held);
+    assert_eq!(write("notes/a")["ok"], true);
+}
+
 #[test]
 fn denied_editor_edits_cannot_move_to_a_different_script() {
     let f = Fixture::new();

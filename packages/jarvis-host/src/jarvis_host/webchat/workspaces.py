@@ -1,6 +1,7 @@
 """Persistent, independently sized filesystem images for browser profiles."""
 
 import contextlib
+import functools
 import hashlib
 import io
 import os
@@ -20,7 +21,7 @@ from uuid import uuid4
 
 from jarvis import contract
 from jarvis.artifacts import ARTIFACTS_DIR
-from jarvis.files import alone_in
+from jarvis.files import alone_in, hold
 from jarvis.textfiles import preview_text
 
 if TYPE_CHECKING:
@@ -43,6 +44,7 @@ _MAX_ZIP_NAMES = 16 * 1024 * 1024  # bytes of names in one zip: they are held un
 MAX_REL_PATH: int = contract.LIMITS["file_path"]["characters"]
 MAX_PATH_DEPTH: int = contract.LIMITS["file_path"]["depth"]
 MAX_NAME_BYTES = 255
+_DEEPEST_HELD = 128  # folders below one another that a delete holds at a time
 MAX_RENAME_SIBLINGS = 10_000
 _PATH_MARKS = frozenset("/\\\u2044\u2215\u29f8")
 _PROFILE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
@@ -426,11 +428,11 @@ def write_file(
     if len(data) > limit:
         raise WorkspaceTooLargeError
     parent_fd = _open_dir(root, parts[:-1])
+    saved = functools.partial(read_preview, root, "/".join(parts), limit=limit)
     try:
-        _replace_regular(parent_fd, parts[-1], data, revision)
+        return _replace_regular(parent_fd, parts[-1], data, revision, saved)
     finally:
         os.close(parent_fd)
-    return read_preview(root, "/".join(parts), limit=limit)
 
 
 def _clean_segment(raw: str) -> str:
@@ -517,6 +519,7 @@ def create_file(root: Path, rel: str, data: bytes, *, overwrite: bool = False) -
         raise WorkspaceTooLargeError
     parent_fd = _ensure_dir(root, parts[:-1])
     leaf = parts[-1]
+    made = functools.partial(_file_meta, parent_fd, parts)
     try:
         if overwrite:
             try:
@@ -524,13 +527,13 @@ def create_file(root: Path, rel: str, data: bytes, *, overwrite: bool = False) -
             except FileNotFoundError:
                 pass
             else:
-                _replace_regular(parent_fd, leaf, data, file_revision(before))
-                return _file_meta(parent_fd, parts)
-        with _staged(parent_fd, 0o600, data) as temporary:
+                return _replace_regular(parent_fd, leaf, data, file_revision(before), made)
+        with _staged(parent_fd, 0o600, data) as temporary, alone_in(parent_fd):
             os.link(
                 temporary, leaf, src_dir_fd=parent_fd, dst_dir_fd=parent_fd, follow_symlinks=False
             )
-        return _file_meta(parent_fd, parts)
+            os.unlink(temporary, dir_fd=parent_fd)  # which the revision would tell
+            return made()
     finally:
         os.close(parent_fd)
 
@@ -550,8 +553,16 @@ def _expect_regular_file(parent_fd: int, leaf: str, revision: str | None) -> os.
     return info
 
 
-def _replace_regular(parent_fd: int, leaf: str, data: bytes, revision: str | None) -> None:
+def _replace_regular(
+    parent_fd: int,
+    leaf: str,
+    data: bytes,
+    revision: str | None,
+    saved: Callable[[], dict[str, object]],
+) -> dict[str, object]:
     """Write `data` to a temp file and atomically replace `leaf` after checking `revision`.
+
+    What `saved` tells of the file is read before another change can come.
 
     Raises:
         PermissionError: the original file is read-only.
@@ -564,6 +575,7 @@ def _replace_regular(parent_fd: int, leaf: str, data: bytes, revision: str | Non
     with _staged(parent_fd, rights, data) as temporary, alone_in(parent_fd):
         _expect_regular_file(parent_fd, leaf, revision)
         os.replace(temporary, leaf, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+        return saved()
 
 
 def update_file(
@@ -582,8 +594,8 @@ def update_file(
         raise WorkspaceTooLargeError
     parent_fd = _open_dir(root, parts[:-1])
     try:
-        _replace_regular(parent_fd, parts[-1], data, revision)
-        return _file_meta(parent_fd, parts)
+        saved = functools.partial(_file_meta, parent_fd, parts)
+        return _replace_regular(parent_fd, parts[-1], data, revision, saved)
     finally:
         os.close(parent_fd)
 
@@ -600,12 +612,40 @@ def _delete_entry(parent_fd: int, leaf: str, *, recursive: bool) -> None:
             os.unlink(leaf, dir_fd=parent_fd)
     elif stat.S_ISDIR(info.st_mode):
         if recursive:
-            if not _remove(parent_fd, leaf):
-                raise OSError
+            _remove_whole(parent_fd, leaf, _DEEPEST_HELD)
         else:
             os.rmdir(leaf, dir_fd=parent_fd)
     else:
         raise OSError
+
+
+def _remove_whole(parent_fd: int, name: str, left: int) -> None:
+    """Delete a folder with all below it, each folder while no other change is at work in it.
+
+    The folder above is held first, as everywhere. One that others hold ends it, with the rest
+    still there. How many are held at a time is limited, as each takes a descriptor.
+
+    Raises:
+        OSError: something could not be deleted.
+    """
+    if not left:
+        if not _remove(parent_fd, name):
+            raise OSError
+        return
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    folder = os.open(name, flags, dir_fd=parent_fd)
+    try:
+        hold(folder)
+        with os.scandir(folder) as entries:
+            below = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries]
+        for inside, is_folder in below:
+            if is_folder:
+                _remove_whole(folder, inside, left - 1)
+            else:
+                os.unlink(inside, dir_fd=folder)
+        os.rmdir(name, dir_fd=parent_fd)
+    finally:
+        os.close(folder)
 
 
 def _delete_checked(parent_fd: int, leaf: str, revision: str, *, recursive: bool) -> None:

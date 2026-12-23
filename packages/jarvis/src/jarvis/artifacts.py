@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
 from jarvis import contract
-from jarvis.files import alone_in, write_atomic_bytes
+from jarvis.files import FolderBusyError, alone_in, write_atomic_bytes
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -199,18 +199,13 @@ def _rights(target: Path, rel: str) -> int:
     return found.st_mode & 0o666
 
 
-@contextmanager
-def _alone_in(folder: Path, rel: str) -> Generator[None]:
-    """Keep other changes out of a folder.
-
-    Raises:
-        OperationError: they kept this one out.
-    """
+def _version(target: Path) -> tuple[int, ...]:
+    """Return what tells a file from another and from itself written again, nothing when none is."""
     try:
-        with alone_in(folder):
-            yield
-    except TimeoutError as exc:
-        raise OperationError(SAID["late"].format(path=rel)) from exc
+        found = target.lstat()
+    except FileNotFoundError:
+        return ()
+    return (found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns)
 
 
 def _is_folder(path: Path) -> bool:
@@ -243,6 +238,24 @@ class LocalArtifactBackend:
                 current.mkdir(exist_ok=True)
         return current
 
+    @contextmanager
+    def _alone_with(self, rel: str, found: tuple[int, ...]) -> Generator[None]:
+        """Keep others out of the folder of the file whose version was `found`, or of none.
+
+        Raises:
+            OperationError: others held the folder, or put something else or a link there.
+        """
+        category, name = validate_artifact_path(rel)
+        folder = self._workspace / ARTIFACTS_DIR / category
+        try:
+            with alone_in(folder):
+                self._safe_dir(ARTIFACTS_DIR, category, create=False)
+                if _version(folder / name) != found:
+                    raise OperationError(CHANGED)
+                yield
+        except FolderBusyError as exc:
+            raise OperationError(SAID["late"].format(path=rel)) from exc
+
     def create(self, rel: str, data: bytes, *, overwrite: bool) -> ArtifactEntry:
         """Create an artifact under `artifacts/<category>/<name>`, refusing symlinks.
 
@@ -252,13 +265,14 @@ class LocalArtifactBackend:
         category, name = validate_artifact_path(rel)
         folder = self._safe_dir(ARTIFACTS_DIR, category, create=True)
         target = folder / name
-        with _alone_in(folder, rel):
-            if target.is_symlink():
-                raise OperationError(SAID["link"])
-            if target.exists() and not overwrite:
-                raise OperationError(SAID["exists"].format(path=rel))
-            if target.is_dir():
-                raise OperationError(SAID["folder"].format(path=rel))
+        found = _version(target)
+        if target.is_symlink():
+            raise OperationError(SAID["link"])
+        if target.exists() and not overwrite:
+            raise OperationError(SAID["exists"].format(path=rel))
+        if target.is_dir():
+            raise OperationError(SAID["folder"].format(path=rel))
+        with self._alone_with(rel, found):
             write_atomic_bytes(target, data, _rights(target, rel))
         return ArtifactEntry(rel, category, name, artifact_kind(rel), len(data))
 
@@ -272,11 +286,12 @@ class LocalArtifactBackend:
         category, name = validate_artifact_path(rel)
         folder = self._safe_dir(ARTIFACTS_DIR, category, create=False)
         target = folder / name
-        with _alone_in(folder, rel):
-            if target.is_symlink() or not target.is_file():
-                raise OperationError(SAID["missing"].format(path=rel))
-            if built and stamp(self.read(rel)) != built:
-                raise OperationError(CHANGED)
+        found = _version(target)
+        if target.is_symlink() or not target.is_file():
+            raise OperationError(SAID["missing"].format(path=rel))
+        if built and stamp(self.read(rel)) != built:
+            raise OperationError(CHANGED)
+        with self._alone_with(rel, found):
             write_atomic_bytes(target, data, _rights(target, rel))
         return ArtifactEntry(rel, category, name, artifact_kind(rel), len(data))
 
@@ -313,13 +328,15 @@ class LocalArtifactBackend:
                 continue
             for item in sorted(folder.iterdir(), key=lambda p: (p.name.lower(), p.name)):
                 rel = f"{ARTIFACTS_DIR}/{cat}/{item.name}"
-                if not _is_path(rel) or item.is_symlink() or not item.is_file():
+                if not _is_path(rel):
                     continue
                 try:
-                    size = item.stat().st_size
-                except OSError:
+                    there = item.lstat()
+                except FileNotFoundError:
                     continue
-                found.append(ArtifactEntry(rel, cat, item.name, artifact_kind(rel), size))
+                if not stat.S_ISREG(there.st_mode):
+                    continue
+                found.append(ArtifactEntry(rel, cat, item.name, artifact_kind(rel), there.st_size))
                 if len(found) >= MAX_LIST:
                     return found
         return found
@@ -333,9 +350,10 @@ class LocalArtifactBackend:
         category, name = validate_artifact_path(rel)
         folder = self._safe_dir(ARTIFACTS_DIR, category, create=False)
         target = folder / name
-        with _alone_in(folder, rel):
-            if target.is_symlink() or not target.is_file():
-                raise OperationError(SAID["gone"].format(path=rel))
+        found = _version(target)
+        if target.is_symlink() or not target.is_file():
+            raise OperationError(SAID["gone"].format(path=rel))
+        with self._alone_with(rel, found):
             target.unlink()
         return rel
 

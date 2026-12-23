@@ -3,6 +3,9 @@
 //!
 //! Each program of Jarvis takes this lock for that, those in Python too (`jarvis.files.alone_in`), so
 //! of two changes the second sees the first. One that ends lets go of it.
+//!
+//! Who needs several takes that of a folder before those of the folders in it, so that no two programs
+//! wait for each other. The engine does: its project's, then the file's.
 
 use std::{
     os::fd::{AsFd, OwnedFd},
@@ -33,13 +36,18 @@ pub fn alone(folder: impl AsFd, wait: Duration) -> Option<Alone> {
     let Ok(held) = openat(folder, ".", flags, Mode::empty()) else {
         return Some(Alone(None)); // whoever changes something there says why it cannot
     };
+    hold(&held, wait).then_some(Alone(Some(held)))
+}
+
+/// Holds an open folder until its last descriptor is closed. False when others held it all the time.
+#[must_use]
+pub fn hold(folder: impl AsFd, wait: Duration) -> bool {
     let start = Instant::now();
     loop {
-        match flock(&held, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => return Some(Alone(Some(held))),
-            Err(Errno::WOULDBLOCK | Errno::INTR) if start.elapsed() >= wait => return None,
+        match flock(&folder, FlockOperation::NonBlockingLockExclusive) {
+            Err(Errno::WOULDBLOCK | Errno::INTR) if start.elapsed() >= wait => return false,
             Err(Errno::WOULDBLOCK | Errno::INTR) => sleep(AGAIN),
-            Err(_) => return Some(Alone(None)),
+            _ => return true, // held, or without locks
         }
     }
 }
@@ -58,7 +66,17 @@ mod tests {
         let held = alone(&folder, Duration::ZERO).unwrap();
         assert!(alone(&folder, AGAIN).is_none());
         drop(held);
-        assert!(alone(&folder, Duration::ZERO).is_some());
+        // Another test may start a process just now, which has a copy until its program runs.
+        assert!(alone(&folder, WAIT).is_some());
         fs::remove_dir(path).unwrap();
+    }
+
+    #[test]
+    fn where_there_are_no_locks_the_work_goes_on() {
+        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let folder = rustix::fs::open(std::env::temp_dir(), flags, Mode::empty()).unwrap();
+        // Such a descriptor takes no lock, as a disk of the network may not.
+        assert!(flock(&folder, FlockOperation::NonBlockingLockExclusive).is_err());
+        assert!(hold(&folder, Duration::ZERO));
     }
 }

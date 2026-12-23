@@ -7,7 +7,7 @@
 
 use std::{fs::File, io, os::fd::OwnedFd, path::Path};
 
-use jarvis_system::alone::{Alone, WAIT, alone};
+use jarvis_system::alone::{Alone, WAIT, alone, hold};
 use rustix::{
     fs::{
         AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, linkat, mkdirat, open, openat2,
@@ -96,6 +96,14 @@ impl Inside {
     /// Keeps others out of this folder, from the last look at a file until it is changed.
     pub fn alone(&self) -> io::Result<Alone> {
         alone(&self.0, WAIT).ok_or_else(|| io::ErrorKind::TimedOut.into())
+    }
+
+    /// The same until this folder is closed.
+    pub fn hold(&self) -> io::Result<()> {
+        if hold(&self.0, WAIT) {
+            return Ok(());
+        }
+        Err(io::ErrorKind::TimedOut.into())
     }
 
     fn at(&self, name: &str) -> Option<FileType> {

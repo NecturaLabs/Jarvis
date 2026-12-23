@@ -124,6 +124,7 @@ impl Words {
             Wrong::Unsure => return Err(Halt::HandOn),
             Wrong::Stale => coded(self.stale, "stale_revision"),
             Wrong::Exists => no(self.exists),
+            Wrong::Busy => no(BUSY),
             Wrong::Value => no(self.value),
             Wrong::TooLarge => no(self.large),
             Wrong::Io => no(self.other),
