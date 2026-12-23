@@ -15,6 +15,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
+from jarvis import contract
 from jarvis.agent.limits import Limits
 from jarvis.agent.narration import DEPTH, THOROUGH
 from jarvis.model import ModelCancelledError
@@ -36,11 +37,11 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 WORKSPACE: Final = "/workspace"  # the user's folder, as the engine names it
-STOPPED: Final = "Stopped before it began."
+STOPPED: Final[str] = contract.GATE["web"]["refused"]["cancelled"]
 # Not "denied", which would tell the engine to try no other change in this request.
 ACTION_LIMIT: Final = "action_limit"
 READ_ONLY: Final = KNOWN["read_only"]
-ONE_FOLDER: Final = "Only {} was writable, as the user asked."
+ONE_FOLDER: Final[str] = contract.GATE["web"]["one_folder"]
 
 
 @dataclass(slots=True)
@@ -152,7 +153,7 @@ class RequestLimits:
         if allowed.get("read_only"):
             return {"ok": True, "read_only": True, "text": READ_ONLY}
         if folder := allowed.get("project"):
-            return {"ok": True, "folder": folder, "text": ONE_FOLDER.format(folder)}
+            return {"ok": True, "folder": folder, "text": ONE_FOLDER.format(folder=folder)}
         return {"ok": True}
 
     def scope(self) -> tuple[str, dict[str, str]]:

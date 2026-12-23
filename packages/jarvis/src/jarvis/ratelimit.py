@@ -21,6 +21,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, cast
 
+from jarvis import contract
 from jarvis.jsonutil import obj
 from jarvis.posixutil import (
     HAS_POSIX_PERMS,
@@ -83,10 +84,7 @@ class ActionRate:
 
     def refusal(self) -> str:
         """Return what the model reads of an action that had no place in the window."""
-        return (
-            f"Refused: {self.limit} actions in {self.span()} is the most the owner allows, so "
-            "this was not run. Do not retry it now."
-        )
+        return contract.GATE["refused"]["limit"]["text"].format(limit=self.limit, span=self.span())
 
     def _count(self, *, take: bool) -> bool:
         """Return whether the window has room, and with `take` count one action in it."""

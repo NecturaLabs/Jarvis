@@ -287,6 +287,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `artifacts = "rust"` under `[tools]` has `jarvis-tools` make, change, show and delete what Jarvis saves under
   `artifacts/`. Python does it by default. On either side, a file there that is changed keeps its rights, and one that
   has a second name on disk (a hard link) is neither read nor changed.
+- `gate = "compare"` under `[tools]` asks a Rust version of the check that decides whether a tool call may run, beside
+  Python's, and logs each call on which they differ, without a word of it. Python goes on deciding. It is off by default
+  ([ADR 0086](docs/adr/0086-the-gate-moves-to-rust.md)).
 - Reports and plans that Jarvis saves as artifacts all have the same design. Jarvis gives the facts, the text and the
   numbers of charts, and `jarvis-tools` builds the page, so a small change no longer rewrites it. Any other web page
   is a Site. HTML artifacts you already have stay as they are until someone edits or renames them. Other HTML among

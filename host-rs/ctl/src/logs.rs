@@ -12,7 +12,6 @@ use std::{
     time::Duration,
 };
 
-use jarvis_program::pyjson;
 use jarvis_settings::words;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use regex::Captures;
@@ -378,32 +377,7 @@ fn files(root: &Path, first: Option<Date>) -> Vec<PathBuf> {
 
 /// What Python's `str` makes of a value.
 fn text(value: &Value) -> String {
-    match value {
-        Value::String(words) => words.strip_prefix(NUMBER).unwrap_or(words).to_owned(),
-        _ => repr(value),
-    }
-}
-
-fn repr(value: &Value) -> String {
-    match value {
-        Value::Null => "None".into(),
-        Value::Bool(true) => "True".into(),
-        Value::Bool(false) => "False".into(),
-        Value::Number(_) => pyjson::dumps(value),
-        Value::String(words) if words.starts_with(NUMBER) => text(value),
-        Value::String(words) => words::quoted(words),
-        Value::Array(items) => {
-            let items: Vec<_> = items.iter().map(repr).collect();
-            format!("[{}]", items.join(", "))
-        }
-        Value::Object(items) => {
-            let items = items.iter();
-            let items: Vec<_> = items
-                .map(|(key, item)| format!("{}: {}", words::quoted(key), repr(item)))
-                .collect();
-            format!("{{{}}}", items.join(", "))
-        }
-    }
+    words::shown(value, |words| words.strip_prefix(NUMBER))
 }
 
 /// Whether Python takes a value for yes.

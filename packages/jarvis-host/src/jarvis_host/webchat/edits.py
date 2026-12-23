@@ -7,8 +7,9 @@ import re
 import unicodedata
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
+from jarvis import contract
 from jarvis.artifacts import (
     CHANGED,
     MAX_ARTIFACT_BYTES,
@@ -36,9 +37,7 @@ if TYPE_CHECKING:
     from jarvis.operations import Operation
     from jarvis_host.pc.files import Boundary
 
-DOCUMENTS = frozenset(
-    {"create_document", "edit_document", "redact_docx", "redact_xlsx", "redact_pdf"}
-)
+DOCUMENTS: Final[frozenset[str]] = frozenset(contract.GATE["web"]["documents"])
 MAX_FILES = 20000
 MAX_DEPTH = 48
 MAX_COPIES = 256

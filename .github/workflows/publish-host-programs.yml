@@ -15,6 +15,7 @@ on:
       - "cli-rs/Cargo.toml"
       - "cli-rs/contracts/**"
       - "cli-rs/engine/**"
+      - "cli-rs/grounding/**"
       - "cli-rs/local/**"
       - "cli-rs/log/**"
       - "cli-rs/memory/**"

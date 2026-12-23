@@ -32,27 +32,17 @@ ASK_WHICH = "Ask the owner which one they mean."
 NO_RETRY = "Don't try it again in this request."
 GO_ON = "Go on without it, and tell the owner what is left."
 
+_OWNER: Final = contract.GATE["owner"]
 # Why only the owner's own request can do something.
-HEARD = "this request was heard in PC audio"
-READ_OUTSIDE = "this request read outside text"
-SCHEDULED = "this request was scheduled earlier"
-NEAR_PC_AUDIO = "PC audio played just before this request"
+HEARD: Final[str] = _OWNER["why"]["heard"]
+READ_OUTSIDE: Final[str] = _OWNER["why"]["outside"]
+SCHEDULED: Final[str] = _OWNER["why"]["scheduled"]
+NEAR_PC_AUDIO: Final[str] = _OWNER["why"]["overlap"]
 
 # What outside text of each origin (`policy.Origin`) is, in the owner's terms, for `read_outside`.
-OUTSIDE_KINDS = {
-    "web": "a web page",
-    "file": "a file",
-    "picture": "a picture",
-    "spotify": "Spotify's results",
-    "process": "a program list",
-    "shell": "command output",
-    "os_skill": "a skill",
-    "plugin_skill": "a skill",
-    "pc_audio": "PC audio",
-    "transcript": "an earlier conversation",
-}
+OUTSIDE_KINDS: Final[dict[str, str]] = _OWNER["read"]
 # Outside text a request only remembers (`operations.REMEMBERED_ORIGINS`, which all start so).
-EARLIER_TURNS = "earlier turns of the conversation"
+EARLIER_TURNS: Final[str] = _OWNER["earlier"]
 _REMEMBERED_PREFIX = "memory"
 
 
@@ -86,20 +76,11 @@ def line(prefix: str, reason: str, step: str = "") -> str:
     return f"{prefix}: {words}"
 
 
-OWNER_CAN_ASK = "Tell the owner they can ask for it themselves."
-READ_OUTSIDE_STEP = (
-    "Tell the owner it was not done because this request read that first, and that asking for it "
-    "again on its own will do it."
-)
-REMEMBERED_STEP = (
-    "Tell the owner it was not done because the conversation read outside text earlier, and that "
-    "it can be done once the conversation is forgotten."
-)
-HEARD_STEP = "Say that only the owner can ask for this."
-NEAR_PC_AUDIO_STEP = (
-    "Say the PC was playing audio just then, so it may not have been the owner, and that they "
-    "can ask again once it is quiet."
-)
+OWNER_CAN_ASK: Final[str] = _OWNER["step"]["ask"]
+READ_OUTSIDE_STEP: Final[str] = _OWNER["step"]["outside"]
+REMEMBERED_STEP: Final[str] = _OWNER["step"]["remembered"]
+HEARD_STEP: Final[str] = _OWNER["step"]["heard"]
+NEAR_PC_AUDIO_STEP: Final[str] = _OWNER["step"]["overlap"]
 
 
 def owner_only(action: str, because: str = "", step: str = OWNER_CAN_ASK) -> str:
@@ -116,4 +97,4 @@ def owner_only(action: str, because: str = "", step: str = OWNER_CAN_ASK) -> str
     elif because.startswith(READ_OUTSIDE) and step == OWNER_CAN_ASK:
         # The owner did ask: only what was read stopped it.
         step = REMEMBERED_STEP if EARLIER_TURNS in because else READ_OUTSIDE_STEP
-    return f"only the owner's own request can {action}{why}. {step}"
+    return _OWNER["only"].format(action=action, why=why, step=step)
