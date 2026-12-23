@@ -1617,7 +1617,7 @@ window = "\\bspotify\\b"                 # matched, case-blind, with a window's 
 |---|---|---|---|
 | `programs` | `spotify`, `terminal` (`xdg-terminal-exec`), `browser` (`omarchy-launch-browser`), `files` (Nautilus) | names of lowercase letters, digits and `-` (up to 32) | The programs `open_app` may start. Setting the table replaces the defaults; an empty table removes `open_app`. |
 | `programs.<name>.command` | | 1 to 32 strings | The program and its arguments. |
-| `programs.<name>.window` | | a regular expression, without look-around or references back to a group | How the program's window is known: by its class, never its title, so a browser tab named after it is not taken for it. Only windows that were not open before it was started are moved. |
+| `programs.<name>.window` | | a regular expression; a `[` within a character class is written `\[`, and the flags `a` and `L` cannot be set | How the program's window is known: by its class, never its title, so a browser tab named after it is not taken for it. Only windows that were not open before it was started are moved. |
 | `installed` | `true` | true or false | Open any installed program by its name in the app launcher, and any Steam game. |
 
 ## Power: suspend, restart, shut down, log out

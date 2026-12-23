@@ -115,8 +115,8 @@ fn known<'a>(setting: &'a Setting, look: &'a dyn Fn() -> BTreeMap<String, Progra
     )
 }
 
-/// Opens it. Nothing when the expression for its windows is not one that is understood here: Python must
-/// do it, and nothing was done.
+/// Opens it. Nothing when the expression for its windows is not one that is understood here: nothing
+/// was done.
 pub fn open(
     asked: &Asked,
     setting: &Setting,
