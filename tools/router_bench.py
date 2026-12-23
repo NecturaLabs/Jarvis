@@ -63,7 +63,7 @@ from first_audio import ENGINES_TOO_MANY, percentile
 
 from jarvis import config, efforts, paths, replyguard
 from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
-from jarvis.agent.constants import LOST, LOST_AFTER
+from jarvis.agent.constants import LOST, LOST_AFTER, NO_ENGINE
 from jarvis.artifacts import artifact_extension, artifact_kind, slugify
 from jarvis.audit import AuditLog
 from jarvis.jsonutil import obj, objs
@@ -88,7 +88,7 @@ from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.voices import SET_VOICE, VoiceControl
 from jarvis_host.web import browser
 from jarvis_host.web.found import Found
-from jarvis_host.webchat import download, shell, worker
+from jarvis_host.webchat import download, shell, webconfig
 from jarvis_host.webchat.proof import Proof
 from jarvis_host.webchat.site_tools import SiteTools
 
@@ -669,7 +669,7 @@ def failure(reply: str, events: Sequence[Mapping[str, object]]) -> str:
     names = {str(event["event"]) for event in events}
     if "model_error" in names:
         return "the model did not answer"
-    if "engine_lost" in names or LOST in reply or LOST_AFTER in reply:
+    if "engine_lost" in names or any(said in reply for said in (LOST, LOST_AFTER, NO_ENGINE)):
         return "the engine did not answer"
     if reply == TOO_LONG:
         return "ran out of time"
@@ -1360,9 +1360,9 @@ def web_settings(base: config.Config, root: Path, variant: Variant) -> config.Co
     )
     with (
         mock.patch.object(config, "load", return_value=base),
-        mock.patch.object(worker, "web_files", return_value=files),
+        mock.patch.object(webconfig, "web_files", return_value=files),
     ):
-        return worker.web_config(
+        return webconfig.web_config(
             effort=variant.thinking, vision=variant.pictures, window=base.strata.context
         )
 

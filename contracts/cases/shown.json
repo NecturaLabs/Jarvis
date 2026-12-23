@@ -21,7 +21,7 @@
     },
     {
       "as": "cut",
-      "kept": "a\r\nb\rc\td\u0000\u001b‮!",
+      "kept": "a\r\nb\rc\td\u0000\u001b\u202e!",
       "shown": "a\nb\nc\td!"
     },
     {
@@ -37,7 +37,7 @@
     {
       "as": "cut",
       "kept": "ghp_aaaaaaaaaaaaaaaaaaaa and sk-bbbbbbbbbbbbbbbbbbbbbbbb",
-      "shown": "ghp_aa[redacted]aaaa and sk-bbb[redacted]bbbb"
+      "shown": "[redacted] and [redacted]"
     },
     {
       "as": "cut",
@@ -52,17 +52,17 @@
     {
       "as": "cut",
       "kept": "AKIAAAAAAAAAAAAAAAAA",
-      "shown": "AKIAAA[redacted]AAAA"
+      "shown": "[redacted]"
     },
     {
       "as": "cut",
       "kept": "Bearer abcdefghijklmnop1234==",
-      "shown": "Bearer abcdef[redacted]34=="
+      "shown": "Bearer [redacted]"
     },
     {
       "as": "cut",
       "kept": "https://me:secret@example.com/x",
-      "shown": "https://me:[redacted]@example.com/x"
+      "shown": "https://[redacted]@example.com/x"
     },
     {
       "as": "cut",
@@ -82,17 +82,17 @@
     {
       "as": "cut",
       "kept": "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY----- after",
-      "shown": "[redacted] private key after"
+      "shown": "[redacted] after"
     },
     {
       "as": "cut",
       "kept": "-----BEGIN RSA PRIVATE KEY-----\nabc",
-      "shown": "[redacted] private key"
+      "shown": "[redacted]"
     },
     {
       "as": "cut",
       "kept": "eyJaaaaaaaaa.eyJbbbbbbbbb.ccccccccc",
-      "shown": "eyJaaa[redacted]cccc"
+      "shown": "[redacted]"
     },
     {
       "as": "cut",
@@ -523,13 +523,18 @@
     },
     {
       "as": "cut",
-      "kept": "Bearer aaaaaaaaaaaaa\u017f\u017f\u212aa and Bearer \u017f\u017f\u017f\u017f\u017f\u017f\u017f\u017f\u017f\u017f\u017f\u017f\u017f\u017f\u017f\u017f",
-      "shown": "Bearer [redacted] and Bearer [redacted]"
+      "kept": "ghp_aaaaaaaaa\u0000aaaaaaaaa\u001baaaa sk-aB1a\u202eB1aB1aB1",
+      "shown": "[redacted] [redacted]"
+    },
+    {
+      "as": "cut",
+      "kept": "Bearer aaaaaaaaaaaaaſſKa and Bearer ſſſſſſſſſſſſſſſſ",
+      "shown": "Bearer aaaaaaaaaaaaaſſKa and Bearer ſſſſſſſſſſſſſſſſ"
     },
     {
       "as": "cut",
       "kept": "Bearer aaaaaſaaaaaaaaaaaaaaaaKaaſ x",
-      "shown": "Bearer aaaaaſ[redacted]Kaaſ x"
+      "shown": "Bearer aaaaaſaaaaaaaaaaaaaaaaKaaſ x"
     },
     {
       "as": "reply",

@@ -32,8 +32,8 @@ from uuid import uuid4
 import certifi
 
 from jarvis import contract, logfiles
-from jarvis.addresses import loopback
 from jarvis.logline import event
+from jarvis.model import REMOTE_CONNECT_S
 from jarvis_host import hostprogram
 from jarvis_host.hostprogram import END_S, START_S, end
 from jarvis_host.webchat import (
@@ -74,7 +74,7 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/web/src/link.rs.
-PROTOCOL: Final = 8
+PROTOCOL: Final = 11
 NAME: Final = "jarvis-web"
 BUILT = hostprogram.BUILT / NAME
 REQUEST: Final = b"request"  # what comes with the socket of one
@@ -270,6 +270,8 @@ def _model_turn(site: Site, question: dict[str, object], held: socket.socket) ->
     def gone(_place: int = 0) -> bool:  # it says nothing on `held`, so whatever is there is its end
         return bool(select.select([held], [], [], 0)[0])
 
+    # Its look-ups are judged by these words (ADR 0079).
+    site.research.filter.recent.said(str(question["computer"]), str(question["words"]))
     line_key = f"{question['profile']}:cli"
     with held, contextlib.suppress(OSError, ChatStoppedError):  # the computer or program is gone
         if site.chat.holds(line_key):
@@ -334,19 +336,17 @@ def provider(auth: OAuthProvider | None, user_url: str = "") -> dict[str, object
 
 
 def _model(model: StrataModel) -> dict[str, object] | None:
-    """Return the model server for computers' calls, None when only this process may ask it.
-
-    That is one on another machine, whose address and certificate are checked here for each call,
-    and a test's stand-in.
-    """
-    address = model.config.base_url
-    host = urlsplit(address).hostname or ""
-    if model.remote or model.transport or not address.startswith("http://") or not loopback(host):
+    """Return the model server for computers' calls, None for a test's stand-in in this process."""
+    if model.transport or model.resolve:
         return None
+    patience = model.config.request_timeout_s
     return {
-        "address": address,
+        "address": model.config.base_url,
         "key": model.api_key,
-        "patience_s": model.config.request_timeout_s,
+        "patience_s": patience,
+        "connect_s": min(patience, REMOTE_CONNECT_S) if model.remote else patience,
+        "is_remote": model.remote,
+        "certificates": certifi.where() if model.tls_ca is None else str(model.tls_ca),
     }
 
 

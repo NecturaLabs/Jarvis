@@ -104,6 +104,8 @@ class HostTools:
     setup: dict[str, object]
     scope: Callable[[], tuple[str, dict[str, str]]]  # what the user's words allow
     verify: Callable[[str], bool]  # whether a reply says that all of a site is done
+    # Why addresses that no call named may not be reached, or "" for each that may.
+    follow: Callable[[list[str]], list[str]] = lambda addresses: [""] * len(addresses)
     wake: Callable[[], None] = lambda: None  # tells the request's thread to look here
     names: frozenset[str] = frozenset()  # the tools it was offered with
     acting: frozenset[str] = frozenset()  # those that change something
@@ -134,12 +136,17 @@ class HostTools:
             WorkspaceError: it did not start.
         """
         self.setup["describe"] = True
-        self._started()
+        self.warm()
         if not self._ready.wait(START_S) or not self._said:
             raise WorkspaceError
         return self._said
 
-    def _started(self) -> None:
+    def warm(self) -> None:
+        """Start the host, unless it runs: a call of it is about to come.
+
+        Raises:
+            WorkspaceError: it did not start.
+        """
         if self._process is not None:
             return
         command = self.command()
@@ -201,7 +208,7 @@ class HostTools:
         if text:
             self._over(question, failed(text, started=False, reason=reason))
             return
-        self._started()
+        self.warm()
         with self._lock:
             gone = self._gone
         if gone:  # a call begun before it ended is answered by `_read`
@@ -238,7 +245,7 @@ class HostTools:
 
         `finished` returns it.
         """
-        self._started()
+        self.warm()
         self.write({"finish": reply, "complete": complete, "site": site})
 
     def finished(self, seconds: float) -> dict[str, Any] | None:
@@ -311,6 +318,10 @@ class HostTools:
         elif "verify" in message:
             asked, self._verified = self._verified, True  # once: each one is a model call
             self.write({"verified": not asked and self.verify(str(message["verify"]))})
+        elif "leaves" in message:
+            asked = message["leaves"]
+            named = [str(one) for one in asked] if isinstance(asked, list) else []
+            self.write({"left": self.follow(named)})
         elif message:
             self.relayed.put(line)
             self.wake()

@@ -7,12 +7,15 @@ use std::{
 };
 
 use bytes::Bytes;
-use tokio::time::Instant;
+use tokio::{sync::Notify, time::Instant};
 
 use super::gateway;
 
 /// The largest body there is, and a few smaller ones beside it.
 const FILES_OF_ONE: usize = gateway::LARGEST_BODY + 4 * 1024 * 1024;
+
+/// The largest call, and what a socket has around it.
+const CALLS_OF_ONE: usize = gateway::LARGEST_CALL + 4096;
 
 /// Files that are sent have a room of their own, so that they keep no model call waiting.
 pub struct Rooms {
@@ -28,13 +31,14 @@ impl Default for Rooms {
                 of_one,
                 in_all,
                 held: Mutex::default(),
+                freed: Notify::new(),
             })
         };
         // Two accounts that fill theirs leave some for a third.
         Self {
             files: room(usize::MAX, FILES_OF_ONE, 3 * FILES_OF_ONE),
             // An account has one call at a time in line.
-            calls: room(1, gateway::LARGEST_CALL, 6 * gateway::LARGEST_CALL),
+            calls: room(1, CALLS_OF_ONE, 6 * CALLS_OF_ONE),
         }
     }
 }
@@ -46,6 +50,7 @@ pub struct Room {
     of_one: usize,
     in_all: usize,
     held: Mutex<HashMap<String, Held>>,
+    freed: Notify,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -63,12 +68,14 @@ struct Taken {
     room: Arc<Room>,
     account: String,
     bytes: usize,
+    /// What all bodies together may take for this one to grow.
+    in_all: usize,
 }
 
 impl Room {
     /// A place for a body, which takes room only as it comes: what it says of its size costs nothing.
-    /// `None` when the account has too many under way.
-    pub fn enter(self: &Arc<Self>, account: String) -> Option<Place> {
+    /// `None` when the account has too many under way. The owner has a share that nobody else can fill.
+    pub fn enter(self: &Arc<Self>, account: String, is_owner: bool) -> Option<Place> {
         let mut held = self.held();
         let own = held.entry(account.clone()).or_default();
         if own.bodies >= self.most {
@@ -79,7 +86,19 @@ impl Room {
             room: Arc::clone(self),
             account,
             bytes: 0,
+            in_all: self.in_all + if is_owner { self.of_one } else { 0 },
         })))
+    }
+
+    /// As `enter`, once the account has few enough.
+    pub async fn wait(self: &Arc<Self>, account: &str, is_owner: bool) -> Place {
+        loop {
+            let freed = self.freed.notified();
+            if let Some(place) = self.enter(account.to_owned(), is_owner) {
+                return place;
+            }
+            freed.await;
+        }
     }
 
     fn held(&self) -> MutexGuard<'_, HashMap<String, Held>> {
@@ -97,6 +116,7 @@ impl Drop for Taken {
                 held.remove(&self.account);
             }
         }
+        self.room.freed.notify_waiters();
     }
 }
 
@@ -112,7 +132,7 @@ impl Place {
         let Some(own) = held.get_mut(&taken.account) else {
             return false;
         };
-        if own.bytes + bytes > taken.room.of_one || in_all + bytes > taken.room.in_all {
+        if own.bytes + bytes > taken.room.of_one || in_all + bytes > taken.in_all {
             own.bytes -= taken.bytes;
             taken.bytes = 0;
             return false;
@@ -150,19 +170,41 @@ impl AsRef<[u8]> for Kept {
 }
 
 /// How long to wait for a body.
-#[derive(Clone, Copy)]
 pub struct Patience {
-    /// Until all of it came.
-    pub whole: Duration,
-    /// Until more of it came.
-    pub pause: Duration,
+    ends: Instant,
+    pause: Duration,
 }
 
+/// Bytes a second that a slow line still sends.
+const SLOWEST: usize = 128 * 1024;
+/// What a line may lose beside that.
+const SPARE: Duration = Duration::from_secs(15);
+
 impl Patience {
-    /// How long to wait for the next piece of a body that is awaited since `start`.
-    pub fn left(&self, start: Instant) -> Duration {
-        self.whole.saturating_sub(start.elapsed()).min(self.pause)
+    /// For `whole` from now at most, and `pause` until more of it came.
+    pub fn new(whole: Duration, pause: Duration) -> Self {
+        Self {
+            ends: Instant::now() + whole,
+            pause,
+        }
     }
+
+    /// For a file or a call of `length` bytes, with `least` for the smallest.
+    pub fn for_length(length: usize, least: Duration, pause: Duration) -> Self {
+        Self::new(least + time_for(length), pause)
+    }
+
+    /// How long to wait for the next piece when `missing` bytes are still to come. Who is almost done
+    /// has little time left, so that nobody keeps a place by holding back the end.
+    pub fn left(&mut self, missing: usize) -> Duration {
+        let now = Instant::now();
+        self.ends = self.ends.min(now + SPARE + time_for(missing));
+        self.ends.saturating_duration_since(now).min(self.pause)
+    }
+}
+
+fn time_for(bytes: usize) -> Duration {
+    Duration::from_secs((bytes / SLOWEST) as u64)
 }
 
 #[cfg(test)]
@@ -172,7 +214,7 @@ mod tests {
     #[test]
     fn a_place_is_kept_for_as_long_as_any_of_its_body() {
         let Rooms { files, .. } = Rooms::default();
-        let enter = |account: &str| files.enter(account.to_owned()).unwrap();
+        let enter = |account: &str| files.enter(account.to_owned(), false).unwrap();
         let (mut first, mut again) = (enter("a"), enter("a"));
         assert!(first.grow(FILES_OF_ONE));
         assert!(!again.grow(1)); // and nothing of it is taken
@@ -198,7 +240,7 @@ mod tests {
     fn a_body_without_room_leaves_all_of_its_own_to_the_others() {
         let Rooms { files, .. } = Rooms::default();
         let mut bodies: Vec<_> = (0..4)
-            .map(|_| files.enter("a".to_owned()).unwrap())
+            .map(|_| files.enter("a".to_owned(), false).unwrap())
             .collect();
         let part = FILES_OF_ONE / 4;
         assert!(bodies.iter_mut().all(|body| body.grow(part)));
@@ -209,10 +251,56 @@ mod tests {
     #[test]
     fn an_account_has_one_large_call_under_way() {
         let Rooms { calls, .. } = Rooms::default();
-        let first = calls.enter("a".to_owned());
-        assert!(calls.enter("a".to_owned()).is_none());
-        assert!(calls.enter("b".to_owned()).is_some());
+        let first = calls.enter("a".to_owned(), false);
+        assert!(calls.enter("a".to_owned(), false).is_none());
+        assert!(calls.enter("b".to_owned(), false).is_some());
         drop(first);
-        assert!(calls.enter("a".to_owned()).is_some());
+        assert!(calls.enter("a".to_owned(), false).is_some());
+    }
+
+    #[test]
+    fn the_owner_finds_room_when_others_have_filled_theirs() {
+        let Rooms { files, .. } = Rooms::default();
+        let mut others: Vec<_> = ["a", "b", "c"]
+            .map(|account| files.enter(account.to_owned(), false).unwrap())
+            .into();
+        assert!(others.iter_mut().all(|place| place.grow(FILES_OF_ONE)));
+        let mut fourth = files.enter("d".to_owned(), false).unwrap();
+        let mut owner = files.enter("owner".to_owned(), true).unwrap();
+        assert!(!fourth.grow(1));
+        assert!(owner.grow(FILES_OF_ONE));
+        assert!(!owner.grow(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nobody_keeps_a_place_by_holding_back_the_end() {
+        let second = Duration::from_secs(1);
+        let length = 64 * 1024 * 1024;
+        let mut patience = Patience::for_length(length, 15 * second, 5 * second);
+        let began = Instant::now();
+        // As slow as a line may be, all of it comes.
+        for sent in 0..512 {
+            assert!(patience.left(length - sent * SLOWEST) > second);
+            tokio::time::sleep(second).await;
+        }
+        assert_eq!(began.elapsed(), 512 * second);
+        // One that sends most of it at once has 15 seconds for the last byte, and no more for each.
+        let mut patience = Patience::for_length(length, 15 * second, 5 * second);
+        assert_eq!(patience.left(10), 5 * second);
+        tokio::time::sleep(12 * second).await;
+        assert_eq!(patience.left(5), 3 * second);
+        tokio::time::sleep(3 * second).await;
+        assert_eq!(patience.left(1), Duration::ZERO);
+    }
+
+    #[tokio::test]
+    async fn who_waits_for_a_place_gets_it_when_it_is_free() {
+        let Rooms { calls, .. } = Rooms::default();
+        let first = calls.wait("a", false).await;
+        let waits = tokio::spawn(async move { calls.wait("a", false).await });
+        tokio::task::yield_now().await;
+        assert!(!waits.is_finished());
+        drop(first);
+        assert!(waits.await.unwrap().grow(CALLS_OF_ONE));
     }
 }

@@ -9,15 +9,45 @@ use super::super::{
     Answer, Api, Asked, Content, Halt, Said,
     artifacts::text,
     files::{Access, REVISION_MISSING, UNAVAILABLE, UPDATING, no, shown},
+    known::Known,
 };
-use crate::workspace::{self, Wrong, download};
+use crate::{
+    store::usage::Way,
+    workspace::{
+        Done, Wrong,
+        change::{renamed, saved},
+        download,
+    },
+};
 
 const FIELD: &str = "report";
+const LARGEST_REPORT: usize = jarvis_contracts::LIMITS
+    .at("report")
+    .at("all_bytes")
+    .whole();
+/// The same with each byte of it escaped.
+const LARGEST_AS_SENT: usize = 6 * LARGEST_REPORT;
 
-/// Whether a path is that of a web page among the artifacts, in whatever way it is written.
-fn is_page(path: &str) -> bool {
-    kind(path) == "html"
-        && workspace::parts(path).is_ok_and(|parts| parts.first() == Some(&"artifacts"))
+/// The fields of a large body, with all that its report holds. One that is too long is only that: as
+/// values it could take many times its bytes.
+pub fn whole(mut known: Known<'_>) -> serde_json::Result<Map<String, Value>> {
+    let report = known.take(FIELD);
+    let mut body = known.plain()?;
+    if let Some(report) = report {
+        let report = if report.get().len() > LARGEST_AS_SENT {
+            Value::String(" ".repeat(LARGEST_REPORT)) // which the builder says is too long
+        } else {
+            serde_json::from_str(report.get())?
+        };
+        body.insert(FIELD.to_owned(), report);
+    }
+    Ok(body)
+}
+
+/// Whether a file is a web page among the artifacts. What saves the file says where it is `kept`: a
+/// path can be sent in many ways. One where no file can be is no page, and is refused as any other.
+fn is_page(kept: Done<String>) -> bool {
+    kept.is_ok_and(|path| path.starts_with("artifacts/") && kind(&path) == "html")
 }
 
 fn bad(name: &str) -> Said {
@@ -40,7 +70,7 @@ fn asked_for(call: &str, args: Value, field: &str) -> Result<Value, Said> {
 impl Api {
     pub(super) fn create_or_build(&self, asked: &Asked<'_>, profile: &str) -> Answer {
         let build = |_: &str, report| Ok(asked_for("report_create", report, "page"));
-        match self.with_page(asked, build)? {
+        match self.with_page(asked, profile, true, build)? {
             Ok(None) => self.create_file(asked, profile),
             Ok(Some(body)) => self.create_file(&Asked { body, ..*asked }, profile),
             Err(refused) => Ok(shown(asked, refused)),
@@ -58,14 +88,17 @@ impl Api {
                 Access::Refused(why) => return Ok(Err(no(why))),
             };
             let page = match download::whole(&root, path, LARGEST, Some(revision)) {
-                Ok(page) => String::from_utf8_lossy(&page).into_owned(),
+                Ok(page) => String::from_utf8(page).ok(),
                 Err(Wrong::Stale) => return Ok(Err(no(UPDATING.stale))),
-                Err(_) => return Ok(Err(no(UPDATING.other))),
+                Err(_) => None,
+            };
+            let Some(page) = page else {
+                return Ok(Err(no(UPDATING.other)));
             };
             let args = json!({"page": page, "changes": changes});
             Ok(asked_for("report_update", args, "page"))
         };
-        match self.with_page(asked, build)? {
+        match self.with_page(asked, profile, false, build)? {
             Ok(None) => self.update_file(asked, profile),
             Ok(Some(body)) => self.update_file(&Asked { body, ..*asked }, profile),
             Err(refused) => Ok(shown(asked, refused)),
@@ -76,10 +109,7 @@ impl Api {
     pub(super) fn rename_no_page(&self, asked: &Asked<'_>, profile: &str) -> Answer {
         let words = |name| asked.words(name).unwrap_or_default();
         let (path, name) = (words("path"), words("name"));
-        let renamed = path
-            .rsplit_once('/')
-            .map(|(folder, _)| format!("{folder}/{name}"));
-        if !is_page(path) && renamed.is_some_and(|path| is_page(&path)) {
+        if !is_page(saved(path)) && is_page(renamed(path, name)) {
             return Ok(shown(asked, bad("page")));
         }
         self.rename_file(asked, profile)
@@ -89,11 +119,13 @@ impl Api {
     fn with_page(
         &self,
         asked: &Asked<'_>,
+        profile: &str,
+        creates: bool,
         build: impl FnOnce(&str, Value) -> Result<Result<Value, Said>, Halt>,
     ) -> Result<Result<Option<Map<String, Value>>, Said>, Halt> {
         let path = asked.words("path").unwrap_or_default();
         let Some(report) = asked.body.get(FIELD) else {
-            return Ok(if is_page(path) {
+            return Ok(if is_page(saved(path)) {
                 Err(bad("old_client")) // one of today sends what the page is made from
             } else {
                 Ok(None)
@@ -102,8 +134,11 @@ impl Api {
         if !self.has_workspaces()? {
             return Ok(Err(no(UNAVAILABLE)));
         }
-        if !is_path(path) || !is_page(path) || asked.body.contains_key("content") {
+        if !is_path(path) || kind(path) != "html" || asked.body.contains_key("content") {
             return Ok(Err(bad("path_shape")));
+        }
+        if let Some(refused) = self.refused_early(asked, profile, creates)? {
+            return Ok(Err(refused));
         }
         Ok(build(path, report.clone())?.map(|page| {
             let mut body = asked.body.clone();
@@ -114,7 +149,8 @@ impl Api {
         }))
     }
 
-    /// A file as before, and beside the page of a report what that was made from.
+    /// A file as before, and beside the page of a report what that was made from. Both count as
+    /// sent. A file that is shown as no text has none.
     pub(super) fn file_with_report(&self, asked: &Asked<'_>, profile: &str) -> Answer {
         let said = self.files(asked, profile, false)?;
         let (StatusCode::OK, Content::Whole(file)) = (said.status, &said.body) else {
@@ -125,22 +161,23 @@ impl Api {
         else {
             return Ok(said);
         };
-        if !is_path(path) || !is_page(path) {
+        if !is_path(path) || kind(path) != "html" || file["binary"] == true {
             return Ok(said);
         }
         let Access::Folder(root, _) = self.workspace(profile, false)?.0 else {
             return Ok(said);
         };
-        if let Ok(page) = download::whole(&root, path, LARGEST, Some(revision))
-            && let Ok(report) = asked_for(
-                "report_read",
-                json!({"page": String::from_utf8_lossy(&page)}),
-                FIELD,
-            )
-        {
-            file[FIELD] = report;
-            return Ok(Said::json(StatusCode::OK, &file));
+        let page = download::whole(&root, path, LARGEST, Some(revision));
+        let page = page.ok().and_then(|page| String::from_utf8(page).ok());
+        let report = page.map(|page| asked_for("report_read", json!({"page": page}), FIELD));
+        let Some(Ok(report)) = report else {
+            return Ok(said);
+        };
+        let bytes = i64::try_from(report.to_string().len()).unwrap_or(i64::MAX);
+        if let Some(refused) = self.meter(asked, profile, Way::Down, bytes, true)? {
+            return Ok(shown(asked, refused));
         }
-        Ok(said)
+        file[FIELD] = report;
+        Ok(Said::json(StatusCode::OK, &file))
     }
 }

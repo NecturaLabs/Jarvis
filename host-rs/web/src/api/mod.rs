@@ -349,10 +349,7 @@ pub fn patience(path: &str, length: usize) -> Patience {
     if gateway::is_of_it(path) {
         gateway::patience(path, length)
     } else {
-        Patience {
-            whole: Duration::from_secs(10),
-            pause: Duration::from_secs(5),
-        }
+        Patience::new(Duration::from_secs(10), Duration::from_secs(5))
     }
 }
 
@@ -408,6 +405,7 @@ pub struct Api {
     model: Option<gateway::model::Model>,
     under_way: Semaphore,
     room: Rooms,
+    chats_open: Arc<gateway::chat::Open>,
     /// Threads that send downloads.
     downloads: Arc<Semaphore>,
     walks: Walks,
@@ -459,6 +457,7 @@ impl Api {
             link,
             model: accounts.model.map(TryInto::try_into).transpose()?,
             under_way: Semaphore::new(most),
+            chats_open: Arc::default(),
             room: Rooms::default(),
             downloads: Arc::new(Semaphore::new(most)),
             walks: Walks::default(),
@@ -500,7 +499,7 @@ impl Api {
             let place = if is_small {
                 Some(Place::default())
             } else {
-                room.enter(account.clone())
+                room.enter(account.clone(), api.access.is_owner(&account).ok()?)
             };
             Some((place, account))
         });
@@ -557,7 +556,7 @@ impl Api {
                 serde_json::from_slice(body).map_err(|_| Halt::HandOn)?
             }
             // As values many small ones would take many times their bytes, in Python as well.
-            Some(_) => match Known::read(body, &files::FIELDS).and_then(Known::plain) {
+            Some(_) => match Known::read(body, &files::FIELDS).and_then(gateway::with_report) {
                 Ok(body) => body,
                 Err(_) => return Ok(unreadable(&wanted.path)),
             },

@@ -15,6 +15,7 @@ from jarvis_host.webchat.proof import WRITERS
 from jarvis_host.webchat.verification import (
     CHANGES_SAVED,
     NO_EDITS,
+    TEXTS,
     UNCERTAIN,
     command_notes,
     edit_notes,
@@ -64,9 +65,9 @@ class Receipts:
         if code == "ok":
             self.commands[command] = "verified", ""
         elif type(exit_code) is int:
-            self.commands[command] = "failed", f"Exit status {exit_code}."
+            self.commands[command] = "failed", TEXTS["exit_status"].format(code=exit_code)
         elif code == "timeout":
-            self.commands[command] = "failed", "Command timed out."
+            self.commands[command] = "failed", TEXTS["timed_out"]
         elif code in {"failed", "uncertain", "cancelled"}:
             self.commands[command] = "failed", ""
         else:

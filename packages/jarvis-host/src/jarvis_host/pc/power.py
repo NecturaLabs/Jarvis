@@ -12,12 +12,13 @@ own menu does them; logind decides whether the owner's session may.
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
-from jarvis import wording
+from jarvis import contract
 from jarvis.operations import (
     Operation,
     OperationError,
+    OperationStoppedError,
     Result,
     UncertainOutcomeError,
     current_request,
@@ -32,20 +33,15 @@ log = logging.getLogger(__name__)
 SYSTEMD_RUN = "/usr/bin/systemd-run"
 SYSTEMCTL = "/usr/bin/systemctl"
 UWSM = "/usr/bin/uwsm"
-UNIT = "jarvis-power"
-DELAY_S = 10
+UNIT: Final[str] = contract.DESKTOP["power"]["unit"]
+DELAY_S: Final[int] = contract.DESKTOP["power"]["delay_s"]
 _SPOKEN_DELAY = "ten seconds"  # `DELAY_S` in words, for what is said aloud
-RUN_WAIT_S = 15.0
+RUN_WAIT_S: Final[float] = contract.DESKTOP["limits"]["power_s"]
 ACTIONS = ("suspend", "restart", "shut_down", "log_out", "cancel")
-_WORDS = {
-    "suspend": "suspend the PC",
-    "restart": "restart the PC",
-    "shut_down": "shut the PC down",
-    "log_out": "log you out",
-    "cancel": "call off the power change that is waiting",
-}
+_SAID: Final[dict[str, str]] = contract.DESKTOP["said"]["power"]
+_WORDS = {action: _SAID[action] for action in ACTIONS}
 # What a set change does, for the model: the owner is "the owner", never "you".
-_SET_WORDS = {"log_out": "log the owner out"}
+_SET_WORDS = {"log_out": _SAID["log_out_owner"]}
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +72,7 @@ def run(argv: Sequence[str]) -> Ran:
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
-        msg = f"{argv[0]} did not answer in {RUN_WAIT_S:g} s"
+        msg = _SAID["slow"].format(program=argv[0], seconds=f"{RUN_WAIT_S:g}")
         raise TimeoutError(msg) from exc
     return Ran(done.returncode, (done.stderr or done.stdout).strip())
 
@@ -101,21 +97,33 @@ class PowerOps:
         self._launch = launch
 
     @staticmethod
-    def _owner_only(args: dict[str, Any]) -> dict[str, Any]:
-        """Refuse unless the owner asked directly, now.
+    def asked_by_owner() -> None:
+        """Refuse unless the owner asked directly, now."""
+        refuse_unless_owner(current_request(), _SAID["action"])
+
+    def allowed(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Return the call, unless the owner did not ask for it or this PC cannot do it.
 
         Raises:
             OperationError: this PC cannot log out.
         """
-        refuse_unless_owner(current_request(), "change the PC's power")
+        self.asked_by_owner()
         if args["action"] != "cancel" and not command_of(str(args["action"])):
-            msg = "this PC cannot log the owner out from here. Tell the owner in a few words."
-            raise OperationError(msg)
+            raise OperationError(_SAID["no_log_out"])
         return args
 
-    def _set(self, args: dict[str, Any]) -> Result:
-        self._owner_only(args)
+    def set_change(self, args: dict[str, Any]) -> Result:
+        """Set or call off the change.
+
+        Raises:
+            OperationStoppedError: the request ended before, so nothing was changed.
+            OperationError: it could not be set, or another one waits.
+        """
+        self.allowed(args)
         action = str(args["action"])
+        request = current_request()
+        if request is not None and request.cancelled():
+            raise OperationStoppedError(_SAID["stopped"])
         if action == "cancel":
             return self._cancel()
         argv = [
@@ -132,14 +140,13 @@ class PowerOps:
         ran = self._started(argv)
         if ran.status != 0:
             if "already" in ran.output or "exists" in ran.output:
-                msg = "a power change is waiting already. Call it off first."
+                msg = _SAID["waits"]
             else:
                 log.warning("the power change could not be set: exit %s", ran.status)
-                msg = "the power change could not be set. Tell the owner in a few words."
+                msg = _SAID["unset"]
             raise OperationError(msg)
         return Result(
-            f"Set to {_SET_WORDS.get(action, _WORDS[action])} in {_SPOKEN_DELAY}. Tell the owner "
-            "now that they can still call it off, and that the system may yet refuse it.",
+            _SAID["set"].format(what=_SET_WORDS.get(action, _WORDS[action])),
             acted=True,
         )
 
@@ -153,25 +160,20 @@ class PowerOps:
         service = self._started([SYSTEMCTL, "--user", "stop", f"{UNIT}.service"])
         failed = self._started([SYSTEMCTL, "--user", "reset-failed", f"{UNIT}.service"])
         if timer.status == 0:
-            return Result("The power change was called off.", acted=True)
+            return Result(_SAID["called_off"], acted=True)
         if service.status == 0 and failed.status != 0:  # it was there and had not failed: running
-            text = wording.line(
-                wording.UNCERTAIN,
-                "the power change had already begun; it was asked to stop, but it may be too late",
-            )
-            return Result(text, ok=False, acted=True)
-        return Result("No power change was waiting, so nothing changed.")
+            return Result(_SAID["begun"], ok=False, acted=True)
+        return Result(_SAID["nothing_waits"])
 
     def _started(self, argv: list[str]) -> Ran:
         try:
             return self._launch(argv)
         except TimeoutError as exc:
-            msg = f"the launcher did not answer in time, so the change may be armed: {exc}"
+            msg = _SAID["unanswered"].format(why=exc)
             raise UncertainOutcomeError(msg) from exc
         except OSError as exc:
             log.warning("the power change could not be set: %s", exc)
-            msg = "the power change could not be set. Tell the owner in a few words."
-            raise OperationError(msg) from exc
+            raise OperationError(_SAID["unset"]) from exc
 
     @staticmethod
     def _serious(args: dict[str, Any]) -> str:
@@ -191,9 +193,9 @@ class PowerOps:
                     "required": ["action"],
                     "additionalProperties": False,
                 },
-                self._set,
+                self.set_change,
                 spoken_summary=lambda a: _WORDS.get(str(a.get("action")), "change the power"),
-                prepare=self._owner_only,
+                prepare=self.allowed,
                 serious=self._serious,
             ),
         ]

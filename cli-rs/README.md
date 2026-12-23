@@ -61,6 +61,34 @@ downloads the VAD model. A cancelled download leaves the existing cache
 intact. `listen --no-speak` prints replies without playing them. If a
 transcription fails, the listener reports the error and can hear the next wake.
 
+## Let the people in a call talk to Jarvis
+
+`jarvis --pc-audio` hands Jarvis to the people in a call, on Linux with PipeWire. It is off until the client's
+`config.toml` (`~/.config/jarvis/config.toml`) names the apps to hear:
+
+    [pc_audio]
+    enabled = true
+    apps = ["discord"]
+
+Only what those apps play is heard, never the microphone. An empty list means nobody. A request starts with
+"Hey Jarvis". For 10 seconds after an answer another one needs no wake word, and the wake word stops an answer.
+So that they hear Jarvis, share your **whole screen with its sound**. A shared window does not carry Jarvis's voice.
+They then hear everything else your computer plays, too.
+
+Callers can chat, ask for sums, the time and the weather, look things up on the web and Reddit, and control what
+Spotify plays: play, pause, skip, seek, shuffle, repeat and queue. They can hear the names and sizes of your playlists.
+Everything else is refused in code, whatever they say: files, commands, notes, volume, your other devices, your liked
+songs and any change to a playlist. The time without a place tells them your time zone. How your account stands, such as
+a limit that was reached, is shown to you and not told to them.
+[The list](../contracts/callers.json) says it exactly, and [ADR 0078](../docs/adr/0078-callers-talk-to-the-terminal-client.md) why.
+
+The mode is fixed: only `--effort` goes with it, and nothing leads in or out while it runs. The keys scroll, `Esc` stops
+an answer and `Ctrl+C` twice quits. Only one can run at a time: a second one says so and ends. Its chats are kept in `sessions/callers` of the state folder. No other chat lists,
+resumes or reads them. The next chat opened in the terminal or an editor deletes those older than `privacy.keep_days`
+(30), but none that still runs, and says so when it cannot. `jarvis archive` leaves them out, and `jarvis forget --everything` deletes them.
+
+What the people in the call say goes to your signed-in server to find the wake word and to write requests down. Tell them.
+
 ## Answer a clarifying question
 
 The interactive terminal highlights the recommended choice first. Use the arrow
@@ -84,9 +112,7 @@ for streaming, editor requests and permissions. Run `cargo fmt --all --check`
 and `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
 before submitting changes.
 
-On Linux the voice crate can also listen to what a named app plays instead of the microphone
-([ADR 0078](../docs/adr/0078-callers-talk-to-the-terminal-client.md)). Nothing in the client uses that yet.
-One of its tests needs a real PipeWire. [`voice/tests/private-pipewire.sh`](voice/tests/private-pipewire.sh)
+One test of the voice crate needs a real PipeWire. [`voice/tests/private-pipewire.sh`](voice/tests/private-pipewire.sh)
 runs it in a sandbox without a sound device:
 
     program=$(cargo test --no-run -p jarvis-voice --message-format=json | jq -r '.executable // empty')
@@ -134,8 +160,9 @@ as much of every result as fits. A new result always reaches the model whole
 unless it alone exceeds the window. Older results are shortened first, and only
 when the window is full. If older conversation leaves a request too little room,
 Jarvis summarizes it once, or sends less of it, and says so. A failed summary is
-reported and tried again, at most three times in a request. After a summary, a
-look-up may be made once more. An action never is.
+reported and tried again, at most three times in a request. If shorter results
+are not enough without one, the oldest steps are left out. The model is told so,
+with the actions in them and what came of each. A look-up whose result is gone may be made once more. An action never is.
 The saved turn keeps the original work separately. On resume the model reads
 the summary and subsequent exchanges. `/context` reports the last work summary's
 size and timing without showing its contents. At the 32 MiB save limit the oldest tool details

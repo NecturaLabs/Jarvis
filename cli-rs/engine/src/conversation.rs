@@ -1,4 +1,5 @@
 //! What a chat holds and how the model reads it again. Where it is kept is the client's part.
+use crate::agent::added_words;
 use crate::inert;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -338,10 +339,11 @@ impl Conversation {
             for user in work.iter().rev().filter(|v| v["role"] == "user") {
                 if let Some(rest) = user["content"]
                     .as_str()
-                    .and_then(|s| prompt.strip_suffix(s))
+                    .and_then(|s| prompt.strip_suffix(added_words(s)))
                     .and_then(|s| s.strip_suffix('\n'))
                 {
-                    prompt = rest;
+                    // Jarvis Web leaves an empty line before them.
+                    prompt = rest.strip_suffix('\n').unwrap_or(rest);
                 }
             }
             let mut items = vec![json!({"role":"user","content":prompt})];
@@ -469,6 +471,7 @@ impl Conversation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::added;
 
     fn chat(turns: &[Value]) -> Conversation {
         let mut chat = Conversation::new(Path::new("."), "low", 0.);
@@ -549,6 +552,31 @@ mod tests {
                 .unwrap()
                 .starts_with("Earlier exchanges")
         );
+    }
+
+    #[test]
+    fn words_added_during_a_request_are_told_once() {
+        for (said, between) in [(false, "\n"), (false, "\n\n"), (true, "\n")] {
+            let steer = |text: &str| json!({"role":"user","content":added(text, said)});
+            let mut told = turn(
+                &["Say hi.", "In French.", "Twice.\n\nPlease."].join(between),
+                "",
+                false,
+            );
+            told["work"] = json!([
+                {"role":"assistant","content":"Hi."},
+                steer("In French."),
+                {"role":"assistant","content":"Bonjour."},
+                steer("Twice.\n\nPlease."),
+            ]);
+            let messages = chat(&[told.clone()]).messages(usize::MAX);
+            assert_eq!(messages[0]["content"], "Say hi.", "{said} {between:?}");
+            assert_eq!(messages.len(), 6);
+            // Without its work, only the request tells them.
+            told["work"] = json!([]);
+            let messages = chat(&[told.clone()]).messages(usize::MAX);
+            assert_eq!(messages[0]["content"], told["request"]);
+        }
     }
 
     #[test]

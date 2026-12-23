@@ -246,9 +246,11 @@ fn piece(
     }
     let of_a_word = |c: char| c.is_alphanumeric() || c == '_';
     if !of_a_word(c) {
-        let plain = rest
+        // All that was looked at is taken, so nothing is looked at twice.
+        let (one, others) = rest.split_at(c.len_utf8());
+        let plain = others
             .find(|c: char| of_a_word(c) || matches!(c, '"' | '\'' | '`' | '/' | '#' | '-' | '<'));
-        return ("", plain.filter(|&at| at > 0).unwrap_or(c.len_utf8()));
+        return ("", one.len() + plain.unwrap_or(others.len()));
     }
     let length = rest.find(|c| !of_a_word(c)).unwrap_or(rest.len());
     let (word, after) = rest.split_at(length);
@@ -335,6 +337,21 @@ mod tests {
                 "{piece:?}: {}",
                 strings.read
             );
+        }
+    }
+
+    /// What is looked at for a piece is part of it, so all of a code is looked at once.
+    #[test]
+    fn code_without_words_is_one_piece() {
+        for piece in ["[", "%]", ").", "é[", "\u{1f600} ", "\n", "@&{"] {
+            let code = piece.replace('é', "\u{301}").repeat(5000);
+            let ways = ways("rust").unwrap();
+            let c = code.chars().next().unwrap();
+            let (class, length) = super::piece(&code, 0, c, &ways, &mut Strings::default());
+            assert_eq!((class, length), ("", code.len()), "{piece:?}");
+            let more = code.clone() + "x";
+            let (_, length) = super::piece(&more, 0, c, &ways, &mut Strings::default());
+            assert_eq!(length, code.len(), "{piece:?}");
         }
     }
 

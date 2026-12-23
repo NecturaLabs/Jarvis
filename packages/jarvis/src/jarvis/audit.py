@@ -28,7 +28,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, BinaryIO, cast
 
-from jarvis import logfiles, steplog
+from jarvis import contract, logfiles, steplog
 from jarvis.files import write_atomic_bytes
 from jarvis.jsonutil import obj
 from jarvis.posixutil import (
@@ -49,16 +49,21 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-MAX_BYTES = 5 * 1024 * 1024
-GENERATIONS = 5  # older logs kept beside the current one
-LOCK_WAIT_S = 2.0
+_RULES = contract.AUDIT  # `cli-rs/local/src/auditlog.rs` writes the same log by them
+MAX_BYTES: int = _RULES["log_bytes"]
+GENERATIONS: int = _RULES["older_logs"]  # kept beside the current one
+LOCK_WAIT_S: float = _RULES["lock_wait_s"]
 _LOCK_POLL_S = 0.01
 _PRIVATE = 0o600
-_LINES_LOOKED_AT = 50  # damaged lines skipped at the start of a log to find when it began
+_LINES_LOOKED_AT: int = _RULES[
+    "lines_looked_at"
+]  # damaged lines skipped at the start of a log to find when it began
 # The fields that hold words (what was said, replied, asked of a tool) rather than names and
 # numbers: `digest_text` keeps them as a length and a SHA-256, and writes the others as they are.
-TEXT_FIELDS = ("text", "heard", "lead", "offer", "command")
-ARGS_FIELD = "args"  # the arguments of a tool call: each string in them is words
+TEXT_FIELDS: tuple[str, ...] = tuple(_RULES["text_fields"])
+ARGS_FIELD: str = _RULES[
+    "arguments_field"
+]  # the arguments of a tool call: each string in them is words
 
 
 def _line(entry: dict[str, object]) -> str:
@@ -109,10 +114,17 @@ def digest_text(entry: dict[str, object]) -> dict[str, object]:
 
 
 def _written_at(line: bytes) -> datetime | None:
-    """Return when the event on `line` was written, None when it cannot be read."""
+    """Return when the event on `line` was written, None when it cannot be read.
+
+    Older terminal clients wrote it under another name, as text or in seconds since 1970.
+    """
     try:
-        when = datetime.fromisoformat(str(obj(json.loads(line)).get("ts")))
-    except ValueError, TypeError, RecursionError:
+        event = obj(json.loads(line))
+        said = event.get(_RULES["time"], event.get(_RULES["older_time"]))
+        if isinstance(said, int | float) and not isinstance(said, bool):
+            return datetime.fromtimestamp(said, UTC)
+        when = datetime.fromisoformat(str(said))
+    except ValueError, TypeError, RecursionError, OverflowError, OSError:
         return None
     return when if when.tzinfo else when.replace(tzinfo=UTC)
 
@@ -190,7 +202,7 @@ def last_event(path: Path, event: str, **match: object) -> dict[str, Any] | None
     The older generations of a full log are read too. Nothing is raised: a missing or damaged
     log is no event.
     """
-    for log in (path, *(path.with_name(f"{path.name}.{n}") for n in range(1, GENERATIONS + 1))):
+    for log in (path, *(path.with_name(f"{path.name}.{n}") for n in range(1, GENERATIONS + 2))):
         try:
             lines = log.read_bytes().splitlines()
         except OSError:
@@ -301,7 +313,8 @@ class AuditLog:
         size check, the rotation and the write happen while no other writer holds it. A writer
         that waited while the log was rotated finds its file is no longer the log and opens the
         new one, so a full log is rotated once and no event is lost. The new log may have filled
-        in the meantime, so its size is checked again before the write. All the waiting for locks
+        in the meantime, so its size is checked again before the write. A full log that cannot
+        be moved is written on. All the waiting for locks
         together is bounded by `lock_wait_s`; a log still locked then is an `OSError`
         (`TimeoutError`), like one that cannot be opened or written.
         """
@@ -313,7 +326,10 @@ class AuditLog:
             # Checked again after each rotation: other writers may have filled the new log
             # between this one letting go of the old log and taking the new one.
             while (size := os.fstat(fd).st_size) and size + len(data) > self._max_bytes:
-                self._rotate(path)
+                try:
+                    self._rotate(path)
+                except OSError:
+                    break  # an event in a log that is too large is better than none
                 self._expire_generations(path)
                 old, fd = fd, -1
                 with contextlib.suppress(OSError):
@@ -369,7 +385,8 @@ class AuditLog:
             cutoff = self._clock() - timedelta(days=self._keep_days)
             first = _first_written(path)
             if first is not None and first < cutoff:
-                self._rotate(path)
+                with contextlib.suppress(OSError):  # it stays where it is, and whole
+                    self._rotate(path)
             self._expire_generations(path)
         finally:
             os.close(fd)
@@ -381,7 +398,8 @@ class AuditLog:
                 yield log_file
 
     def _older(self, path: Path) -> list[Path]:
-        return [path.with_name(f"{path.name}.{n}") for n in range(1, self._generations + 1)]
+        """The places of the older logs. The last is used only while the log is moved."""
+        return [path.with_name(f"{path.name}.{n}") for n in range(1, self._generations + 2)]
 
     def _expire_generations(self, path: Path) -> None:
         """Delete the events older than `keep_days` from the generations beside the log.
@@ -407,9 +425,23 @@ class AuditLog:
                 log.warning("old audit events in %s could not be deleted", older, exc_info=True)
 
     def _rotate(self, path: Path) -> None:
-        """Move each older log one place on (`.1` to `.2`...), the oldest dropped, then the log."""
-        older = [path.with_name(f"{path.name}.{n}") for n in range(1, self._generations + 1)]
-        for target, source in itertools.pairwise(reversed(older)):
-            with contextlib.suppress(FileNotFoundError):
-                source.replace(target)
-        path.replace(older[0])
+        """Move each older log one place on (`.1` to `.2`...), then the log, and drop the oldest.
+
+        Raises:
+            OSError: one of them cannot be moved; all are put back.
+        """
+        places = [path, *self._older(path)]
+        moves = list(itertools.pairwise(places))
+        done: list[tuple[Path, Path]] = []
+        try:
+            for source, target in reversed(moves):
+                if source == path or source.exists():
+                    source.replace(target)
+                done.append((source, target))
+        except OSError:
+            for source, target in reversed(done):
+                with contextlib.suppress(OSError):
+                    target.replace(source)
+            raise
+        with contextlib.suppress(OSError):
+            places[-1].unlink(missing_ok=True)

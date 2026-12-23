@@ -16,34 +16,17 @@ use std::{
 
 use rustix::{
     fs::{
-        AtFlags, FileType, Mode, OFlags, RenameFlags, Stat, mkdirat, openat, renameat,
+        AtFlags, FileType, Mode, OFlags, RenameFlags, Stat, linkat, mkdirat, openat, renameat,
         renameat_with, statat, unlinkat,
     },
     io::Errno,
-    time::{ClockId, clock_gettime},
 };
-use serde::Deserialize;
+
+use crate::until::Until;
 
 const FOLDER: Mode = Mode::from_raw_mode(0o755);
 /// What a file that replaces another keeps of its rights: never one to run it.
 const CARRIED: u32 = 0o666;
-
-/// In seconds of the clock that runs on while this program is stopped or the PC sleeps. The caller's
-/// is the same one, so the time that a call waited to be read counts. The default is long over.
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
-pub struct Until(pub f64);
-
-impl Until {
-    #[expect(clippy::cast_precision_loss, reason = "no clock runs that long")]
-    pub fn now() -> f64 {
-        let now = clock_gettime(ClockId::Boottime);
-        now.tv_sec as f64 + now.tv_nsec as f64 / 1e9
-    }
-
-    pub fn is_over(self) -> bool {
-        Self::now() >= self.0
-    }
-}
 
 /// Tells a file from another of the same size, and from itself written again: its number, and when it
 /// and its details last changed, in nanoseconds. Nobody can set the last one back.
@@ -159,6 +142,7 @@ impl Target<'_> {
         written: impl FnOnce() -> io::Result<()>,
     ) -> Result<(), No> {
         let rights = self.old_rights()?;
+        self.in_time()?;
         let (new, mut file) = self.beside(rights.is_some())?;
         let filled = (|| -> Result<(), No> {
             if let Some(rights) = rights {
@@ -169,25 +153,49 @@ impl Target<'_> {
             written()?;
             self.old_rights()?;
             self.in_time()?;
-            self.put(&new)
+            if self.old.is_some() {
+                return Ok(renameat(&self.folder, &*new, &self.folder, self.name)?);
+            }
+            // Nothing was there. What came since stays.
+            self.name_new(&new).map_err(|error| match error {
+                Errno::EXIST => No::Changed,
+                error => error.into(),
+            })
         })();
+        self.left(&new, filled)
+    }
+
+    /// Makes a file that is not there yet. It gets its name once it is whole.
+    pub fn create(&self, content: &[u8]) -> Result<(), No> {
+        self.in_time()?;
+        let (new, mut file) = self.beside(false)?;
+        let filled = (|| {
+            file.write_all(content)?;
+            self.in_time()?;
+            Ok(self.name_new(&new)?)
+        })();
+        self.left(&new, filled)
+    }
+
+    /// Leaves nothing of a file that did not get its name.
+    fn left(&self, new: &OsStr, filled: Result<(), No>) -> Result<(), No> {
         if filled.is_err() {
-            let _ = unlinkat(&self.folder, &*new, AtFlags::empty());
+            let _ = unlinkat(&self.folder, new, AtFlags::empty());
         }
         filled
     }
 
-    fn put(&self, new: &OsStr) -> Result<(), No> {
+    /// Gives a new file its name, unless something has it.
+    fn name_new(&self, new: &OsStr) -> Result<(), Errno> {
         let folder = &self.folder;
-        if self.old.is_none() {
-            match renameat_with(folder, new, folder, self.name, RenameFlags::NOREPLACE) {
-                Err(Errno::EXIST) => return Err(No::Changed),
-                // This disk cannot do that. That nothing is there was looked at just before.
-                Err(Errno::INVAL | Errno::NOSYS) => {}
-                done => return Ok(done?),
+        match renameat_with(folder, new, folder, self.name, RenameFlags::NOREPLACE) {
+            // Some drives of other systems and of the network cannot do that at once.
+            Err(Errno::INVAL | Errno::NOSYS) => {
+                linkat(folder, new, folder, self.name, AtFlags::empty())?;
+                unlinkat(folder, new, AtFlags::empty())
             }
+            named => named,
         }
-        Ok(renameat(folder, new, folder, self.name)?)
     }
 
     /// Deletes the file that was looked at.
@@ -203,9 +211,7 @@ impl Target<'_> {
     /// the one that it replaces.
     pub fn beside(&self, replaces: bool) -> Result<(OsString, File), No> {
         let chance = getrandom::u64().map_err(io::Error::other)?;
-        let mut name = OsString::from(".");
-        name.push(self.name);
-        name.push(format!(".{:012x}.tmp", chance & 0xffff_ffff_ffff));
+        let name = OsString::from(format!(".{:012x}.tmp", chance & 0xffff_ffff_ffff));
         let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW;
         let rights = if replaces {
             Mode::from_raw_mode(0o600)

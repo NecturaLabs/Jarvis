@@ -4,6 +4,7 @@ With `JARVIS_TOOLS_PROGRAM=<host-rs target>/release/jarvis-tools` the Rust progr
 pages, as it does for Jarvis. Without it, a page is its fields.
 """
 
+import hashlib
 import json
 import os
 import unicodedata
@@ -117,3 +118,24 @@ def artifact_ops(workspace: Path, room: int = MOST, side: str = "") -> list[Oper
     if (side or SIDE["now"]) == "rust":
         return RustArtifacts(workspace, reports(), Answering(Path(PROGRAM)), room).operations()
     return ArtifactOps.operations_for(workspace, reports(), room)
+
+
+def forged(page: str, shown: str) -> str:
+    """Return `page`, one of ours, showing something else, but saying that our code built it so.
+
+    Raises:
+        ValueError: `page` is none of ours.
+    """
+    ours, comment = page.split("\n<!-- jarvis-report ")
+    source = comment.partition('"report":')[2].removesuffix("} -->\n")
+    known, now = (hashlib.sha256((text + source).encode()).hexdigest() for text in (ours, shown))
+    start, was, rest = comment.partition(known)
+    if not was:
+        msg = "The page names its hash in another way."
+        raise ValueError(msg)
+    return f"{shown}\n<!-- jarvis-report {start}{now}{rest}"
+
+
+def shown(page: str) -> str:
+    """Return what a page of ours shows, without what it was made from."""
+    return page.split("\n<!-- jarvis-report ", maxsplit=1)[0]

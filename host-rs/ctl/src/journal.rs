@@ -3,7 +3,7 @@
 
 use std::{
     env,
-    io::{BufRead as _, BufReader, IsTerminal as _, stdout},
+    io::{BufRead as _, BufReader, IsTerminal, stdout},
     os::unix::process::ExitStatusExt as _,
     process::{Command, ExitCode, Stdio, exit},
     sync::{
@@ -19,10 +19,10 @@ use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Map, Value};
 use signal_hook::{consts::SIGINT, flag, iterator::Signals};
 
-use crate::{logs, status};
+use crate::logs;
 
-const JARVIS: &str = "jarvis.service";
-const STRATA: &str = "jarvis-strata.service";
+pub const JARVIS: &str = "jarvis.service";
+pub const STRATA: &str = "jarvis-strata.service";
 const SPEECH: &str = "jarvis-speech.service";
 const FIELDS: &str = "MESSAGE,PRIORITY,_SYSTEMD_USER_UNIT,USER_UNIT,COREDUMP_USER_UNIT";
 /// How the lines of an error in Python begin.
@@ -43,8 +43,7 @@ logs::pattern!(
 
 /// Shows the services' journals until Ctrl+C. `None` for Python: it knows what to say about the
 /// settings, or without a journal.
-pub fn follow() -> Option<Box<dyn FnOnce() -> ExitCode>> {
-    let settings = status::settings()?;
+pub fn follow(settings: &Map<String, Value>) -> Option<Box<dyn FnOnce() -> ExitCode>> {
     let mut units = match settings["strata"]["mode"].as_str()? {
         "local" => vec![JARVIS, STRATA],
         "remote" => vec![JARVIS],
@@ -104,9 +103,15 @@ pub fn follow() -> Option<Box<dyn FnOnce() -> ExitCode>> {
     }))
 }
 
-fn is_coloured() -> bool {
+/// Whether what is said on a terminal has colours, as `cliout.py` says it.
+pub fn is_coloured() -> bool {
+    takes_colour(&stdout())
+}
+
+/// Whether what is written there takes colour.
+pub fn takes_colour(out: &impl IsTerminal) -> bool {
     let no_color = env::var_os("NO_COLOR").is_some_and(|no| !no.is_empty());
-    !no_color && env::var_os("TERM").is_none_or(|kind| kind != "dumb") && stdout().is_terminal()
+    !no_color && env::var_os("TERM").is_none_or(|kind| kind != "dumb") && out.is_terminal()
 }
 
 /// How the entries look, one after another.

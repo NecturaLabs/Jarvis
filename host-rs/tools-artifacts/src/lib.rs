@@ -12,7 +12,7 @@ mod shown;
 use std::path::PathBuf;
 
 use jarvis_contracts::artifacts::kind;
-use jarvis_system::{scope::Stop, target::Until};
+use jarvis_system::{scope::Stop, until::Until};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 

@@ -8,7 +8,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from jarvis import contract
-from jarvis.redact import MARK, redact
+from jarvis.redact import MARK, redact, visible
 from jarvis_host.webchat.store import chat_id
 
 if TYPE_CHECKING:
@@ -50,14 +50,18 @@ def _scripts(text: str) -> set[str]:
     return {_SAME_SCRIPT.get(name, name) for name in names if name}
 
 
-def _one_line(text: str) -> str:
-    return " ".join(
-        "".join(
-            " " if char.isspace() else char
-            for char in text
-            if char.isspace() or unicodedata.category(char) not in {"Cc", "Cf", "Cs"}
-        ).split()
+def _seen(text: str) -> str:
+    """Return `text` without the characters a title leaves out: one of them can hide a secret."""
+    spaced = "".join(" " if char.isspace() and char != "\n" else char for char in text)
+    return "".join(
+        char
+        for char in visible(spaced)
+        if char == "\n" or unicodedata.category(char) not in {"Cc", "Cf", "Cs"}
     )
+
+
+def _one_line(text: str) -> str:
+    return " ".join(_seen(text).split())
 
 
 def chat_title(value: object) -> str:
@@ -75,7 +79,7 @@ def chat_title(value: object) -> str:
 
 def provisional_title(message: str) -> str:
     """Keep the existing first-message fallback if inference is unavailable."""
-    text = _one_line(redact(message))
+    text = _one_line(redact(_seen(message)))
     return "New chat" if MARK in text else text[:MAX_TITLE].rstrip() or "New chat"
 
 
@@ -94,8 +98,8 @@ def infer_title(
 ) -> str | None:
     """Ask the same configured model without tools, history, attachments or thinking."""
     record = {
-        "request": redact(message)[:_TITLE_CONTEXT],
-        "reply": redact(reply)[:_TITLE_CONTEXT],
+        "request": redact(_seen(message))[:_TITLE_CONTEXT],
+        "reply": redact(_seen(reply))[:_TITLE_CONTEXT],
     }
     result = model.chat(
         [

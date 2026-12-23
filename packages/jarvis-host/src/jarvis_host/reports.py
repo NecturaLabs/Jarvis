@@ -22,20 +22,38 @@ if TYPE_CHECKING:
 SESSION: Final = "reports"  # the program keeps nothing between two calls
 LONGEST: Final[int] = contract.LIMITS["report"]["all_bytes"]
 WITHIN_S: Final = 15.0  # for a program that hangs: a page takes milliseconds
+TOO_LONG: Final = SAID["report_size"].format(limit=LONGEST)
 MISSING: Final = (
     "There is no page: the program that builds reports and plans did not answer. Say so. The text "
     "can still be saved with kind markdown."
 )
 
 
-def _check_length(fields: dict[str, Any]) -> None:
-    """Refuse what the program would find too long, before the line to it is too long to send.
+def _check_readable(args: dict[str, Any]) -> None:
+    """Refuse what the program could not read. Whoever sent it is told, not that nothing answers.
 
     Raises:
-        OperationError: the fields are too long.
+        OperationError: it holds such a value, or is too long.
     """
-    if len(json.dumps(fields, ensure_ascii=False).encode()) > LONGEST:
-        raise OperationError(SAID["report_size"].format(limit=LONGEST))
+    from jarvis_host import toolprogram  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
+
+    try:
+        toolprogram.check(args)
+    except toolprogram.UnsendableError as exc:
+        msg = TOO_LONG if exc.why == "length" else f"The report was not saved. {exc}"
+        raise OperationError(msg) from exc
+
+
+def _check(fields: dict[str, Any]) -> None:
+    """Refuse fields that the program could not read or would find too long.
+
+    Raises:
+        OperationError: they are no report.
+    """
+    _check_readable(fields)
+    # Without spaces, as `host-rs/reports` measures them for the server in Rust.
+    if len(json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode()) > LONGEST:
+        raise OperationError(TOO_LONG)
 
 
 class BuiltReports:
@@ -59,7 +77,7 @@ class BuiltReports:
 
     def create(self, fields: dict[str, Any]) -> str:
         """Return the page of these fields."""
-        _check_length(fields)
+        _check(fields)
         return str(self._ask("report_create", fields)["page"])
 
     def read(self, page: str) -> dict[str, Any]:
@@ -80,10 +98,11 @@ class BuiltReports:
 
     def update(self, page: str, changes: dict[str, Any]) -> str:
         """Return the page with these changes in it."""
-        _check_length(changes)
+        _check(changes)
         return str(self._ask("report_update", {"page": page, "changes": changes})["page"])
 
     def _ask(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        _check_readable(args)
         try:
             said = self._program().call(name, args, session=SESSION, within=WITHIN_S)
         except TimeoutError:

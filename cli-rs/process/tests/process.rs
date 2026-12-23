@@ -2796,7 +2796,8 @@ fn words_heard_in_pc_audio_join_no_request_of_the_users() {
         json!({"type":"steer","request":"r1","id":"m1","text":"Send it","origin":"pc_audio"});
     other.say(words);
     // The answer under way goes on, and nobody confirms that the words were read.
-    other.find(|line| line["event"]["event"] == "steer_refused");
+    let refused = other.find(|line| line["event"]["event"] == "steer_refused");
+    assert_eq!(refused["event"]["id"], "m1");
     other.says(&call, "At nine.");
     let asked = other.on_to("heard_out");
     other.answer(&asked, "heard", json!({}));

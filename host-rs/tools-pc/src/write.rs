@@ -22,10 +22,11 @@ use std::{
 
 use jarvis_system::{
     file::is_swapped,
-    target::{self, State, Until, enter, itself},
+    target::{self, State, enter},
+    until::Until,
 };
 use rustix::{
-    fs::{AtFlags, CWD, Mode, OFlags, openat, unlinkat},
+    fs::{CWD, Mode, OFlags, openat},
     io::Errno,
     process::{getegid, geteuid, getgroups},
 };
@@ -227,7 +228,10 @@ impl Files {
     }
 
     fn wrote(&self, asked: &Write, path: &Path, shown: &str) -> Result<(), No> {
-        let judged = self.workspace(path, shown)?;
+        if asked.until.is_over() {
+            return Err(no("late", shown).into());
+        }
+        let judged = self.workspace(path, asked.until, shown)?;
         let (Some(within), Some(name)) = (path.parent(), path.file_name()) else {
             return Err(no("changed", shown).into());
         };
@@ -264,7 +268,12 @@ impl Files {
 
     /// Judges the workspace again before a write into it, and makes it if it is gone. Gives back which
     /// folder it is.
-    fn workspace(&self, path: &Path, shown: &str) -> Result<Option<(u64, u64)>, Failed> {
+    fn workspace(
+        &self,
+        path: &Path,
+        until: Until,
+        shown: &str,
+    ) -> Result<Option<(u64, u64)>, Failed> {
         let boundary = &self.boundary;
         let (Some(given), Some(folder)) = (&boundary.workspace_given, &boundary.workspace) else {
             return Ok(None);
@@ -276,9 +285,13 @@ impl Files {
             let moved = crate::path::real(given) != *folder;
             moved.then(|| say("workspace", "moved", &[]))
         };
-        let why = workspace::problem(given, false)
-            .or_else(moved)
-            .or_else(|| workspace::problem(given, true));
+        let mut why = workspace::problem(given, false).or_else(moved);
+        if why.is_none() {
+            if until.is_over() {
+                return Err(no("late", shown));
+            }
+            why = workspace::problem(given, true);
+        }
         if let Some(why) = why {
             return Err(unsafe_workspace(shown, &why));
         }
@@ -423,21 +436,9 @@ impl Target<'_> {
         self.fill_new(content.as_bytes())
     }
 
-    /// Makes a file that is not there yet. One that was made too late to be written goes again.
     fn fill_new(&self, content: &[u8]) -> Result<(), No> {
-        self.in_time()?;
-        let mut file = self.open(OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL)?;
-        self.checked(&file)?;
-        if let Err(late) = self.in_time() {
-            let made = file.metadata()?;
-            if itself(&self.at.folder, self.at.name).is_ok_and(|found| {
-                (found.st_ino, found.st_size) == (made.ino(), 0) // another may have filled it since
-            }) {
-                let _ = unlinkat(&self.at.folder, self.at.name, AtFlags::empty());
-            }
-            return Err(late);
-        }
-        Ok(file.write_all(content)?)
+        let done = self.at.create(content);
+        done.map_err(|why| told(why, self.shown))
     }
 
     /// Adds to a file in the encoding that it is in.
@@ -528,17 +529,19 @@ fn link(path: &Path) -> String {
 mod tests {
     #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
-    use std::fs::Permissions;
+    use std::{fs::Permissions, time::Duration};
 
     use serde_json::{Value, json};
 
     use super::*;
     use crate::home::{Home, asked, names};
 
+    const MINUTE: Duration = Duration::from_secs(60);
+
     fn bound(home: &Home, mut args: Value) -> Write {
         let bound = home.bind(&asked(args.clone())).unwrap().unwrap();
         let bound = serde_json::to_value(bound).unwrap();
-        args["until"] = json!(Until::now() + 60.0);
+        args["until"] = json!(Until::after(MINUTE));
         args.as_object_mut()
             .unwrap()
             .extend(bound.as_object().unwrap().clone());
@@ -573,9 +576,9 @@ mod tests {
         let workspace = home.at("Jarvis");
         fs::set_permissions(&workspace, Permissions::from_mode(0o700)).unwrap();
         let path = workspace.join("a.md");
-        let judged = home.workspace(&path, "it").unwrap();
+        let until = Until::after(Duration::from_secs(1000));
+        let judged = home.workspace(&path, until, "it").unwrap();
         assert!(judged.is_some());
-        let until = Until(f64::MAX);
         assert!(home.open(&workspace, 0, judged, until, "it").is_ok());
 
         fs::set_permissions(&workspace, Permissions::from_mode(0o777)).unwrap();
@@ -597,7 +600,7 @@ mod tests {
             single: true,
             old: Some(State::from(&found)),
             rights: FILE,
-            until: Until(f64::MAX),
+            until: Until::after(MINUTE),
         };
         Target { at, shown: name }
     }
@@ -643,6 +646,9 @@ mod tests {
         let home = Home::new();
         let path = home.put("todo.md", "old\n");
         let all = names(&home.at(""));
+        // Not even for a moment.
+        let changed = || fs::metadata(home.at("")).unwrap().modified().unwrap();
+        let before = changed();
         for (name, mode) in [
             ("todo.md", "append"),
             ("todo.md", "replace"),
@@ -652,7 +658,7 @@ mod tests {
         ] {
             let args = json!({"path": format!("~/Documents/{name}"), "content": "x", "mode": mode});
             let mut write = bound(&home, args);
-            write.until = Until(Until::now());
+            write.until = Until::default();
             let failed = home.write(&write).unwrap_err();
             assert!(
                 failed.text.contains("took too long"),
@@ -660,17 +666,51 @@ mod tests {
                 failed.text
             );
             assert_eq!(names(&home.at("")), all, "{mode}");
+            assert_eq!(changed(), before, "{mode}");
         }
 
+        fs::remove_dir(home.at("Jarvis")).unwrap();
+        let args = json!({"path": "~/Documents/Jarvis/new.md", "content": "x"});
+        let mut write = bound(&home, args);
+        write.until = Until::default();
+        assert!(home.write(&write).is_err());
+        let workspace = home.workspace(&home.at("Jarvis/new.md"), write.until, "it");
+        assert!(workspace.unwrap_err().text.contains("took too long"));
+        assert!(!home.at("Jarvis").exists());
+        fs::create_dir(home.at("Jarvis")).unwrap();
+
         let mut target = target(&home, "todo.md");
-        target.at.until = Until(Until::now() + 0.05);
+        target.at.until = Until::after(Duration::from_millis(50));
         let slow = || {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(100));
             Ok(())
         };
         assert!(why(target.replace("new\n", slow)).contains("took too long"));
         assert_eq!(fs::read_to_string(&path).unwrap(), "old\n");
         assert_eq!(names(&home.at("")), all);
+    }
+
+    #[test]
+    fn a_new_file_never_takes_the_place_of_another() {
+        let home = Home::new();
+        let path = home.put("todo.md", "old\n");
+        let target = target(&home, "todo.md");
+        let failed = target.fill_new(b"new\n");
+        assert!(
+            matches!(failed, Err(No::System(error)) if error.kind() == io::ErrorKind::AlreadyExists)
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old\n");
+        assert_eq!(names(&home.at("")), ["Jarvis", "todo.md"]);
+
+        let long = "n".repeat(255);
+        let at = target::Target {
+            name: long.as_ref(),
+            ..target.at
+        };
+        let target = Target { at, shown: &long };
+        assert_eq!(why(target.fill_new(b"new\n")), "done");
+        assert_eq!(fs::read_to_string(home.at(&long)).unwrap(), "new\n");
+        assert_eq!(names(&home.at("")).len(), 3);
     }
 
     #[test]

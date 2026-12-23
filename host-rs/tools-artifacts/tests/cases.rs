@@ -11,12 +11,15 @@ use std::{
     path::{Path, PathBuf},
     process,
     sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
 };
 
-use jarvis_system::{scope::Stop, target::Until};
+use jarvis_system::{scope::Stop, until::Until};
 use jarvis_tools_artifacts::call;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+
+const MINUTE: Duration = Duration::from_secs(60);
 
 const CASES: &str = include_str!("../../../contracts/cases/artifact_tools.json");
 
@@ -115,7 +118,7 @@ struct Caller<'a> {
     place: &'a Place,
     room: usize,
     known: BTreeMap<String, Value>,
-    until: f64,
+    until: Until,
     stop: Stop,
 }
 
@@ -125,7 +128,7 @@ impl<'a> Caller<'a> {
             place,
             room,
             known: BTreeMap::new(),
-            until: Until::now() + 60.0,
+            until: Until::after(MINUTE),
             stop: Stop::default(),
         }
     }
@@ -254,7 +257,7 @@ fn a_call_that_is_late_or_stopped_changes_nothing() {
     let place = Place::new();
     let path = place.put("artifacts/notes/a.md", "old");
     let mut late = Caller::new(&place, 5000);
-    late.until = Until::now();
+    late.until = Until::default();
     let mut stopped = Caller::new(&place, 5000);
     stopped.stop.set();
     for caller in [&mut late, &mut stopped] {
@@ -367,7 +370,7 @@ fn a_workspace_behind_a_link_is_not_used() {
         fs::create_dir_all(place.at("away/inner")).unwrap();
         symlink(place.at("away"), place.at(link)).unwrap();
         let setting = json!({
-            "workspace": place.at(workspace), "room": 5000, "until": Until::now() + 60.0,
+            "workspace": place.at(workspace), "room": 5000, "until": Until::after(MINUTE),
         });
         for (tool, given) in [
             (

@@ -2,7 +2,7 @@
 //! with, who may sign in for that alone. What they read counts for its owner.
 
 use http::StatusCode;
-use jarvis_contracts::artifacts::LARGEST;
+use jarvis_contracts::artifacts::{LARGEST, kind};
 use serde_json::{Value, json};
 
 use super::{
@@ -65,6 +65,12 @@ pub(super) fn page(status: StatusCode, words: String) -> Said {
 /// Whoever asks: an account of this site, and a visitor who signed in for shared pages.
 type Visitor = (Option<Identity>, Option<Viewer>);
 
+/// What `content` counts when it is sent. A page is built anew from what its file holds, so it can
+/// be larger than that: then this counts, not the file.
+pub(super) fn sent(content: &str) -> i64 {
+    i64::try_from(content.len()).unwrap_or(i64::MAX)
+}
+
 impl Api {
     pub(super) fn visitor(&self, asked: &Asked<'_>) -> anyhow::Result<Visitor> {
         let user = self.identity(asked)?;
@@ -118,7 +124,13 @@ impl Api {
         let Ok(content) = String::from_utf8(content) else {
             return Ok(Err(no((415, text("no_text")))));
         };
+        if kind(&share.path) == "html"
+            && let Some(refused) = self.meter(asked, &share.profile, Way::Down, bytes, false)?
+        {
+            return Ok(Err(refused)); // before its page is built
+        }
         let (kind, content) = self.as_shown(&root, &share.path, content)?;
+        let bytes = bytes.max(sent(&content));
         if for_frame && kind == "html" {
             return Ok(Ok((kind, content)));
         }

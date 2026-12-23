@@ -1,7 +1,7 @@
 """What the user's words let one request change, decided by this server for the Rust engine.
 
 The Python worker asks the model once what a request wants before anything may change ("only
-answer", "run no commands", "only this folder"; `worker.task_check`) and holds every action to it
+answer", "run no commands", "only this folder"; `taskcheck.task_check`) and holds every action to it
 (`Proof.allow`). The engine asks here before each edit and command, and so does the program that
 runs the other tools (`toolhost`), so both keep to one verdict. The model reads the user's own
 words for it and nothing else.
@@ -19,8 +19,9 @@ from jarvis.agent.narration import DEPTH, THOROUGH
 from jarvis.model import ModelCancelledError
 from jarvis.operations import OperationRefusedError, handling
 from jarvis_host.pc.boundary import Boundary
-from jarvis_host.webchat import worker
+from jarvis_host.webchat import taskcheck
 from jarvis_host.webchat.proof import UNFINISHED, Proof
+from jarvis_host.webchat.verification import KNOWN
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -37,7 +38,7 @@ WORKSPACE: Final = "/workspace"  # the user's folder, as the engine names it
 STOPPED: Final = "Stopped before it began."
 # Not "denied", which would tell the engine to try no other change in this request.
 ACTION_LIMIT: Final = "action_limit"
-READ_ONLY: Final = "The workspace was read-only for this command."
+READ_ONLY: Final = KNOWN["read_only"]
 ONE_FOLDER: Final = "Only {} was writable, as the user asked."
 
 
@@ -129,7 +130,7 @@ class RequestLimits:
                 recovering=False,
                 records=self.records,
             )
-            proof.change_check = worker.task_check(
+            proof.change_check = taskcheck.task_check(
                 proof, self.calls.model, self.calls.turn, self.history
             )
         if self._new_words:

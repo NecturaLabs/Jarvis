@@ -9,6 +9,7 @@ limit.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -125,23 +126,31 @@ def _as_shown(store: ArtifactStore, mount: Path, rel: str, text: str) -> tuple[s
     return as_shown(rel, text, builder(), earlier=earlier)
 
 
-def _opened(
+def _opened(  # ruff: ignore[too-many-parameters] - what it has to be, keyword-only
     store: ArtifactStore,
     mount: Path,
     rel: str,
     *,
     share: ArtifactShare | None = None,
     revision: str | None = None,
+    refuse: Callable[[int], workspace_api.Answer | None] = lambda _size: None,
 ) -> tuple[str, str, int] | workspace_api.Answer | None:
-    """Read an artifact: what it is, what is sent of it and how large its file is, None without one.
+    """Read an artifact: what it is, what is sent of it and what that counts, None without one.
+
+    The larger counts, its file or what is sent: a page is built anew from what the file holds.
 
     It has to be what was approved for `share`, and still the `revision`, when those are given.
+    `refuse` is asked with the size of a page before that is built.
     """
     try:
         _, raw = download_file(mount, rel, max_bytes=MAX_ARTIFACT_BYTES, revision=revision)
         if share and share.mode != "private" and not store.matches_content(share, raw):
             return None
-        return *_as_shown(store, mount, rel, raw.decode("utf-8")), len(raw)
+        text = raw.decode("utf-8")
+        if artifact_kind(rel) == "html" and (refused := refuse(len(raw))):
+            return refused
+        kind, shown = _as_shown(store, mount, rel, text)
+        return kind, shown, max(len(raw), len(shown.encode("utf-8")))
     except WorkspaceStaleError:
         status, words = HTTPStatus.CONFLICT, "changed"
     except UnicodeDecodeError:
@@ -441,14 +450,16 @@ def _read_shared_content(
     mount = _mount(ctx.chat, share.profile)
     if isinstance(mount, workspace_api.Answer):
         return mount
-    found = _opened(ctx.store, mount, share.path, share=share)
+    meter = workspace_api.Meter(ctx.usage, source="web")
+    refuse = functools.partial(meter.charge, share.profile, "download", count=False)
+    found = _opened(ctx.store, mount, share.path, share=share, refuse=refuse)
     if not isinstance(found, tuple):
         return found or workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["not_found"])
     kind, text, size = found
-    if not (for_frame and kind == "html"):
-        meter = workspace_api.Meter(ctx.usage, source="web")
-        if refused := meter.charge(share.profile, "download", size):
-            return refused
+    if not (for_frame and kind == "html") and (
+        refused := meter.charge(share.profile, "download", size)
+    ):
+        return refused
     return kind, text
 
 
@@ -539,15 +550,16 @@ def _own_html(site: Site, profile: str, query: str) -> str | workspace_api.Answe
     if isinstance(mount, workspace_api.Answer):
         return mount
     revision = _query_one(query, "revision") or None
-    found = _opened(site.artifact_store(), mount, rel, revision=revision)
+    meter = workspace_api.Meter(site.usage_store())
+    refuse = functools.partial(meter.charge, profile, "download", count=False)
+    found = _opened(site.artifact_store(), mount, rel, revision=revision, refuse=refuse)
     if not isinstance(found, tuple):
         unreadable = workspace_api.TEXTS["unreadable"]
         return found or workspace_api.Answer.error(HTTPStatus.NOT_FOUND, unreadable)
     kind, text, size = found
     if kind != "html":
         return none
-    refused = workspace_api.Meter(site.usage_store()).charge(profile, "download", size)
-    return refused or text
+    return meter.charge(profile, "download", size) or text
 
 
 def preview(site: Site, profile: str, query: str, *, framed: bool) -> ViewReply:

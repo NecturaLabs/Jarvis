@@ -1965,7 +1965,8 @@ TEXT --out FILE` speaks with it, and `eval NAME FILES` scores it on one take per
 `--rounds`, `--stages` (`1` manifold CMA-ES, `2` adding 50-token and cadence refinement), `--check-words` (to
 reject a fitted voice that mispronounces more words), `--steps`, `--cfg`, `--cfg-schedule` (for example
 `2.0,3.6`), `--sway` and `--speed-scale`, and records a loudness trim (`gain_db`) in the voice file. See
-[voice-cloning.md](playbook/voice-cloning.md) for the full workflow and benchmark methodology. Only the
+[voice-cloning.md](playbook/voice-cloning.md) for the full workflow and benchmark methodology. `build` never writes
+over a voice of the same name. Only the
 maintainer's tool makes voices; an owner can list local BlueTTS voice files under
 `[audio.bluetts.voices.<name>]` in `config.toml` so Jarvis and the web chat can use them
 ([ADR 0059](adr/0059-clean-speech-and-clone-voices.md)). Clone only a person who agreed. The vocoder's
@@ -2081,7 +2082,8 @@ note against the note asked for, each song's length against the score's, and the
   its `LICENSE`, from the audio.cpp v0.9.6 release `audio-v0.9.6-bin-ubuntu-x64-vulkan-portable.tar.gz`
   (93,520,711 bytes, sha256 `9effac5d…be361`). `uv run tools/get_singer.py` downloads them, checks each against
   its size and sha256, and keeps only those files; Jarvis never downloads anything when it sings. A file already there
-  with the right sha256 is not downloaded again, so the script can be run again to repair an install. The runner's
+  with the right sha256 is not downloaded again, so the script can be run again to complete an install. Any other
+file or link in the way is never replaced or deleted: the script names it and stops, for you to move it. The runner's
   files are unpacked to a new folder and checked against the 23 pinned files of the bundle (`SOULX_RUNNER` in
   `packages/jarvis-host/src/jarvis_host/models.py`, each read from the archive) before they replace the old folder. Before every song,
   and in `jarvisctl doctor`, the bundle is checked again (regular files, no links, each size and sha256, the runner

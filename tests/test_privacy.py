@@ -3,14 +3,16 @@
 import json
 import logging
 import os
+import re
 import stat
 from datetime import UTC, datetime, timedelta
+from fnmatch import fnmatch
 from pathlib import Path
 
 import pytest
 
-from jarvis import config, paths
-from jarvis.audit import AuditLog
+from jarvis import config, contract, paths
+from jarvis.audit import GENERATIONS, AuditLog
 from jarvis.config import PrivacyConfig
 from jarvis_host import privacy
 
@@ -437,6 +439,83 @@ def test_forgetting_removes_a_link_and_never_follows_it(tmp_path: Path) -> None:
 
     assert not paths.chat_archive_dir().is_symlink()
     assert (outside / "mine.txt").exists()
+
+
+def test_what_lies_behind_a_linked_folder_is_not_deleted_and_said_so(tmp_path: Path) -> None:
+    mine = _file(tmp_path / "elsewhere" / "transcripts" / "mine.txt", 1)
+    paths.state_dir().mkdir(parents=True)
+    paths.sandbox_state_dir().symlink_to(tmp_path / "elsewhere")
+
+    deleted, failed = privacy.forget_everything()
+
+    assert deleted == []
+    assert failed == [f"the sandbox's session transcripts: {paths.sandbox_state_dir()} is a link"]
+    assert mine.exists()
+
+
+def test_a_kept_place_that_is_no_file_goes_too() -> None:
+    paths.state_dir().mkdir(parents=True)
+    os.mkfifo(paths.notes_file())
+
+    deleted, _ = privacy.forget_everything()
+
+    assert deleted == ["notes, reminders and the style you asked for"]
+    assert privacy.present() == []
+
+
+NAMED = re.compile(r"""state_dir\(\) / (?:f?"([^"/]+)"|([A-Z_]+))""")
+SPLIT = {
+    "FILE": "web-filters.json",
+    "FOLDER": "songs",
+    "SANDBOX": "sandbox",
+    "STRATA_KEY": "strata.env",
+}
+BESIDE = re.compile(r"""with_(?:name|suffix)\((?:f"[^"]*?\{[\w.()]*\}|[\w.()]*name \+ )([^)]*)\)""")
+# The ends of the files that the code writes beside another one of the state folder.
+ENDS = {
+    '.lock"': "each lock of a file that goes is listed",
+    '".lock"': "as before",
+    '.{n}"': "the older audit logs, all listed",
+    ".{os.getpid(": "a key, renamed at once, and Jarvis Web, which has a folder of its own",
+    'contract.MEMORY["backup"]': "the memory before the first change by its Rust store, listed",
+    '.{rate}.opus"': "Jarvis Web",
+    ".{uuid4(": "Jarvis Web",
+    '{COLD_SUFFIX}"': "in the folder of the transcripts",
+    '.part"': "a build of a program",
+    '.new"': "a build of a program",
+    '.v{version}.bak"': "the settings",
+    '{suffix}{name}.toml"': "the settings",
+}
+
+
+def test_all_that_the_code_keeps_is_forgotten_or_said_to_stay() -> None:
+    """A new file in the state folder belongs in one of the two lists of `contracts/kept.json`."""
+    kept = contract.kept()
+    listed = [*kept["stays"], *(place for kind in kept["goes"] for place in kind["places"])]
+    root = Path(__file__).resolve().parent.parent / "packages"
+    found = {
+        re.sub(r"\{.*\}", "x", name) or SPLIT[constant]
+        for file in root.glob("*/src/**/*.py")
+        for name, constant in NAMED.findall(file.read_text(encoding="utf-8"))
+    }
+
+    assert len(found) > 40
+    assert not [name for name in found if not any(fnmatch(name, one) for one in listed)]
+    audit = [f"audit.jsonl.{n}" for n in range(1, GENERATIONS + 2)]
+    assert ["audit.jsonl", *audit] == kept["goes"][0]["places"]
+
+
+def test_all_that_is_written_beside_a_kept_file_is_known() -> None:
+    """A new kind of copy or lock is put into `contracts/kept.json` first, then into `ENDS`."""
+    root = Path(__file__).resolve().parent.parent / "packages"
+    ends = {
+        end
+        for file in root.glob("*/src/**/*.py")
+        for end in BESIDE.findall(file.read_text(encoding="utf-8"))
+    }
+
+    assert len(ends) > 9
+    assert ends <= ENDS.keys()
 
 
 def test_a_kind_that_cannot_be_deleted_is_reported_and_the_others_still_go(

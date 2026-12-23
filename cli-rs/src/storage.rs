@@ -1,11 +1,13 @@
 //! Client data. Keep erase, export and uninstall scopes independent.
 use crate::{Profile, Reply, profile::private_dir};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
+use jarvis_contracts::folders::{FORGET_FIRST, Folders, NO_PURGE};
 pub use jarvis_engine::redacted;
+use jarvis_local::auditlog::AuditLog;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
 };
@@ -42,7 +44,7 @@ pub fn lock(path: &Path) -> Result<File> {
         let _ = name;
         ensure!(!path.is_symlink(), "Invalid state lock");
         use std::os::windows::fs::OpenOptionsExt;
-        Ok(OpenOptions::new()
+        Ok(fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .share_mode(0)
@@ -109,10 +111,8 @@ pub fn archive(p: &Profile, dest: &Path) -> Result<Reply> {
     }
     fs::create_dir_all(dir)?;
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-    let mut paths: Vec<_> = ["audit.jsonl", "chat-conversation.json", "tui-history"]
-        .into_iter()
-        .map(|s| p.state.join(s))
-        .collect();
+    let kept = ["chat-conversation.json", "tui-history"];
+    let mut paths: Vec<_> = kept.iter().map(|name| p.state.join(name)).collect();
     let sessions = p.state.join("sessions");
     if sessions.is_dir() {
         ensure!(
@@ -131,6 +131,15 @@ pub fn archive(p: &Profile, dest: &Path) -> Result<Reply> {
     }
     let mut included = Vec::new();
     let mut writer = zip::ZipWriter::new(temp.as_file_mut());
+    let private = zip::write::SimpleFileOptions::default().unix_permissions(0o600);
+    // No client writes an event, or takes old ones out, while the log is read.
+    if let Some(mut log) = audit_log(p).hold().context(AUDIT_BUSY)? {
+        for name in log.names.clone() {
+            writer.start_file(&name, private)?;
+            log.copy(&name, &mut writer)?;
+            included.push(name);
+        }
+    }
     for file in paths {
         if !file.try_exists()? {
             continue;
@@ -147,10 +156,7 @@ pub fn archive(p: &Profile, dest: &Path) -> Result<Reply> {
                 .any(|s| s == ".." || s.contains(':') || s.is_empty()),
             "Invalid archive entry"
         );
-        writer.start_file(
-            &name,
-            zip::write::SimpleFileOptions::default().unix_permissions(0o600),
-        )?;
+        writer.start_file(&name, private)?;
         io::copy(&mut File::open(file)?, &mut writer)?;
         included.push(name);
     }
@@ -166,6 +172,10 @@ pub fn archive(p: &Profile, dest: &Path) -> Result<Reply> {
         json!({"path":out,"files":included}),
     ))
 }
+/// What is said when the files of the audit log cannot be had.
+const AUDIT_BUSY: &str =
+    "The audit log is in use or not a file of yours. Close other Jarvis windows and try again";
+
 fn erase(path: &Path, directory: bool, removed: &mut Vec<String>) -> Result<()> {
     if !path.try_exists()? {
         return Ok(());
@@ -191,12 +201,15 @@ pub fn forget(p: &Profile, everything: bool) -> Result<Reply> {
     }
     let _guard = lock(&p.state.join("sessions.lock"))?;
     let mut removed = vec![];
-    for name in [
-        "audit.jsonl",
-        "chat-conversation.json",
-        "tui-history",
-        "sessions",
-    ] {
+    // A client that is taking old events out of a log would write the rest of it back.
+    if let Some(log) = audit_log(p).hold().context(AUDIT_BUSY)? {
+        let gone = log.delete()?;
+        removed.extend(
+            gone.iter()
+                .map(|name| p.state.join(name).display().to_string()),
+        );
+    }
+    for name in ["chat-conversation.json", "tui-history", "sessions"] {
         erase(&p.state.join(name), name == "sessions", &mut removed)?;
     }
     Ok(Reply::fields(
@@ -205,29 +218,24 @@ pub fn forget(p: &Profile, everything: bool) -> Result<Reply> {
         json!({"removed":removed}),
     ))
 }
-pub fn uninstall(p: &Profile, yes: bool, purge: bool, instruction: &str) -> Result<Reply> {
-    if purge && !yes {
-        return Ok(Reply::error(
-            2,
-            "FAIL pass --yes with --purge-state to remove saved sessions",
-        ));
-    }
-    let mut purged = vec![];
+/// Say how to remove the client. It deletes nothing itself, whatever it is given.
+pub fn uninstall(p: &Profile, purge: bool, instruction: &str) -> Reply {
     if purge {
-        let _guard = lock(&p.state.join("sessions.lock"))?;
-        erase(&p.state.join("sessions"), true, &mut purged)?;
-        erase(&p.cache.join("vad"), true, &mut purged)?;
+        return Reply::error(2, format!("FAIL {NO_PURGE}"));
     }
-    let mut report: Vec<_> = purged
-        .iter()
-        .map(|path| format!("ok   removed {}", redacted(path)))
-        .collect();
-    report.push(format!("note Remove the CLI with: {instruction}"));
-    Ok(Reply::fields(
+    let kept = Folders {
+        config: p.config.clone(),
+        state: p.state.clone(),
+        cache: p.cache.clone(),
+    };
+    Reply::fields(
         0,
-        report.join("\n"),
-        json!({"instruction":instruction,"purged":purged}),
-    ))
+        format!(
+            "note Remove the CLI with: {instruction}\n{}\n{FORGET_FIRST}",
+            kept.kept()
+        ),
+        json!({"instruction":instruction,"kept":[p.state,p.config,p.cache]}),
+    )
 }
 pub fn confirm(question: &str) -> bool {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
@@ -239,29 +247,14 @@ pub fn confirm(question: &str) -> bool {
     io::stdin().read_line(&mut answer).is_ok()
         && matches!(answer.trim().to_ascii_lowercase().as_str(), "yes" | "y")
 }
+pub fn audit_log(p: &Profile) -> AuditLog<'_> {
+    AuditLog {
+        state: &p.state,
+        rules: p.audit_rules(),
+    }
+}
 pub fn audit(p: &Profile, event: &Value) -> Result<()> {
-    private_dir(&p.state)?;
-    let target = p.state.join("audit.jsonl");
-    if target.is_symlink() {
-        bail!("Refusing a linked audit file");
-    }
-    let mut options = OpenOptions::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut stream = options.append(true).create(true).open(target)?;
-    let mut record = event.clone();
-    record["at"] = json!(
-        jiff::Timestamp::now()
-            .strftime("%Y-%m-%dT%H:%M:%S%.f%:z")
-            .to_string()
-    );
-    let mut bytes = serde_json::to_vec(&record)?;
-    bytes.push(b'\n');
-    stream.write_all(&bytes)?;
-    Ok(())
+    Ok(audit_log(p).record(event)?)
 }
 
 /// Only offer approval when the user can inspect the whole, unmasked action.

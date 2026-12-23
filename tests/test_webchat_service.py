@@ -23,7 +23,7 @@ import pytest
 from speech_paths import PATHS, Models, SpeechMaker, making
 from waiting import wait_until
 
-from jarvis.config import AudioConfig, Config, ModelConfig
+from jarvis.config import AudioConfig, Config, ModelConfig, ToolsConfig
 from jarvis.model import ModelStatus, StrataModel
 from jarvis.pictures import Picture
 from jarvis.transcript import SESSION_ID
@@ -2434,10 +2434,10 @@ def test_several_chats_are_deleted_at_once_and_only_the_profiles_own(tmp_path: P
 
 def test_the_profiles_memories_are_listed_searched_and_forgotten(tmp_path: Path) -> None:
     root = tmp_path / "profiles" / "local"
-    store = memory_store(root)
+    store = memory_store(root, ToolsConfig())
     store.save("The owner's sister is called Dana", topics=["family"])
     store.save("The owner prefers tea over coffee")
-    elsewhere = memory_store(tmp_path / "profiles" / "other")
+    elsewhere = memory_store(tmp_path / "profiles" / "other", ToolsConfig())
     elsewhere.save("Another tester's memory")
     server, origin = _consented_site(tmp_path, ChatService(_model()))
     try:

@@ -110,11 +110,12 @@ class WorkspaceGateway:
 
     def _saved(self, profile: str, body: dict[str, object], *, new: bool) -> workspace_api.Answer:
         """Save a file that brings its content, or the page of a report."""
-        filled = gateway_reports.with_page(self.site.chat, profile, body, new=new)
+        meter = self._meter()
+        filled = gateway_reports.with_page(self.site.chat, profile, body, new=new, meter=meter)
         if isinstance(filled, workspace_api.Answer):
             return filled
         save = workspace_api.create if new else workspace_api.update
-        return save(self.site.chat, profile, filled, meter=self._meter())
+        return save(self.site.chat, profile, filled, meter=meter)
 
     def _linked(self, answer: workspace_api.Answer) -> workspace_api.Answer:
         """Give each site its whole address: a computer has no page the link could belong to."""
@@ -144,7 +145,9 @@ class WorkspaceGateway:
             if answer.status == HTTPStatus.OK and answer.body and "revision" in answer.body:
                 answer.body["conditional_delete"] = True
             if url.path.endswith("/file"):
-                return gateway_reports.with_report(self.site.chat, auth, answer)
+                return gateway_reports.with_report(
+                    self.site.chat, auth, answer, meter=self._meter()
+                )
             return answer
         return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "No such route.")
 

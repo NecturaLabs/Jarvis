@@ -348,7 +348,10 @@ impl Files {
                 continue;
             }
             let leads = leads_to_folder(&folder, &name, kind);
-            let led = links.real(&path.join(&name));
+            let Some(led) = links.real(&path.join(&name)) else {
+                more = true;
+                continue;
+            };
             if self.boundary.is_secret(&led) || self.boundary.is_hidden(&led, leads) {
                 continue;
             }
@@ -529,14 +532,18 @@ mod tests {
     fn a_file_in_a_folder_that_may_not_be_listed_is_not_read() {
         let home = Home::new();
         home.put("shut/a.md", "mine\n");
+        home.put("shut/in/a.md", "mine\n");
         let shut = home.at("shut");
         fs::set_permissions(&shut, Permissions::from_mode(0o111)).unwrap();
         let free = fs::read_dir(&shut).is_ok(); // for whoever may read everything
-        let read = home.read(&asked(json!({"path": "~/Documents/shut/a.md"})));
+        let read = |path: &str| home.read(&asked(json!({"path": format!("~/Documents/{path}")})));
+        let read = ["shut/a.md", "shut/in/a.md"].map(|path| (path, read(path)));
         fs::set_permissions(&shut, Permissions::from_mode(0o700)).unwrap();
-        if !free {
-            let text = read.unwrap_err().text;
-            assert_eq!(text, "~/Documents/shut/a.md could not be opened.");
+        for (path, read) in read {
+            if !free {
+                let text = read.unwrap_err().text;
+                assert_eq!(text, format!("~/Documents/{path} could not be opened."));
+            }
         }
     }
 

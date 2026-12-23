@@ -12,9 +12,10 @@ import shutil
 import stat
 import tempfile
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Final
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from jarvis import contract
 from jarvis.audit import GENERATIONS
 from jarvis.jsonutil import obj, objs
 from jarvis.secretfile import read_private
@@ -30,7 +31,9 @@ if TYPE_CHECKING:
 
 _RECORDING = re.compile(r"(?:utterance|output)-\d+\.wav")
 _SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
-_BOUNDARY = frozenset({"service_started", "memory_cleared", "memory_expired"})
+_ARCHIVE: Final[dict[str, Any]] = contract.jarvisctl()["archive"]
+_BOUNDARY: Final[frozenset[str]] = frozenset(_ARCHIVE["voice_ends"])
+SAID: Final[dict[str, str]] = _ARCHIVE["said"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,17 +59,17 @@ def _text_entry(row: Mapping[str, object], *, scheduled: bool = False) -> str:
     stamp, text = row.get("ts", ""), row.get("text", "")
     prefix = f"[{stamp}] " if stamp else ""
     if event == "reply":
-        status = " [stopped]" if row.get("stopped") else ""
-        return f"{prefix}Jarvis: {text or '[no reply]'}{status}\n"
+        status = SAID["stopped"] if row.get("stopped") else ""
+        return f"{prefix}{SAID['jarvis']}: {text or SAID['no_reply']}{status}\n"
     if scheduled:
-        speaker = "Scheduled request"
+        speaker = "scheduled"
     elif row.get("source") == "note":
-        speaker = "Jarvis note"
+        speaker = "note"
     elif row.get("origin") == "pc_audio":
-        speaker = "PC audio"
+        speaker = "pc_audio"
     else:
-        speaker = "Owner" if row.get("via") else "Request"
-    return f"{prefix}{speaker}: {text}\n"
+        speaker = "owner" if row.get("via") else "request"
+    return f"{prefix}{SAID[speaker]}: {text}\n"
 
 
 def _chat_transcripts(folder: Path) -> Iterator[tuple[str, list[str]]]:
@@ -103,7 +106,8 @@ def _current_inode(path: Path) -> tuple[int, int] | None:
 
 def _audit_rows(state: Path) -> Iterator[dict[str, object]]:
     current = state / "audit.jsonl"
-    logs = [state / f"audit.jsonl.{n}" for n in range(GENERATIONS, 0, -1)]
+    # One more than are kept: a move of the logs that broke off leaves the last of them there.
+    logs = [state / f"audit.jsonl.{n}" for n in range(GENERATIONS + 1, 0, -1)]
     paths = [*logs, current]
     # A rotation changes the path identities. Retry so entries cannot be copied twice or lost.
     for _ in range(3):
@@ -142,13 +146,14 @@ class _VoiceSessions:
             if event == "request":
                 member = f"audio/user/{row.get('input_recording')}"
                 if member in self.members:
-                    lines.append(f"Owner WAV: ../{member}\n")
+                    lines.append(SAID["user_wav"].format(file=f"../{member}") + "\n")
                 self.scheduled = False
 
     def _recording(self, name: str, row: dict[str, object]) -> None:
         member = f"audio/jarvis/{row.get('filename')}"
         if row.get("speaker") == "jarvis" and member in self.members and name in self.transcripts:
-            self.transcripts[name].append(f"Jarvis WAV saved: ../{member}\n")
+            said = SAID["jarvis_wav"].format(file=f"../{member}")
+            self.transcripts[name].append(f"{said}\n")
 
 
 def _audit_transcripts(state: Path, audio_members: set[str]) -> dict[str, list[str]]:
@@ -233,14 +238,7 @@ def export(state: Path, destination: Path, *, input_recordings: Path | None = No
                 archive.writestr(f"transcripts/{name}.txt", "".join(lines))
             archive.writestr(
                 "README.txt",
-                "Each transcript covers a saved chat, ACP session, ask invocation, "
-                "or voice conversation.\n"
-                "Voice conversations split on service startup or a memory reset.\n"
-                "Older ask entries without a session tag are in ask.txt.\n"
-                "Older log entries with no channel tag are in legacy.txt.\n"
-                "Times are UTC when present. WAV names contain Unix timestamps in nanoseconds.\n"
-                "WAVs are grouped by speaker. Transcripts link to WAVs named in the log.\n"
-                "A Jarvis WAV can include output from earlier sessions.\n",
+                "".join(_ARCHIVE["readme"]),
             )
         temp.flush()
         # A second exporter may finish first. Publish the complete file or leave its file alone.
