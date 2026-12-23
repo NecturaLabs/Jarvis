@@ -178,9 +178,7 @@ impl Outside {
 
     /// Takes back from where the text came that was lost before a restart.
     pub fn restore(&self, lost: &Value) {
-        let lost = lost.as_array().into_iter().flatten();
-        let lost = lost.filter_map(|it| Some(it.as_str()?.to_owned()));
-        self.request().lost.extend(lost);
+        self.request().lost.extend(super::texts(lost));
     }
 
     fn request(&self) -> MutexGuard<'_, Request> {
