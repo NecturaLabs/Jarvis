@@ -310,7 +310,9 @@ def test_a_site_gets_another_name_and_comes_back_for_as_long_as_was_asked(server
     site = _online(server)["site"]
     assert wait_until(lambda: not server.model.answers)
     title = "High water"
-    named = _changed(server, site, "Call the site High water.", action="rename", title=title)
+    named = _changed(
+        server, site, "Rename the site Tides to High water.", action="rename", title=title
+    )
     assert named["site"] == site | {"revision": 2}
 
     with closing(sqlite3.connect(server.side.site.root / "sites.sqlite3")) as db, db:
