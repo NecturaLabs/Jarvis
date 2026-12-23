@@ -32,7 +32,7 @@ NO = Refusal(REFUSED, "blocked", judged="tides")
         ("reddit_read", {"post_id": "abc123"}, None),
         ("reddit_read", {"post_id": "zzz999"}, "zzz999"),
         ("web_search", {"query": PAGE}, PAGE),  # only an address is free, not a search for it
-        ("see_pictures", {"image_ids": ["img_1"]}, None),
+        ("see_pictures", {"image_ids": ["i1"]}, None),
         ("workspace_download", {"url": "https://b.example/a.zip", "path": "a.zip"}, None),
         ("memory_save", {"text": "I like herons."}, None),
         ("new_tool", {"to": "somewhere"}, Leaving("use the tool new_tool", '{"to": "somewhere"}')),
