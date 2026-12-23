@@ -263,6 +263,12 @@ def test_the_words_are_one_plain_line_within_the_limit() -> None:
     assert t3push.verified(sent) == words
 
 
+def test_words_cut_at_a_space_are_still_known_as_jarvis_own() -> None:
+    sent = t3push.message(item("x" * (t3push.MAX_WORDS - 1) + " and more"))
+
+    assert t3push.verified(sent) == "x" * (t3push.MAX_WORDS - 1)
+
+
 # Which providers
 
 

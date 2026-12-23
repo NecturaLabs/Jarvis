@@ -11,12 +11,15 @@ import time
 from typing import TYPE_CHECKING, Any, Final, override
 
 from jarvis import contract
+from jarvis.jsonutil import answered
 from jarvis.operations import FileReference, Result, UncertainOutcomeError
 from jarvis.policy import Origin
 from jarvis_host.pc.boundary import FileBoundaryError, FileRefusalError
 from jarvis_host.pc.files import HEADROOM, FileOps, PassageError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from jarvis.config_tools import ToolsConfig
     from jarvis_host.pc.boundary import Boundary
     from jarvis_host.toolprogram import ToolProgram
@@ -43,22 +46,22 @@ class RustFiles(FileOps):
 
     @override
     def list_dir(self, args: dict[str, Any]) -> Result:
-        done = self._ask("list_dir", args)
-        return super().list_dir(args) if done is None else _found(done)
+        done = self._ask("list_dir", args, _found)
+        return super().list_dir(args) if done is None else done
 
     @override
     def read_file(self, args: dict[str, Any]) -> Result:
-        done = self._ask("read_file", args)
-        return super().read_file(args) if done is None else _found(done)
+        done = self._ask("read_file", args, _found)
+        return super().read_file(args) if done is None else done
 
     @override
     def search_files(self, args: dict[str, Any]) -> Result:
-        done = self._ask("search_files", args)
-        return super().search_files(args) if done is None else _found(done)
+        done = self._ask("search_files", args, _found)
+        return super().search_files(args) if done is None else done
 
     @override
     def bind_write(self, args: dict[str, Any]) -> dict[str, Any]:
-        bound = self._ask("bind_file", args)
+        bound = self._ask("bind_file", args, dict)
         return super().bind_write(args) if bound is None else {**args, **bound}
 
     @override
@@ -66,19 +69,25 @@ class RustFiles(FileOps):
         # The program makes no write after this, long before nobody waits for its answer any more.
         # The clock is the one that runs on while the program is stopped.
         until = time.clock_gettime(time.CLOCK_BOOTTIME) + WITHIN_S / 2
-        done = self._ask("write_file", {**args, "until": until}, writes=True)
-        if done is None:
-            return super().write_file(args)
-        return Result(done["text"], spoken=done["spoken"], note=done["note"])
+        done = self._ask("write_file", {**args, "until": until}, _written, writes=True)
+        return super().write_file(args) if done is None else done
 
-    def _ask(self, name: str, args: dict[str, Any], *, writes: bool = False) -> Any:  # ruff: ignore[any-type] - JSON
-        """Return what the program did, or None when Python must do it.
+    def _ask[T](
+        self,
+        name: str,
+        args: dict[str, Any],
+        made: Callable[[dict[str, Any]], T],
+        *,
+        writes: bool = False,
+    ) -> T | None:
+        """Return what `made` makes of what the program did, or None when Python must do it.
 
         What the program refused, or could not do, is raised as Python raises it.
 
         Raises:
-            UncertainOutcomeError: it ended or hung with a write. That may be done, or the system
-                may have been at it when the program hung; else it is not made any more.
+            UncertainOutcomeError: it ended or hung with a write, or said nothing that can be read.
+                The write may be done, or the system may have been at it when the program hung;
+                else it is not made any more.
         """
         try:
             said = self._program.call(
@@ -88,13 +97,10 @@ class RustFiles(FileOps):
             said = {}
         if said is None:
             return None
-        if (failed := said.get("failed")) is not None:
-            raise _FAILURES[failed["kind"]](failed["text"], note=failed["note"])
-        if not said:
-            if writes:
-                raise UncertainOutcomeError(contract.FILES["written"]["uncertain"])
-            return None  # nothing was changed, so it is done again
-        return said["done"]
+        done = answered(said, made, _refusal)
+        if done is None and writes:
+            raise UncertainOutcomeError(contract.FILES["written"]["uncertain"])
+        return done  # without a write nothing was changed, so it is done again
 
 
 def boundary_setting(boundary: Boundary) -> dict[str, Any]:
@@ -112,6 +118,14 @@ def boundary_setting(boundary: Boundary) -> dict[str, Any]:
         "workspace_given": None if given is None else str(given),
         "opens_every_name": boundary.opens_every_name,
     }
+
+
+def _refusal(failed: dict[str, Any]) -> FileRefusalError:
+    return _FAILURES[failed["kind"]](failed["text"], note=failed["note"])
+
+
+def _written(done: dict[str, Any]) -> Result:
+    return Result(done["text"], spoken=done["spoken"], note=done["note"])
 
 
 def _found(done: dict[str, Any]) -> Result:

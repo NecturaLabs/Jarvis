@@ -42,47 +42,48 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   without the program, and always with `spotify = "python"` under `[tools]`.
 - `jarvis-tools` also downloads and watches videos, in the same sandbox as before, for you and for Jarvis Web's
   accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
-- `jarvis-tools` can also keep your reminders and scheduled requests, in the same file as before. It is off until
-  `schedule = "rust"` under `[tools]`; without the program Python does it.
-- An answer of `jarvis-tools` that Jarvis cannot read ends only the call it belongs to. The others go on.
-- `jarvis-tools` can also list, read, search and write your files, within the same folders and with the same files kept
-  shut. It is off by default: set `pc = "rust"` under `[tools]`.
-- `jarvis-tools` can also list, change and close the open windows, take screenshots, find and open your programs,
-  Steam games and web pages, and change the PC's volume, media players and power. It is off by default: set
-  `desktop = "rust"` under `[tools]`.
-- `jarvis-tools` can also list your running programs and stop the one you mean, tell how your PC is doing and look at what
-  you have Jarvis watch. A graphics driver or disk that hangs then costs a few seconds and its own figures. It is off by
-  default: set `processes = "rust"` under `[tools]`.
+- `jarvis-tools` now does nearly everything Jarvis does on your PC, as the points below say. Each group has a switch
+  under `[tools]`, and `"python"` there gives it back to Python: `pc`, `desktop`, `commands`, `processes`, `memory`,
+  `schedule`, `artifacts`, `documents`, `calculate`, `guides` and `about`. Without the program Python does its work, but
+  for the pages of reports and the health of your drives. The voice service takes about 2 MB more memory of its own
+  when idle and about 6 MB more once most groups were used.
+- `jarvis-tools` keeps your reminders and scheduled requests, in the same file as before.
+- An answer of `jarvis-tools` that Jarvis cannot read ends only the call it belongs to. The others go on. When that
+  call was to change something, Jarvis says that it may or may not have been done, and does not do it again.
+- `jarvis-tools` lists, reads, searches and writes your files, within the same folders and with the same files kept
+  shut.
+- `jarvis-tools` lists, changes and closes the open windows, takes screenshots, finds and opens your programs,
+  Steam games and web pages, and changes the PC's volume, media players and power.
+- `jarvis-tools` lists your running programs and stops the one you mean, tells how your PC is doing and looks at what
+  you have Jarvis watch. A graphics driver or disk that hangs then costs a few seconds and its own figures.
 - `jarvis-tools` also tells how healthy your drives are, as they say themselves: how much of their life is used, spare
   blocks, bad sectors or media errors, temperature, hours and what was written. Ask how the PC is doing and a drive is named
   only when it warns: it says it is failing, has a figure at its maker's limit, has errors, runs out of spare blocks or has
   used 90% of its life. Figures older than an hour come with their age. UDisks
-  gives the figures; Jarvis reads them without extra rights and tests no drive. Set `processes = "rust"` under `[tools]`.
+  gives the figures; Jarvis reads them without extra rights and tests no drive.
 - The terminal client can tell how healthy your drives are, on Linux, Windows and macOS and without administrator
   rights: how much of their life is used, spare blocks, errors and temperature. What a drive or the system does not tell
   is said to be unknown. Jarvis Web and people in a call do not get this tool, `disk_health`.
-- `jarvis-tools` can also read the guides Jarvis works by: its own, yours, those of the plugins you enabled and
-  Omarchy's. It is off by default: set `guides = "rust"` under `[tools]`.
-- The program `jarvis-tools` can say what Jarvis is and how it is set up, and read its own settings files for the model.
-  It is off by default: set `about = "rust"` under `[tools]`.
-- `jarvis-tools` can also run the shell commands you say and those in a project folder, also the ones that go on in the
-  background, with the same limits and the same sandbox. It is off by default: set `commands = "rust"` under `[tools]`.
-- `jarvis-tools` can also make, change and redact the PDF, Word and Excel files of Jarvis Web's accounts, with the code
-  the terminal client has. It is off by default: set `documents = "rust"` under `[tools]`.
-- `jarvis-tools` can also keep, find and forget long-term memories and answer the memory tools, in the same file and
-  with the same answers (`[tools] memory = "rust"`; the default stays Python). The Memories page of Jarvis Web uses it
+- `jarvis-tools` reads the guides Jarvis works by: its own, yours, those of the plugins you enabled and Omarchy's.
+- `jarvis-tools` says what Jarvis is and how it is set up, and reads its own settings files for the model. The value of a
+  setting whose name Jarvis does not know, such as a misspelt one, is left out.
+- `jarvis-tools` runs the shell commands you say and those in a project folder, also the ones that go on in the
+  background, with the same limits and the same sandbox.
+- `jarvis-tools` makes, changes and redacts the PDF, Word and Excel files of Jarvis Web's accounts, with the code
+  the terminal client has.
+- `jarvis-tools` keeps, finds and forgets long-term memories and answers the memory tools, in the same file and
+  with the same answers. The Memories page of Jarvis Web uses it
   too. Before its first
   change it leaves a private copy of the file, which goes with the first memory you correct or forget, or after 30
   days. A request waits at most a quarter of a second for its memories.
-- With the same setting `jarvis-tools` also finds what was said in earlier sessions and reads one back
+- `jarvis-tools` also finds what was said in earlier sessions and reads one back
   (`search_transcripts`), with the same answers as Python. It looks only in Jarvis's own folders, reads no link,
   answers only the user's own request and gives up after 20 seconds.
-- `jarvis-tools` can also change the notes you ask Jarvis to keep, in the same file and with the same answers, when
-  `memory = "rust"` is set under `[tools]`. A change whose request you stop before it is made is not made.
-- With the same setting, `jarvis-tools` also changes how Jarvis talks and your details, in the same files and with the
+- `jarvis-tools` changes the notes you ask Jarvis to keep, in the same file and with the same answers. A change whose
+  request you stop before it is made is not made.
+- `jarvis-tools` also changes how Jarvis talks and your details, in the same files and with the
   same answers. A style and a language set at the same moment are now both kept, in Python too.
-- `jarvis-tools` can also work out sums, with the calculator the terminal client has. It is off by default: set
-  `calculate = "rust"` under `[tools]`.
+- `jarvis-tools` works out sums, with the calculator the terminal client has.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too), saved and shared artifacts, hosted sites and the owner's pages. It
@@ -1483,6 +1484,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   only when all of it was read. Plugins: Git gets no saved login and no settings of the user, also when the data folder
   lies in a repository. A repository with more than 100,000 files and folders is refused before any is written. Git may
   take 2 GB of memory, and it ends when Jarvis does.
+- T3 Code shows an announcement of more than 500 characters also when it is cut at a space. Jarvis had refused such a
+  message of its own as a forgery.
+- In T3 Code, a `/clear` that waits for a stopped request is always answered, and at most three prompts wait, `/clear`
+  among them.
+- Only files that Jarvis itself left half written are swept from the folder of T3 Code's sessions, never a link or a folder.
 - When a site sends a download in Jarvis Web on to an address that cannot be read, Jarvis says that the download failed.
 - A site that holds a report or plan of Jarvis no longer carries what the report was made from in a hidden comment.
 - Keys of GitLab, Hugging Face, npm, Google and Stripe are masked wherever Jarvis hides secrets.

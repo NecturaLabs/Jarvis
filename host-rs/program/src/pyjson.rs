@@ -30,11 +30,18 @@ pub fn indented(value: &Value) -> String {
 /// `sort_keys=True` and `separators=(",", ":")`.
 pub fn canonical(value: &Value) -> String {
     let mut out = String::new();
-    write_canonical(&mut out, value);
+    write_dense(&mut out, value, true);
     out
 }
 
-fn write_canonical(out: &mut String, value: &Value) {
+/// Without spaces and in ASCII alone, the names in their own order. As with `separators=(",", ":")`.
+pub fn compact(value: &Value) -> String {
+    let mut out = String::new();
+    write_dense(&mut out, value, false);
+    out
+}
+
+fn write_dense(out: &mut String, value: &Value, in_order: bool) {
     match value {
         Value::Array(items) => {
             out.push('[');
@@ -42,13 +49,15 @@ fn write_canonical(out: &mut String, value: &Value) {
                 if at > 0 {
                     out.push(',');
                 }
-                write_canonical(out, item);
+                write_dense(out, item, in_order);
             }
             out.push(']');
         }
         Value::Object(items) => {
             let mut items: Vec<_> = items.iter().collect();
-            items.sort_unstable_by_key(|(name, _)| *name);
+            if in_order {
+                items.sort_unstable_by_key(|(name, _)| *name);
+            }
             out.push('{');
             for (at, (name, item)) in items.into_iter().enumerate() {
                 if at > 0 {
@@ -56,7 +65,7 @@ fn write_canonical(out: &mut String, value: &Value) {
                 }
                 write_words(out, name, true);
                 out.push(':');
-                write_canonical(out, item);
+                write_dense(out, item, in_order);
             }
             out.push('}');
         }
@@ -156,6 +165,13 @@ fn write_number(out: &mut String, number: &Number) {
 /// A float as Python writes it: the shortest digits that read back as it, and an exponent for the
 /// very large and very small.
 pub fn repr(float: f64) -> String {
+    if !float.is_finite() {
+        return if float.is_nan() {
+            "nan".into()
+        } else {
+            float.to_string()
+        };
+    }
     let plain = format!("{float:?}");
     let size = float.abs();
     if float == 0.0 || (1e-4..1e16).contains(&size) {
@@ -270,6 +286,9 @@ mod tests {
             canonical(&read),
             r#"{"a":{},"b":[1,{"c":"\u00e9","d":1.0}]}"#
         );
+        assert_eq!(compact(&read), r#"{"b":[1,{"d":1.0,"c":"\u00e9"}],"a":{}}"#);
+        let odd = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY].map(repr);
+        assert_eq!(odd, ["nan", "inf", "-inf"]);
     }
 
     #[test]

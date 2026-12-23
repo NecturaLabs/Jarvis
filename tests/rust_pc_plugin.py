@@ -19,7 +19,7 @@ from jarvis_host.pc.files import MAX_CONTENT
 from jarvis_host.pc.rustfiles import RustFiles
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from jarvis_host.pc.boundary import Boundary
@@ -92,8 +92,15 @@ class _Files(RustFiles):
     """The program's file operations. Python does none but show a picture."""
 
     @override
-    def _ask(self, name: str, args: dict[str, Any], *, writes: bool = False) -> Any:
-        done = super()._ask(name, args, writes=writes)
+    def _ask[T](
+        self,
+        name: str,
+        args: dict[str, Any],
+        made: Callable[[dict[str, Any]], T],
+        *,
+        writes: bool = False,
+    ) -> T | None:
+        done = super()._ask(name, args, made, writes=writes)
         if done is None and not (name == "read_file" and self._is_picture(args)):
             pytest.fail(f"the program gave no answer to {name} {args}")
         return done

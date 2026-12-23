@@ -11,6 +11,7 @@ use std::{
     time::SystemTime,
 };
 
+use jarvis_acp::providers;
 use jarvis_contracts::AUDIT;
 use jarvis_services::{
     lifecycle::Talk,
@@ -242,34 +243,6 @@ fn t3(known: &Known) -> Part {
         part.notes.push(why);
     }
     part
-}
-
-/// The providers of T3 Code that run Jarvis. Nothing else of its settings is looked at.
-fn providers(home: &Path) -> BTreeSet<String> {
-    let file = home.join("userdata/settings.json");
-    let is_short =
-        |file: &Path| fs::metadata(file).is_ok_and(|found| found.len() <= KNOWS.t3.settings_bytes);
-    let read = is_short(&file)
-        .then(|| fs::read_to_string(file).ok())
-        .flatten();
-    let read: Option<Value> = read.and_then(|text| serde_json::from_str(&text).ok());
-    let read = read.unwrap_or_default();
-    let all = read["providerInstances"].as_object().into_iter().flatten();
-    let runs_jarvis = |(_, entry): &(&String, &Value)| {
-        let config = &entry["config"];
-        let words = config["commandArgs"].as_array();
-        let is_acp = KNOWS
-            .t3
-            .arguments
-            .iter()
-            .any(|wanted| words.is_some_and(|words| words.iter().eq(wanted.iter())));
-        let program = config["commandPath"].as_str().map(Path::new);
-        let name = program.and_then(Path::file_name);
-        is_acp && name.is_some_and(|name| name.as_encoded_bytes().starts_with(b"jarvis"))
-    };
-    all.filter(runs_jarvis)
-        .map(|(name, _)| name.clone())
-        .collect()
 }
 
 /// A tone of an older release, which counts as one more trait.

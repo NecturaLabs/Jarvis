@@ -3,11 +3,11 @@
 use std::{io, path::Path, time::Duration};
 
 use jarvis_services::{Role, trouble};
+use jarvis_system::ran::Ran;
 use serde_json::{Map, Value, json};
 
 use crate::doctor::{
     Known, Wants,
-    ran::Ran,
     server::STARTS,
     sound::{text, wake},
     words::{Check, Part, say},

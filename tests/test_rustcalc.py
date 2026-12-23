@@ -43,18 +43,18 @@ class Said:
 
 def _run(program: Said, monkeypatch: pytest.MonkeyPatch, expression: str = "2 + 2") -> Result:
     monkeypatch.setattr(toolprogram, "shared", lambda _path: program)
-    (op,) = calculator(ToolsConfig(calculate="rust"), FormatConfig(thousands_separator=" "))
+    (op,) = calculator(ToolsConfig(), FormatConfig(thousands_separator=" "))
     return op.run({"expression": expression})
 
 
-def test_python_works_sums_out_unless_the_setting_says_rust(
+def test_python_works_sums_out_when_the_setting_says_python(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def never(_path: Path) -> None:
         pytest.fail("no program is asked")
 
     monkeypatch.setattr(toolprogram, "shared", never)
-    (op,) = calculator(ToolsConfig())
+    (op,) = calculator(ToolsConfig(calculate="python"))
 
     assert op.run({"expression": "1200 + 34"}).text == "1200 + 34 = 1,234"
 
