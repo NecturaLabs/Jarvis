@@ -116,7 +116,7 @@ from jarvis_host.session import Session
 from jarvis_host.sing.engines import sing_ops
 from jarvis_host.spotify.rustspotify import spotify_ops
 from jarvis_host.voices import SET_VOICE, with_voice
-from jarvis_host.web import browser, browserops, preview, rustclients
+from jarvis_host.web import browser, browserops, preview, rustanswers, rustclients
 from jarvis_host.web.arctic import ArcticShift
 from jarvis_host.web.openmeteo import OpenMeteo
 from jarvis_host.web.ops import Clients, Found, WebOps
@@ -511,7 +511,7 @@ def web_ops(  # ruff: ignore[too-many-parameters] - the config; the rest are opt
         reddit=ArcticShift(factory=public_client),
         pages=PageReader(factory=public_client),
     )
-    return WebOps(
+    return rustanswers.chosen_ops(config.tools)(
         config,
         rustclients.chosen_clients(config, clients, stopped),
         shown=shown,

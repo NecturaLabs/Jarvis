@@ -9,21 +9,26 @@
 
 pub mod address;
 pub mod alike;
+pub mod answers;
 pub mod archive;
 pub mod body;
 pub mod client;
 pub mod facts;
 pub mod forecast;
+pub mod found;
 pub mod guard;
 pub mod page;
+pub mod passages;
 mod places;
 pub mod proxy;
-mod search;
+pub mod reading;
+pub mod search;
 pub mod service;
 pub mod text;
 mod tools;
 mod weather;
 pub mod wire;
+pub mod zonetimes;
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -162,9 +167,11 @@ impl Web {
                     }));
                 }
                 let found = if name == "find_pages" {
-                    search::pages(client, &service, &query, &site, limit).await
+                    let found = search::pages(client, &service, &query, &site, limit).await;
+                    found.map(|found| json!(found))
                 } else {
-                    search::pictures(client, &service, &query, limit).await
+                    let found = search::pictures(client, &service, &query, limit).await;
+                    found.map(|found| json!(found))
                 };
                 Ok(match found {
                     Ok(found) => json!({"ok": true, "text": "", "origin": "web", "found": found}),

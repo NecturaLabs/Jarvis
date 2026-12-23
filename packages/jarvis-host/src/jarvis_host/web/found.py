@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import threading
 from collections import OrderedDict, deque
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from dataclasses import asdict, dataclass, field
+from typing import TYPE_CHECKING, Any, Final
 
+from jarvis import contract
 from jarvis.operations import OperationError
 from jarvis.policy import Origin
 from jarvis.web.page import NoTextError, Page, PageError, canonical, site_of
-from jarvis_host.web.outgoing import Given
+from jarvis_host.web.outgoing import MAX_GIVEN, Given
 from jarvis_host.web.searxng import ImageHit
 
 if TYPE_CHECKING:
@@ -23,7 +24,9 @@ if TYPE_CHECKING:
 
     from jarvis_host.web.browser import View
 
-REMEMBERED = 60
+LIMITS: Final[dict[str, Any]] = contract.WEB["answers"]  # what is told and remembered of look-ups
+SAID: Final[dict[str, str]] = contract.WEB["said"]["answers"]
+REMEMBERED: Final[int] = LIMITS["remembered"]
 
 
 def one_site(url: str) -> str:
@@ -44,7 +47,7 @@ class ChallengeError(NoTextError):
     """The server provided a verification screen in place of the requested source."""
 
 
-CHALLENGE = "the site returned a browser challenge. The source was not read. Use a different source"
+CHALLENGE: Final[str] = SAID["challenge"]
 
 
 def _challenge(page: Page | View) -> bool:
@@ -114,6 +117,18 @@ class Ahead:
     error: PageError | None = None
 
 
+# The lists of `Found` that a record holds as they are.
+_LISTS: Final = (
+    "urls",
+    "posts",
+    "blocked",
+    "unreadable",
+    "challenges",
+    "browsed",
+    "browser_blocked",
+)
+
+
 @dataclass(eq=False, slots=True)
 class Found:
     """What a conversation's searches found and its pages read, shared by every mode of a channel.
@@ -158,9 +173,48 @@ class Found:
     leaves: Callable[[Sequence[str]], Sequence[str]] | None = None
     # Pages being read ahead of a read (`WebOps._read_ahead`), by address, the newest `REMEMBERED`.
     ahead: dict[str, Ahead] = field(default_factory=dict[str, Ahead])
+    # What the Rust program has of it, when that answers (`rustanswers.Links`).
+    links: object | None = None
     # Look-ups of one request may run side by side; this guards what they remember.
     lock: threading.Lock = field(default_factory=threading.Lock)
     conversation: int = 0  # counts forgettings, so a page read meanwhile is not kept
+
+    def record(self) -> dict[str, Any]:
+        """Return all but the pages' words, for the Rust program (`tools-web/src/found.rs`)."""
+        with self.lock:
+            return {
+                "given": self.given.newest(MAX_GIVEN),
+                "web": self.given.web,
+                "listed": {"last": self.listed.last, "items": list(self.listed.items.items())},
+                "listed_posts": {
+                    "last": self.listed_posts.last,
+                    "items": list(self.listed_posts.items.items()),
+                },
+                "listings": [asdict(listing) for listing in self.listings.values()],
+                "post_heads": list(self.post_heads.items()),
+                "images": [(name, asdict(image)) for name, image in self.images.items()],
+                "image_number": self.image_number,
+                "searched": [name for name in self.images if name in self.searched],
+                **{name: list(getattr(self, name)) for name in _LISTS},
+            }
+
+    def load(self, record: dict[str, Any]) -> None:
+        """Take over what `record` holds. Pages that were read stay; the caller holds the lock."""
+        self.given.replace(record["given"], web=record["web"])
+        for kept, new in (
+            (self.listed, record["listed"]),
+            (self.listed_posts, record["listed_posts"]),
+        ):
+            kept.last, kept.items = new["last"], dict(new["items"])
+        self.listings = {listing["number"]: Listing(**listing) for listing in record["listings"]}
+        self.post_heads = dict(record["post_heads"])
+        self.images = {name: ImageHit(**image) for name, image in record["images"]}
+        self.image_number = record["image_number"]
+        self.searched = set(record["searched"])
+        for name in _LISTS:
+            seen: deque[str] = getattr(self, name)
+            seen.clear()
+            seen.extend(record[name])
 
     def take(self, conversation: int, *texts: str) -> None:
         """Remember the addresses in texts of a search or a page, unless forgotten meanwhile."""

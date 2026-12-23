@@ -7,7 +7,8 @@
 //! names sound, as Python has the phonemizer. `save` asks whether a new login may still be saved, right
 //! before it is. `hear` asks what is said in a piece of sound and `show`
 //! hands over a picture for the model; both name a file. `keep` tells it what later calls are held to,
-//! in case this program ends before the call does, and `started` that a long one has begun. The fields
+//! in case this program ends before the call does, and `started` that a long one has begun. `look_up`
+//! is what a look-up asks (`lookups`), with a number of its own as many are asked at once. The fields
 //! follow the engine's messages (`cli-rs/process`). `stop` asks a call to end what it started and
 //! answer; `cancel` says that nobody waits for it. A line that cannot be read is answered with a
 //! `tool_result` that has an `error`, and ends nothing. At the end of its input the program ends, once
@@ -20,11 +21,15 @@ use std::{
     os::unix::net::UnixStream as StdUnixStream,
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 mod documents;
+mod lookups;
 mod memory;
 
 use anyhow::Context as _;
@@ -53,7 +58,7 @@ use tokio::{
 };
 
 /// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 6;
 /// The longest line Python may send: a page of 256 KiB, of which each byte may be six in JSON, and
 /// the changes to it. As `LONGEST_LINE` in `jarvis_host/toolprogram.py`.
 const LONGEST_LINE: u64 = 1792 * 1024;
@@ -110,6 +115,12 @@ enum Said {
         id: String,
         ok: bool,
     },
+    /// Python's answer to one question of a `look_up`.
+    LookUp {
+        id: String,
+        ask: u64,
+        said: Value,
+    },
     Stop {
         id: String,
     },
@@ -149,6 +160,7 @@ impl Back {
 struct Session {
     web: jarvis_tools_web::Session,
     spotify: jarvis_tools_spotify::Session,
+    links: lookups::Now,
 }
 
 /// What the tools need of the computer, next to the network.
@@ -266,6 +278,8 @@ async fn run(
         sessions: Mutex::default(),
         running: Mutex::default(),
         asked: Mutex::default(),
+        looks: Mutex::default(),
+        looked: AtomicU64::default(),
     });
     let ended = loop {
         match next(&mut read).await {
@@ -384,6 +398,9 @@ struct Program {
     running: Mutex<HashMap<String, (AbortHandle, Stop)>>,
     /// What the calls asked Python back, by call and type.
     asked: Mutex<HashMap<(String, &'static str), oneshot::Sender<Back>>>,
+    /// The same of look-ups, by call and number, and how many there were.
+    looks: Mutex<HashMap<(String, u64), oneshot::Sender<Value>>>,
+    looked: AtomicU64,
 }
 
 struct Call {
@@ -433,13 +450,18 @@ impl Program {
             Said::Save { id, go } => self.back(id, Back::Save(go)),
             Said::Hear { id, words } => self.back(id, Back::Heard(words)),
             Said::Show { id, ok } => self.back(id, Back::Shown(ok)),
+            Said::LookUp { id, ask, said } => {
+                if let Some(waiting) = lock(&self.looks).remove(&(id, ask)) {
+                    let _ = waiting.send(said);
+                }
+            }
             Said::Stop { id } => {
                 if let Some((_, stop)) = lock(&self.running).get(&id) {
                     stop.set();
                 }
             }
             Said::Cancel { id } => {
-                lock(&self.asked).retain(|(call, _), _| *call != id);
+                self.goes_unanswered(&id);
                 if let Some((work, stop)) = lock(&self.running).remove(&id) {
                     stop.set();
                     work.abort();
@@ -469,13 +491,23 @@ impl Program {
         let Some(id) = id else { return };
         if lock(&self.running).contains_key(&id) {
             // It answers what the call asked, which goes on without that answer.
-            lock(&self.asked).retain(|(call, _), _| *call != id);
+            self.goes_unanswered(&id);
             return;
         }
         let said = json!({
             "type": "tool_result", "id": id, "result": null, "error": "unreadable",
         });
         let _ = self.say.send(said.into());
+    }
+
+    /// Tells a call that nothing it asked is answered.
+    fn goes_unanswered(&self, id: &str) {
+        lock(&self.asked).retain(|(call, _), _| *call != id);
+        lock(&self.looks).retain(|(call, _), _| *call != id);
+    }
+
+    fn next_look(&self) -> u64 {
+        self.looked.fetch_add(1, Ordering::Relaxed)
     }
 
     fn back(&self, id: String, said: Back) {
@@ -523,6 +555,9 @@ impl Program {
             // It says itself that it changed nothing, and that needs no turn.
             () = stopped(&call.stop), if jarvis_tools_memory::knows(&call.name) => None,
         };
+        if lookups::knows(&call.name) {
+            return lookups::call(&self, call).await;
+        }
         let asks = Asks {
             program: &self,
             request: &call.request,
@@ -1271,6 +1306,8 @@ mod tests {
             sessions: Mutex::default(),
             running: Mutex::default(),
             asked: Mutex::default(),
+            looks: Mutex::default(),
+            looked: AtomicU64::default(),
         })
     }
 

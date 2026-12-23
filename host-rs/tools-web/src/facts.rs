@@ -16,6 +16,7 @@ pub struct Facts {
     pub accept: String,
     pub services: Services,
     pub limits: Limits,
+    pub answers: Answers,
     pub proxy: ProxyLimits,
     pub forecast: Forecast,
     pub countries: Countries,
@@ -121,6 +122,37 @@ pub struct Region {
     pub latitude: f64,
     pub longitude: f64,
     pub zone: String,
+}
+
+/// How much of what was found is told and remembered.
+#[derive(Deserialize)]
+pub struct Answers {
+    /// The newest results, sites and pictures of a conversation that are.
+    pub remembered: usize,
+    pub pages_kept: usize,
+    pub page_kept_s: f64,
+    /// How long a read waits for the same page that is being read ahead, and a search for its first.
+    pub ahead_wait_s: f64,
+    pub read_wait_s: f64,
+    pub most_read: usize,
+    /// The fewest characters of each page that a search gives which reads some.
+    pub least_room: usize,
+    /// Results that are offered in the place of a page that cannot be read.
+    pub offered: usize,
+    pub snippet: usize,
+    pub title: usize,
+    /// The characters of the longest address of a picture's page that is shown.
+    pub address: usize,
+    pub post: usize,
+    pub comment: usize,
+    pub listed_pictures: usize,
+    pub seen_pictures: usize,
+    pub seen_together: usize,
+    /// Up to this many pictures are seen at full size.
+    pub full_size_pictures: usize,
+    pub picture_bytes: usize,
+    pub page_bytes: usize,
+    pub zone_times: usize,
 }
 
 /// The words for `name`, with each `{key}` filled in.

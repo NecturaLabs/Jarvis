@@ -15,10 +15,7 @@ use std::{
 use jarvis_contracts::{Json, TEXTS};
 use jarvis_filter::{Filters, Verdict};
 use jarvis_program::pyjson::dumps_letters;
-use jarvis_tools_web::{
-    address::{Target, host},
-    wire::Later,
-};
+use jarvis_tools_web::{address::one_site, wire::Later};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use tokio::sync::mpsc::UnboundedSender;
@@ -183,13 +180,6 @@ pub fn is_nothing(value: &Value) -> bool {
         Value::Object(all) => all.is_empty(),
         Value::Bool(true) => false,
     }
-}
-
-/// The site of an address: `www.` and the bare name are one, and so are all ways to write a name.
-pub fn one_site(address: &str) -> String {
-    let site = Target::read(address).map_or_else(|_| host(address), |target| target.host);
-    let site = site.trim_end_matches('.').to_lowercase();
-    site.strip_prefix("www.").map(str::to_owned).unwrap_or(site)
 }
 
 /// What the request tells the judge, asked for each question anew.

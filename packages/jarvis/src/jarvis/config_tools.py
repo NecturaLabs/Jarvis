@@ -10,7 +10,8 @@ from jarvis.config_webchat import whole_path
 class ToolsConfig(BaseModel):
     """With `rust` the program `jarvis-tools` makes a group's requests, and Python without it.
 
-    `web` is web search, pages, Reddit, the weather and the time elsewhere, `spotify` every Spotify
+    `web` is web search, pages, Reddit, the weather and the time elsewhere, `web_answers` with it
+    what of the results and pages is told and what a chat remembers of them, `spotify` every Spotify
     operation, `media` downloading and watching videos, `pc` the user's files, `desktop` the open
     windows and installed programs, `memory` what Jarvis keeps about the user (memories, notes, how
     it talks, their details) and the search of earlier sessions,
@@ -25,6 +26,7 @@ class ToolsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     web: Literal["python", "rust"] = "rust"
+    web_answers: Literal["python", "rust"] = "python"
     spotify: Literal["python", "rust"] = "rust"
     media: Literal["python", "rust"] = "rust"
     pc: Literal["python", "rust"] = "python"
@@ -46,6 +48,7 @@ class ToolsConfig(BaseModel):
         """Return the settings of a place that does not hold the program: Python does it all."""
         return cls(
             web="python",
+            web_answers="python",
             spotify="python",
             media="python",
             pc="python",

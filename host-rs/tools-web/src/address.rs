@@ -6,8 +6,13 @@
 use std::net::Ipv4Addr;
 
 use idna::{AsciiDenyList, uts46::DnsLength, uts46::Hyphens, uts46::Uts46};
-use jarvis_outgoing::url::{after_last_at, ipv6, split};
+use jarvis_outgoing::{
+    text::{is_printable, is_space},
+    url::{after_last_at, ipv6, split},
+};
 use unicode_normalization::char::is_combining_mark;
+
+use crate::archive::{is_post, is_subreddit};
 
 /// Why an address is not opened, by its name in `contracts/web.json`.
 type Wrong = &'static str;
@@ -364,6 +369,53 @@ pub fn openable(address: &str) -> bool {
 pub fn fetchable(address: &str) -> bool {
     openable(address)
         && split(address).is_some_and(|parts| matches!(parts.port(), Ok(None | Some(80 | 443))))
+}
+
+fn is_plain_name(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
+}
+
+/// The site an address reaches, in one spelling, or "" when it has none: in lower case and without the
+/// dot at its end. A name of other letters is shown by them when it begins with them, as Python has it.
+pub fn site_of(address: &str) -> String {
+    let host = match Target::requested(address) {
+        Some(Some(target)) => target.host,
+        Some(None) => host(address),
+        // No request can be made of it, but a browser may open it.
+        None => Some(host(address))
+            .filter(|host| host.bytes().all(is_plain_name))
+            .unwrap_or_default(),
+    };
+    let host = host.trim_end_matches('.').to_lowercase();
+    if !host.starts_with("xn--") {
+        return host;
+    }
+    let (shown, valid) = idna::domain_to_unicode(&host);
+    if valid.is_ok() { shown } else { host }
+}
+
+/// The site as one is asked about: `www.` and the bare name are one.
+pub fn one_site(address: &str) -> String {
+    let site = site_of(address);
+    site.strip_prefix("www.").map(str::to_owned).unwrap_or(site)
+}
+
+/// Whether an address holds no blank, line break or other control character. `split` reads over some
+/// of them, so one can stand in an address that looks right.
+pub fn is_one_word(address: &str) -> bool {
+    address.chars().all(|c| is_printable(c) && !is_space(c))
+}
+
+/// The post and the subreddit of a Reddit thread's address.
+pub fn reddit_thread(address: &str) -> Option<(String, String)> {
+    let parts = split(address.trim_matches(is_space))?;
+    let (host, _) = parts.host_and_port();
+    if host != "reddit.com" && !host.ends_with(".reddit.com") {
+        return None;
+    }
+    let (subreddit, rest) = parts.path.strip_prefix("/r/")?.split_once("/comments/")?;
+    let id = rest.split('/').next().unwrap_or_default();
+    (is_subreddit(subreddit) && is_post(id)).then(|| (id.to_owned(), subreddit.to_owned()))
 }
 
 /// The host of an address, or "" when it has none.
