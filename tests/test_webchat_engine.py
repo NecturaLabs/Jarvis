@@ -399,6 +399,62 @@ def test_two_searches_of_one_message_are_made_together(
     assert [asker.startswith("python-httpx") for asker in askers] == [web == "python"] * 2, askers
 
 
+def test_look_ups_side_by_side_are_each_noted_as_text_of_the_web(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    low_is_told = threading.Event()
+
+    class Search(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            """Answer the first search only after the second one."""
+            is_high = "high" in self.path
+            if is_high:
+                assert low_is_told.wait(15)
+            text = "High at noon." if is_high else "Low at six."
+            found = {"title": "Tides", "url": "https://tides.example/", "content": text}
+            body = json.dumps({"query": "tides", "results": [found]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        @override
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    states: list[dict[str, Any]] = []
+
+    def saves(state: dict[str, Any]) -> None:
+        states.append(json.loads(json.dumps(state)))
+        if "low" in state["finished"]:
+            low_is_told.set()
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Search) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        sandbox = engine_sandbox(
+            tmp_path, monkeypatch, search_url=f"http://127.0.0.1:{server.server_port}"
+        )
+        profile = tmp_path / "profiles" / "p1"
+        profile.mkdir(parents=True)
+        asks = called("web_search", "high", query="high tide")
+        asks["tool_calls"] += called("web_search", "low", query="low tide")["tool_calls"]
+        model = ListModel([asks, said("At noon.")])
+        _ask(sandbox, profile, with_model(monkeypatch, model), "When are the tides?",
+             checkpoint=saves)  # fmt: skip
+        server.shutdown()
+    results = {m["tool_call_id"]: m["content"] for m in model.asked[-1] if m["role"] == "tool"}
+    assert "High at noon." in results["high"]
+    assert "Low at six." in results["low"]
+    finished = [set(state["finished"]) for state in states]
+    assert finished.index({"low"}) < finished.index({"low", "high"})
+    assert any(state["work"]["lookups"] == [2, False] for state in states)
+    (record,) = (profile / "state/jarvis/transcripts").glob("*.jsonl")
+    rows = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()]
+    origins = [row["toolUseResult"]["origin"] for row in rows if "toolUseResult" in row]
+    assert origins == ["web", "web"]
+
+
 def test_what_the_engine_and_its_tools_do_is_logged_under_the_request_without_its_words(
     place: tuple[EngineSandbox, Path],
     monkeypatch: pytest.MonkeyPatch,
