@@ -68,11 +68,12 @@ def switch(name: str, *, on: bool) -> None:
     Raises:
         ValueError: there is no such filter, or it has no switch.
     """
+    said: dict[str, str] = contract.jarvisctl()["webchat"]
     state = next((state for state in states() if state.name == name), None)
     if state is None:
-        msg = f"there is no filter {name!r}"
+        msg = said["filter_unknown"].format(name=repr(name))
         raise ValueError(msg)
     if not state.has_switch:
-        msg = f"the filter {name!r} is always on"
+        msg = said["filter_fixed"].format(name=repr(name))
         raise ValueError(msg)
     write_atomic(file(), json.dumps({**_chosen(), name: on}) + "\n", 0o600)

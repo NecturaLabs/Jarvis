@@ -369,18 +369,20 @@ def _message(response: httpx.Response) -> dict[str, Any]:
     return answer
 
 
-_LINE_ENDS = re.compile(r"[\r\n]")
+_LINE_ENDS = re.compile(r"\r\n|\r|\n")
 
 
 def _lines(texts: Iterator[str]) -> Iterator[str]:
     """Yield the lines of a stream of events, which only a line feed or a carriage return ends.
 
     httpx also ends one at letters that a text may hold, such as U+2028, and so tears an event.
-    Between the two characters of a CRLF an empty line comes, which says nothing in such a stream.
+    A line feed right after a carriage return ends the same line, also when it comes on its own.
     """
     begun: list[str] = []
+    after_return = False
     for text in texts:
-        *ended, rest = _LINE_ENDS.split(text)
+        *ended, rest = _LINE_ENDS.split(text.removeprefix("\n") if after_return else text)
+        after_return = text.endswith("\r")
         for line in ended:
             yield "".join((*begun, line))
             begun.clear()

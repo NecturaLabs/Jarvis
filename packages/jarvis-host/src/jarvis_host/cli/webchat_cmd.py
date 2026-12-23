@@ -5,12 +5,14 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
-from jarvis import cliout
+from jarvis import cliout, contract
 from jarvis_host import paths as host_paths
 from jarvis_host.services import said
 
 if TYPE_CHECKING:
     import argparse
+
+_SAID: dict[str, str] = contract.jarvisctl()["webchat"]
 
 
 def cmd_migrate_paths(args: argparse.Namespace) -> int:
@@ -75,14 +77,12 @@ def _maintenance(args: argparse.Namespace) -> int:
     from jarvis_host.webchat import maintenance  # ruff: ignore[import-outside-top-level] - as above
 
     if not (args.state_dir / "access.sqlite3").is_file():
-        print(f"jarvisctl webchat: {args.state_dir} is not Jarvis Web's state", file=sys.stderr)
+        print(_SAID["no_state"].format(folder=args.state_dir), file=sys.stderr)
         return 2
     if args.switch:
         maintenance.switch(args.state_dir, closed=args.switch == "on")
     closed = maintenance.on(args.state_dir)
-    print(
-        "Jarvis Web is under maintenance: only owners get in." if closed else "Jarvis Web is open."
-    )
+    print(_SAID["closed" if closed else "open"])
     return 0
 
 
@@ -91,17 +91,18 @@ def _filter(args: argparse.Namespace) -> int:
     from jarvis_host.webchat import filterswitch  # ruff: ignore[import-outside-top-level] - as above
 
     if args.name and not args.switch:
-        print("jarvisctl webchat filter: say on or off after the name.", file=sys.stderr)
+        print(_SAID["filter_how"], file=sys.stderr)
         return 2
     if args.name:
         try:
             filterswitch.switch(args.name, on=args.switch == "on")
         except (ValueError, OSError) as exc:
-            print(f"jarvisctl webchat filter: {exc}.", file=sys.stderr)
+            print(_SAID["filter_wrong"].format(why=exc), file=sys.stderr)
             return 2
     for state in filterswitch.states():
-        said = "on" if state.on else "off"
-        print(f"{state.name}: {said if state.has_switch else 'always on'} ({state.about})")
+        name = ("filter_on" if state.on else "filter_off") if state.has_switch else "filter_always"
+        said = _SAID[name]
+        print(_SAID["filter"].format(name=state.name, state=said, about=state.about))
     return 0
 
 
@@ -111,7 +112,7 @@ def _reset_options(args: argparse.Namespace, argv: list[str]) -> bool:
     elif args.account:
         argv.extend(["--reset-usage", args.account])
     else:
-        print("jarvisctl webchat reset-usage: pass an ACCOUNT or --all.", file=sys.stderr)
+        print(_SAID["reset_whom"], file=sys.stderr)
         return False
     return True
 

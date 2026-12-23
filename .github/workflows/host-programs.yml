@@ -107,6 +107,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "packages/jarvis-host/src/jarvis_host/cli/doctor.py"
       - "packages/jarvis-host/src/jarvis_host/cli/settings.py"
+      - "packages/jarvis-host/src/jarvis_host/cli/webchat_cmd.py"
       - "packages/jarvis-host/src/jarvis_host/doctorfacts.py"
       - "packages/jarvis-host/src/jarvis_host/languages.py"
       - "packages/jarvis-host/src/jarvis_host/voices.py"
@@ -246,6 +247,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "packages/jarvis-host/src/jarvis_host/cli/doctor.py"
       - "packages/jarvis-host/src/jarvis_host/cli/settings.py"
+      - "packages/jarvis-host/src/jarvis_host/cli/webchat_cmd.py"
       - "packages/jarvis-host/src/jarvis_host/doctorfacts.py"
       - "packages/jarvis-host/src/jarvis_host/languages.py"
       - "packages/jarvis-host/src/jarvis_host/voices.py"
@@ -376,6 +378,7 @@ jobs:
       - name: jarvisctl's program beside Python's commands
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
+          JARVIS_WEB_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-web # goes by what `webchat` changes
           JARVIS_NEEDS_SANDBOX: "1" # the sign-in at Spotify has a network of its own there
         run: |
           set -euo pipefail
@@ -667,13 +670,14 @@ jobs:
           cargo clippy --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process --all-targets -- -D warnings
           cargo test --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process
           cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program -p jarvis-tools
-          cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-web --example turn
+          cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-web --bins --example turn
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_auto_coding.py >coding.txt 2>&1 &
           coding=$!
           {
             uv run --no-sync pytest -q tests/test_webchat_turn_tools.py tests/test_webchat_turn_losses.py \
-              tests/test_webchat_turn_download.py tests/test_webchat_turn_random.py
+              tests/test_webchat_turn_download.py tests/test_webchat_turn_random.py \
+              tests/test_webchat_front_turn.py
             # Today's tests of requests, with the turn in Rust in the place of Python's.
             PYTHONPATH=tests uv run --no-sync pytest -q -p turn_plugin tests/test_webchat_engine.py \
               tests/test_webchat_engine_server.py tests/test_webchat_both.py

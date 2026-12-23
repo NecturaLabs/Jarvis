@@ -128,6 +128,7 @@
     "web.run.started": "A message left the line and its answer begins: how long it waited",
     "web.run.ended": "The answer to a message ended: how, how long, and how long it waited for the model",
     "web.request.unprepared": "What a request needs could not be made ready: what kind of error stopped it",
+    "web.site.unconfirmed": "Nobody knows whether the change of a site that a request asked for was made: what kind of error",
     "web.memories.kept": "An account's memories could not be forgotten: what kind of error stopped it",
     "web.memories.unread": "An account's memories could not be read: what kind of error stopped it",
     "web.notes.kept": "An account's instructions could not be forgotten: what kind of error stopped it",

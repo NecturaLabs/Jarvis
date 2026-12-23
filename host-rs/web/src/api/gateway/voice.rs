@@ -746,7 +746,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
             let said = match speaker.dictation(true).await {
                 Ok(Ok(talk)) => self.dictate(talk, rest, Asks::AfterTheWakeWord).await,
                 Ok(Err(refused)) => {
-                    self.say(&json!({"type": "error", "error": words_of(&refused)}));
+                    self.say(&json!({"type": "error", "error": refused.words()}));
                     Ok(())
                 }
                 Err(_) => Err(Stop::Gone),
@@ -888,17 +888,6 @@ enum End {
     Cancelled,
     /// With what the client is told.
     Failed(Value),
-}
-
-fn words_of(said: &Said) -> String {
-    let Content::Whole(body) = &said.body else {
-        return String::new();
-    };
-    let words: Option<Value> = serde_json::from_slice(body).ok();
-    let error = words
-        .as_ref()
-        .and_then(|words| words.get("error")?.as_str());
-    error.unwrap_or_default().to_owned()
 }
 
 /// The next sound, or a whole text. Whoever stops waiting loses nothing.

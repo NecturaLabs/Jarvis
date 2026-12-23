@@ -1,5 +1,6 @@
 //! The work of a request, which the Python server still does (`webchat/turn_worker.py`): this program
-//! asks for it on a socket of its own, and keeps the line, the events and the words added meanwhile.
+//! asks for it on a socket of its own, and keeps the line, the events and the words added meanwhile. The
+//! worker in turn has the engine's part of a reply done here ([`super::engine`]).
 //!
 //! Both sides write lines of JSON at any time, each with a `say`. The Python server waits for this
 //! program in two places, a turn of the model and a checkpoint. Neither answer may ever need one from
@@ -8,7 +9,7 @@
 //! Each side shows now and then that it is there. One that says or takes nothing for `SILENT` hangs, and
 //! is left as if it had ended. The work itself may take as long as it needs.
 
-use std::{io, path::Path, time::Duration};
+use std::{io, path::Path, sync::Arc, time::Duration};
 
 use jarvis_contracts::{CHOICES, Json, LIMITS};
 use serde::{Deserialize, Serialize};
@@ -19,12 +20,14 @@ use tokio::{
         UnixStream,
         unix::{OwnedReadHalf, OwnedWriteHalf},
     },
+    task::block_in_place,
     time::{Instant, Interval, MissedTickBehavior, interval_at, timeout, timeout_at},
 };
 
 use super::{
+    engine::{self, Engaged, Engines},
     inbox::{Inbox, Steer},
-    line::{Stop, Ticket, Told},
+    line::{Calls, Stop, Ticket, Told},
 };
 
 const ENDS: [&str; 3] = CHOICES.at("run_end").names();
@@ -32,6 +35,8 @@ const WORK: Json = LIMITS.at("work");
 /// How often this side shows that it is there.
 const PING: Duration = Duration::from_millis(WORK.at("sign_ms").whole() as u64);
 const SILENT: Duration = Duration::from_millis(WORK.at("silence_ms").whole() as u64);
+/// The longest line of a worker. A whole chat with its pictures and a checkpoint is far below it.
+const LONGEST_LINE: usize = 512 * 1024 * 1024;
 
 /// What is asked for.
 #[derive(Serialize)]
@@ -119,6 +124,12 @@ enum Said {
     Title(Title),
     Answer(Value),
     Over(Over),
+    /// It asks for the engine's part of the reply.
+    Engine(Box<Engine>),
+    /// It took the last checkpoint of the engine.
+    Took,
+    /// Its answer about a video that the engine's tools watch.
+    Watched(Map<String, Value>),
     End,
     /// It only shows that it is there.
     Here,
@@ -128,6 +139,17 @@ enum Said {
 struct Event {
     kind: String,
     values: Map<String, Value>,
+}
+
+#[derive(Deserialize)]
+struct Engine {
+    asked: engine::Asked,
+    server: Box<RawValue>,
+}
+
+#[derive(Deserialize)]
+struct Watched {
+    answer: Map<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -170,6 +192,7 @@ pub struct Work {
     out: OwnedWriteHalf,
     /// The line that is read.
     line: Vec<u8>,
+    longest: usize,
     /// When the worker last said something.
     heard: Instant,
 }
@@ -181,6 +204,7 @@ impl Work {
             lines: BufReader::new(lines),
             out,
             line: Vec::new(),
+            longest: LONGEST_LINE,
             heard: Instant::now(),
         };
         work.write(asked).await?;
@@ -208,6 +232,9 @@ impl Work {
             self.heard = Instant::now();
             let end = piece.iter().position(|byte| *byte == b'\n');
             let taken = end.map_or(piece.len(), |end| end + 1);
+            if self.line.len() + taken > self.longest {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
             self.line.extend_from_slice(&piece[..taken]);
             self.lines.consume(taken);
             if end.is_none() {
@@ -227,8 +254,27 @@ impl Work {
         ticket: &Ticket,
         inbox: &Inbox,
         hears: &mut impl Hears,
+        engines: &Engines,
+    ) -> io::Result<Over> {
+        let mut engaged = None;
+        let over = self.follow(ticket, inbox, hears, engines, &mut engaged);
+        let over = over.await;
+        if let Some(engaged) = engaged {
+            engaged.end().await; // Nobody is left to hear of it.
+        }
+        over
+    }
+
+    async fn follow<'a>(
+        &mut self,
+        ticket: &Ticket,
+        inbox: &'a Inbox,
+        hears: &mut impl Hears,
+        engines: &Engines,
+        engaged: &mut Option<Engaged<'a>>,
     ) -> io::Result<Over> {
         let (mut is_stopped, mut wants, mut ahead) = (false, false, None);
+        let mut has_begun = false;
         let mut pings = pings();
         loop {
             tokio::select! {
@@ -240,6 +286,9 @@ impl Work {
                     if told.cut {
                         hears.cut(); // before the worker can say that it stopped
                     }
+                    if let Some(engaged) = engaged {
+                        engaged.stop();
+                    }
                     self.write(&Tells::Stop(told)).await?;
                 }
                 () = ticket.turn(), if wants => {
@@ -250,7 +299,11 @@ impl Work {
                     ahead = Some(count);
                     self.write(&Tells::Ahead { count }).await?;
                 }
-                steers = inbox.next() => {
+                told = next(engaged) => match told {
+                    Some(told) => self.write(&told).await?,
+                    None => *engaged = None,
+                },
+                steers = inbox.next(), if engaged.is_none() => {
                     for steer in &steers {
                         self.write(&Tells::Steer(steer)).await?;
                     }
@@ -276,12 +329,31 @@ impl Work {
                     Said::Checkpoint(Checkpoint { at, state }) => {
                         hears.checkpoint(state).await;
                         self.write(&Tells::Kept { at }).await?;
+                        if let Some(engaged) = engaged {
+                            engaged.saved();
+                        }
                     }
                     Said::Reads => inbox.read(),
                     Said::Ending => ticket.ends(),
                     Said::Title(title) => hears.title(title),
                     Said::Over(over) => return Ok(over),
-                    Said::Answer(_) | Said::End | Said::Here => {
+                    Said::Engine(asked) if !has_begun && asked.asked.is_for(ticket) => {
+                        has_begun = true; // What a request does is not done twice.
+                        let turns = Arc::new(ticket.calls());
+                        let began = begin(engines, *asked, turns, inbox, ticket.stop.clone());
+                        *engaged = Some(began.map_err(|_| io::ErrorKind::InvalidData)?);
+                    }
+                    Said::Took => {
+                        if engaged.as_mut().is_some_and(|engaged| !engaged.kept()) {
+                            return Err(io::ErrorKind::InvalidData.into());
+                        }
+                    }
+                    Said::Watched(answer) => {
+                        if let Some(engaged) = engaged {
+                            engaged.watched(answer);
+                        }
+                    }
+                    Said::Engine(_) | Said::Answer(_) | Said::End | Said::Here => {
                         return Err(io::ErrorKind::InvalidData.into());
                     }
                 }
@@ -330,6 +402,25 @@ impl Work {
     }
 }
 
+/// What the engine has for the worker, if one is under way.
+async fn next(engaged: &mut Option<Engaged<'_>>) -> Option<Value> {
+    match engaged {
+        Some(engaged) => engaged.next().await,
+        None => std::future::pending().await,
+    }
+}
+
+fn begin<'a>(
+    engines: &Engines,
+    asked: Engine,
+    turns: Arc<Calls>,
+    inbox: &'a Inbox,
+    stop: Stop,
+) -> anyhow::Result<Engaged<'a>> {
+    let server = block_in_place(|| engines.server(&asked.server))?;
+    engines.engage(server, asked.asked, turns, inbox, stop)
+}
+
 /// Whether a socket's other end was closed.
 fn is_gone(error: &io::Error) -> bool {
     use io::ErrorKind::{BrokenPipe, ConnectionReset};
@@ -363,6 +454,9 @@ fn parsed(line: &[u8]) -> io::Result<Said> {
         "title" => Said::Title(serde_json::from_slice(line)?),
         "answer" => Said::Answer(serde_json::from_slice::<Answer>(line)?.value),
         "over" => Said::Over(serde_json::from_slice(line)?),
+        "engine" => Said::Engine(serde_json::from_slice(line)?),
+        "took" => Said::Took,
+        "watched" => Said::Watched(serde_json::from_slice::<Watched>(line)?.answer),
         "end" => Said::End,
         "here" => Said::Here,
         _ => return Err(io::ErrorKind::InvalidData.into()),
@@ -386,6 +480,14 @@ fn note(event: &Event, ticket: &Ticket, inbox: &Inbox) {
         }
         _ => {}
     }
+}
+
+/// Nothing asks for the engine with these.
+#[cfg(test)]
+pub(super) fn unasked() -> Engines {
+    let roots = rustls::RootCertStore::empty();
+    let wire = jarvis_tools_web::wire::System::new(roots).unwrap();
+    Engines::new(Arc::new(wire), Arc::new(|_| Ok(false)))
 }
 
 #[cfg(test)]
@@ -436,6 +538,21 @@ mod tests {
             assert!(read.await.unwrap().unwrap() > 0, "the program ended");
             serde_json::from_str(&line).unwrap()
         }
+
+        /// The next line that says more than that the program is there, and none once that is gone.
+        async fn answer(&mut self) -> Option<Value> {
+            loop {
+                let mut line = String::new();
+                let read = timeout(Duration::from_secs(10), self.0.read_line(&mut line));
+                if read.await.unwrap().ok()? == 0 {
+                    return None;
+                }
+                let said: Value = serde_json::from_str(&line).unwrap();
+                if said["say"] != "here" {
+                    return Some(said);
+                }
+            }
+        }
     }
 
     async fn begin(asked: &Asked<'_>) -> (Work, Worker) {
@@ -475,6 +592,7 @@ mod tests {
     /// `tests/test_webchat_turn_worker.py` plays the other side of the same lines.
     #[tokio::test]
     async fn both_sides_hold_to_one_conversation() {
+        let engines = unasked();
         #[derive(Deserialize)]
         struct Cases {
             reply: Vec<(String, Value)>,
@@ -521,7 +639,7 @@ mod tests {
                 }
                 told
             };
-            tokio::join!(plays, work.run(&own, &inbox, &mut heard))
+            tokio::join!(plays, work.run(&own, &inbox, &mut heard, &engines))
         };
         assert_eq!(over.unwrap().failed, "");
         let of = |what: &str| -> Vec<&Value> {
@@ -546,6 +664,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_stop_waits_for_the_tools_and_is_told_once() {
+        let engines = unasked();
         let meta = RawValue::from_string("{}".to_owned()).unwrap();
         let (mut work, mut worker) = begin(&Asked::Command(message(&meta))).await;
         worker.hear().await;
@@ -578,12 +697,13 @@ mod tests {
                 .say(&json!({"say": "over", "timings": null, "failed": ""}))
                 .await;
         };
-        let ((), over) = tokio::join!(plays, work.run(&own, &inbox, &mut heard));
+        let ((), over) = tokio::join!(plays, work.run(&own, &inbox, &mut heard, &engines));
         assert_eq!(over.unwrap().timings, None);
     }
 
     #[tokio::test]
     async fn words_added_as_the_reply_ends_wait_for_the_next_request() {
+        let engines = unasked();
         let meta = RawValue::from_string("{}".to_owned()).unwrap();
         let steer = |id: &str| Steer {
             id: id.to_owned(),
@@ -612,7 +732,7 @@ mod tests {
                 }
                 worker.say(&over).await;
             };
-            let ((), ended) = tokio::join!(plays, work.run(&own, &inbox, &mut heard));
+            let ((), ended) = tokio::join!(plays, work.run(&own, &inbox, &mut heard, &engines));
             assert!(ended.is_ok());
             assert_eq!(inbox.waiting().len(), 1, "neither lost nor taken");
             inbox.close();
@@ -622,6 +742,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_worker_that_is_gone_ends_the_work() {
+        let engines = unasked();
         let meta = RawValue::from_string("{}".to_owned()).unwrap();
         let line = Line::new(1);
         let own = ticket(&line, "own").await;
@@ -633,7 +754,10 @@ mod tests {
             .await
             .unwrap();
         drop(worker);
-        let gone = work.run(&own, &inbox, &mut heard).await.unwrap_err();
+        let gone = work
+            .run(&own, &inbox, &mut heard, &engines)
+            .await
+            .unwrap_err();
         assert!(matches!(
             gone.kind(),
             io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
@@ -642,6 +766,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_end_counts_that_the_worker_told_before_it_took_all() {
+        let engines = unasked();
         let meta = RawValue::from_string("{}".to_owned()).unwrap();
         let line = Line::new(1);
         let own = ticket(&line, "own").await;
@@ -656,7 +781,7 @@ mod tests {
         worker.say(&json!({"say": "end"})).await;
         drop(worker);
         assert!(line.stop("own", "own", "", Manner::default()));
-        let over = work.run(&own, &inbox, &mut heard).await;
+        let over = work.run(&own, &inbox, &mut heard, &engines).await;
         assert_eq!(over.unwrap().failed, "");
         assert_eq!(heard.events[0].0, "done");
         work.rest(&own.stop, &mut heard).await.unwrap();
@@ -664,6 +789,7 @@ mod tests {
 
     #[tokio::test]
     async fn neither_side_is_held_up_when_both_say_much_at_once() {
+        let engines = unasked();
         const TIMES: usize = 300;
         let long = "x".repeat(60_000);
         let meta = RawValue::from_string("{}".to_owned()).unwrap();
@@ -698,7 +824,7 @@ mod tests {
             }
             steers
         };
-        let all = async { tokio::join!(says, hears, work.run(&own, &inbox, &mut heard)) };
+        let all = async { tokio::join!(says, hears, work.run(&own, &inbox, &mut heard, &engines)) };
         let ((), steers, over) = timeout(Duration::from_secs(20), all).await.unwrap();
         assert!(over.is_ok());
         assert_eq!(
@@ -709,11 +835,12 @@ mod tests {
 
     /// What each way of waiting for a worker comes to, whose other end does nothing by itself.
     async fn waits(how: &str, mut work: Work) -> io::Result<()> {
+        let engines = unasked();
         let line = Line::new(1);
         let own = ticket(&line, "own").await;
         let (inbox, mut heard) = (Inbox::default(), Heard::default());
         match how {
-            "run" => work.run(&own, &inbox, &mut heard).await.map(drop),
+            "run" => work.run(&own, &inbox, &mut heard, &engines).await.map(drop),
             "rest" => work.rest(&own.stop, &mut heard).await,
             _ => work.answer(std::future::pending()).await.map(drop),
         }
@@ -753,6 +880,129 @@ mod tests {
             };
             let ((), ended) = tokio::join!(plays, waits(how, work));
             assert!(ended.is_ok(), "{how}");
+        }
+    }
+
+    /// What the worker asks of the engine for the request `own`. `script` stands for the engine.
+    fn engine_line(folder: &Path, account: &str, request: &str, script: Option<&str>) -> Value {
+        let at = |name: &str| folder.join(name);
+        let command = ["/bin/sh", "-c", script.unwrap_or_default()];
+        let server = json!({
+            "is_usable": script.is_some(),
+            "engine": {"command": [command, true]},
+            "tools": {"command": command},
+            "modules": folder,
+            "model": {
+                "address": "http://127.0.0.1:9/v1", "key": "", "patience_s": 1.0, "connect_s": 1.0,
+                "is_remote": false, "certificates": "",
+            },
+            "served": {
+                "name": "m", "temperature": null, "thinking_temperature": null, "logit_bias": {},
+                "efforts": {}, "patience_s": 1.0,
+            },
+            "shown": {"private": [], "receipt_label": "Done", "receipt": "^$"},
+            "chat": {}, "coding": {}, "shell_s": 1, "setup": {}, "log_level": "INFO",
+            "filters": at("filters"),
+            "folders": [at("home"), at("home/config"), at("home/state"), at("home/data")],
+        });
+        let asked = json!({
+            "profile": at("profiles").join(account), "workspace": at("workspaces").join(account),
+            "request": request, "logged": "", "account": "", "session": "20261222-101500-aaaaaa",
+            "words": "When is high water?", "history": [], "summary": null, "pictures": [],
+            "effort": "", "sees": false, "window": null, "resume": null, "goes_on": false,
+            "web_state": "", "sites": [], "is_owner": false, "watches": false, "todos": null,
+        });
+        json!({"say": "engine", "asked": asked, "server": server})
+    }
+
+    /// How a request of the account `own` ends whose worker does what `plays` says.
+    async fn ends<F: Future<Output = Worker>>(plays: impl FnOnce(Worker) -> F) -> io::ErrorKind {
+        let engines = unasked();
+        let meta = RawValue::from_string("{}".to_owned()).unwrap();
+        let own = ticket(&Line::new(1), "own").await;
+        let (inbox, mut heard) = (Inbox::default(), Heard::default());
+        let (mut work, mut worker) = begin(&Asked::Reply(message(&meta))).await;
+        worker.hear().await;
+        let plays = async { drop(plays(worker).await) };
+        let works = async {
+            let over = work.run(&own, &inbox, &mut heard, &engines).await;
+            drop(work); // its end is what the worker hears of it
+            over
+        };
+        let ((), over) = tokio::join!(plays, works);
+        over.err().unwrap().kind()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_worker_has_the_engine_do_its_own_request_and_that_once() {
+        let folder = Path::new("/nonexistent");
+        let ended = |line: Value| async move {
+            let kind = ends(|mut worker| async move {
+                worker.say(&line).await;
+                worker.answer().await;
+                worker
+            });
+            kind.await
+        };
+        let own = engine_line(folder, "own", "own", None);
+        assert_eq!(ended(own.clone()).await, io::ErrorKind::UnexpectedEof);
+        let mut mixed = own.clone();
+        mixed["asked"]["workspace"] = json!(folder.join("workspaces/other"));
+        for line in [
+            engine_line(folder, "other", "own", None),
+            engine_line(folder, "own", "other", None),
+            mixed,
+        ] {
+            assert_eq!(ended(line).await, io::ErrorKind::InvalidData);
+        }
+        let twice = ends(|mut worker| async move {
+            worker.say(&own).await;
+            assert_eq!(worker.answer().await.unwrap()["end"], "model");
+            worker.say(&own).await;
+            worker.answer().await;
+            worker
+        });
+        assert_eq!(twice.await, io::ErrorKind::InvalidData);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_engine_goes_on_only_once_its_checkpoint_was_kept() {
+        for is_kept in [true, false] {
+            let folder = super::super::files::Scratch::new();
+            for name in ["profiles/own/state/jarvis", "workspaces/own"] {
+                std::fs::create_dir_all(folder.0.join(name)).unwrap();
+            }
+            let line = engine_line(&folder.0, "own", "own", Some("cat > /dev/null"));
+            let kind = ends(|mut worker| async move {
+                worker.say(&line).await;
+                let told = worker.answer().await.unwrap();
+                assert_eq!(told["kind"], "checkpoint", "{told}");
+                if is_kept {
+                    let state = json!({"say": "checkpoint", "at": 1, "state": told["value"]});
+                    worker.say(&state).await;
+                    assert_eq!(worker.answer().await.unwrap()["say"], "kept");
+                }
+                worker.say(&json!({"say": "took"})).await;
+                worker
+            });
+            let how = [io::ErrorKind::InvalidData, io::ErrorKind::UnexpectedEof];
+            assert_eq!(kind.await, how[usize::from(is_kept)]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_line_without_an_end_is_not_kept_for_ever() {
+        let meta = RawValue::from_string("{}".to_owned()).unwrap();
+        for (longest, kind) in [
+            (99, io::ErrorKind::InvalidData),
+            (100, io::ErrorKind::UnexpectedEof),
+        ] {
+            let (mut work, mut worker) = begin(&Asked::Reply(message(&meta))).await;
+            worker.hear().await;
+            work.longest = longest;
+            worker.1.write_all(&[b' '; 100]).await.unwrap();
+            drop(worker);
+            assert_eq!(waits("rest", work).await.unwrap_err().kind(), kind);
         }
     }
 

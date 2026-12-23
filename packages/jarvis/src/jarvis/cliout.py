@@ -64,6 +64,15 @@ def note(text: str, stream: TextIO | None = None) -> str:
     return f"{status('note', stream)} {_NOTE.sub('', text, count=1)}"
 
 
+def printable(text: str) -> str:
+    """Return `text` without what a terminal would act on, or what begins a line of its own.
+
+    The state a server tells, the name of a file or an account, or what a program says may hold
+    such characters.
+    """
+    return "".join(letter if letter.isprintable() else "\ufffd" for letter in text)
+
+
 def strip(text: str) -> str:
     """Return `text` without its colour."""
     return _ESCAPE.sub("", text)

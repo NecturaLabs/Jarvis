@@ -105,3 +105,23 @@ def test_a_folder_stays_while_a_shard_of_its_killed_run_lives(tmp_path: Path) ->
 
     with run_tests.run_folder(tmp_path):
         assert not left.exists()
+
+
+def test_a_shard_that_never_ends_is_ended_and_says_where_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(run_tests, "HANGS_AFTER_S", 3.0)
+    (tmp_path / "tests").mkdir()
+    test = tmp_path / "tests" / "test_a.py"
+    test.write_text(
+        "import atexit, time\n\n"
+        "def lasts():\n    time.sleep(60)\n\n"
+        "def test_a():\n    atexit.register(lasts)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    assert run_tests.main(["--workers", "1", "tests/test_a.py"]) != 0
+    said = capfd.readouterr()
+    assert "1 passed" in said.out
+    assert "in lasts" in said.out
+    assert "ended after 3.0 s without an end of its own" in said.out

@@ -26,9 +26,7 @@ use anyhow::Context as _;
 use bytes::Bytes;
 use jarvis_model::server;
 pub use jarvis_reader::{Talk, send};
-use rustix::net::{
-    RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg,
-};
+use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::{
@@ -38,8 +36,6 @@ use tokio::{
     sync::{oneshot, watch},
     time::timeout,
 };
-
-pub use jarvis_speech::Talk;
 
 use crate::{
     api::{Checked, Settled, gateway::research, sites, spotify},

@@ -30,7 +30,8 @@ use tokio::{
 
 mod talk;
 
-pub use talk::{Talk, send};
+pub use jarvis_speech::Talk;
+pub use talk::send;
 
 /// How long it stays without a question.
 const IDLE: Duration = Duration::from_secs(60);

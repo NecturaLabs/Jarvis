@@ -35,7 +35,7 @@ SENTENCE_WORDS = 5
 SHARED_SENTENCES = 0
 # Until the Python half of the web server goes (ADR 0070), both halves run the same SQL on the same
 # files. That is code, not words: `test_webchat_front_accounts.py` compares what the two do.
-SQL_OF_BOTH_SERVERS = "host-rs/web/src/store/"
+SQL_OF_BOTH_SERVERS = ("host-rs/accounts/src/", "host-rs/web/src/store/")
 _SQL = re.compile(r"\s*(?:SELECT|INSERT|UPDATE|DELETE)\s.*\b(?:FROM|INTO|SET)\s", re.DOTALL)
 # Words of a name that say how a number is counted, not what it is about.
 UNITS = {"bytes", "characters", "chars", "s", "ms", "hz", "max", "min", "default", "of", "per"}
@@ -194,7 +194,9 @@ def test_no_sentence_is_written_in_two_languages() -> None:
 
 
 def test_only_sql_of_the_shared_stores_may_be_in_both() -> None:
-    store, api = (ROOT / "host-rs/web/src" / name for name in ("store/access.rs", "api/own.rs"))
+    store, api = (
+        ROOT / "host-rs" / name for name in ("accounts/src/access.rs", "web/src/api/own.rs")
+    )
     sql = "DELETE FROM flow WHERE expires <= ?"
     assert _is_shared_sql(store, sql)
     assert not _is_shared_sql(api, sql)

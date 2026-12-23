@@ -411,6 +411,33 @@ the program that passes the request on to Python. The program was built without 
 | The wake words | 0.6 and 1.1 ms | 0.4 and 0.3 ms |
 | The model that finds speech | 1.0 and 1.4 ms | 0.7 and 0.6 ms |
 
+## Amendment (2026-12-23): the engine's part of a reply
+
+`jarvis-web` now starts the engine of a request, answers it and keeps its records (`host-rs/web/src/runs/engine.rs`,
+`engine/turn/`). The Python worker still prepares a request, saves its reply, names its chat and reads it aloud, and
+still runs the tools beside the engine. It asks for the engine's part on the socket it has, with protocol 19:
+
+- **The model's turns, added words and the stop** come from the program's own line. The worker is only told.
+- **Every event goes by the worker,** in the order it came, and so does a checkpoint: what a request did is in its file
+  before the state that says so. The engine waits for that only while the worker reads.
+- **A site is changed here,** once, after the reply, and only as the request found it.
+- **When either side ends,** the engine and its tools end with it, and the next program goes on from the checkpoint, as before.
+- **Python answers requests itself** only when the program could not be started.
+
+## Amendment (2026-12-23): `jarvisctl webchat` works on the same files in Rust
+
+`jarvisctl webchat` answers in Rust, but for `serve`: `allow`, `revoke`, `tier`, `usage`, `reset-usage`, `maintenance`
+and `filter`. The rules about accounts, tiers and use moved from `jarvis-web` to the library `host-rs/accounts`, which
+both programs use.
+
+- `jarvisctl` works on a site that has never run, so Rust makes and completes the tables of `access.sqlite3` and
+  `usage.sqlite3`, too. Python and Rust read them from `contracts/accounts.json`. The program that serves still
+  makes none; the Python server does that before it starts it.
+- A server that runs is not told of a change. It reads the same files, so its next request goes by it.
+- The page and the command take back access differently, as before. The page takes back a person, and never an
+  owner. The command takes back the one approval it names, an owner's too; what else was approved of that person stays.
+- Making the tables, a tier for all profiles of a person and a reset are one transaction each.
+
 ## Amendment (2026-12-23): the program asks the speech service itself
 
 The program no longer asks the Python server for speech. It says hello to `speech.sock` as `web`
@@ -426,6 +453,18 @@ The program no longer asks the Python server for speech. It says hello to `speec
 - **A reply that is spoken while it is written** is still Python's, as the turn is. The program asks it for that alone
   (`spoken`, `webchat/front_reply.py`), and has the service speak every other one.
 - **The page and the terminal client hear the same words** when the service is not there, is busy or fails.
+
+**What a request takes,** as the median of 25, in two rounds with stand-ins for the models. "Before" asks the Python
+server, in whose process the stand-ins were. "Now" asks a speech service over its socket. The program was built without
+optimisation:
+
+| | Before | Now |
+|---|---|---|
+| A reply to its first sound | 5.4 and 5.1 ms | 2.1 and 2.0 ms |
+| A recording of 2 seconds | 1.3 and 1.0 ms | 0.8 and 0.7 ms |
+| Until the page may speak | 1.6 and 1.1 ms | 0.7 and 0.7 ms |
+| Until the wake word is listened for | 1.2 and 0.9 ms | 0.7 and 0.8 ms |
+| The wake words | 0.5 and 0.4 ms | 0.2 and 0.3 ms |
 
 ## Related
 

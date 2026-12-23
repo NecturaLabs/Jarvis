@@ -130,26 +130,35 @@ class _Ask:
             "web_state": turn.previous if turn else "",
             "sites": turn.sites if turn else [],
             "is_owner": bool(turn and turn.web_owner),
+            "watches": self.setup.videos is not None,
+            "todos": turn.todos if turn else None,
         }
 
     def server(self, address: str, ready: Prepared | None) -> dict[str, object]:
         """What this server has. The model is asked at `address`."""
         sandbox, setup, cfg = self.sandbox, self.setup, self.model.config
         limits, thinking, home = setup.limits, cfg.thinking_temperature, Path.home()
-        program = [str(sandbox.program), str(Path(PIL.__file__).parent)]
+        program = {
+            "engine": str(sandbox.program),
+            "pillow": str(Path(PIL.__file__).parent),
+            "packages": [],
+            "rea": None,
+            "is_scoped": False,  # it only limits the memory, and a test has no systemd
+        }
         return {
             "is_usable": sandbox.usable(),
             "engine": {"program": program}
             if ready is None
             else {"command": [ready.command, ready.commands]},
-            "tools": engine.worker_command(
-                self.profile,
-                self.workspace,
-                agent_browser=find_agent_browser(setup.agent_browser),
-                tool_program=sandbox.tool_program(),
-            ),
+            "tools": {
+                "command": engine.worker_command(
+                    self.profile,
+                    self.workspace,
+                    agent_browser=find_agent_browser(setup.agent_browser),
+                    tool_program=sandbox.tool_program(),
+                )
+            },
             "modules": str(Path(jarvis_host.__file__).parents[1]),
-            "watches": setup.videos is not None,
             "model": {
                 "address": address,
                 "key": self.model.api_key,
@@ -196,7 +205,7 @@ class _Ask:
             if self.turn is not None and (picture := clean_reply_image(*value)) is not None:
                 self.turn.images.append(picture)
         elif kind == "steered" and (steering := self.more.get("steering")) is not None:
-            taken, hears = steering.took(value), self.more.get(kind)
+            taken, hears = steering.took(len(value)), self.more.get(kind)
             if taken is not None and hears is not None:
                 hears(taken)
         elif (hears := self.more.get(kind)) is not None:
@@ -349,16 +358,15 @@ class _Program:
             match said["say"]:
                 case "want":
                     self.say("turn")
-                case "checkpoint":
-                    ask.hear("checkpoint", said["state"])
-                    self.say("kept")
                 case "watch":
                     threading.Thread(
                         target=self._watch, args=(ask, said["call"]), daemon=True
                     ).start()
-                case "event":
+                case "told":
                     ask.hear(said["kind"], said["value"])
-                case "end":
+                    if said["kind"] == "checkpoint":
+                        self.say("took")
+                case "ended":
                     return said
         return {}
 

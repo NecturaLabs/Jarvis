@@ -49,9 +49,9 @@ pub struct Now<'a> {
     /// What searches of the chat listed. Sending it again tells nobody anything new.
     pub listed: &'a HashSet<String>,
     /// The address that one of them listed under a number.
-    pub numbered: &'a dyn Fn(u64) -> Option<String>,
+    pub numbered: &'a (dyn Fn(u64) -> Option<String> + Sync),
     /// The files the engine read whole, with their revisions.
-    pub whole: &'a dyn Fn(&str) -> Option<String>,
+    pub whole: &'a (dyn Fn(&str) -> Option<String> + Sync),
     /// What this server knows of outside text in all.
     pub marks: Value,
     pub is_stopped: bool,
