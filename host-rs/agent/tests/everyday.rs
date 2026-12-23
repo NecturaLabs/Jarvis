@@ -209,12 +209,13 @@ fn the_time_is_that_of_this_pc_or_of_a_place() {
         outside: ["file".to_owned()].into_iter().collect(),
         ..Request::default()
     };
-    let secret = json!({"place": "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"});
-    let refused = time(secret, &moment(read)).unwrap_err();
+    let phone = json!({"place": "+44 20 7946 0958"});
+    let refused = time(phone.clone(), &moment(read)).unwrap_err();
     assert_eq!(refused.how, How::Refused, "{refused:?}");
     assert_eq!(chat.wire.0.load(Ordering::Relaxed), 0);
     let unknown = time(json!({"place": "Tideswell"}), &users()).unwrap_err();
     assert_eq!(unknown.how, How::Failed);
+    assert_eq!(time(phone, &users()).unwrap_err().how, How::Failed);
     assert!(chat.wire.0.load(Ordering::Relaxed) > 0);
 }
 
@@ -599,6 +600,13 @@ fn a_guide_is_read_as_the_settings_and_the_tools_have_it() {
         files.text
     );
     let mut few = Chat::new("");
+    let search = |chat: &Chat| {
+        let args = json!({"name": "web-research"});
+        chat.call("read_skill", args, &users()).unwrap().text
+    };
+    assert!(search(&few).contains("use reddit_search"));
+    few.desk.offered.retain(|tool| tool != "reddit_search");
+    assert!(!search(&few).contains("use reddit_search"));
     few.desk.offered.retain(|tool| tool == "read_skill");
     let refused = few.call("read_skill", json!({"name": "files"}), &users());
     assert_eq!(refused.unwrap_err().how, How::Failed);
@@ -615,12 +623,13 @@ fn a_guide_of_the_users_own_is_of_the_time_its_list_was_made() {
         "---\ndescription: How to make tea.\n---\nWarm {the} pot.\n",
     )
     .unwrap();
-    let chat = Chat::at(home, "a");
+    home.setup(Mode::Normal, false).unwrap();
     fs::write(
         &guide,
         "---\ndescription: How to make tea.\n---\nBreak the pot.\n",
     )
     .unwrap();
+    let chat = Chat::at(home, "a");
     let read = chat
         .call("read_skill", json!({"name": "tea"}), &users())
         .unwrap();
