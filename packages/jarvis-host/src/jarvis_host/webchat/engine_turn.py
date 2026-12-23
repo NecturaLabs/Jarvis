@@ -720,6 +720,7 @@ class EngineLines:
                 self.kept.session, words, origin=Origin.OWNER_SPEECH.value, steering=True
             )
         self._tell({"steered": self._taken})
+        self._save()  # the engine's own checkpoint holds them already
 
     # What is kept
 
