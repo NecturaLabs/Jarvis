@@ -1,9 +1,9 @@
-"""Project each step of a web chat request for the browser: its call, its result and thinking.
+"""Keep the steps of a web chat request for the history: each call, its result and thinking.
 
 The web chat shows the person who asked the work done for their own request in full (ADR 0049):
 each call's arguments as the model gave them, the text its result gave back, and the model's
-thinking. Every string is masked by `redact` and bounded here, in the worker, and checked again
-at the sandbox boundary (`clean_operation_step`) before it reaches the browser or the history.
+thinking. `jarvis-web` makes the steps, masked and bounded (`host-rs/web/src/engine/turn/steps.rs`),
+and every string is masked and bounded again here before the history keeps it.
 """
 
 import json
@@ -44,20 +44,7 @@ _RESULT = re.compile(r"Search result #[1-9][0-9]{0,3}\Z")
 _LABELS: dict[str, tuple[str, str]] = {
     op: (action, label) for op, (action, label) in contract.CHOICES["step_label"].items()
 }
-# The short name shown for a call, as a coding agent's log names its tools.
-_NAMES: dict[str, str] = contract.CHOICES["step_name"]
-# What a search's result lists, one match for each result, and what a result is called.
-_COUNTED = {
-    op: (re.compile(listed), (one, many))
-    for op, (listed, one, many) in contract.CHOICES["step_counted"].items()
-}
-_PAGE_ADDRESS = re.compile(r":(?: +https?://\S*)?\Z")  # how a page's first line ends
-# The argument that says what a call is about, in the order looked for; quoted when it is words.
-_MAIN: list[str] = contract.CHOICES["step_about"]
-_QUOTED = frozenset(contract.CHOICES["step_quoted"])
 _OTHER = ("other", "Using a tool")
-# `todo_write` too: the page shows the list itself, docked above the message box.
-_HIDDEN = frozenset({"no_action", "think_harder", "stay_quiet", "todo_write"})
 CATEGORIES = frozenset(contract.CHOICES["step_category"])
 _OUTCOMES = frozenset(contract.CHOICES["step_outcome"])
 
@@ -168,46 +155,6 @@ def _bounded(raw: object, limit: int) -> str:
     return clean if len(clean) <= limit + 64 else ""  # room for `shown`'s note
 
 
-def _value(raw: object) -> str:
-    return raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False, default=str)
-
-
-def _call(args: Mapping[str, object]) -> str:
-    """Return the argument line shown beside a call's name: what the call is about."""
-    for key in _MAIN:
-        value = args.get(key)
-        if isinstance(value, str) and value.strip():
-            text = " ".join(value.split())
-            if key in {"url", "source"}:  # masked first: the password pattern needs the scheme
-                text = re.sub(r"\Ahttps?://", "", mask(text))
-            # In quotes, as a coding agent's log shows a search; one with quotes of its own is
-            # shown as written, never escaped and never in a second pair.
-            return f'"{text}"' if key in _QUOTED and '"' not in text else text
-    if type(number := args.get("result")) is int:
-        return f"search result #{number}"
-    return ", ".join(f"{key}={_value(value)}" for key, value in args.items())
-
-
-def _input(args: Mapping[str, object]) -> str:
-    return "\n".join(f"{key}: {_value(value)}" for key, value in args.items())
-
-
-def _summary(op: str, text: str, *, ok: bool) -> str:
-    """Return the line under a call: what it found, not the words it was asked with.
-
-    A search says how many results it listed ("8 results"); a page read names the page ("Title
-    (host)"); anything else gives its first line, without a closing colon.
-    """
-    if ok and (counted := _COUNTED.get(op)) is not None:
-        listed, nouns = counted
-        if count := len(listed.findall(text)):
-            return f"{count} {nouns[count != 1]}"
-    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
-    if ok and op in {"web_read", "browser_open"} and first.startswith("Page "):
-        first = _PAGE_ADDRESS.sub("", first.removeprefix("Page "))
-    return first.removesuffix(":").strip() or ("Done" if ok else "Failed")
-
-
 def _target(action: str, raw: object) -> str:
     if not isinstance(raw, str) or not 0 < len(raw) <= MAX_TARGET or MARK in redact(raw):
         return ""
@@ -216,10 +163,6 @@ def _target(action: str, raw: object) -> str:
     if action in {"page", "open_page"}:
         return raw if _HOST.fullmatch(raw) or _RESULT.fullmatch(raw) else ""
     return ""
-
-
-def _name(op: str) -> str:
-    return _NAMES.get(op) or op.replace("_", " ").strip().capitalize()[:MAX_NAME] or "Tool"
 
 
 def _seconds(raw: object) -> float | None:

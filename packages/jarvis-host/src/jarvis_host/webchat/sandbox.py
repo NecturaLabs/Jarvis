@@ -47,7 +47,6 @@ LIMIT_KEYS = frozenset(
     }
 )
 _RESPONSE_FORMATS = frozenset({"concise", "normal", "verbose"})
-WRITE_S = 10.0  # a line to a sandbox: one that does not read it for this long is ended
 SOURCE = Path(__file__).resolve().parents[2]
 TOOL_PROGRAM = "/jarvis/bin/jarvis-tools"  # inside the sandbox of `toolhost`
 
@@ -93,7 +92,7 @@ class Limits:
 
     The request's tools apply them over their own config (the profile's, which they can write), so
     the server's settings hold, and the server's time limit for the request follows the longest
-    budget it may reach (`worker_s`).
+    budget it may reach (`host-rs/web/src/engine/turn/start.rs`).
     """
 
     chat: dict[str, float | int | str | None]

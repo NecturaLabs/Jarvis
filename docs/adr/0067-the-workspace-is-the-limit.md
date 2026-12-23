@@ -30,7 +30,7 @@ around most of them. A setting would leave the default as it was. Permission mod
 
 - **Commands keep the network.** Files and command output in the workspace never cut it. After a web page,
   an earlier transcript or Spotify text, one kind of connection is refused: one to a host that this text
-  named and the user did not (`webchat/outside_host.py`). The command's own proxy (ADR 0048) decides, however
+  named and the user did not (`host-rs/web/src/engine/outside.rs`). The command's own proxy (ADR 0048) decides, however
   the command was written. It checks the host it is asked to connect to and sends that name as `Host` in a
   plain request. Once such text was read, a tunnel carries only TLS, whose greeting must not name a refused
   site, since a shared server goes by that name. Everything else the command connects to works. Public code hosts that builds

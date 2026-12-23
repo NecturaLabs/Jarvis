@@ -1,5 +1,5 @@
 //! The calls of a request as the page shows them: what each was asked, how it ended and what it gave.
-//! `OperationSteps` of `webchat/steps.py` in Rust, with the checks of `clean_operation_step`.
+//! `webchat/steps.py` keeps them with the reply.
 //!
 //! Every word is masked and cut here.
 

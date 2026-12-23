@@ -195,7 +195,6 @@ OF_PYTHON = {
     "test_logout_cancels_only_its_own_session_request": _LINE,
     # `test_webchat_front_releases.py` checks what is refused, and that the old page stays.
     "test_actual_serving_failure_rolls_back_before_readers_switch": _SITES,
-    "test_failed_or_ambiguous_relay_has_no_receipt_or_effect": _SITES,
 }
 
 

@@ -7,7 +7,6 @@ The engine runs the command and asks `jarvis-web` for its way to the web
 from jarvis import contract
 from jarvis.operations import Operation, OperationError, Result
 
-WORKSPACE = "/workspace"
 LIMIT = 300  # seconds one command may run: the default of the server's setting
 _limit = LIMIT
 BWRAP = "/usr/bin/bwrap"

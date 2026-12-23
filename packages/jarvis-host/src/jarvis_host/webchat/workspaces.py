@@ -49,12 +49,9 @@ MAX_RENAME_SIBLINGS = 10_000
 _PATH_MARKS = frozenset("/\\\u2044\u2215\u29f8")
 _PROFILE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,127}")
 # The workspace's own scratch folder, mounted as /tmp for its commands. It outlasts a command, so a
-# build or a download can stage files there across commands, and is swept before a command runs:
-# what went unused for a day goes, then the oldest while it holds more than `TMP_MAX_BYTES`.
+# build or a download can stage files there across commands. `jarvis-web` sweeps it
+# (`host-rs/web/src/engine/scratch.rs`).
 TMP_DIR = ".tmp"
-TMP_IDLE_S = 86_400.0
-TMP_MAX_BYTES = 2 * 1024**3
-TMP_MAX_WALK = 200_000  # entries looked at in one sweep; past it, the rest count as in use
 _SYSTEM_DIRS = frozenset({"lost+found", TMP_DIR})  # at the image root, never workspace files
 
 
@@ -1090,65 +1087,6 @@ class Workspaces:
                     process.kill()
                     process.wait()
             self.mounts.clear()
-
-
-def _sweep(tmp_fd: int, now: float) -> int:
-    """Remove from the open scratch folder what `sweep_tmp` says; return how many went."""
-    budget = [TMP_MAX_WALK]
-    units: list[tuple[float, int, str]] = []
-    with os.scandir(tmp_fd) as it:
-        names = [entry.name for entry in it]
-    for name in names:
-        newest, size = _usage(tmp_fd, name, budget, now)
-        units.append((newest, size, name))
-    removed = 0
-    kept: list[tuple[float, int, str]] = []
-    for newest, size, name in units:
-        if newest < now - TMP_IDLE_S and _remove(tmp_fd, name):
-            removed += 1
-        else:
-            kept.append((newest, size, name))
-    total = sum(size for _, size, _ in kept)
-    for _newest, size, name in sorted(kept):
-        if total <= TMP_MAX_BYTES:
-            break
-        if _remove(tmp_fd, name):
-            removed += 1
-            total -= size
-    return removed
-
-
-def _usage(dir_fd: int, name: str, budget: list[int], now: float) -> tuple[float, int]:
-    """Return the newest change time and the bytes used of `name` and all below it, unfollowed.
-
-    Past the walk's budget, an entry counts as changed `now`, so nothing unread is removed.
-    """
-    budget[0] -= 1
-    if budget[0] < 0:
-        return now, 0
-    try:
-        info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
-    except OSError:
-        return now, 0
-    newest, size = info.st_mtime, info.st_blocks * 512
-    if not stat.S_ISDIR(info.st_mode):
-        return newest, size
-    try:
-        sub_fd = os.open(
-            name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd
-        )
-    except OSError:
-        return now, size
-    try:
-        with os.scandir(sub_fd) as it:
-            children = [entry.name for entry in it]
-        for child in children:
-            child_newest, child_size = _usage(sub_fd, child, budget, now)
-            newest = max(newest, child_newest)
-            size += child_size
-    finally:
-        os.close(sub_fd)
-    return newest, size
 
 
 def _remove(dir_fd: int, name: str) -> bool:
