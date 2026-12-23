@@ -87,7 +87,7 @@ const MOST_SMALL: u64 = 1 << 20;
 /// Calls and checks of an engine that may use as many as it likes.
 const MOST_CALLS: u64 = 1_000_000;
 /// Those it may make beyond twice its budget, which it keeps itself.
-const MORE_CALLS: u64 = 100;
+const MARGIN: u64 = 100;
 /// The tools that look at what was made.
 const LOOKS: [&str; 4] = jarvis_contracts::CHOICES.at("web_checks").list();
 /// The tools whose work leaves nothing behind that a note would tell of.
@@ -261,7 +261,7 @@ impl Reads {
             known: Known::of(&checkpoint, steers, began),
             outside,
             calls: 0,
-            most_calls: calls.unwrap_or(MOST_CALLS) * 2 + MORE_CALLS,
+            most_calls: calls.unwrap_or(MOST_CALLS) * 2 + MARGIN,
             answers: 0,
             written: (0.0, 0.0),
             context: None,
