@@ -113,7 +113,7 @@ mod tests {
             model: model.into(),
             bytes: 2_000_000_000_000,
             folders: vec![folder.into()],
-            health: Some(Health {
+            health: Ok(Health {
                 life_used: Some(life_used),
                 ..Health::default()
             }),

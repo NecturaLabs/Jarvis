@@ -27,7 +27,7 @@ use std::{
 use jarvis_system::scope::Stop;
 use jarvis_tools_processes::{
     Pc, Space, call,
-    drives::{Drive, Health, Unknown},
+    drives::{Drive, Flaws, Health, Silent, Unknown},
 };
 use serde_json::{Value, json};
 
@@ -94,11 +94,16 @@ impl Drop for Folder {
 struct Hanging(PathBuf);
 
 impl Hanging {
-    /// Lets everybody go who reads it now, with nothing read.
-    fn come_back(&self) {
+    fn come_back(self) {}
+}
+
+impl Drop for Hanging {
+    /// Lets everybody go who reads it now, with nothing read. A test that fails leaves nothing hanging for the
+    /// next one either.
+    fn drop(&mut self) {
         let writer = fs::OpenOptions::new().read(true).write(true).open(&self.0);
         let other = self.0.with_extension("gone");
-        fs::rename(&self.0, other).unwrap();
+        let _ = fs::rename(&self.0, other);
         thread::sleep(Duration::from_millis(50));
         drop(writer);
     }
@@ -231,7 +236,7 @@ fn a_disk_and_a_process_that_hang_leave_the_rest() {
         "{text}"
     );
     assert!(text.contains("Graphics card"), "{text}");
-    assert_eq!(said["names_programs"], false);
+    assert_eq!(said["outside"], false);
     hanging.come_back();
 }
 
@@ -272,7 +277,7 @@ fn nothing_is_known_of_a_pc_that_says_nothing() {
     setting["disks"] = json!([]);
     let said = asked("pc_stats", json!({}), &setting);
     let nothing = json!({
-        "text": "PC: Processor (8 threads).", "spoken": "", "written": "", "names_programs": false,
+        "text": "PC: Processor (8 threads).", "spoken": "", "written": "", "outside": false,
     });
     assert_eq!(said, nothing);
 }
@@ -282,11 +287,14 @@ fn drive(model: &str, folders: &[&str], life_used: Option<u32>) -> Drive {
         model: model.into(),
         bytes: 2_000_000_000_000,
         folders: folders.iter().map(PathBuf::from).collect(),
-        health: life_used.map(|used| Health {
-            life_used: Some(used),
-            celsius: Some(40.0),
-            ..Health::default()
-        }),
+        health: life_used
+            .map(|used| Health {
+                life_used: Some(used),
+                flaws: Some(Flaws::BadSectors(0)),
+                celsius: Some(40.0),
+                ..Health::default()
+            })
+            .ok_or(Silent::Always),
     }
 }
 
@@ -319,12 +327,13 @@ fn the_health_of_the_drives_is_told_when_it_is_asked_for() {
         !text.contains("Orbit") && !text.contains("health"),
         "{text}"
     );
+    assert_eq!(said["outside"], false);
 
     let args = json!({"programs": false, "about": "disk_health"});
     let said = asked_with("pc_stats", args, &setting, well);
     let text = said["text"].as_str().unwrap();
     for line in [
-        "System disk (Orbit A, 2.0 terabytes): reports no problem, 61 percent of its life used, 40 degrees Celsius.",
+        "System disk (Orbit A, 2.0 terabytes): reports no problem, 61 percent of its life used, no bad sectors, 40 degrees Celsius.",
         "Home disk (Orbit B, 2.0 terabytes): reports no problem, 3 percent",
         "Disk /data (Orbit C, 2.0 terabytes): reports",
         "Drive (Orbit D, 2.0 terabytes): tells nothing about its health.",
@@ -336,10 +345,10 @@ fn the_health_of_the_drives_is_told_when_it_is_asked_for() {
         "Nothing is near its limit. 3 of 4 drives report no problem, 1 of 4 drives tells nothing about its \
          health and the most worn, the system disk, has used 61 percent of its life."
     );
-    let written = said["written"].as_str().unwrap();
-    assert!(
-        written.contains("- **Home disk (Orbit B, 2.0 TB)**: reports no problem, 3% of"),
-        "{written}"
+    // A drive names itself: that is no word of Jarvis.
+    assert_eq!(
+        (&said["outside"], &said["written"]),
+        (&json!(true), &json!(""))
     );
 }
 
@@ -359,7 +368,9 @@ fn a_drive_that_warns_is_named_whatever_was_asked() {
         ])
     };
 
-    let said = asked_with("pc_stats", json!({"about": "cpu"}), &setting, ill);
+    let args = json!({"about": "cpu", "programs": false});
+    let said = asked_with("pc_stats", args, &setting, ill);
+    assert_eq!(said["outside"], true);
 
     let text = said["text"].as_str().unwrap();
     let verdict = "Worth a look: the system and home disk says it is failing and has used 93 percent of its life; \
@@ -381,6 +392,7 @@ fn drives_that_nothing_is_known_of_are_never_called_well() {
     let why = "The health of the drives is not known: UDisks, which watches them, is missing or not running.";
     assert!(said["text"].as_str().unwrap().contains(why), "{said}");
     assert_eq!(said["spoken"], format!("Nothing is near its limit. {why}"));
+    assert_eq!(said["outside"], false);
 
     // With nothing else known either, nothing is said to be well.
     setting["processes"] = json!("/nonexistent");

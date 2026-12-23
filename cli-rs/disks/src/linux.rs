@@ -14,15 +14,15 @@ use std::{
     os::unix::ffi::OsStringExt as _,
     path::PathBuf,
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, de::DeserializeOwned, de::IgnoredAny};
 use serde_json::Value;
 
 use crate::{
-    Critical, Drive, Flaws, Health, Missing, Spare, Unknown,
-    ata::{self, Maker},
+    Critical, Drive, Flaws, Health, Missing, Silent, Spare, Unknown,
+    ata::{self, Maker, SECTOR},
     health::celsius,
     plain,
     run::run,
@@ -31,11 +31,12 @@ use crate::{
 /// How many drives are asked for at once.
 const ASKED_TOGETHER: usize = 8;
 
-/// Where it is asked. A test has its own.
+/// Where and when it is asked. A test has its own.
 pub struct Source {
     pub busctl: PathBuf,
     /// Linux's own list of block devices, which says what lies on what.
     pub blocks: PathBuf,
+    pub now: SystemTime,
 }
 
 impl Default for Source {
@@ -43,6 +44,7 @@ impl Default for Source {
         Self {
             busctl: "busctl".into(),
             blocks: "/sys/class/block".into(),
+            now: SystemTime::now(),
         }
     }
 }
@@ -95,6 +97,8 @@ struct Ata {
     smart_power_on_seconds: Of<u64>,
     /// Kelvin. 0: not known.
     smart_temperature: Of<f64>,
+    /// Those at their maker's limit now. -1: not known.
+    smart_num_attributes_failing: Of<i32>,
     /// Those it replaced and those it waits to replace. -1: not known.
     smart_num_bad_sectors: Of<i64>,
 }
@@ -142,22 +146,28 @@ impl Source {
         let mut drives: Vec<(&String, &Object, &Kept)> = objects
             .iter()
             .filter_map(|(at, object)| Some((at, object, object.drive.as_ref()?)))
-            // A disc drive and a card reader without a card are no drives that wear.
-            .filter(|(_, _, kept)| {
-                !kept.optical.data && kept.media_available.data && kept.size.data > 0
+            .filter(|(_, object, kept)| {
+                // A disc drive and a card reader without a card are no drives that wear. NVMe need not say how
+                // large it is.
+                let is_there = kept.media_available.data && kept.size.data > 0;
+                let nvme = object.nvme.as_ref();
+                let tells = nvme.is_some_and(|nvme| nvme.smart_updated.data > 0);
+                !kept.optical.data && (is_there || tells)
             })
             .collect();
         drives.sort_by_key(|(_, _, kept)| &kept.sort_key.data);
         let mut found = Vec::with_capacity(drives.len());
         for some in drives.chunks(ASKED_TOGETHER) {
-            let healths: Vec<Option<Health>> = thread::scope(|scope| {
+            let healths: Vec<Result<Health, Silent>> = thread::scope(|scope| {
                 let asked: Vec<_> = some
                     .iter()
                     .map(|(at, object, kept)| {
                         scope.spawn(move || self.health(at, object, kept, until))
                     })
                     .collect();
-                let done = asked.into_iter().map(|one| one.join().ok().flatten());
+                let done = asked
+                    .into_iter()
+                    .map(|one| one.join().unwrap_or(Err(Silent::Late)));
                 done.collect()
             });
             for ((at, _, kept), health) in some.iter().zip(healths) {
@@ -176,22 +186,45 @@ impl Source {
         Ok(found)
     }
 
-    fn health(&self, at: &str, object: &Object, kept: &Kept, until: Instant) -> Option<Health> {
+    fn health(
+        &self,
+        at: &str,
+        object: &Object,
+        kept: &Kept,
+        until: Instant,
+    ) -> Result<Health, Silent> {
         const GET: &str = "SmartGetAttributes";
         if let Some(nvme) = &object.nvme {
             const OF: &str = "org.freedesktop.UDisks2.NVMe.Controller";
-            (nvme.smart_updated.data > 0).then_some(())?;
+            let age = self.age(nvme.smart_updated.data)?;
             let figures = self.ask(&[at, OF, GET, "a{sv}", "0"], until);
-            Some(nvme.health(figures.ok().as_ref()))
+            Ok(Health {
+                age,
+                ..nvme.health(figures.ok().as_ref())
+            })
         } else if let Some(ata) = &object.ata {
             const OF: &str = "org.freedesktop.UDisks2.Drive.Ata";
-            let tells = ata.smart_supported.data && ata.smart_enabled.data;
-            (tells && ata.smart_updated.data > 0).then_some(())?;
+            if !ata.smart_supported.data || !ata.smart_enabled.data {
+                return Err(Silent::Always);
+            }
+            let age = self.age(ata.smart_updated.data)?;
             let figures: Result<Vec<Attribute>, _> = self.ask(&[at, OF, GET, "a{sv}", "0"], until);
-            Some(ata.health(kept, figures.ok().as_deref()))
+            Ok(Health {
+                age,
+                ..ata.health(kept, figures.ok().as_deref())
+            })
         } else {
-            None
+            Err(Silent::Always)
         }
+    }
+
+    /// How long ago UDisks asked a drive, from the seconds since 1970. 0: never.
+    fn age(&self, updated: u64) -> Result<Duration, Silent> {
+        if updated == 0 {
+            return Err(Silent::SoFar);
+        }
+        let now = self.now.duration_since(UNIX_EPOCH).unwrap_or_default();
+        Ok(now.saturating_sub(Duration::from_secs(updated)))
     }
 
     /// Where the file systems of each drive are mounted, also those that lie on it by way of encryption, a
@@ -257,7 +290,9 @@ impl Nvme {
         let percent = |name| figure(name).and_then(|figure| u32::try_from(figure).ok());
         let critical = self.smart_critical_warning.data.iter();
         Health {
-            fails: false, // it says why it warns instead
+            // It says why it warns instead.
+            fails: false,
+            at_limit: 0,
             critical: critical
                 .map(|warning| match warning.as_str() {
                     "spare" => Critical::Spare,
@@ -272,12 +307,13 @@ impl Nvme {
             life_used: percent("percent_used"),
             spare: percent("avail_spare")
                 .zip(percent("spare_thresh"))
-                .map(|(left, least)| Spare { left, least }),
+                .and_then(|(left, least)| Spare::told(left, least)),
             flaws: figure("media_errors").map(Flaws::MediaErrors),
             celsius: celsius(self.smart_temperature.data.into()),
             hours: Some(self.smart_power_on_hours.data).filter(|hours| *hours > 0),
             written: figure("total_data_written"),
             missing: figures.is_none().then_some(Missing::Late),
+            age: Duration::ZERO,
         }
     }
 }
@@ -289,15 +325,19 @@ impl Ata {
         Health {
             fails: self.smart_failing.data,
             critical: Vec::new(),
+            at_limit: u32::try_from(self.smart_num_attributes_failing.data).unwrap_or(0),
             life_used: figures.as_deref().and_then(|all| maker.life_used(all)),
             spare: None, // no attribute for it means the same on every drive
+            // Some makers count something else in the same figure, which is then far too large.
             flaws: u64::try_from(self.smart_num_bad_sectors.data)
                 .ok()
+                .filter(|count| *count <= kept.size.data / SECTOR)
                 .map(Flaws::BadSectors),
             celsius: celsius(self.smart_temperature.data),
             hours: Some(self.smart_power_on_seconds.data / 3600).filter(|hours| *hours > 0),
             written: figures.as_deref().and_then(|all| maker.written(all)),
             missing: figures.is_none().then_some(Missing::Late),
+            age: Duration::ZERO,
         }
     }
 }

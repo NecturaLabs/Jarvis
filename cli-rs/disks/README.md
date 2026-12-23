@@ -17,10 +17,12 @@ No source needs an administrator or asks for one. What each system tells any use
 | Drive | Linux | Windows | macOS |
 |---|---|---|---|
 | Internal NVMe | The health log, if UDisks runs | The health log | The health log |
-| SATA | The attributes, if UDisks runs | Whether it fails, and the attributes when Windows keeps them | Whether it fails |
+| SATA | The attributes, if UDisks runs | Whether it fails, and the attributes when Windows gives them, without their limits | Whether it fails |
 | USB, RAID, virtual | Mostly nothing | Mostly nothing | Mostly nothing |
 
-What is not told is said to be unknown. `read` never takes a silent drive for a healthy one. On another system it
+What is not told is said to be unknown. A drive that is silent, gave no answer, or gave only a part of its figures is
+never counted among those that report no problem. The figures are of now on Windows and macOS. UDisks keeps them, so on
+Linux they may be older, and `age` says how old. On another system it
 says that it cannot tell.
 
 The answers of all three systems are read in tests on every system, from made-up ones. [One test](tests/here.rs) asks the real

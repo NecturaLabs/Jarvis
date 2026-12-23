@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Drive, Flaws, Health, Missing, Spare, health::celsius, nvme, plain};
+use crate::{Drive, Flaws, Health, Missing, Silent, Spare, health::celsius, nvme, plain};
 #[cfg(target_os = "macos")]
 use crate::{Unknown, run::run};
 
@@ -55,19 +55,7 @@ pub fn read(time: Duration) -> Result<Vec<Drive>, Unknown> {
                 .unwrap_or_default()
                 .into_iter()
                 .collect();
-            match told {
-                Ok(told) => found.extend(drive(&told, folders)),
-                // It is there, and that is all that is known.
-                Err(_) => found.push(Drive {
-                    model: String::new(),
-                    bytes: 0,
-                    folders,
-                    health: Some(Health {
-                        missing: Some(Missing::AllLate),
-                        ..Health::default()
-                    }),
-                }),
-            }
+            found.extend(drive(told.as_ref().ok(), folders));
         }
     }
     Ok(found)
@@ -197,8 +185,17 @@ fn whole(name: &str) -> &str {
     &name[..name.len() - number.len() + digits]
 }
 
-/// A drive of `diskutil info`. Nothing for a file that is shown as one.
-fn drive(told: &Value, folders: Vec<PathBuf>) -> Option<Drive> {
+/// A drive of `diskutil info`, which may have given no answer. Nothing for a file that is shown as one.
+fn drive(told: Option<&Value>, folders: Vec<PathBuf>) -> Option<Drive> {
+    let Some(told) = told else {
+        // It is there, and that is all that is known.
+        return Some(Drive {
+            model: String::new(),
+            bytes: 0,
+            folders,
+            health: Err(Silent::Late),
+        });
+    };
     if told.get("VirtualOrPhysical").text() == Some("Virtual") {
         return None;
     }
@@ -207,17 +204,17 @@ fn drive(told: &Value, folders: Vec<PathBuf>) -> Option<Drive> {
         .find_map(|name| told.get(name).number());
     Some(Drive {
         model: plain(told.get("MediaName").text().unwrap_or_default()),
-        bytes: bytes.filter(|bytes| *bytes > 0)?,
+        bytes: bytes.unwrap_or(0),
         folders,
         health: health(told),
     })
 }
 
-fn health(told: &Value) -> Option<Health> {
-    let fails = match told.get("SMARTStatus").text()? {
-        "Verified" => false,
-        "Failing" => true,
-        _ => return None, // "Not Supported"
+fn health(told: &Value) -> Result<Health, Silent> {
+    let fails = match told.get("SMARTStatus").text() {
+        Some("Verified") => false,
+        Some("Failing") => true,
+        _ => return Err(Silent::Always), // "Not Supported"
     };
     let log = told.get("SMARTDeviceSpecificKeysMayVaryNotGuaranteed");
     let percent = |name| {
@@ -231,18 +228,21 @@ fn health(told: &Value) -> Option<Health> {
         Some(_) => Some(u64::MAX),
     };
     let life_used = percent("PERCENTAGE_USED");
-    Some(Health {
+    let flaws = large("MEDIA_ERRORS").map(Flaws::MediaErrors);
+    let is_whole = life_used.is_some() && flaws.is_some();
+    Ok(Health {
         fails,
         critical: Vec::new(), // it does not tell why
         life_used,
         spare: percent("AVAILABLE_SPARE")
             .zip(percent("AVAILABLE_SPARE_THRESHOLD"))
-            .map(|(left, least)| Spare { left, least }),
-        flaws: large("MEDIA_ERRORS").map(Flaws::MediaErrors),
+            .and_then(|(left, least)| Spare::told(left, least)),
+        flaws,
         celsius: percent("TEMPERATURE").and_then(|kelvin| celsius(kelvin.into())),
         hours: large("POWER_ON_HOURS").filter(|hours| *hours > 0),
         written: large("DATA_UNITS_WRITTEN").map(|units| units.saturating_mul(nvme::UNIT)),
-        missing: life_used.is_none().then_some(Missing::Untold),
+        missing: (!is_whole).then_some(Missing::Untold),
+        ..Health::default()
     })
 }
 
@@ -337,7 +337,7 @@ mod tests {
             <key>PERCENTAGE_USED</key><integer>3</integer>
             <key>POWER_ON_HOURS_0</key><integer>5000</integer>
             <key>TEMPERATURE</key><integer>310</integer></dict>";
-        let read = drive(&info("Verified", log), vec!["/".into()]).unwrap();
+        let read = drive(Some(&info("Verified", log)), vec!["/".into()]).unwrap();
         let expected = Health {
             life_used: Some(3),
             spare: Some(Spare {
@@ -354,14 +354,25 @@ mod tests {
             (read.model.as_str(), read.bytes),
             ("ORBIT SSD M1", 500_277_792_768)
         );
-        assert_eq!(read.health, Some(expected));
+        assert_eq!(read.health, Ok(expected));
+
+        // One that does not tell of its errors is not taken for whole.
+        let log = log.replace("MEDIA_ERRORS", "OTHER_ERRORS");
+        let health = drive(Some(&info("Verified", &log)), Vec::new())
+            .unwrap()
+            .health
+            .unwrap();
+        assert_eq!(
+            (health.life_used, health.missing),
+            (Some(3), Some(Missing::Untold))
+        );
     }
 
     #[test]
     fn another_drive_says_at_most_whether_it_fails() {
         let empty = "<key>SMARTDeviceSpecificKeysMayVaryNotGuaranteed</key><dict/>";
         for (status, fails) in [("Verified", false), ("Failing", true)] {
-            let health = drive(&info(status, empty), Vec::new())
+            let health = drive(Some(&info(status, empty)), Vec::new())
                 .unwrap()
                 .health
                 .unwrap();
@@ -371,15 +382,17 @@ mod tests {
             );
             assert_eq!(health.life_used, None);
         }
+        let of =
+            |told: Option<&Value>| drive(told, Vec::new()).map(|drive| (drive.bytes, drive.health));
+        let silent = |bytes, why| Some((bytes, Err(why)));
         assert_eq!(
-            drive(&info("Not Supported", empty), Vec::new())
-                .unwrap()
-                .health,
-            None
+            of(Some(&info("Not Supported", empty))),
+            silent(500_277_792_768, Silent::Always)
         );
+        assert_eq!(of(Some(&list("<dict/>"))), silent(0, Silent::Always));
+        assert_eq!(of(None), silent(0, Silent::Late));
         let image = "<key>VirtualOrPhysical</key><string>Virtual</string>";
-        assert_eq!(drive(&info("Not Supported", image), Vec::new()), None);
-        assert_eq!(drive(&list("<dict/>"), Vec::new()), None);
+        assert_eq!(of(Some(&info("Not Supported", image))), None);
         assert_eq!(parse("no list"), None);
     }
 }

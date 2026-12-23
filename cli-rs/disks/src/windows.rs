@@ -13,7 +13,7 @@ mod calls;
 pub use ask::read;
 
 use crate::{
-    Flaws, Health, Missing,
+    Flaws, Health, Missing, Silent,
     ata::{self, Maker},
     nvme,
 };
@@ -114,26 +114,33 @@ fn logged(answer: &[u8]) -> Option<Health> {
 
 /// The health of another drive, from `STORAGE_PREDICT_FAILURE`: whether it says it fails, and on SATA its
 /// attributes. Nothing when neither is told.
-fn predicted(answer: &[u8], bus: Bus, model: &str) -> Option<Health> {
+///
+/// An attribute may be at its maker's limit while the drive does not say it fails. The limits are told to an
+/// administrator only, so what is known here is never all.
+fn predicted(answer: &[u8], bus: Bus, model: &str, bytes: u64) -> Option<Health> {
     let fails = number(answer, 0)? != 0;
     let attributes = answer.get(4..516)?.try_into().ok().and_then(ata::listed);
+    let bare = Health {
+        fails,
+        missing: Some(Missing::Rights),
+        ..Health::default()
+    };
     let Some(all) = attributes.filter(|_| bus == Bus::Ata) else {
         // A driver may well say "no" for a drive that it knows nothing of.
-        return (fails || bus == Bus::Ata).then(|| Health {
-            fails,
-            missing: Some(Missing::Rights),
-            ..Health::default()
-        });
+        return (fails || bus == Bus::Ata).then_some(bare);
     };
     let maker = Maker::of(model);
+    // Some makers count something else in the same figure, which is then far too large.
+    let flaws = maker
+        .bad_sectors(&all)
+        .filter(|count| *count <= bytes / ata::SECTOR);
     Some(Health {
-        fails,
         life_used: maker.life_used(&all),
-        flaws: maker.bad_sectors(&all).map(Flaws::BadSectors),
+        flaws: flaws.map(Flaws::BadSectors),
         celsius: ata::degrees(&all),
         hours: ata::hours(&all),
         written: maker.written(&all),
-        ..Health::default()
+        ..bare
     })
 }
 
@@ -142,11 +149,27 @@ fn number(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(bytes))
 }
 
+/// Why a drive tells nothing, by the number of the error.
+fn silence(error: Option<i32>) -> Silent {
+    match error {
+        Some(5) => Silent::Rights, // ERROR_ACCESS_DENIED
+        // What its driver does not know: ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_INVALID_PARAMETER.
+        Some(1 | 50 | 87) => Silent::Always,
+        _ => Silent::Late,
+    }
+}
+
+/// Whether there is no drive, or only the place for a card or a disc.
+fn is_empty(error: Option<i32>) -> bool {
+    // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_NOT_READY, ERROR_NO_MEDIA_IN_DRIVE
+    matches!(error, Some(2 | 3 | 21 | 1112))
+}
+
 #[cfg(windows)]
 mod ask {
     use std::{
         fs::{File, OpenOptions},
-        io::{self, ErrorKind},
+        io,
         os::windows::fs::OpenOptionsExt as _,
         time::{Duration, Instant},
     };
@@ -162,19 +185,22 @@ mod ask {
     };
 
     use super::{
-        Bus, LOG_ANSWER, below, calls::ask, described, log_question, logged, predicted, size,
+        Bus, LOG_ANSWER, below, calls::ask, described, is_empty, log_question, logged, predicted,
+        silence, size,
     };
-    use crate::{Drive, Health, Missing, Unknown, aside::begin};
+    use crate::{
+        Drive, Health, Silent, Unknown,
+        aside::{Work, begin},
+    };
 
     /// Drives are numbered from 0, with gaps where one was taken out.
     const MOST: u32 = 64;
 
     struct Found {
-        number: u32,
         model: String,
+        /// 0: not known.
         bytes: u64,
-        /// None: Windows did not let it be opened.
-        opened: Option<(File, Bus)>,
+        opened: Result<(File, Bus), Silent>,
     }
 
     /// As [`crate::read`].
@@ -183,35 +209,38 @@ mod ask {
     ///
     /// As there.
     pub fn read(time: Duration) -> Result<Vec<Drive>, Unknown> {
-        let until = Instant::now() + time;
+        let began = Instant::now();
         let volumes = begin(volumes);
-        let found = begin(|| (0..MOST).filter_map(find).collect::<Vec<_>>());
-        let found = found.by(until).ok_or(Unknown::Late)?;
-        if found.is_empty() {
+        // Each beside the others, so that one that hangs takes nothing from them.
+        let looked: Vec<_> = (0..MOST)
+            .map(|number| (number, begin(move || find(number))))
+            .collect();
+        let half = began + time / 2;
+        let mut asked = Vec::new();
+        for (number, look) in looked {
+            // One that is not there is known to be missing at once, so what hangs is one.
+            let found = look.by(half).unwrap_or_else(|| Some(nothing(Silent::Late)));
+            let Some(Found {
+                model,
+                bytes,
+                opened,
+            }) = found
+            else {
+                continue;
+            };
+            let of = model.clone();
+            let health: Result<Work<_>, Silent> =
+                opened.map(|(drive, bus)| begin(move || health(&drive, bus, &of, bytes)));
+            asked.push((number, model, bytes, health));
+        }
+        if asked.is_empty() {
             return Err(Unknown::NoAnswer);
         }
-        let asked: Vec<_> = found
-            .into_iter()
-            .map(
-                |Found {
-                     number,
-                     model,
-                     bytes,
-                     opened,
-                 }| {
-                    let of = model.clone();
-                    let health = opened.map(|(drive, bus)| begin(move || health(&drive, bus, &of)));
-                    (number, model, bytes, health)
-                },
-            )
-            .collect();
+        if asked.len() == MOST as usize {
+            return Err(Unknown::Late); // nothing was looked for, let alone found
+        }
+        let until = began + time;
         let volumes = volumes.by(until).unwrap_or_default();
-        let nothing = |missing| {
-            Some(Health {
-                missing: Some(missing),
-                ..Health::default()
-            })
-        };
         let told = asked
             .into_iter()
             .map(|(number, model, bytes, health)| Drive {
@@ -222,12 +251,7 @@ mod ask {
                     .filter(|(_, drives)| drives.contains(&number))
                     .map(|(letter, _)| format!("{letter}:\\").into())
                     .collect(),
-                health: match health {
-                    None => nothing(Missing::AllForRights),
-                    Some(health) => health
-                        .by(until)
-                        .unwrap_or_else(|| nothing(Missing::AllLate)),
-                },
+                health: health.and_then(|asked| asked.by(until).unwrap_or(Err(Silent::Late))),
             });
         Ok(told.collect())
     }
@@ -240,56 +264,61 @@ mod ask {
             .open(format!(r"\\.\{name}"))
     }
 
+    /// A drive of which no more is known than that it is there.
+    fn nothing(why: Silent) -> Found {
+        Found {
+            model: String::new(),
+            bytes: 0,
+            opened: Err(why),
+        }
+    }
+
     fn find(number: u32) -> Option<Found> {
+        let some = |why: io::Error| {
+            let code = why.raw_os_error();
+            (!is_empty(code)).then(|| nothing(silence(code)))
+        };
         let drive = match open(&format!("PhysicalDrive{number}")) {
             Ok(drive) => drive,
-            Err(why) if why.kind() == ErrorKind::PermissionDenied => {
-                return Some(Found {
-                    number,
-                    model: String::new(),
-                    bytes: 0,
-                    opened: None,
-                });
-            }
-            Err(_) => return None,
+            Err(why) => return some(why),
         };
         let mut answer = [0; 1024];
         // StorageDeviceProperty, PropertyStandardQuery, and room for more that is not used.
-        let length = ask(&drive, IOCTL_STORAGE_QUERY_PROPERTY, &[0; 12], &mut answer).ok()?;
-        let (model, bus) = described(&answer[..length])?;
+        let told = ask(&drive, IOCTL_STORAGE_QUERY_PROPERTY, &[0; 12], &mut answer);
+        let (model, bus) = match told.map(|length| described(&answer[..length])) {
+            Ok(Some(told)) => told,
+            Ok(None) => return Some(nothing(Silent::Always)),
+            Err(why) => return some(why),
+        };
         let mut answer = [0; 256];
-        // A card reader without a card has none.
-        let length = ask(&drive, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, &[], &mut answer).ok()?;
-        let bytes = size(&answer[..length]).filter(|bytes| *bytes > 0)?;
+        let told = ask(&drive, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, &[], &mut answer);
+        let bytes = match told {
+            Ok(length) => size(&answer[..length]).unwrap_or(0),
+            // A card reader without a card. A drive that has broken may not tell its size either.
+            Err(why) if bus == Bus::Other && is_empty(why.raw_os_error()) => return None,
+            Err(_) => 0,
+        };
         (bus != Bus::File).then_some(Found {
-            number,
             model,
             bytes,
-            opened: Some((drive, bus)),
+            opened: Ok((drive, bus)),
         })
     }
 
-    fn health(drive: &File, bus: Bus, model: &str) -> Option<Health> {
+    fn health(drive: &File, bus: Bus, model: &str, bytes: u64) -> Result<Health, Silent> {
         let told = if bus == Bus::Nvme {
             let mut answer = [0; LOG_ANSWER];
-            ask(
-                drive,
-                IOCTL_STORAGE_QUERY_PROPERTY,
-                &log_question(),
-                &mut answer,
-            )
-            .map(|length| logged(&answer[..length]))
+            let question = log_question();
+            ask(drive, IOCTL_STORAGE_QUERY_PROPERTY, &question, &mut answer)
+                .map(|length| logged(&answer[..length]))
         } else {
             let mut answer = [0; 516];
             ask(drive, IOCTL_STORAGE_PREDICT_FAILURE, &[], &mut answer)
-                .map(|length| predicted(&answer[..length], bus, model))
+                .map(|length| predicted(&answer[..length], bus, model, bytes))
         };
         match told {
-            Err(why) if why.kind() == ErrorKind::PermissionDenied => Some(Health {
-                missing: Some(Missing::AllForRights),
-                ..Health::default()
-            }),
-            told => told.ok().flatten(),
+            Ok(told) => told.ok_or(Silent::Always),
+            Err(why) => Err(silence(why.raw_os_error())),
         }
     }
 
@@ -298,14 +327,13 @@ mod ask {
         let read = |letter: char| {
             let volume = open(&format!("{letter}:")).ok()?;
             let mut answer = [0; 1024];
-            let length = ask(
+            let ask = ask(
                 &volume,
                 IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS,
                 &[],
                 &mut answer,
-            )
-            .ok()?;
-            Some((letter, below(&answer[..length])))
+            );
+            Some((letter, below(&answer[..ask.ok()?])))
         };
         ('A'..='Z').filter_map(read).collect()
     }
@@ -435,6 +463,7 @@ mod tests {
             &answer(0, attributes),
             Bus::Ata,
             "Samsung SSD 860 PRO 512GB",
+            512_110_190_592,
         );
         let expected = Health {
             life_used: Some(12),
@@ -442,12 +471,18 @@ mod tests {
             celsius: Some(40.0),
             hours: Some(5000),
             written: Some(512_000),
+            missing: Some(Missing::Rights), // the limits
             ..Health::default()
         };
         assert_eq!(read, Some(expected));
+        // More bad sectors than a drive of this size has sectors, and one that does not know its size.
+        for bytes in [1024, 0] {
+            let read = predicted(&answer(0, attributes), Bus::Ata, "Orbit", bytes).unwrap();
+            assert_eq!(read.flaws, None);
+        }
 
         // Whether it fails is told, and the rest is not.
-        let bare = |fails, bus| predicted(&answer(fails, [0; 512]), bus, "Orbit");
+        let bare = |fails, bus| predicted(&answer(fails, [0; 512]), bus, "Orbit", 0);
         let told = bare(1, Bus::Ata).unwrap();
         assert_eq!((told.fails, told.missing), (true, Some(Missing::Rights)));
         let told = bare(0, Bus::Ata).unwrap();
@@ -455,7 +490,25 @@ mod tests {
         assert_eq!(bare(0, Bus::Other), None);
         assert!(bare(1, Bus::Other).unwrap().fails);
         // No attributes of a SATA drive, whatever they look like.
-        assert_eq!(predicted(&answer(0, attributes), Bus::Other, "Orbit"), None);
-        assert_eq!(predicted(&[0; 4], Bus::Ata, "Orbit"), None);
+        assert_eq!(
+            predicted(&answer(0, attributes), Bus::Other, "Orbit", 0),
+            None
+        );
+        assert_eq!(predicted(&[0; 4], Bus::Ata, "Orbit", 0), None);
+    }
+
+    #[test]
+    fn why_a_drive_says_nothing_is_told_apart() {
+        for (error, why) in [
+            (Some(5), Silent::Rights),
+            (Some(1), Silent::Always),
+            (Some(50), Silent::Always),
+            (Some(1117), Silent::Late), // ERROR_IO_DEVICE, as from one that breaks
+            (None, Silent::Late),
+        ] {
+            assert_eq!(silence(error), why, "{error:?}");
+            assert!(!is_empty(error), "{error:?}");
+        }
+        assert!([2, 21].into_iter().all(|error| is_empty(Some(error))));
     }
 }

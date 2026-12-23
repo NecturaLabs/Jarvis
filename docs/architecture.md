@@ -218,7 +218,7 @@ See [PC operations](reference/pc-tools.md).
 | `pc/background.py` | Servers `run_command` keeps running, each ended by its own scope. | Stop another scope's; leave a server open to the network. |
 | `pc/ownerrequest.py` | `refuse_unless_owner`: the owner-only refusal. | Run for anyone else. |
 | `pc/power.py` | `pc_power`: suspend, restart, shut down, cancel. | Act from PC audio or a scheduled request. |
-| `pc/stats.py`, `ruststats.py` | `pc_stats`: what runs short. | Start a program. |
+| `pc/stats.py`, `ruststats.py` | `pc_stats`: what runs short. | Change anything. |
 | `pc/volume.py` | `pc_volume`: the output's volume. | Change one program's volume. |
 | `pc/hearing.py` | `pc_audio_listen` and the PC-audio grant. | Open its own capture; write audio. |
 | `pc/media.py`, `soundcontrol.py` | `pc_media`: other MPRIS players. | Open a player; seek. |

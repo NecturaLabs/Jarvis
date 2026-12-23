@@ -834,7 +834,9 @@ class ScreenWatch:
                 gone = f"The window I was watching for {watch.looking_for()} is gone, "
                 lines.append(Line.plain(gone + "so I've stopped."))
             return
-        if seen.frame:
+        if not seen.frame:
+            watch.failures = 0  # it got to its end, and there was no picture to take
+        else:
             lines.extend(self._picture_lines(watch, seen, stop, now=now))
 
     def _picture_lines(

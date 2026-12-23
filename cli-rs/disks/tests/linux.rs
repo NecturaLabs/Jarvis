@@ -7,15 +7,19 @@ use std::{
     fs,
     os::unix::fs::symlink,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
-use jarvis_disks::{Critical, Drive, Flaws, Health, Spare, Unknown, Warning, linux::Source};
+use jarvis_disks::{
+    Critical, Drive, Flaws, Health, Silent, Spare, Unknown, Warning, linux::Source,
+};
 use serde_json::{Map, Value, json};
 
 const LONG: Duration = Duration::from_secs(20);
 /// What must stay where UDisks keeps it.
 const SERIAL: &str = "MADEUPSERIAL";
+/// Seconds since 1970.
+const NOW: u64 = 1_798_000_000;
 
 struct Bus {
     folder: PathBuf,
@@ -92,6 +96,7 @@ impl Bus {
         let source = Source {
             busctl: self.folder.join("busctl"),
             blocks: self.folder.join("block"),
+            now: UNIX_EPOCH + Duration::from_secs(NOW),
         };
         source.read(time)
     }
@@ -123,9 +128,9 @@ fn nvme(updated: u64, critical: &[&str]) -> Option<(&'static str, Value)> {
 
 fn ata(changed: &Value) -> Option<(&'static str, Value)> {
     let mut says = json!({
-        "SmartSupported": of(true), "SmartEnabled": of(true), "SmartUpdated": of(1_798_000_000),
+        "SmartSupported": of(true), "SmartEnabled": of(true), "SmartUpdated": of(NOW),
         "SmartFailing": of(false), "SmartPowerOnSeconds": of(7_200), "SmartTemperature": of(307.15),
-        "SmartNumBadSectors": of(0),
+        "SmartNumBadSectors": of(0), "SmartNumAttributesFailing": of(0),
     });
     for (name, value) in changed.as_object().unwrap() {
         says[name] = of(value);
@@ -149,7 +154,7 @@ fn an_nvme_drive_tells_its_figures_and_where_it_is_used() {
     bus.drive(
         "nvme0",
         "Orbit SSD 1TB",
-        nvme(1_798_000_000, &["readonly", "of tomorrow"]),
+        nvme(NOW - 7200, &["readonly", "of tomorrow"]),
     );
     bus.figures(
         "nvme0",
@@ -179,12 +184,14 @@ fn an_nvme_drive_tells_its_figures_and_where_it_is_used() {
         hours: Some(1300),
         written: Some(512_000_000_000_000),
         missing: None,
+        at_limit: 0,
+        age: Duration::from_hours(2),
     };
     let expected = Drive {
         model: "Orbit SSD 1TB".into(),
         bytes: 1_024_209_543_168,
         folders: ["/", "/boot", "/home"].map(PathBuf::from).into(),
-        health: Some(health),
+        health: Ok(health),
     };
     assert_eq!(drives, [expected]);
     assert!(!format!("{drives:?}").contains(SERIAL));
@@ -231,19 +238,25 @@ fn a_sata_drive_tells_what_its_maker_is_known_to_mean() {
 #[test]
 fn a_sata_drive_that_fails_says_so() {
     let mut bus = Bus::new("fails");
-    let unknown =
-        json!({"SmartNumBadSectors": -1, "SmartTemperature": 0.0, "SmartPowerOnSeconds": 0});
+    let unknown = json!({"SmartNumBadSectors": -1, "SmartTemperature": 0.0, "SmartPowerOnSeconds": 0,
+            "SmartNumAttributesFailing": -1});
     bus.drive(
         "a",
         "Orbit HD",
         ata(&json!({"SmartFailing": true, "SmartNumBadSectors": 12})),
     );
     bus.drive("b", "Orbit HD", ata(&unknown));
-    bus.figures("a", &json!([]));
-    bus.figures("b", &json!([]));
+    // UDisks adds the raw counts, in which a maker may keep something else.
+    let odd = json!({"SmartNumBadSectors": 1_i64 << 32, "SmartNumAttributesFailing": 1});
+    bus.drive("c", "Orbit HD", ata(&odd));
+    for name in ["a", "b", "c"] {
+        bus.figures(name, &json!([]));
+    }
 
     let found = healths(&bus);
 
+    assert_eq!(found[2].warnings(), [Warning::AtLimit(1)]);
+    assert_eq!(found[2].flaws, None);
     let expected = [Warning::Fails, Warning::Flaws(Flaws::BadSectors(12))];
     assert_eq!(found[0].warnings(), expected);
     assert_eq!(found[1], Health::default());
@@ -269,8 +282,37 @@ fn a_drive_without_figures_of_its_own_tells_nothing() {
 
     let drives = bus.read(LONG).unwrap();
 
-    assert_eq!(drives.len(), 5);
-    assert!(drives.iter().all(|drive| drive.health.is_none()));
+    let healths: Vec<_> = drives.into_iter().map(|drive| drive.health).collect();
+    let [always, so_far] = [Silent::Always, Silent::SoFar].map(Err);
+    assert_eq!(
+        healths,
+        [
+            always.clone(),
+            so_far.clone(),
+            always.clone(),
+            so_far,
+            always
+        ]
+    );
+}
+
+#[test]
+fn an_nvme_drive_need_not_know_its_size_or_its_spare_blocks() {
+    let mut bus = Bus::new("size");
+    bus.drive("a", "Orbit SSD", nvme(NOW, &["degraded"]));
+    let object = &mut bus.objects[&at("a")];
+    object["org.freedesktop.UDisks2.Drive"]["Size"] = of(0);
+    object["org.freedesktop.UDisks2.Drive"]["MediaAvailable"] = of(false);
+    let figures = json!({"avail_spare": of(0), "spare_thresh": of(0), "percent_used": of(0)});
+    bus.figures("a", &figures);
+
+    let [drive] = &bus.read(LONG).unwrap()[..] else {
+        panic!("one drive");
+    };
+
+    let health = drive.health.as_ref().unwrap();
+    assert_eq!((drive.bytes, health.spare), (0, None));
+    assert_eq!(health.warnings(), [Warning::Critical(Critical::Unreliable)]);
 }
 
 #[test]

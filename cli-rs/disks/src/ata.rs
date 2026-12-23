@@ -1,6 +1,9 @@
 //! What the attributes of a SATA drive mean. Each maker gives the same number a meaning of its own, so only
 //! those are used that the drive database of smartmontools explains.
 
+/// Bytes of what drives count in.
+pub const SECTOR: u64 = 512;
+
 /// One attribute of a drive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Attribute {
@@ -60,7 +63,6 @@ impl Maker {
 
     /// In bytes.
     pub fn written(self, all: &[Attribute]) -> Option<u64> {
-        const SECTOR: u64 = 512;
         let (id, unit) = match self {
             Self::Samsung => (WRITTEN, SECTOR),
             Self::Crucial => (246, SECTOR),

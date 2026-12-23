@@ -37,10 +37,7 @@ pub fn health(log: &[u8; PAGE]) -> Option<Health> {
             .map(|(_, warning)| warning)
             .collect(),
         life_used: Some(log[5].into()),
-        spare: Some(Spare {
-            left: log[3].into(),
-            least: log[4].into(),
-        }),
+        spare: Spare::told(log[3].into(), log[4].into()),
         flaws: Some(Flaws::MediaErrors(large(160))),
         celsius: celsius(u16::from_le_bytes([log[1], log[2]]).into()),
         hours: Some(large(128)).filter(|hours| *hours > 0),
@@ -75,6 +72,8 @@ mod tests {
             ..Health::default()
         };
         assert_eq!(health(&log), Some(expected));
+        log[3..5].fill(0);
+        assert_eq!(health(&log).and_then(|health| health.spare), None);
         log[48..64].fill(0xff);
         assert_eq!(
             health(&log).and_then(|health| health.written),

@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
     from scripted_program import Make, Scripted
 
-_REPORT = {"text": "All of it.", "spoken": "Said.", "written": "Laid out.", "names_programs": False}
+_REPORT = {"text": "All of it.", "spoken": "Said.", "written": "Laid out.", "outside": False}
 
 
 @pytest.fixture
@@ -60,8 +60,10 @@ def test_the_program_is_told_where_to_look_and_its_words_are_the_answer(
     assert setting["disks"] == [["~", str(Path.home())], ["/", "/"]]
 
 
-def test_a_report_that_names_programs_is_process_data(program: Make, tmp_path: Path) -> None:
-    script = program(f"answer(hear(), done={_REPORT | {'names_programs': True}!r})\nhear()\n")
+def test_a_report_that_names_programs_or_drives_is_process_data(
+    program: Make, tmp_path: Path
+) -> None:
+    script = program(f"answer(hear(), done={_REPORT | {'outside': True}!r})\nhear()\n")
 
     assert _ops(script, tmp_path).stats({}).origin is Origin.PROCESS
 

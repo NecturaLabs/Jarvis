@@ -38,7 +38,7 @@ class _Report(BaseModel):
     text: str
     spoken: str
     written: str
-    names_programs: bool
+    outside: bool  # it names programs or drives, in their own words
 
 
 class RustStats(StatsOps):
@@ -75,7 +75,7 @@ class RustStats(StatsOps):
         except ValidationError:  # its message may hold a program's name
             LOG.warning("the PC's figures from jarvis-tools have another form; Python reads them")
             return self._without_program(args)
-        origin = Origin.PROCESS if report.names_programs else Origin.TOOL_STATUS
+        origin = Origin.PROCESS if report.outside else Origin.TOOL_STATUS
         return Result(report.text, origin, spoken=report.spoken, written=report.written)
 
     def _without_program(self, args: dict[str, Any]) -> Result:

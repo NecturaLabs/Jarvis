@@ -323,6 +323,18 @@ def test_a_missed_read_breaks_an_unconfirmed_disk_wait(rig: Rig) -> None:
     assert "stuck for 40 seconds" in rig.watch.written_lines[0]
 
 
+def test_checks_that_fail_now_and_then_do_not_end_a_process_watch(rig: Rig) -> None:
+    rig.listed_start()
+    for _ in range(3):
+        with rig.proc.unreadable(GAME):
+            assert rig.tick() == []
+        assert rig.tick() == []
+
+    with rig.proc.unreadable(GAME):
+        assert [len(rig.tick()) for _ in range(3)] == [0, 0, 1]
+    assert rig.audit.events[-1]["reason"] == "failed"
+
+
 def test_a_state_that_cannot_be_read_is_a_failed_check_not_an_exit(rig: Rig) -> None:
     rig.listed_start()
     with rig.proc.unreadable(GAME):

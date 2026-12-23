@@ -154,7 +154,8 @@ three steps: out of fullscreen, to its place, and fullscreen again there. Betwee
   hangs. `zbus`, on which the crate `udisks2` is built, is a large tree of packages for three calls.
 - **Windows is asked through its drivers.** A drive opened with no right to read or write it still gives its NVMe health
   log and its model and size, and needs no administrator. SATA attributes come only as far as Windows keeps them for
-  its own forecast of a failure. The rest is said to need administrator rights, and no prompt for them is shown.
+  its own forecast of a failure, and without the limits their maker set. The rest is said to need administrator rights,
+  no prompt for them is shown, and such a drive is counted as one that did not give all of its figures.
 - **macOS is asked through `diskutil`.** It comes with the system and gives the health log of internal drives. Calling
   IOKit would need `unsafe` and an interface that Apple does not document. Apple names the group of these figures "not
   guaranteed", so each one may be missing.
@@ -165,6 +166,10 @@ three steps: out of fullscreen, to its place, and fullscreen again there. Betwee
   rights and a package more. The crate `smartmon` needs the rights too.
 - **A figure is given only where its meaning is known.** SATA drives number their attributes as each maker likes. How much
   of its life is used is taken for the makers whose attribute the drive database of smartmontools explains.
+- **What is not known is said, and never counts as well.** A drive that was not asked yet, one that gave only a part of its
+  figures and one whose figures are older than an hour are told of as such. UDisks keeps the last answer of a drive that
+  sleeps, and of one that stopped answering.
+- **A drive's name is outside text.** A USB stick can call itself anything, so an answer that names a drive is process data.
 - **Nothing that names one single drive leaves the source.** UDisks puts the serial number into the names it keeps drives
   under. They are used for the next question and are in no answer, error or log line.
 

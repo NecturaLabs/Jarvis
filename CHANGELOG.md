@@ -50,7 +50,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   default: set `processes = "rust"` under `[tools]`.
 - `jarvis-tools` also tells how healthy your drives are, as they say themselves: how much of their life is used, spare
   blocks, bad sectors or media errors, temperature, hours and what was written. Ask how the PC is doing and a drive is named
-  only when it warns: it says it is failing, has errors, runs out of spare blocks or has used 90% of its life. UDisks
+  only when it warns: it says it is failing, has a figure at its maker's limit, has errors, runs out of spare blocks or has
+  used 90% of its life. Figures older than an hour come with their age. UDisks
   gives the figures; Jarvis reads them without extra rights and tests no drive. Set `processes = "rust"` under `[tools]`.
 - The terminal client can tell how healthy your drives are, on Linux, Windows and macOS and without administrator
   rights: how much of their life is used, spare blocks, errors and temperature. What a drive or the system does not tell
@@ -1434,6 +1435,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A watch on a program ends when three looks in a row fail, not after any three. The same goes for a watch for a freeze
+  while its window is out of sight.
 - When a file with your notes or with how Jarvis talks cannot be read for a moment, a change of it keeps what is in it.
 - Jarvis Web keeps the links that a search listed, also after Jarvis was refused another page in between.
 - In Jarvis Web, a message whose reply is still being written keeps the time you sent it when you reload the page.

@@ -1633,9 +1633,11 @@ in this list can be stopped by its PID: to stop one, Jarvis looks it up by name 
 more, memory, video memory or a disk 90% full, or more work than the processor's threads can run at once.
 Its disks are the home folder's and the root's, one line each when they are different file systems, called "Home disk" and "Root disk" in the figures and "the home disk" and "the root disk" in the verdict.
 With `[tools] processes = "rust"` it also knows how healthy your drives say they are, from UDisks. A drive is a problem
-when it says it is failing or gives a critical warning, when its spare blocks are at its own limit, when it has bad sectors
-or media errors, or when 90% of its life is used. Otherwise its health is told only when you ask for it. A drive that tells
-nothing, as many do behind USB, is said to tell nothing. How much of a SATA drive's life is used is known for Samsung,
+when it says it is failing or gives a critical warning, when one of its figures or its spare blocks are at the limit its
+maker set, when it has bad sectors or media errors, or when 90% of its life is used. Otherwise its health is told only when
+you ask for it. A drive that tells nothing, as many do behind USB, is said to tell nothing. UDisks lets a drive sleep, so
+what one says may be old: from an hour on, its age is told. An answer that names a drive counts as outside text, as one that
+names programs does. How much of a SATA drive's life is used is known for Samsung,
 Crucial and older Intel drives, and what was written to it for Samsung's. Written data and drive sizes are counted
 as drives are sold: a TB is 10^12 bytes.
 Temperatures are in `[weather] temperature_unit`; hot is still judged at 90 °C. Sizes are in GB and MB, counted in steps of 1024 like file sizes. It names the three programs using the most memory and CPU as the list above does, so its answer is process
