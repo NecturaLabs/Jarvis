@@ -188,6 +188,14 @@ impl switching::Caller for Nobody {
     fn started(&self, _: &str) {}
 }
 
+impl lookups::Caller for Nobody {
+    fn look_up<'a>(&'a self, _: &'a str, _: Value) -> Later<'a, Value> {
+        Box::pin(async { Value::Null })
+    }
+
+    fn tell(&self, _: Value) {}
+}
+
 /// A toolbox with all that stands around it.
 struct Made {
     toolbox: Toolbox,

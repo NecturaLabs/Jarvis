@@ -320,18 +320,26 @@ def test_a_call_that_is_given_up_lets_go_of_the_lock(both: Both) -> None:
     assert in_step(both.machine)
 
 
-def test_a_program_whose_jarvis_is_gone_lets_go_of_the_lock(both: Both) -> None:
+def test_a_program_whose_jarvis_is_gone_lets_go_of_the_lock(
+    both: Both, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """It asks whether a request is at work, and nobody is left to answer."""
     both.make(Setup())
+    settings: list[object] = []
+
+    def call(*_asked: object, setting: object, **_how: object) -> dict[str, object]:
+        settings.append(setting)
+        return {"done": {"error": "only its setting is wanted"}}
+
+    with monkeypatch.context() as patched, handling(_request()):
+        patched.setattr(both.program, "call", call)
+        both.switcher("rust").switch("coding", "model")
     program = both.folder / f"relay{both.started}" / toolprogram.NAME
     process, ours, lines = toolprogram.begin(program)
     with ours, lines:
         ours.settimeout(10)
-        values = config.load().model_dump(mode="json", include=rustswitching._SECTIONS)
-        with handling(_request()):
-            setting = rustswitching._setting("switch_model") | {"values": values}
-        call = {"request": "r", "id": "1", "name": "switch_model", "args": {"mode": "coding"}}
-        line = {"type": "tool_call", "session": "s", "setting": setting, **call}
+        asked = {"name": "switch_model", "args": {"mode": "coding"}, "setting": settings[0]}
+        line = {"type": "tool_call", "request": "r", "id": "1", "session": "s", **asked}
         ours.sendall(json.dumps(line).encode() + b"\n")
         assert json.loads(lines.readline())["what"] == "busy"
         with modes.locked_if_free() as free:

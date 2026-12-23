@@ -90,6 +90,8 @@ known-first-party = ["jarvis", "jarvis_host"]
 "tests/rust_persona_plugin.py" = ["INP001"]
 "tests/persona_crowd.py" = ["INP001"]
 "tests/rust_web_plugin.py" = ["INP001"]
+"tests/rust_web_answers_plugin.py" = ["INP001"]
+"tests/web_answers_world.py" = ["INP001", "PLR2004", "RUF001", "S311"]
 "tests/scripted_program.py" = ["INP001"]
 # The OAuth callback test makes a real request to the in-process loopback server with the standard
 # library's client (the tests keep httpx out of it); tests/conftest.py allows only loopback ports a test bound.

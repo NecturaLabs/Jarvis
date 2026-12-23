@@ -11,6 +11,7 @@ publish = false
 workspace = true
 
 [dependencies]
+base64 = "=0.23.1"
 jarvis-documents = { path = "../../cli-rs/documents" }
 jarvis-filter = { path = "../filter" }
 jarvis-gate = { path = "../gate" }

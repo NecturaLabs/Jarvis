@@ -12,7 +12,7 @@ use jiff::tz::TimeZone;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{Call, Caller, Held, Session, documents, memory, switching};
+use crate::{Call, Caller, Held, Session, documents, lookups, memory, switching};
 
 impl Held {
     /// Answers one call, as the crate says. `asks` is asked back meanwhile.
@@ -31,6 +31,9 @@ impl Held {
             // It says itself that it changed nothing, and that needs no turn.
             () = stopped(&stop), if jarvis_tools_memory::knows(&call.name) => None,
         };
+        if lookups::knows(&call.name) {
+            return lookups::call(&self.web, session, call, &stop, asks).await;
+        }
         if Spotify::knows(&call.name) {
             let Ok(Operation { step, args }) = Operation::deserialize(call.args) else {
                 return Value::Null;
