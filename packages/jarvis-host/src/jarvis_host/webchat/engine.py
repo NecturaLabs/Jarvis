@@ -360,9 +360,10 @@ def _acting(start: Mapping[str, object]) -> set[str]:
     return names - TRANSIENT
 
 
-def _made_good(seen: Mapping[str, object]) -> bool:
-    """Whether the engine saw nothing of the work fail, stay open or end unknown."""
-    return not (seen.get("failed") or seen.get("uncertain") or seen.get("open_tasks"))
+def _made_good(seen: Mapping[str, object], limits: RequestLimits) -> bool:
+    """Whether the engine saw nothing of the work asked for fail, stay open or end unknown."""
+    failed = [action for action in objs(seen.get("failed")) if not limits.beyond_a_site(action)]
+    return not (failed or seen.get("uncertain") or seen.get("open_tasks"))
 
 
 @dataclass(slots=True)
@@ -539,7 +540,7 @@ class _Run:
                 lines.receipts.acting = _acting(start)
                 self.write(start)
                 reply = self._read(process, lines, relay, wake)
-                finished = lines.outcome == "completed" and _made_good(lines.seen)
+                finished = lines.outcome == "completed" and _made_good(lines.seen, limits)
                 reply = lines.close(*self._told(lines, relay, reply, complete=finished))
             finally:
                 own.calls.close()

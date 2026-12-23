@@ -8,6 +8,7 @@ import threading
 import time
 from contextlib import nullcontext
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -22,7 +23,14 @@ from jarvis.operations import Heard, Request
 from jarvis_host import enginelink, toolprogram
 from jarvis_host.cli import doctor
 from jarvis_host.web.proxy import EgressProxy
-from jarvis_host.webchat import engine, engine_network, engine_sandbox, engine_shut, toolhost
+from jarvis_host.webchat import (
+    engine,
+    engine_network,
+    engine_sandbox,
+    engine_scope,
+    engine_shut,
+    toolhost,
+)
 from jarvis_host.webchat.engine_chat import chat_data, kept_summary, kept_turn
 from jarvis_host.webchat.engine_model import Call, ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import NAME, CommandNetwork
@@ -39,6 +47,8 @@ from jarvis_host.webchat.workspaces import WorkspaceError
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
+
+    from jarvis_host.webchat.proof import Proof
 
 
 # What a sandbox may see
@@ -673,3 +683,37 @@ def test_doctor_says_whom_the_engine_answers_and_whether_it_can(tmp_path: Path) 
     assert not ok
     assert "all accounts but 1" in what
     assert "host-rs/Cargo.toml" in fix
+
+
+@pytest.mark.parametrize(
+    ("name", "target", "site_only", "beyond"),
+    [
+        ("artifact_create", "", "yes", True),
+        ("write_file", "artifacts/notes/extra.md", "yes", True),
+        ("write_file", "/workspace/./artifacts/extra.md", "yes", True),
+        ("write_file", "artifacts/notes/extra.md", "", False),
+        ("write_file", "artifacts/../shop/index.html", "yes", False),
+        ("write_file", "shop/artifacts/index.html", "yes", False),
+        ("run_command", "npm run build", "yes", False),
+    ],
+)
+def test_only_a_refused_artifact_beside_a_site_leaves_the_site_finished(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    target: str,
+    site_only: str,
+    *,
+    beyond: bool,
+) -> None:
+    def check(proof: Proof, *_: object) -> Callable[[Request], str]:
+        return lambda _request: proof.task.update(site_only=site_only) or "CHANGE"
+
+    monkeypatch.setattr(engine_scope.taskcheck, "task_check", check)
+    calls = cast("OwnCalls", cast("object", SimpleNamespace(model=None, turn=None)))
+    request = Request(foreign=False)
+    limits = engine_scope.RequestLimits(tmp_path, "", "a" * 32, request, [], calls, tmp_path)
+    failed = {"name": name, "target": target}
+    assert not limits.beyond_a_site(failed)  # nothing was asked yet
+    limits.scope()
+    assert limits.beyond_a_site(failed) is beyond

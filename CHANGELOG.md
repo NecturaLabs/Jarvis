@@ -1302,6 +1302,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The Rust engine reads a file again after somebody else changed it, and after a restart in the middle of a request.
   It took the second read for a repeated one, so Jarvis could not change the file.
 - The Rust engine no longer loads the first part of a guide a second time when the model asks for it by number.
+- What you ruled out in a request to Jarvis Web ("change nothing", "run no commands") stays ruled out when you add
+  words.
+- A site in Jarvis Web is handed over although Jarvis also tried to save a separate artifact you had not asked for.
+  That artifact is refused, and on the Rust engine the refusal counted as unfinished work.
 - A request that the model server turns down ends at once. On the Rust engine it was sent again for over two minutes.
 - A long request in which you write `<heard>` yourself keeps your words as yours when the Rust engine sums it up.
   That now also holds for a request that was heard in PC audio and that you took over.

@@ -10,6 +10,7 @@ words for it and nothing else.
 from __future__ import annotations
 
 import logging
+import os.path
 import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
@@ -164,6 +165,17 @@ class RequestLimits:
                 return label, dict(proof.task)
         except ModelCancelledError:
             return "READ", {}
+
+    def beyond_a_site(self, action: Mapping[str, object]) -> bool:
+        """Whether an action was a separate artifact, where the user asked for a site alone.
+
+        It was refused, and the site is no less finished without it.
+        """
+        if self._proof is None or self._proof.task.get("site_only") != "yes":
+            return False
+        target = str(action.get("target", "")).removeprefix(f"{WORKSPACE}/")
+        inside = os.path.normpath(target).split("/")[0] == "artifacts"
+        return inside or str(action.get("name", "")).startswith("artifact_")
 
     def steered(self) -> None:
         """The user added words, so the next question is about all of them. Never waits."""
