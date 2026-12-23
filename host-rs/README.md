@@ -55,6 +55,7 @@ Holds Jarvis Web's address in front of the Python server
 | `api/shared.rs`, `pages/` | Artifacts as visitors see them, their sign-in for that alone, and Markdown as safe HTML |
 | `accounts/src/access.rs`, `usage.rs`, `words.rs` | Who may enter, their sign-ins and sessions, and what each account used of its tier, for `jarvisctl webchat` too |
 | `web/src/start.rs` | `jarvis-web serve`: this program first, with the Python server behind it for what only that one does |
+| `web/src/toolhost/` | `jarvis-web tools`: runs a request's tools in a sandbox for this server. So far it says what the model is told and which tools it has, as `webchat/toolhost.py` does, which still runs them |
 | `web/src/sweep.rs` | What `jarvis-web serve` tidies up every six hours: recordings that nobody sent, old logs, and chats that were quiet for a week, which it compresses |
 | `serving/src/options.rs`, `told.rs` | What a site is served with: the options, the settings, the credentials and the rules of the page, which Python tells the program when Python is first |
 | `serving/src/certificate.rs` | The certificate the server makes for itself, kept while it is good for the site's name |
@@ -342,6 +343,7 @@ answers `-p` with it (`ctl/src/ask.rs`).
 |---|---|
 | `agent/src/setup.rs` | What a front works with in a mode: its settings, limits, tools, and where they may read and write |
 | `agent/src/prompt.rs`, `said.rs` | The system prompt, from `contracts/prompts/` and `contracts/prompt.json`, the same bytes as Python's |
+| `agent/src/webprompt.rs` | The same for Jarvis Web, whose user is somebody at a browser |
 | `agent/src/notes.rs` | What follows it and may change with each request: the day, the voice, the style, the user's details and their notes |
 | `agent/src/limits.rs`, `mode.rs` | What a request may use, and the settings as coding mode has them |
 | `agent/src/start.rs`, `room.rs` | What the engine is given for a request, and how much of the window the conversation may take |

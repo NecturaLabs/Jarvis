@@ -18,8 +18,10 @@ macro_rules! prompts {
     };
 }
 
-const TEMPLATES: [(&str, &str); 7] =
-    prompts!("core" "voice" "chat" "coding" "chat-concise" "chat-normal" "chat-verbose");
+const TEMPLATES: [(&str, &str); 10] = prompts!(
+    "core" "voice" "chat" "coding" "chat-concise" "chat-normal" "chat-verbose"
+    "core-web" "chat-web" "coding-web"
+);
 /// How many words a token of a reply holds, cautiously counted.
 const TOKENS_IN_A_WORD: u64 = 2;
 
@@ -40,18 +42,18 @@ pub struct Asks<'a> {
     pub version: &'a str,
 }
 
-fn told(name: &str) -> &'static str {
+pub(crate) fn told(name: &str) -> &'static str {
     let found = TEMPLATES.iter().find(|(known, _)| *known == name);
     found.map_or("", |(_, text)| text)
 }
 
-fn text<'a>(section: &'a Value, name: &str) -> &'a str {
+pub(crate) fn text<'a>(section: &'a Value, name: &str) -> &'a str {
     section[name].as_str().unwrap_or_default()
 }
 
 /// Without the lines whose tools are not offered. One that begins `- [[tool,other]] ` stands, without
 /// that mark, while all of these are; the lines indented below it go with it.
-fn offered_lines(template: &str, offered: &BTreeSet<&str>) -> String {
+pub(crate) fn offered_lines(template: &str, offered: &BTreeSet<&str>) -> String {
     let mut lines = Vec::new();
     let mut is_dropped = false;
     for line in template.split('\n') {
@@ -164,7 +166,7 @@ fn persona(persona: &Value) -> String {
 
 /// How to write a number of four or more digits. A voice would read what stands between two groups as
 /// the end of a number, unless it is a comma.
-fn numbers(separator: &str, channel: Channel) -> String {
+pub(crate) fn numbers(separator: &str, channel: Channel) -> String {
     let said = &SAID.numbers;
     let is_misread = channel == Channel::Voice && matches!(separator, " " | "'");
     let mark = said.marks.get(separator).filter(|_| !is_misread);
@@ -334,7 +336,7 @@ impl Asks<'_> {
 }
 
 /// How many words that many tokens hold, in tens. Half a ten goes to the even one.
-fn tens(tokens: u64) -> u64 {
+pub(crate) fn tens(tokens: u64) -> u64 {
     let (tens, rest) = (
         tokens / (10 * TOKENS_IN_A_WORD),
         tokens % (10 * TOKENS_IN_A_WORD),

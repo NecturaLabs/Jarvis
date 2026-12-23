@@ -38,7 +38,7 @@ struct AlwaysOn {
 }
 
 /// What the plugins give: the guides to list, why any was left out, and what is always on.
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 pub struct Loaded {
     #[serde(rename = "guides")]
     pub(crate) listed: Vec<Guide>,

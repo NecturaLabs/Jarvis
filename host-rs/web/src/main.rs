@@ -6,6 +6,8 @@
 //!
 //! `jarvis-web serve` is the other way round (`start`): this program reads what the site needs, and
 //! starts the Python server for those questions.
+//!
+//! `jarvis-web tools` runs a request's tools for this server, in a sandbox (`toolhost`).
 
 mod api;
 mod door;
@@ -29,6 +31,7 @@ mod streams;
 mod sweep;
 mod tls;
 mod told;
+mod toolhost;
 mod words;
 mod workspace;
 
@@ -54,6 +57,14 @@ const LAST_REPLIES: Duration = Duration::from_secs(2);
 const THREADS: usize = 4;
 
 fn main() -> ExitCode {
+    if std::env::args_os().skip(1).eq(["tools"]) {
+        jarvis_program::quiet_panics("web-tools");
+        return toolhost::serve();
+    }
+    // What the tools have this program do in a process of its own.
+    if let Some(done) = jarvis_toolbox::helped() {
+        return done;
+    }
     let (version, sources) = (env!("CARGO_PKG_VERSION"), env!("JARVIS_SOURCES"));
     if let Some(done) = jarvis_program::begin("jarvis-web", version, link::PROTOCOL, sources) {
         return done;

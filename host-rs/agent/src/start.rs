@@ -115,8 +115,8 @@ impl Setup {
             notes::day(today),
             notes::voice(&self.values["audio"]),
             notes::style(&state.join("persona.json")),
-            notes::details(&self.values["owner"]),
-            notes::remembered(&state.join("notes.json")),
+            notes::details(&self.values["owner"], "owner"),
+            notes::remembered(&state.join("notes.json"), "owner"),
         ];
         self.prompt.clone() + &said.concat()
     }

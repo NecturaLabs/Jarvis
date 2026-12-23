@@ -21,6 +21,8 @@ use crate::{
 
 /// The name of the host's folders. The terminal client has its own.
 pub(crate) const APP: &str = "jarvis-host";
+/// That of an account of Jarvis Web, in the folders of its profile.
+const WEB: &str = "jarvis";
 
 /// The folders and programs that units and profiles name. Every path is text, for that is all a
 /// unit can hold.
@@ -52,18 +54,30 @@ pub struct Place {
     pub save_wait: Duration,
     /// How long a restarted model server may take to answer.
     pub server_wait: Duration,
+    /// The name of Jarvis's folders in the user's.
+    app: &'static str,
     pub(crate) folders: Folders,
 }
 
 impl Place {
     /// The place of the user with these folders. `None` when a path is no text.
     pub fn new(folders: &Folders, sandbox: bool, python: &Path) -> Option<Self> {
+        Self::of(APP, folders, sandbox, python)
+    }
+
+    /// The place of an account of Jarvis Web, whose profile has these folders. No Python of a checkout
+    /// belongs to it.
+    pub fn of_web(folders: &Folders) -> Option<Self> {
+        Self::of(WEB, folders, false, Path::new(""))
+    }
+
+    fn of(app: &'static str, folders: &Folders, sandbox: bool, python: &Path) -> Option<Self> {
         let text = |path: &Path| path.to_str().map(pure);
         let config_home = text(&folders.config)?;
         let state_home = text(&folders.state)?;
         let own = |home: &str| match sandbox {
-            true => pure(&format!("{home}/{APP}/{SANDBOX}")),
-            false => pure(&format!("{home}/{APP}")),
+            true => pure(&format!("{home}/{app}/{SANDBOX}")),
+            false => pure(&format!("{home}/{app}")),
         };
         Some(Self {
             config: own(&config_home),
@@ -80,6 +94,7 @@ impl Place {
             mode_wait: Duration::from_secs(CONTRACT.mode_lock_s),
             save_wait: Duration::from_secs(5),
             server_wait: Duration::from_secs(CONTRACT.server_ready_s),
+            app,
             folders: folders.clone(),
         })
     }
@@ -108,12 +123,12 @@ impl Place {
 
     /// The first profile's folder for what Jarvis keeps. The second one uses its Spotify login.
     pub fn live_state(&self) -> String {
-        format!("{}/{APP}", self.state_home)
+        format!("{}/{}", self.state_home, self.app)
     }
 
     /// The first profile's folder for settings, which holds the second one's.
     pub fn live_config(&self) -> String {
-        format!("{}/{APP}", self.config_home)
+        format!("{}/{}", self.config_home, self.app)
     }
 
     pub fn home(&self) -> &Path {

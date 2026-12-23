@@ -14,7 +14,7 @@ type Object = Map<String, Value>;
 const EFFORTS: [&str; 4] = CHOICES.at("effort").names();
 const USUAL_EFFORT: &str = "high";
 /// What one long run has instead of the chat's own, where that is as it ships.
-const OF_A_LONG_RUN: [&str; 6] = [
+pub const OF_A_LONG_RUN: [&str; 6] = [
     "max_steps",
     "max_tool_calls",
     "max_seconds",
@@ -68,13 +68,13 @@ pub struct Limits {
 }
 
 /// What a key is when no file names it.
-fn shipped(key: &str) -> Value {
+pub fn shipped(key: &str) -> Value {
     let node = DEFINITION.settings.at(key);
     node.and_then(|node| node.default.clone())
         .unwrap_or_default()
 }
 
-fn is_budget(name: &str, value: &Value) -> bool {
+pub fn is_budget(name: &str, value: &Value) -> bool {
     if name == "auto_compact_percent" {
         return value.as_u64().is_some_and(|it| (1..=100).contains(&it));
     }

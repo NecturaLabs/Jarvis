@@ -58,8 +58,17 @@ pub fn style(file: &Path) -> String {
     note
 }
 
-/// The details in `[owner]`.
-pub fn details(owner: &Value) -> String {
+/// The same for Jarvis Web, where it is for written replies alone.
+pub fn style_for_web(file: &Path) -> String {
+    let kept = jarvis_tools_memory::style(file).style;
+    if kept.is_empty() {
+        return kept;
+    }
+    fill(&SAID.notes["style_web"], &[("style", &kept)])
+}
+
+/// The details in `[owner]`, of the `person` that Jarvis talks to.
+pub fn details(owner: &Value, person: &str) -> String {
     let told = |name: &&str| {
         let value = owner[*name].as_str().filter(|value| !value.is_empty())?;
         Some(format!("{name}: {value}"))
@@ -68,12 +77,12 @@ pub fn details(owner: &Value) -> String {
     if listed.is_empty() {
         return String::new();
     }
-    let with = [("person", "owner"), ("listed", &*listed.join("; "))];
+    let with = [("person", person), ("listed", &*listed.join("; "))];
     fill(&SAID.notes["details"], &with)
 }
 
-/// The notes kept in `file`, each with the number it is removed by.
-pub fn remembered(file: &Path) -> String {
+/// The notes of the `person` kept in `file`, each with the number it is removed by.
+pub fn remembered(file: &Path, person: &str) -> String {
     let notes = notes::marked(file);
     if notes.is_empty() {
         return String::new();
@@ -88,7 +97,7 @@ pub fn remembered(file: &Path) -> String {
         format!("{}. {mark}{note}", at + 1)
     };
     let listed: Vec<_> = notes.iter().enumerate().map(line).collect();
-    let with = [("person", "owner"), ("listed", &*listed.join("\n"))];
+    let with = [("person", person), ("listed", &*listed.join("\n"))];
     let note = fill(&said["remembered"], &with);
     if notes.iter().any(|(_, heard)| *heard) {
         return format!("{note}\n{}", said["heard_caution"]);

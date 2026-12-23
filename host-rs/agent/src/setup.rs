@@ -29,7 +29,7 @@ pub struct Setup {
 }
 
 /// Says what `[boundaries.classes]` names that is no tool, or none that can be switched off.
-fn classes(settings: &Map<String, Value>, there: &There) -> Result<(), String> {
+pub fn classes(settings: &Map<String, Value>, there: &There) -> Result<(), String> {
     let refused = |name: &str, names: &[String]| {
         let wrong = (!names.is_empty()).then(|| said_of(name, &[("names", names.join(", "))]));
         wrong.map_or(Ok(()), Err)

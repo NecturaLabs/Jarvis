@@ -16,7 +16,7 @@ mod lookups;
 mod made;
 mod reads;
 mod resumed;
-mod start;
+pub mod start;
 mod steps;
 mod videos;
 

@@ -28,6 +28,7 @@ hyper = { version = "=1.13.1", features = ["client", "http1"] }
 hyper-util = { version = "=0.1.22", features = ["tokio"] }
 idna = "=1.1.0"
 jarvis-accounts = { path = "../accounts" }
+jarvis-agent = { path = "../agent" }
 jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-filter = { path = "../filter" }
 jarvis-gate = { path = "../gate" }
@@ -44,9 +45,12 @@ jarvis-records = { path = "../records" }
 jarvis-reports = { path = "../reports" }
 jarvis-secrets = { path = "../../cli-rs/secrets" }
 jarvis-serving = { path = "../serving" }
+jarvis-services = { path = "../services" }
 jarvis-settings = { path = "../settings" }
 jarvis-speech = { path = "../speech" }
 jarvis-system = { path = "../system" }
+jarvis-toolbox = { path = "../toolbox" }
+jarvis-tools-guides = { path = "../tools-guides" }
 jarvis-tools-memory = { path = "../tools-memory" }
 jarvis-tools-pc = { path = "../tools-pc" }
 jarvis-tools-processes = { path = "../tools-processes" }

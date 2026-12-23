@@ -100,8 +100,9 @@ fn desktop(own: Vec<Guide>, plugins: &[Guide]) -> Vec<Guide> {
     guides
 }
 
-/// The guides of a desktop, for its system prompt.
+/// The guides of one kind of Jarvis, for its system prompt.
 pub struct Library {
+    is_web: bool,
     guides: Vec<Guide>,
     plugins: plugins::Loaded,
     omarchy: Vec<omarchy::Guide>,
@@ -122,10 +123,21 @@ impl Library {
     pub fn of_desktop(own: &Path, plugins: &Path, settings: Value) -> Option<Self> {
         let plugins = plugins::load(&from(settings)?, plugins);
         Some(Self {
+            is_web: false,
             guides: desktop(own::read(own).0, &plugins.listed),
             plugins,
             omarchy: omarchy::installed(&omarchy::Place::of_system()).guides,
         })
+    }
+
+    /// Those of Jarvis Web, which has none but Jarvis's own.
+    pub fn of_web() -> Self {
+        Self {
+            is_web: true,
+            guides: shipped::web(),
+            plugins: plugins::Loaded::default(),
+            omarchy: Vec::new(),
+        }
     }
 
     /// A guide as `read_skill` takes it, when the model `has` every tool that it needs.
@@ -142,7 +154,7 @@ impl Library {
         let listed = prompt::section(&prompt::Args {
             guides: self.guides.iter().map(prompt::Listed::of).collect(),
             omarchy: self.omarchy.clone(),
-            web: false,
+            web: self.is_web,
             channel: of.channel.to_owned(),
             coding: of.coding,
             offered: Some(of.offered),

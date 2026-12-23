@@ -11,9 +11,11 @@ pub static SAID: LazyLock<Said> = LazyLock::new(|| {
         .expect("the contracts are JSON of this form")
 });
 
-/// The parts of the contract that a program on the PC says. The others are Jarvis Web's.
+/// The parts of the contract that Rust says.
 #[derive(Deserialize)]
 pub struct Said {
+    /// Who writes in a browser chat.
+    pub audience: Words,
     pub abilities: Abilities,
     pub pictures: Words,
     pub hearing: Words,
@@ -64,6 +66,14 @@ pub struct Persona {
     pub traits: String,
     pub address: String,
     pub last: String,
+    /// In a browser chat, whose user writes the personality.
+    pub described: String,
+    pub earlier: String,
+    /// The personality as it ships, there and on a PC.
+    pub web: String,
+    pub desktop: String,
+    /// The one trait that names whom it is loyal to.
+    pub loyalty: Words,
 }
 
 #[derive(Deserialize)]

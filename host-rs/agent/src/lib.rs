@@ -21,3 +21,4 @@ pub mod setup;
 pub mod start;
 pub mod tool;
 pub mod turn;
+pub mod webprompt;
