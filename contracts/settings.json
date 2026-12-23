@@ -390,6 +390,7 @@
     }},
     "tools": {"type": "section", "called": "ToolsConfig", "keys": {
       "web": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side runs the web, weather and time tools."},
+      "web_answers": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side chooses and words what is told of web results, pages and Reddit. Needs `web = \"rust\"`."},
       "spotify": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side runs the Spotify operations."},
       "media": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side downloads and watches videos."},
       "pc": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side lists, reads, searches and writes your files."},
