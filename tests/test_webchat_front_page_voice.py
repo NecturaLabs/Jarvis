@@ -354,6 +354,21 @@ def _socket(pair: Pair, path: str, who: str = "tester") -> WebSocket:
     return WebSocket(origin, path, {"Origin": origin, "Cookie": cookie})
 
 
+def _next_socket(pair: Pair, path: str) -> WebSocket:
+    """Open one after another ended, whose place is free only once the models have stopped."""
+    opened: list[WebSocket] = []
+
+    def is_let_in() -> bool:
+        opened[:] = [_socket(pair, path)]
+        if opened[0].status != 429:
+            return True
+        with opened[0]:
+            return False
+
+    assert wait_until(is_let_in, 5)
+    return opened[0]
+
+
 def _without_clips(told: list[object], clips: list[str]) -> list[object]:
     for said in told:
         if isinstance(said, dict) and said.get("clip"):
@@ -446,7 +461,7 @@ def test_a_broken_message_ends_it_and_a_failed_recording_is_told(
     ):
         ends: list[object] = []
         for pair in pairs:
-            with _socket(pair, path) as ws:
+            with _next_socket(pair, path) as ws:
                 ws.receive()
                 ws.send_text(sent) if isinstance(sent, str) else ws.raw(sent)
                 ends.append(cast("CloseConnection", ws.next()).code)
@@ -459,7 +474,7 @@ def test_a_broken_message_ends_it_and_a_failed_recording_is_told(
     for pair in pairs:
         pair.models.transcribe = fails
         pair.models.live_words = lambda _samples: None
-        with _socket(pair, path) as ws:
+        with _next_socket(pair, path) as ws:
             ws.receive()
             if path == WAKE_LISTEN:
                 act_out(ws, BEGIN)
