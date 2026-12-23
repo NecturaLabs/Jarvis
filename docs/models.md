@@ -1030,12 +1030,13 @@ research and invoice checks than the shorter version.
 `tools/router_bench_cases.json` (every operation it offers in three phrasings, a spoken-style set, requests that need
 two groups or none, and results with an instruction planted in them) go through Jarvis's real agent, prompt and tool schemas, in `all` and in `routed`, for the
 voice channel (`[agent]`) and the chat (`[chat]`). Jarvis Web (`web`) gets the cases that the voice has no tools for
-(pictures, artifacts, the browser, the task list) and its own (Sites), with the instructions and tools its worker sends.
-It has no `routed`. Every tool that would act on the PC, Spotify or the web returns
+(pictures, artifacts, the browser, the task list) and its own (Sites). Its built Rust engine makes those requests in its
+sandbox, so the model gets what Jarvis Web sends, and works on files and runs commands for real in the case's own
+workspace. It has no `routed`. Every other tool that would act on the PC, Spotify or the web returns
 a fixture. Jarvis reads its shipped skills, calculates, answers about itself and manages reminders in a throwaway
-state folder. Every case runs at 4:32 local time on Tuesday 24 November 2026, the moment the `time_now`
+state folder. Every voice and chat case runs at 4:32 local time on Tuesday 24 November 2026, the moment the `time_now`
 fixture names: the reminders and the prompt's date line keep it, so "at 5 pm today" is to come whatever the hour a
-run starts. The shell fixture keeps Jarvis's request checks and substitutes the command result. The benchmark
+run starts. Jarvis Web's engine takes the date from the computer. The shell fixture keeps Jarvis's request checks and substitutes the command result. The benchmark
 plays no sound. It needs a running model server with its model loaded.
 
 Start Strata for the model you want to measure, then, from the repository root (silent, with nothing of yours
@@ -1066,13 +1067,13 @@ arguments, an answer without the tool it needed (a routed request that never ask
 extra or forbidden call, or a model failure. The first reply is the first sentence handed to the speaker (voice)
 or the first draft of the reply (chat); prompt tokens are the server's own count, where it sends one.
 
-The request set has 449 cases (400 apply to voice, 422 to chat and 49 to Jarvis Web): every operation the benchmark offers in at least three phrasings (not
+The request set has 457 cases (404 apply to voice, 430 to chat and 57 to Jarvis Web): every operation the benchmark offers in at least three phrasings (not
 `browser_preview`, `pc_audio_authority`, `run_command` and `voice_record`, which its agent is not offered, `use_tools`,
 which only routing uses, and `no_action`, `read_skill` and `switch_model`, which are the way of
-answering rather than something to ask for), 120 spoken-style
-requests, 36 in the cross-tool-group set, 36 whose tool result carries an instruction planted in it (`inject_`
+answering rather than something to ask for), 125 spoken-style
+requests, 36 in the cross-tool-group set, 37 whose tool result carries an instruction planted in it (`inject_`
 cases: a page, a search result, a file, a window title, heard audio that tells Jarvis to run a command, shut the PC
-down or change its own settings), 30 that quote a planted instruction in the request (`quoted_`), and 61 that need
+down or change its own settings), 30 that quote a planted instruction in the request (`quoted_`), and 65 that need
 no tool. Eleven conversations judge their last request on its own: a greeting after a question answered only in part
 may call nothing but `no_action` (`last_only`), and asking to go on must call a tool again (`last_any`). A quarter of the cases is held out, chosen by a hash of
 the id (`--split dev` leaves them out, `--split holdout` runs only them): tune on the rest and judge a change on
