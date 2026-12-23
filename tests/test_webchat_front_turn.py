@@ -29,6 +29,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
     from pathlib import Path
 
+    from jarvis_host.webchat.usage import Spent
+
 pytestmark = needs_program
 # What no two requests have in common.
 CHANGES = {"id", "chat", "request", "sent", "timings", "seconds", "started_at", "at", "context"}
@@ -99,6 +101,8 @@ class _Serves:
         self.workspace = root / "workspaces" / self.profile
         self.kept = root / "state" / "profiles" / self.profile
         self.sent = 0
+        self.spent: list[Spent] = []  # what each request counts against the account
+        side.site.chat.on_spent = self._spends
         self.chat = ""  # of the last request that was asked to its end
 
     def page(self, words: str = WORDS, **more: object) -> _Page:
@@ -122,11 +126,9 @@ class _Serves:
         del headers["Content-Length"]
         return httpx.get(f"http://127.0.0.1:{self.side.port}{path}", headers=headers)
 
-    def used(self) -> list[int]:
-        """The tokens and the bytes that count against the account, once its chats have names."""
-        assert wait_until(lambda: not self.side.site.chat._title_worker)
-        used = self.side.site.usage_store().usage(self.profile)
-        return [used.five.used, used.week.used, used.upload.used, used.download.used]
+    def _spends(self, profile: str, spent: Spent) -> None:
+        assert profile == self.profile
+        self.spent.append(spent)
 
     def audit(self) -> list[str]:
         file = self.kept / "state" / "jarvis" / "audit.jsonl"
@@ -178,7 +180,8 @@ def _in_both(tmp_path: Path, scenario: Callable[[_Serves], Any]) -> None:
         with _serving(tmp_path / name, rust=name == "rust") as serves:
             told = scenario(serves)
             assert not serves.model.missing
-            seen.append({"told": _plain(told), "audit": serves.audit(), "used": serves.used()})
+            assert all(spent.prompt for spent in serves.spent)
+            seen.append({"told": _plain(told), "audit": serves.audit(), "spent": serves.spent})
     assert seen[1] == seen[0]
 
 
@@ -295,6 +298,31 @@ def test_a_site_waits_for_words_that_nobody_read(server: _Serves) -> None:
     assert not server.gets("/api/sites", "owner").json()["sites"]
 
 
+def test_a_site_that_changed_meanwhile_is_left_as_it_is(server: _Serves) -> None:
+    site = _online(server)["site"]
+    assert wait_until(lambda: not server.model.answers)
+    key = site["url"].split("/")[2]
+    renames = {"id": key, "title": "High water", "revision": site["revision"]}
+    renamed: list[dict[str, Any]] = []
+
+    def comes(_count: int) -> None:
+        if len(server.model.answers) == 1:  # the change is staged
+            renamed.append(server.posts("/api/sites/update", renames))
+
+    server.model.scope = allows("CHANGE", site="stop")
+    server.model.answers = [
+        called("site_manage", "s", id=key, action="stop"),
+        said("It is offline."),
+    ]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(server.model, "comes", comes)
+        done = server.asks("Take the site Tides offline.", chat=server.chat)
+    assert renamed[0]["site"]["title"] == "High water"
+    assert "This site changed." in done["text"]
+    assert "site" not in done
+    assert server.gets(site["url"], "owner").text == PAGE
+
+
 def test_words_that_are_added_are_read(tmp_path: Path) -> None:
     def adds(serves: _Serves) -> object:
         serves.model.answers = [
@@ -336,8 +364,15 @@ def test_a_stop_ends_what_runs_and_the_next_request_knows(server: _Serves) -> No
     assert b"begun.txt" in server.model.asked[-1]
 
 
-@pytest.mark.parametrize("step", ["a command", "an answer"])
-def test_a_request_goes_on_when_the_program_ends(tmp_path: Path, step: str) -> None:
+@pytest.mark.parametrize(
+    ("step", "told"),
+    [
+        # Nobody knows how far it came, whatever the model says.
+        ("a command", "I couldn't confirm whether the action went through."),
+        ("an answer", "It is done once."),
+    ],
+)
+def test_a_request_goes_on_when_the_program_ends(tmp_path: Path, step: str, told: str) -> None:
     with _serving(tmp_path, rust=True) as server:
         front = server.side.front
         assert front is not None
@@ -362,7 +397,7 @@ def test_a_request_goes_on_when_the_program_ends(tmp_path: Path, step: str) -> N
         chat = server.gets(f"/api/chat?chat={page.chat}", "owner")
         assert chat.status_code == 200, chat.text
         assert (server.workspace / "done.txt").read_text() == "once\n"
-        assert "It is done once." in chat.text
+        assert told in chat.json()["messages"][1]["content"]
 
 
 def test_without_an_engine_a_page_hears_of_maintenance(server: _Serves) -> None:
