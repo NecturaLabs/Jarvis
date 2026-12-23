@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 MIN_VALUE = 4
 RUN_WORDS = 4  # a value of this many words or more is also looked for in runs of this many
 MAX_KEPT = 200_000  # characters of outside text a request keeps to compare with, the newest
+MAX_HEARD = 1_000_000  # the same on the user's own PC: about 50 full reads, 140 ms a comparison
 # Letters a word may run on past what it shares with another and still be that word ("shut" and
 # "shuts", "delete" and "deleting"); "down" and "download" are two words.
 ENDING = 3
@@ -98,6 +99,22 @@ def taken_from(value: str, owner: str, outside: Iterable[tuple[str, str]]) -> st
             if part in text:
                 return origin
     return ""
+
+
+def named(value: str, owner: str, *, path: bool = False) -> bool:
+    """Whether the owner's words name `value`, when outside text can no longer be compared.
+
+    A path is named whole or by its last part, an address only whole, and any other text by half its
+    words (`owned`). One too short to compare (`MIN_VALUE`) is nobody's to refuse.
+    """
+    if not path and not _SCHEME.search(value) and owned(value, owner):
+        return True
+    said = plain(owner)
+    last = next((plain(p) for p in reversed(_SEPARATORS.split(value)) if p.strip()), "")
+    parts = [
+        part for part in (plain(value), last if path else "") if len(part.strip()) >= MIN_VALUE
+    ]
+    return not parts or any(part in said for part in parts)
 
 
 def words_of(value: str) -> list[str]:
@@ -262,6 +279,19 @@ def printed_paths(tool: str, text: str) -> set[str]:
             if len(name := plain(part).strip()) >= MIN_VALUE:
                 found.add(name)
     return found
+
+
+def unprinted(tool: str, text: str) -> str:
+    """Return the text of a listing besides the paths `printed_paths` reads from it."""
+    if tool == "artifact_list":
+        return "\n".join(line for line in text.split("\n") if not _ARTIFACT.fullmatch(line))
+    kept: list[str] = []
+    for line in text.split("\n")[1:]:
+        if tool == "list_dir":
+            kept.append("" if line.startswith("- ") else line)
+        elif match := _LINE.match(line):
+            kept.append(line[match.end() :])
+    return "\n".join(kept)
 
 
 def read_path(path: object) -> set[str]:

@@ -1369,6 +1369,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Jarvis cannot stop the service of Jarvis Web on this PC any more, as it could not stop its voice service, its model
   server and its speech models before.
+- When the saved reminders cannot be read, Jarvis says so and what to do. It said that there were none.
+- A scheduled request runs once, even when it is given out twice or the clock is set back meanwhile. When Jarvis cannot
+  tell whether a reminder or a request was done, it says so once, also after a crash or a power cut.
+- A reminder that waits for your dictation or meeting to end is no longer lost when Jarvis restarts meanwhile, nor is one
+  that comes at the same time as others when Jarvis is stopped or paused. Of a scheduled request that a pause cuts off,
+  Jarvis says after the pause that it may not have been done.
+- A reminder that is more than six hours late is said once to be perhaps missed. When the saved reminders were damaged,
+  Jarvis says once that they are lost, and keeps a copy of the file.
+- Reminders come again as soon as you have made their file private, as Jarvis asks. A restart was needed.
+- Repeating reminders and requests come again at once after the PC's clock was ahead and is set right. A clock that is
+  wrong for a moment brings none back and loses none.
+- When the PC was off or asleep for several times of a repeating reminder or request, the latest of them counts.
 - The first request in Jarvis Web after a start no longer reads every file of Jarvis's Python packages to find the
   compiled ones. On a busy disk that took more than half a minute.
 - Jarvis Web can change and delete your Markdown and code artifacts again. On the Rust engine it was always told to
@@ -2197,6 +2209,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Security
 
+- After Jarvis read a file, a listing or a page, a change to a file that you did not name is compared with everything it
+  read, also the lines of a search and the text of files it listed or opened. The files of one project in Jarvis's own
+  folder may name one another. In a request that read more than 1,000,000 characters, only what you named is changed. When
+  Jarvis refuses, name the file in full, with its ending
+  ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md), amended).
 - A key with a control character inside is masked. The character hid the key from the mask and was then left out, so
   the whole key was shown. The password in an address without a user name (`redis://:password@host`) and a quoted
   password of several words are masked to their end, too. A login that a long line of the log was cut in is masked

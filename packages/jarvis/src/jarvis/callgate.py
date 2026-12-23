@@ -15,6 +15,7 @@ from jarvis import paths, wording
 from jarvis.failures import MAX_AUDIT_TEXT, audit_args, failure
 from jarvis.grounding import (
     listed,
+    named,
     owned,
     owns_effect,
     repeats,
@@ -154,7 +155,7 @@ def _schedule_refused(origin: str) -> Result:
     )
 
 
-def _came_from(origin: str, *, target: bool, web: bool = False) -> Result:
+def _came_from(origin: str, *, target: bool, web: bool = False, path: bool = False) -> Result:
     """Return the refusal of a call that outside text of `origin` steered (ADR 0042).
 
     With `target` what the call acts on was in that text; else it is an effect (power, a volume
@@ -173,11 +174,13 @@ def _came_from(origin: str, *, target: bool, web: bool = False) -> Result:
         wording.line(
             wording.REFUSED,
             f"{what} came from {source} this request read, not from the owner's own words",
-            "Say that, and that the owner can say it themselves if they want it.",
+            "Say that, and that the owner can say it themselves if they want it"
+            + (", with the file's name in full, with its ending." if path else "."),
         ),
         ok=False,
         source=origin,
-        spoken=f"That came from {source}, not from you; say it yourself if you want it.",
+        spoken=f"That came from {source}, not from you; say it yourself if you want it"
+        + (", with the file's full name." if path else "."),
     )
 
 
@@ -394,19 +397,25 @@ class CallGate:
             value = args.get(key)
             if not isinstance(value, str):
                 continue
-            # A path a listing printed is not refused by the listing's own text, only by the rest.
+            # A path a listing printed is not refused by the names in it, only by all other text.
             printed = key == PATH_ARG and listed(value, request.printed)
-            heard = [(h.origin, h.text) for h in request.heard_text if not (printed and h.listing)]
+            heard = [
+                (h.origin, h.besides(value) if printed else h.text) for h in request.heard_text
+            ]
             origin = (
                 workspace_source(value, self.web_root, request)
                 if self.web_root and key == PATH_ARG
                 else taken_from(value, owner, heard)
+                # What it no longer keeps may have named it.
+                or self._unknown(key, value, request)
             )
             if origin:
                 self.audit.record(
                     "tool_rejected", op=op.name, reason=NOT_GROUNDED, arg=key, origin=origin
                 )
-                return _came_from(origin, target=True, web=bool(self.web_root))
+                return _came_from(
+                    origin, target=True, web=bool(self.web_root), path=key == PATH_ARG
+                )
         if job:
             return self._job_refused(op, str(args.get("text", "")), request)
         # A call that names no target to compare (power, a volume, a memory's number, a reminder's
@@ -427,6 +436,15 @@ class CallGate:
             self.audit.record("tool_rejected", op=op.name, reason=AFTER_OUTSIDE, origin=origin)
             return _came_from(origin, target=False, web=bool(self.web_root))
         return None
+
+    def _unknown(self, key: str, value: str, request: Request) -> str:
+        """Return where a target may have come from that a request no longer keeps, or "".
+
+        Not in Jarvis Web, which has a rule of its own for its files.
+        """
+        if self.web_root or named(value, request.words, path=key == PATH_ARG):
+            return ""
+        return min(request.lost_sources, default="")
 
     def _job_refused(self, op: Operation, text: str, request: Request) -> Result | None:
         """Refuse a request for later whose words are not the owner's; None when they are.
