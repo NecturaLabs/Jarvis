@@ -102,6 +102,7 @@ impl Turns for Line {
 struct Place {
     folder: Private,
     server: Server,
+    inbox: Inbox,
     stop: watch::Sender<bool>,
 }
 
@@ -174,6 +175,7 @@ impl Place {
         Self {
             folder,
             server,
+            inbox: Inbox::default(),
             stop: watch::Sender::new(false),
         }
     }
@@ -227,7 +229,8 @@ impl Place {
             }
         };
         let turns = Arc::new(line);
-        let works = turn(&self.server, asked, events, turns, self.stop.subscribe());
+        let stop = self.stop.subscribe();
+        let works = turn(&self.server, asked, events, turns, &self.inbox, stop);
         let (end, ()) = timeout(PATIENCE, async { tokio::join!(works, follows) })
             .await
             .unwrap();
@@ -393,7 +396,14 @@ async fn an_engine_that_only_says_it_is_there_ends_with_the_requests_time() {
     let place = Place::new(r#"while :; do say '"type": "alive"'; sleep 0.05; done"#).await;
     let (asked, (events, mut told)) = (place.asked(), mpsc::channel(4));
     let line = Arc::new(Line::default());
-    let mut run = Run::new(&place.server, &asked, events, line, place.stop.subscribe());
+    let mut run = Run::new(
+        &place.server,
+        &asked,
+        events,
+        line,
+        &place.inbox,
+        place.stop.subscribe(),
+    );
     run.limit = Duration::from_millis(300);
     let keeps = async {
         while let Some(event) = told.recv().await {
@@ -440,6 +450,7 @@ async fn a_request_that_nobody_follows_ends() {
         place.asked(),
         events,
         turns,
+        &place.inbox,
         place.stop.subscribe(),
     );
     let end = timeout(PATIENCE, works).await.unwrap();

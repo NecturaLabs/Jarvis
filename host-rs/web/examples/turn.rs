@@ -74,6 +74,7 @@ use engine::{
     usrview::Computer,
 };
 use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
+use runs::inbox::{Inbox, Steer};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -273,7 +274,7 @@ impl Videos for Page {
 type Kept = Arc<Mutex<Option<oneshot::Sender<()>>>>;
 
 /// Does what the other side says until it is gone, which is a stop, too.
-fn hears(line: &Line, kept: &Kept, stop: &watch::Sender<bool>) {
+fn hears(line: &Line, kept: &Kept, inbox: &Inbox, stop: &watch::Sender<bool>) {
     for said in std::io::stdin().lock().lines() {
         let said = said.unwrap_or_default();
         let said: Value = serde_json::from_str(&said).unwrap_or_default();
@@ -288,6 +289,16 @@ fn hears(line: &Line, kept: &Kept, stop: &watch::Sender<bool>) {
             Some("kept") => {
                 let waits = kept.lock().ok().and_then(|mut kept| kept.take());
                 let _ = waits.map(|waits| waits.send(()));
+            }
+            Some("stop") => {
+                stop.send_replace(true); // What it has done until then is still kept.
+            }
+            Some("steer") => {
+                let words = said["text"].as_str().unwrap_or_default();
+                inbox.add(Steer {
+                    id: words.to_owned(),
+                    text: words.to_owned(),
+                });
             }
             Some("watched") => {
                 let answers = WATCHES.lock().ok().and_then(|mut it| it.take());
@@ -470,16 +481,17 @@ async fn main() -> anyhow::Result<()> {
     let (server, asked) = (server(first.server)?, asked(first.asked)?);
     let (line, kept) = (Arc::new(Line::default()), Kept::default());
     let (stop, stopped) = watch::channel(false);
-    let (hears_line, hears_kept) = (line.clone(), kept.clone());
+    let inbox = Arc::new(Inbox::default());
+    let (hears_line, hears_kept, hears_inbox) = (line.clone(), kept.clone(), inbox.clone());
     // It waits for input to the end, so it is no task of the runtime.
-    std::thread::spawn(move || hears(&hears_line, &hears_kept, &stop));
+    std::thread::spawn(move || hears(&hears_line, &hears_kept, &hears_inbox, &stop));
     let (events, mut told) = mpsc::channel(8);
     let tells = tokio::spawn(async move {
         while let Some(event) = told.recv().await {
             tell(event, &kept);
         }
     });
-    let ended = turn(&server, asked, events, line, stopped).await;
+    let ended = turn(&server, asked, events, line, &inbox, stopped).await;
     tells.await?;
     say(&end(ended));
     std::process::exit(0) // The thread that listens never ends by itself.
