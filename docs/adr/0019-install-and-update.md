@@ -43,8 +43,13 @@ The opposite holds as well: what ran before runs again, or the update fails. Wha
 first step that stops a service, because a model server that does not come back after Strata's own update looks
 like one the user turned off. The step for Jarvis tries it again on the new version, and with nothing new for
 Jarvis it is tried once more on its own. If it still does not answer, the update names it and exits 1, never 0 or
-the 75 of an update that was put off. A service that somebody stops or starts between the two steps stays as
-they left it, since getting the Rust programs ready can take an hour.
+the 75 of an update that was put off. Each service is tried by itself: a model server that cannot start does not
+keep the voice service down. A service that ran after Strata's step, whether Strata installed something or not, and
+that somebody stops before the next step, stays off: getting the Rust programs ready can take an hour. One that
+Strata's step could not bring back is tried again, and a stop of it in that time cannot be told apart.
+
+SIGTERM, which systemd sends to the timer's job when it is stopped, does what Ctrl+C does: what was stopped is
+started again, or the update is undone.
 
 Rollback restores the old commit with `git reset --keep`, synchronizes its locked environment,
 and restores generated service files and prior running services. A failed sync of the old

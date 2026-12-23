@@ -5,9 +5,12 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import subprocess
 import threading
+from dataclasses import replace
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import httpx
 import pytest
@@ -15,15 +18,18 @@ import pytest
 from jarvis import config, paths
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
-from jarvis.config import Config, ModelConfig
+from jarvis.config import ChatConfig, Config, ModelConfig
 from jarvis.model import StrataModel
 from jarvis.operations import Registry
-from jarvis_host import services
-from jarvis_host.app import no_action_operation
-from jarvis_host.cli import main
+from jarvis_host import acp, app, services
+from jarvis_host.app import SetupError, no_action_operation
+from jarvis_host.cli import frontends, main
 from jarvis_host.cli import run as cli_run
 from jarvis_host.cli.units import KeptUnit, StrataUnits
 from jarvis_host.strataguard import Keeper, UnitState
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 VOICE, MODEL, SPEECH = services.JARVIS_UNIT, services.STRATA_UNIT, services.SPEECH_UNIT
 TRIED = "378055126592"  # when systemd last checked the unit's conditions
@@ -34,13 +40,17 @@ class _Systemd:
 
     def __init__(self, *running: str) -> None:
         super().__init__()
+        # Before the test puts this in its place.
+        self._run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
         self.running = set(running)
         self.shown = {"LoadState": "loaded", "ActiveState": "inactive", "Result": "success"}
         self.asked: list[tuple[str, ...]] = []
 
-    def __call__(self, args: list[str], **_how: object) -> subprocess.CompletedProcess[str]:
-        """Answer one `systemctl --user` command."""
-        assert args[:2] == ["systemctl", "--user"]
+    def __call__(self, args: list[str], **how: object) -> subprocess.CompletedProcess[str]:
+        """Answer one `systemctl --user` command; another program is run as it is."""
+        if args[0] != "systemctl":  # the Rust engine is asked for its version, say
+            return self._run(args, **how)
+        assert args[1] == "--user"
         self.asked.append(tuple(args[2:]))
         out = ""
         units = [arg for arg in args[2:] if arg.endswith(".service")]
@@ -154,6 +164,8 @@ def test_the_voice_service_starts_only_a_model_server_whose_start_was_skipped(
         clock=lambda: 1.0,
     )
 
+    assert StrataUnits.turned_off() is not starts
+
     keeper.check()
 
     assert (MODEL in systemd.running) is starts
@@ -163,19 +175,24 @@ def test_the_voice_service_starts_only_a_model_server_whose_start_was_skipped(
 # --- what is said ----------------------------------------------------------------------------
 
 
-def _reply(naps: list[float]) -> str:
+def _model(naps: list[float]) -> StrataModel:
+    """Return a client of a model server that is down."""
+
     def refused(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)
 
     moments = iter(range(1000))
-    model = StrataModel(
+    return StrataModel(
         ModelConfig(base_url=Config().model_base_url()),
         "key",
         transport=httpx.MockTransport(refused),
         sleep=naps.append,
         clock=lambda: float(next(moments)),
-        server_off=StrataUnits.turned_off,
     )
+
+
+def _reply(naps: list[float]) -> str:
+    model = replace(_model(naps), server_off=StrataUnits.turned_off)
     agent = Agent(model, Registry([no_action_operation()]), "system", AuditLog(None), {})
     spoken: list[str] = []
     reply = agent.handle("hi", Hooks(speak=spoken.append))
@@ -205,3 +222,95 @@ def test_a_model_server_that_comes_back_by_itself_is_not_called_off(
 
     assert _reply(naps) == "My model isn't answering right now."
     assert naps
+
+
+# --- who is told -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def asked(systemd: _Systemd, monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Return what each Jarvis that is built asks to know whether the model was turned off."""
+    del systemd
+    found: list[object] = []
+
+    def build(_config: Config, **given: object) -> SimpleNamespace:
+        found.append(given.get("model_off"))
+        agent = SimpleNamespace(
+            handle=lambda *_args, **_more: "Done.",
+            memory=SimpleNamespace(adopt=lambda _memory: None),
+        )
+        return SimpleNamespace(agent=agent, todos=None)
+
+    monkeypatch.setattr(frontends, "build", build)
+    return found
+
+
+def test_a_typed_question_asks_whether_the_model_was_turned_off(
+    asked: list[object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO())
+
+    assert main(["-p", "hi"]) == 0
+
+    assert asked == [StrataUnits.turned_off]
+
+
+@pytest.mark.parametrize(
+    ("options", "changed", "built"),
+    [([], False, 1), (["--coding"], False, 1), (["--coding"], True, 2)],
+)
+def test_an_editor_s_conversation_asks_whether_the_model_was_turned_off(
+    asked: list[object],
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+    built: int,
+    *,
+    changed: bool,
+) -> None:
+    """Also once it is built anew because the settings changed."""
+
+    def serve(
+        _source: object, _out: object, make: Callable[[str], acp.AgentSession], **_more: object
+    ) -> int:
+        session = make("s1")
+        if changed:
+            config.save(Config(chat=ChatConfig(max_steps=7)))
+        session.handle("hi", Hooks())
+        return 0
+
+    monkeypatch.setattr(frontends, "_claim_stdio", lambda: (io.StringIO(), io.StringIO()))
+    monkeypatch.setattr(frontends.acp, "serve", serve)
+
+    assert main(["acp", *options]) == 0
+    assert asked == [StrataUnits.turned_off] * built
+
+
+@pytest.mark.usefixtures("systemd")
+def test_the_voice_service_asks_whether_the_model_was_turned_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    found: list[object] = []
+
+    def build(_config: Config, **given: object) -> None:
+        found.append(given.get("model_off"))
+        msg = "far enough"
+        raise SetupError(msg)
+
+    monkeypatch.setattr(cli_run, "build", build)
+
+    assert main(["run"]) == 2
+    assert found == [StrataUnits.turned_off]
+
+
+@pytest.mark.parametrize("far", [True, False])
+def test_only_a_model_server_on_this_computer_is_asked_about(
+    monkeypatch: pytest.MonkeyPatch, *, far: bool
+) -> None:
+    def model(cfg: Config) -> tuple[Config, str, StrataModel]:
+        return cfg, "key", replace(_model([]), remote=far)
+
+    monkeypatch.setattr(app, "_agent_model", model)
+
+    jarvis = app.build(Config(), via="ask", model_off=StrataUnits.turned_off)
+
+    assert (jarvis.model.server_off is None) is far

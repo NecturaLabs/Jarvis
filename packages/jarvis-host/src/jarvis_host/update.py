@@ -5,6 +5,7 @@ import fcntl
 import os
 import re
 import shutil
+import signal
 import sys
 import time
 import tomllib
@@ -37,6 +38,7 @@ JOB = "jarvis-update.service"
 TIMER_ENV = "JARVIS_UPDATE_TIMER"
 UV_ENV = "JARVIS_UPDATE_UV"
 BUSY = 75
+INTERRUPTED = 130
 GIT_S = 120
 SYNC_S = 900
 SYSTEMCTL_S = 120
@@ -349,6 +351,7 @@ class Ran:
         super().__init__()
         self._units: frozenset[str] = frozenset()
         self.owed: frozenset[str] = frozenset()  # stopped by a step, and not seen to answer since
+        self._away: frozenset[str] = frozenset()  # those of them that did not run after that step
 
     @property
     def strata(self) -> bool:
@@ -363,23 +366,39 @@ class Ran:
     def note(self, root: Path) -> None:
         """Note what runs, before a step stops it.
 
-        What an earlier step still owes ran, and so did what crashed since that step. A service
-        that was stopped since is off: hours can pass between two steps, and somebody stopped it.
+        What an earlier step left off ran, and so did what crashed since that step. A service that
+        ran after it and is stopped now is off: hours can pass between two steps, and somebody
+        stopped it.
         """
         states = {unit: _unit_state(root, unit) for unit in _WAITED_FOR}
         self._units = frozenset(
             unit
             for unit, state in states.items()
-            if state == "active" or unit in self.owed or (state == "failed" and unit in self._units)
+            if state == "active"
+            or unit in self._away
+            or (state == "failed" and unit in self._units)
         )
 
     def owe_all(self) -> None:
         """Owe every service that ran, from before a step stops the first of them."""
-        self.owed = self._units
+        self.owed = self._away = self._units
+
+    def owe(self, root: Path, units: Collection[str]) -> None:
+        """Owe only `units`, once a step has started again what it stopped."""
+        self.owed = frozenset(units)
+        self._away = frozenset(unit for unit in units if _settled(root, unit) != "active")
 
     def owe_nothing(self) -> None:
         """Owe nothing: each one that ran answers, or it was said that one does not."""
-        self.owed = frozenset()
+        self.owed = self._away = frozenset()
+
+    def still_owed(self, root: Path) -> list[str]:
+        """Return what is owed, without what ran after the step and somebody stopped since."""
+        return [
+            unit
+            for unit in _WAITED_FOR
+            if unit in self.owed and (unit in self._away or _settled(root, unit) != "inactive")
+        ]
 
     def missing(self, root: Path) -> str:
         """Name those that ran and do not run now, "" for none."""
@@ -528,7 +547,6 @@ class Apply:
 
     def apply(self) -> None:
         """Install and validate the forward update, preserving which services were running."""
-        self.ran.owe_all()
         if self.voice:
             _systemctl(self.root, "stop", services.JARVIS_UNIT)
         _checked(
@@ -676,6 +694,9 @@ class Apply:
         The unit comes back as the old version wrote it, with no memory check (the check belongs
         to the new version), and a restart here only reads back a model the server held before
         the update, so no memory check is made for it either.
+
+        The voice service comes back also when the model server cannot be started, which is an
+        `UpdateError` all the same.
         """
         units_changed = self._units_changed()
         strata_changed = self.profile.changed() or self.strata_unit.changed()
@@ -683,11 +704,17 @@ class Apply:
             saved.restore()
         if units_changed:
             _systemctl(self.root, "daemon-reload")
+        failed: UpdateError | None = None
         if self.strata and (
             strata_changed or _settled(self.root, services.STRATA_UNIT) != "active"
         ):
-            _start_strata(self.root)
+            try:
+                _start_strata(self.root)
+            except UpdateError as exc:
+                failed = exc
         self._start_voice()
+        if failed is not None:
+            raise failed
         self._ensure_ready()
         self.ran.owe_nothing()
 
@@ -719,7 +746,7 @@ def _apply(  # ruff: ignore[too-many-parameters] - what `Apply` needs, and the a
             except _ERROR as exc:
                 missing = action.ran.missing(checkout.root)
                 restore = f"{missing}; {exc}" if missing else str(exc)
-                action.ran.owe_nothing()  # it was tried twice
+                action.ran.owe_nothing()  # said here, and not tried once more
                 print(
                     f"jarvis: rollback failed ({restore}); previous commit was {before}",
                     file=sys.stderr,
@@ -917,9 +944,13 @@ def _install_strata(cfg: config.Config, launch: Launch, ran: Ran) -> strataupdat
 
     With the model server off nothing is installed, for that test would load the model.
 
+    Whether Strata installed something or not, only what does not answer afterwards stays owed.
+
     Raises:
         BusyError: Jarvis is handling a request.
         _ServerOffError: the model server does not run.
+        StrataUpdateError: Strata did not install it, or there is no room for its test.
+        StrataSetupError: the profile for the new version could not be written.
         NotRunningError: a service that ran did not start again or does not answer.
     """
     root = Path.home()
@@ -934,34 +965,56 @@ def _install_strata(cfg: config.Config, launch: Launch, ran: Ran) -> strataupdat
         strataupdate.require_room(cfg, "strata update")
         ran.owe_all()
         try:
-            if ran.voice:
-                _systemctl(root, "stop", services.JARVIS_UNIT)
-            _systemctl(root, "stop", services.STRATA_UNIT)
-            strataupdate.require_room(cfg, "strata update test start")
-            result = strataupdate.update(cfg, launch)
-            if result.changed:
-                services.write_strata_profile(modes.effective(cfg, modes.current()))
-        finally:
-            started = _start_again(root, strata=ran.strata, voice=ran.voice)
-        if not started:
-            msg = "a service that ran before the update did not start again"
+            result = _with_services_stopped(cfg, launch, root, ran)
+        except (strataupdate.StrataUpdateError, services.StrataSetupError, *_ERROR):
+            _look(root, checkout, ran)
+            raise
+        if _look(root, checkout, ran):
+            msg = (
+                "the model server or the voice service does not answer (jarvisctl doctor says why)"
+            )
             raise NotRunningError(msg)
-        _answers(checkout, strata=ran.strata, voice=ran.voice)
-        ran.owe_nothing()
         return result
 
 
-def _start_again(root: Path, *, strata: bool, voice: bool) -> bool:
-    """Start the services that ran, each on its own, so one that fails does not hold back the other.
+def _with_services_stopped(
+    cfg: config.Config, launch: Launch, root: Path, ran: Ran
+) -> strataupdate.Result:
+    """Run `strata update` between the stop and the start of the services that ran."""
+    try:
+        if ran.voice:
+            _systemctl(root, "stop", services.JARVIS_UNIT)
+        _systemctl(root, "stop", services.STRATA_UNIT)
+        strataupdate.require_room(cfg, "strata update test start")
+        result = strataupdate.update(cfg, launch)
+        if result.changed:
+            services.write_strata_profile(modes.effective(cfg, modes.current()))
+        return result
+    finally:
+        _start_again(root, ran.owed)
 
-    Return whether every start went through; each failure is said on stderr.
+
+def _look(root: Path, checkout: Path, ran: Ran) -> list[str]:
+    """Wait for what a step started again; owe and return what does not answer.
+
+    A started unit can still be skipped by its memory check, so `systemctl start` is no proof.
     """
-    started = True
-    for unit, ran, start in (
-        (services.STRATA_UNIT, strata, ("start", services.STRATA_UNIT)),
-        (services.JARVIS_UNIT, voice, services.voice_job("start", model_runs=strata)),
+    left = [unit for unit in _WAITED_FOR if unit in ran.owed and not _is_back(checkout, unit)]
+    ran.owe(root, left)
+    return left
+
+
+def _start_again(root: Path, units: Collection[str]) -> None:
+    """Start `units`, each on its own, so one that fails does not hold back the other.
+
+    Each failure is said on stderr.
+    """
+    voice = services.voice_job("start", model_runs=services.STRATA_UNIT in units)
+    for unit, start in (
+        (services.STRATA_UNIT, ("start", services.STRATA_UNIT)),
+        (services.JARVIS_UNIT, voice),
     ):
-        if not ran:
+        if unit not in units:
             continue
         try:
             if _settled(root, unit) == "failed":
@@ -969,26 +1022,6 @@ def _start_again(root: Path, *, strata: bool, voice: bool) -> bool:
             _systemctl(root, *start)
         except UpdateError as exc:
             print(f"jarvis: {unit} did not start again ({exc})", file=sys.stderr)
-            started = False
-    return started
-
-
-def _answers(checkout: Path, *, strata: bool, voice: bool) -> None:
-    """Wait until each of the two that ran before answers.
-
-    A started unit can still be skipped by its memory check, so `systemctl start` is no proof.
-
-    Raises:
-        NotRunningError: a service that ran does not answer.
-    """
-    names = [name for name, ran in (("strata", strata), ("voice", voice)) if ran]
-    if not names:
-        return
-    try:
-        _worker(checkout, "ready", *names)
-    except UpdateError as exc:
-        msg = "the model server or the voice service does not answer (jarvisctl doctor says why)"
-        raise NotRunningError(msg) from exc
 
 
 def _bring_back(ran: Ran, why: str = "") -> None:
@@ -999,12 +1032,14 @@ def _bring_back(ran: Ran, why: str = "") -> None:
     Raises:
         NotRunningError: a service that ran does not answer.
     """
-    if not ran.owed:
+    root = Path.home()
+    owed = ran.still_owed(root)
+    if not owed:
         return
-    checkout, strata = _root(), services.STRATA_UNIT in ran.owed
+    checkout = _root()
     with modes.locked():
-        _start_again(Path.home(), strata=strata, voice=services.JARVIS_UNIT in ran.owed)
-    left = [unit for unit in _WAITED_FOR if unit in ran.owed and not _is_back(checkout, unit)]
+        _start_again(root, owed)
+    left = [unit for unit in owed if not _is_back(checkout, unit)]
     if left:
         msg = f"{why and why + '; '}{_left_off(left)} (jarvisctl doctor says why)"
         raise NotRunningError(msg)
@@ -1077,9 +1112,35 @@ def command(args: Namespace, launch: Launch, before_apply: BeforeApply | None = 
     """
     token = _LAUNCH.set(launch)
     try:
-        return _logged(args, before_apply)
+        with _term_as_interrupt():
+            return _logged(args, before_apply)
     finally:
         _LAUNCH.reset(token)
+
+
+@contextlib.contextmanager
+def _term_as_interrupt() -> Generator[None]:
+    """Have a first SIGTERM (`systemctl stop` of the timer's job) do what Ctrl+C does.
+
+    What the update stopped then comes back. Later ones do not cut that short.
+    """
+    before = signal.getsignal(signal.SIGTERM)
+    if before is not signal.SIG_DFL:
+        yield
+        return
+
+    def later(_number: int, _frame: object) -> None:
+        """Go on: the update is ending."""
+
+    def first(_number: int, _frame: object) -> None:
+        signal.signal(signal.SIGTERM, later)
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, first)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, before)
 
 
 def _logged(args: Namespace, before_apply: BeforeApply | None) -> int:
@@ -1100,6 +1161,10 @@ def _logged(args: Namespace, before_apply: BeforeApply | None) -> int:
         print(f"jarvis: {exc}", file=sys.stderr)
         audit.record("update", result="refused")
         return 1
+    except KeyboardInterrupt:
+        print("jarvis: the update was stopped", file=sys.stderr)
+        audit.record("update", result="stopped")
+        return INTERRUPTED
 
 
 def _command(args: Namespace, audit: AuditLog, before_apply: BeforeApply | None) -> int:
@@ -1116,11 +1181,11 @@ def _command(args: Namespace, audit: AuditLog, before_apply: BeforeApply | None)
     if args.apply and before_apply is not None:
         before_apply(cfg, audit)  # before Jarvis's own update, whose restart then reads its result
     ran = Ran()
-    _strata_step(cfg, audit, args, ran)
     try:
+        _strata_step(cfg, audit, args, ran)
         code = _jarvis_step(cfg, audit, args, ran)
-    except _ERROR as exc:
-        _bring_back(ran, str(exc))
+    except (*_ERROR, KeyboardInterrupt) as exc:
+        _bring_back(ran, str(exc) or "interrupted")
         raise
     _bring_back(ran)
     if args.apply and not code:  # also with nothing to pull: after a pull by hand

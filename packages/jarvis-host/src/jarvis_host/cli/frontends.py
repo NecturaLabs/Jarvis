@@ -251,7 +251,13 @@ class _CodingSession:
             return line
         if cfg != self._config:
             try:
-                jarvis = build(cfg, via="acp", session=self._session_id, mode="coding")
+                jarvis = build(
+                    cfg,
+                    via="acp",
+                    session=self._session_id,
+                    mode="coding",
+                    model_off=StrataUnits.turned_off,
+                )
             except SetupError as exc:
                 return str(exc)
             agent = jarvis.agent

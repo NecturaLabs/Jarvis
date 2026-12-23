@@ -1340,7 +1340,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl update --apply` starts again only what ran before it, also when the update is undone. A model server that
   was off stays off, and a newer Strata waits until it runs, because Strata's test loads the model.
 - A model server or a voice service that ran before an update and does not come back is tried again. When it still
-  does not come back, the update names it and ends with exit code 1, also when there was nothing new for Jarvis.
+  does not come back, the update names it and ends with exit code 1, also when there was nothing new for Jarvis. A
+  model server that cannot start does not keep the voice service down.
+- An update that is told to end (`systemctl --user stop jarvis-update.service`) brings back what it had stopped, as it
+  does after Ctrl+C.
 - `jarvisctl update` says that a newer Strata waits while the model server is off, and `jarvisctl doctor` gives a
   command that leaves the model server alone when the speech process does not answer.
 - A changed setting leaves a model server that is off alone: `jarvisctl tools`, `pc-audio`, `wake`, `language` and
