@@ -1429,6 +1429,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A watch on a program ends when three looks in a row fail, not after any three. The same goes for a watch for a freeze
+  while its window is out of sight.
 - Jarvis Web keeps the links that a search listed, also after Jarvis was refused another page in between.
 - In Jarvis Web, a message whose reply is still being written keeps the time you sent it when you reload the page.
 - A sum that divides by a number too small to count, such as `pi / 1e-400`, says so. It gave no reason.
