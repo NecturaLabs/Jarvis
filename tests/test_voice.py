@@ -5112,11 +5112,11 @@ class _EndingSpeaker(Speaker):
 
     def __init__(self, ends: threading.Event) -> None:
         super().__init__()
-        self._ends = ends
+        self.ends = ends
 
     @override
     def queue(self, text: str, *args: Any, **kwargs: Any) -> Any:
-        self._ends.set()
+        self.ends.set()
         return super().queue(text, *args, **kwargs)
 
 
@@ -5153,7 +5153,7 @@ def test_a_pause_keeps_the_jobs_it_held_back_until_it_is_over(tmp_path: Path) ->
 
     def resume() -> None:
         assert not any("tea" in line for line in speaker.said)
-        speaker._ends = threading.Event()  # only the first words were paused
+        speaker.ends = threading.Event()  # only the first words were paused
         paused.clear()
 
     said = jobs.run(*[SILENCE] * 2, resume, *[SILENCE] * 3, paused=paused.is_set, speaker=speaker)
