@@ -775,7 +775,8 @@ mod tests {
             keeper: Keeper { orders, ended },
         } = shell("exec sleep 60").await?;
         drop(orders);
-        assert!(ended.await.is_ok());
+        let ended = timeout(Duration::from_secs(15), ended).await;
+        assert!(ended.is_ok_and(|ended| ended.is_ok()));
         assert_eq!(output.next().await, Ok(None));
         drop(input);
         // And one that nothing ends, as when a disk hangs, is not waited for without end.
@@ -790,12 +791,29 @@ mod tests {
     #[tokio::test]
     async fn an_engine_that_was_stopped_is_noticed_and_ended() -> io::Result<()> {
         let mut engine = shell("echo $$; kill -STOP $$; echo never").await?;
-        engine.output.silent = Some(Duration::from_millis(300));
         let process = Path::new("/proc").join(line(&mut engine.output).await);
+        engine.output.silent = Some(Duration::from_millis(300));
         assert_eq!(engine.output.next().await, Err(Cut::Silent));
         assert!(process.exists());
         assert!(engine.end().await);
         assert!(!process.exists());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_engine_has_its_limits_from_the_start() -> anyhow::Result<()> {
+        let shared = place()?;
+        let prepared = Prepared {
+            command: ["/bin/sh", "-c", "exec cat"].map(Into::into).into(),
+            tmp: fs::File::open(shared.path())?.into(),
+            shared,
+            shut: Value::Null,
+            may_run: true,
+        };
+        let engine = prepared.start(fs::File::open("/dev/null")?.into()).await?;
+        assert_eq!(engine.output.silent, Some(SILENT));
+        assert_eq!(engine.output.longest, LONGEST_LINE);
+        assert!(engine.end().await);
         Ok(())
     }
 
@@ -809,6 +827,7 @@ mod tests {
         // Also when there is more to read.
         let mut engine = shell("printf 'a\\nb\\n'; exec sleep 60").await?;
         assert_eq!(line(&mut engine.output).await, "a");
+        assert!(!engine.output.from.fill_buf().await?.is_empty());
         engine.output.until(Instant::now());
         assert_eq!(engine.output.next().await, Err(Cut::Late));
 
