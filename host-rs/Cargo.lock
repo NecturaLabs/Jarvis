@@ -1073,6 +1073,8 @@ dependencies = [
  "jarvis-system",
  "jarvis-tools-web",
  "jiff",
+ "rustix",
+ "ruzstd",
  "serde",
  "serde_json",
  "tempfile",

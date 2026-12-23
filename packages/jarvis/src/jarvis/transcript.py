@@ -35,7 +35,7 @@ import uuid
 from compression import zstd
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, tzinfo
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Final, Protocol, cast
 
 from jarvis import contract, paths
 from jarvis.files import write_atomic_bytes
@@ -66,7 +66,9 @@ SESSION_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
 SUFFIX = ".jsonl"
 COLD_SUFFIX = ".jsonl.zst"  # a quiet session's transcript, compressed (`freeze_transcript`)
 COLD_LEVEL = 19
-MAX_THAWED = 256 * 1024 * 1024  # a compressed transcript that grows past this is not ours
+_LIMITS: Final[dict[str, int]] = contract.SESSION_SEARCH["limits"]  # of a search and its answer
+_SAID: Final[dict[str, str]] = contract.SESSION_SEARCH["said"]
+MAX_THAWED = _LIMITS["thawed_bytes"]  # a compressed transcript that grows past this is not ours
 PICTURES = "pictures"
 MAX_BLOCK_CHARS = 1_000_000  # one block's text; a longer one is cut and says so
 CUT = f" {contract.TEXTS['transcript']['cut']}"
@@ -75,10 +77,11 @@ MAX_DEPTH = contract.LIMITS["call_arguments"]["nested"]  # with more, a line can
 LONGEST_LINE = 64 * 1024 * 1024  # of ours; a sandboxed tool can put any other in a profile's folder
 TAIL_BYTES = 64 * 1024  # read back from the end for the last line's uuid
 LOCK_WAIT_S = 2.0
-SEARCH_BYTES = 64 * 1024 * 1024  # what one search reads at most, newest first
+SEARCH_BYTES = _LIMITS["bytes"]  # what one search reads at most, newest first
 HEAD_BYTES = 4 * 1024 * 1024  # of a transcript's start, read for its first request
-MAX_KIND_CHARS = 40  # of a tool's name, as a hit prints it
-HEARD_REQUEST = "request heard in PC audio, not the owner"  # a hit's kind (ADR 0036, amended)
+MAX_WHEN_CHARS = _LIMITS["when"]
+MAX_KIND_CHARS = _LIMITS["kind"]  # of a tool's name, as a hit prints it
+HEARD_REQUEST = _SAID["request_heard"]  # a hit's kind (ADR 0036, amended)
 _PRIVATE = 0o600
 _EXTENSIONS = {
     "image/png": ".png",
@@ -750,16 +753,16 @@ def _texts(record: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
     """Yield what a record says, as (kind, words): the owner's, a reply, a tool's result."""
     kind = record.get("type")
     if kind == "system" and record.get("subtype") == "reply":
-        yield "reply", str(record.get("content", ""))
+        yield _SAID["reply"], str(record.get("content", ""))
         return
     message = obj(record.get("message"))
     heard = record.get("origin") == Origin.PC_AUDIO.value
     for block in objs(message.get("content")):
         if block.get("type") == "text" and kind == "user":
-            yield HEARD_REQUEST if heard else "request", str(block.get("text", ""))
+            yield HEARD_REQUEST if heard else _SAID["request"], str(block.get("text", ""))
         elif block.get("type") == "tool_result":
             name = str(obj(record.get("toolUseResult")).get("name", "tool"))
-            yield f"{name} result", str(block.get("content", ""))
+            yield _SAID["result"].format(name=name), str(block.get("content", ""))
 
 
 def _words(text: str, at: int, width: int) -> str:
@@ -773,10 +776,10 @@ def search(  # ruff: ignore[too-many-parameters] - what to look for, and where a
     folder: Path,
     query: str,
     *,
-    limit: int = 8,
-    width: int = 160,
+    limit: int = _LIMITS["hits"],
+    width: int = _LIMITS["around"],
     skip: str = "",
-    max_files: int = 200,
+    max_files: int = _LIMITS["files"],
 ) -> list[Hit]:
     """Return where the kept sessions say `query` (every word of it, any case), newest first.
 
@@ -798,12 +801,12 @@ def search(  # ruff: ignore[too-many-parameters] - what to look for, and where a
         for line in reversed(lines):
             try:
                 record = obj(json.loads(line))
-            except ValueError:
+            except ValueError, RecursionError:
                 continue
             for kind, text in _texts(record):
                 folded = text.casefold()
                 if all(w in folded for w in words):
-                    when = one_line(str(record.get("timestamp", "")))[:32]
+                    when = one_line(str(record.get("timestamp", "")))[:MAX_WHEN_CHARS]
                     first = re.search(re.escape(query.split(maxsplit=1)[0]), text, re.IGNORECASE)
                     at = first.start() if first is not None else 0  # in the text, not its folding
                     shown = one_line(kind)[:MAX_KIND_CHARS]
@@ -814,7 +817,7 @@ def search(  # ruff: ignore[too-many-parameters] - what to look for, and where a
 
 
 def search_profiles(
-    sources: Sequence[tuple[str, Path]], query: str, *, limit: int = 8, skip: str = ""
+    sources: Sequence[tuple[str, Path]], query: str, *, limit: int = _LIMITS["hits"], skip: str = ""
 ) -> list[Hit]:
     """Return `search`'s hits over every `(environment, folder)` of `sources`, newest first.
 
@@ -830,16 +833,16 @@ def search_profiles(
 
 
 def _mark(where: str) -> str:
-    return f" ({where})" if where else ""
+    return _SAID["where"].format(where=where) if where else ""
 
 
-REQUEST_CHARS = 2_000  # of one request, as a session's exchanges show it
-REPLY_CHARS = 4_000  # of one reply
-HEARD_CHARS = 1_000  # of what was heard of a reply cut off (the start of the reply)
-ADDED_CHARS = 500  # of words that joined a request while it ran
-EXCHANGE_CHARS = 8_000  # of all the exchanges one call gives
-_HEAD_ROOM = 120  # the "left out" note and the data wrapper round the result
-CUT_SHORT = " [cut]"
+REQUEST_CHARS = _LIMITS["request"]  # of one request, as a session's exchanges show it
+REPLY_CHARS = _LIMITS["reply"]  # of one reply
+HEARD_CHARS = _LIMITS["heard"]  # of what was heard of a reply cut off (the start of the reply)
+ADDED_CHARS = _LIMITS["added"]  # of words that joined a request while it ran
+EXCHANGE_CHARS = _LIMITS["exchanges"]  # of all the exchanges one call gives
+_HEAD_ROOM = _LIMITS["head_room"]  # the "left out" note and the data wrapper round the result
+CUT_SHORT = _SAID["cut_short"]
 
 
 @dataclass(slots=True)
@@ -863,38 +866,42 @@ class Exchange:
         result cannot take it.
         """
         when = one_line(self.when)[:16].replace("T", " ")
-        lines = [f"[{when} UTC] {self.label}: {_capped(self.request, REQUEST_CHARS)}"]
-        lines.extend(f"  {_capped(added, ADDED_CHARS)}" for added in self.added)
+        request = _capped(self.request, REQUEST_CHARS)
+        lines = [_SAID["exchange"].format(when=when, label=self.label, text=request)]
+        lines.extend(
+            _SAID["joined_line"].format(text=_capped(added, ADDED_CHARS)) for added in self.added
+        )
         if self.heard is not None:
-            lines.append(f"  (the reply was cut off; heard: {_capped(self.heard, HEARD_CHARS)})")
+            lines.append(_SAID["cut_off"].format(text=_capped(self.heard, HEARD_CHARS)))
         if self.reply:
-            lines.append(f"  Answered: {_capped(self.reply, REPLY_CHARS)}")
+            lines.append(_SAID["answered"].format(text=_capped(self.reply, REPLY_CHARS)))
         return "\n".join(lines)
 
 
 def _capped(text: str, most: int) -> str:
     text = one_line(text)
-    return text if len(text) <= most else f"{text[:most]}... [cut]"
+    return text if len(text) <= most else text[:most] + _SAID["cut"]
 
 
 def _source(record: Mapping[str, Any]) -> str:
     """Return where kept words came from when not the owner alone, from the record's fields."""
     if record.get("scheduled"):
-        return "a scheduled job"
+        return _SAID["by_job"]
     if noted := one_line(str(record.get("noted", "")))[:MAX_KIND_CHARS]:
-        return f"a note ({noted})"
+        return _SAID["by_note"].format(note=noted)
     if record.get("origin") == Origin.PC_AUDIO.value:
-        return "someone heard in PC audio, not the owner"
+        return _SAID["by_heard"]
     if record.get("origin") != "owner_speech":
-        return f"{one_line(str(record.get('origin', '')))[:MAX_KIND_CHARS]} text"
+        origin = one_line(str(record.get("origin", "")))[:MAX_KIND_CHARS]
+        return _SAID["by_other"].format(origin=origin)
     pasted = record.get("pasted")
-    return f"the owner, with {pasted} pasted characters" if isinstance(pasted, int) else ""
+    return _SAID["by_pasted"].format(count=pasted) if isinstance(pasted, int) else ""
 
 
 def _began_by(record: Mapping[str, Any]) -> str:
     """Return who began a kept request (`Transcript.user`), as an exchange's label."""
     source = _source(record)
-    return f"Begun by {source}" if source else "Asked"
+    return _SAID["begun"].format(who=source) if source else _SAID["asked"]
 
 
 def _ongoing(found: list[Exchange], channel: str) -> Exchange | None:
@@ -921,11 +928,11 @@ def _exchanges(lines: Sequence[str]) -> list[Exchange]:
         if kind == "user" and "toolUseResult" not in record and "message" in record:
             if record.get("steering") and current is not None:
                 source = _source(record)
-                added = f"added while it ran, by {source}" if source else "added while it ran"
-                current.added.append(f"({added}) {' '.join(texts)}")
+                added = _SAID["added_by"].format(who=source) if source else _SAID["added"]
+                current.added.append(_SAID["joined"].format(added=added, text=" ".join(texts)))
                 current.said.extend(texts)
                 continue
-            when = str(record.get("timestamp", ""))[:32]
+            when = str(record.get("timestamp", ""))[:MAX_WHEN_CHARS]
             found.append(Exchange(when, channel, _began_by(record), " ".join(texts), said=texts))
         elif current is None:
             continue
@@ -967,17 +974,17 @@ def session_exchanges(  # ruff: ignore[too-many-parameters] - the session, what 
     words = [w.casefold() for w in query.split() if w]
     lines, _ = _read(matching[0], SEARCH_BYTES, tail=True)
     if not lines:
-        return f"Session [{short}]{_mark(where)} could not be read."
+        return _SAID["session_unread"].format(tag=short, where=_mark(where))
     chosen = [
         exchange
         for exchange in _exchanges(lines)
         if all(any(w in text.casefold() for text in exchange.said) for w in words)
     ]
-    head = f"Session [{short}]{_mark(where)}" + (
-        f", the exchanges mentioning {query!r}" if words else ""
+    head = _SAID["session"].format(tag=short, where=_mark(where)) + (
+        _SAID["mentioning"].format(query=repr(query)) if words else ""
     )
     if not chosen:
-        return f"{head}: none."
+        return _SAID["none"].format(head=head)
     budget = (
         min(room, EXCHANGE_CHARS) - inert_chars(head) - _HEAD_ROOM - len(_whole(len(chosen), query))
     )
@@ -993,26 +1000,17 @@ def session_exchanges(  # ruff: ignore[too-many-parameters] - the session, what 
         shown.append(text)
         budget -= inert_chars(text) + 2
     left = len(chosen) - len(shown)
-    if left:
-        note = f" {left} older exchanges left out: search with words to find them."
-    else:
-        note = "" if cut else _whole(len(chosen), query)
-    return f"{head}, newest first.{note}\n\n" + "\n\n".join(shown)
-
-
-# What a read that showed all it found tells the model to do when the owner asks for more of it.
-_DIG_FURTHER = (
-    " If the owner asks for more, there is none: say so,"
-    " and ask what to look into rather than guess."
-)
+    whole = "" if cut else _whole(len(chosen), query)
+    note = _SAID["left"].format(count=left) if left else whole
+    return "\n\n".join([_SAID["newest"].format(head=head, note=note), *shown])
 
 
 def _whole(count: int, query: str) -> str:
     """Say that a session read shows all it has, so a further dig is not taken for more to find."""
     if query.strip():
-        return f" No other exchange in it mentions that.{_DIG_FURTHER}"
-    exchanges = f"{count} exchange{'' if count == 1 else 's'}"
-    return f" That is the whole session ({exchanges}): nothing more is in it.{_DIG_FURTHER}"
+        return _SAID["no_other"].format(further=_SAID["further"])
+    exchanges = _SAID["one" if count == 1 else "more"].format(count=count)
+    return _SAID["whole"].format(exchanges=exchanges, further=_SAID["further"])
 
 
 def _summary(args: Mapping[str, Any]) -> str:
@@ -1025,7 +1023,7 @@ def _summary(args: Mapping[str, Any]) -> str:
 
 SEARCH_NAME = "search_transcripts"
 MAX_QUERY = 200
-HITS = 8  # results a search gives
+HITS = _LIMITS["hits"]  # results a search gives
 # What a caller heard in PC audio gets: the conversation in progress is already known, so the
 # model answers from it and leaves the refused search out of what it says.
 HEARD_ANSWER = "Answer from this conversation, which you already have. Don't mention a search."
@@ -1112,13 +1110,13 @@ class TranscriptSearch:
         query = " ".join(str(args.get("query", "")).split())
         short = str(args.get("session", ""))
         if not query and not short:
-            msg = "give the words to look for, or an earlier session's tag"
+            msg = _SAID["no_words"]
             raise OperationError(msg)
         try:
             if short:
                 text = self._session(short, query, room)
                 if text is None:
-                    return Result(f"No earlier session has the tag [{short}].")
+                    return Result(_SAID["no_session"].format(tag=short))
                 return Result(text, Origin.TRANSCRIPT)
             found = search_profiles(
                 self._sources if self._others else ((self._label, self._folder),),
@@ -1127,14 +1125,19 @@ class TranscriptSearch:
                 skip=self._current(),
             )
         except OSError as exc:
-            msg = "the transcripts could not be read"
+            msg = _SAID["unread"]
             raise OperationError(msg) from exc
         if not found:
-            return Result(f"No earlier session searched mentions {query!r}.")
-        lines = [f"Earlier sessions mentioning {query!r}, newest first:"]
+            return Result(_SAID["nothing"].format(query=repr(query)))
+        lines = [_SAID["found"].format(query=repr(query))]
         lines.extend(
-            f"- {hit.when[:16].replace('T', ' ')} UTC [{tag(hit.session)}]{_mark(hit.where)}, "
-            f"{hit.kind}: {hit.text}"
+            _SAID["hit"].format(
+                when=hit.when[:16].replace("T", " "),
+                tag=tag(hit.session),
+                where=_mark(hit.where),
+                kind=hit.kind,
+                text=hit.text,
+            )
             for hit in found
         )
         return Result("\n".join(lines), Origin.TRANSCRIPT)

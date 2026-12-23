@@ -203,6 +203,15 @@ def test_search_skips_a_damaged_line(tmp_path: Path) -> None:
     assert [h.text for h in search(tmp_path, "kettle")] == ["kettle"]
 
 
+def test_a_line_nested_too_deep_to_read_hides_no_other(tmp_path: Path) -> None:
+    kept = _transcript(tmp_path)
+    kept.reply(SESSION, "the kettle is on", seconds=1)
+    with (tmp_path / f"{SESSION}.jsonl").open("a", encoding="utf-8") as file:
+        file.write("[" * 200_000 + "]" * 200_000 + "\n")
+
+    assert [h.text for h in search(tmp_path, "kettle")] == ["the kettle is on"]
+
+
 def test_without_a_folder_records_are_kept_for_tests() -> None:
     kept = Transcript(None, "voice", clock=lambda: NOW)
 
