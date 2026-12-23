@@ -717,7 +717,7 @@ def test_gateway_voice_uses_the_signed_in_profile(
     ws_server: WorkspaceServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class Speaker:
-        cfg = Config()  # what a profile page shows of the voices is told from it
+        cfg = Config()
 
         @staticmethod
         def can_speak() -> bool:

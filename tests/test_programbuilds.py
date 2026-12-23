@@ -1,9 +1,12 @@
 """Which build of the Rust programs an update takes and refuses, and the way back (ADR 0077)."""
 
+import ctypes
+import errno
 import os
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -390,6 +393,145 @@ def test_a_build_from_before_the_sums_is_whole_and_gets_them(computer: Computer)
     damage(computer.target / "release" / NAMES[0])
     programbuilds.note_sums(computer.root)
     assert programbuilds.damaged(computer.root)
+
+
+def _renames(monkeypatch: pytest.MonkeyPatch, computer: Computer) -> list[bool]:
+    """Note before and after each rename whether the checkout has all its programs."""
+    there: list[bool] = []
+    release = computer.target / "release"
+
+    def look() -> None:
+        there.append(all((release / name).is_file() for name in NAMES))
+
+    swap, rename = programbuilds.swapped, Path.rename
+
+    def looked_at(one: Path, other: Path) -> bool:
+        look()
+        done = swap(one, other)
+        look()
+        return done
+
+    def renamed(self: Path, target: Path) -> Path:
+        look()
+        done = rename(self, target)
+        look()
+        return done
+
+    monkeypatch.setattr(programbuilds, "swapped", looked_at)
+    monkeypatch.setattr(Path, "rename", renamed)
+    return there
+
+
+def test_a_damaged_build_and_the_new_one_change_places_in_one_step(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A kill between two renames would leave a checkout that has no programs."""
+    damage(computer.target / "release" / NAMES[1])
+    there = _renames(monkeypatch, computer)
+
+    assert computer.obtain("HEAD") == computer.old
+
+    assert there
+    assert all(there)
+    assert not programbuilds.damaged(computer.root)
+    assert {one.name for one in computer.target.iterdir()} == {"programs", "release"}
+
+
+def test_a_drive_that_cannot_swap_gets_the_new_build_too(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(programbuilds, "RENAME_EXCHANGE", 1 << 30)  # no such way to rename
+    damage(computer.target / "release" / NAMES[1])
+
+    assert computer.obtain("HEAD") == computer.old
+
+    assert not programbuilds.damaged(computer.root)
+    assert computer.runs() == {computer.old}
+    assert {one.name for one in computer.target.iterdir()} == {"programs", "release"}
+
+
+def test_a_drive_that_cannot_swap_keeps_a_build_when_the_new_one_finds_no_room(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(programbuilds, "RENAME_EXCHANGE", 1 << 30)
+    program = computer.target / "release" / NAMES[1]
+    damage(program)
+    damaged = program.read_bytes()
+    kept, rename = computer.target / "programs" / computer.old, Path.rename
+
+    def renamed(self: Path, target: Path) -> Path:
+        if target == kept and self.name == "ready":
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", renamed)
+    with pytest.raises(BuildError, match="No space"):
+        computer.obtain("HEAD")
+
+    assert program.read_bytes() == damaged
+
+
+def test_a_swap_that_fails_for_want_of_room_is_not_tried_in_another_way(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_: object) -> int:
+        ctypes.set_errno(errno.ENOSPC)
+        return -1
+
+    program = computer.target / "release" / NAMES[1]
+    damage(program)
+    damaged = program.read_bytes()
+    monkeypatch.setattr(
+        programbuilds.ctypes, "CDLL", lambda *_, **__: SimpleNamespace(renameat2=full)
+    )
+
+    with pytest.raises(BuildError, match="No space"):
+        computer.obtain("HEAD")
+
+    assert program.read_bytes() == damaged
+
+
+def test_a_drive_that_cannot_swap_can_keep_the_way_back_again_and_again(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(programbuilds, "RENAME_EXCHANGE", 1 << 30)
+    builds = computer.target / "programs"
+    shutil.rmtree(computer.target / "release")
+    write_programs(computer.target / "release", computer.old)
+
+    for _ in range(2):
+        damage(builds / computer.old / NAMES[0])
+        assert programbuilds.save(computer.root) == computer.old
+        assert programbuilds.Build(NAMES, computer.old).is_in(builds / computer.old)
+        assert {one.name for one in builds.iterdir()} == {computer.old, "current"}
+
+
+def test_nobody_else_can_write_the_sums(computer: Computer) -> None:
+    before = os.umask(0)
+    try:
+        digest = computer.obtain(computer.second)
+    finally:
+        os.umask(before)
+
+    sums = computer.target / "programs" / str(digest) / programbuilds.SUMS
+    assert sums.stat().st_mode & 0o777 == 0o644
+
+
+def test_the_way_back_is_kept_whole_though_a_damaged_copy_is_there(computer: Computer) -> None:
+    kept = computer.target / "programs" / computer.old
+    shutil.rmtree(computer.target / "release")
+    write_programs(computer.target / "release", computer.old)
+    damage(kept / NAMES[0])
+
+    assert programbuilds.save(computer.root) == computer.old
+
+    assert programbuilds.Build(NAMES, computer.old).is_in(kept)
+    computer.obtain(computer.second)
+    computer.at(computer.second)
+    programbuilds.use(computer.root, computer.new, computer.old)
+    computer.at(computer.first)
+    programbuilds.use(computer.root, computer.old, computer.new)
+    assert computer.runs() == {computer.old}
 
 
 @pytest.mark.parametrize("said", ["", "x", "\xff", "0" * 64 + "  jarvis-engine\n"])

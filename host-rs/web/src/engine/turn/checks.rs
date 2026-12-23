@@ -100,6 +100,14 @@ impl Checks {
         &self.decides.allowed
     }
 
+    /// The user said more. What was allowed so far was for the words before.
+    pub fn added(&self, words: &[String]) {
+        self.decides.network.reworded();
+        for words in words {
+            self.decides.allowed.added(words);
+        }
+    }
+
     /// Puts a question. The model may be asked for the answer, which `next` gives.
     pub fn begin(&mut self, question: String, name: String, args: Object) -> Result<(), Refused> {
         if self.asked.len() >= MOST || self.asked.values().any(|open| *open == question) {

@@ -215,6 +215,13 @@ impl Kept {
         .await;
     }
 
+    /// Keeps words that were added while the request ran.
+    pub async fn added(&self, words: &str) {
+        let words = words.to_owned();
+        self.on(move |records| records.write(|transcript| transcript.added(&words)))
+            .await;
+    }
+
     /// Keeps an answer of the model, the `count`th of the request.
     pub async fn answered(&self, answer: Value, count: u64, took: Duration) {
         let mut event = json!({
