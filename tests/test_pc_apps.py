@@ -403,9 +403,9 @@ def test_the_windows_are_the_last_thing_looked_at_before_a_start() -> None:
             return super().showing()
 
         @override
-        def start(self, command: str) -> bool:
+        def run(self, lua: str) -> bool:  # what every start comes to, the program's too
             self.did.append("start")
-            return super().start(command)
+            return super().run(lua)
 
     with request_scope(foreign=False):
         _ops(Notes()).open_app({"app": "spotify"})
