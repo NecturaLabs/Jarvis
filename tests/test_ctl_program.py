@@ -116,11 +116,11 @@ def test_help_and_the_version_need_no_python(environment: Path) -> None:
     "words",
     [
         ["pause", "--json"],
-        ["--agent"],
+        ["pause", "--json", "--agent"],
         ["statu"],
         ["statu", "--help"],
         ["webchat", "nothing", "--help"],
-        ["--agent", "--help"],
+        ["--agent", "nothing", "--help"],
         ["help", "me"],
         ["--version", "--version"],
         ["say", "two words", "--wav", "a b"],
@@ -145,8 +145,7 @@ def test_python_takes_over_what_the_program_does_not_answer(
     assert (said, started.returncode) == (line, 7)  # the same process, and Python's exit code
 
 
-def test_python_answers_an_agent_and_words_that_are_no_text(environment: Path) -> None:
-    assert ask_program(environment, "--help", JARVIS_AGENT_FORMAT="1").returncode == 7
+def test_python_answers_words_that_are_no_text(environment: Path) -> None:
     assert ask_program(environment, b"\xff", "--help").returncode == 7
 
 
@@ -299,8 +298,7 @@ def test_python_reads_the_log_lines_it_reads_differently(
     "words",
     [
         ["logs"],  # no journal here
-        ["logs", "--agent"],
-        ["logs", "--files", "--follow", "--agent"],
+        ["logs", "--follow", "--limit", "x", "--agent"],
         ["logs", "--since", "soon"],
         ["logs", "--level", "bad"],
         ["logs", "--limit", "-1"],
@@ -316,12 +314,6 @@ def test_python_does_what_the_program_does_not_read(
     assert logs.is_dir()
 
     assert ask_program(environment, *words).returncode == 7
-
-
-def test_the_sandbox_is_left_to_python(environment: Path, logs: Path) -> None:
-    (logs.parent / "profile").write_text("sandbox\n", encoding="utf-8")
-
-    assert ask_program(environment, "logs", "--files").returncode == 7
 
 
 UNIT = {"_SYSTEMD_USER_UNIT": services.JARVIS_UNIT, "PRIORITY": "6"}
@@ -1120,9 +1112,6 @@ def test_a_setting_is_shown_and_never_changed_here(
     assert (paths.config_dir() / "config.toml").read_bytes() == before
     (paths.config_dir() / "config.toml").write_text("[audio]\nspeech_speed = 9\n")
     assert ask_program(environment, command).returncode == 7  # Python says what is wrong with it
-    _set_audio("")
-    (paths.state_dir() / "profile").write_text("sandbox\n", encoding="utf-8")
-    assert ask_program(environment, command).returncode == 7
 
 
 @pytest.mark.usefixtures("state")
@@ -1826,14 +1815,11 @@ def test_another_way_to_forget_is_left_to_python(
     before = tree_of(state)
     typed = "forget everything\n"
 
-    for words in ([], ["--everything", "--agent"], ["--every"], ["--everything", "now"]):
+    for words in ([], ["--agent"], ["--every"], ["--everything", "now"]):
         assert forget_typing(environment, typed, *words).returncode == 7
     units("", "inactive")  # systemd does not answer
     assert forget_typing(environment, typed, "--everything").returncode == 7
     units("inactive", "inactive")
-    (state / "profile").write_text("sandbox", encoding="utf-8")
-    assert forget_typing(environment, typed, "--everything").returncode == 7
-    (state / "profile").unlink()
     (state / "voice-service.lock").unlink()
     (state / "voice-service.lock").symlink_to("nowhere")
     assert forget_typing(environment, typed, "--everything").returncode == 7
