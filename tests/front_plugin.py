@@ -71,6 +71,7 @@ OF_PYTHON = {
     "test_a_browser_stays_signed_in_until_it_is_unused_for_fourteen_days": _CLOCK,
     "test_a_cookie_a_browser_may_soon_drop_is_given_again": _CLOCK,
     "test_a_host_from_before_saves_nothing_of_a_report": "it makes an older Python server",
+    "test_without_the_program_a_report_is_not_the_clients_fault": "Rust has the builder in itself",
 }
 
 
