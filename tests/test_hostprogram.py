@@ -27,6 +27,7 @@ def checkout(tmp_path: Path) -> Path:
         "services/a",
         "settings/a",
         "tools/src/lib.rs",
+        "toolbox/a",
         "system/a",
         "tools-about/a",
         "tools-artifacts/a",

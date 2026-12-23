@@ -92,7 +92,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-spotify/src/tokens.rs` | The saved login, made and renewed under the lock Python takes too |
 | `tools-spotify/src/offered.rs` | Which operations there are and the check of their arguments, for the web server |
 | `tools-spotify/src/world.rs`, `facts.rs`, `failed.rs`, `log.rs` | Time and chance, the shared facts, failures, the log |
-| `host-rs/tools/src/documents.rs` | One PDF, Word or Excel file made, changed or redacted for Jarvis Web, by `cli-rs/documents` |
+| `toolbox/src/documents.rs` | One PDF, Word or Excel file made, changed or redacted for Jarvis Web, by `cli-rs/documents` |
 | `tools-artifacts/src/lib.rs` | `call`, one call about what Jarvis saves under `artifacts/` and its answer |
 | `tools-artifacts/src/changes.rs`, `shown.rs`, `files.rs` | What a page is made from or changed to, what the model is shown of it in parts, and the files |
 | `tools-desktop/src/lib.rs` | `call`, one call about the desktop and its answer |

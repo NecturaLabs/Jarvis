@@ -1,0 +1,26 @@
+[package]
+name = "jarvis-toolbox"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "Jarvis's tools in the process that asks for them, and what outlives one call of them"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+jarvis-documents = { path = "../../cli-rs/documents" }
+jarvis-filter = { path = "../filter" }
+jarvis-local = { path = "../../cli-rs/local" }
+jarvis-memory = { path = "../../cli-rs/memory" }
+jarvis-program = { path = "../program" }
+jarvis-system = { path = "../system" }
+jarvis-tools-media = { path = "../tools-media" }
+jarvis-tools-memory = { path = "../tools-memory" }
+jarvis-tools-pc = { path = "../tools-pc" }
+jarvis-tools-processes = { path = "../tools-processes" }
+jarvis-tools-spotify = { path = "../tools-spotify" }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"

@@ -19,23 +19,27 @@ use std::{
     os::fd::{AsFd as _, OwnedFd},
     os::unix::net::UnixStream as StdUnixStream,
     path::{Path, PathBuf},
-    process::ExitCode,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-mod documents;
-mod memory;
+mod ended;
 
 use anyhow::Context as _;
+use ended::Told;
 use jarvis_filter::{Filters, Verdict};
-use jarvis_program::log::{Event, Level, Outcome};
+use jarvis_program::log::{Event, Level};
 use jarvis_schedule::tools;
-use jarvis_system::scope::{Runner, Stop};
-use jarvis_tools_media::{Download, Failed, Media, Piece, Watch, bridge};
-use jarvis_tools_pc::{apart, commands::Commands};
+use jarvis_system::scope::Stop;
+pub use jarvis_toolbox::{Place, helped};
+use jarvis_toolbox::{
+    answer::{Answered, Calculated, Judged, Leaving, Operation, media_answer},
+    documents, memory,
+};
+use jarvis_tools_media::{Download, Media, Piece, Watch};
+use jarvis_tools_pc::commands::Commands;
 use jarvis_tools_processes::Pc;
-use jarvis_tools_spotify::{Memory, Spotify, Step, world::World};
+use jarvis_tools_spotify::{Memory, Spotify};
 use jarvis_tools_web::{
     Web,
     page::Gate,
@@ -49,7 +53,7 @@ use tokio::{
     net::{UnixStream, unix::OwnedReadHalf},
     signal::unix::{Signal, SignalKind, signal},
     sync::{Semaphore, mpsc, oneshot},
-    task::{AbortHandle, JoinError},
+    task::AbortHandle,
 };
 
 /// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
@@ -149,38 +153,6 @@ impl Back {
 struct Session {
     web: jarvis_tools_web::Session,
     spotify: jarvis_tools_spotify::Session,
-}
-
-/// What the tools need of the computer, next to the network.
-pub struct Place {
-    /// Where Linux lists this PC's own networks.
-    pub networks: PathBuf,
-    pub world: Arc<dyn World>,
-    pub runner: Arc<dyn Runner>,
-    pub pc: Arc<dyn Pc>,
-    /// This program, which starts itself for what [`helped`] does.
-    pub program: PathBuf,
-}
-
-/// Does what the program starts itself for, when the command line says so: `bridge <folder> <port>
-/// <socket>` in the sandbox of a download, and `match` for the regular expression of a search.
-pub fn helped() -> Option<ExitCode> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (ran, failed) = match args[..] {
-        ["bridge", folder, port, socket] => {
-            let port = port.parse().ok();
-            let ran =
-                port.and_then(|port| bridge::run(folder.as_ref(), port, socket.as_ref()).ok());
-            (ran, "the bridge of a download could not run")
-        }
-        [apart::COMMAND] => {
-            let ran = apart::run().ok().map(|()| ExitCode::SUCCESS);
-            (ran, "the matcher of a search could not go on")
-        }
-        _ => return None,
-    };
-    Some(ran.unwrap_or_else(|| jarvis_program::failed(failed)))
 }
 
 /// Runs until Python closes the socket. `connect` makes the network, given Python's certificate
@@ -713,174 +685,6 @@ impl Program {
     }
 }
 
-/// An empty one lets Python find out for itself, and say in its own way, what fails on this computer.
-fn media_answer(answer: Result<Value, Failed>) -> Value {
-    answer.unwrap_or_else(|failed| match failed {
-        Failed::Said(text) => json!({"failed": {"kind": "operation", "text": text}}),
-        Failed::Stopped(text) => json!({"failed": {"kind": "stopped", "text": text}}),
-        Failed::Inside(_) => json!({}),
-    })
-}
-
-/// A sum, which the calculator of the terminal client works out.
-#[derive(Deserialize)]
-struct Calculated {
-    expression: String,
-}
-
-impl Calculated {
-    fn answer(&self) -> Value {
-        match jarvis_local::work_out(&self.expression) {
-            Ok(answer) => json!({"answer": answer}),
-            Err(no) => json!({"why": no.why, "unreadable": no.unreadable}),
-        }
-    }
-}
-
-/// What is about to leave for the web, the user's newest words, and the filters that are off.
-#[derive(Deserialize)]
-struct Judged {
-    requests: Vec<Leaving>,
-    user: String,
-    off: Vec<String>,
-    /// The filter that refused them at the first look.
-    again: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Leaving {
-    about_to: String,
-    sends: String,
-}
-
-impl Leaving {
-    fn told(&self) -> jarvis_filter::Request<'_> {
-        jarvis_filter::Request {
-            about_to: &self.about_to,
-            sends: &self.sends,
-        }
-    }
-}
-
-/// What the model answered to a `filter_question`, asked with the same filters off.
-#[derive(Deserialize)]
-struct Answered {
-    message: Value,
-    off: Vec<String>,
-}
-
-/// The arguments of a call that has two steps.
-#[derive(Deserialize)]
-struct Operation {
-    step: Step,
-    args: serde_json::Map<String, Value>,
-}
-
-/// A call, for its one line in the log: which tool, how it ended, and never what it was asked.
-struct Told {
-    request: String,
-    tool: String,
-    began: Instant,
-}
-
-impl Told {
-    fn new(request: &str, tool: &str) -> Self {
-        Self {
-            request: request.to_owned(),
-            tool: tool.to_owned(),
-            began: Instant::now(),
-        }
-    }
-
-    fn ended(&self, result: &Result<Value, JoinError>) {
-        let end = End::of(result);
-        let mut line = Event::new(end.level, "tools.call.ended", "The tool program did a call")
-            .request(&self.request)
-            .code("tool", &self.tool)
-            .outcome(end.outcome)
-            .took(self.began.elapsed());
-        if !end.error.is_empty() {
-            line = line.error(end.error);
-        }
-        if let Some(status) = end.status {
-            line = line.count("status", status);
-        }
-        if let Some(found) = end.found {
-            line = line.count("found", found);
-        }
-        line.write();
-    }
-}
-
-/// What the log says of how a call ended: codes and numbers, and none of the answer's words.
-struct End {
-    level: Level,
-    outcome: Outcome,
-    error: String,
-    /// The status a site or Spotify answered with.
-    status: Option<u64>,
-    /// How much a search or the archive found.
-    found: Option<u64>,
-}
-
-impl End {
-    fn of(result: &Result<Value, JoinError>) -> Self {
-        let (level, outcome, error) = match result {
-            // Python answers it: this program lacks the tool or its data, or cannot read the call.
-            Ok(Value::Null) => (Level::Info, Outcome::Refused, "left-to-python"),
-            Ok(result) => match failure(result) {
-                Some("stopped") => (Level::Info, Outcome::Stopped, ""),
-                Some(error) => (Level::Info, Outcome::Failed, error),
-                None => (Level::Info, Outcome::Ok, ""),
-            },
-            Err(error) if error.is_cancelled() => (Level::Info, Outcome::Stopped, ""),
-            Err(_) => (Level::Error, Outcome::Failed, "panicked"),
-        };
-        let result = result.as_ref().unwrap_or(&Value::Null);
-        let found = &result["found"];
-        let found = [found, &found["hits"], &found["pictures"]];
-        Self {
-            level,
-            outcome,
-            error: error.to_owned(),
-            status: [&result["status"], &result["failed"]["status"]]
-                .into_iter()
-                .find_map(Value::as_u64),
-            found: found
-                .into_iter()
-                .find_map(Value::as_array)
-                .map(|found| found.len() as u64),
-        }
-    }
-}
-
-/// The kind of failure an answer tells of, "" when it names none, or `None` when it tells of none.
-/// The web's answers, Spotify's `answer` and what a command has `done` have `ok`; what was not done is
-/// under `failed`. A command that was stopped with its request is only `stopped`.
-fn failure(result: &Value) -> Option<&str> {
-    if result.as_object().is_some_and(serde_json::Map::is_empty) {
-        return Some("inside"); // something on this computer, which Python words
-    }
-    if let Some(failed) = result.get("failed") {
-        return Some(failed["kind"].as_str().unwrap_or_default());
-    }
-    if result["stopped"] == true {
-        return Some("stopped");
-    }
-    if result.get("artists").is_some_and(Value::is_null) {
-        return Some("no-library"); // no part of it came
-    }
-    let answers = [result, &result["answer"], &result["done"]];
-    if answers.iter().any(|answer| answer["ok"] == false) {
-        return Some(if result["busy"].is_number() {
-            "busy"
-        } else {
-            ""
-        });
-    }
-    None
-}
-
 /// Asks Python back for one call.
 struct Asks<'a> {
     program: &'a Program,
@@ -990,7 +794,9 @@ mod tests {
         time::Duration,
     };
 
-    use jarvis_system::scope::{Job, Ran, Systemd, Trouble};
+    use ended::End;
+    use jarvis_program::log::Outcome;
+    use jarvis_system::scope::{Job, Ran, Runner, Systemd, Trouble};
     use jarvis_tools_spotify::world::Computer;
     use jarvis_tools_web::wire::{Opened, Secure};
 

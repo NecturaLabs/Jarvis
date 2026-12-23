@@ -1305,19 +1305,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-toolbox"
+version = "0.1.0"
+dependencies = [
+ "jarvis-documents",
+ "jarvis-filter",
+ "jarvis-local",
+ "jarvis-memory",
+ "jarvis-program",
+ "jarvis-system",
+ "jarvis-tools-media",
+ "jarvis-tools-memory",
+ "jarvis-tools-pc",
+ "jarvis-tools-processes",
+ "jarvis-tools-spotify",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "jarvis-tools"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "jarvis-documents",
  "jarvis-filter",
  "jarvis-gate",
- "jarvis-local",
- "jarvis-memory",
  "jarvis-program",
  "jarvis-reports",
  "jarvis-schedule",
  "jarvis-system",
+ "jarvis-toolbox",
  "jarvis-tools-about",
  "jarvis-tools-artifacts",
  "jarvis-tools-desktop",

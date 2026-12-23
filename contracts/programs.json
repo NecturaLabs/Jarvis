@@ -20,6 +20,7 @@
     "host-rs/services",
     "host-rs/settings",
     "host-rs/system",
+    "host-rs/toolbox",
     "host-rs/tools",
     "host-rs/tools-about",
     "host-rs/tools-artifacts",
