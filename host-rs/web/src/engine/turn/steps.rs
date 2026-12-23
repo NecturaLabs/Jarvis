@@ -355,6 +355,39 @@ mod tests {
             ("run_command", "\n\u{1c} \r\n exit 0 \nmore", true, "exit 0"),
             ("run_command", " \n", true, "Done"),
             ("run_command", "", false, "Failed"),
+            (
+                "web_search",
+                "Results for 'x':\n7. One (a.example)\n   https://a.example/\n   Snippet.\n\
+                 Result 7, One (a.example):\n1. a numbered line of the page read",
+                true,
+                "1 result",
+            ),
+            (
+                "image_search",
+                "Pictures for 'panda':\n1. Panda (zoo.example), 800x600 [image_id i1]\n\
+                 2. Cub (zoo.example), 640x480 [image_id i2]",
+                true,
+                "2 pictures",
+            ),
+            (
+                "reddit_search",
+                "Reddit threads for 'kettle':\n1. r/Coffee: Descaling (score 4, 2 comments) \
+                 [post_id abc123]\n   It works.",
+                true,
+                "1 thread",
+            ),
+            (
+                "web_read",
+                "Page News | Today (www.site.example), read in the browser:\nGAMES",
+                true,
+                "News | Today (www.site.example), read in the browser",
+            ),
+            (
+                "browser_open",
+                "Page News | Today (www.site.example): https://www.site.example/news\nText, part 1:",
+                true,
+                "News | Today (www.site.example)",
+            ),
         ] {
             assert_eq!(summary(op, text, ok), line, "{op} {text}");
         }
@@ -420,6 +453,56 @@ mod tests {
             (&json!(1), &json!("blocked"))
         );
         assert!(steps.iter().any(|step| step["category"] == "scope"));
+    }
+
+    /// Nor with what a document says, nor with where Jarvis's own preview is.
+    #[tokio::test]
+    async fn what_a_call_was_asked_is_shown_without_its_secrets() {
+        for (op, args, shown) in [
+            (
+                "watch_video",
+                json!({"source": "https://user:password@video.example/watch?v=1"}),
+                [
+                    "[redacted]@video.example/watch?v=1",
+                    concat!("source: https:", "//[redacted]@video.example/watch?v=1"),
+                    "video.example",
+                ],
+            ),
+            (
+                "run_command",
+                json!({"command": "echo sk-abcdefghij\u{1b}[1mREST1234567890"}),
+                ["echo [redacted]", "command: echo [redacted]", ""],
+            ),
+            (
+                "host_plugin",
+                json!({"command": "login", "password": "hunter2", "with": {"api_key": "b1", "tries": 2}}),
+                [
+                    "login",
+                    "command: login\npassword: [redacted]\nwith: {\"api_key\": \"[redacted]\", \"tries\": 2}",
+                    "",
+                ],
+            ),
+            (
+                "browser_act",
+                json!({"page": "127.0.0.1:46570/index.html", "key": "Tab"}),
+                [
+                    "page=[internal address]/index.html, key=Tab",
+                    "page: [internal address]/index.html\nkey: Tab",
+                    "",
+                ],
+            ),
+            (
+                "edit_document",
+                json!({"path": "a.docx", "changes": [{"target": "Name", "value": "of the user"}]}),
+                ["", "", "a.docx"],
+            ),
+        ] {
+            let (mut events, mut steps) = events();
+            events.called("a", op, &object(args)).await.unwrap();
+            let steps = told(&mut steps);
+            let given = ["call", "input", "detail"].map(|it| steps[0][it].as_str().unwrap_or(""));
+            assert_eq!(given, shown, "{op}");
+        }
     }
 
     #[tokio::test]

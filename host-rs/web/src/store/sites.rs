@@ -511,12 +511,15 @@ fn begun(db: &Transaction<'_>, profile: &str, request: &str) -> rusqlite::Result
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use serde_json::json;
 
     use super::*;
     use crate::store::tests::Kept;
 
+    pub(crate) const TURNS: &str = "CREATE TABLE site_turn (profile TEXT NOT NULL, run TEXT NOT NULL, \
+         started REAL NOT NULL, snapshot TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0, \
+         PRIMARY KEY(profile, run))";
     const SCHEMA: &str = "CREATE TABLE site (site_id TEXT PRIMARY KEY, profile TEXT, rel TEXT, title TEXT, \
          visibility TEXT, created REAL, expires REAL, UNIQUE(profile, rel)); \
          CREATE TABLE head (site_id TEXT PRIMARY KEY, version INTEGER, previous INTEGER, revision INTEGER, \
@@ -531,9 +534,7 @@ mod tests {
 
     #[test]
     fn a_request_changes_a_site_once_and_as_it_was_when_it_began() {
-        let turns = "CREATE TABLE site_turn (profile TEXT NOT NULL, run TEXT NOT NULL, started REAL NOT NULL, \
-             snapshot TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(profile, run))";
-        let kept = Kept::new(turns);
+        let kept = Kept::new(TURNS);
         let sites = Sites::new(kept.db());
         let (first, later) = (json!([{"id": "a", "revision": 1}]), json!([]));
         assert_eq!(sites.keep("me", "r", &first).unwrap(), first);

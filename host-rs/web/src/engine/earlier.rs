@@ -167,4 +167,18 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    fn earlier_chats_behind_a_link_are_not_told() -> anyhow::Result<()> {
+        for name in ["state", "state/jarvis", TRANSCRIPTS] {
+            let place = Private::new(&std::env::temp_dir(), "jarvis-web-")?;
+            let (mine, theirs) = (place.path().join("mine"), place.path().join("theirs"));
+            fs::create_dir_all(theirs.join(TRANSCRIPTS))?;
+            let link = mine.join(name);
+            fs::create_dir_all(link.parent().context("no folder")?)?;
+            std::os::unix::fs::symlink(theirs.join(name), link)?;
+            assert!(earlier(&mine, "", &TimeZone::UTC).is_err(), "{name}");
+        }
+        Ok(())
+    }
 }
