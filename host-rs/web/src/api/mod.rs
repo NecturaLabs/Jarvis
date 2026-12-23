@@ -38,6 +38,7 @@ use std::{
 
 use bytes::Bytes;
 use http::StatusCode;
+use jarvis_accounts::site::is_closed;
 use jarvis_program::pyjson;
 use serde_json::{Map, Value, json};
 use tokio::{
@@ -61,7 +62,7 @@ use crate::{
         devices::Devices,
         hashed,
         settings::{self, Choices},
-        usage::Usage,
+        usage::{ON_THE_PAGE, Usage},
     },
     told::SignIn,
     workspace::{LARGEST_PREVIEW, download::Walks},
@@ -563,6 +564,7 @@ impl Api {
         let usage = Arc::new(Usage {
             db: db(accounts.usage, 10),
             limits: accounts.limits,
+            actor: ON_THE_PAGE,
         });
         let chats = Arc::new(Files::new(accounts.profiles));
         let stores = Stores {
@@ -832,7 +834,7 @@ impl Api {
 
     /// Whether an account is refused because the site is closed for maintenance.
     fn turns_away(&self, profile: &str) -> anyhow::Result<bool> {
-        Ok(self.maintenance.exists() && !self.access.is_owner(profile)?)
+        Ok(is_closed(&self.maintenance) && !self.access.is_owner(profile)?)
     }
 
     fn provider(&self, name: &str) -> Option<&Provider> {

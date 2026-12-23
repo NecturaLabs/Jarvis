@@ -54,7 +54,7 @@ impl Api {
         else {
             return Ok(bad(TEXTS.at("allow_missing").words()));
         };
-        let Some((id, already)) = self.access.approve(provider, account)? else {
+        let Some((id, already)) = self.access.approve(provider, account, false)? else {
             return Ok(bad(match provider {
                 "google" => ACCOUNT.at("google").words(),
                 "discord" => ACCOUNT.at("discord").words(),
@@ -179,7 +179,7 @@ impl Api {
         let Some(tier) = tier.filter(|tier| TIERS.contains(tier)) else {
             return Ok("Choose a tier from T0 to T3.");
         };
-        self.usage.set_tier(profile, tier)?;
+        self.usage.set_tier(&[profile], tier)?;
         Ok("")
     }
 

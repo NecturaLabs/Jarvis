@@ -14,6 +14,7 @@ use std::{
     time::Duration,
 };
 
+use jarvis_accounts::site::is_closed;
 use jarvis_contracts::{Json, LIMITS, TEXTS};
 use jarvis_program::log::{Event, Level, Outcome};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock};
@@ -670,7 +671,7 @@ impl Life {
                 return Ok(Some(Ends::Refused(SAID.at("session_changed").words())));
             }
             let is_owner = self.access.is_owner(&send.profile)?;
-            if self.maintenance.exists() && !is_owner {
+            if is_closed(&self.maintenance) && !is_owner {
                 return Ok(Some(Ends::Refused(MAINTENANCE)));
             }
             let words = self.usage.refusal(&send.profile, || Ok(is_owner))?;

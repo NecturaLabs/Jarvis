@@ -34,6 +34,12 @@ def jarvisctl() -> dict[str, Any]:
 
 
 @functools.cache
+def accounts() -> dict[str, Any]:
+    """The tables of the files with the accounts of Jarvis Web, the same in Python and in Rust."""
+    return _read("accounts")
+
+
+@functools.cache
 def kept() -> dict[str, Any]:
     """What the host keeps in its state folder, and what of it `jarvisctl forget` deletes."""
     return _read("kept")

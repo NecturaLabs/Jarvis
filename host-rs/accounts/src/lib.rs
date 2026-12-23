@@ -1,25 +1,31 @@
 //! The accounts of Jarvis Web: who may enter, their sign-ins and sessions, and what they used.
 //!
-//! The web server and `jarvisctl webchat` work on the same files with this. The Python server alone
-//! makes the tables. Whoever reads in order to change takes the write lock first (`Db::change`), here
+//! The web server and `jarvisctl webchat` work on the same files with this. The Python server and
+//! `jarvisctl` make the tables, from `contracts/accounts.json`. Whoever reads in order to change takes the write lock first (`Db::change`), here
 //! as there, so neither changes a file behind the other's back.
 
 pub mod access;
+pub mod site;
 #[cfg(any(test, feature = "trials"))]
 pub mod trials;
 pub mod usage;
 pub mod words;
 
 use std::{
-    os::unix::fs::MetadataExt,
+    fs::{DirBuilder, OpenOptions, Permissions},
+    io::ErrorKind,
+    os::unix::fs::{
+        DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
+    },
     path::PathBuf,
-    sync::{Mutex, PoisonError},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    sync::{LazyLock, Mutex, PoisonError},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use aws_lc_rs::{digest, rand};
 use base64::{Engine as _, prelude::BASE64_URL_SAFE_NO_PAD};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
+use serde::Deserialize;
 
 /// A time or a number of rows from `contracts/limits.json`.
 pub const fn limit(group: &str, name: &str) -> i64 {
@@ -29,6 +35,32 @@ pub const fn limit(group: &str, name: &str) -> i64 {
 }
 
 const IDLE_CONNECTIONS: usize = 4;
+/// How long to wait before a lock is tried again that `SQLite` does not wait for.
+const AGAIN: Duration = Duration::from_millis(10);
+
+/// The tables of one file, and the columns that one of an earlier release may lack.
+#[derive(Deserialize)]
+pub(crate) struct Tables {
+    /// Statements that change nothing where all is as it should be.
+    tables: Vec<String>,
+    /// The table, the column and what it is.
+    columns: Vec<[String; 3]>,
+}
+
+/// `contracts/accounts.json`.
+#[derive(Deserialize)]
+pub(crate) struct Made {
+    pub access: Tables,
+    pub usage: Tables,
+}
+
+pub(crate) static MADE: LazyLock<Made> = LazyLock::new(|| {
+    #[expect(
+        clippy::expect_used,
+        reason = "the file is part of the program, and tests read it"
+    )]
+    serde_json::from_str(include_str!("../../../contracts/accounts.json")).expect("the tables")
+});
 
 /// One SQLite file, with a few open connections to it.
 pub struct Db {
@@ -57,6 +89,64 @@ impl Db {
             unlinked: true,
             ..Self::new(file, patience)
         }
+    }
+
+    /// Makes the file, private, and what it lacks of its tables. All of that is there or none.
+    ///
+    /// Before anything else of this process opens the file: closing it here ends its locks.
+    pub(crate) fn prepare(&self, made: &Tables) -> anyhow::Result<()> {
+        if let Some(folder) = self.file.parent() {
+            DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(folder)?;
+        }
+        let mut new = OpenOptions::new();
+        match new
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&self.file)
+        {
+            Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(error.into()),
+            _ => {}
+        }
+        self.write_ahead()?;
+        self.change(|db| {
+            for statement in &made.tables {
+                db.execute_batch(statement)?;
+            }
+            for [table, column, what] in &made.columns {
+                if !db.column_exists(None, table.as_str(), column.as_str())? {
+                    db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {what}"))?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Has readers and one writer work side by side. For the first switch of a new file `SQLite`
+    /// needs the file for itself, and does not wait for that as it does for other locks.
+    fn write_ahead(&self) -> anyhow::Result<()> {
+        let info = std::fs::metadata(&self.file)?;
+        let db = self.open((info.dev(), info.ino()))?;
+        let until = Instant::now() + self.patience;
+        loop {
+            match db.pragma_update(None, "journal_mode", "WAL") {
+                Err(busy)
+                    if busy.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                        && Instant::now() < until =>
+                {
+                    std::thread::sleep(AGAIN);
+                }
+                done => return Ok(done?),
+            }
+        }
+    }
+
+    /// Takes the rights of others away, where that is possible.
+    pub(crate) fn narrow(&self) {
+        let _ = std::fs::set_permissions(&self.file, Permissions::from_mode(0o600));
     }
 
     /// Reads one state of the file.
@@ -130,7 +220,7 @@ impl Db {
         if let Some((_, db)) = kept {
             return Ok(db);
         }
-        // Never made here: a file that is not there is for the Python server to make.
+        // Never made here: only `prepare` makes one.
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let db = if self.unlinked {
             // SQLite refuses a link anywhere on the way, so what is above the profile is resolved.

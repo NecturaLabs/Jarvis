@@ -982,6 +982,7 @@ dependencies = [
  "aws-lc-rs",
  "base64",
  "jarvis-contracts",
+ "jarvis-system",
  "regex-lite",
  "rusqlite",
  "serde",
@@ -1014,12 +1015,14 @@ version = "0.1.0"
 name = "jarvis-ctl"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "fancy-regex",
  "form_urlencoded",
  "http",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "jarvis-accounts",
  "jarvis-acp",
  "jarvis-contracts",
  "jarvis-filter",

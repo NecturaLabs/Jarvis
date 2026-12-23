@@ -46,6 +46,13 @@ impl TryFrom<Written> for Patterns {
 }
 
 impl Patterns {
+    /// The patterns of the contract this was built with.
+    pub fn of_contract() -> anyhow::Result<Self> {
+        let written = include_str!("../../../contracts/patterns.json");
+        let written: Written = serde_json::from_str(written)?;
+        Ok(written.try_into()?)
+    }
+
     /// An email address as it is kept, or `None` when it is none.
     pub fn email(&self, typed: &str) -> Option<String> {
         const LONGEST: usize = jarvis_contracts::LIMITS
@@ -64,11 +71,11 @@ impl Patterns {
 
 #[cfg(test)]
 mod tests {
-    use crate::trials::patterns;
+    use super::Patterns;
 
     #[test]
     fn an_account_is_read_whole_or_not_at_all() {
-        let patterns = patterns();
+        let patterns = Patterns::of_contract().unwrap();
         assert_eq!(patterns.email(" A.b+c@X.Test\n").unwrap(), "a.b+c@x.test");
         for typed in [
             "",

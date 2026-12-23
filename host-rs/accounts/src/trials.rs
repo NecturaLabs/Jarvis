@@ -4,14 +4,7 @@ use std::{path::PathBuf, time::Duration};
 
 use rusqlite::Connection;
 
-use crate::{Db, token, words::Patterns};
-
-/// The patterns of the contract.
-pub fn patterns() -> Patterns {
-    let written = include_str!("../../../contracts/patterns.json");
-    let written: crate::words::Written = serde_json::from_str(written).unwrap();
-    written.try_into().unwrap()
-}
+use crate::{Db, token};
 
 /// A file of its own with these tables, deleted at the end.
 pub struct Kept(pub PathBuf);
