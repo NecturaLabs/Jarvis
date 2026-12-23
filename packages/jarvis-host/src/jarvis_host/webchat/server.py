@@ -49,6 +49,7 @@ from jarvis_host.webchat.auth import (
 )
 from jarvis_host.webchat.browsers import COOKIE_AGE
 from jarvis_host.webchat.chaterrors import (
+    BUSY,
     ChatBusyError,
     ChatDrainingError,
     ChatElsewhereError,
@@ -1215,7 +1216,7 @@ class Handler(HttpHandler):
             weblog.refused("message", "busy")
             self._finished(
                 "error",
-                error=contract.TEXTS["run"]["busy"],
+                error=BUSY,
             )
         except ChatDrainingError:
             weblog.refused("message", "restarting")

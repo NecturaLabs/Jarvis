@@ -217,16 +217,17 @@ where
     F: Future<Output = Option<bool>>,
 {
     async fn give(&mut self, line: Bytes) -> Result<(), End> {
-        self.out.send(line).await.map_err(|_| End::Cut)?;
-        if self.checked.elapsed() < CHECK {
-            return Ok(());
+        // It is asked once there is room, so that nothing goes out that waited since the answer.
+        let room = self.out.reserve().await.map_err(|_| End::Cut)?;
+        if self.checked.elapsed() >= CHECK {
+            match (self.may_follow)().await {
+                Some(true) => self.checked = Instant::now(),
+                Some(false) => return Err(End::Well),
+                None => return Err(End::Cut),
+            }
         }
-        self.checked = Instant::now();
-        match (self.may_follow)().await {
-            Some(true) => Ok(()),
-            Some(false) => Err(End::Well),
-            None => Err(End::Cut),
-        }
+        room.send(line);
+        Ok(())
     }
 }
 
@@ -256,7 +257,7 @@ impl Page {
         if is_told {
             reply.give(self.feed.announced()).await?;
         }
-        if self.first > self.after + 1 {
+        if self.first > self.after.saturating_add(1) {
             self.older(reply).await?;
         }
         for line in std::mem::take(&mut self.missed) {
@@ -378,6 +379,37 @@ mod tests {
             assert!(said.ends_with("\"two\"}\n"));
         }
         assert_eq!(feed.info()["seq"], 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_that_may_not_follow_any_more_gets_nothing_that_waited() {
+        let feed = feed();
+        feed.pass(&made(1, "one"));
+        feed.pass(&made(2, "two"));
+        let may = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let asked = Arc::clone(&may);
+        let (out, mut taken) = mpsc::channel(1);
+        let page = tokio::spawn(feed.follow(0).send(out, true, move || {
+            std::future::ready(Some(asked.load(Ordering::Relaxed)))
+        }));
+        tokio::time::sleep(CHECK).await; // the first waits for the page, and the next for room
+        may.store(false, Ordering::Relaxed);
+        let first = taken.recv().await.unwrap();
+        assert!(first.starts_with(b"{\"type\": \"run\""));
+        let last = taken.recv().await.unwrap();
+        assert_eq!(last, Bytes::new(), "it ends well, without the two");
+        page.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_page_may_name_any_event() {
+        let feed = feed();
+        feed.pass(&made(1, "one"));
+        feed.end();
+        let (out, taken) = mpsc::channel(4);
+        let page = tokio::spawn(feed.follow(u64::MAX).send(out, true, || stands(())));
+        assert_eq!(all(taken).await.lines().count(), 1);
+        page.await.unwrap();
     }
 
     #[tokio::test]

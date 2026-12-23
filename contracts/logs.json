@@ -93,6 +93,7 @@
     "web.run.ended": "The answer to a message ended: how, how long, and how long it waited for the model",
     "web.queue.unsaved": "Messages that wait could not be saved: a restart loses what changed",
     "web.runs.resumed": "Requests that a restart cut go on",
+    "web.work.unreadable": "The Rust web server said something of a request that Python could not read: the work ended",
     "web.speech.ended": "A recording was transcribed, or words were spoken: how long it took",
     "gateway.call.ended": "A computer's model call ended: its wait, its tokens and how it ended",
     "sandbox.ended": "The sandbox of a message ended: its exit code"

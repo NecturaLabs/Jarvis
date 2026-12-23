@@ -275,11 +275,9 @@ class Run:
             return
         self._written += len(line)
 
-    def subscribe(self, after: int | None = 0) -> Subscription:
-        """Follow this run from the event after `after`, None for the oldest one in memory."""
+    def subscribe(self, after: int = 0) -> Subscription:
+        """Follow this run from the event after `after`."""
         with self._lock:
-            if after is None:
-                after = self._events[0][0] - 1 if self._events else self.seq
             sub = Subscription(self, max(after, 0), self.seq)
             if self.closed:
                 sub.lines.put(None)

@@ -520,6 +520,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn words_added_as_the_reply_ends_wait_for_the_next_request() {
+        let meta = RawValue::from_string("{}".to_owned()).unwrap();
+        let steer = |id: &str| Steer {
+            id: id.to_owned(),
+            text: "Shortly".to_owned(),
+        };
+        let (line, done) = (
+            Line::new(1),
+            json!({"say": "event", "kind": "done", "values": {}}),
+        );
+        let over = json!({"say": "over", "timings": null, "failed": ""});
+        for is_sent in [true, false] {
+            let own = ticket(&line, "own").await;
+            let (inbox, mut heard) = (Inbox::default(), Heard::default());
+            let (mut work, mut worker) = begin(&Asked::Reply(message(&meta))).await;
+            worker.hear().await;
+            let plays = async {
+                worker.say(&json!({"say": "reads"})).await;
+                if is_sent {
+                    assert!(inbox.add(steer("sent")));
+                    assert_eq!(worker.hear().await["id"], "sent");
+                    worker.say(&done).await; // it crossed the end of the reply
+                } else {
+                    worker.say(&done).await;
+                    worker.say(&over).await;
+                    assert!(inbox.add(steer("late"))); // before this program reads that
+                }
+                worker.say(&over).await;
+            };
+            let ((), ended) = tokio::join!(plays, work.run(&own, &inbox, &mut heard));
+            assert!(ended.is_ok());
+            assert_eq!(inbox.waiting().len(), 1, "neither lost nor taken");
+            inbox.close();
+            assert!(!inbox.add(steer("later")), "it goes into the chat's queue");
+        }
+    }
+
+    #[tokio::test]
     async fn a_worker_that_is_gone_ends_the_work() {
         let meta = RawValue::from_string("{}".to_owned()).unwrap();
         let line = Line::new(1);

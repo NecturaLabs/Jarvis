@@ -20,7 +20,7 @@ from waiting import wait_until
 
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
-from jarvis_host.webchat import turn_worker
+from jarvis_host.webchat import chaterrors, turn_worker
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.server import Site
 from jarvis_host.webchat.store import Chats
@@ -236,6 +236,68 @@ def test_a_request_goes_on_only_once_the_work_before_a_crash_has_ended(program: 
     kept = after.until("answer")["value"]
     assert (kept["request"], kept["resumes"]) == (REQUEST, 1)
     assert program.chats.get(CHAT) is None
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        b"",
+        b'{"say": "ahead", "cou',
+        b"\n",
+        b"[]\n",
+        b'{"say": "ahead"}\n',
+        b'{"say": "steer", "id": 1}\n',
+        b"\xff\n",
+    ],
+)
+def test_no_work_waits_for_a_program_that_ended_or_cannot_be_read(
+    program: _Program, caplog: pytest.LogCaptureFixture, last: bytes
+) -> None:
+    told: list[bool] = []
+
+    def does(turn: SimpleNamespace) -> str:
+        turn.checkpoint({"version": 1})
+        told.append(turn.cancelled())
+        raise ModelCancelledError
+
+    program.engine(does)
+    work = program.begin(_message(display="A secret"))
+    work.until("checkpoint")  # all that was said is read, so its end is no reset
+    work.socket.sendall(last)
+    if not last.endswith(b"\n"):
+        work.leave()
+    work.thread.join(5)
+    assert not work.thread.is_alive()
+    assert told == [True]
+    assert not program.service.holds(PROFILE)
+    assert program.chats.get(CHAT) is None
+    assert ("could not be read" in caplog.text) == last.endswith(b"\n")
+    assert "say" not in caplog.text
+
+
+def test_a_message_waits_only_so_long_for_work_that_does_not_end(
+    program: _Program, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(turn_worker, "ENDS_WITHIN_S", 0.3)
+    lets_go = threading.Event()
+
+    def never(turn: SimpleNamespace) -> str:
+        turn.step({"kind": "tool", "step_id": 1, "op": "run_command", "detail": "make"})
+        assert lets_go.wait(10)  # a call that hears no stop
+        raise ModelCancelledError
+
+    program.engine(never)
+    cut = program.begin(_message())
+    cut.until("event")
+    cut.leave()
+    said = program.begin(_message(request="f" * 32)).rest()
+    assert [line["say"] for line in said] == ["event", "over", "end"]
+    assert said[0]["values"] == {"error": chaterrors.BUSY}
+    answer = program.begin({"do": "compact", "profile": PROFILE, "chat": CHAT, "focus": ""}).rest()
+    assert answer[0]["value"]["status"] == 409
+    lets_go.set()
+    program.engine(lambda _turn: "Here.")
+    assert not program.begin(_message(request="f" * 32)).until("over")["failed"]
 
 
 def test_a_reply_that_was_saved_as_the_program_crashed_is_not_made_again(
