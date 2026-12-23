@@ -183,6 +183,13 @@ impl Turn {
         }
     }
 
+    /// Every page of the file may be read again, by its `revision_key`.
+    pub(super) fn forget_reads(&mut self, file: &str) {
+        for read in self.file_reads.remove(file).into_iter().flatten() {
+            self.seen.remove(&read);
+        }
+    }
+
     pub(super) fn guide_key(args: &Value) -> String {
         let target = if args["id"] == "frontend_design" {
             args["target"].as_str().unwrap_or("web")
@@ -268,9 +275,7 @@ impl Turn {
             && result["started"] == false
             && result["uncertain"] != true;
         if stale || name == "write_file" && result["ok"] == true {
-            for value in self.file_reads.remove(&path).into_iter().flatten() {
-                self.seen.remove(&value);
-            }
+            self.forget_reads(&path);
         }
         if name == "write_file" && result["reason"] == "review" {
             self.seen.remove(&key()); // the same call again is the answer to it

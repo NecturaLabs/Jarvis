@@ -473,6 +473,18 @@ def test_no_look_up_runs_before_all_that_begin_with_it_are_decided(
     ]  # fmt: skip
 
 
+def test_an_action_does_not_leave_a_look_up_before_it_without_an_answer(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    searches, host = _searches(monkeypatch), serve()
+    host.next("ready")
+    searches.go.set()
+    call = {"id": "tides", "name": "web_search", "args": {"query": "tides"}}
+    host.send(call={**call, "following": 1})  # which no whole engine says before an action
+    host.send(call={"id": "after", "name": "memory_save", "args": {}, "following": 0})
+    assert [host.next("result")["id"] for _ in range(2)] == ["tides", "after"]
+
+
 def test_of_two_look_ups_only_the_withdrawn_or_late_one_ends(
     serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
 ) -> None:

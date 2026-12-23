@@ -801,6 +801,62 @@ def test_an_artifact_read_in_part_stays_as_it_is_until_the_rest_was_read(web: Pr
     assert not file.exists()
 
 
+def test_every_page_of_an_artifact_somebody_changed_can_be_read_again(web: Program) -> None:
+    line = "The tide is high at noon and low at six, and the harbour is calm.\n"
+    file, seen = _earlier(web, line * 500), list[str]()
+
+    def step(messages: list[dict[str, Any]]) -> dict[str, Any]:
+        """Read the two pages, delete it once somebody changed it, and do the same again."""
+        seen.append(messages[-1]["content"])
+        if len(seen) % 3 == 1:
+            page = re.search(r"offset=(\d+)", seen[0])
+            assert page is not None
+            return called("read_file", f"r{len(seen)}", path=TIDES, offset=int(page[1]))
+        if len(seen) == 2:
+            file.write_text(line.replace("noon", "nine") * 500)
+        if len(seen) % 3 == 2:
+            return called("artifact_delete", f"d{len(seen)}", path=TIDES)
+        return called("read_file", f"r{len(seen)}", path=TIDES)
+
+    read = called("read_file", "r0", path=TIDES)
+    web.ask(ListModel([read, *[step] * 5, said("Deleted.")]), "Delete my artifact tides.md.")
+    assert "the file changed" in seen[2]
+    assert "nine" in seen[4], seen[4]
+    assert not file.exists()
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_an_artifact_read_before_a_restart_is_deleted_as_it_was_read(
+    web: Program, *, changed: bool
+) -> None:
+    file, saved = _earlier(web, "High at noon.\n"), list[dict[str, object]]()
+    stop, words = threading.Event(), "Delete my artifact tides.md."
+
+    def halts(_messages: object) -> dict[str, Any]:
+        stop.set()
+        time.sleep(0.5)
+        return said("Never sent.")
+
+    model = ListModel([called("read_file", "r1", path=TIDES), halts])
+    with pytest.raises(ModelCancelledError):
+        web.ask(model, words, cancelled=stop.is_set, checkpoint=saved.append)
+    kept = clean_checkpoint(json.loads(json.dumps(saved[-1])))
+    delete = called("artifact_delete", "d1", path=TIDES)
+    again = [
+        called("read_file", "r2", path=TIDES),
+        called("artifact_delete", "d2", path=TIDES),
+    ]
+    if changed:
+        file.write_text("The user's own.\n")
+    model = ListModel([delete, *(again if changed else []), said("Deleted.")])
+    web.ask(model, words, resume=kept, told=Told(WebTurn(run_id="ab" * 16, recovering=True)))
+    results = _results(model)[1:]
+    assert ("the file changed" in results[0]) is changed
+    assert not changed or "The user's own." in results[1]
+    assert f"Deleted {TIDES}" in results[-1]
+    assert not file.exists()
+
+
 @pytest.mark.parametrize("folder", [" in the folder site", ""])
 def test_a_site_is_looked_at_and_handed_over_as_it_was_built(web: Program, folder: str) -> None:
     page = "<!doctype html><title>Tides</title><p>High at noon.</p>"

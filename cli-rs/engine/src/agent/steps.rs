@@ -1080,7 +1080,11 @@ impl<H: Host> Runtime<H> {
                 && let Some(path) = args["path"].as_str()
                 && self.host.reads_anew(path)
             {
-                state.forget_call(name, &args); // somebody else changed the file meanwhile
+                // Somebody else changed the file meanwhile, so none of its pages is as it was.
+                state.forget_call(name, &args);
+                if let Some(file) = self.host.revision_key(path) {
+                    state.forget_reads(&file);
+                }
             }
             // Counted as made even if its result is unknown, so the same action is refused.
             let fresh = (kept.is_some() || allowed && !vetoed)

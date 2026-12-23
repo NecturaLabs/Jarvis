@@ -28,6 +28,7 @@ from jarvis.agent.constants import (
 )
 from jarvis.agent.endings import nothing_said
 from jarvis.audit import AuditLog
+from jarvis.callgate import CallGate
 from jarvis.config import AgentConfig
 from jarvis.model import ModelContextError, ModelError, Thinking
 from jarvis.operations import Notice, Operation, Registry, Result
@@ -309,7 +310,7 @@ def test_nothing_runs_before_all_calls_that_begin_together_are_decided(tmp_path:
     assert len(run.results()) == 3
 
 
-@pytest.mark.parametrize("how", ["stop", "loss"])
+@pytest.mark.parametrize("how", ["stop", "loss", "cancel"])
 def test_a_call_whose_neighbours_never_came_does_not_run(how: str, tmp_path: Path) -> None:
     ran: list[object] = []
 
@@ -320,6 +321,7 @@ def test_a_call_whose_neighbours_never_came_does_not_run(how: str, tmp_path: Pat
     ending: dict[str, list[Step]] = {
         "stop": [{"wait": "stop"}, {"wait": "tool_result"}, _ends(outcome="stopped")],
         "loss": [{"dies": True}],
+        "cancel": [{"type": "cancel", "id": "t1"}, {"wait": "tool_result"}, _ends()],
     }
     plan = [_before(1, _call("look", "t1")), {"holds": 0.3}, *ending[how]]
     run = _plays(tmp_path, plan, ops=[_op("look", look, concurrent=True)])
@@ -332,7 +334,21 @@ def test_a_call_whose_neighbours_never_came_does_not_run(how: str, tmp_path: Pat
     assert not ran
     [end] = run.events("tool_result")
     assert end["ok"] is False
-    assert [result["reason"] for result in run.results()] == ["cancelled"] * (how == "stop")
+    assert [result["reason"] for result in run.results()] == ["cancelled"] * (how != "loss")
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_what_became_of_a_call_that_broke_off_is_not_known(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def breaks(*_args: object) -> Result:
+        raise MemoryError
+
+    run = _plays(tmp_path, [*_calls("send"), _ends()], ops=[_op("send", side_effect=True)])
+    monkeypatch.setattr(CallGate, "run_counted", breaks)
+    run.agent.handle("send it", Hooks())
+    [result] = run.results()
+    assert "not known" in result["text"]
 
 
 def test_what_a_page_said_is_checked_here_before_an_action(tmp_path: Path) -> None:
@@ -1064,6 +1080,7 @@ def test_a_front_end_that_fails_costs_only_its_own_request(tmp_path: Path) -> No
         ["finish"],
         {"type": "tool_call", "id": "1"},
         {"type": "tool_call", "id": "1", "name": 4, "args": {}},
+        {"type": "tool_call", "id": "1", "name": "look", "args": {}},
         {"type": "model_call", "id": "1", "body": []},
         {"type": "event", "event": {}},
         {"type": "event", "event": {"type": "say"}},
