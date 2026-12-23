@@ -16,7 +16,7 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, override
 
 from jarvis import contract, wording
-from jarvis.operations import OperationError, Result
+from jarvis.operations import OperationError, OperationRefusedError, Result
 from jarvis.web.guard import public_client
 from jarvis.web.page import (
     MAX_BYTES,
@@ -38,6 +38,7 @@ from jarvis_host.web.arctic import (
     RedditUnavailableError,
 )
 from jarvis_host.web.ops import Clients
+from jarvis_host.web.outgoing import after_outside
 from jarvis_host.web.searxng import Hit, ImageHit, Searched, SearchUnavailableError, Searxng
 
 if TYPE_CHECKING:
@@ -145,6 +146,7 @@ class RustTools:
             "home": {"place": weather.place, "point": weather.coordinates or None},
             "temperature_unit": weather.temperature_unit,
             "wind_unit": weather.wind_unit,
+            "outside": after_outside(),
         }
         try:
             said = self.ask_service(name, args, within=_SERVICE_S, setting=setting)
@@ -154,7 +156,7 @@ class RustTools:
         if not said:
             return None
         if not said["ok"]:
-            raise OperationError(said["text"])
+            raise (OperationRefusedError if said.get("refused") else OperationError)(said["text"])
         return Result(said["text"], spoken=said["spoken"] or "", note=said["note"] or "")
 
 

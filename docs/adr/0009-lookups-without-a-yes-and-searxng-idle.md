@@ -89,16 +89,22 @@ hold that run. The memories checked are the few the store ranks closest to the q
 search costs no scan of every memory; a store that cannot be read gives none. Replayed over every search query
 of a router benchmark run against its invented memories, it refused none (#162).
 
-## Amendment (2026-12-23): the check moves to Rust, and reads addresses better
+## Amendment (2026-12-23): private addresses, PC audio and place names
 
-With `[tools] web = "rust"`, `jarvis-tools` checks the query (`host-rs/tools-web/src/outgoing.rs`), and
-Python's `jarvis_host.web.outgoing` when the program has no answer. A check sends nothing, so Python can always
-make it again. Both are held to `contracts/cases/outgoing.json`, and what is a secret comes from the rule for
-memories (`cli-rs/secrets`).
+Three gaps of the check above are closed, in `jarvis_host.web.outgoing`:
 
-After outside text these are refused as well, on both sides:
+- **Private addresses.** After outside text a search is refused for every IP address that is not a public one by
+  the rule for connections (`jarvis.web.guard.is_public`): also Tailscale's `100.64.0.0/10`, a private IPv4 address
+  inside an IPv6 one (`64:ff9b::a00:1`), a private IPv4 address at the end of a sentence ("open 10.0.0.1.") and
+  an IPv6 address with eight colons. A bare `::` is no address, so a question about C++ goes through.
+- **PC audio.** A request that was itself heard in PC audio counts as outside text. Before, only text that
+  came into the request later did.
+- **Place names.** Besides the limit of 80 characters, the place that `time_now` and `weather` look up is refused
+  when it holds a secret, and after outside text also when it holds an e-mail address, a phone number or a private
+  address. It is not compared with the owner's details and memories: the town they live in stands in
+  both, and asking for its weather is an ordinary request.
 
-- every IP address that is not a public one by the rule for connections (`jarvis.web.guard`,
-  `tools-web/src/guard.rs`), such as Tailscale's `100.64.0.0/10` or a private IPv4 address inside an IPv6 one
-- a private IPv4 address at the end of a sentence ("open 10.0.0.1.")
-- an IPv6 address with eight colons ("fd00:1:2:3:4:5:6::")
+The check also moves to Rust. With `[tools] web = "rust"`, `jarvis-tools` checks the query and the place
+(`host-rs/tools-web/src/outgoing.rs`), and Python only when the program has no answer. A check sends nothing, so
+Python can always make it again. Both are held to `contracts/cases/outgoing.json`, and what is a secret comes from
+the rule for memories (`cli-rs/secrets`).

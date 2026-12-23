@@ -251,7 +251,8 @@
       "address": "it holds an address on this PC or a private network",
       "phone": "it holds a phone number",
       "detail": "it holds the owner's own details",
-      "quote": "it quotes a kept memory"
+      "quote": "it quotes a kept memory",
+      "place": "the place was not looked up, because {why} and it would go to a public weather service. Use the name of a place alone"
     },
     "weather": {
       "down": "the weather service didn't answer",

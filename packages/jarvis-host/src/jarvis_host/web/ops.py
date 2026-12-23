@@ -68,7 +68,7 @@ from jarvis_host.web.found import (
     Numbered,
 )
 from jarvis_host.web.openmeteo import OpenMeteo, Place, WeatherUnavailableError
-from jarvis_host.web.outgoing import NOT_SENT, Measure, refusal
+from jarvis_host.web.outgoing import NOT_SENT, Measure, after_outside, check_place, refusal
 from jarvis_host.web.passages import best
 from jarvis_host.web.regions import also_meant, find_region, kind_of
 from jarvis_host.web.searxng import Hit, ImageHit, Searched, SearchUnavailableError, Searxng
@@ -517,7 +517,10 @@ class WebOps:
     def _answered(self, name: str, args: dict[str, Any]) -> Result | None:
         """Return what the Rust program answers `time_now` or `weather`, or None to answer here."""
         tools, here = self._tools, self._here()
-        return None if tools is None else tools.answer(name, args, self._config, here)
+        said = None if tools is None else tools.answer(name, args, self._config, here)
+        if said is None:  # the program checks the place itself
+            check_place(str(args.get("place", "")))
+        return said
 
     def _here(self) -> datetime:
         """Return the time now on this PC's clock."""
@@ -711,19 +714,15 @@ class WebOps:
 
         The Rust program checks it when it runs the web tools, and this side when it has no answer.
 
-        Outside text counts when it came into the request or the conversation it remembers; a
-        look-up made outside any request counts as one after outside text.
-
         Raises:
             OperationRefusedError: the query holds a secret, or private details or a quote of a
                 kept memory after outside text.
         """
         request = current_request()
         owner = self._owner()
-        outside = request is None or bool(request.outside)
         by = Measure(
             mine=(owner.name, owner.birthday, owner.about),
-            outside=outside,
+            outside=(outside := after_outside()),
             kept=tuple(self._memories(query)) if outside else (),
             said=request.words if request is not None else "",
         )

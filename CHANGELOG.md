@@ -1297,9 +1297,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
-- After Jarvis has read a page, a web search can no longer carry three kinds of private address that went through before:
-  a Tailscale address, an IPv4 address at the end of a sentence ("open 10.0.0.1."), and some IPv6 addresses.
-  `jarvis-tools` now checks every search before it leaves the PC, and Python does when the program has no answer.
+- After Jarvis has read a page, a web search can no longer carry some private addresses that went through before: a
+  Tailscale address, an IPv4 address at the end of a sentence ("open 10.0.0.1.") and some IPv6 addresses. A question
+  about `::` in C++ is no longer refused.
+- A request that Jarvis hears in PC audio can no longer have it search for your name, birthday or other private details.
+- The weather and the time in a place are not looked up when the "place" is a password, a key or a card number, or
+  after Jarvis has read a page also an e-mail address, a phone number or a private address.
 - A shared document can no longer fill the memory of the web server (a small table with many columns and empty rows) or
   keep it busy for minutes (a long run of `[`). Whoever had the link could cause it.
 - A request in Jarvis Web no longer hangs when the model writes half of an emoji. A � stands in its place.

@@ -1,11 +1,11 @@
-//! What a search may carry off this PC, from the cases Python is held to as well
+//! What a look-up may carry off this PC, from the cases Python is held to as well
 //! (`contracts/cases/outgoing.json`).
 
 #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
 use jarvis_tools_web::{
-    facts::plain,
-    outgoing::{Asked, refusal},
+    facts::{plain, say},
+    outgoing::{Asked, place_refusal, refusal},
 };
 use serde::Deserialize;
 
@@ -14,6 +14,8 @@ struct Case {
     query: Vec<String>, // in parts, so that no secret stands in the file
     why: String,
     outside: bool,
+    #[serde(default)]
+    place: bool, // of `time_now` and `weather`, not a search
     #[serde(default)]
     mine: Vec<String>,
     #[serde(default)]
@@ -35,6 +37,22 @@ fn a_query_leaves_as_the_shared_cases_say() {
             kept: case.kept,
             said: case.said,
         };
+        if case.place {
+            let why = (!case.why.is_empty()).then(|| {
+                say(
+                    "outgoing",
+                    "place",
+                    &[("why", plain("outgoing", &case.why))],
+                )
+            });
+            assert_eq!(
+                place_refusal(&asked.query, asked.outside),
+                why,
+                "{:?}",
+                asked.query
+            );
+            continue;
+        }
         let why = (!case.why.is_empty()).then(|| plain("outgoing", &case.why));
         assert_eq!(refusal(&asked), why, "{:?}", asked.query);
     }

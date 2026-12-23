@@ -16,7 +16,7 @@ from scripted_program import VERSION, scripts
 
 from jarvis import logfiles, logline
 from jarvis.config import Config, ToolsConfig, WeatherConfig
-from jarvis.operations import OperationError
+from jarvis.operations import OperationError, OperationRefusedError, request_scope
 from jarvis.web.page import READ_LIMIT_S, REFUSED_EARLIER, PageError, PageReader
 from jarvis_host import hostprogram, toolprogram
 from jarvis_host.cli import doctor
@@ -29,7 +29,7 @@ from jarvis_host.web.arctic import (
     RedditUnavailableError,
 )
 from jarvis_host.web.openmeteo import OpenMeteo
-from jarvis_host.web.ops import Clients
+from jarvis_host.web.ops import Clients, WebOps
 from jarvis_host.web.rustclients import (
     RustArchive,
     RustPages,
@@ -591,6 +591,23 @@ def test_cookies_go_with_the_conversation(program: Make) -> None:
     assert script.told[-1] == {"type": "forget", "session": script.told[1]["session"]}
 
 
+@pytest.mark.parametrize("name", ["time_now", "weather"])
+@pytest.mark.parametrize(
+    "script",
+    ["answer(hear(), ok=False, refused=True, text='it holds an e-mail address')\n", _CRASH],
+)
+def test_a_place_is_refused_by_the_program_and_without_it(
+    program: Make, name: str, script: str
+) -> None:
+    nothing: Any = None
+    tools = RustTools(program(script).link)
+    ops = WebOps(Config(), Clients(nothing, nothing, nothing, nothing, tools=tools))
+    run = next(op.run for op in ops.operations() if op.name == name)
+
+    with request_scope(foreign=True), pytest.raises(OperationRefusedError, match="e-mail address"):
+        run({"place": "someone@mail.example"})
+
+
 def test_what_is_told_of_the_owners_settings_is_what_the_tool_needs(program: Make) -> None:
     script = program("answer(hear(), ok=True, text='Sunny.', spoken=None, note=None)\n")
     config = Config(weather=WeatherConfig(place="Berlin"))
@@ -607,6 +624,7 @@ def test_what_is_told_of_the_owners_settings_is_what_the_tool_needs(program: Mak
         "home": {"place": "Berlin", "point": None},
         "temperature_unit": config.weather.temperature_unit,
         "wind_unit": config.weather.wind_unit,
+        "outside": True,  # there is no request here, so nothing says it is not
     }
 
 

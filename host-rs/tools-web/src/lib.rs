@@ -112,6 +112,11 @@ impl Web {
         let client = &self.client.keeping(&session.kept);
         match name {
             "time_now" | "weather" => {
+                let place = args["place"].as_str().unwrap_or_default();
+                if let Some(why) = outgoing::place_refusal(place, setting["outside"] != false) {
+                    let said = json!({"ok": false, "refused": true, "text": why, "origin": "tool"});
+                    return Ok(said);
+                }
                 let setting: Setting = read(setting.clone())?;
                 if name == "time_now" && !places::known() {
                     return Err(Unknown);

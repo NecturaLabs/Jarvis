@@ -62,29 +62,42 @@ pub struct Asked {
 /// text.
 pub fn refusal(asked: &Asked) -> Option<&'static str> {
     let query = shown(&asked.query);
-    let why = if jarvis_secrets::held(&query).is_some() {
-        "secret"
-    } else if !asked.outside {
-        return None;
-    } else if email(&query) {
-        "email"
-    } else if local_address(&query) {
-        // Before phone numbers: the digits of an IP address look like one.
-        "address"
-    } else if phone(&query) {
-        "phone"
-    } else {
+    let of_the_user = || {
         let query = plain(&query);
         let said = plain(&asked.said);
         if asked.mine.iter().any(|detail| carries(&query, detail)) {
-            "detail"
-        } else if asked.kept.iter().any(|kept| quotes(&query, kept, &said)) {
-            "quote"
-        } else {
-            return None;
+            return Some("detail");
         }
+        let mut kept = asked.kept.iter();
+        kept.any(|kept| quotes(&query, kept, &said))
+            .then_some("quote")
     };
+    let why = private(&query, asked.outside);
+    let why = why.or_else(|| asked.outside.then(of_the_user).flatten())?;
     Some(facts::plain("outgoing", why))
+}
+
+/// Why the service that knows where places are may not be asked for `place`. The user's own details
+/// and memories do not count: the town they live in stands in both.
+pub fn place_refusal(place: &str, outside: bool) -> Option<String> {
+    let why = facts::plain("outgoing", private(&shown(place), outside)?);
+    Some(facts::say("outgoing", "place", &[("why", why)]))
+}
+
+/// What a text holds that leaves this PC never, or not after text from `outside`.
+fn private(text: &str, outside: bool) -> Option<&'static str> {
+    if jarvis_secrets::held(text).is_some() {
+        Some("secret")
+    } else if !outside {
+        None
+    } else if email(text) {
+        Some("email")
+    } else if local_address(text) {
+        // Before phone numbers: the digits of an IP address look like one.
+        Some("address")
+    } else {
+        phone(text).then_some("phone")
+    }
 }
 
 /// `text` as a reader sees it: look-alike forms are made one (a full-width digit is a digit), and
@@ -134,6 +147,7 @@ fn local_address(text: &str) -> bool {
             .any(|run| run.parse().is_ok_and(|ip: Ipv4Addr| !is_public(ip.into())))
         || text
             .split(|c| !in_word(c) && c != ':')
+            .filter(|run| *run != "::") // of C++, and of no address
             .any(|run| run.parse().is_ok_and(|ip: Ipv6Addr| !is_public(ip.into())))
 }
 

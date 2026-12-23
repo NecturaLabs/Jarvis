@@ -15,6 +15,9 @@ data came into the conversation; its amendment (2026-12-08) puts this check in i
   long-term memory word for word, unless the owner's own words of the request hold that run (they
   asked for it). The memories checked are the few that share the most words with the query.
 
+The place of `time_now` and `weather` goes to a public weather service. It is checked too
+(`check_place`), but not for the owner's details and memories: the town they live in stands in both.
+
 Values are compared in the plain form of `jarvis.grounding`: case, accents and punctuation do not
 hide one. Never a list of phrasings: the query's content is checked, not how it was asked.
 """
@@ -28,6 +31,7 @@ from typing import Final
 from jarvis import contract
 from jarvis.grounding import plain
 from jarvis.longterm.store import looks_secret
+from jarvis.operations import OperationRefusedError, current_request
 from jarvis.web.guard import is_public
 
 NOT_SENT: Final = (
@@ -80,6 +84,8 @@ def _local_address(text: str) -> bool:
 
 
 def _is_address(text: str) -> bool:
+    if text == "::":  # of C++, and of no address
+        return False
     try:
         ipaddress.ip_address(text)
     except ValueError:
@@ -164,3 +170,24 @@ def refusal(query: str, by: Measure) -> str:
         (any(quotes(query, text, by.said) for text in by.kept), "quote"),
     )
     return next((_SAID[why] for found, why in checks if found), "")
+
+
+def after_outside() -> bool:
+    """Whether outside text may steer what is sent now.
+
+    It may when it is in the request or the conversation it remembers, when the request itself was
+    heard in PC audio, and outside any request.
+    """
+    request = current_request()
+    return request is None or request.foreign or bool(request.outside)
+
+
+def check_place(place: str) -> None:
+    """Refuse a place that the weather service may not be sent.
+
+    Raises:
+        OperationRefusedError: `place` holds a secret, or after outside text an e-mail address, a
+            phone number or a private address.
+    """
+    if why := refusal(place, Measure(outside=after_outside())):
+        raise OperationRefusedError(_SAID["place"].format(why=why))
