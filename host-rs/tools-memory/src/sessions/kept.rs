@@ -289,6 +289,16 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_is_not_compressed_takes_its_size_from_what_is_read() {
+        let state = tempfile::tempdir().unwrap();
+        let name = "20260102-030405-0a1b2c.jsonl.zst";
+        fs::write(state.path().join(name), [0; 1000]).unwrap();
+        let kept = Kept::open(state.path()).unwrap();
+        let end = kept.end(&kept.sessions[0], LIMITS.bytes, &|| false);
+        assert_eq!((end.size(), end.lines().count()), (1000, 0));
+    }
+
+    #[test]
     fn nothing_more_is_unpacked_once_it_is_over() {
         // A frame of one block, which holds "a" three times.
         let packed = b"\x28\xb5\x2f\xfd\x00\x38\x1b\x00\x00a";

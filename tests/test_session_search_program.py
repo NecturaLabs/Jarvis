@@ -7,7 +7,7 @@ relayed`. The tool's own tests run with the program through `rust_sessions_plugi
 import copy
 import itertools
 import logging
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import TYPE_CHECKING, Any, override
 
 import pytest
 from rust_relay import RELAYED, Nowhere, Relay
@@ -17,7 +17,7 @@ from jarvis import contract, logfiles, logread, paths
 from jarvis.config import ToolsConfig
 from jarvis.operations import OperationError, OperationRefusedError, handling, request_scope
 from jarvis.transcript import TranscriptSearch
-from jarvis_host import rustsessions, toolprogram
+from jarvis_host import rustsessions
 from jarvis_host.rustsessions import RustTranscriptSearch, transcript_search
 from jarvis_host.toolprogram import ToolProgram
 
@@ -137,22 +137,20 @@ def test_one_wrong_fact_is_seen(program: ToolProgram, wrong: str) -> None:
     class Wrong(Counted):
         @override
         def _call(self, args: dict[str, Any], room: int) -> dict[str, Any] | None:
-            line = toolprogram._line
+            call = program.call
 
-            def lie(**said: object) -> bytes:
-                if said["type"] != "tool_call":
-                    return line(**said)
-                asked = copy.deepcopy(cast("dict[str, Any]", said["args"]))
+            def lie(name: str, asked: dict[str, Any], **how: Any) -> dict[str, Any] | None:  # ruff: ignore[any-type] - whatever `ToolProgram.call` takes
+                asked = copy.deepcopy(asked)
                 if wrong in FACTS:
                     asked["request"][wrong] = not asked["request"][wrong]
                 elif wrong == "current":
                     asked["current"] = "none"
                 else:
                     asked["whose"] = {"owner": "sandbox", "sandbox": "owner"}[asked["whose"]]
-                return line(**{**said, "args": asked})
+                return call(name, asked, **how)
 
             with pytest.MonkeyPatch.context() as patch:
-                patch.setattr(toolprogram, "_line", lie)
+                patch.setattr(program, "call", lie)
                 return super()._call(args, room)
 
     put(paths.xdg_state_home(), "usual")

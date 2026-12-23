@@ -5,6 +5,7 @@ import json
 import os
 import stat
 import time
+from compression import zstd
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -370,6 +371,20 @@ def test_search_reads_within_its_byte_budget_and_caps_what_it_prints(
     monkeypatch.undo()
     (hit,) = search(tmp_path, "kettle")
     assert len(hit.kind) <= transcript.MAX_KIND_CHARS
+
+
+def test_a_compressed_transcript_without_a_text_takes_its_size_from_what_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _transcript(tmp_path).reply(EARLIER, "kettle", seconds=1)
+    blocks = bytes.fromhex("28b52ffd0038") + b"\0\0\0" * 200 + b"\1\0\0"  # empty ones
+    (tmp_path / f"{SESSION}.jsonl.zst").write_bytes(blocks)
+    assert zstd.decompress(blocks) == b""
+    assert len(search(tmp_path, "kettle")) == 1
+
+    monkeypatch.setattr(transcript, "SEARCH_BYTES", len(blocks))
+
+    assert search(tmp_path, "kettle") == []
 
 
 def test_lines_of_a_channel_without_a_request_take_no_longer_than_others(tmp_path: Path) -> None:
