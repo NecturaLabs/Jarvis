@@ -36,12 +36,14 @@ DENIED = {
     "io_uring_enter": 426,
     "io_uring_register": 427,
 }
+PRLIMIT64 = 302
 CLONE = 56
 UNSHARE = 272
 CLONE3 = 435
 SOCKET = 41
 SOCKETPAIR = 53
 
+RULE_BYTES = struct.calcsize("<HBBI")  # of `struct sock_filter`
 _LD_W_ABS = 0x20  # BPF_LD | BPF_W | BPF_ABS
 _JEQ = 0x15  # BPF_JMP | BPF_JEQ | BPF_K
 _JGE = 0x35  # BPF_JMP | BPF_JGE | BPF_K
@@ -74,10 +76,11 @@ def _refuse_if(nr: int, test: int, value: int) -> list[bytes]:
     ]
 
 
-def program(also: Iterable[int] = ()) -> bytes:
+def program(also: Iterable[int] = (), *, only_own_limits: bool = False) -> bytes:
     """Return the compiled filter: an array of `struct sock_filter`, as `bwrap --seccomp` reads.
 
-    The calls numbered in `also` fail, too, as those of `DENIED` do.
+    The calls numbered in `also` fail, too, as those of `DENIED` do, and with `only_own_limits` one
+    that names another process to read or set its limits.
 
     Raises:
         UnsupportedError: the machine is not x86-64, so the numbers here would be wrong.
@@ -102,5 +105,7 @@ def program(also: Iterable[int] = ()) -> bytes:
     ops += _refuse_if(CLONE, _JSET, CLONE_NEWUSER)
     ops += _refuse_if(SOCKET, _JEQ, AF_VSOCK)
     ops += _refuse_if(SOCKETPAIR, _JEQ, AF_VSOCK)
+    if only_own_limits:
+        ops += _refuse_if(PRLIMIT64, _JGE, 1)
     ops.append(_op(_RET, _ALLOW))
     return b"".join(ops)

@@ -2,13 +2,15 @@
 
 It has no network, no process but its own and none of the user's files (`pages.command`), so what a
 page does to the libraries that read it stays there. Each job is a socket. The child that is forked
-for it reads the page from there, answers there and ends with it, within limits of its own. This
-process reads no page itself and holds none.
+for it reads the page from there, answers there and ends with it, within limits of its own. It has
+no other socket, and cannot signal this process or its other children or leave anything for them.
+This process reads no page itself and holds none.
 """
 
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import gc
 import json
 import os
@@ -22,6 +24,7 @@ from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, Final, NoReturn
 
 from jarvis.web.page import Body, NoTextError, hidden_parts, page_of
+from jarvis_host.webchat import seccomp
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -32,6 +35,8 @@ CPU_S: Final = 30
 WALL_S: Final = 60  # it ends then, whatever it does
 MOST_ASKED: Final = 32 * 1024 * 1024  # bytes of one job, more than a page or a browser's HTML has
 MOST_SAID: Final = 32 * 1024 * 1024  # and of its answer
+# Of that, bytes of JSON: what is made of it takes twenty times the room. A page's text is no part.
+MOST_JSON: Final = 8 * 1024 * 1024
 SIZES: Final = struct.Struct("!II")
 _PIECE: Final = 256 * 1024
 # What the libraries load only once they read a page, so that no child loads it again.
@@ -42,13 +47,48 @@ _SAMPLE: Final = (
 )
 
 
+# What a child has no use for, beside what the whole sandbox may not call: a page that takes one
+# over could stop the others with it, or leave something behind that outlives it and its limits.
+_DENIED: Final = {
+    "kill": 62,
+    "tkill": 200,
+    "tgkill": 234,
+    "rt_sigqueueinfo": 129,
+    "rt_tgsigqueueinfo": 297,
+    "pidfd_open": 434,
+    "pidfd_send_signal": 424,
+    "setpriority": 141,
+    "sched_setparam": 142,
+    "sched_setscheduler": 144,
+    "sched_setaffinity": 203,
+    "sched_setattr": 314,
+    "ioprio_set": 251,
+    "process_madvise": 440,
+    "process_mrelease": 448,
+    "shmget": 29,
+    "semget": 64,
+    "msgget": 68,
+    "mq_open": 240,
+}
+_PR_SET_SECCOMP: Final = 22
+_PR_SET_NO_NEW_PRIVS: Final = 38
+_SECCOMP_MODE_FILTER: Final = 2
+_LIBC: Final = ctypes.CDLL(None, use_errno=True)
+
+
+class _Rules(ctypes.Structure):
+    """`struct sock_fprog`."""
+
+    _fields_ = (("count", ctypes.c_ushort), ("rules", ctypes.c_void_p))
+
+
 class BrokenError(Exception):
     """The other end is gone, or what came is no message."""
 
 
 def say(sock: socket.socket, words: dict[str, Any], data: bytes = b"") -> None:
     """Send one message: JSON and raw bytes."""
-    told = json.dumps(words).encode()
+    told = json.dumps(words, ensure_ascii=False).encode("utf-8", "surrogatepass")
     sock.sendall(SIZES.pack(len(told), len(data)) + told)
     sock.sendall(data)
 
@@ -62,7 +102,7 @@ def hear(
         BrokenError: none came whole.
     """
     sizes = SIZES.unpack(_exactly(sock, SIZES.size, wait))
-    if sum(sizes) > most:
+    if sum(sizes) > most or sizes[0] > MOST_JSON:
         raise BrokenError
     told, data = (_exactly(sock, size, wait) for size in sizes)
     try:
@@ -88,17 +128,19 @@ def _exactly(sock: socket.socket, size: int, wait: Callable[[], None]) -> bytes:
     return bytes(came)
 
 
-def answer(asked: dict[str, Any], data: bytes) -> dict[str, Any]:
-    """Return what one job gives: a page's text, or what a page's HTML hides."""
+def answer(asked: dict[str, Any], data: bytes) -> tuple[dict[str, Any], bytes]:
+    """Return what one job gives, a page with its text beside it, or what a page's HTML hides."""
     if asked["what"] == "hidden":
         found = hidden_parts(data.decode("utf-8", "surrogatepass"), asked["name_chars"])
         names = None if found.names is None else sorted(found.names)
-        return {"keys": found.keys, "names": names}
+        return {"keys": found.keys, "names": names}, b""
     try:
         page = page_of(Body(asked["url"], data, asked["kind"], asked["encoding"]))
     except NoTextError:
-        return {"no_text": True}
-    return {"page": asdict(page)}
+        return {"no_text": True}, b""
+    told = asdict(page)
+    text = str(told.pop("text"))
+    return {"page": told}, text.encode("utf-8", "surrogatepass")
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,7 +157,7 @@ class _Children:
         self._all: dict[int, _Child] = {}  # by both of its handles
         self.poll = select.poll()
 
-    def fork(self, job: socket.socket, control: socket.socket) -> None:
+    def fork(self, job: socket.socket) -> None:
         """Have a new child do `job`."""
         try:
             pid = os.fork()
@@ -123,7 +165,7 @@ class _Children:
             job.close()
             return
         if pid == 0:
-            _live(job, [control, *(child.job for child in self._all.values())])
+            _live(job.detach())
         child = _Child(pid, os.pidfd_open(pid), job)
         for handle in (child.ended, job.fileno()):
             self._all[handle] = child
@@ -147,17 +189,24 @@ class _Children:
                 signal.pidfd_send_signal(child.ended, signal.SIGKILL)
 
 
-def _live(job: socket.socket, others: list[socket.socket]) -> NoReturn:
-    """Do one job in this child, and end."""
+def _live(handle: int) -> NoReturn:
+    """Do the job of one socket in this child, and end."""
     try:
-        for other in others:
-            other.close()
+        job = _only(handle)
         _limit()
-        say(job, _tried(job))
+        _shut()
+        say(job, *_tried(job))
     except BaseException:  # ruff: ignore[catch-exception-or-base-exception, try-except-pass] - nobody hears, and it ends without an answer
         pass
     finally:
         os._exit(0)
+
+
+def _only(handle: int) -> socket.socket:
+    """Return the socket `handle`, as the one thing that this process still holds."""
+    os.dup2(handle, 0)  # in the place of the socket that the jobs come from
+    os.closerange(3, os.sysconf("SC_OPEN_MAX"))  # and those of the other children
+    return socket.socket(fileno=0)
 
 
 def _limit() -> None:
@@ -172,11 +221,29 @@ def _limit() -> None:
         resource.setrlimit(limit, (most, most))
 
 
-def _tried(job: socket.socket) -> dict[str, Any]:
+def _shut() -> None:
+    """Have the calls of `_DENIED` fail from now on, and any limit but its own stay as it is.
+
+    Raises:
+        OSError: they would not.
+    """
+    rules = seccomp.program(_DENIED.values(), only_own_limits=True)
+    kept = ctypes.create_string_buffer(rules, len(rules))
+    told = _Rules(len(rules) // seccomp.RULE_BYTES, ctypes.addressof(kept))
+    for option, value, beside in (
+        (_PR_SET_NO_NEW_PRIVS, 1, None),
+        (_PR_SET_SECCOMP, _SECCOMP_MODE_FILTER, ctypes.byref(told)),
+    ):
+        nothing = ctypes.c_ulong(0)
+        if _LIBC.prctl(option, ctypes.c_ulong(value), beside, nothing, nothing):
+            raise OSError(ctypes.get_errno(), "no filter")
+
+
+def _tried(job: socket.socket) -> tuple[dict[str, Any], bytes]:
     try:
         return answer(*hear(job, MOST_ASKED))
     except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - told by its kind alone: its words may be the page's
-        return {"failed": type(exc).__name__}
+        return {"failed": type(exc).__name__}, b""
 
 
 def serve(control: socket.socket) -> None:
@@ -192,7 +259,7 @@ def serve(control: socket.socket) -> None:
             if not said:
                 return
             for job in jobs:
-                children.fork(socket.socket(fileno=job), control)
+                children.fork(socket.socket(fileno=job))
 
 
 def main() -> int:

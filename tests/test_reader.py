@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -18,7 +20,7 @@ from waiting import wait_until
 from webchat_engine import require_sandbox
 
 from jarvis.operations import OperationStoppedError
-from jarvis.web.page import Body, NoTextError, Page, PageError, hidden_parts, page_of
+from jarvis.web.page import MAX_BYTES, Body, NoTextError, Page, PageError, hidden_parts, page_of
 from jarvis_host.reader import __main__ as entry
 from jarvis_host.reader import apart, browsing, pages
 from jarvis_host.reader.browsing import Browsing
@@ -40,9 +42,39 @@ HTML = (
 ).encode()
 # What the sandbox runs in place of a page's work, by what the page says.
 FAULTS = """
-import os, signal, sys, time
+import ctypes, json, os, resource, signal, stat, sys, time
 from jarvis_host.reader import apart
 real = apart.answer
+libc = ctypes.CDLL(None, use_errno=True)
+def called(number, *args):
+    if libc.syscall(number, *map(ctypes.c_long, args)) < 0:
+        raise OSError(ctypes.get_errno(), "refused")
+def reached():
+    above, said = os.getppid(), {}
+    def tried(what, how):
+        try:
+            how(); said[what] = "done"
+        except Exception as exc:
+            said[what] = type(exc).__name__
+    tried("signal", lambda: os.kill(above, 0))
+    tried("thread's signal", lambda: called(200, above, 0))
+    tried("group's signal", lambda: called(234, above, above, 0))
+    tried("queued signal", lambda: called(129, above, 0, 0))
+    tried("handle", lambda: os.pidfd_open(above))
+    tried("limits", lambda: resource.prlimit(above, resource.RLIMIT_CPU))
+    tried("order", lambda: os.setpriority(os.PRIO_PROCESS, above, 5))
+    tried("shared memory", lambda: called(29, 0, 4096, 0o1600))
+    tried("message queue", lambda: called(68, 0, 0o1600))
+    tried("semaphores", lambda: called(64, 0, 1, 0o1600))
+    tried("own limits", lambda: resource.getrlimit(resource.RLIMIT_CPU) and None)
+    held = [n for n in range(3, 256) if is_open(n)]
+    return {"said": said, "held": held, "jobs": is_open(0) and os.fstat(0).st_ino == JOBS}
+def is_open(number):
+    try:
+        return bool(os.fstat(number))
+    except OSError:
+        return False
+JOBS = os.fstat(0).st_ino
 def answer(asked, data):
     if data == b"hangs":
         signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
@@ -51,15 +83,23 @@ def answer(asked, data):
         while True: pass
     if data == b"eats":
         bytearray(apart.MEMORY)
-        return {"page": {"title": "t", "text": "x", "image": "", "images": []}}
+        return {"page": {"title": "t", "image": "", "images": []}}, b"x"
     if data == b"dies":
         os.abort()
     if data == b"writes":
         os.close(os.open("/dev/null", os.O_RDONLY)); raise OSError
     if data == b"lies":
-        return {"page": {"title": "t", "text": 7, "image": "", "images": []}}
+        return {"page": {"title": 7, "image": "", "images": []}}, b"x"
+    if data == b"reaches":
+        return {"page": {"title": "t", "image": "", "images": []}}, json.dumps(reached()).encode()
+    if data == b"floods":
+        return {"page": [[]] * (apart.MOST_SAID // 5)}, b""
+    if data == b"names":
+        raise type("marzipan", (Exception,), {})
     if data == b"points":
-        return {"page": {"title": "t", "text": "x", "image": "file:///etc/passwd", "images": []}}
+        return {"page": {"title": "t", "image": "file:///etc/passwd", "images": []}}, b"x"
+    if data == b"garbles":
+        return {"page": {"title": "t", "image": "", "images": []}}, b"\\xff"
     return real(asked, data)
 apart.answer = answer
 apart.WALL_S = 3
@@ -155,6 +195,8 @@ tried("home", lambda: os.listdir({str(Path.home())!r} + "/.config"))
 tried("state", lambda: os.listdir("/run"))
 tried("processes", lambda: os.listdir("/proc"))
 tried("writes", lambda: open("/x", "w"))
+tried("device", lambda: os.mkdir("/dev/x"))
+tried("shared", lambda: os.mkdir("/dev/shm/x"))
 socket.socket(fileno=0).sendall(json.dumps(said).encode() + b"\\n")
 """
     said = _inside(monkeypatch, script)
@@ -162,7 +204,17 @@ socket.socket(fileno=0).sendall(json.dumps(said).encode() + b"\\n")
     assert set(said["environment"]) <= {"LC_CTYPE", "PWD"}
     assert said["open"] == [0, 1, 2]
     refused = {key: value for key, value in said.items() if key not in {"environment", "open"}}
-    assert refused.keys() >= {"internet", "unix", "memory", "trace", "file", "home", "writes"}
+    assert refused.keys() >= {
+        "internet",
+        "unix",
+        "memory",
+        "trace",
+        "file",
+        "home",
+        "writes",
+        "device",
+        "shared",
+    }
     assert "done" not in refused.values()
     assert refused["memory"] == refused["trace"] == "PermissionError"  # by the filter
 
@@ -192,7 +244,9 @@ def test_the_sandbox_shows_a_python_by_each_name_it_has_and_no_folder_beside_it(
     }
 
 
-@pytest.mark.parametrize("page", ["hangs", "computes", "eats", "dies", "writes", "lies", "points"])
+@pytest.mark.parametrize(
+    "page", ["hangs", "computes", "eats", "dies", "writes", "lies", "points", "garbles"]
+)
 def test_a_page_that_breaks_its_process_costs_that_page_alone(faulty: Pages, page: str) -> None:
     began = time.monotonic()
     good = list[Page]()
@@ -205,6 +259,98 @@ def test_a_page_that_breaks_its_process_costs_that_page_alone(faulty: Pages, pag
     assert good == [page_of(_body())]
     assert faulty.page(_body(), _never) == page_of(_body())
     assert time.monotonic() - began < 20
+
+
+def test_a_page_that_takes_its_process_over_reaches_nothing_beside_it(faulty: Pages) -> None:
+    beside = threading.Thread(target=lambda: _refused(faulty, b"hangs"))
+    beside.start()
+    assert wait_until(lambda: faulty.process is not None and bool(_children(faulty.process.pid)))
+    found = json.loads(faulty.page(_body(b"reaches"), _never).text)
+    assert found["said"].pop("own limits") == "done"
+    assert set(found["said"].values()) == {"PermissionError"}, found
+    # Not the socket that the next jobs come from, and nothing of the page beside it.
+    assert not found["jobs"]
+    assert not found["held"]
+    beside.join(10)
+
+
+def _refused(pages: Pages, page: bytes) -> None:
+    with pytest.raises(PageError):
+        pages.page(_body(page), _never)
+
+
+def test_an_answer_that_would_fill_the_reader_is_not_read(
+    faulty: Pages, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read, loads = list[int](), json.loads
+
+    def counted(text: bytes) -> object:
+        read.append(len(text))
+        return loads(text)
+
+    monkeypatch.setattr(apart.json, "loads", counted)
+    _refused(faulty, b"floods")
+    assert not read
+
+
+def test_the_largest_page_fits_in_an_answer(apart_pages: Pages) -> None:
+    for data in (b"\xff" * MAX_BYTES, "\U0001f30a".encode() * (MAX_BYTES // 4)):
+        body = _body(data, "text/plain")
+        assert apart_pages.page(body, _never) == page_of(body)
+
+
+def test_a_failure_is_not_named_by_the_page(
+    faulty: Pages, caplog: pytest.LogCaptureFixture
+) -> None:
+    _refused(faulty, b"names")
+    _refused(faulty, b"writes")
+    assert "marzipan" not in caplog.text
+    assert "OSError" in caplog.text
+
+
+def _all_of(pid: int) -> list[int]:
+    return [pid, *(one for child in _children(pid) for one in _all_of(child))]
+
+
+def _is_there(pid: int) -> bool:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text("ascii").rpartition(")")[2].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def test_nothing_is_left_of_a_sandbox_that_hangs(
+    apart_pages: Pages, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pages, "END_S", 0.2)
+    monkeypatch.setattr(pages, "PATIENCE_S", 1)
+    apart_pages.page(_body(), _never)
+    first = apart_pages.process
+    assert first is not None
+    assert wait_until(lambda: len(_all_of(first.pid)) == 3)
+    everything = _all_of(first.pid)
+    os.kill(everything[-1], signal.SIGSTOP)
+    _refused(apart_pages, HTML)
+    monkeypatch.setattr(pages, "PATIENCE_S", 30)
+    # The next page has another one, and of the first nothing is left.
+    assert apart_pages.page(_body(), _never) == page_of(_body())
+    assert wait_until(lambda: not any(map(_is_there, everything)))
+
+
+def test_a_sandbox_ends_with_the_reader_even_if_it_hangs() -> None:
+    require_sandbox(engine=False)
+    script = (
+        "import time; from jarvis_host.reader.pages import Pages; made = Pages(); made.start();"
+        "print(made.process.pid, flush=True); time.sleep(60)"
+    )
+    with subprocess.Popen([sys.executable, "-I", "-c", script], stdout=subprocess.PIPE) as reader:
+        assert reader.stdout is not None
+        sandbox = int(reader.stdout.readline())
+        assert wait_until(lambda: len(_all_of(sandbox)) == 3)
+        everything = _all_of(sandbox)
+        os.kill(everything[-1], signal.SIGSTOP)
+        reader.kill()
+    assert wait_until(lambda: not any(map(_is_there, everything)))
 
 
 def _children(pid: int) -> list[int]:
@@ -296,10 +442,22 @@ def test_a_site_nobody_can_say_yes_to_stays_shut() -> None:
         raise ClosedError
 
     assert Sites(gone).refuse("gulls.example") == UNCHECKED
-    asked = Sites(lambda addresses: [""] * len(addresses))
-    asked.named(URL)
-    assert asked.refuse("tides.example/x.bad.example") == UNCHECKED
-    assert asked.refuse("") == UNCHECKED
+    # What is said later answers that question, and not the next one.
+    asked = list[str]()
+
+    def late(addresses: Sequence[str]) -> list[str]:
+        asked.extend(addresses)
+        if len(asked) == 1:
+            raise ClosedError
+        return [""] * len(addresses)
+
+    sites = Sites(late)
+    assert sites.refuse("gulls.example") == UNCHECKED
+    assert sites.refuse("terns.example") == UNCHECKED
+    sites = Sites(lambda addresses: [""] * len(addresses))
+    sites.named(URL)
+    assert sites.refuse("tides.example/x.bad.example") == UNCHECKED
+    assert sites.refuse("") == UNCHECKED
 
 
 class _Browsers:
@@ -438,8 +596,6 @@ def test_each_question_has_its_answer_on_its_own_socket(caplog: pytest.LogCaptur
 def test_a_stop_does_not_end_it_before_its_socket_closes() -> None:
     # `jarvis-web` hears the same stop, and may still wait for a look-up.
     ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-    import subprocess  # ruff: ignore[import-outside-top-level] - this one test starts the process
-
     with theirs:
         process = subprocess.Popen(
             [sys.executable, "-I", "-m", "jarvis_host.reader"],

@@ -30,7 +30,8 @@ Chosen option: 1. The process is `jarvis-reader` (`jarvis_host/reader/`).
 (`host-rs/web/src/reader.rs`). It closes that socket after 60 seconds without use, and the process ends when the socket
 closes, however that comes. `jarvis-web` holds the clock, so no question meets a process that is about to end. When the
 process dies, its look-ups fail with the words of any look-up that failed, and the next one starts it anew. After
-five deaths within a minute it is not started until they are a minute old.
+five deaths within a minute it is not started until they are a minute old. One that says nothing for 240 seconds gets
+no further question: the next look-up starts another, and the silent one ends once nobody waits for it.
 
 **What it gets.** The first packet has the owner's settings for the web tools and which of them are off. Its environment is
 `HOME`, `PATH`, `LANG`, `TZ` and `XDG_RUNTIME_DIR`. It gets no key of the model, no token and no path or handle of an
@@ -38,15 +39,19 @@ account's files. It runs as the same user, so this is not a wall against code th
 page itself.
 
 **A page.** `reader/apart.py` runs in `bwrap` with the programs' own files and nothing else: no network, no home folder,
-no `/proc`, no environment, and a seccomp filter that refuses new sockets and access to another process's memory. It
-forks a child for each page, which reads the page from a socket, answers there and ends. No page shares memory with
-another. A child has 768 MiB of address space, 30 seconds of processor time and 60 seconds in all, and is killed when nobody waits for it. What
-it answers is checked again. Without `bwrap` no page is read.
+no `/proc`, no environment, nothing it can write to, and a seccomp filter that refuses new sockets and access to another
+process's memory. It forks a child for each page, which reads the page from a socket, answers there and ends. No page
+shares memory with another. That socket is all a child holds, and a second filter refuses it signals, handles and limits
+of other processes and memory that would outlive it. So code of a page that runs there reaches neither the next page nor
+what starts its reader. A child has 768 MiB of address space, 30 seconds of processor time and 60 seconds in all, and is
+killed when nobody waits for it. Its answer is checked again, at most 8 MiB of it is read as JSON, and the text comes
+beside that. The sandbox is killed with the reader, and when it hangs. Without `bwrap` no page is read.
 
 **A browser** belongs to one look-up and closes with it. Chrome runs outside that sandbox, with its own. Before it reaches a
 site that nobody was asked about, its proxy asks `jarvis-web` and waits, for 70 seconds at most. Sites that are asked for
 meanwhile go into one question. `jarvis-web` answers from its judge
 ([ADR 0079](0079-two-uses-the-web-is-refused-for.md)) without asking the reader anything, and the look-up holds no turn of the model while it waits.
+After a question that got no answer in time the look-up asks nothing more, and no further site is reached.
 The HTML that Chrome gives back is read in a child, too.
 
 **Who uses it.** The look-ups of the terminal client. They do not use the browser yet, as they never had one
@@ -54,7 +59,8 @@ The HTML that Chrome gives back is read in a child, too.
 Rust. Those tools, previews and pictures of pages get questions of their own beside `look_up`.
 
 The Python server tells `jarvis-web` how to start the reader, and still answers a request that `jarvis-web` hands on,
-such as one with an unusual address. Both go with that server.
+such as one with an unusual address. It reads the page of such a look-up in the same sandbox, started for it alone. Both
+go with that server.
 
 ## Consequences
 

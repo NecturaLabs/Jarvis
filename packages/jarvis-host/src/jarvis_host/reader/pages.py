@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import contextlib
 import logging
 import os
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
@@ -52,6 +54,12 @@ _DENIED: Final = {
     "process_vm_writev": 311,
     "pidfd_getfd": 438,
 }
+# The kinds of failure that are logged by name. Any other could be a page's own words.
+_KINDS: Final = {
+    name
+    for name, kind in vars(builtins).items()
+    if isinstance(kind, type) and issubclass(kind, Exception)
+} | {"LxmlError", "ParserError", "XMLSyntaxError"}
 
 
 def command(filter_fd: int) -> list[str]:
@@ -68,6 +76,7 @@ def command(filter_fd: int) -> list[str]:
     return [
         BWRAP,
         "--unshare-all",  # the network, too
+        "--die-with-parent",
         "--new-session",
         "--clearenv",
         "--cap-drop",
@@ -78,6 +87,8 @@ def command(filter_fd: int) -> list[str]:
         *(part for one in links for part in ("--symlink", str(one.readlink()), str(one))),
         *binds,
         "--dev",
+        "/dev",
+        "--remount-ro",
         "/dev",
         "--remount-ro",
         "/",
@@ -110,6 +121,8 @@ class Pages:
         self._lock = threading.Lock()  # over the two below
         self.process: subprocess.Popen[bytes] | None = None
         self._control: socket.socket | None = None
+        # The sandbox dies with the thread that started it, so that is no look-up's.
+        self._starter = ThreadPoolExecutor(1, "jarvis-pages")
 
     def start(self) -> None:
         """Start the sandbox if it does not run, and do not wait for it."""
@@ -123,10 +136,10 @@ class Pages:
             NoTextError: the page has no readable text.
         """
         asked = {"what": "page", "url": body.url, "kind": body.kind, "encoding": body.encoding}
-        said = self._ask(asked, body.data, stopped)
+        said, text = self._ask(asked, body.data, stopped)
         if said.get("no_text") is True:
             raise NoTextError(NO_TEXT)
-        return _checked(said.get("page"), body.url)
+        return _checked(said.get("page"), text, body.url)
 
     def hidden(self, html: str, name_chars: int, stopped: Callable[[], bool]) -> Hidden:
         """Return what `hidden_parts` does.
@@ -135,7 +148,7 @@ class Pages:
             PageError: the page could not be read, or not within its limits.
         """
         asked = {"what": "hidden", "name_chars": name_chars}
-        said = self._ask(asked, html.encode("utf-8", "surrogatepass"), stopped)
+        said, _ = self._ask(asked, html.encode("utf-8", "surrogatepass"), stopped)
         keys, names = said.get("keys"), said.get("names")
         if not _are_words(keys) or not (names is None or _are_words(names)):
             raise PageError(_SAID["unread"])
@@ -143,7 +156,7 @@ class Pages:
         return Hidden(tuple(cast("list[str]", keys)), kept)
 
     def close(self) -> None:
-        """End the sandbox, and with it whatever it does."""
+        """End the sandbox, and with it whatever it does. No other one is started after that."""
         with self._lock:
             process, self.process = self.process, None
             control, self._control = self._control, None
@@ -151,73 +164,82 @@ class Pages:
             control.close()
         if process is not None:
             _end(process)
+        self._starter.shutdown(wait=False)
 
     def _ask(
         self, asked: dict[str, Any], data: bytes, stopped: Callable[[], bool]
-    ) -> dict[str, Any]:
-        """Return the answer of a child to one job.
+    ) -> tuple[dict[str, Any], bytes]:
+        """Return the answer of a child to one job, with the bytes beside it.
 
         Raises:
             PageError: it gave none, or not in time.
         """
         ours, theirs = socket.socketpair()
         until = time.monotonic() + PATIENCE_S
+        process = None
         with ours:
             try:
                 with theirs:
-                    self._hand_over(theirs)
+                    process = self._hand_over(theirs)
                 ours.settimeout(PATIENCE_S)
                 say(ours, asked, data)
-                said, _ = hear(ours, MOST_SAID, lambda: _wait(ours, until, stopped))
+                said, beside = hear(ours, MOST_SAID, lambda: _wait(ours, until, stopped))
             except TimeoutError as exc:
+                if process is not None:  # a child ends before that, so what starts them hangs
+                    process.kill()
+                    process.wait()
                 raise PageError(_SAID["slow"]) from exc
             except (OSError, BrokenError) as exc:
                 LOG.warning("A page was not turned into text: %s", type(exc).__name__)
                 raise PageError(_SAID["unread"]) from exc
         if (failed := said.get("failed")) is not None:
-            kind = failed if isinstance(failed, str) and failed.isidentifier() else "unknown"
-            LOG.warning("A page was not turned into text: %s", kind[:60])
+            kind = failed if isinstance(failed, str) and failed in _KINDS else "unknown"
+            LOG.warning("A page was not turned into text: %s", kind)
             raise PageError(_SAID["unread"])
-        return said
+        return said, beside
 
-    def _hand_over(self, job: socket.socket) -> None:
+    def _hand_over(self, job: socket.socket) -> subprocess.Popen[bytes]:
+        """Give a job to the sandbox, and return its process."""
         with self._lock:
+            process, control = self._running()
             try:
-                socket.send_fds(self._running(), [b"p"], [job.fileno()])
+                socket.send_fds(control, [b"p"], [job.fileno()])
             except BrokenPipeError, ConnectionResetError:  # it ends, and has let go of its socket
-                if self.process is not None:
-                    _end(self.process)
-                socket.send_fds(self._running(), [b"p"], [job.fileno()])
+                _end(process)
+                process, control = self._running()
+                socket.send_fds(control, [b"p"], [job.fileno()])
+            return process
 
-    def _running(self) -> socket.socket:
-        """Return the socket to the sandbox, started if it does not run; the lock is held.
+    def _running(self) -> tuple[subprocess.Popen[bytes], socket.socket]:
+        """Return the sandbox and the socket to it, started if it does not run; the lock is held.
 
         Raises:
             OSError: it cannot be started.
         """
         process, control = self.process, self._control
         if control is not None and process is not None and process.poll() is None:
-            return control
+            return process, control
         if control is not None and process is not None:
             control.close()
             LOG.warning("The sandbox for pages ended by itself: %s", _end(process))
         ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         with theirs:
             try:
-                self.process = start_sandbox(theirs)
+                process = self._starter.submit(start_sandbox, theirs).result()
             except OSError as exc:
                 ours.close()
                 self.process = self._control = None
                 LOG.error("The sandbox for pages did not start: %s", exc.strerror)  # ruff: ignore[logging-error-instead-of-exception] - that says it all
                 raise
-        self._control = ours
-        return ours
+        self.process, self._control = process, ours
+        return process, ours
 
 
 def start_sandbox(theirs: socket.socket) -> subprocess.Popen[bytes]:
-    """Start `apart` in its sandbox, with `theirs` as the socket that its jobs come from."""
-    # Not `--die-with-parent`: that is the thread, which ends with its look-up. It ends when this
-    # process's end of the socket is closed, however that comes.
+    """Start `apart` in its sandbox, with `theirs` as the socket that its jobs come from.
+
+    It ends when the other end of that is closed, and is killed when this thread ends.
+    """
     kept = os.memfd_create("filter")
     try:
         os.write(kept, seccomp.program(_DENIED.values()))
@@ -261,15 +283,15 @@ def _are_words(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(one, str) for one in value)
 
 
-def _checked(said: object, url: str) -> Page:
+def _checked(said: object, text: bytes, url: str) -> Page:
     """Return the page a child told of: a hostile one may have told it.
 
     Raises:
         PageError: it is none.
     """
     told = cast("dict[str, Any]", said if isinstance(said, dict) else {})
-    title, text, image, images = (told.get(key) for key in ("title", "text", "image", "images"))
-    if not _are_words([title, text, image]) or not isinstance(images, list):
+    title, image, images = (told.get(key) for key in ("title", "image", "images"))
+    if not _are_words([title, image]) or not isinstance(images, list):
         raise PageError(_SAID["unread"])
     shown: list[tuple[str, str]] = []
     for one in images[:MAX_PAGE_IMAGES]:
@@ -277,4 +299,8 @@ def _checked(said: object, url: str) -> Page:
             raise PageError(_SAID["unread"])
         shown.append((check_url(one[0]), one[1]))
     own = check_url(str(image)) if image else ""
-    return Page(url, str(title)[:MAX_TITLE], str(text), own, tuple(shown))
+    try:
+        words = text.decode("utf-8", "surrogatepass")
+    except UnicodeError as exc:
+        raise PageError(_SAID["unread"]) from exc
+    return Page(url, str(title)[:MAX_TITLE], words, own, tuple(shown))
