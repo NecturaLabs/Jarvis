@@ -10,7 +10,7 @@ import json
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import contract
-from jarvis.artifacts import NotBuiltError
+from jarvis.artifacts import SAID, NotBuiltError
 from jarvis.operations import OperationError
 
 if TYPE_CHECKING:
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 SESSION: Final = "reports"  # the program keeps nothing between two calls
 LONGEST: Final[int] = contract.LIMITS["report"]["all_bytes"]
 WITHIN_S: Final = 15.0  # for a program that hangs: a page takes milliseconds
-TOO_LONG: Final = f"The report is longer than {LONGEST} bytes. Shorten it, or make two of it."
+TOO_LONG: Final = SAID["report_size"].format(limit=LONGEST)
 MISSING: Final = (
     "There is no page: the program that builds reports and plans did not answer. Say so. The text "
     "can still be saved with kind markdown."

@@ -80,6 +80,22 @@ design of today. It treats what a page was made from as text from outside, like 
 - **A new name makes no page.** The server refuses to rename another file under `artifacts/` to `.html`, because its
   content could be anything. An HTML artifact may get another name. No route moves a file to another folder.
 
+### The tools in Rust
+
+`host-rs/tools-artifacts` does what the four `artifact_*` tools do, and `jarvis-tools` serves it. `[tools] artifacts` is
+`python` or `rust`, with `python` as the default until Rust has been in use.
+
+- **The program keeps nothing between two calls.** Python says with each what the model was shown of the file, and by
+  which version. The program compares that with the file it opens itself. What has another form or another version
+  counts as not shown.
+- **Only what reached the model was shown.** Python notes a result after the model got it whole. One that was cut,
+  stopped or lost changes nothing.
+- **Files are written as the file tools write them** ([ADR 0080](0080-the-pc-tools-move-to-rust.md)): the shared part is
+  `host-rs/system/src/target.rs`. No link is followed, a file that changed since it was looked at stays, and nothing is
+  written after the time that the call names or once it was stopped.
+- **In Jarvis Web, Python still saves and deletes.** Its guard has one state for artifacts and documents: the version that
+  was read, the review and the undo. It moves with the program that runs the web's tools.
+
 ## Related
 
 - [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md): artifacts and sharing them

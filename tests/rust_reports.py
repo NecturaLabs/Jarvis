@@ -9,13 +9,16 @@ import json
 import os
 import unicodedata
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
+
+import pytest
 
 from jarvis import contract
 from jarvis.artifacts import ArtifactOps, NotBuiltError
 from jarvis.operations import OperationError
 from jarvis_host.reports import BuiltReports
-from jarvis_host.toolprogram import ToolProgram
+from jarvis_host.rustartifacts import RustArtifacts
+from jarvis_host.toolprogram import LONGEST_LINE, ToolProgram
 
 if TYPE_CHECKING:
     from jarvis.artifacts import Reports
@@ -24,6 +27,7 @@ if TYPE_CHECKING:
 PROGRAM = os.environ.get("JARVIS_TOOLS_PROGRAM", "")
 MOST: int = contract.LIMITS["report"]["all_bytes"]
 _START = "<!doctype html>"
+SIDE = {"now": "python"}
 
 
 def _name(name: str) -> str:
@@ -85,8 +89,34 @@ def reports() -> Reports:
     return BuiltReports(lambda: program)
 
 
-def artifact_ops(workspace: Path, room: int = MOST) -> list[Operation]:
-    """Return the artifact operations of `workspace`, for results of at most `room` characters."""
+class Answering(ToolProgram):
+    """The Rust program, which has to answer every call: Python would do it otherwise."""
+
+    answered = 0
+
+    @override
+    def call(self, name: str, args: dict[str, Any], **given: Any) -> dict[str, Any] | None:
+        said = super().call(name, args, **given)
+        if not said and len(json.dumps(args)) > LONGEST_LINE:
+            return said  # more than is ever sent: Python says that it is too long
+        if not said:
+            pytest.fail(f"{name} went unanswered")
+        type(self).answered += 1
+        return said
+
+
+def both_sides() -> list[str]:
+    """Return which sides can do the operations here: Rust only with its program."""
+    return ["python", "rust"] if PROGRAM else ["python"]
+
+
+def artifact_ops(workspace: Path, room: int = MOST, side: str = "") -> list[Operation]:
+    """Return the artifact operations of `workspace`, for results of at most `room` characters.
+
+    `side` does them, else the one that a test chose in `SIDE`.
+    """
+    if (side or SIDE["now"]) == "rust":
+        return RustArtifacts(workspace, reports(), Answering(Path(PROGRAM)), room).operations()
     return ArtifactOps.operations_for(workspace, reports(), room)
 
 

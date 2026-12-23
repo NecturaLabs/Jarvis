@@ -982,6 +982,7 @@ dependencies = [
  "jarvis-program",
  "jarvis-reports",
  "jarvis-system",
+ "jarvis-tools-artifacts",
  "jarvis-tools-desktop",
  "jarvis-tools-media",
  "jarvis-tools-pc",
@@ -991,6 +992,21 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "jarvis-tools-artifacts"
+version = "0.1.0"
+dependencies = [
+ "jarvis-contracts",
+ "jarvis-reports",
+ "jarvis-system",
+ "jarvis-tools-web",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "unicode-normalization",
 ]
 
 [[package]]

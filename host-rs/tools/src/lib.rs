@@ -553,6 +553,19 @@ impl Program {
             let done = tokio::task::spawn_blocking(work).await;
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
+        if jarvis_tools_artifacts::knows(&call.name) {
+            let Call {
+                name,
+                args,
+                setting,
+                stop,
+                ..
+            } = call;
+            let work = move || jarvis_tools_artifacts::call(&name, args, setting, &stop);
+            // An empty one: it failed inside, and what it did until then is not known.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
         if Commands::knows(&call.name) {
             let done = self
                 .commands
