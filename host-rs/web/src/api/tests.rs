@@ -43,6 +43,7 @@ async fn serving(folder: &std::path::Path) -> Arc<Api> {
             "discord_pictures": "", "google_issuers": [], "google_pictures": "",
             "certificates": file("authorities"), "user_agent": "", "model": null,
             "research": {"denied": [], "filters": ""}, "spotify": null, "spotify_in_python": false,
+            "profile": {"audio": {}, "usual": "", "shown": "", "wait_s": 1.0}, "diagnostics": {"search": ""},
         },
     });
     python.write_all(hello.to_string().as_bytes()).unwrap();

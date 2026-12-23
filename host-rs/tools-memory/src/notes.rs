@@ -1,7 +1,8 @@
 //! `remember`: the standing instructions a user asked to keep, in a small file (`jarvis_host/notes.py`).
 //!
-//! Python reads and changes the same file: for the prompt of each request, and for the page that lists
-//! the notes. Whoever changes it holds its lock from the first look to the last word written.
+//! Python reads and changes the same file, for the prompt of each request. The page that lists the notes
+//! has them from `listed` and `forget_listed`. Whoever changes it holds its lock from the first look to the
+//! last word written.
 
 use std::{io, path::Path};
 
@@ -40,6 +41,57 @@ fn say(name: &str, with: &[(&str, &str)]) -> String {
     facts::notes().say(name, with)
 }
 
+/// How many characters a note may take, and how many notes are kept.
+pub fn limits() -> (usize, usize) {
+    (facts::notes().characters, facts::notes().kept)
+}
+
+/// The state file at `path`.
+fn state(path: &Path) -> State<'_> {
+    State {
+        path,
+        version: VERSION,
+    }
+}
+
+/// The words of the notes there are now, the oldest first: none when the file cannot be read.
+pub fn listed(path: &Path) -> Vec<String> {
+    let kept = kept(&state(path)).into_iter();
+    kept.map(|note| note.text).collect()
+}
+
+/// Forgets each of `these` that still has its number and its words. Gives the numbers that are gone,
+/// and those that hold other words by now.
+///
+/// # Errors
+///
+/// Another program has the notes for too long, or they cannot be saved. Nothing is forgotten then.
+pub fn forget_listed(
+    path: &Path,
+    these: &[(usize, String)],
+) -> io::Result<(Vec<usize>, Vec<usize>)> {
+    let state = state(path);
+    let lock = state.lock(Until::after(facts::notes().wait()))?;
+    let _lock = lock.ok_or(io::ErrorKind::WouldBlock)?;
+    let notes = read(state.begin()?);
+    let is_still = |(number, text): &&(usize, String)| {
+        let note = number.checked_sub(1).and_then(|at| notes.get(at));
+        note.is_some_and(|note| note.text == *text)
+    };
+    let (gone, changed): (Vec<_>, Vec<_>) = these.iter().partition(is_still);
+    let numbers = |these: Vec<&(usize, String)>| -> Vec<usize> {
+        these.into_iter().map(|(number, _)| *number).collect()
+    };
+    let (gone, changed) = (numbers(gone), numbers(changed));
+    if !gone.is_empty() {
+        let left = notes.into_iter().zip(1..);
+        let left = left.filter(|(_, number)| !gone.contains(number));
+        let left: Vec<_> = left.map(|(note, _)| note).collect();
+        keep(&state, &left)?;
+    }
+    Ok((gone, changed))
+}
+
 fn read(state: Option<Map<String, Value>>) -> Vec<Note> {
     let state = state.unwrap_or_default();
     let notes = state.get("notes").and_then(Value::as_array);
@@ -65,20 +117,24 @@ fn drops(mut notes: Vec<Note>, note: &str, remove: usize) -> Vec<String> {
 
 impl<'a> Notes<'a> {
     pub fn new(path: &'a Path, stop: &'a Stop) -> Self {
-        let state = State {
-            path,
-            version: VERSION,
-        };
-        Self { state, stop }
+        Self {
+            state: state(path),
+            stop,
+        }
     }
 
     /// `facts` is what is known of the request, which a change needs. `prepare` only reads what the
     /// prompt of every request holds.
-    pub fn call(&self, step: Step, mut args: Map<String, Value>, facts: Option<Facts>) -> Done {
+    pub(crate) fn call(
+        &self,
+        step: Step,
+        mut args: Map<String, Value>,
+        facts: Option<Facts>,
+    ) -> Done {
         let note = one_line(words(&args, "note"));
         let remove = usize::try_from(number(&args, "remove")).unwrap_or_default();
         if step == Step::Prepare {
-            args.insert(DROPS.into(), drops(self.kept(), &note, remove).into());
+            args.insert(DROPS.into(), drops(kept(&self.state), &note, remove).into());
             return Ok(args.into());
         }
         let Some(facts) = facts.filter(|facts| facts.is_own()) else {
@@ -128,10 +184,10 @@ impl<'a> Notes<'a> {
                 notes.push(Note { text, heard });
             }
         }
-        self.keep(&notes)?;
+        keep(&self.state, &notes)?;
         drop(lock);
         // The numbers in the instructions are from before this call.
-        let listed = self.kept().into_iter().enumerate();
+        let listed = kept(&self.state).into_iter().enumerate();
         let listed: Vec<_> = listed
             .map(|(at, note)| format!("{}. {}", at + 1, note.text))
             .collect();
@@ -143,29 +199,29 @@ impl<'a> Notes<'a> {
         let about = [("done", &*done.join("; ")), ("listed", &*listed)];
         Ok(told(Told::done(say("done", &about))))
     }
+}
 
-    /// The notes there are now: none when the file cannot be used. Only `change` sets that one aside.
-    fn kept(&self) -> Vec<Note> {
-        read(self.state.look())
-    }
+/// The notes there are now: none when the file cannot be used. Only `begin` sets that one aside.
+fn kept(state: &State<'_>) -> Vec<Note> {
+    read(state.look())
+}
 
-    /// Keeps the newest of them. Without any there is no file.
-    fn keep(&self, notes: &[Note]) -> io::Result<()> {
-        if notes.is_empty() {
-            return self.state.remove();
-        }
-        let now = (Timestamp::now().as_microsecond() as f64 / 1e6).round_ties_even() as i64;
-        let rows: Vec<_> = notes[notes.len().saturating_sub(facts::notes().kept)..]
-            .iter()
-            .map(|note| {
-                let mut row = json!({"text": note.text, "at": now});
-                if note.heard {
-                    row["heard"] = true.into();
-                }
-                row
-            })
-            .collect();
-        let state = json!({"notes": rows, "version": VERSION});
-        self.state.write_text(dumps_letters(&state).as_bytes())
+/// Keeps the newest of them. Without any there is no file.
+fn keep(file: &State<'_>, notes: &[Note]) -> io::Result<()> {
+    if notes.is_empty() {
+        return file.remove();
     }
+    let now = (Timestamp::now().as_microsecond() as f64 / 1e6).round_ties_even() as i64;
+    let rows: Vec<_> = notes[notes.len().saturating_sub(facts::notes().kept)..]
+        .iter()
+        .map(|note| {
+            let mut row = json!({"text": note.text, "at": now});
+            if note.heard {
+                row["heard"] = true.into();
+            }
+            row
+        })
+        .collect();
+    let state = json!({"notes": rows, "version": VERSION});
+    file.write_text(dumps_letters(&state).as_bytes())
 }

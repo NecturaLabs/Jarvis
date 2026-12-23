@@ -69,6 +69,7 @@ class Rig:
     grim: Frames
     proc: FakeProc
     windows: WindowOps
+    shots: ScreenshotOps
     judge: FakeJudge
     clock: Time
     awake: Time
@@ -117,7 +118,7 @@ def rig(tmp_path: Path) -> Rig:
     judge, clock, awake, audit = FakeJudge(), Time(), Time(), AuditLog(None)
     watch = ScreenWatch(windows, shots, processes, clock=clock, freeze_clock=awake, audit=audit)
     watch.attach(judge)
-    return Rig(desktop, grim, proc, windows, judge, clock, awake, audit, watch)
+    return Rig(desktop, grim, proc, windows, shots, judge, clock, awake, audit, watch)
 
 
 def _listed_start(rig: Rig, **args: Any) -> Result:  # ruff: ignore[any-type] - the arguments a test sets
@@ -616,7 +617,8 @@ def _window_process(rig: Rig, *, ticks: int = 0, state: str = "S") -> None:
     )
 
 
-def _freeze_target(rig: Rig) -> None:
+def freeze_target(rig: Rig) -> None:
+    """Give the first window a process of its own, and show it."""
     original = rig.desktop.open[0]
     rig.desktop.open = [
         replace(original, pid=WINDOW_PID, klass="window-class", title="outside title")
@@ -626,7 +628,7 @@ def _freeze_target(rig: Rig) -> None:
 
 
 def _freeze_start(rig: Rig, **args: Any) -> Result:  # ruff: ignore[any-type] - the arguments a test sets
-    _freeze_target(rig)
+    freeze_target(rig)
     rig.grim.frame = 0
     with request_scope(foreign=False):
         seen(rig.windows)
@@ -819,7 +821,7 @@ def test_a_freeze_only_watch_needs_no_picture_reader_and_explains_its_cost(rig: 
 
 
 def test_a_freeze_watch_binds_the_read_window_when_it_is_prepared(rig: Rig) -> None:
-    _freeze_target(rig)
+    freeze_target(rig)
     op = next(o for o in rig.watch.operations() if o.name == "pc_watch")
     assert op.prepare is not None
     assert op.spoken_summary is not None
@@ -918,21 +920,9 @@ def test_a_suspend_does_not_count_as_time_with_a_shown_frozen_frame(rig: Rig) ->
     assert rig.tick() == _frozen_for(60)
 
 
-def test_an_unreadable_proc_sample_does_not_claim_the_process_exited(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_an_unreadable_proc_sample_does_not_claim_the_process_exited(rig: Rig) -> None:
     _freeze_start(rig, every_s=10)
-    original = Path.read_text
-    unreadable = rig.proc.root / str(WINDOW_PID) / "stat"
-
-    def read(path: Path, *args: Any, **kwargs: Any) -> str:  # ruff: ignore[any-type] - Path.read_text's arguments
-        if path == unreadable:
-            msg = "fake proc read error"
-            raise OSError(msg)
-        return original(path, *args, **kwargs)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(Path, "read_text", read)
+    with rig.proc.unreadable(WINDOW_PID):
         assert rig.watch.check_due() == []
     assert rig.events() == ["watch_started", "watch_check_failed"]
     assert rig.tick() == []
@@ -943,7 +933,7 @@ def test_an_unreadable_proc_sample_does_not_claim_the_process_exited(
 def test_a_freeze_watch_summary_is_a_plain_sentence_and_the_list_says_what_it_does(
     rig: Rig, condition: str
 ) -> None:
-    _freeze_target(rig)
+    freeze_target(rig)
     op = next(o for o in rig.watch.operations() if o.name == "pc_watch")
     assert op.spoken_summary is not None
     args = {"condition": condition} if condition else {}
@@ -983,19 +973,12 @@ def test_a_failed_combined_capture_does_not_drop_a_process_fact(rig: Rig) -> Non
     assert "watch_check_failed" in rig.events()
 
 
-def test_a_missed_proc_read_breaks_an_unconfirmed_disk_wait(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_missed_proc_read_breaks_an_unconfirmed_disk_wait(rig: Rig) -> None:
     _freeze_start(rig, every_s=10)
     _window_process(rig, state="D")
     assert rig.watch.check_due() == []
 
-    def unavailable(*_args: object) -> tuple[str, int]:
-        msg = "fake proc read error"
-        raise OSError(msg)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(rig.watch.processes, "sample", unavailable)
+    with rig.proc.unreadable(WINDOW_PID):
         assert rig.tick() == []
     assert rig.tick() == []  # first confirmed wait after the missed read
     assert rig.tick() == []  # 20 seconds since that first read

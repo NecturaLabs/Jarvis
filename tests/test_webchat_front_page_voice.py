@@ -8,7 +8,8 @@ import re
 import socket
 import threading
 import time
-from typing import TYPE_CHECKING, cast
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, NoReturn, cast
 
 import pytest
 from front_program import needs_program
@@ -59,12 +60,15 @@ if TYPE_CHECKING:
     from h2.connection import H2Connection
     from wsproto.events import CloseConnection
 
+    from jarvis_host.webchat.speech import Worker
+
 pytestmark = needs_program
 __all__ = ["slow"]  # a fixture of another file
 LISTEN, WAKE_LISTEN = "/api/listen", "/api/wake-listen"
 SPEAK, TRANSCRIBE, SAMPLE = "/api/speak", "/api/transcribe", "/api/voice-preview"
 ADDRESSES = (LISTEN, SPEAK, TRANSCRIBE, SAMPLE, "/api/wake", "/api/vad/model")
 CHAT, OTHER = "c" * 32, "e" * 32
+CLIP = re.compile(rb'"clip": "([0-9a-f]{32})"')
 SAID = "One thing. Another thing. A third."
 OF_PAGE = f"Origin: {SITE}\r\nContent-Type: audio/wav\r\n"
 RECORDING = wav_bytes(LOUD * 2 * SECOND, RATE)
@@ -521,10 +525,26 @@ def _sound(*_given: object) -> bytes:
     return wav_bytes(LOUD * 4, RATE)
 
 
+def _ends(work: object) -> NoReturn:
+    raise InterruptedError(work)
+
+
+# It does no work and ends whoever has got as far as giving it some.
+_IDLE = cast("Worker", SimpleNamespace(is_over=lambda: False, do=_ends))
+
+
 def _is_taken(pair: Pair, where: str) -> bool:
     """Whether the account has no place now for more of the same."""
-    speech, name = pair.speech, pair.side.kept["tester profile"]
-    return name in (speech._hearing_profiles if where == TRANSCRIBE else speech._speaking_profiles)
+    try:
+        if where == TRANSCRIBE:
+            pair.speech.hear(_root(pair.side), RECORDING, _IDLE)
+        else:
+            pair.speech.say(_root(pair.side), "", "Another text.", _IDLE)
+    except SpeechBusyError:
+        return True
+    except InterruptedError:
+        return False
+    pytest.fail("it was spoken before")
 
 
 @pytest.mark.parametrize("where", ["stream", "whole", TRANSCRIBE])
@@ -545,11 +565,18 @@ def test_a_page_that_leaves_while_a_model_hangs_gives_its_place_back(
         assert _is_taken(pair, where)
     assert wait_until(lambda: not _is_taken(pair, where), 5), "nobody waits for it any more"
     slow.let_go.set()
-    assert wait_until(lambda: not front_speech._LEFT._of, 5)
     pair.speech.speaker = _sound
-    assert _kept(pair, []) == [], "a recording nobody was told of is not kept"
-    for _ in range(4):  # more than an account may have at once
-        assert _send(pair.side, request).startswith(b"HTTP/1.1 200 ")
+    answered: list[bytes] = []
+
+    def is_answered() -> bool:
+        reply = _send(pair.side, request)
+        answered.extend([reply] * reply.startswith(b"HTTP/1.1 200 "))
+        return len(answered) == 4  # more than an account may have at once
+
+    assert wait_until(is_answered, 5)
+    clips = [found[1].decode() for found in map(CLIP.search, answered) if found]
+    assert len(clips) == (4 if where == TRANSCRIBE else 0)
+    assert len(_kept(pair, clips)) == len(clips), "what nobody was told of is not kept"
 
 
 def test_who_is_signed_out_while_a_model_works_gets_nothing_of_it(pair: Pair, slow: Slow) -> None:

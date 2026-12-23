@@ -40,6 +40,7 @@ use tokio::{
 
 use crate::{
     api::{
+        Checked, Settled,
         gateway::{model, research},
         sites, spotify,
     },
@@ -102,6 +103,10 @@ pub struct Accounts {
     pub shown: Told,
     pub limits: Limits,
     pub settings: Choices,
+    /// What an account sets on its profile.
+    pub profile: Settled,
+    /// What the page may ask about the services.
+    pub diagnostics: Checked,
     pub patterns: Written,
     pub discord: Option<Provider>,
     pub google: Option<Provider>,
@@ -195,6 +200,9 @@ pub enum Question<'a> {
     WakeInfo,
     /// Why nothing can be spoken here, or nothing.
     Voice,
+    /// Whether there is speech here and works now, and whether the model takes pictures. `hears` asks
+    /// for the word of a speech server, too.
+    Speech { hears: bool },
     /// The model that finds speech, asked with a socket as all but the last below are (`Link::talk`).
     VadModel { request: &'a str, profile: &'a str },
     /// A text spoken in the voice the account chose.

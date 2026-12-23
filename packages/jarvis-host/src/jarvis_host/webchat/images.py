@@ -16,7 +16,7 @@ import stat
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 from uuid import UUID, uuid4
 
 from PIL import Image
@@ -29,15 +29,17 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
     from pathlib import Path
 
-MAX_IMAGE_BYTES: int = contract.LIMITS["picture"]["bytes"]  # upload cap per picture
-MAX_IMAGES_PER_TURN: int = contract.LIMITS["picture"]["per_message"]
-MAX_PENDING_IMAGES = 16
-MAX_PENDING_BYTES = 64 * 1024 * 1024  # re-encoded pictures waiting, per profile
-PENDING_AGE_S = 86_400
-UPLOADS_PER_WINDOW = 20  # per profile
-UPLOAD_WINDOW_S = 600.0
-DECODES = 2  # pictures decoded at once, across every profile
-MAX_WEB_PIXELS = 24_000_000  # refused before decoding; the desktop keeps `pictures.MAX_PIXELS`
+_LIMITS: Final[dict[str, int]] = contract.LIMITS["picture"]  # `host-rs/web` keeps to them too
+_SAID: Final[dict[str, str]] = contract.TEXTS["picture"]
+MAX_IMAGE_BYTES: int = _LIMITS["bytes"]  # upload cap per picture
+MAX_IMAGES_PER_TURN: int = _LIMITS["per_message"]
+MAX_PENDING_IMAGES: int = _LIMITS["waiting"]
+MAX_PENDING_BYTES: int = _LIMITS["waiting_bytes"]  # re-encoded pictures waiting, per profile
+PENDING_AGE_S: int = _LIMITS["waiting_seconds"]
+UPLOADS_PER_WINDOW: int = _LIMITS["uploads"]  # per profile
+UPLOAD_WINDOW_S: float = _LIMITS["uploads_seconds"]
+DECODES: int = _LIMITS["decoded_at_once"]  # pictures decoded at once, across every profile
+MAX_WEB_PIXELS: int = _LIMITS["pixels"]  # refused before; the desktop has `pictures.MAX_PIXELS`
 ALLOWED_MIMES = frozenset(contract.CHOICES["picture_type"])
 _IMAGE_ID = re.compile(r"[0-9a-f]{32}")
 _EXT_BY_MIME = {"image/png": ".png", "image/jpeg": ".jpg"}
@@ -306,7 +308,7 @@ def _trim(pending: Path, *, keep: int, room: int) -> None:
         ImageUploadError: the new picture alone is larger than the room a profile has.
     """
     if room < 0:
-        msg = "That image is too large to keep. Try a smaller one."
+        msg = _SAID["no_room"]
         raise ImageUploadError(msg)
     kept = _waiting(pending)
     kept.sort(reverse=True)  # newest first

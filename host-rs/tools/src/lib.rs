@@ -34,6 +34,7 @@ use jarvis_schedule::tools;
 use jarvis_system::scope::{Runner, Stop};
 use jarvis_tools_media::{Download, Failed, Media, Piece, Watch, bridge};
 use jarvis_tools_pc::{apart, commands::Commands};
+use jarvis_tools_processes::Pc;
 use jarvis_tools_spotify::{Memory, Spotify, Step, world::World};
 use jarvis_tools_web::{
     Web,
@@ -156,6 +157,7 @@ pub struct Place {
     pub networks: PathBuf,
     pub world: Arc<dyn World>,
     pub runner: Arc<dyn Runner>,
+    pub pc: Arc<dyn Pc>,
     /// This program, which starts itself for what [`helped`] does.
     pub program: PathBuf,
 }
@@ -256,6 +258,7 @@ async fn run(
         spotify: Spotify::new(wire.clone(), place.world),
         commands: Commands::new(place.runner.clone()),
         media: Media::new(wire, place.networks, place.runner, &place.program),
+        pc: place.pc,
         itself: place.program,
         python,
         say,
@@ -370,6 +373,7 @@ struct Program {
     spotify: Spotify,
     media: Media,
     commands: Commands,
+    pc: Arc<dyn Pc>,
     /// Its own file.
     itself: PathBuf,
     /// The socket, by which a call sees that Python has hung up.
@@ -583,7 +587,17 @@ impl Program {
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
         if jarvis_tools_processes::knows(&call.name) {
-            let work = move || jarvis_tools_processes::call(&call.name, call.args, call.setting);
+            let pc = self.pc.clone();
+            let work = move || {
+                let Call {
+                    name,
+                    args,
+                    setting,
+                    stop,
+                    ..
+                } = call;
+                jarvis_tools_processes::call(&name, args, setting, &pc, &stop)
+            };
             // An empty one: it failed inside, and whether it stopped a process is not known.
             let done = tokio::task::spawn_blocking(work).await;
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
@@ -1069,6 +1083,7 @@ mod tests {
             networks: "/nonexistent".into(),
             world: Arc::new(Computer::default()),
             runner: goes.clone(),
+            pc: Arc::new(jarvis_tools_processes::Computer),
             program: "/nonexistent".into(),
         };
         let (mut python, theirs) = StdUnixStream::pair().unwrap();
@@ -1102,6 +1117,7 @@ mod tests {
             networks: "/nonexistent".into(),
             world: Arc::new(Computer::default()),
             runner: goes.clone(),
+            pc: Arc::new(jarvis_tools_processes::Computer),
             program: "/nonexistent".into(),
         };
         let (python, theirs) = StdUnixStream::pair().unwrap();
@@ -1243,6 +1259,7 @@ mod tests {
                 "/nonexistent",
             ),
             commands: Commands::new(runner),
+            pc: Arc::new(jarvis_tools_processes::Computer),
             itself: "/nonexistent".into(),
             python: Arc::new(python.into()),
             say,

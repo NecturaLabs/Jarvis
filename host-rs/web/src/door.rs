@@ -66,7 +66,7 @@ pub struct Call {
     pub head: usize,
     /// How long its body is, when it sends one.
     pub length: Option<usize>,
-    /// What it says a recording is.
+    /// What it says a picture or a recording is.
     pub kind: String,
     /// Whether the page asks: the browser says so of what changes something and of a WebSocket.
     pub is_ours: bool,
@@ -144,7 +144,9 @@ impl Door {
     /// The most bytes a stream may send for `path`, whichever program answers it: what all may, or
     /// more for a file.
     pub fn largest_body(&self, is_post: bool, path: &str) -> usize {
-        let own = api::largest_body(is_post, path).filter(|own| *own > api::LARGEST_BODY);
+        // That of a picture is the one it was told: the largest that the Python server takes.
+        let own = api::largest_body(is_post, path)
+            .filter(|own| *own > api::LARGEST_BODY && !api::is_picture(path));
         self.hello.largest_body.max(own.unwrap_or_default())
     }
 
@@ -460,7 +462,7 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
         length = if is_form {
             let is_empty = all("content-length") == [b"0"] && all("transfer-encoding").is_empty();
             is_empty.then_some(0)
-        } else if api::is_recording(path) {
+        } else if api::is_file(path) {
             one_length(&all) // `api` says what is wrong with it
         } else {
             largest.and_then(|largest| body_length(&all, largest))
@@ -505,7 +507,7 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
             is_framed: first("sec-fetch-dest").as_deref() == Some("iframe"),
             head,
             length,
-            kind: if api::is_recording(path) {
+            kind: if api::is_file(path) {
                 kind(&all)
             } else {
                 String::new()
@@ -605,7 +607,7 @@ mod tests {
         );
         for request in [
             "HEAD / HTTP/1.1\r\nHost: chat.test\r\n\r\n",
-            "GET /api/memories HTTP/1.1\r\n",
+            "GET /api/none HTTP/1.1\r\n",
             "GET / HTTP/1.0\r\nHost: chat.test\r\n\r\n",
             "GET /\r\n",
             "GET //chat.css HTTP/1.1\r\n",
