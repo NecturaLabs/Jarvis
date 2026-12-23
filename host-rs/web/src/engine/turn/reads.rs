@@ -1,6 +1,12 @@
 //! What a request makes of the engine's lines and the model's answers, and what the chat keeps of it.
 
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeSet,
+    io::{self, Read as _},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 
 use jarvis_gate::Heard;
 use jarvis_program::{
@@ -12,6 +18,7 @@ use jarvis_secrets::{
     typed::{typed, untyped},
 };
 use jarvis_system::until::Until;
+use rustix::fs::OFlags;
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 
@@ -75,6 +82,8 @@ const INCOMPLETE: &str = jarvis_contracts::TEXTS
     .words();
 /// The longest change to a site.
 const LONGEST_CHANGE: usize = 4096;
+/// Bytes of a settings file of a profile.
+const MOST_SMALL: u64 = 1 << 20;
 /// Calls and checks of an engine that may use as many as it likes.
 const MOST_CALLS: u64 = 1_000_000;
 /// Those it may make beyond twice its budget, which it keeps itself.
@@ -86,7 +95,8 @@ const TRANSIENT: [&str; 5] = jarvis_contracts::CHOICES.at("web_transient").list(
 /// What Jarvis says itself of a call.
 const STATUS: &str = "tool_status";
 const MEMORY: &str = "state/jarvis/memory.sqlite";
-const PERSONA: &str = "state/jarvis/persona.json";
+const STATE: &str = "state/jarvis";
+const PERSONA: &str = "persona.json";
 
 /// The words of a request that ended with none of the engine's.
 fn without_reply(code: &str, error: &str) -> Result<String, Ends> {
@@ -267,7 +277,8 @@ impl Reads {
     /// Takes in what the request read from outside, for the checks here and those of the tools.
     fn saw(&mut self, heard: Heard) {
         if heard::origin_gives_addresses(&heard.origin) {
-            self.links.gave(&heard.text);
+            let has_web = self.outside.origins().contains(WEB) || self.seen.contains(WEB);
+            self.links.read(&heard.text, has_web);
         }
         if let Some(row) = self.outside.saw(heard) {
             self.beside.hears(row);
@@ -304,7 +315,7 @@ impl Reads {
             // Later than this it is of no use, and it ends by itself.
             let until = Until::after(jarvis_tools_memory::recall_limit());
             let found = tokio::task::spawn_blocking(move || {
-                let kept = std::fs::read(profile.join(PERSONA)).ok();
+                let kept = small(&profile, STATE, PERSONA).ok();
                 let kept = kept.and_then(|it| serde_json::from_slice::<Value>(&it).ok());
                 let language = kept.map_or(Value::Null, |it| it["language"].clone());
                 jarvis_tools_memory::call(
@@ -957,6 +968,20 @@ fn audited(args: &Object, is_made_up: bool) -> Object {
     args.collect()
 }
 
+/// A file of the profile that its tools can write: never through a link, no pipe and nothing endless.
+pub fn small(profile: &Path, folder: &str, name: &str) -> io::Result<Vec<u8>> {
+    let file = Inside::open(profile, folder)?.file(name, OFlags::RDONLY)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut kept = Vec::new();
+    file.take(MOST_SMALL + 1).read_to_end(&mut kept)?;
+    if kept.len() as u64 > MOST_SMALL {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(kept)
+}
+
 /// Puts the pictures of a request into the workspace, and says where they are.
 async fn attached(asked: &TurnAsked) -> String {
     if asked.pictures.is_empty() {
@@ -986,6 +1011,23 @@ async fn attached(asked: &TurnAsked) -> String {
     });
     let names = names.await.unwrap_or_default();
     format!("\nAttached files in message order: {names}.")
+}
+
+#[cfg(test)]
+#[test]
+fn a_file_that_the_tools_left_is_read_only_when_it_is_a_small_one() {
+    let folder = jarvis_system::folder::Private::new(&std::env::temp_dir(), "jarvis-web-").unwrap();
+    let at = |name: &str| folder.path().join(name);
+    std::fs::write(at("good"), "{}").unwrap();
+    std::fs::write(at("long"), vec![b' '; (1 << 20) + 1]).unwrap();
+    std::os::unix::fs::symlink(at("good"), at("link")).unwrap();
+    let pipe = rustix::fs::FileType::Fifo;
+    let mode = rustix::fs::Mode::RWXU;
+    rustix::fs::mknodat(rustix::fs::CWD, at("pipe"), pipe, mode, 0).unwrap();
+    assert_eq!(small(folder.path(), ".", "good").unwrap(), b"{}");
+    for name in ["long", "link", "pipe", "none"] {
+        assert!(small(folder.path(), ".", name).is_err(), "{name}");
+    }
 }
 
 fn own_name() -> String {

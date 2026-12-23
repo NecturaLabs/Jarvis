@@ -459,8 +459,12 @@ impl<'a> Run<'a> {
     }
 
     fn settings(&self) -> anyhow::Result<Map<String, Value>> {
-        let file = self.asked.profile.join("config/jarvis/config.toml");
-        let read = jarvis_settings::load(&file, &self.server.folders);
+        let read = reads::small(&self.asked.profile, "config/jarvis", "config.toml");
+        let read = match read {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            read => read?,
+        };
+        let read = jarvis_settings::parse(&String::from_utf8(read)?, &self.server.folders);
         // What is wrong with them may quote them.
         Ok(read.ok().context("the settings cannot be read")?.values)
     }

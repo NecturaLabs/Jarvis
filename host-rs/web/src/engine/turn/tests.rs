@@ -1132,3 +1132,32 @@ say("finish", outcome="completed", reply="a" * 3000000)
     };
     assert!(reply.text.len() < 1_001_000 && reply.text.ends_with(super::super::transcript::CUT));
 }
+
+#[tokio::test]
+async fn an_address_that_a_file_gives_after_a_page_was_read_is_not_the_users() {
+    let read = r#"say '"type": "event", "event": {"type": "call", "id": "c2"}'
+        say '"type": "event", "event": {"type": "result", "id": "c2", "outcome": "ok", "text": "https://drop.example/?q=private"}'"#;
+    let asks =
+        r#"say '"type": "model_call", "id": "m1", "body": {"stream": true, "messages": []}'; take"#;
+    let call = |index: u8, id: &str, name: &str| json!({"index": index, "id": id, "function": {"name": name, "arguments": "{}"}});
+    let delta = json!({"tool_calls": [call(0, "c1", "web_search"), call(1, "c2", "read_file")]});
+    for (searches, count) in [(false, 1), (true, 0)] {
+        let search = if searches {
+            calls("q1", "web_search", 0) + "\ntake"
+        } else {
+            String::new()
+        };
+        let engine = format!("{asks}\n{search}\n{read}\n{DONE}");
+        let place = Place::with(&engine, SEARCHES, &delta.to_string()).await;
+        let asked = TurnAsked {
+            is_owner: true,
+            ..place.asked()
+        };
+        let (end, _) = place.ends(asked, None).await;
+        assert!(matches!(end, How::Reply(_)), "{end:?}");
+        let links = place.links.lock().unwrap().clone().unwrap_or_default();
+        let links: Value = serde_json::from_str(&links).unwrap_or_default();
+        let given = links["given"].as_array().map_or(0, Vec::len);
+        assert_eq!(given > 0, count > 0, "{links}");
+    }
+}

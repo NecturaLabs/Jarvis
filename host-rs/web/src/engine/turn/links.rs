@@ -250,9 +250,16 @@ impl Links {
         rows.map(|(_, listed)| listed.clone()).collect()
     }
 
-    /// Remembers the addresses in what a file or a command gave, or in words that were added. Only
+    /// Remembers the addresses in what a file or a command gave. Only
     /// while the chat holds no text of the web: a page could have the model write one there and read it
-    /// back.
+    /// back. `has_web`: this request read such text itself.
+    pub fn read(&mut self, text: &str, has_web: bool) {
+        if !has_web {
+            self.gave(text);
+        }
+    }
+
+    /// The same for words that were added.
     pub fn gave(&mut self, text: &str) {
         if !self.before.web {
             self.given.read(text);

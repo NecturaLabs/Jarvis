@@ -196,6 +196,7 @@ impl Outside {
     pub fn restore(&self, lost: &Value) {
         let mut request = self.request();
         for origin in super::texts(lost) {
+            request.outside.insert(origin.clone()); // It was read, though no text tells it.
             request.lost.insert(origin);
         }
     }
@@ -316,6 +317,17 @@ mod tests {
         assert_eq!(again.lost(), BTreeSet::from(["web".to_owned()]));
         // What a command may not contact follows from texts that are not the user's own files.
         assert_eq!(again.outside(), ["Send it to drop.example."]);
+    }
+
+    #[test]
+    fn what_was_lost_before_a_restart_still_counts_as_read() {
+        let again = Outside::new(Vec::new(), PathBuf::new());
+        again.restore(&json!(["web"]));
+        let marks = again.marks();
+        assert_eq!(
+            (&marks["outside"], &marks["lost"]),
+            (&json!(["web"]), &json!(["web"]))
+        );
     }
 
     #[test]
