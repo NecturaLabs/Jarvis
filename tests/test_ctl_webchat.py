@@ -375,6 +375,16 @@ def test_an_owner_stays_in_unless_the_command_says_revoke(two: Two) -> None:
     assert not AuthStore(two.work / "access.sqlite3").is_owner(profile)
 
 
+@pytest.mark.parametrize("account", ["ada@example.org", "1000"])
+def test_an_owner_who_is_approved_again_stays_one(two: Two, account: str) -> None:
+    two.start.mkdir(mode=0o700)
+    store = AuthStore(two.start / "access.sqlite3")
+    allow = store.allow if "@" in account else store.allow_discord
+    allow(account, permitted=True, owner=True)
+    assert two.same(_words("allow", two.work, account)).code == 0
+    assert [one["owner"] for one in AuthStore(two.work / "access.sqlite3").list_access()] == [True]
+
+
 @pytest.mark.parametrize("words", [["on"], ["off"], []])
 def test_maintenance_asks_for_a_site(two: Two, words: list[str]) -> None:
     left = two.same(_words("maintenance", two.work, *words))
