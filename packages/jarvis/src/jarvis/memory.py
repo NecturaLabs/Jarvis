@@ -30,7 +30,8 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final
 
-from jarvis.contract import LIMITS, TEXTS
+from jarvis import operationdata
+from jarvis.contract import TEXTS
 from jarvis.jsonutil import obj, objs
 from jarvis.policy import Origin
 from jarvis.secretfile import read_private
@@ -45,7 +46,7 @@ _ORIGIN_NAME = re.compile(r"[a-z_]{1,32}")  # what Origin values look like
 ERA = re.compile(r"[0-9a-f]{16}")  # what `Conversation.era` looks like in a saved file
 
 CHARS_PER_TOKEN: Final[float] = float(
-    LIMITS["reply"]["characters_per_token"]
+    operationdata.INDEX["answer"]["token_characters"]
 )  # Qwen's tokenizer averages about 3.5 to 4 characters of English a token
 MESSAGE_OVERHEAD = 8  # the chat template's role markers around each message
 NO_ACTIONS = "none (nothing was changed)"

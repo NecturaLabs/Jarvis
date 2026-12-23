@@ -93,8 +93,8 @@ A name in braces is filled in by the code that builds the operation. With dots i
 
 `name@web` is the same tool with another definition for Jarvis Web.
 
-`index.json` has the `groups` in their order, the `fronts` with the channel of each, what each of the `flags` means, the
-arguments the agent itself adds to a look-up, what the web's engine does itself (`web`), and the `order` in which the
+`index.json` has the `groups` in their order, the `fronts` with the channel of each, what each of the `flags` means, how
+much the model can write in one `answer`, the arguments the agent itself adds to a look-up, what the web's engine does itself (`web`), and the `order` in which the
 model gets the tools. Its cached prompt begins with them, so a new tool goes where it belongs and moves no other.
 
 `tests/test_contract_copies.py` fails when code names a constant with the number of one of these limits and a word of

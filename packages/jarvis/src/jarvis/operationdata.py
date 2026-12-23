@@ -189,10 +189,10 @@ INDEX: Final[dict[str, Any]] = contract.operations("index")
 GROUPS: Final[dict[str, dict[str, Any]]] = {
     name: contract.operations(name) for name in INDEX["groups"]
 }
-_RAW: Final[dict[str, dict[str, Any]]] = {
+DEFINED: Final[dict[str, dict[str, Any]]] = {
     name: raw for group in GROUPS.values() for name, raw in group["operations"].items()
 }
-NAMES: Final = tuple(_RAW)
+NAMES: Final = tuple(DEFINED)
 
 
 @functools.cache
@@ -202,10 +202,10 @@ def definition(name: str) -> Definition:
     Raises:
         ValueError: no file defines it.
     """
-    if name not in _RAW:
+    if name not in DEFINED:
         msg = f"contracts/operations/ defines no operation {name!r}"
         raise ValueError(msg)
-    raw = _RAW[name]
+    raw = DEFINED[name]
     read = _read_fields({key: value for key, value in raw.items() if key not in _NOT_FIELDS})
     pattern = raw.get("summary")
     summary = None if pattern is None else functools.partial(_said, pattern=pattern)
@@ -218,7 +218,7 @@ AGENT_ARGUMENTS: Final[dict[str, dict[str, Any]]] = _read(INDEX["agent_arguments
 
 def limit(name: str, argument: str, rule: str) -> Any:  # ruff: ignore[any-type] - a number or a list
     """Return a rule of an argument (`maxLength`, `enum`), for the code that keeps to it too."""
-    return _read(_RAW[name]["parameters"]["properties"][argument][rule])
+    return _read(DEFINED[name]["parameters"]["properties"][argument][rule])
 
 
 def for_web(name: str) -> dict[str, Any]:
@@ -228,4 +228,4 @@ def for_web(name: str) -> dict[str, Any]:
     where null takes one away, `arguments` are other descriptions of single ones, and with `brief`
     the rest have none.
     """
-    return definition(name).web if name in _RAW else {}
+    return definition(name).web if name in DEFINED else {}

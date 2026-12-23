@@ -23,7 +23,7 @@ def test_a_definition_is_filled_in_as_the_cases_say(case: dict[str, Any]) -> Non
 
 
 def test_a_call_is_checked_as_the_cases_say(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(operationdata._RAW, "a_test", CASES["tool"])
+    monkeypatch.setitem(operationdata.DEFINED, "a_test", CASES["tool"])
     monkeypatch.setattr(operationdata, "definition", operationdata.definition.__wrapped__)
     op = Operation.of("a_test", lambda _args: Result(""))
     for call in CASES["checked"]:

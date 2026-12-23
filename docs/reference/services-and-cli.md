@@ -48,7 +48,8 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `cli/setup.py`
 
-**Owns.** `jarvisctl setup` (config, Strata profile, user units, each role) and `jarvisctl spotify-login`.
+**Owns.** `jarvisctl setup` (config, Strata profile, user units, each role), and `jarvisctl spotify-login` where the Rust
+program (`host-rs/ctl/src/spotify.rs`) leaves it to Python. The words of both are in `contracts/spotify.json`.
 
 **Must not.** Save a config that fails its checks.
 

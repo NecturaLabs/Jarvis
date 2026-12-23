@@ -12,18 +12,13 @@ use std::{
 };
 
 use anyhow::ensure;
-use form_urlencoded::Serializer;
 use http::StatusCode;
 use jarvis_operations::of_music;
 use jarvis_program::{pyjson::quoted, request};
 use jarvis_system::until::Until;
 use jarvis_tools_spotify::{
-    Caller, Memory, SIGN_IN, Session, Spotify, Step,
-    api::is_true,
-    facts::{FACTS, say},
-    names::Item,
-    tokens,
-    world::Computer,
+    Caller, Memory, SIGN_IN, Session, Spotify, Step, api::is_true, consent::Consent, facts::say,
+    names::Item, tokens, world::Computer,
 };
 use jarvis_tools_web::wire::{Later, Opened, Secure, System, Wire};
 use rustls::RootCertStore;
@@ -40,7 +35,7 @@ use crate::{
     link::Question,
     store::{
         access::{FLOW_SECONDS, Identity},
-        base64url, hashed, inside, random, sha256, token,
+        hashed, inside, token,
     },
 };
 
@@ -417,21 +412,14 @@ impl Api {
         name: &str,
         kept: impl FnOnce(&str, &str) -> String,
     ) -> Answer {
-        let (state, verifier) = (token()?, base64url(&random::<64>()?));
+        let callback = format!("{}{CALLBACK}", asked.call.origin);
+        let consent = Consent::new(&music.client_id, &callback, false);
+        let consent = consent.map_err(anyhow::Error::from)?;
+        let state = &consent.state;
         self.access
-            .begin(&format!("{name}{state}"), &kept(&state, &verifier))?;
-        let mut query = Serializer::new(String::new());
-        query
-            .append_pair("client_id", &music.client_id)
-            .append_pair("response_type", "code")
-            .append_pair("redirect_uri", &format!("{}{CALLBACK}", asked.call.origin))
-            .append_pair("code_challenge_method", "S256")
-            .append_pair("code_challenge", &base64url(&sha256(verifier.as_bytes())))
-            .append_pair("state", &state)
-            .append_pair("scope", &FACTS.scopes.join(" "));
-        let to = format!("{}?{}", FACTS.authorize, query.finish());
-        let cookie = asked.set_cookie(COOKIE, &state, FLOW_SECONDS);
-        Ok(redirect(to, vec![cookie]))
+            .begin(&format!("{name}{state}"), &kept(state, &consent.verifier))?;
+        let cookie = asked.set_cookie(COOKIE, state, FLOW_SECONDS);
+        Ok(redirect(consent.page, vec![cookie]))
     }
 
     /// Where a computer sends the browser of its user.

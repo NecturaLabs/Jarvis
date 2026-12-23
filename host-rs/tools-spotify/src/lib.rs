@@ -5,6 +5,7 @@
 //! its library and what was queued lately, is in a [`Session`] of its own.
 
 pub mod api;
+pub mod consent;
 pub mod facts;
 pub mod failed;
 mod find;

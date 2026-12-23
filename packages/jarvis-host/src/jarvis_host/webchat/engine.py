@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import config, logfiles
 from jarvis.audit import AuditLog
-from jarvis.jsonutil import json_line, obj, objs
+from jarvis.jsonutil import json_line, obj, objs, strings
 from jarvis.logline import event, ms_since
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.operations import Request
@@ -408,8 +408,7 @@ class _Run:
     @property
     def steers(self) -> list[str]:
         """The words added to a request before a restart cut it, which the engine had taken."""
-        kept = (self.resume or {}).get("steers")
-        return [w for w in kept if isinstance(w, str)] if isinstance(kept, list) else []
+        return strings((self.resume or {}).get("steers"))
 
     def resumed(self) -> dict[str, object]:
         """Return `start.resume` for a request a restart cut, else nothing."""
@@ -529,7 +528,7 @@ class _Run:
             finished = False
             try:
                 self.write({"type": "hello", "versions": [PROTOCOL], "log_level": log_level()})
-                self._complete(start, tools, workspace, kept)
+                self._complete(start, lines, workspace)
                 lines.receipts.acting = _acting(start)
                 self.write(start)
                 reply = self._read(process, lines, relay, wake)
@@ -629,11 +628,9 @@ class _Run:
             self.events.web_state = clean_web_state(turn.previous)
         return tools
 
-    def _complete(
-        self, start: dict[str, object], tools: HostTools, workspace: Path, kept: Kept
-    ) -> None:
+    def _complete(self, start: dict[str, object], lines: EngineLines, workspace: Path) -> None:
         """Add to `start` what the profile's own Jarvis is told and may do."""
-        said = self.sandbox.described(tools, self.profile)
+        said = self.sandbox.described(lines.tools, self.profile)
         words, without = obj(said.get("described")), obj(said.get("without"))
         start["tools"] = [
             *(
@@ -653,15 +650,15 @@ class _Run:
         ]
         told = earlier(self.profile, self.session)
         start["instructions"] = {"system": f"{said.get('prompt', '')}{told}"}
-        if self.resumed():
-            return  # the checkpoint holds what stood beside the words
-        beside = [attachment_note(workspace, self.pictures)]
-        if "memory_search" in tools.names:
-            found = recalled(self.profile, self.words, self.sandbox.tools)
-            if found.text:
-                beside.append(found.text)
-                kept.audit.record("memory_recall", ids=list(found.ids))
-        parts = [{"text": text, "origin": "own"} for text in beside if text]
+        if not self.resumed():
+            beside = [attachment_note(workspace, self.pictures)]
+            if "memory_search" in lines.tools.names:
+                found = recalled(self.profile, self.words, self.sandbox.tools)
+                if found.text:
+                    beside.append(found.text)
+                    lines.kept.audit.record("memory_recall", ids=list(found.ids))
+            lines.beside = [text for text in beside if text]
+        parts = [{"text": text, "origin": "own"} for text in lines.beside]
         start["parts"] = [*objs(start["parts"]), *parts]
 
     def _told(

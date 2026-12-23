@@ -33,7 +33,7 @@ pub fn given(name: &str, ask: &Ask<'_>, limits: &Limits, has: &impl Fn(&str) -> 
             json!({"pages": pages})
         }
         "no_action" => {
-            let most = number("limits.reply.most_characters_per_token");
+            let most = INDEX.answer.token_characters_most;
             json!({"aloud": ask.by_voice(), "characters": limits.reply_tokens * most})
         }
         "open_app" => {
@@ -142,8 +142,8 @@ fn files(ask: &Ask<'_>) -> Value {
 
 /// How much text one call may carry: half an answer, which leaves room for the call.
 fn part(reply_tokens: usize) -> usize {
-    let answer = reply_tokens * number("limits.reply.characters_per_token") / 100 * 100;
-    (answer / 2).clamp(1, number("limits.reply.write_file_characters"))
+    let answer = reply_tokens * INDEX.answer.token_characters / 100 * 100;
+    (answer / 2).clamp(1, INDEX.answer.write_file_characters)
 }
 
 fn workspaces() -> Vec<String> {

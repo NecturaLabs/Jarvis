@@ -40,7 +40,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from jarvis import contract
+from jarvis import contract, operationdata
 from jarvis.files import FolderBusyError, alone_in
 from jarvis.operations import (
     DATA_WRAP_CHARS,
@@ -74,7 +74,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-MAX_CONTENT: int = contract.LIMITS["reply"]["write_file_characters"]
+MAX_CONTENT: int = operationdata.INDEX["answer"]["write_file_characters"]
 _LIMITS: dict[str, Any] = contract.FILES["limits"]
 MAX_ENTRIES: int = _LIMITS["entries"]
 MAX_SCANNED: int = _LIMITS[

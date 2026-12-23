@@ -71,10 +71,22 @@ pub struct Index {
     groups: Vec<String>,
     pub fronts: HashMap<Front, Channel>,
     pub flags: Map<String, Value>,
+    pub answer: Answer,
     /// What the agent itself asks of a look-up, beside the tool's own arguments.
     pub agent_arguments: Map<String, Value>,
     pub web: Engine,
     order: Vec<String>,
+}
+
+/// How much the model can write at once.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answer {
+    /// About how many letters a token has.
+    pub token_characters: usize,
+    /// More than any has, for a limit that never cuts a reply.
+    pub token_characters_most: usize,
+    pub write_file_characters: usize,
 }
 
 /// What the engine of Jarvis Web does itself, and how it calls what it does not.

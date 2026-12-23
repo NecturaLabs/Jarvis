@@ -35,6 +35,11 @@
     "watching": "The voice service can watch the screen",
     "workspace": "There is a workspace to keep files in"
   },
+  "answer": {
+    "token_characters": 3,
+    "token_characters_most": 8,
+    "write_file_characters": 20000
+  },
   "agent_arguments": {
     "depth": {"type": "string", "enum": ["quick", "thorough"]},
     "progress": {
