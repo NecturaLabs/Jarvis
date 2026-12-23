@@ -419,6 +419,7 @@ def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired togethe
             "" if "web_search" in switched_off(cfg) else cfg.research.searxng_url
         ),
         usage=usage,
+        tools=cfg.tools,
     )
     try:
         bound = listener(args.port, site, tls_pair, cfg.webchat)

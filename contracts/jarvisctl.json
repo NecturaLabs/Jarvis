@@ -45,6 +45,36 @@
       "log": "live log (Ctrl+C to leave; Jarvis keeps running):"
     }
   },
+  "archive": {
+    "voice_ends": ["service_started", "memory_cleared", "memory_expired"],
+    "readme": [
+      "Each transcript covers a saved chat, ACP session, ask invocation, or voice conversation.\n",
+      "Voice conversations split on service startup or a memory reset.\n",
+      "Older ask entries without a session tag are in ask.txt.\n",
+      "Older log entries with no channel tag are in legacy.txt.\n",
+      "Times are UTC when present. WAV names contain Unix timestamps in nanoseconds.\n",
+      "WAVs are grouped by speaker. Transcripts link to WAVs named in the log.\n",
+      "A Jarvis WAV can include output from earlier sessions.\n"
+    ],
+    "said": {
+      "saved": "Saved {transcripts} transcripts, {user} microphone WAVs and {jarvis} Jarvis WAVs to {path}",
+      "jarvis": "Jarvis",
+      "scheduled": "Scheduled request",
+      "note": "Jarvis note",
+      "pc_audio": "PC audio",
+      "owner": "Owner",
+      "request": "Request",
+      "no_reply": "[no reply]",
+      "stopped": " [stopped]",
+      "user_wav": "Owner WAV: {file}",
+      "jarvis_wav": "Jarvis WAV saved: {file}"
+    }
+  },
+  "unload": {
+    "done": "model unloaded",
+    "failed": "could not unload (busy or unreachable)",
+    "remote": "The remote model is managed on the backend. Run jarvisctl unload there."
+  },
   "control": {
     "line": "jarvis: {said}",
     "not_running": "not running (start it with `jarvisctl start`)",
@@ -71,6 +101,50 @@
       "wake_off": "  off {name}{threshold}{missing}",
       "wake_own": " (threshold {threshold})",
       "wake_no_file": " (no file {file})"
+    }
+  },
+  "memory": {
+    "newest": 20,
+    "yes": ["y", "yes"],
+    "said": {
+      "nothing": "Long-term memory holds nothing yet.",
+      "all": "{count} kept, newest first:",
+      "newest": "The newest {found} of {count} (`--all` lists every one):",
+      "search": "{found} of {count} share a word with it, best match first:",
+      "search_whole": "The best {found} of {count} share a word with it (a search reaches that far):",
+      "unused": "{found} of {count} not used in {days} days, longest unused first:",
+      "line": "[{id}] {day}  {text}",
+      "extras": "  ({extras})",
+      "topics": "topics: {topics}",
+      "outside": "saved beside outside text",
+      "last_used": "  last used {day}",
+      "list_words": "list takes no words",
+      "list_words_fix": "jarvisctl memory search WORDS",
+      "topics_alone": "--topics goes with correct",
+      "topics_alone_fix": "jarvisctl memory correct 12 \"...\" --topics \"a, b\"",
+      "cannot_use": "long-term memory could not be used: {why}",
+      "cannot_use_fix": "check {file}",
+      "missing": "there is no memory {ids}",
+      "missing_fix": "jarvisctl memory",
+      "changed": "memory [{id}] changed meanwhile and was kept",
+      "changed_fix": "look at it again",
+      "copy_fix": "delete that file",
+      "forget_numbers": "forget takes the numbers of the memories",
+      "forget_numbers_fix": "jarvisctl memory forget 12 15",
+      "nobody": "forget asks at the terminal, and nobody is there",
+      "nobody_fix": "add --yes to forget unasked",
+      "ask": "Forget {what} for good? [y/N] ",
+      "one": "this memory",
+      "several": "these {count} memories",
+      "not_forgotten": "Nothing was forgotten.",
+      "forgot": "forgot [{id}]",
+      "correct_what": "correct takes a memory's number and its new text",
+      "correct_what_fix": "jarvisctl memory correct 12 \"...\"",
+      "secret": "long-term memory never keeps a secret, and {why}",
+      "known": "memory [{id}] already says that; nothing was changed",
+      "corrected": "memory {line}",
+      "no_audit": "the change was made, but the audit log could not be written: {why}",
+      "mark_stays": "still marked as saved beside outside text: some of its old words or topics were kept. New words with other topics (`--topics WORDS`, or `--topics ''`) take the mark off."
     }
   },
   "groups": [

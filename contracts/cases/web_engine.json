@@ -518,6 +518,7 @@
     {"turn": {"actions": null}, "receipts": [{"op": "run_command", "certain": false}], "how": "stopped", "kept": {"actions": "run_command (unconfirmed)", "unfinished": "stopped"}}
   ],
   "shut": [
+    {"tree": {"caf\u00e9.txt": "file", "cafe\u0301 2/x": "file", "cafe\u0301s": "file", "cafe.txt": "file"}, "deny": ["cafe\u0301.txt", "/workspace/caf\u00e9 2"], "told": {"names": ["cafe\u0301.txt"], "paths": ["/workspace/caf\u00e9 2"]}, "masks": {"/workspace/caf\u00e9.txt": false, "/workspace/cafe\u0301 2": true}},
     {"tree": {"a.KEY": "file", "notes": "file", "tax/2026/b.txt": "file", "house/tax": "file", ".tmp/c.key": "file", "keys/d.key/e": "file", "link.key": "-> notes", "away": "-> keys"}, "deny": [], "told": {"names": [], "paths": []}, "masks": {}},
     {"tree": {"a.KEY": "file", "notes": "file", "tax/2026/b.txt": "file", "house/tax": "file", ".tmp/c.key": "file", "keys/d.key/e": "file", "link.key": "-> notes", "away": "-> keys"}, "deny": ["*.key", "/workspace/t[a]x", "~/docs/notes", ".tmp"], "told": {"names": ["*.key", ".tmp"], "paths": ["/workspace/t[a]x"]}, "masks": {"/tmp/c.key": false, "/workspace/.tmp/c.key": false, "/workspace/a.KEY": false, "/workspace/keys/d.key": true, "/workspace/tax": true}},
     {"tree": {"a.KEY": "file", "notes": "file", "tax/2026/b.txt": "file", "house/tax": "file", ".tmp/c.key": "file", "keys/d.key/e": "file", "link.key": "-> notes", "away": "-> keys"}, "deny": ["~/docs/notes"], "told": {"names": [], "paths": []}, "masks": {}},

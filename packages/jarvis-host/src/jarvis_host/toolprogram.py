@@ -160,7 +160,8 @@ class ToolProgram:
         `redirect` is asked before the program follows a redirect to an address; without it none is
         followed. `back` is given what else the program says while the call runs, and returns the
         fields to answer with, or None for something that needs no answer. Once `stopped` turns
-        true the program is asked to end what the call started, and to answer then.
+        true the program is asked to end what the call started, and to answer then. One that is
+        true from the start is said with the call, so that nothing begins.
 
         Raises:
             TimeoutError: the program said nothing `within` that many seconds. It hangs, so it is
@@ -178,6 +179,7 @@ class ToolProgram:
                 args=args,
                 session=session,
                 setting=setting or {},
+                stopped=stopped is not None and stopped(),
             )
         except UnicodeEncodeError:  # half a character, which JSON between the two cannot carry
             return None

@@ -98,7 +98,12 @@ fn serve(listener: TcpListener, route: &str, body: Value, response: Value) {
     reader.read_exact(&mut raw).unwrap();
     assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap(), body);
     let text = response.to_string();
-    write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len()).unwrap();
+    let status = if response["error"].is_null() {
+        "200 OK"
+    } else {
+        "403 Forbidden"
+    };
+    write!(socket, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len()).unwrap();
 }
 
 fn exchange(name: &str, args: &Value, route: &str, body: Value, response: Value) -> Value {
@@ -337,6 +342,71 @@ fn playlists_and_playback_detail_are_read_only() {
         "A by B\nDevice: Desk\nQueue: C\nVolume: 35%",
         false,
     );
+}
+
+#[test]
+fn a_request_of_callers_says_so_and_what_is_not_theirs_is_never_sent() {
+    let (_state, mut gateway, listener) = fixture();
+    gateway.serve_callers();
+    for (name, args) in [
+        ("spotify_like", json!({})),
+        ("spotify_set_volume", json!({"percent":100})),
+        ("spotify_play", json!({"kind":"liked"})),
+        ("spotify_now_playing", json!({"more":true})),
+        ("spotify_resume", json!({"device":"Kitchen"})),
+        ("artifact_list", json!({})),
+        ("workspace_read", json!({"path":"notes.md"})),
+        ("site_list", json!({})),
+    ] {
+        let result = gateway.execute(name, &args, &RUN);
+        assert_eq!(result["reason"], "tool_disabled", "{name}");
+        assert_eq!(result["dispatched"], false, "{name}");
+    }
+    assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    let args = json!({"kind":"artist","query":"A"});
+    let body = json!({"op":"spotify_play","args":args,"callers":true});
+    let reply = json!({"ok":true,"text":"Playing A.","origin":"spotify"});
+    let result = thread::scope(|scope| {
+        scope.spawn(|| serve(listener, "/gateway/v1/spotify/action", body, reply));
+        gateway.execute("spotify_play", &args, &RUN)
+    });
+    assert_eq!(result["acted"], true);
+}
+
+#[test]
+fn how_the_account_stands_is_told_to_the_user_and_not_to_callers() {
+    let words = "This account is paused.";
+    for for_callers in [false, true] {
+        for (name, args, route) in [
+            (
+                "web_search",
+                json!({"query":"news"}),
+                "/gateway/v1/web/search",
+            ),
+            ("spotify_playlists", json!({}), "/gateway/v1/spotify/action"),
+        ] {
+            let (_state, mut gateway, listener) = fixture();
+            let mut body = args.clone();
+            if name.starts_with("spotify_") {
+                body = json!({"op":name,"args":args});
+                if for_callers {
+                    body["callers"] = json!(true);
+                }
+            }
+            if for_callers {
+                gateway.serve_callers();
+            }
+            let refusal = json!({"error":{"code":"paused","message":words}});
+            let result = thread::scope(|scope| {
+                scope.spawn(|| serve(listener, route, body, refusal));
+                gateway.execute(name, &args, &RUN)
+            });
+            assert_eq!(result["ok"], false, "{name}");
+            let text = result["text"].as_str().unwrap();
+            assert_eq!(text == words, !for_callers, "{name}: {text}");
+            assert!(text == words || text.starts_with("That did not work right now."));
+        }
+    }
 }
 
 fn status(name: &str, args: Value, ok: bool, text: &str) {

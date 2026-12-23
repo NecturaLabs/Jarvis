@@ -13,7 +13,7 @@ use std::{
 };
 
 use anyhow::{Context as _, bail};
-use jarvis_system::names::{Pattern, folded, text};
+use jarvis_system::names::{Pattern, folded, one_form, text};
 use serde_json::{Value, json};
 
 /// The user's folder as the sandbox names it.
@@ -145,11 +145,13 @@ impl Rules {
     fn new(shut: &Shut) -> Self {
         let parts = |path: &str| Path::new(path).components().count();
         Self {
-            names: shut.names.iter().map(|it| Pattern::folded(it)).collect(),
+            names: (shut.names.iter())
+                .map(|it| Pattern::folded(&one_form(it)))
+                .collect(),
             paths: shut
                 .paths
                 .iter()
-                .map(|it| (parts(it), Pattern::new(it)))
+                .map(|it| (parts(it), Pattern::new(&one_form(it))))
                 .collect(),
         }
     }
@@ -162,7 +164,7 @@ impl Rules {
     /// it names are not.
     fn shut(&self, path: &Path) -> bool {
         let name = path.file_name().map(text).unwrap_or_default();
-        let name = folded(&name);
+        let name = folded(&one_form(&name));
         if self.names.iter().any(|rule| rule.matches(&name)) {
             return true;
         }
@@ -171,7 +173,7 @@ impl Rules {
         self.paths.iter().any(|(depth, rule)| {
             parts.get(..*depth).is_some_and(|parts| {
                 let above: PathBuf = parts.iter().collect();
-                rule.matches(&text(above.as_os_str()))
+                rule.matches(&one_form(&text(above.as_os_str())))
             })
         })
     }

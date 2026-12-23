@@ -89,3 +89,54 @@ fn invalid_editor_deadlines_cannot_disable_the_timeout() {
         assert!(validate(&settings).is_ok(), "{value}");
     }
 }
+
+/// `tests/test_shared_files.py` holds Python's `write_private` to the same file.
+#[cfg(unix)]
+#[test]
+fn a_private_file_is_written_as_the_shared_cases_say() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    fn list(folder: &Path, root: &Path, found: &mut serde_json::Map<String, serde_json::Value>) {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = path.symlink_metadata().unwrap();
+            let name = path.strip_prefix(root).unwrap().to_str().unwrap();
+            let mode = format!("{:04o}", meta.permissions().mode() & 0o777);
+            found.insert(name.to_owned(), mode.into());
+            if meta.is_dir() {
+                list(&path, root, found);
+            }
+        }
+    }
+    let cases: serde_json::Value =
+        serde_json::from_str(include_str!("../../../contracts/cases/private_files.json")).unwrap();
+    for case in cases["cases"].as_array().unwrap() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for (name, kind) in case["before"].as_object().unwrap() {
+            let (path, kind) = (root.join(name), kind.as_str().unwrap());
+            if let Some(target) = kind.strip_prefix("-> ") {
+                symlink(root.join(target), &path).unwrap();
+                continue;
+            }
+            if name.ends_with('/') {
+                fs::create_dir(&path).unwrap();
+            } else {
+                fs::write(&path, "old").unwrap();
+            }
+            let mode = u32::from_str_radix(kind, 8).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let path = root.join(case["path"].as_str().unwrap());
+        let written = atomic(&path, b"new");
+        assert_eq!(written.is_err(), case["refused"] == true, "{case}");
+        if written.is_ok() {
+            assert_eq!(fs::read_to_string(&path).unwrap(), "new", "{case}");
+        }
+        let mut after = serde_json::Map::new();
+        list(root, root, &mut after);
+        assert_eq!(serde_json::Value::from(after), case["after"], "{case}");
+        if let Ok(other) = fs::read_to_string(root.join("other")) {
+            assert_eq!(other, "old", "{case}");
+        }
+    }
+}

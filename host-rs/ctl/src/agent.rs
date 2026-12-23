@@ -8,17 +8,13 @@ use crate::logs;
 
 logs::pattern!(COLOUR, r"\x1b\[[0-9;]*m");
 /// Where Python's `splitlines` breaks a text.
-const BREAKS: [char; 10] = [
+pub const BREAKS: [char; 10] = [
     '\n', '\r', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}', '\u{2029}',
 ];
 
-/// The answer of one that has none: the lines it says to people, without colour.
-pub fn lines(command: &str, said: &str, code: u8) -> String {
-    lines_and_errors(command, said, &[], code)
-}
-
-/// The same for one that says something as errors, too.
-pub fn lines_and_errors(command: &str, said: &str, errors: &[String], code: u8) -> String {
+/// The answer of one that has none: the lines it says to people, without colour, and what it says as
+/// errors.
+pub fn lines(command: &str, said: &str, errors: &[String], code: u8) -> String {
     let lines = said.split(BREAKS).filter(|line| !strip(line).is_empty());
     let lines: Vec<_> = lines.map(|line| COLOUR.replace_all(line, "")).collect();
     let after = [("output", lines.into()), ("errors", errors.into())];

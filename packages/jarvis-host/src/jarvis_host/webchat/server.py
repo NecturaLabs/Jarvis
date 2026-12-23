@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, override
 from urllib.parse import parse_qs, urlsplit
 
 from jarvis import __version__, contract, logfiles
-from jarvis.config import ConfigError, TestersConfig
+from jarvis.config import ConfigError, TestersConfig, ToolsConfig
 from jarvis_host.spotify.auth import SpotifyAuthError
 from jarvis_host.webchat import (
     accounts,
@@ -142,6 +142,7 @@ class Site:
     testers: TestersConfig = field(default_factory=TestersConfig)
     research: ResearchGateway = field(default_factory=ResearchGateway)
     services: ServiceMonitor = field(default_factory=ServiceMonitor)
+    tools: ToolsConfig = field(default_factory=ToolsConfig.without_program)
 
     @property
     def auth_store(self) -> AuthStore | None:
@@ -479,7 +480,9 @@ class Handler(HttpHandler):
                 )
             ),
             "/api/reply-image": lambda: self._reply_image(history, query),
-            "/api/memories": lambda: self._answer(list_reply(history.file.parent, query)),
+            "/api/memories": lambda: self._answer(
+                list_reply(history.file.parent, query, self._site.tools)
+            ),
             "/api/access": lambda: self._json(
                 *admin.read_access(self._site.auth_store, user, self._providers())
             ),
@@ -496,9 +499,7 @@ class Handler(HttpHandler):
                 artifact_api.OWNER_READS,
                 lambda: self._workspace(artifact_api.owner_read(self._site, account, path, query)),
             )
-        )
-        simple.update(
-            dict.fromkeys(
+            | dict.fromkeys(
                 site_api.OWNER_READS,
                 lambda: self._workspace(site_api.owner_read(self._site, account, path)),
             )
@@ -1076,7 +1077,7 @@ class Handler(HttpHandler):
             ),
             "/api/memories/forget": lambda: (
                 self._note_activity(user, "Updated memory"),
-                self._answer(forget_reply(self._history(profile).file.parent, body)),
+                self._answer(forget_reply(self._history(profile).file.parent, body, site.tools)),
             )[1],
             "/api/notes/forget": lambda: (
                 self._note_activity(user, "Updated memory"),
