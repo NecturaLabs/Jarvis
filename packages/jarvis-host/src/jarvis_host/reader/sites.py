@@ -50,7 +50,7 @@ class Sites:
         super().__init__()
         self._ask = ask
         self._told: dict[str, str] = {}  # why not, by site
-        self._next: dict[str, str] = {}  # an address of each site to ask about, by site
+        self.waiting: dict[str, str] = {}  # an address of each site to ask about, by site
         self._asks = False
         self._changed = threading.Condition()
 
@@ -76,12 +76,12 @@ class Sites:
             return UNCHECKED
         with self._changed:
             if site not in self._told:
-                self._next.setdefault(site, address)
+                self.waiting.setdefault(site, address)
             while site not in self._told and self._asks:
                 self._changed.wait()
             if site in self._told:
                 return self._told[site]
-            asked, self._next, self._asks = self._next, {}, True
+            asked, self.waiting, self._asks = self.waiting, {}, True
         why = [UNCHECKED] * len(asked)
         try:
             why = list(self._ask(list(asked.values())))

@@ -99,7 +99,7 @@ class Pages:
         """Start nothing yet."""
         super().__init__()
         self._lock = threading.Lock()  # over the two below
-        self._process: subprocess.Popen[bytes] | None = None
+        self.process: subprocess.Popen[bytes] | None = None
         self._control: socket.socket | None = None
 
     def start(self) -> None:
@@ -136,7 +136,7 @@ class Pages:
     def close(self) -> None:
         """End the sandbox, and with it whatever it does."""
         with self._lock:
-            process, self._process = self._process, None
+            process, self.process = self.process, None
             control, self._control = self._control, None
         if control is not None:
             control.close()
@@ -176,8 +176,8 @@ class Pages:
             try:
                 socket.send_fds(self._running(), [b"p"], [job.fileno()])
             except BrokenPipeError, ConnectionResetError:  # it ends, and has let go of its socket
-                if self._process is not None:
-                    _end(self._process)
+                if self.process is not None:
+                    _end(self.process)
                 socket.send_fds(self._running(), [b"p"], [job.fileno()])
 
     def _running(self) -> socket.socket:
@@ -186,7 +186,7 @@ class Pages:
         Raises:
             OSError: it cannot be started.
         """
-        process, control = self._process, self._control
+        process, control = self.process, self._control
         if control is not None and process is not None and process.poll() is None:
             return control
         if control is not None and process is not None:
@@ -195,17 +195,18 @@ class Pages:
         ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         with theirs:
             try:
-                self._process = _start(theirs)
+                self.process = start_sandbox(theirs)
             except OSError as exc:
                 ours.close()
-                self._process = self._control = None
+                self.process = self._control = None
                 LOG.error("The sandbox for pages did not start: %s", exc.strerror)  # ruff: ignore[logging-error-instead-of-exception] - that says it all
                 raise
         self._control = ours
         return ours
 
 
-def _start(theirs: socket.socket) -> subprocess.Popen[bytes]:
+def start_sandbox(theirs: socket.socket) -> subprocess.Popen[bytes]:
+    """Start `apart` in its sandbox, with `theirs` as the socket that its jobs come from."""
     # Not `--die-with-parent`: that is the thread, which ends with its look-up. It ends when this
     # process's end of the socket is closed, however that comes.
     kept = os.memfd_create("filter")

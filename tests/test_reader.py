@@ -98,7 +98,7 @@ def _inside(monkeypatch: pytest.MonkeyPatch, script: str) -> dict[str, Any]:
     monkeypatch.setattr(pages, "command", lambda fd: [*command(fd)[:-2], "-c", script])
     ours, theirs = socket.socketpair()
     with theirs:
-        process = pages._start(theirs)
+        process = pages.start_sandbox(theirs)
     with ours, ours.makefile() as said:
         found: dict[str, Any] = json.loads(said.readline())
     process.wait(10)
@@ -193,7 +193,7 @@ def _handles(pid: int) -> int:
 
 def test_a_page_nobody_waits_for_ends_at_once_and_each_child_is_buried(faulty: Pages) -> None:
     faulty.page(_body(), _never)
-    process = faulty._process
+    process = faulty.process
     assert process is not None
     with pytest.raises(OperationStoppedError):
         faulty.page(_body(b"hangs"), lambda: bool(_children(process.pid)))
@@ -207,12 +207,12 @@ def test_a_page_nobody_waits_for_ends_at_once_and_each_child_is_buried(faulty: P
 
 def test_a_sandbox_that_is_killed_starts_again(apart_pages: Pages) -> None:
     apart_pages.page(_body(), _never)
-    first = apart_pages._process
+    first = apart_pages.process
     assert first is not None
     first.kill()
     first.wait()
     assert apart_pages.page(_body(), _never) == page_of(_body())
-    assert apart_pages._process is not first
+    assert apart_pages.process is not first
 
 
 def test_without_a_sandbox_no_page_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -222,7 +222,7 @@ def test_without_a_sandbox_no_page_is_read(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_a_message_that_is_too_long_or_none_is_not_taken() -> None:
-    for sent in (apart._SIZES.pack(5, 2**31), apart._SIZES.pack(2, 0) + b"[]", b"\0"):
+    for sent in (apart.SIZES.pack(5, 2**31), apart.SIZES.pack(2, 0) + b"[]", b"\0"):
         ours, theirs = socket.socketpair()
         with ours, theirs:
             theirs.sendall(sent)
@@ -254,7 +254,7 @@ def test_sites_are_asked_about_once_and_together() -> None:
     assert wait_until(lambda: len(asked) == 1)
     for thread in threads[1:]:
         thread.start()
-    assert wait_until(lambda: len(sites._next) == 3)
+    assert wait_until(lambda: len(sites.waiting) == 3)
     go.set()
     for thread in threads:
         thread.join(10)

@@ -87,8 +87,10 @@ def serve(link: socket.socket, ups: LookUps) -> None:
         running = [one for one in running if one.is_alive()]
         for sock in [socket.socket(fileno=one) for one in held]:
             question = json.loads(said)
-            args = (ups, question, sock)
-            answer = threading.Thread(target=ANSWERS[question["what"]], args=args, daemon=True)
+            what = question["what"]
+            answer = threading.Thread(
+                target=ANSWERS[what], args=(ups, question, sock), name=what, daemon=True
+            )
             try:
                 answer.start()
             except RuntimeError:  # no thread to be had: the program hears its socket close

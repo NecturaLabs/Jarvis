@@ -32,7 +32,7 @@ CPU_S: Final = 30
 WALL_S: Final = 60  # it ends then, whatever it does
 MOST_ASKED: Final = 32 * 1024 * 1024  # bytes of one job, more than a page or a browser's HTML has
 MOST_SAID: Final = 32 * 1024 * 1024  # and of its answer
-_SIZES: Final = struct.Struct("!II")
+SIZES: Final = struct.Struct("!II")
 _PIECE: Final = 256 * 1024
 # What the libraries load only once they read a page, so that no child loads it again.
 _SAMPLE: Final = (
@@ -49,7 +49,7 @@ class BrokenError(Exception):
 def say(sock: socket.socket, words: dict[str, Any], data: bytes = b"") -> None:
     """Send one message: JSON and raw bytes."""
     told = json.dumps(words).encode()
-    sock.sendall(_SIZES.pack(len(told), len(data)) + told)
+    sock.sendall(SIZES.pack(len(told), len(data)) + told)
     sock.sendall(data)
 
 
@@ -61,7 +61,7 @@ def hear(
     Raises:
         BrokenError: none came whole.
     """
-    sizes = _SIZES.unpack(_exactly(sock, _SIZES.size, wait))
+    sizes = SIZES.unpack(_exactly(sock, SIZES.size, wait))
     if sum(sizes) > most:
         raise BrokenError
     told, data = (_exactly(sock, size, wait) for size in sizes)
