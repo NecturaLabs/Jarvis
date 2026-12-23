@@ -36,6 +36,13 @@ PROGRAMS = (
     "grim", "ffmpeg", "t3", "jarvisctl", "wl-copy", "wl-paste", "hyprctl", "tesseract", "slurp",
     "omarchy", "omarchy-shell", "git", "strata", "wtype", "nmcli", "bluetoothctl",
 )  # fmt: skip
+CHROMES = (
+    ".agent-browser/browsers/chrome-158.0.1/chrome-linux64/chrome",
+    ".agent-browser/browsers/chrome-158.0.1/chrome",
+    ".cache/puppeteer/chrome/linux-158.0.1/chrome-linux64/chrome",
+    ".cache/ms-playwright/chromium-1200/chrome-linux/chrome",
+    ".cache/ms-playwright/chromium-1200/other/chrome",
+)
 MANUAL = "---\nname: {name}\ndescription: How to do it.\n---\nDo it so.\n"
 
 
@@ -130,6 +137,8 @@ def make(  # ruff: ignore[complex-structure, too-many-branches, too-many-locals,
         "min_free_ram_mib": (0, 4096, 65536),
     }.items():
         strata[key] = any_of.choice(values)
+    if often(0.6):
+        touch(home / any_of.choice(CHROMES))
     if often(0.5):
         control = home / "strata" / "components" / "control"
         control.mkdir(parents=True)
@@ -186,9 +195,12 @@ def make(  # ruff: ignore[complex-structure, too-many-branches, too-many-locals,
     for known in contract.models()["known"]:
         if "file" in known and often(0.6):
             touch(data / known["file"]).write_bytes(any_of.choice((b"", b"other", b"\0" * 5000)))
+            if often(0.1):
+                (data / known["file"]).chmod(0o000)
     for name in WAKE:
-        if often(0.5):
-            touch(data / "wake" / f"{name}.onnx").write_bytes(any_of.choice((b"", b"no model")))
+        file = data / "wake" / f"{name}.onnx"
+        if often(0.5) and not file.exists():
+            touch(file).write_bytes(any_of.choice((b"", b"no model")))
     if often(0.5):
         touch(data / "voices" / "own.onnx")
         touch(data / "voices" / "own.onnx.json")
@@ -296,7 +308,9 @@ def make(  # ruff: ignore[complex-structure, too-many-branches, too-many-locals,
     if often(0.4):
         chosen = json.dumps({name: often(0.5) for name in contract.filters()})
         touch(state / "web-filters.json").write_text(chosen, encoding="utf-8")
-    if often(0.3):
+    if often(0.2):
+        touch(home / "Documents" / "Jarvis")
+    elif often(0.3):
         (home / "Documents" / "Jarvis").mkdir(parents=True, mode=any_of.choice((0o700, 0o755)))
     guides = settings.parent / "skills"
     for number in range(any_of.choice((0, 0, 2, 9))):

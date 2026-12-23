@@ -32,9 +32,10 @@ from ctl_cases import (
     state,
     units,
 )
+from strata_fixture import engine_run_config
 
 from jarvis import contract, paths
-from jarvis_host import hostprogram
+from jarvis_host import hostprogram, services
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -95,6 +96,35 @@ def test_it_says_of_any_setup_what_python_says(
     assert got.returncode != 2 or "mistyped" in paths.config_file().read_text(encoding="utf-8")
     told, wants = lines(got), lines(wanted)
     assert told == wants, "\n".join(unified_diff(wants, told, "Python", "Rust", n=0, lineterm=""))
+
+
+def test_both_say_when_nothing_failed(
+    host_namespace: None, stub_program: Callable[..., Path]
+) -> None:
+    del host_namespace
+    stub_program("systemctl", script="echo infinity")
+    run = engine_run_config(Path.home())
+    engine = keep_file(Path.home() / "jarvis-engine", b"")
+    protocol = contract.doctor()["programs"][engine.name]
+    engine.write_text(f"#!/bin/sh\necho {engine.name} 1.0 protocol {protocol}\n", encoding="utf-8")
+    engine.chmod(0o700)
+    keep_file(
+        paths.config_file(),
+        f'[strata]\nmode = "backend"\nrun_config = "{run}"\nlearn_experts = false\n'
+        f"min_free_ram_mib = 0\nallow_low_ram = true\n"
+        f'[agent]\nengine = "python"\n[webchat]\nserver = "python"\nengine_program = "{engine}"\n',
+    )
+    keep_file(paths.state_dir() / "strata-backend.env", "STRATA_API_KEY=a-key\n")
+    keep_file(services.unit_dir() / services.STRATA_UNIT, b"")
+    for folder in (paths.config_dir(), paths.state_dir()):
+        folder.chmod(0o700)
+    words = ["doctor", "--no-service", "--quick"]
+
+    got, wanted = ask_program(HERE, *words), ask_python(*words)
+
+    assert got.stdout.splitlines()[-1].endswith("none failed")
+    assert FREE.sub("", got.stdout) == FREE.sub("", wanted.stdout)
+    assert (got.returncode, wanted.returncode) == (0, 0)
 
 
 @pytest.fixture
@@ -241,7 +271,7 @@ def test_a_program_that_hangs_costs_its_limit_and_no_more(
 
     assert time.monotonic() - began < 14  # the longest limit is Voxtype's 10 s
     assert said_of(done, "lock screen")[0].startswith("FAIL")
-    assert said_of(done, "microphone mic")[0].startswith("FAIL")
+    assert said_of(done, "audio.source mic")[0].startswith("FAIL")
 
 
 @pytest.mark.parametrize("asks", [True, False])
