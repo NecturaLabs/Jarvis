@@ -1,6 +1,6 @@
 """The agent's numeric limits and the fixed lines it says to the owner or tells the model."""
 
-from typing import Literal
+from typing import Final, Literal
 
 from jarvis import contract, wording
 
@@ -88,25 +88,21 @@ HEARD_JUST_BEFORE = (
 
 THINKING: tuple[Literal["low", "medium", "high"], ...] = tuple(contract.CHOICES["effort"])[1:]
 
-MODEL_DOWN = "My model isn't answering right now."
+# What the owner is told when the model server gives no answer.
+_SAID: Final = contract.MODEL_SERVER["said"]
+MODEL_DOWN: str = _SAID["down"]
 # What the web chat says instead when the model cannot answer: a reason on the service's side, not
 # the person's, and nothing about the machine it runs on.
 MAINTENANCE: str = contract.TEXTS["service"]["maintenance"]
-REMOTE_MODEL_DOWN = "The remote model server isn't answering. Check the backend and connection."
-MODEL_MISSING = "My model's file is missing, so I can't answer. Is its drive mounted?"
-MODEL_OFF = "My model is turned off, so I can't answer. Run jarvisctl start to turn it on."
-CONTEXT_FULL = (
-    "That didn't fit in what my model can read at once, so I made room by forgetting the oldest "
-    "part of our conversation. Please ask again."
-)
+REMOTE_MODEL_DOWN: str = _SAID["remote"]
+MODEL_MISSING: str = _SAID["missing"]
+MODEL_OFF: str = _SAID["off"]
+CONTEXT_FULL: str = _SAID["context_full"]
 MIN_TOKEN_RATIO = 0.65  # cautious floor when the tokenizer packs text denser than CHARS_PER_TOKEN
 CALIBRATION_CUSHION = 1.05  # headroom kept when calibrating downward against server counts
 MAX_TOKEN_RATIO = 4.0  # the most the server's token count may exceed the estimate by
 RATIO_STEP = 0.01  # a smaller change of that ratio is not worth re-budgeting for
-MODEL_NO_ROOM = (
-    "I can't load my model: there isn't enough free memory. Close something heavy, a game "
-    "maybe, then ask again, or run jarvisctl start if the model server is stopped."
-)
+MODEL_NO_ROOM: str = _SAID["no_room"]
 PICTURES_OFF = (
     "I can't see pictures here: the picture reader is off. Turn pictures on in Jarvis's "
     "config, then run jarvisctl setup and jarvisctl restart."
@@ -175,19 +171,10 @@ MAYBE_DONE = "I'm not sure that went through."
 MAYBE_FIRST = "What I tried may or may not have gone through."
 ACTED_FIRST = "I made a change first."
 NOT_CLEAN = "It ran, but it did not finish cleanly."
-CONTEXT_FULL_AFTER = (
-    "The rest didn't fit in what my model can read at once, so I stopped there and made room by "
-    "forgetting the oldest part of our conversation."
-)
-TOO_LONG_ALONE = (
-    "That's too long for what my model can read at once, even without our earlier conversation. "
-    "Please send it shorter, or in parts."
-)
-TOO_LONG_WORK = (
-    "What I found was too long for what my model can read at once, even without our earlier "
-    "conversation, so I couldn't finish."
-)
-TOO_LONG_ALONE_AFTER = "The rest didn't fit in what my model can read at once, so I stopped there."
+CONTEXT_FULL_AFTER: str = _SAID["context_full_after"]
+TOO_LONG_ALONE: str = _SAID["too_long_alone"]
+TOO_LONG_WORK: str = _SAID["too_long_work"]
+TOO_LONG_ALONE_AFTER: str = _SAID["too_long_alone_after"]
 NOT_ALL = "Not all of that was done."
 MAX_REPORT_LINES = 3  # a reply of more lines is a document: only its ends can report a deed
 NO_ANSWER = "I couldn't find an answer to that."

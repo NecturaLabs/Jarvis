@@ -6,10 +6,6 @@
 
 pub mod change;
 pub mod download;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "for the engine, which nothing calls yet")
-)]
 pub mod fetch;
 
 use std::{

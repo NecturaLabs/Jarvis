@@ -1178,6 +1178,11 @@ def _agent_model(config: Config) -> tuple[Config, str, StrataModel]:
     return config, key, model
 
 
+def _knowing_when_off(model: StrataModel, model_off: Callable[[], bool] | None) -> StrataModel:
+    """Return a client that can say that the server here was turned off, in whichever mode."""
+    return model if model_off is None or model.remote else replace(model, server_off=model_off)
+
+
 def _check_overrides(config: Config, operations: list[Operation]) -> None:
     if unknown := unknown_overrides(config, operations):
         raise SetupError(services.said("classes_unknown", names=", ".join(unknown)))
@@ -1257,8 +1262,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     units = None if mode is not None or own_mode or paths.profile() == paths.SANDBOX else units
     if model_client is None:
         config, key, model = _agent_model(config)
-        if model_off is not None and not model.remote:
-            model = replace(model, server_off=model_off)
+        model = _knowing_when_off(model, model_off)
     else:
         model, key = model_client, ""
     privacy.expire_kept(config.privacy)
@@ -1365,7 +1369,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         client = (
             model.with_mode_settings(cfg.model)
             if model_client is not None or (shared_profile and model.remote)
-            else strata_model(cfg, key)
+            else _knowing_when_off(strata_model(cfg, key), model_off)
         )
         prompt += web_checks()
         return Setup(prompt, registry, limits, reads_pictures(cfg), client)

@@ -123,7 +123,8 @@ impl Systemd<'_> {
     pub fn down(&self, unit: &str) -> Option<Down> {
         let shown = "--property=LoadState,ActiveState,Result,ConditionResult,\
                      ConditionTimestampMonotonic";
-        let said = self.asked(&["show", shown, unit])?;
+        let said = printed(&mut self.command(&["show", shown, unit]), ASK);
+        let (_, said) = said.filter(|(status, _)| status.success())?;
         let is = |what: &str| said.lines().any(|line| line == what);
         // systemd forgets a stopped unit that nothing needs, and then shows a check at the time 0.
         let refused = is("ConditionResult=no") && !is("ConditionTimestampMonotonic=0");
@@ -139,6 +140,8 @@ impl Systemd<'_> {
         })
     }
 
+    /// Whether a unit was stopped, or never started, by whoever decides about it. One that is not
+    /// there, that its own check kept from starting, or that systemd does not tell of, was not.
     pub fn turned_off(&self, unit: &str) -> bool {
         self.down(unit) == Some(Down::TurnedOff)
     }

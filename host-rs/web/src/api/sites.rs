@@ -65,6 +65,10 @@ impl Hosting {
         }
     }
 
+    pub(super) fn origin(&self) -> &str {
+        &self.told.origin
+    }
+
     /// Whether a site may be put online now.
     pub(super) fn releases(&self) -> bool {
         self.told.releases
@@ -110,7 +114,7 @@ fn is_id(words: &str) -> bool {
 }
 
 /// Whether a value is this number to Python, which takes true for 1.
-fn is_number(value: &Value, number: i64) -> bool {
+pub(super) fn is_number(value: &Value, number: i64) -> bool {
     match value {
         Value::Bool(is) => i64::from(*is) == number,
         #[expect(clippy::cast_precision_loss)]
@@ -210,15 +214,19 @@ fn moved(to: String) -> Said {
 }
 
 impl Api {
-    /// A site as its owner sees it. A computer has no page the address could belong to, so it gets
-    /// the whole one.
-    pub(super) fn entry(&self, asked: &Asked<'_>, site: &Site, views: i64) -> Value {
-        let has_expired = site.has_expired();
-        let origin = if asked.is_from_computer() {
-            self.hosting.told.origin.as_str()
+    /// What stands before the address of a site for whoever asks. A computer has no page that the
+    /// address could belong to, so it gets the whole one.
+    pub(super) fn origin(&self, asked: &Asked<'_>) -> &str {
+        if asked.is_from_computer() {
+            self.hosting.origin()
         } else {
             ""
-        };
+        }
+    }
+
+    /// A site as its owner sees it, with `origin` before its address.
+    pub(super) fn entry(origin: &str, site: &Site, views: i64) -> Value {
+        let has_expired = site.has_expired();
         json!({
             "id": site.id,
             "title": site.title,
@@ -251,7 +259,7 @@ impl Api {
         let sites = self.hosting.sites.of(profile)?;
         let sites: Vec<Value> = sites
             .iter()
-            .map(|(site, views)| self.entry(asked, site, *views))
+            .map(|(site, views)| Self::entry(self.origin(asked), site, *views))
             .collect();
         let said = json!({"sites": sites, "download": {"remaining": left, "resets": resets}});
         Ok(Said::json(StatusCode::OK, &said))
@@ -259,7 +267,16 @@ impl Api {
 
     /// The site of the account that a request names.
     fn own_site(&self, asked: &Asked<'_>, profile: &str) -> anyhow::Result<Result<Site, Said>> {
-        let Some(id) = asked.words("id").filter(|id| is_id(id)) else {
+        self.site_of(profile, asked.words("id"))
+    }
+
+    /// The site of the account with this ID.
+    pub(super) fn site_of(
+        &self,
+        profile: &str,
+        id: Option<&str>,
+    ) -> anyhow::Result<Result<Site, Said>> {
+        let Some(id) = id.filter(|id| is_id(id)) else {
             return Ok(Err(invalid("id")));
         };
         let site = self.hosting.sites.get(id)?;
@@ -278,7 +295,8 @@ impl Api {
         })
     }
 
-    fn changed(&self, wish: &Wish<'_>, site: &Site, body: &Map<String, Value>) -> Made {
+    /// Changes a site as `body` says, for the page or for a request.
+    pub(super) fn changed(&self, wish: &Wish<'_>, site: &Site, body: &Map<String, Value>) -> Made {
         let (title, visibility) = match labels(site, body) {
             Ok(labels) => labels,
             Err(said) => return Ok(Err(said)),
@@ -331,16 +349,29 @@ impl Api {
             Ok(site) => site,
             Err(said) => return Ok(files::shown(asked, said)),
         };
-        let revision = asked.body.get("revision");
-        let said = if revision.is_some_and(|revision| !is_number(revision, site.revision)) {
-            conflict("changed_stop")
-        } else {
-            match self.hosting.sites.delete(&site.id, site.revision)? {
-                Ok(()) => Said::json(StatusCode::OK, &json!({"deleted": true})),
-                Err(why) => refused(&why),
-            }
-        };
+        let done = self.stop_hosting(&site, asked.body.get("revision"), &|| false)?;
+        let said = done.map_or_else(
+            |said| said,
+            |()| Said::json(StatusCode::OK, &json!({"deleted": true})),
+        );
         Ok(files::shown(asked, said))
+    }
+
+    /// Forgets a site that is still at `revision`, if one is named.
+    pub(super) fn stop_hosting(
+        &self,
+        site: &Site,
+        revision: Option<&Value>,
+        is_stopped: &dyn Fn() -> bool,
+    ) -> anyhow::Result<Result<(), Said>> {
+        if revision.is_some_and(|revision| !is_number(revision, site.revision)) {
+            return Ok(Err(conflict("changed_stop")));
+        }
+        let done = self
+            .hosting
+            .sites
+            .delete(&site.id, site.revision, is_stopped)?;
+        Ok(done.map_err(|why| refused(&why)))
     }
 
     /// Shows a file of a site to anyone, or to its owner alone while it is private.

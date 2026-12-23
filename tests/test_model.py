@@ -1252,3 +1252,49 @@ def test_the_certificates_are_read_once_and_not_for_each_call(
         server.shutdown()
 
     assert len(read) <= 1
+
+
+@pytest.mark.parametrize("letter", ["\u2028", "\u2029", "\x85"])
+@pytest.mark.parametrize("cut", [1, 7, 1 << 20])
+def test_only_a_line_feed_or_a_carriage_return_ends_a_line_of_a_stream(
+    letter: str, cut: int
+) -> None:
+    words = f"one{letter}two"
+    event = {"choices": [{"delta": {"content": words}, "finish_reason": "stop"}]}
+    said = f"data: {json.dumps(event, ensure_ascii=False)}\r\n\r\ndata: [DONE]\r".encode()
+    pieces = [said[at : at + cut] for at in range(0, len(said), cut)]
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:1/v1"),
+        "k",
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, content=iter(pieces))),
+    )
+
+    answer = model.chat([{"role": "user", "content": "Hi"}], [], on_delta=lambda _piece: None)
+
+    assert answer["content"] == words
+    with model.relay("POST", "/chat/completions", {}, stream=True) as relayed:
+        assert list(relayed.lines()) == [said.decode().split("\r")[0], "", "data: [DONE]"]
+
+
+def test_a_connection_that_drops_after_a_refused_bias_is_tried_again() -> None:
+    sent: list[dict[str, Any]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": []})
+        sent.append(json.loads(request.content))
+        if len(sent) == 1:
+            return httpx.Response(400, text="this engine does not support token biases")
+        if len(sent) == 2:
+            raise httpx.RemoteProtocolError("dropped", request=request)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Hi"}}]})
+
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:1/v1"),
+        "k",
+        transport=httpx.MockTransport(answer),
+        logit_bias={"5": -10.0},
+    )
+
+    assert model.chat([], [])["content"] == "Hi"
+    assert ["logit_bias" in body for body in sent] == [True, False, False]

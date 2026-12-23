@@ -23,6 +23,7 @@ from test_webchat_turn_tools import (
 )
 from webchat_engine import called, said
 
+from jarvis import contract
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
@@ -88,7 +89,10 @@ def test_a_request_goes_on_after_its_server_was_lost_at_every_step(
     assert said_last(after) in told.ended
     calls = _calls(told)
     assert calls.count("tide_save") == (step == "a tool that changes something")
-    assert calls.count("site_manage") == (step == "the end of a site")
+    is_ready = step == "the end of a site"
+    assert calls.count("site_manage") == is_ready
+    # The tools of the server that goes on know nothing of a change that was ready.
+    assert (contract.TEXTS["site_check"]["incomplete"] in told.ended) == is_ready
     if "began" in told.files:
         assert told.files["began"] == b"once\n"
 

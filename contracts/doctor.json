@@ -35,7 +35,7 @@
   "most_skipped": 20,
   "efforts": ["minimal", "low", "medium", "high", "xhigh", "max"],
   "samples_with_mtp": "0.1.69",
-  "programs": {"jarvis-ctl": 1, "jarvis-web": 18, "jarvis-engine": 2, "jarvis-tools": 6},
+  "programs": {"jarvis-ctl": 1, "jarvis-web": 19, "jarvis-engine": 2, "jarvis-tools": 6},
   "speech": {"name": "jarvis-speech", "version": 1},
   "tools_of": [
     ["web", "web tools"],

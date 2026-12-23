@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The Rust program of Jarvis Web, `jarvis-web`, now runs the engine of a request itself. Requests, limits and records are
+  as before. A download that is stopped is told as it ended: saved, not saved or unknown. After a restart the reply says
+  whether the change of a site it was about to make was left out, or that nobody knows.
 - `jarvisctl` notices when its Rust program was damaged on the drive. It then starts nothing, names the command that
   repairs it and ends with 127, and systemd does not start the services again for that. Jarvis's other Rust
   programs are compared before they start, too, and `jarvisctl doctor` names a damaged one with its repair.
@@ -427,6 +430,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl tools` is answered by the Rust program too, in about 10 ms instead of half a second, with the same words and
   exit codes. It says once that Jarvis's own folder cannot be used, no longer repeats which of Omarchy's guides do not fit,
   and does not make the folder only to list the tools.
+- `jarvisctl webchat` is answered by the Rust program too, all but `serve`, in about 10 ms instead of most of a
+  second, with the same words and exit codes. A file that is damaged, or locked for too long, is told in one line.
+  A tier for a person with several sign-ins is set for all of them or for none.
+- `jarvisctl webchat usage` prints each account's name as plain text, and Jarvis Web is open only where no file
+  `maintenance` is, whatever kind of file it is.
 - `jarvisctl memory` is answered by the Rust program too, with the same words, exit codes and `--agent` line. When one of
   several memories cannot be forgotten, the audit log now names those that were; before, it named none. When the audit
   log cannot be written, the command says so and ends with 1; before, only the log files told of it.
@@ -1495,6 +1503,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A request in coding mode, or one from a coding app, is told at once that the model server was turned off, and what
+  starts it again. Before, only a request in normal mode was.
+- An answer that holds a rare line separator (U+2028, U+2029 or U+0085) arrives whole.
+- A request whose connection drops right after the model's engine refused a token bias is tried again.
 - `jarvisctl plugins review` shows a plugin repository that waits when none was downloaded before. It said that Git was
   not installed.
 - Plugins: every file is checked out as it is in the repository, so the skill text that is read is the one `jarvisctl

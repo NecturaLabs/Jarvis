@@ -85,6 +85,15 @@ class Steering:
             self.taken = count
             return count
 
+    def took_all(self, texts: list[str]) -> int:
+        """Note all the words the agent took, as the Rust program tells them, and count them."""
+        with self._lock:
+            self.words[: self.taken] = texts
+            self.ids[: self.taken] = [""] * len(texts)
+            self.sent += len(texts) - self.taken
+            self.taken = len(texts)
+            return self.taken
+
     def waiting(self) -> list[dict[str, str]]:
         """Preserve identity when unread words fall back to the message queue."""
         with self._lock:
