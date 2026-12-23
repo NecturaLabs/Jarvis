@@ -403,11 +403,11 @@ def _renames(monkeypatch: pytest.MonkeyPatch, computer: Computer) -> list[bool]:
     def look() -> None:
         there.append(all((release / name).is_file() for name in NAMES))
 
-    swapped, rename = programbuilds._swapped, Path.rename
+    swap, rename = programbuilds.swapped, Path.rename
 
     def looked_at(one: Path, other: Path) -> bool:
         look()
-        done = swapped(one, other)
+        done = swap(one, other)
         look()
         return done
 
@@ -417,7 +417,7 @@ def _renames(monkeypatch: pytest.MonkeyPatch, computer: Computer) -> list[bool]:
         look()
         return done
 
-    monkeypatch.setattr(programbuilds, "_swapped", looked_at)
+    monkeypatch.setattr(programbuilds, "swapped", looked_at)
     monkeypatch.setattr(Path, "rename", renamed)
     return there
 
@@ -440,7 +440,7 @@ def test_a_damaged_build_and_the_new_one_change_places_in_one_step(
 def test_a_drive_that_cannot_swap_gets_the_new_build_too(
     computer: Computer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(programbuilds, "_RENAME_EXCHANGE", 1 << 30)  # no such way to rename
+    monkeypatch.setattr(programbuilds, "RENAME_EXCHANGE", 1 << 30)  # no such way to rename
     damage(computer.target / "release" / NAMES[1])
 
     assert computer.obtain("HEAD") == computer.old
@@ -453,7 +453,7 @@ def test_a_drive_that_cannot_swap_gets_the_new_build_too(
 def test_a_drive_that_cannot_swap_keeps_a_build_when_the_new_one_finds_no_room(
     computer: Computer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(programbuilds, "_RENAME_EXCHANGE", 1 << 30)
+    monkeypatch.setattr(programbuilds, "RENAME_EXCHANGE", 1 << 30)
     program = computer.target / "release" / NAMES[1]
     damage(program)
     damaged = program.read_bytes()
@@ -494,7 +494,7 @@ def test_a_swap_that_fails_for_want_of_room_is_not_tried_in_another_way(
 def test_a_drive_that_cannot_swap_can_keep_the_way_back_again_and_again(
     computer: Computer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(programbuilds, "_RENAME_EXCHANGE", 1 << 30)
+    monkeypatch.setattr(programbuilds, "RENAME_EXCHANGE", 1 << 30)
     builds = computer.target / "programs"
     shutil.rmtree(computer.target / "release")
     write_programs(computer.target / "release", computer.old)

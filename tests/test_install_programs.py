@@ -114,7 +114,7 @@ class Computer:
 
     def __init__(self, folder: Path) -> None:
         super().__init__()
-        self._lies_in(folder)
+        self.lies_in(folder)
         self.site.mkdir()
         self.root.mkdir(mode=0o755)
         write_sources(self.root)
@@ -139,7 +139,7 @@ class Computer:
             self.stub(name, "exit 99")
         self.publish()
 
-    def _lies_in(self, folder: Path) -> None:
+    def lies_in(self, folder: Path) -> None:
         self.folder = folder
         self.root = folder / "a check out"
         self.target = self.root / "host-rs" / "target"
@@ -152,7 +152,7 @@ class Computer:
         """Return the same computer in the new `folder`."""
         shutil.copytree(self.folder, folder, symlinks=True)
         made = copy.copy(self)
-        made._lies_in(folder)
+        made.lies_in(folder)
         return made
 
     def stub(self, name: str, does: str) -> None:
@@ -682,6 +682,7 @@ def _at_call(computer: Computer, number: int, does: str) -> None:
         _write(computer.tools / name, text)
 
 
+STRIDE: Final = 4  # the steps are shared among so many tests, for each takes a while
 ENDS: Final = {
     "killed": '{real} "$@"; kill -KILL -- "-$(/usr/bin/ps -o pgid= $$ | /usr/bin/tr -d " ")"',
     "a full disk": 'echo "No space left on device" >&2; exit 1',
@@ -705,8 +706,9 @@ def _set_out(computer: Computer, state: str) -> None:
 
 @pytest.mark.parametrize("state", ["damaged", "of before", "of Cargo's"])
 @pytest.mark.parametrize("end", ENDS)
+@pytest.mark.parametrize("first_step", range(1, STRIDE + 1))
 def test_wherever_a_repair_ends_the_build_in_use_is_as_it_was_or_right(
-    tmp_path: Path, end: str, state: str
+    tmp_path: Path, end: str, state: str, first_step: int
 ) -> None:
     """At each step in turn. The next repair, with nothing in its way, then does it."""
     (tmp_path / "first").mkdir()
@@ -716,7 +718,7 @@ def test_wherever_a_repair_ends_the_build_in_use_is_as_it_was_or_right(
     _set_out(first, state)
     before = first.content()
     seen: set[str] = set()
-    for number in range(1, 60):
+    for number in range(first_step, 60, STRIDE):
         computer = first.copy(tmp_path / str(number))
         _at_call(computer, number, ENDS[end])
 

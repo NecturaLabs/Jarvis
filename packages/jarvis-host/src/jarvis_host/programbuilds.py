@@ -55,7 +55,7 @@ PUBLISHED_S: Final[float] = _FACTS["published_s"]  # to download a published bui
 BUILD_S: Final[float] = _FACTS["build_s"]
 _NOT_FOUND: Final = "404"
 _AT_FDCWD: Final = -100  # paths are seen from the folder this process is in
-_RENAME_EXCHANGE: Final = 2
+RENAME_EXCHANGE: Final = 2
 
 
 def _said(name: str, **about: object) -> str:
@@ -527,20 +527,20 @@ def _put(ready: Path, kept: Path, names: tuple[str, ...]) -> None:
         _written(path)
     if not kept.exists():
         ready.rename(kept)
-    elif not _swapped(ready, kept):
+    elif not swapped(ready, kept):
         old = _replaced(ready, kept)
     _written(kept.parent)
     shutil.rmtree(old, ignore_errors=True)  # the new one is in place
 
 
-def _swapped(one: Path, other: Path) -> bool:
+def swapped(one: Path, other: Path) -> bool:
     """Have two folders change names in one step. False: this drive cannot do that.
 
     Raises:
         OSError: a drive that can do that did not.
     """
     names = (_AT_FDCWD, os.fsencode(one), _AT_FDCWD, os.fsencode(other))
-    if not ctypes.CDLL(None, use_errno=True).renameat2(*names, _RENAME_EXCHANGE):
+    if not ctypes.CDLL(None, use_errno=True).renameat2(*names, RENAME_EXCHANGE):
         return True
     why = ctypes.get_errno()
     if why not in {errno.EINVAL, errno.ENOSYS}:  # such as no room, which two renames need as well
