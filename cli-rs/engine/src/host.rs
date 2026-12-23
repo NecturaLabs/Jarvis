@@ -68,9 +68,12 @@ pub trait Tools {
         cancel: &AtomicBool,
         approve: &mut dyn FnMut(Value) -> String,
     ) -> Result<Value>;
-    /// Look-ups that `execute` is asked for next, in this order. A program that can begin all of them
-    /// at once.
-    fn ahead(&mut self, _calls: &[Call<'_>]) {}
+    /// Which of the model's calls the next work is for, by the model's name of it. "" for work that the
+    /// engine does by itself.
+    fn begins(&mut self, _call: &str) {}
+    /// Look-ups that `execute` is asked for next, in this order, each with the model's name of the call.
+    /// A program that can begin all of them at once does.
+    fn ahead(&mut self, _calls: &[(&str, Call<'_>)]) {}
     /// The arguments in the start of a call that the length limit cut, if that start can stand alone.
     fn whole_part(&self, _name: &str, _arguments: &str) -> Option<Value> {
         None
