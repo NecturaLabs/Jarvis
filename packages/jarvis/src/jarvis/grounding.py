@@ -32,12 +32,12 @@ if TYPE_CHECKING:
 _COMPARED: Final[dict[str, int]] = contract.GATE["compared"]
 # Characters (in plain form) a value needs before it is compared: a shorter one is in any text.
 MIN_VALUE: Final = _COMPARED["characters"]
-RUN_WORDS: Final = _COMPARED[
-    "words"
-]  # a value of this many words or more is also looked for in runs of this many
-MAX_KEPT: Final = _COMPARED[
-    "kept"
-]  # characters of outside text a request keeps to compare with, the newest
+# A value of this many words or more is also looked for in runs of this many.
+RUN_WORDS: Final = _COMPARED["words"]
+# Characters of outside text a request keeps to compare with, the newest.
+MAX_KEPT: Final = _COMPARED["kept"]
+# The same on the user's own PC: about 50 full reads, 140 ms a comparison.
+MAX_HEARD: Final = _COMPARED["heard"]
 # Letters a word may run on past what it shares with another and still be that word ("shut" and
 # "shuts", "delete" and "deleting"); "down" and "download" are two words.
 ENDING: Final = _COMPARED["ending"]
@@ -116,7 +116,7 @@ def named(value: str, owner: str) -> bool:
     if len(plain(value).split()) >= RUN_WORDS and owned(value, owner):
         return True
     said = plain(owner)
-    last = plain([p for p in _SEPARATORS.split(value) if p.strip()][-1]) if value.strip() else ""
+    last = next((plain(p) for p in reversed(_SEPARATORS.split(value)) if p.strip()), "")
     parts = [part for part in (plain(value), last) if len(part.strip()) >= MIN_VALUE]
     return not parts or any(part in said for part in parts)
 

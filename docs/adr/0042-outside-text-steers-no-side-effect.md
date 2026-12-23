@@ -281,10 +281,12 @@ web chat, editor and remote operations keep their existing checks.
 A path that Jarvis printed itself, in a listing or as the file it read, may be acted on without the user naming it.
 It is now compared with everything else the request read: the lines a search shows and the text of every other file
 count, also when the same result printed the path. Only the names in a listing and a file's own text about itself are
-left out. The file tools return their names apart from the text (`Result.entries`, `Result.prose`), so nothing is
+left out, and so is what files in Jarvis's workspace say about another file there: a command may change those as
+well, and the files of a project name one another. The file tools return their names apart from the text (`Result.entries`, `Result.prose`), so nothing is
 guessed from a line's form.
 
-A request keeps the newest 200,000 characters of outside text. Once some of it is gone, a call runs only on what the
+A request keeps the newest 1,000,000 characters of outside text (`grounding.MAX_HEARD`, about 50 full reads; 200,000 in
+Jarvis Web, as before). Once some of it is gone, a call runs only on what the
 user's words name: the whole value, the last part of a path, or half the words of a longer text (`grounding.named`).
 Jarvis Web's files and the terminal client already worked this way. A long piece of work through `jarvisctl acp` or
 `jarvisctl -p` that reads more than that must name the files it changes, or be split into shorter requests.
