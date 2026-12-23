@@ -24,6 +24,7 @@ jarvis-schedule = { path = "../schedule" }
 jarvis-services = { path = "../services" }
 jarvis-settings = { path = "../settings" }
 jarvis-system = { path = "../system" }
+jarvis-tools-about = { path = "../tools-about" }
 jarvis-tools-artifacts = { path = "../tools-artifacts" }
 jarvis-tools-desktop = { path = "../tools-desktop" }
 jarvis-tools-guides = { path = "../tools-guides" }

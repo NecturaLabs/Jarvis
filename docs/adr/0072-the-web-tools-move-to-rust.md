@@ -106,6 +106,17 @@ default).
 - A switch the program had begun is never made a second time. When the program ends during one, Python puts the
   files on the saved mode and says which mode that is.
 
+## Amendment (2026-12-23): what Jarvis says of itself
+
+`jarvis-tools` can also answer `about_jarvis` and `read_jarvis_file` (`[tools] about`, off by default).
+
+- The program is sent folders and the `[files]` boundary, never the path of a file to open: which files there are is
+  written in `host-rs/tools-about`. It opens every folder on the way without following a link.
+- For Jarvis Web it is sent the name, the version and the context window, which Diagnostics shows. It takes no other
+  field, so the model and what serves it cannot reach that answer.
+- The value of a key in `config.toml` that no setting has is left out, also in a comment. A misspelt name would
+  otherwise show what the right one hides.
+
 ## Related
 
 - [ADR 0075](0075-spotify-moves-to-rust.md) and [ADR 0076](0076-videos-move-to-rust.md): the next groups, Spotify and

@@ -15,7 +15,8 @@ pub enum Fault {
 
 enum Kind {
     Plain,
-    Deflate(Decompress),
+    /// With whether it came to its end.
+    Deflate(Decompress, bool),
     /// Several files joined together are one gzip body.
     Gzip(Option<Decompress>),
 }
@@ -31,7 +32,7 @@ impl Inflater {
         Ok(Self(match encoding.trim().to_ascii_lowercase().as_str() {
             "" | "identity" => Kind::Plain,
             "gzip" | "x-gzip" => Kind::Gzip(Some(Decompress::new_gzip(WINDOW))),
-            "deflate" => Kind::Deflate(Decompress::new(true)),
+            "deflate" => Kind::Deflate(Decompress::new(true), false),
             _ => return Err(Fault::UnknownCompression),
         }))
     }
@@ -41,8 +42,8 @@ impl Inflater {
         let full = out.len() + room;
         match &mut self.0 {
             Kind::Plain => out.extend_from_slice(&data[..data.len().min(room)]),
-            Kind::Deflate(inflate) => {
-                step(inflate, &mut data, out, full)?;
+            Kind::Deflate(inflate, ended) => {
+                *ended |= step(inflate, &mut data, out, full)?;
             }
             Kind::Gzip(member) => {
                 while !data.is_empty() && out.len() < full {
@@ -63,6 +64,15 @@ impl Inflater {
             }
         }
         Ok(())
+    }
+
+    /// Whether what it was given ends in the middle.
+    fn is_cut(&self) -> bool {
+        match &self.0 {
+            Kind::Plain | Kind::Gzip(None) => false,
+            Kind::Deflate(inflate, ended) => !ended && inflate.total_in() > 0,
+            Kind::Gzip(Some(inflate)) => inflate.total_in() > 0,
+        }
     }
 }
 
@@ -96,6 +106,19 @@ fn step(
 /// Reads a body until its end or until it holds `limit` bytes. What the connection still has after
 /// that is not read.
 pub async fn read(answer: &mut Answer, limit: usize) -> Result<Vec<u8>, Fault> {
+    Ok(inflated(answer, limit).await?.0)
+}
+
+/// The same for a body that is of no use without its end: one that is cut off is broken.
+pub async fn whole(answer: &mut Answer, limit: usize) -> Result<Vec<u8>, Fault> {
+    let (body, inflater) = inflated(answer, limit).await?;
+    if body.len() < limit && inflater.is_cut() {
+        return Err(Fault::BrokenCompression);
+    }
+    Ok(body)
+}
+
+async fn inflated(answer: &mut Answer, limit: usize) -> Result<(Vec<u8>, Inflater), Fault> {
     let encoding = answer.header(http::header::CONTENT_ENCODING);
     let mut inflater = Inflater::new(&encoding)?;
     let mut body = Vec::new();
@@ -106,5 +129,5 @@ pub async fn read(answer: &mut Answer, limit: usize) -> Result<Vec<u8>, Fault> {
         let room = limit - body.len();
         inflater.read(&chunk, &mut body, room)?;
     }
-    Ok(body)
+    Ok((body, inflater))
 }

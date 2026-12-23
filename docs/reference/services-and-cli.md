@@ -157,9 +157,9 @@ The output omits prompts, answers and tool arguments.
 
 ### `install.sh` and `tools/get_models.py`
 
-**Owns.** The installer checks native prerequisites, installs the Git checkout and locked environment, then runs setup and doctor. The downloader resumes partial model files and verifies their upstream release pins before publishing them.
+**Owns.** The installer checks native prerequisites, installs the Git checkout and locked environment, then runs setup and doctor. `install.sh --programs` only repairs the Rust programs of a checkout, in shell alone, when neither they nor Python may work ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). The downloader resumes partial model files and verifies their upstream release pins before publishing them.
 
-**Must not.** Run a system package manager or replace a user's existing model.
+**Must not.** Run a system package manager, replace a user's existing model, or start or put in place a program that was not checked.
 
 ### `update.py`
 
@@ -169,7 +169,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `programbuilds.py`
 
-**Owns.** The builds of the Rust programs in `host-rs/target/programs/`: `obtain` gets the one a commit needs before that commit is checked out, from this PC, from the published builds once `check` has passed, or from Cargo; `use` switches the checkout to it with one rename; `save` keeps the one before; `damaged` compares the programs in use with the `SHA256SUMS` beside them, so that `jarvisctl update --apply` gets a damaged build again ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). `tools/pack_host_programs.py` packs a build with the same names and check.
+**Owns.** The builds of the Rust programs in `host-rs/target/programs/`: `obtain` gets the one a commit needs before that commit is checked out, from this PC, from the published builds once `check` has passed, or from Cargo; `use` switches the checkout to it with one rename; `save` keeps the one before; `damaged` compares the programs in use with the `SHA256SUMS` beside them, so that `jarvisctl update --apply` gets a damaged build again and swaps the two in one step ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). `tools/pack_host_programs.py` packs a build with the same names and check.
 
 **Must not.** Unpack or run a download before its check, build where the running programs lie, or change its addresses and names in one step: installed versions look for builds with the code they have.
 
@@ -371,6 +371,12 @@ style and memory notes can change without shifting that boundary.
 **Owns.** `AboutOps`: `about_jarvis` (what Jarvis is and how it is set up, worked out from the config and Strata's run config, and whether T3 Code is installed, by a path and folder lookup that runs nothing; plain facts first, with the voice by its plain name, then a details block of paths, a port, setting names, the licence and a link, which the model gives only if asked) and `read_jarvis_file` (one of `jarvis_files`, a fixed list of its own configuration files, or one `[section]` of it, cut to the channel's room; its `file` argument is an enum of the files set up that the boundary does not refuse, the tool is not offered when none is, a section the file lacks is answered with the sections it has, and `about_jarvis` names the same files): resolved through links, refused when the `[files]` boundary keeps it private (`Boundary.secret`), opened without following a last link, regular files only, values under secret-looking names hidden (`hide_secrets`: names glued or in the singular or plural, every assignment on a line, inline tables, JSON on one line, a flag's value, a value over several lines), returned as `file` text. Both are reads.
 
 **Must not.** Take a path from the model, read the state folder, or change a configuration file.
+
+### `rustabout.py`
+
+**Owns.** `about_ops`, which gives the two operations as `[tools] about` says, and `RustAboutOps`: the same answered by `jarvis-tools` (`host-rs/tools-about`). Python says what Jarvis goes by now, its folders and the `[files]` boundary; the program knows which files there are and works out what is told. Which file names are offered to the model stays in `about.py`. What the program does not answer Python does, for both operations only read. The words are in `contracts/about.json` for both.
+
+**Must not.** Send the program a file to open, or for a request of Jarvis Web anything but the name, the version and the context window.
 
 ### `calc.py`
 

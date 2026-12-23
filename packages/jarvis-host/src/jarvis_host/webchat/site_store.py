@@ -35,7 +35,7 @@ MAX_TTL_HOURS: int = contract.LIMITS["site"]["hours_max"]
 BAD_TTL = SAID["hours"].format(least=MIN_TTL_HOURS, most=MAX_TTL_HOURS)
 NOT_FOUND = SAID["missing"]
 
-MAX_STORAGE = 256 * 1024 * 1024
+MAX_STORAGE: int = contract.LIMITS["site"]["account_bytes"]
 _SELECT = """SELECT site.*, coalesce(head.version,0) AS version,
     coalesce(head.previous,0) AS previous, coalesce(head.revision,0) AS revision,
     coalesce(head.updated,0) AS updated
@@ -217,8 +217,7 @@ class SiteStore:
             ).fetchone()
             if existing is not None:
                 if new_only or existing["visibility"] != visibility or existing["title"] != title:
-                    msg = f"Folder already has a {existing['visibility']} site. Manage it in Sites."
-                    raise SiteConflictError(msg)
+                    raise SiteConflictError(SAID["taken"].format(visibility=existing["visibility"]))
                 return _row_to_site(existing)
             db.execute(
                 "INSERT INTO site (site_id, profile, rel, title, visibility, created, expires) "
@@ -251,7 +250,7 @@ class SiteStore:
             updated = time()
         elif files is not None:
             if not files.get("index.html"):
-                raise SiteError("The build needs a nonempty index.html.")
+                raise SiteError(SAID["empty"])
             previous, version = version, revision
             db.execute("DELETE FROM asset WHERE site_id=? AND version<>?", (key, previous))
             used = db.execute(
@@ -260,7 +259,7 @@ class SiteStore:
                 (current.profile,),
             ).fetchone()[0]
             if used + sum(map(len, files.values())) > MAX_STORAGE:
-                raise SiteError("Sites storage is full (256 MiB). Remove an unused site first.")
+                raise SiteError(SAID["full"])
             db.executemany(
                 "INSERT INTO asset VALUES (?,?,?,?)",
                 ((key, version, path, data) for path, data in files.items()),
@@ -283,7 +282,7 @@ class SiteStore:
             if self.verify and needs_verify:
                 self.verify(row, live[0], db)
         if cancelled and cancelled():
-            raise SiteError("Hosting cancelled.")
+            raise SiteError(SAID["cancelled"])
         return row
 
     def asset(self, record: Site, path: str) -> bytes | None:

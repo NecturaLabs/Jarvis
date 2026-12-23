@@ -36,6 +36,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/rustsessions.py"
       - "packages/jarvis-host/src/jarvis_host/*skills.py"
       - "packages/jarvis-host/src/jarvis_host/plugins.py"
+      - "packages/jarvis-host/src/jarvis_host/*about.py"
       - "packages/jarvis-host/src/jarvis_host/rustguides.py"
       - "packages/jarvis-host/src/jarvis_host/rustswitching.py"
       - "packages/jarvis-host/src/jarvis_host/modes.py"
@@ -125,6 +126,7 @@ on:
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
       - "tests/test_*media*.py"
+      - "tests/*about*.py"
       - "tests/guide_trees.py"
       - "tests/test_guide*.py"
       - "tests/test_longterm_ops.py"
@@ -168,6 +170,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/rustsessions.py"
       - "packages/jarvis-host/src/jarvis_host/*skills.py"
       - "packages/jarvis-host/src/jarvis_host/plugins.py"
+      - "packages/jarvis-host/src/jarvis_host/*about.py"
       - "packages/jarvis-host/src/jarvis_host/rustguides.py"
       - "packages/jarvis-host/src/jarvis_host/rustswitching.py"
       - "packages/jarvis-host/src/jarvis_host/modes.py"
@@ -252,6 +255,7 @@ on:
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
       - "tests/test_*media*.py"
+      - "tests/*about*.py"
       - "tests/guide_trees.py"
       - "tests/test_guide*.py"
       - "tests/test_longterm_ops.py"
@@ -480,6 +484,15 @@ jobs:
           uv run --no-sync pytest -q -p rust_switching_plugin -m "not local" \
             tests/test_sandbox.py tests/test_sandbox_steering.py tests/test_sandbox_boundaries.py
           uv run --no-sync pytest -q tests/test_switching_program.py
+
+      - name: What Jarvis says of itself, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_about_plugin tests/test_about.py
+          uv run --no-sync pytest -q tests/test_about_program.py tests/test_rustabout.py
 
       - name: Long-term memory, with the program at work
         env:

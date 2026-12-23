@@ -1,8 +1,8 @@
 """What reading the web must do, from the cases the Rust tools are held to as well.
 
-`contracts/cases/web_guard.json`, `web_reads.json` and `web_reddit.json` say what is asked, what the
-network answers and what must come of it. Time stands still but for what a case lets pass, and no
-case reaches a network.
+`web_guard.json`, `web_reads.json`, `web_downloads.json` and `web_reddit.json` in `contracts/cases`
+say what is asked, what the network answers and what must come of it. Time stands still but for what
+a case lets pass, and no case reaches a network.
 """
 
 import base64
@@ -21,6 +21,13 @@ import httpcore
 import pytest
 
 from jarvis import contract
+from jarvis.operations import (
+    OperationError,
+    OperationRefusedError,
+    UncertainOutcomeError,
+    request_scope,
+)
+from jarvis.policy import Origin
 from jarvis.web import guard
 from jarvis.web.guard import (
     BlockedDestinationError,
@@ -30,6 +37,7 @@ from jarvis.web.guard import (
     public_client,
 )
 from jarvis.web.page import MAX_BYTES, PageError, PageReader, check_url
+from jarvis_host.pc.boundary import Boundary
 from jarvis_host.web.arctic import (
     ArcticShift,
     Comment,
@@ -37,12 +45,16 @@ from jarvis_host.web.arctic import (
     RedditBusyError,
     RedditUnavailableError,
 )
+from jarvis_host.web.found import Found
+from jarvis_host.webchat import download
+from jarvis_host.webchat.edits import Edits
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
 CASES = Path(__file__).parents[1] / "contracts" / "cases"
 GUARD = json.loads((CASES / "web_guard.json").read_text(encoding="utf-8"))
+DOWNLOADS = json.loads((CASES / "web_downloads.json").read_text(encoding="utf-8"))
 READS = json.loads((CASES / "web_reads.json").read_text(encoding="utf-8"))
 REDDIT = json.loads((CASES / "web_reddit.json").read_text(encoding="utf-8"))
 _SAID = {words: name for name, words in contract.WEB["said"]["page"].items()}
@@ -330,6 +342,97 @@ def test_a_read_goes_where_it_may_and_comes_back_as_it_should(
     assert {name: found.get(name) for name in expected} == expected
     assert least <= took <= most
     assert net.answers == []
+
+
+# --- downloads ------------------------------------------------------------------------------------
+
+
+def _lay(root: Path, files: dict[str, Any]) -> None:
+    """Make what a workspace holds: a file's text, a folder (null) or where a link leads."""
+    for name, content in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if content is None:
+            path.mkdir()
+        elif isinstance(content, dict):
+            path.symlink_to(content["to"].replace("/workspace", str(root)))
+        else:
+            path.write_text(content, encoding="utf-8")
+
+
+def _held(root: Path) -> dict[str, Any]:
+    """Return what a workspace holds, a large file by its size."""
+    held: dict[str, Any] = {}
+    for path in sorted(root.rglob("*")):
+        name = str(path.relative_to(root))
+        if path.is_symlink():
+            held[name] = {"to": str(path.readlink()).replace(str(root), "/workspace")}
+        elif path.is_dir():
+            held[name] = None
+        else:
+            size = path.stat().st_size
+            held[name] = path.read_bytes().decode("latin-1") if size < 1000 else size
+    return held
+
+
+def downloaded(case: dict[str, Any], folder: Path, clock: _Clock) -> dict[str, Any]:
+    """Return what a call of `workspace_download` says and leaves, as a case's `expect` has it."""
+    root = folder / "workspace"
+    root.mkdir()
+    _lay(root, case.get("files", {}))
+    net = _Net(DOWNLOADS["hosts"], list(case.get("answers", ())), clock)
+    closed, met = case.get("closed", {}), list[str]()
+
+    def leaves(addresses: Iterable[str]) -> list[str]:
+        met.extend(addresses)
+        return [closed.get(address, "") for address in addresses]
+
+    found = Found(leaves=leaves)
+    found.listed.items.update({int(at): url for at, url in case.get("listed", {}).items()})
+    inside = (root,)
+    boundary = Boundary(
+        folder / "home",
+        inside,
+        inside,
+        deny=tuple(case.get("deny", ())),
+        workspace=root,
+        opens_every_name=True,
+    )
+    op = download.operation(root, found)
+    args = dict(case["args"])
+    args["path"] = args["path"].replace("/workspace", str(root))
+    said: dict[str, Any]
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        request_scope(foreign=not case.get("asked", True), words=case["words"]),
+    ):
+        backend = PublicOnlyBackend(net, net.resolve)
+        patch.setattr(guard, "public_client", lambda: public_client(backend))
+        try:
+            said = {"how": "done", "text": Edits(root, boundary).write(op, args).text}
+        except UncertainOutcomeError as exc:
+            said = {"how": "uncertain", "text": str(exc)}
+        except OperationError as exc:
+            how = "refused" if isinstance(exc, OperationRefusedError) else "failed"
+            said = {"how": how, "text": str(exc), "reason": exc.category}
+            said["is_data"] = exc.origin == Origin.FILE
+    net.never.set()
+    said["text"] = said["text"].replace(str(root), "/workspace").replace(str(folder), "")
+    left = len(net.answers)
+    return said | {"files": _held(root), "sent": net.asked, "met": met, "left": left}
+
+
+@pytest.mark.parametrize("case", DOWNLOADS["cases"], ids=_about)
+def test_a_download_is_saved_whole_or_not_at_all(
+    case: dict[str, Any], tmp_path: Path, clock: _Clock
+) -> None:
+    began = clock.now
+    found = downloaded(case, tmp_path, clock)
+    assert clock.now - began <= case.get("took", 100)
+    assert {name: value for name, value in found.items() if value or name == "files"} == {
+        "files": case.get("files", {}),
+        **case["expect"],
+    }
 
 
 # --- Reddit ---------------------------------------------------------------------------------------

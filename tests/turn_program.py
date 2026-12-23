@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from jarvis.pictures import Picture
     from jarvis_host.webchat.engine import EngineSandbox
     from jarvis_host.webchat.engine_sandbox import Prepared
+    from jarvis_host.webchat.steering import Steering
     from jarvis_host.webchat.store import Message
     from jarvis_host.webchat.web_state import WebTurn
     from jarvis_host.webchat.workspaces import Workspaces
@@ -194,6 +195,10 @@ class _Ask:
         elif kind == "picture":
             if self.turn is not None and (picture := clean_reply_image(*value)) is not None:
                 self.turn.images.append(picture)
+        elif kind == "steered" and (steering := self.more.get("steering")) is not None:
+            taken, hears = steering.took(value), self.more.get(kind)
+            if taken is not None and hears is not None:
+                hears(taken)
         elif (hears := self.more.get(kind)) is not None:
             hears(value)
 
@@ -335,9 +340,11 @@ class _Program:
     def say(self, what: str) -> None:
         self.write({"say": what})
 
-    def watch(self, cancelled: Callable[[], bool]) -> None:
-        """Say that the request is stopped, once it is."""
+    def watch(self, cancelled: Callable[[], bool], steering: Steering | None) -> None:
+        """Say what the user adds, and that the request is stopped, once it is."""
         while not self.over.wait(0.02):
+            for words in steering.pending() if steering is not None else ():
+                self.write({"say": "steer", "text": words})
             if cancelled():
                 self.say("stop")
                 return
@@ -404,7 +411,8 @@ def reply(  # ruff: ignore[too-many-parameters] - as `EngineSandbox.reply`
             program = _Program(process)
             try:
                 program.write(first)
-                threading.Thread(target=program.watch, args=(cancelled,), daemon=True).start()
+                watched = (cancelled, more.get("steering"))
+                threading.Thread(target=program.watch, args=watched, daemon=True).start()
                 said = program.follow(ask)
             finally:
                 program.close()
