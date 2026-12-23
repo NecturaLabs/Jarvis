@@ -307,6 +307,7 @@ those of the conversations.
 | `pc-audio-authority.json` (the PC audio grant) | `pc/hearing.py` | 1 | the grant is off; kept in place until the next grant or revocation |
 | `workspace-files.json` (the files Jarvis made) | `pc/workspace.py` | 1 | set aside |
 | `strata-unproven.json` | `strataupdate.py` | 1 | set aside |
+| `update-unfinished.json` | `unfinished.py`, `services/src/unfinished.rs` | 1 | brings all to the commit that is checked out |
 
 Not through it: `config.toml` (`config_migrate.py`), the audit log and the chat history (JSON lines),
 long-term memory (`memory.sqlite`, a SQLite file with its own `user_version`: `longterm/store.py` refuses one a

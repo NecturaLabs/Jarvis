@@ -16,6 +16,7 @@ from jarvis.policy import Origin
 from jarvis_host.webchat.proof import UNFINISHED
 from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.site_store import (
+    VISIBILITY,
     SiteError,
     validate_ttl_hours,
 )
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.proof import Proof
 
 
+_NOT_ASKED = "The requested task does not include this Sites change."
 INCOMPLETE = "\n\n" + contract.TEXTS["site_check"]["incomplete"]
 
 
@@ -88,9 +90,9 @@ class SiteTools:
         if (
             request.cancelled()
             or scope not in {"CHANGE", "FILES", "SHELL"}
-            or not (intent == action or (intent == "public" and action == "build"))
+            or not (intent == action or (action == "build" and intent in VISIBILITY))
         ):
-            raise OperationRefusedError("The requested task does not include this Sites change.")
+            raise OperationRefusedError(_NOT_ASKED)
         return self._stage(args, row, intent or "")
 
     @staticmethod
@@ -116,6 +118,8 @@ class SiteTools:
         if row and row["path"] != path:
             raise OperationRefusedError("Use the site's own output folder.")
         row = next((r for r in self.rows if r["path"] == path), None)
+        if row and intent == "private":  # words that make a site private build only a new one
+            raise OperationRefusedError(_NOT_ASKED)
         if not path or not proof.in_project(path) or not proof.preview_ready(path):
             raise OperationRefusedError(
                 "Open the final build with browser_preview and resolve failed checks first."

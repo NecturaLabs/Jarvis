@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, TextIO, cast
 
 from jarvis import cliout, config, logread, paths
 from jarvis.paths import strata_key_file
-from jarvis_host import loadbar, logview, modes, ramguard, services
+from jarvis_host import loadbar, logview, modes, ramguard, services, unfinished
 from jarvis_host.cli.common import load_config, strata_client
 from jarvis_host.cli.units import RUNNING, SYSTEMCTL_QUERY_S, reset_failed, systemctl, unit_state
 from jarvis_host.services import (
@@ -166,6 +166,10 @@ def _wait_until_loaded(server: StrataModel, deadline: float) -> bool:
 
 def cmd_stop(_args: argparse.Namespace) -> int:
     """Stop the voice service, then the model server (which frees the model)."""
+    try:
+        unfinished.turned_off()
+    except OSError as exc:
+        print(f"jarvis: {said('may_start_again', why=exc)}", file=sys.stderr)
     if paths.profile() == paths.SANDBOX:  # the model server is live's too (ADR 0043)
         code = systemctl("stop", JARVIS_UNIT)
         print(f"jarvis: {said('server_shared', state=unit_state(JARVIS_UNIT))}")

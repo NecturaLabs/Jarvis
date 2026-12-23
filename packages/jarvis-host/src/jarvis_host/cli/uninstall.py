@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jarvis import cliout, config, contract, paths
-from jarvis_host import installed, services, update
+from jarvis_host import installed, services, unfinished, update
 from jarvis_host.cli.units import RUNNING, reset_failed, systemctl, unit_state
 from jarvis_host.pc.workspace import workspace_path
 from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT, said
@@ -250,6 +250,8 @@ def build_plan() -> Plan:
     if venv is not None:
         plan.venv = venv
         plan.remove.append((venv, "Jarvis's Python environment"))
+    if _exists(unfinished.file()):
+        plan.remove.append((unfinished.file(), said("gone_note")))
     if _exists(installed.record_file()):
         plan.remove.append((installed.record_file(), "the install record"))
     return plan

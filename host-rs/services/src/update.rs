@@ -5,19 +5,21 @@ use serde_json::{Map, Value};
 use std::path::Path;
 
 use crate::{
-    apply::Apply,
+    apply::{Apply, Way},
     builds::{self, Supply, Wanted},
     checkout::{Checkout, root, start_of},
     contract::of_updates,
     files, mode, newer,
     place::Place,
     plugins,
+    python::reason,
     ran::Ran,
     runner::Runner,
     steps::{Steps, Trouble, failed, uv},
     strata::{Mode, Role, Strata},
     strataupdate::Installed,
     timer,
+    unfinished::{self, Moves, Unfinished},
     units::UPDATE_TIMER,
     ways::{Call, Ended, Ways},
 };
@@ -115,7 +117,7 @@ impl Supply for Alone<'_> {
 }
 
 /// Keeps every other update out.
-fn alone(place: &Place) -> Result<std::fs::File, Trouble> {
+pub(crate) fn alone(place: &Place) -> Result<std::fs::File, Trouble> {
     jarvis_system::folder::make(Path::new(&place.state))?;
     let file = files::lock_file(&format!("{}/update.lock", place.state))?;
     match flock(&file, FlockOperation::NonBlockingLockExclusive) {
@@ -143,11 +145,14 @@ fn command(steps: &mut Steps<'_>, asked: &Asked) -> Result<i32, Trouble> {
         timer::renew(steps, &settings, asked.job_uv())?;
     }
     let mut ran = Ran::default();
-    let made = both(steps, asked, &settings, &mut ran);
+    let made = whole(steps, asked, &settings, &mut ran);
     let why = made.as_ref().err().map(ToString::to_string);
     let stopped = steps.ways.stopped();
     // Whatever ended the update, what it stopped is not left off.
     steps.undisturbed(|steps| ran.bring_back(steps, why.as_deref()))?;
+    if asked.apply {
+        unfinished::services_are_back(steps.place)?;
+    }
     // A stop that came while the last try was made. An undo has told of an earlier one.
     if steps.ways.stopped() && (!stopped || matches!(made, Ok(0))) {
         return Err(Trouble::Stopped);
@@ -159,6 +164,115 @@ fn command(steps: &mut Steps<'_>, asked: &Asked) -> Result<i32, Trouble> {
         return Ok(programs(steps, &root));
     }
     Ok(code)
+}
+
+/// Finishes what an update that was cut short left, and then makes this one.
+fn whole(
+    steps: &mut Steps<'_>,
+    asked: &Asked,
+    settings: &Map<String, Value>,
+    ran: &mut Ran,
+) -> Result<i32, Trouble> {
+    if unfinished::is_there(steps.place) {
+        if !asked.apply {
+            steps.talk.warn(&of_updates("cut_short", &[]));
+        } else if let code @ 1.. = finish(steps, asked, settings, ran)? {
+            return Ok(code);
+        }
+    }
+    both(steps, asked, settings, ran)
+}
+
+/// Finishes an update that was cut short, or goes back to the version before it, and returns the
+/// exit code. Nothing is fetched for it, so it can be done without a network.
+///
+/// When the checkout is at neither of its commits or lacks one, somebody changed it. The environment, the programs
+/// and the services are then brought to the commit it is at.
+fn finish(
+    steps: &mut Steps<'_>,
+    asked: &Asked,
+    settings: &Map<String, Value>,
+    ran: &mut Ran,
+) -> Result<i32, Trouble> {
+    let left = unfinished::read(steps.place).unwrap_or_else(|why| {
+        let about = [("why", &*reason(&why))];
+        steps.talk.warn(&of_updates("note_unread", &about));
+        Some(Unfinished::unknown())
+    });
+    let Some(left) = left else {
+        return Ok(0);
+    };
+    steps.say(&of_updates("finishing", &[]));
+    ran.go_by(&left);
+    let Some(moves) = left.moves else {
+        return Ok(0); // the services alone, which are brought back at the end
+    };
+    let checkout = Checkout::installed(steps, branch(settings))?;
+    checkout.unlock(steps)?;
+    let head = checkout.head(steps)?;
+    let commits = [&moves.before, &moves.target];
+    let mut is_known = true;
+    for commit in commits {
+        let asked = ["cat-file", "-e", &format!("{commit}^{{commit}}")];
+        is_known = is_known && steps.git(&checkout.root, &asked)?.code == 0;
+    }
+    let is_at = |head: &String| is_known && commits.contains(&head);
+    let other = commits.into_iter().rev().find(|commit| **commit != head);
+    if let Some(other) = other.filter(|_| is_at(&head)) {
+        checkout.put_back(steps, &head, other)?;
+    }
+    let head = checkout.clean_head(steps)?;
+    let nothing = Moves::default();
+    let way = match is_at(&head) {
+        true => Way {
+            before: &moves.before,
+            target: &moves.target,
+            left: Some(&moves),
+        },
+        false => Way {
+            before: &head,
+            target: &head,
+            left: Some(&nothing),
+        },
+    };
+    let uv = uv_of(steps, asked)?;
+    let programs = programs_of(steps, &checkout, way.target);
+    if programs == Err(Trouble::Stopped) {
+        return Err(Trouble::Stopped);
+    }
+    let far = Strata::of(settings, Mode::Normal).mode == Role::Remote;
+    apply(steps, &checkout, (&head, way), uv, far, programs, ran)
+}
+
+fn branch(settings: &Map<String, Value>) -> &str {
+    let update = settings.get("update");
+    let branch = update.and_then(|update| update.get("branch")?.as_str());
+    branch.unwrap_or_default()
+}
+
+fn uv_of(steps: &Steps<'_>, asked: &Asked) -> Result<String, Trouble> {
+    match asked.job_uv() {
+        Some(named) => Ok(named.to_owned()),
+        None => uv(steps.place),
+    }
+}
+
+/// Has the Rust programs of a commit ready, while the services still run.
+fn programs_of(
+    steps: &mut Steps<'_>,
+    checkout: &Checkout,
+    target: &str,
+) -> Result<Option<String>, Trouble> {
+    let wanted = Wanted::new(steps.place).obtain(&checkout.root, target, steps);
+    wanted.map_err(|why| {
+        if steps.ways.stopped() {
+            return Trouble::Stopped;
+        }
+        let why = why.to_string();
+        let about = [("result", "missing"), ("target", target), ("error", &why)];
+        steps.note("host-programs", &about);
+        failed("not_updated", &[("why", &why)])
+    })
 }
 
 /// Updates the plugins, Strata and then Jarvis, or says what an update would bring.
@@ -176,10 +290,8 @@ fn both(
         false if !steps.quiet => newer::show(steps, settings),
         false => {}
     }
-    let update = settings.get("update");
-    let branch = update.and_then(|update| update.get("branch")?.as_str());
     let far = Strata::of(settings, Mode::Normal).mode == Role::Remote;
-    jarvis(steps, asked, branch.unwrap_or_default(), far, ran)
+    jarvis(steps, asked, branch(settings), far, ran)
 }
 
 /// Updates Jarvis itself, or says what an update would bring.
@@ -211,54 +323,53 @@ fn jarvis(
         steps.note("update", &about);
         return Ok(0);
     }
-    // The services still run while the new version's programs are fetched or built.
-    let wanted = Wanted::new(steps.place).obtain(&checkout.root, &target, steps);
-    let programs = wanted.map_err(|why| {
-        if steps.ways.stopped() {
-            return Trouble::Stopped;
-        }
-        let why = why.to_string();
-        let about = [("result", "missing"), ("target", &target), ("error", &why)];
-        steps.note("host-programs", &about);
-        failed("not_updated", &[("why", &why)])
-    })?;
-    let uv = match asked.job_uv() {
-        Some(named) => named.to_owned(),
-        None => uv(steps.place)?,
+    let programs = programs_of(steps, &checkout, &target)?;
+    let uv = uv_of(steps, asked)?;
+    let way = Way {
+        before: &before,
+        target: &target,
+        left: None,
     };
-    apply(
-        steps,
-        &checkout,
-        (&before, &target),
-        uv,
-        far,
-        programs.as_deref(),
-        ran,
-    )
+    apply(steps, &checkout, (&before, way), uv, far, Ok(programs), ran)
 }
 
-/// Installs the new version while no request is answered, and goes back if that fails.
+/// Installs the new version while no request is answered, and goes back if that fails. `head` is
+/// where the checkout has to be.
 fn apply(
     steps: &mut Steps<'_>,
     checkout: &Checkout,
-    (before, target): (&str, &str),
+    (head, way): (&str, Way<'_>),
     uv: String,
     far: bool,
-    programs: Option<&str>,
+    programs: Result<Option<String>, Trouble>,
     ran: &mut Ran,
 ) -> Result<i32, Trouble> {
     let _quiet = mode::quiet(steps.place)?;
     if Checkout::installed(steps, &checkout.branch)? != *checkout
-        || checkout.clean_head(steps)? != before
+        || checkout.clean_head(steps)? != head
     {
         return Err(failed("checkout_changed", &[]));
     }
-    let mut update = Apply::new(steps, checkout, (before, target), uv, far, programs, ran)?;
+    let Way { before, target, .. } = way;
+    let (programs, without) = match programs {
+        Ok(programs) => (programs, None),
+        Err(why) => (None, Some(why)),
+    };
+    let programs = programs.as_deref();
+    let mut update = Apply::new(steps, checkout, way, uv, far, programs, ran)?;
+    update.write_down(steps.place)?;
     let commits = [("before", before), ("target", target)];
     let of = |result| [&[("result", result)], &commits[..]].concat();
-    let Err(why) = update.make(steps) else {
+    let made = without.map_or_else(|| update.make(steps), Err);
+    let Err(why) = made else {
+        steps.no_note();
         let about = [("before", start_of(before)), ("target", start_of(target))];
-        steps.talk.say(&of_updates("updated", &about));
+        let said = if before == target {
+            "finished"
+        } else {
+            "updated"
+        };
+        steps.talk.say(&of_updates(said, &about));
         steps.note("update", &of("applied"));
         return Ok(0);
     };
@@ -271,6 +382,7 @@ fn apply(
     };
     match steps.undisturbed(|steps| update.undo(steps)) {
         Ok(()) => {
+            steps.no_note();
             let about = [("commit", start_of(before))];
             steps.talk.warn(&of_updates("restored", &about));
             steps.note("update", &of("rolled back"));
@@ -351,6 +463,10 @@ pub fn notes(
     let last = strata.map(|last| &*last.result).unwrap_or_default();
     let here = Installed::here(&here, steps.place, &mut *steps.ways);
     lines.extend(here.map(|mut here| here.note(last)));
+    if unfinished::is_left(steps.place) {
+        let what = of_updates("cut_short", &[]);
+        lines.push(of_updates("note_cut_short", &[("what", &what)]));
+    }
     Ok(lines)
 }
 
