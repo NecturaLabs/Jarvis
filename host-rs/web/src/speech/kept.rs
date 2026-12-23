@@ -242,6 +242,19 @@ mod tests {
     }
 
     #[test]
+    fn a_file_larger_than_any_reply_is_not_read() {
+        let home = TempDir::new().unwrap();
+        let profile = home.path().join("one");
+        keep_reply(&profile, SESSION, "reply-1.wav", b"wav").unwrap();
+        let file = profile.join(format!("state/jarvis/speech/{SESSION}/reply-1.wav"));
+        let file = fs::File::options().write(true).open(file).unwrap();
+        file.set_len(LARGEST).unwrap(); // it takes no room on the disk
+        assert!(reply(&profile, SESSION, "reply-1.wav").is_ok());
+        file.set_len(LARGEST + 1).unwrap();
+        assert!(reply(&profile, SESSION, "reply-1.wav").is_err());
+    }
+
+    #[test]
     fn a_reply_is_read_again_and_named_in_its_transcript() {
         let home = TempDir::new().unwrap();
         let profile = home.path().join("one");
