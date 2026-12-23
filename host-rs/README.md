@@ -106,7 +106,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-pc/src/pattern.rs`, `plaintext.rs` | Python's regular expressions, and which files are text |
 | `tools-pc/src/workspace.rs`, `found.rs` | Whether the workspace is safe to write in, and what a result holds |
 | `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
-| `reports/src/lib.rs` | A report or plan as fields: its limits, its page, and what a page was made from ([ADR 0085](../docs/adr/0085-artifacts-are-filled-templates.md)). No tool uses it yet. |
+| `reports/src/lib.rs` | A report or plan as fields: its limits, its page, and what a page was made from ([ADR 0085](../docs/adr/0085-artifacts-are-filled-templates.md)). |
 | `reports/src/page.rs`, `style.css`, `script.js`, `icons.rs` | The page around the sections. The servers allow the script by its hash. |
 | `reports/src/markdown.rs`, `code.rs`, `chart.rs`, `html.rs` | A section's Markdown, code in colour, charts, and text that cannot become markup |
 | `reports/examples/page.rs` | Writes the page of a JSON file, for looking at a change of the design |

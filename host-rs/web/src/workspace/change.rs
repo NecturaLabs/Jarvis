@@ -202,19 +202,33 @@ pub fn save(
     preview(root, &parts.join("/"), limit)
 }
 
-/// Gives a file another name in its folder, and returns its path.
-pub fn rename(root: &Inside, path: &str, typed: &str, expected: &str) -> Done<String> {
-    let parts = parts(path)?;
+/// Where a file written to `path` is kept, which alone says what it is.
+pub fn saved(path: &str) -> Done<String> {
+    Ok(to_write(path)?.join("/"))
+}
+
+/// Where the file at `path` is kept with another name.
+pub fn renamed(path: &str, typed: &str) -> Done<String> {
+    let mut parts = parts(path)?;
     let new = name(typed, false)?;
-    let (old, above) = parts.split_last().ok_or(Wrong::Value)?;
-    let mut target = above.to_vec();
-    target.push(&new);
-    let target = target.join("/");
-    let is_long = target.chars().count() > LONGEST_PATH;
-    if target == ARTIFACTS || is_long || !is_revision(expected) {
+    *parts.last_mut().ok_or(Wrong::Value)? = &new;
+    let target = parts.join("/");
+    if target == ARTIFACTS || target.chars().count() > LONGEST_PATH {
         return Err(Wrong::Value);
     }
-    relink(&open(root, above)?, old, &new, expected)?;
+    Ok(target)
+}
+
+/// Gives a file another name in its folder, and returns its path.
+pub fn rename(root: &Inside, path: &str, typed: &str, expected: &str) -> Done<String> {
+    let target = renamed(path, typed)?;
+    let parts = parts(path)?;
+    let (old, above) = parts.split_last().ok_or(Wrong::Value)?;
+    if !is_revision(expected) {
+        return Err(Wrong::Value);
+    }
+    let new = target.rsplit('/').next().unwrap_or_default();
+    relink(&open(root, above)?, old, new, expected)?;
     Ok(target)
 }
 

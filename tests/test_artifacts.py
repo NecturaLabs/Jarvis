@@ -4,10 +4,10 @@ import json
 from pathlib import Path
 
 import pytest
+from rust_reports import artifact_ops
 
 from jarvis.artifacts import (
     MAX_ARTIFACT_BYTES,
-    ArtifactOps,
     artifact_extension,
     artifact_kind,
     slugify,
@@ -24,6 +24,7 @@ def test_slugify_and_extension_helpers() -> None:
     assert slugify("   ???   ") == "untitled"
     assert artifact_extension("markdown") == ".md"
     assert artifact_extension("html") == ".html"
+    assert artifact_extension("report") == artifact_extension("plan") == ".html"
     assert artifact_extension("code", "python") == ".py"
     assert artifact_extension("code", "unknown") == ".txt"
     assert artifact_kind("artifacts/research/report.md") == "markdown"
@@ -49,9 +50,9 @@ def test_kinds_and_paths_are_the_same_as_in_the_client() -> None:
 
 
 def test_artifact_crud_lifecycle_and_sorting(tmp_path: Path) -> None:
-    ops = {op.name: op for op in ArtifactOps.for_workspace(tmp_path).operations()}
+    ops = {op.name: op for op in artifact_ops(tmp_path)}
 
-    # Create research, plan, html and code artifacts
+    # Create research and code artifacts
     created = ops["artifact_create"].run(
         {
             "title": "Database Comparison",
@@ -124,7 +125,7 @@ def test_artifact_crud_lifecycle_and_sorting(tmp_path: Path) -> None:
 
 
 def test_artifact_validation_limits_and_symlink_refusal(tmp_path: Path) -> None:
-    ops = {op.name: op for op in ArtifactOps.for_workspace(tmp_path).operations()}
+    ops = {op.name: op for op in artifact_ops(tmp_path)}
 
     # Argument validation rejects bad category, extra keys, and non-artifact paths
     with pytest.raises(ArgumentError):
@@ -179,7 +180,7 @@ def test_artifact_validation_limits_and_symlink_refusal(tmp_path: Path) -> None:
 
 
 def test_artifact_policy_deny_refuses_call(tmp_path: Path) -> None:
-    ops = {op.name: op for op in ArtifactOps.for_workspace(tmp_path).operations()}
+    ops = {op.name: op for op in artifact_ops(tmp_path)}
     verdict = decide(ops["artifact_delete"], "artifact_delete", {"artifact_delete": "deny"})
     assert verdict.verdict is Verdict.DENY
 
@@ -189,5 +190,5 @@ def test_artifact_names_cannot_add_lines_to_the_listing(tmp_path: Path) -> None:
     folder.mkdir(parents=True)
     (folder / "ok.md").write_text("ok")
     (folder / "extra\nforged.md").write_text("hidden")
-    ops = {op.name: op for op in ArtifactOps.for_workspace(tmp_path).operations()}
+    ops = {op.name: op for op in artifact_ops(tmp_path)}
     assert ops["artifact_list"].run({}).text == "- artifacts/notes/ok.md (markdown, 2 bytes)"

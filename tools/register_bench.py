@@ -66,7 +66,7 @@ if TYPE_CHECKING:
     from jarvis.model import ChatModel, ModelStatus
 
 CASES_FILE = Path(__file__).with_name("register_bench_cases.json")
-CHANNELS = router_bench.CHANNELS
+CHANNELS = router_bench.USUAL  # Jarvis Web is not measured here
 KINDS = ("fact", "howto", "opinion", "small_talk", "tool", "depth")
 EXIT_REFUSED = router_bench.EXIT_REFUSED
 EXIT_ERRORS = router_bench.EXIT_ERRORS
