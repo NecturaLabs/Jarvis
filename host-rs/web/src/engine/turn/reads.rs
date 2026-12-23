@@ -10,7 +10,7 @@ use std::{
 
 use jarvis_gate::Heard;
 use jarvis_program::{
-    log::{Event as Log, Level},
+    log::{Event as Log, Level, as_code},
     pyjson::dumps,
 };
 use jarvis_secrets::{
@@ -106,7 +106,7 @@ fn without_reply(code: &str, error: &str) -> Result<String, Ends> {
             let words = "The engine could not read the request it was given";
             // Its first words name a field or a tool, and nothing that was asked.
             Log::new(Level::Error, "web.request.unread", words)
-                .error(error)
+                .error(as_code(error))
                 .write();
             Err(Ends::Failed(Why::Workspace))
         }
