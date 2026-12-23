@@ -102,6 +102,35 @@ fn a_request_is_answered_aloud_with_only_the_tools_and_words_of_callers() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn an_old_call_that_cannot_be_deleted_is_told_and_the_mode_starts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = profile(tmp.path(), "http://127.0.0.1:1");
+    let open = || {
+        let rt = host::open_for_callers(p.clone(), "low").unwrap();
+        first_frame(&rt, &["Discord".into()], "low")["notice"].clone()
+    };
+    assert_eq!(open(), Value::Null);
+    let calls = p.state.join("sessions/callers");
+    let old = calls.join(format!("{}.conv.json", "a".repeat(32)));
+    std::fs::write(&old, "{}").unwrap();
+    let written = std::fs::File::options().write(true).open(&old).unwrap();
+    let month = Duration::from_secs(31 * 86400);
+    let then = std::time::SystemTime::now() - month;
+    written.set_modified(then).unwrap();
+    // Its lock is a link, which is never followed.
+    let lock = calls.join(format!("{}.lock", "a".repeat(32)));
+    std::os::unix::fs::symlink(tmp.path().join("elsewhere"), &lock).unwrap();
+    let told = open();
+    let told = told.as_str().unwrap();
+    assert!(told.starts_with("Old calls could not be deleted"), "{told}");
+    assert!(old.exists());
+    std::fs::remove_file(lock).unwrap();
+    assert_eq!(open(), Value::Null);
+    assert!(!old.exists());
+}
+
 #[test]
 fn music_that_a_caller_asks_for_is_played_without_a_question() {
     let play = json!({"kind":"track","query":"Blue Moon"});

@@ -374,6 +374,52 @@ fn a_request_of_callers_says_so_and_what_is_not_theirs_is_never_sent() {
 }
 
 #[test]
+fn each_look_up_of_callers_says_so() {
+    let url = "https://example.com/a";
+    for (name, args, route) in [
+        (
+            "web_search",
+            json!({"query":"news"}),
+            "/gateway/v1/web/search",
+        ),
+        ("web_read", json!({"url":url}), "/gateway/v1/web/read"),
+        (
+            "reddit_search",
+            json!({"query":"news"}),
+            "/gateway/v1/reddit/search",
+        ),
+        (
+            "reddit_read",
+            json!({"post_id":"abc"}),
+            "/gateway/v1/reddit/read",
+        ),
+        // A page that a search opens by itself.
+        ("", json!({"url":url,"find":"news"}), "/gateway/v1/web/read"),
+    ] {
+        for for_callers in [false, true] {
+            let (_state, mut gateway, listener) = fixture();
+            let mut body = args.clone();
+            if for_callers {
+                gateway.serve_callers();
+                body["callers"] = json!(true);
+            }
+            let found = json!({"ok":true,"text":"Something."});
+            thread::scope(|scope| {
+                let peer = scope.spawn(|| serve(listener, route, body, found));
+                if name.is_empty() {
+                    let listed = format!("1. News\n   {url}\n   Words.");
+                    let pages = gateway.read_results(&listed, "news", 1, &RUN);
+                    assert_eq!(pages.len(), 1);
+                } else {
+                    assert_eq!(gateway.execute(name, &args, &RUN)["ok"], true, "{name}");
+                }
+                peer.join().unwrap();
+            });
+        }
+    }
+}
+
+#[test]
 fn how_the_account_stands_is_told_to_the_user_and_not_to_callers() {
     let words = "This account is paused.";
     for for_callers in [false, true] {
@@ -389,11 +435,9 @@ fn how_the_account_stands_is_told_to_the_user_and_not_to_callers() {
             let mut body = args.clone();
             if name.starts_with("spotify_") {
                 body = json!({"op":name,"args":args});
-                if for_callers {
-                    body["callers"] = json!(true);
-                }
             }
             if for_callers {
+                body["callers"] = json!(true);
                 gateway.serve_callers();
             }
             let refusal = json!({"error":{"code":"paused","message":words}});

@@ -1,0 +1,476 @@
+[
+  {
+    "about": "its one window was opened from PC audio",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"address": "0xa1", "stableId": "a1", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  },
+  {
+    "about": "both of its windows were",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"address": "0xa1", "stableId": "a1", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true},
+      {"address": "0xa2", "stableId": "a2", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "4"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242],
+      ["0xa2", "a2", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  },
+  {
+    "about": "it shows no window",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  },
+  {
+    "about": "another program's window counts for nothing",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"address": "0xa1", "stableId": "a1", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true},
+      {"address": "0xb1", "stableId": "b1", "pid": 5001, "title": "", "class": "other", "workspace": {"name": "3"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  },
+  {
+    "about": "one window was, another was not",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"address": "0xa1", "stableId": "a1", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true},
+      {"address": "0xa2", "stableId": "a2", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "4"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "that program has a window that was not opened from PC audio, so a request heard in PC audio cannot stop it.", "", "tool_status"]]
+    ]
+  },
+  {
+    "about": "the one that was not is listed first",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"address": "0xa2", "stableId": "a2", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true},
+      {"address": "0xa1", "stableId": "a1", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "that program has a window that was not opened from PC audio, so a request heard in PC audio cannot stop it.", "", "tool_status"]]
+    ]
+  },
+  {
+    "about": "only the other one is left",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"address": "0xa2", "stableId": "a2", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "that program has a window that was not opened from PC audio, so a request heard in PC audio cannot stop it.", "", "tool_status"]]
+    ]
+  },
+  {
+    "about": "a child's window was not",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"address": "0xa1", "stableId": "a1", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true},
+      {"address": "0xa2", "stableId": "a2", "pid": 4243, "title": "", "class": "orbit-helper", "workspace": {"name": "3"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "that program has a window that was not opened from PC audio, so a request heard in PC audio cannot stop it.", "", "tool_status"]]
+    ]
+  },
+  {
+    "about": "nor a window of a child's child",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"address": "0xa1", "stableId": "a1", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true},
+      {"address": "0xa2", "stableId": "a2", "pid": 4244, "title": "", "class": "editor", "workspace": {"name": "3"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "that program has a window that was not opened from PC audio, so a request heard in PC audio cannot stop it.", "", "tool_status"]]
+    ]
+  },
+  {
+    "about": "nor a window in the session of a child, which ends with it",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1356, "session": 4244}
+    ],
+    "windows": [
+      {"address": "0xa1", "stableId": "a1", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true},
+      {"address": "0xa2", "stableId": "a2", "pid": 5001, "title": "", "class": "editor", "workspace": {"name": "3"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "that program has a window that was not opened from PC audio, so a request heard in PC audio cannot stop it.", "", "tool_status"]]
+    ]
+  },
+  {
+    "about": "a window in a session of its own counts for nothing",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1356, "session": 5001}
+    ],
+    "windows": [
+      {"address": "0xa1", "stableId": "a1", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true},
+      {"address": "0xa2", "stableId": "a2", "pid": 5001, "title": "", "class": "editor", "workspace": {"name": "3"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  },
+  {
+    "about": "a child's window was",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"address": "0xa1", "stableId": "a1", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true},
+      {"address": "0xa2", "stableId": "a2", "pid": 4243, "title": "", "class": "orbit-helper", "workspace": {"name": "3"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242],
+      ["0xa2", "a2", "orbit-helper", 4243]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], null]
+    ]
+  },
+  {
+    "about": "another window has the address now",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"address": "0xa1", "stableId": "a9", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "that program has a window that was not opened from PC audio, so a request heard in PC audio cannot stop it.", "", "tool_status"]]
+    ]
+  },
+  {
+    "about": "another window has the address now, and no stable id",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"address": "0xa1", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "that program has a window that was not opened from PC audio, so a request heard in PC audio cannot stop it.", "", "tool_status"]]
+    ]
+  },
+  {
+    "about": "a window of another class has the address now",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"address": "0xa1", "stableId": "a1", "pid": 4242, "title": "", "class": "orbit-mail", "workspace": {"name": "3"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "that program has a window that was not opened from PC audio, so a request heard in PC audio cannot stop it.", "", "tool_status"]]
+    ]
+  },
+  {
+    "about": "a window whose process is not known could be its",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"address": "0xa1", "stableId": "a1", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true},
+      {"address": "0xa2", "stableId": "a2", "pid": 0, "title": "", "class": "unknown", "workspace": {"name": "3"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "that program has a window that was not opened from PC audio, so a request heard in PC audio cannot stop it.", "", "tool_status"]]
+    ]
+  },
+  {
+    "about": "a window without a process could be its",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"address": "0xa1", "stableId": "a1", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true},
+      {"address": "0xa2", "stableId": "a2", "title": "", "class": "unknown", "workspace": {"name": "3"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "that program has a window that was not opened from PC audio, so a request heard in PC audio cannot stop it.", "", "tool_status"]]
+    ]
+  },
+  {
+    "about": "a window of a process that is not listed could be its",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"address": "0xa1", "stableId": "a1", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true},
+      {"address": "0xa2", "stableId": "a2", "pid": 7777, "title": "", "class": "unknown", "workspace": {"name": "3"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "that program has a window that was not opened from PC audio, so a request heard in PC audio cannot stop it.", "", "tool_status"]]
+    ]
+  },
+  {
+    "about": "a window without an address was not",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"address": "0xa1", "stableId": "a1", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true},
+      {"stableId": "a2", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "that program has a window that was not opened from PC audio, so a request heard in PC audio cannot stop it.", "", "tool_status"]]
+    ]
+  },
+  {
+    "about": "its window is beside a fullscreen game",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": [
+      {"address": "0xa1", "stableId": "a1", "pid": 4242, "title": "", "class": "orbit", "workspace": {"name": "3"}, "mapped": true},
+      {"address": "0xb1", "stableId": "b1", "pid": 5001, "title": "", "class": "quake", "workspace": {"name": "3"}, "mapped": true, "fullscreen": 2}
+    ],
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["refused", "orbit has a window beside the fullscreen quake, which can crash when the windows around it change.", "Tell the owner in a few words.", "process"]]
+    ]
+  },
+  {
+    "about": "no window list",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1356, "args": ["Hyprland"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "orbit-helper", "parent": 4242},
+      {"pid": 4244, "command": "sh", "parent": 4243},
+      {"pid": 5001, "command": "other", "parent": 1459}
+    ],
+    "windows": null,
+    "opened": [
+      ["0xa1", "a1", "orbit", 4242]
+    ],
+    "asked": [
+      [[4242, "orbit", 500000], ["operation", "the window list could not be read, so nothing was stopped.", "Tell the owner in a few words.", "process"]]
+    ]
+  }
+]

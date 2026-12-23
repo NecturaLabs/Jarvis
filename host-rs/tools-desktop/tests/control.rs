@@ -253,6 +253,20 @@ fn what_is_too_late_or_not_wanted_any_more_is_not_done() {
     }
 }
 
+/// The players that were told before are named, and no other is told.
+#[test]
+fn no_player_is_told_once_the_request_ended() {
+    let pc = Pc::new(&[says("")], &SOUND);
+    let args = json!({"action": "pause", "everything": true, "players": ["a", "b.1", "b.2"]});
+    let is_stopped = || !pc.told().is_empty();
+    let said = jarvis_tools_desktop::call("pc_media", args, pc.setting(&user()), &is_stopped);
+    assert_eq!(
+        said.unwrap()["done"],
+        json!({"text": "Failed in part. Asked a to pause. Then the request ended. Not told: b.", "outside": true, "acted": true, "ok": false})
+    );
+    assert_eq!(pc.told(), [["playerctl", "-p", "a", "pause"]]);
+}
+
 /// Nothing asks the user before the power is changed, so it must be what they said just now.
 #[test]
 fn only_the_users_own_words_change_the_power() {
