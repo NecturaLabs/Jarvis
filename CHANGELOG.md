@@ -1292,6 +1292,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- An update no longer loads the model when the model server was off. With the voice service on, `jarvisctl update
+  --apply` started the model server too, and waited for it. Now what ran before runs after, and what was off stays off,
+  also when an update is undone. A newer Strata waits until the model server runs, because its test loads the model.
 - `jarvisctl uninstall` no longer deletes files of yours in Jarvis's Python environment (`.venv`), such as a model, a
   voice or a script you put there. With one of them in it the whole environment stays, and a note names the file. What
   you put there, or in place of the `jarvisctl` link, while the command waits for your `yes` stays, too.

@@ -30,6 +30,11 @@ mode and request locks while it changes code, dependencies and generated service
 active voice request, including capture or playback, defers the update. A running Strata service
 keeps its model loaded when its settings stay the same.
 
+Amendment (2026-12-23): an update never starts what was stopped, the model above all. The voice unit
+wants the model server, so with the server off the voice service and its speech process are started
+together with `--job-mode=ignore-requirements`: systemd then keeps their order and leaves the server
+off. The update waits only for the services that ran before, and a rollback follows the same rule.
+
 Rollback restores the old commit with `git reset --keep`, synchronizes its locked environment,
 and restores generated service files and prior running services. A failed sync of the old
 environment does not stop that: each service that ran is still started, and the result and the audit

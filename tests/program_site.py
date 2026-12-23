@@ -3,10 +3,14 @@
 import json
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pack_host_programs
 
 from jarvis_host import hostprogram, programbuilds
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 NAMES = ("jarvis-engine", "jarvis-tools", "jarvis-web")
 FROM_DEV = {
@@ -71,6 +75,8 @@ class Site:
         self.cargo_code = 0
         self.slow = ""  # the program that never ends
         self.broken: list[str] = []  # words of the next calls to fail, for the test's own launcher
+        self.running: set[str] = set()  # the services that run
+        self.other: Callable[[tuple[str, ...]], int] | None = None  # runs what is not named here
 
     def publish(self, root: Path, **attested: str) -> Path:
         """Publish the build of the sources in `root`; return the folder of its files."""

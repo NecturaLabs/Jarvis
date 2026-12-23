@@ -59,6 +59,13 @@ stays, whether a run config names the file or not, and Jarvis says so. Control c
 those kinds, so a file that the Control in use has at the same place does not count. A folder that cannot be
 read to the end stays, too. The cost is an old version left on disk when Strata stops shipping such a file.
 
+## Amendment (2026-12-23): with the model server off, a newer Strata waits
+
+`strata update` loads the model to test the new engine. An update starts nothing that was stopped, so with
+the model server off it installs no newer Strata, says so (audited as `strata-update` `server off`, which
+`jarvis doctor` notes) and leaves it to a later apply. The cost is
+that a Strata whose server is always off stays old.
+
 ## Trust
 
 Jarvis trusts Strata's own update channel: its feed is signed and Strata verifies the packages it
