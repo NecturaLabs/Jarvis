@@ -9,7 +9,7 @@ from jarvis.files import write_atomic
 from jarvis_host import control
 from jarvis_host.app import SetupError, build
 from jarvis_host.cli.common import VAD_MODEL, load_config
-from jarvis_host.cli.run import Transcriber, transcribers
+from jarvis_host.cli.run import Transcriber, own_noise_removal, transcribers
 
 if TYPE_CHECKING:
     import argparse
@@ -87,7 +87,6 @@ def cmd_speech_test(args: argparse.Namespace) -> int:
                 ("vocabulary_hint", False if args.no_hint else None),
                 # Another engine or model is tried here, with Voxtype: the server has its own.
                 ("speech_server", "" if args.engine or args.model else None),
-                ("speech_process", False),  # the recordings are scored with nothing else running
             )
             if value is not None
         }
@@ -113,7 +112,9 @@ def cmd_speech_test(args: argparse.Namespace) -> int:
         print("No artists from Spotify, so every card is an open request.")
     try:
         # ValueError: a --model path TOML can't hold
-        request, _answer = transcribers(cfg, jarvis.hint, "voxtype-speech-test.toml")
+        request, _answer = transcribers(
+            cfg, jarvis.hint, "voxtype-speech-test.toml", removal=own_noise_removal
+        )
         if args.action == "record":
             return _record_set(cfg, folder, request, args, (artists, heard_with))
         print(f"Scoring {folder} with {heard_with} …")

@@ -8,8 +8,9 @@ import re
 import socket
 import threading
 import time
-from types import SimpleNamespace
-from typing import TYPE_CHECKING, NoReturn, cast
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from front_program import needs_program
@@ -18,49 +19,41 @@ from gateway_client import WebSocket
 from h2.events import ResponseReceived
 from h2.exceptions import StreamClosedError
 from h2.settings import SettingCodes
+from speech_sides import Pair
 from test_webchat_front_gateway import streams
 from test_webchat_front_voice import (
     BEGIN,
     DICTATIONS,
-    DIGEST,
     LOUD,
-    MODEL,
     NAME,
     PING,
     SECOND,
     STOP,
+    VOICE,
     WAKES,
-    Pair,
     act_out,
     settle_down,
+    signed_in,
     until_it_ends,
-    with_speech,
+    voices,
 )
 from test_webchat_front_voice_waits import Slow, held_memory, slow
 from waiting import wait_until
 
 from jarvis_host.audio.base import RATE
 from jarvis_host.audioerror import HearingError
-from jarvis_host.webchat import front, front_speech, maintenance
-from jarvis_host.webchat.speech import (
-    Speech,
-    SpeechBusyError,
-    SpeechError,
-    StreamSpeaker,
-    speech_folder,
-    wav_bytes,
-)
+from jarvis_host.speechproc.server import SpeechProcess
+from jarvis_host.webchat import front, maintenance
+from jarvis_host.webchat.speech import StreamSpeaker, speech_folder, wav_bytes
 from jarvis_host.webchat.store import Chats
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
-    from pathlib import Path
 
     from front_sides import Side
     from h2.connection import H2Connection
     from wsproto.events import CloseConnection
 
-    from jarvis_host.webchat.speech import Worker
 
 pytestmark = needs_program
 __all__ = ["slow"]  # a fixture of another file
@@ -86,17 +79,17 @@ def _of_page(side: Side) -> list[bytes]:
 @pytest.fixture
 def pairs(tmp_path: Path) -> Generator[tuple[Pair, Pair]]:
     with (
-        serving(tmp_path / "python", rust=False) as python,
-        serving(tmp_path / "rust", rust=True) as rust,
+        signed_in(tmp_path / "python", voices(tmp_path / "data"), rust=False) as python,
+        signed_in(tmp_path / "rust", voices(tmp_path / "data"), rust=True) as rust,
     ):
-        both = with_speech(python, tmp_path), with_speech(rust, tmp_path)
+        both = python, rust
         for pair in both:
             chats = Chats(_root(pair.side) / "chat.sqlite3")
             chats.add(CHAT, "Two", "Say it.", SAID, 1)
             chats.add(CHAT, "Two", "Again.", "A second reply.", 2)
             Chats(_root(pair.side, "owner") / "chat.sqlite3").add(OTHER, "Mine", "Hi.", "Mine.", 1)
         yield both
-        assert not _of_page(rust)
+        assert not _of_page(rust.side)
 
 
 @pytest.fixture
@@ -199,7 +192,6 @@ def _asked() -> dict[str, Callable[[str], Callable[[Side], bytes | str]]]:
         *({"chat": CHAT, "request": "legacy-2"}, {"chat": CHAT, "request": "legacy-3"}),
         *({"chat": CHAT, "turn": 0}, {"chat": CHAT, "turn": 0, "stream": 1}),
         {"chat": CHAT, "turn": 1, "stream": True},
-        {"chat": CHAT, "turn": 1, "stream": True, "audio": "opus"},
         *(
             {"chat": CHAT, "turn": 1, "stream": stream, "audio": audio}
             for audio in ("mp3", None, 1, ["opus"])
@@ -235,10 +227,7 @@ def _asked() -> dict[str, Callable[[str], Callable[[Side], bytes | str]]]:
 LEFT = f"{TRANSCRIBE} no length"
 
 
-def test_every_answer_is_the_same_whoever_asks(
-    pairs: tuple[Pair, Pair], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(Speech, "vad_model_bytes", lambda _self: (MODEL, DIGEST))
+def test_every_answer_is_the_same_whoever_asks(pairs: tuple[Pair, Pair]) -> None:
     asked = _asked()
     del asked[LEFT]
     statuses: dict[str, dict[str, int]] = {}
@@ -264,25 +253,37 @@ def test_every_answer_is_the_same_whoever_asks(
         maintenance.switch(pair.side.site.root, closed=False)
         profile = pair.side.kept["tester profile"]
         pair.side.site.usage_store().pause(profile, paused=True, actor="x")
-        pair.side.site.chat.speech = None
-    # A pause is for what the model does. Without speech each address has its own words.
-    for name, step in asked.items():
-        _alike(pairs, step("tester"), ("no speech", name))
+    # A pause is for what the model does.
+    assert _status(_alike(pairs, get("/api/wake", "tester"), "paused")) == 200
 
 
-def test_what_the_program_leaves_to_python_is_answered_the_same(tmp_path: Path) -> None:
+def test_without_speech_each_address_has_its_own_words(tmp_path: Path) -> None:
     with (
         serving(tmp_path / "python", rust=False) as python,
         serving(tmp_path / "rust", rust=True) as rust,
     ):
-        pairs = with_speech(python, tmp_path), with_speech(rust, tmp_path)
-        assert _status(_alike(pairs, _asked()[LEFT]("tester"), LEFT)) == 400
-        assert len(_of_page(rust)) == 1
+        given = voices(tmp_path / "data")
+        nobody = SpeechProcess(tmp_path / "speech.sock", given.engine)  # it is not started
+        pairs = tuple(Pair(side, given, nobody) for side in (python, rust))
+        for side in (python, rust):
+            chats = Chats(_root(side) / "chat.sqlite3")
+            chats.add(CHAT, "Two", "Say it.", SAID, 1)
+        asked = _asked()
+        del asked[LEFT]
+        for name, step in asked.items():
+            _alike((pairs[0], pairs[1]), step("tester"), ("no speech", name))
 
 
-def test_failures_of_speech_are_said_the_same(
-    pairs: tuple[Pair, Pair], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_what_the_program_leaves_to_python_is_answered_the_same(tmp_path: Path) -> None:
+    with (
+        signed_in(tmp_path / "python", voices(tmp_path / "data"), rust=False) as python,
+        signed_in(tmp_path / "rust", voices(tmp_path / "data"), rust=True) as rust,
+    ):
+        assert _status(_alike((python, rust), _asked()[LEFT]("tester"), LEFT)) == 400
+        assert len(_of_page(rust.side)) == 1
+
+
+def test_failures_of_speech_are_said_the_same(pairs: tuple[Pair, Pair]) -> None:
     asked = _asked()
     steps = [
         asked[f"{TRANSCRIBE} a recording"]("tester"),
@@ -290,19 +291,61 @@ def test_failures_of_speech_are_said_the_same(
         post(SPEAK, {"chat": CHAT, "turn": 0, "stream": True}, "tester"),
         asked[f"{SAMPLE}?voice=bluetts:none"]("tester"),
     ]
+
+    def nothing(_voice: str, _text: str) -> tuple[bytes, int]:
+        return b"", RATE
+
+    def no_voice(_voice: str, _text: str) -> tuple[bytes, int]:
+        raise FileNotFoundError
+
+    def fails(_samples: object) -> str:
+        raise HearingError
+
     seen: list[list[int]] = []
-    for error in (SpeechBusyError, SpeechError, OSError):
+    for speaks in (nothing, no_voice):
+        for pair in pairs:
+            pair.voices.speak, pair.models.transcribe = speaks, fails
+        seen.append([_status(_alike(pairs, step, speaks)) for step in steps])
+    for pair in pairs:
+        pair.process.close()
+    seen.append([_status(_alike(pairs, step, "no process")) for step in steps])
+    assert seen == [[422, 503, 200, 404]] * 3
 
-        def fails(*_given: object, error: type[Exception] = error, **_more: object) -> bytes:
-            raise error
 
-        monkeypatch.setattr(Speech, "hear", fails)
-        monkeypatch.setattr(Speech, "say", fails)
-        monkeypatch.setattr(Speech, "say_pieces", fails)
-        monkeypatch.setattr(Speech, "preview_voice", fails)
-        those = steps[:1] if error is OSError else steps
-        seen.append([_status(_alike(pairs, step, error)) for step in those])
-    assert seen == [[429, 429, 200, 429], [422, 503, 200, 404], [500]]
+def test_a_second_recording_or_reply_waits_for_the_first(
+    pairs: tuple[Pair, Pair], slow: Slow
+) -> None:
+    began = list[str]()
+
+    def hears(_samples: object) -> str:
+        began.append("hears")
+        return slow() or "words"
+
+    def speaks(*_given: object) -> tuple[bytes, int]:
+        began.append("speaks")
+        return slow() or (LOUD, RATE)
+
+    for pair in pairs:
+        pair.models.transcribe, pair.voices.speak = hears, speaks
+    with ThreadPoolExecutor() as others:
+        for pair in pairs:
+            others.submit(_send, pair.side, _recording(pair.side, "tester"))
+            others.submit(_send, pair.side, _speak(pair.side))
+        assert wait_until(lambda: sorted(began) == ["hears"] * 2 + ["speaks"] * 2, 5)
+        assert _status(_alike(pairs, lambda side: _recording(side, "tester"), "hear")) == 429
+        assert _status(_alike(pairs, _speak, "whole")) == 429
+        said = _alike(pairs, lambda side: _speak(side, stream=True), "stream")
+        assert "Wait for your previous reply audio" in said
+        slow.let_go.set()
+
+
+def test_a_recording_that_cannot_be_kept_is_told_the_same(pairs: tuple[Pair, Pair]) -> None:
+    for pair in pairs:
+        folder = speech_folder(_root(pair.side))
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "pending").symlink_to(pair.side.site.root)
+    asked = _asked()[f"{TRANSCRIBE} a recording"]("tester")
+    assert _status(_alike(pairs, asked, "not kept")) == 500
 
 
 def _socket(pair: Pair, path: str, who: str = "tester") -> WebSocket:
@@ -497,17 +540,27 @@ def test_a_reply_is_spoken_once_and_kept_as_it_is_today(pairs: tuple[Pair, Pair]
     for pair in pairs:
         first = _events(_send(pair.side, _speak(pair.side, stream=True)))
         assert [event["type"] for event in first] == ["audio"] * 3 + ["done"]
-        assert len(pair.spoken) == 3
-        # The stand-in's sound cannot be joined, so only a reply that is asked for whole is kept.
+        assert [said for _, said in pair.spoken] == ["One thing.", "Another thing.", "A third."]
         whole = _send(pair.side, _speak(pair.side)).partition(b"\r\n\r\n")[2]
         (again, _) = _events(_send(pair.side, _speak(pair.side, stream=True)))
         assert again["whole"] is True
         assert base64.b64decode(str(again["data"])) == whole
-        assert len(pair.spoken) == 4
+        assert len(pair.spoken) == 3, "it is kept as it was spoken"
         files = [file for file in speech_folder(_root(pair.side)).rglob("*") if file.is_file()]
         kept.append([(f.name, f.read_bytes(), f.stat().st_mode & 0o777) for f in files])
     assert kept[1] == kept[0]
     assert [mode for _, _, mode in kept[1]] == [0o600]
+
+
+@pytest.mark.skipif(not Path("/usr/bin/ffmpeg").exists(), reason="ffmpeg makes the Opus")
+def test_a_reply_comes_as_opus_to_a_page_that_plays_that(pair: Pair) -> None:
+    for is_kept in (False, True):
+        asks = _speak(pair.side, 1, stream=True, audio="opus")
+        (sound, done) = _events(_send(pair.side, asks))
+        assert sound["mime"] == "audio/ogg; codecs=opus"
+        assert base64.b64decode(str(sound["data"]), validate=True).startswith(b"OggS")
+        assert sound.get("whole", False) is is_kept
+        assert done == {"type": "done"}
 
 
 def test_a_reply_is_heard_while_it_is_still_being_written(pairs: tuple[Pair, Pair]) -> None:
@@ -521,14 +574,16 @@ def test_a_reply_is_heard_while_it_is_still_being_written(pairs: tuple[Pair, Pai
             text: str,
             spoken: threading.Event = spoken,
             goes_on: threading.Event = goes_on,
-        ) -> bytes:
+        ) -> tuple[bytes, int]:
             if text != "One thing.":
                 goes_on.wait(20)
             spoken.set()
-            return b"RIFF" + text.encode()
+            return text.encode().ljust(20), RATE
 
-        pair.speech.speaker = speaker
-        written = StreamSpeaker(pair.speech, root, session, lambda: False, None)
+        pair.voices.speak = speaker
+        speech = pair.side.site.chat.speech
+        assert speech is not None
+        written = StreamSpeaker(speech, root, session, lambda: False, None)
         written.feed(SAID)
         written.finish_later(SAID)
         assert spoken.wait(5)
@@ -541,42 +596,38 @@ def test_a_reply_is_heard_while_it_is_still_being_written(pairs: tuple[Pair, Pai
             goes_on.set()
             while part := client.recv(1 << 16):
                 reply += part
-        said = [base64.b64decode(str(event.get("data", ""))) for event in _events(reply)]
-        assert said == [b"RIFFOne thing.", b"RIFFAnother thing.", b"RIFFA third.", b""]
-
-
-def _sound(*_given: object) -> bytes:
-    return wav_bytes(LOUD * 4, RATE)
-
-
-def _ends(work: object) -> NoReturn:
-    raise InterruptedError(work)
-
-
-# It does no work and ends whoever has got as far as giving it some.
-_IDLE = cast("Worker", SimpleNamespace(is_over=lambda: False, do=_ends))
+        said = [base64.b64decode(str(event.get("data", "")))[44:] for event in _events(reply)]
+        assert [words.decode().strip() for words in said] == [
+            *("One thing.", "Another thing.", "A third."),
+            "",
+        ]
+        assert len(pair.spoken) == 3, "it is spoken once"
 
 
 def _is_taken(pair: Pair, where: str) -> bool:
-    """Whether the account has no place now for more of the same."""
+    """Whether the account has no place now for more of the same. Asking leaves nothing behind."""
+
+    def fails(_samples: object) -> str:
+        raise HearingError
+
+    hears, speaks = pair.models.transcribe, pair.voices.speak
+    pair.models.transcribe, pair.voices.speak = fails, lambda *_given: (LOUD, RATE)
     try:
         if where == TRANSCRIBE:
-            pair.speech.hear(_root(pair.side), RECORDING, _IDLE)
-        else:
-            pair.speech.say(_root(pair.side), "", "Another text.", _IDLE)
-    except SpeechBusyError:
-        return True
-    except InterruptedError:
-        return False
-    pytest.fail("it was spoken before")
+            reply = _send(pair.side, _recording(pair.side, "tester"))
+        else:  # a computer of the account has the same place
+            bearer = f"Authorization: Bearer {pair.side.kept['tester computer']}\r\n"
+            reply = _send(pair.side, post(VOICE, {"text": "Hi."}, extra=bearer)(pair.side).encode())
+        return reply.startswith(b"HTTP/1.1 429 ")
+    finally:
+        pair.models.transcribe, pair.voices.speak = hears, speaks
 
 
 @pytest.mark.parametrize("where", ["stream", "whole", TRANSCRIBE])
 def test_a_page_that_leaves_while_a_model_hangs_gives_its_place_back(
-    pair: Pair, slow: Slow, monkeypatch: pytest.MonkeyPatch, where: str
+    pair: Pair, slow: Slow, where: str
 ) -> None:
-    monkeypatch.setattr(front_speech, "LEFT_S", 0.5)
-    pair.speech.speaker = lambda *_given: slow() or _sound()
+    pair.voices.speak = lambda *_given: slow() or (LOUD, RATE)
     pair.models.transcribe = lambda _samples: slow() or "private words"
     request = {
         "stream": lambda: _speak(pair.side, stream=True),
@@ -587,9 +638,10 @@ def test_a_page_that_leaves_while_a_model_hangs_gives_its_place_back(
         client.sendall(request)
         assert slow.began.wait(5)
         assert _is_taken(pair, where)
-    assert wait_until(lambda: not _is_taken(pair, where), 5), "nobody waits for it any more"
+    time.sleep(0.5)
+    assert _is_taken(pair, where), "nobody has more work going than places"
     slow.let_go.set()
-    pair.speech.speaker = _sound
+    assert wait_until(lambda: not _is_taken(pair, where), 5)
     answered: list[bytes] = []
 
     def is_answered() -> bool:
@@ -617,11 +669,11 @@ def test_who_is_signed_out_while_a_model_works_gets_nothing_of_it(pair: Pair, sl
 
 
 def test_a_reply_read_aloud_ends_when_its_reader_signs_out(pair: Pair) -> None:
-    def speaker(_voice: str, _text: str) -> bytes:
+    def speaker(_voice: str, _text: str) -> tuple[bytes, int]:
         time.sleep(0.7)
-        return _sound()
+        return LOUD * 4, RATE
 
-    pair.speech.speaker = speaker
+    pair.voices.speak = speaker
     text = " ".join(
         f"This is sentence number {n}, and it is long enough to be read on its own."
         for n in range(20)
@@ -671,7 +723,7 @@ def _ask(connection: H2Connection, client: socket.socket, origin: str, token: st
 def test_replies_nobody_reads_hold_few_places_and_little_memory(
     tmp_path: Path, pair: Pair, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pair.speech.speaker = lambda *_given: wav_bytes(os.urandom(1024) * (12 << 10), 24000)
+    pair.voices.speak = lambda *_given: (os.urandom(1024) * (12 << 10), 24000)
     assert _send(pair.side, _speak(pair.side)).startswith(b"HTTP/1.1 200 ")  # now it is kept
     started: list[front.FrontServer] = []
     serve = front.serve_https
@@ -691,7 +743,7 @@ def test_replies_nobody_reads_hold_few_places_and_little_memory(
         said += [_ask(connection, client, *page) for _ in range(12)]
         assert sorted(said) == ["200"] * 3 + ["503"] * 9
         grown = held_memory(started[0].pid) - before
-        assert grown < 12, f"{grown} MiB held for replies of 16 that nobody reads"
+        assert grown < 3 * 16 + 12, f"{grown} MiB held for three replies of 16 that nobody reads"
         for stream in range(1, 24, 2):  # the page lets go of them all
             with contextlib.suppress(StreamClosedError):
                 connection.reset_stream(stream)

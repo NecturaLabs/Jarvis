@@ -19,7 +19,7 @@ import time
 import weakref
 from typing import TYPE_CHECKING, Any, Final, NoReturn, override
 
-from jarvis import wording
+from jarvis import contract, wording
 from jarvis.config import SpotifyConfig
 from jarvis.operations import OperationError, Result, UncertainOutcomeError
 from jarvis.policy import Origin
@@ -51,7 +51,8 @@ WITHIN_S: Final = 180.0
 # How long a program that crashed may have had a read that Python then makes again with all of its
 # own time. After longer the read has failed.
 AGAIN_S: Final = 5.0
-SOUND_CHARS: Final = 1000  # far more than any name's: what a line to the program must have room for
+# Far more than any name's: what a line to the program must have room for.
+SOUND_CHARS: Final[int] = contract.LIMITS["names_heard"]["sounds"]
 _SESSIONS = itertools.count(1)
 _FAILURES: Final[dict[str, type[SpotifyError]]] = {
     "spotify": SpotifyError,

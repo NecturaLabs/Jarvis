@@ -307,15 +307,19 @@ class _Request:
         return sound or None
 
     def sound(self) -> bytes:
-        """Return all the sound the request sends; `ClosedError` when it stops coming.
+        """Return all the sound the request sends, at most `wire.MAX_SOUND`."""
+        return self.all(wire.MAX_SOUND)
+
+    def all(self, most: int) -> bytes:
+        """Return all the bytes the request sends; `ClosedError` when they stop coming.
 
         Raises:
-            _TooBigError: it is over `wire.MAX_SOUND`.
+            _TooBigError: they are more than `most`.
         """
         came = bytearray()
         while (more := self._soon()) is not None:
             came += more
-            if len(came) > wire.MAX_SOUND:
+            if len(came) > most:
                 raise _TooBigError
         return bytes(came)
 
@@ -392,6 +396,21 @@ def _speak(engine: SpeechEngine, request: _Request, message: Mapping[str, object
             request.reply(pcm, rate=rate)
 
 
+def _read(engine: SpeechEngine, request: _Request, message: Mapping[str, object]) -> None:
+    voice, fallback = wire.text_of(message, "voice"), wire.text_of(message, "fallback")
+    whole = message.get("whole") is True
+    try:
+        text = request.all(wire.MAX_WRITTEN).decode()
+    except UnicodeDecodeError as exc:
+        raise wire.GarbledError from exc
+    read = engine.read(text, voice, fallback=fallback, whole=whole, stopped=request.stopped)
+    for part in read:
+        if isinstance(part, int):
+            request.reply(said=part)
+        elif part[0]:
+            request.reply(part[0], rate=part[1])
+
+
 def _timed(engine: SpeechEngine, request: _Request, message: Mapping[str, object]) -> None:
     speed = _pace(message)
     for chunk in engine.timed(
@@ -407,6 +426,28 @@ def _symbols(
     engine: SpeechEngine, _: _Request, message: Mapping[str, object]
 ) -> Mapping[str, object]:
     return {"symbols": list(engine.symbols(wire.text_of(message, "voice"), _text(message)))}
+
+
+def _sounds(
+    engine: SpeechEngine, request: _Request, message: Mapping[str, object]
+) -> Mapping[str, object]:
+    names = message.get("names")
+    if not isinstance(names, list):
+        raise wire.GarbledError
+    names = cast("list[object]", names)
+    if len(names) > wire.MAX_NAMES:
+        raise _TooBigError
+    whole = [name for name in names if isinstance(name, str)]
+    if len(whole) < len(names):
+        raise wire.GarbledError
+    if any(len(name) > wire.NAME_CHARS for name in whole):
+        raise _TooBigError
+    sounds: list[str] = []
+    for sound in engine.sounds(whole):
+        sounds.append(sound)
+        if request.stopped():
+            raise StoppedError
+    return {"sounds": sounds}
 
 
 def _clean(engine: SpeechEngine, request: _Request, _: Mapping[str, object]) -> None:
@@ -463,8 +504,10 @@ type _Do = Callable[[SpeechEngine, _Request, Mapping[str, object]], Mapping[str,
 _DOES: dict[str, _Do] = {
     "load": _load,
     "speak": _speak,
+    "read": _read,
     "timed": _timed,
     "symbols": _symbols,
+    "sounds": _sounds,
     "clean": _clean,
     "hear": _hear,
     "listen": _listen,

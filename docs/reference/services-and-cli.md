@@ -151,7 +151,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `services.py`
 
-**Owns.** The Strata profile and the systemd user units, rendered and written: Strata's, the voice service's and, with `audio.speech_process`, the speech process's, which lives as long as the voice service or the web chat's unit does.
+**Owns.** The Strata profile and the systemd user units, rendered and written: Strata's, the voice service's and the speech process's, which lives as long as the voice service or the web chat's unit does.
 
 **Must not.** Write a value with a control character into a unit, or a relative program path.
 

@@ -31,6 +31,7 @@ from jarvis_host.audioerror import AudioProgramStoppedError
 from jarvis_host.cli import common, doctor
 from jarvis_host.cli.run import transcribers
 from jarvis_host.media import watch
+from jarvis_host.speechproc import remote
 from jarvis_host.speechproc.engine import SpeechEngine
 
 if TYPE_CHECKING:
@@ -817,7 +818,7 @@ def test_noise_is_turned_down_before_transcribing_only_when_wanted(
         "transcribe",
         lambda sound, *asked, **how: sounds.append(sound) or answer(sound, *asked, **how),
     )
-    monkeypatch.setattr("jarvis_host.audio.clean.for_hearing", lambda _dir: lambda sound: sound + 7)
+    monkeypatch.setattr(remote, "cleaner", lambda _client: lambda sound: sound + 7)
 
     request, _ = transcribers(config.Config(audio=_audio(clean_speech=wanted)), str)
 

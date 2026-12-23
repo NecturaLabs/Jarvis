@@ -1,9 +1,8 @@
 //! The voice of the terminal client, and what the page has of the same (`api::voice`): what is said
 //! over a WebSocket becomes words, a wake word is listened for, and a text is spoken.
 //!
-//! The models are in the Python server, or its speech process, and get the sound over a talk of
-//! their own (`link::Talk`). What a client says is read here: while a piece of its sound is worked
-//! on, the rest waits in its socket.
+//! The models are in a process of their own and get the sound over a talk (`speech::talk`). What a
+//! client says is read here: while a piece of its sound is worked on, the rest waits in its socket.
 
 use std::{
     sync::{Arc, PoisonError},
@@ -16,7 +15,6 @@ use jarvis_contracts::{Json, LIMITS};
 use serde_json::{Map, Value, json};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    runtime::Handle,
     sync::mpsc,
     task::spawn_blocking,
     time::{Instant, sleep_until, timeout, timeout_at},
@@ -26,9 +24,9 @@ use super::TEXTS;
 use crate::{
     api::{Answer, Api, Asked, Content, Halt, Pieces, SIGN_IN_FIRST, Said, files, places::Kind},
     door::Wanted,
-    link::{Question, Talk},
+    link::Talk,
     socket::{Gone, NO_TEXT, NORMAL, Socket},
-    store::{hex, sha256},
+    speech::{self, Ask, Asker},
     words::strip,
 };
 
@@ -58,6 +56,8 @@ pub(in crate::api) const ANSWER: Duration = seconds(OWN.at("answer_s"));
 /// How long a text may take to be spoken, and then to be sent.
 pub(in crate::api) const SPEAKING: Duration = seconds(LIMITS.at("speech").at("speaking_s"));
 pub(in crate::api) const SENDING: Duration = seconds(LIMITS.at("speech").at("sending_s"));
+/// How the model that finds speech is called.
+const FINDER: &str = "silero_vad.onnx";
 const SIGNED_OUT: &str = "signed out";
 const NO_ANSWER: &str = "stopped listening";
 /// How often the sign-in is checked again.
@@ -82,7 +82,12 @@ pub(in crate::api) fn silent() -> Said {
     Said::error(StatusCode::SERVICE_UNAVAILABLE, words)
 }
 
-/// What the Python server refused, if it did.
+/// What is said where there is no speech.
+fn no_speech() -> Said {
+    Said::error(StatusCode::NOT_FOUND, TEXTS.at("no_speech").words())
+}
+
+/// What was refused, if it was.
 pub(in crate::api) fn refused(answer: &Value) -> anyhow::Result<Option<Said>> {
     let Some(status) = answer.get("status").and_then(Value::as_u64) else {
         return Ok(None);
@@ -102,7 +107,7 @@ pub enum Pass {
 }
 
 /// With what a client finds speech by itself.
-pub(in crate::api) fn finds_speech() -> Value {
+pub fn finds_speech() -> Value {
     let at = |name| json!(LIMITS.at("speech_burst").at(name).number());
     Value::Object(
         FINDS_SPEECH
@@ -115,18 +120,18 @@ pub(in crate::api) fn finds_speech() -> Value {
 impl Api {
     /// Whether a wake word can be listened for here, and how the client finds speech.
     pub(super) fn wake_info(&self, asked: &Asked<'_>, _: &str) -> Answer {
-        let Ok(info) = self.ask(Question::WakeInfo) else {
-            return Ok(silent());
+        let said = match &self.speech {
+            None => no_speech(),
+            Some(speech) => Said::json(StatusCode::OK, &speech.wake_info()),
         };
-        let said = refused(&info)?.unwrap_or_else(|| Said::json(StatusCode::OK, &info));
         Ok(files::shown(asked, said))
     }
 
     /// The public model with which a client finds speech by itself.
-    pub(super) fn vad_model(&self, asked: &Asked<'_>, profile: &str) -> Answer {
-        let said = match self.speech_finder(asked.request, profile)? {
+    pub(super) fn vad_model(&self, asked: &Asked<'_>, _: &str) -> Answer {
+        let said = match self.speech_finder() {
             Ok(finder) => {
-                let name = files::attachment(&finder.name);
+                let name = files::attachment(FINDER);
                 let mut said = finder.said();
                 said.extra.insert(0, name);
                 said
@@ -137,61 +142,40 @@ impl Api {
     }
 
     /// The model itself, or what is said without it. It is kept here once it was read.
-    pub(in crate::api) fn speech_finder(
+    pub(in crate::api) fn speech_finder(&self) -> Result<Finder, Said> {
+        let speech = self.speech.as_deref().ok_or_else(no_speech)?;
+        let mut kept = self.finder.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(finder) = &*kept {
+            return Ok(finder.clone());
+        }
+        let none = || Said::error(StatusCode::NOT_FOUND, TEXTS.at("no_detector").words());
+        let (model, digest) = speech.finder().ok_or_else(none)?;
+        let finder = Finder {
+            digest,
+            model: model.into(),
+        };
+        *kept = Some(finder.clone());
+        Ok(finder)
+    }
+
+    /// Has the speech models do something for an account, for as long as the talk is kept.
+    pub(in crate::api) fn has_speech_do(
         &self,
         request: &str,
-        profile: &str,
-    ) -> anyhow::Result<Result<Finder, Said>> {
-        let kept = || self.finder.lock().unwrap_or_else(PoisonError::into_inner);
-        Handle::current().block_on(async {
-            let begins = async {
-                let mut talk = self
-                    .link
-                    .talk(Question::VadModel { request, profile })
-                    .await?;
-                let (about, _) = talk.answer().await?;
-                anyhow::Ok((talk, about))
-            };
-            let Ok(begun) = timeout(ANSWER, begins).await else {
-                return Ok(Err(silent()));
-            };
-            let (mut talk, about) = begun?;
-            if let Some(said) = refused(&about)? {
-                return Ok(Err(said));
-            }
-            let words = |name| about.get(name).and_then(Value::as_str).unwrap_or_default();
-            if let Some(kept) = kept()
-                .as_ref()
-                .filter(|kept| kept.digest == words("digest"))
-            {
-                return Ok(Ok(kept.clone()));
-            }
-            let size = about.get("size").and_then(Value::as_u64).unwrap_or(0);
-            let size = usize::try_from(size)?;
-            let mut whole = BytesMut::with_capacity(size);
-            while whole.len() < size {
-                let Ok(more) = timeout(ANSWER, talk.answer()).await else {
-                    return Ok(Err(silent()));
-                };
-                whole.extend_from_slice(&more?.1);
-            }
-            let finder = Finder {
-                kind: words("kind").to_owned(),
-                name: words("name").to_owned(),
-                digest: hex(&sha256(&whole)),
-                model: whole.freeze(),
-            };
-            *kept() = Some(finder.clone());
-            Ok(Ok(finder))
-        })
+        account: &str,
+        ask: Ask,
+    ) -> anyhow::Result<Talk> {
+        let asker = Asker {
+            request: request.to_owned(),
+            account: account.to_owned(),
+        };
+        speech::talk(self.speech.as_ref(), asker, ask)
     }
 }
 
 /// The public model that finds speech.
 #[derive(Clone)]
 pub struct Finder {
-    kind: String,
-    name: String,
     digest: String,
     model: Bytes,
 }
@@ -200,7 +184,7 @@ impl Finder {
     pub(in crate::api) fn said(self) -> Said {
         Said {
             status: StatusCode::OK,
-            kind: self.kind,
+            kind: "application/octet-stream".to_owned(),
             body: self.model.into(),
             extra: vec![
                 ("ETag", format!("\"{}\"", self.digest)),
@@ -324,12 +308,13 @@ impl Api {
     ) -> Answer {
         // What is not a plain object is for the Python server to refuse.
         let body: Map<String, Value> = serde_json::from_slice(body).map_err(|_| Halt::HandOn)?;
-        let Some(voice) = self.link.ask(Question::Voice).await else {
-            return Ok(silent());
-        };
-        let voice: Value = serde_json::from_slice(&voice).map_err(|_| Halt::HandOn)?;
-        if let Some(said) = refused(&voice)? {
-            return Ok(said);
+        if !self
+            .speech
+            .as_ref()
+            .is_some_and(|speech| speech.has_voice())
+        {
+            let words = TEXTS.at("no_voice").words();
+            return Ok(Said::error(StatusCode::NOT_FOUND, words));
         }
         let words = |name: &str| body.get(name).and_then(Value::as_str).unwrap_or_default();
         let text = words("text");
@@ -339,13 +324,11 @@ impl Api {
             return Ok(Said::error(StatusCode::BAD_REQUEST, &words));
         }
         let begins = async {
-            let speaks = Question::Speak {
-                request,
-                profile: account,
-                text: strip(text),
+            let speaks = Ask::Speak {
+                text: strip(text).to_owned(),
                 opus: words("format") == "opus",
             };
-            let mut talk = self.link.talk(speaks).await?;
+            let mut talk = self.has_speech_do(request, account, speaks)?;
             let (about, _) = talk.answer().await?;
             anyhow::Ok((talk, about))
         };
@@ -486,7 +469,7 @@ impl From<Gone> for Stop {
     }
 }
 
-/// The Python server ended the talk without a word: there is nothing to say.
+/// The talk ended without a word: there is nothing to say.
 impl From<anyhow::Error> for Stop {
     fn from(_: anyhow::Error) -> Self {
         Self::Gone
@@ -501,11 +484,7 @@ impl Speaker {
         query: &str,
     ) -> Result<Voice, Result<Said, Halt>> {
         let talk = if waits_for_its_name {
-            self.talk(Question::WakeEar {
-                request: &self.request,
-                profile: &self.account,
-            })
-            .await
+            self.talk(Ask::WakeEar).await
         } else {
             self.dictation(query == "request=1").await
         };
@@ -526,9 +505,7 @@ impl Speaker {
     }
 
     async fn dictation(&self, ends_by_itself: bool) -> anyhow::Result<Result<Talk, Said>> {
-        self.talk(Question::Dictation {
-            request: &self.request,
-            profile: &self.account,
+        self.talk(Ask::Dictation {
             ends_by_itself,
             // The page names the kept recording when it sends the request. A computer sends only the
             // words.
@@ -537,9 +514,9 @@ impl Speaker {
         .await
     }
 
-    async fn talk(&self, question: Question<'_>) -> anyhow::Result<Result<Talk, Said>> {
+    async fn talk(&self, ask: Ask) -> anyhow::Result<Result<Talk, Said>> {
         let begins = async {
-            let mut talk = self.api.link.talk(question).await?;
+            let mut talk = self.api.has_speech_do(&self.request, &self.account, ask)?;
             let (first, _) = talk.answer().await?;
             anyhow::Ok((talk, first))
         };

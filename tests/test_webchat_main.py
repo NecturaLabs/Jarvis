@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from jarvis import config
-from jarvis.config import AudioConfig, Config
+from jarvis.config import Config
 from jarvis.model import ModelError
 from jarvis.pictures import Picture
 from jarvis_host import hostprogram, services
@@ -268,21 +268,15 @@ class _Scope:
         monkeypatch.setattr(sandbox.subprocess, "Popen", start)
 
 
-def _speech(*, process: bool) -> Config:
-    return Config(audio=AudioConfig(speech_process=process))
-
-
 def test_the_server_wants_the_speech_process_for_as_long_as_it_runs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     scope = _Scope(monkeypatch)
-    with sandbox.speech_wanted(_speech(process=True)):
+    with sandbox.speech_wanted():
         (held,), (argv,) = scope.held, scope.asked
         assert f"Wants={services.SPEECH_UNIT}" in argv
         assert held.poll() is None
     assert held.poll() == 0
-    with sandbox.speech_wanted(_speech(process=False)):
-        assert len(scope.asked) == 1
 
 
 def test_the_server_goes_on_without_systemd(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -290,7 +284,7 @@ def test_the_server_goes_on_without_systemd(monkeypatch: pytest.MonkeyPatch) -> 
         raise FileNotFoundError
 
     monkeypatch.setattr(sandbox.subprocess, "Popen", missing)
-    with sandbox.speech_wanted(_speech(process=True)):
+    with sandbox.speech_wanted():
         pass
 
 
@@ -298,7 +292,7 @@ def test_a_started_server_asks_for_the_speech_process(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     alone = config.WebchatConfig(server="python")  # the server that is stood in for below
-    config.save(_speech(process=True).model_copy(update={"webchat": alone}))
+    config.save(Config(webchat=alone))
     scope = _Scope(monkeypatch)
     running: list[bool] = []
     monkeypatch.setattr(entry.services, "read_key", lambda _: "test")

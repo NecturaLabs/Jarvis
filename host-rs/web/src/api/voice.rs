@@ -33,8 +33,9 @@ use super::{
 };
 use crate::{
     door::{Call, Wanted},
-    link::{Question, Talk},
+    link::Talk,
     query::Query,
+    speech::Ask,
     store::{access::Identity, chats::Which, hashed},
 };
 
@@ -109,24 +110,17 @@ fn which(body: &Map<String, Value>) -> Option<(&str, Which)> {
 
 impl Api {
     pub(super) fn wake(&self, _: &Asked<'_>, _: &Identity) -> Answer {
-        let Ok(info) = self.ask(Question::WakeInfo) else {
-            return Ok(silent());
-        };
-        let info = match refused(&info)? {
-            Some(_) => json!({"available": false, "phrases": [], "vad": finds_speech()}),
-            None => info,
+        let info = match &self.speech {
+            None => json!({"available": false, "phrases": [], "vad": finds_speech()}),
+            Some(speech) => speech.wake_info(),
         };
         Ok(Said::json(StatusCode::OK, &info))
     }
 
-    pub(super) fn vad(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
-        Ok(match self.speech_finder(asked.request, &user.profile) {
-            Ok(Ok(finder)) => finder.said(),
-            Ok(Err(said)) if said.status == StatusCode::NOT_FOUND => {
-                no(StatusCode::NOT_FOUND, "no_detector")
-            }
-            Ok(Err(said)) => said,
-            Err(_) => silent(),
+    pub(super) fn vad(&self, _: &Asked<'_>, _: &Identity) -> Answer {
+        Ok(match self.speech_finder() {
+            Ok(finder) => finder.said(),
+            Err(_) => no(StatusCode::NOT_FOUND, "no_detector"),
         })
     }
 
@@ -141,10 +135,7 @@ impl Api {
         if let Some(refused) = self.refusal(&user)? {
             return Ok(refused);
         }
-        let Ok(info) = self.ask(Question::WakeInfo) else {
-            return Ok(silent());
-        };
-        if refused(&info)?.is_some() {
+        if self.speech.is_none() {
             return Ok(no(StatusCode::NOT_FOUND, "none"));
         }
         let is_wake = asked.wanted.path == WAKE_LISTEN;
@@ -209,10 +200,7 @@ impl Api {
         if let Some(refused) = self.refusal(&user)? {
             return Err(turned(refused, account));
         }
-        let Ok(info) = self.ask(Question::WakeInfo) else {
-            return Err(turned(silent(), account));
-        };
-        if refused(&info)?.is_some() {
+        if self.speech.is_none() {
             return Err(turned(no(StatusCode::NOT_FOUND, "none"), account));
         }
         if call.kind != "audio/wav" || !(1..=LARGEST).contains(&length) {
@@ -270,11 +258,7 @@ impl Api {
 
     async fn transcribed(self: &Arc<Self>, who: &Listener<'_>, body: Bytes) -> Answer {
         let work = async {
-            let hears = Question::Hear {
-                request: who.request,
-                profile: &who.account,
-            };
-            let mut talk = self.link.talk(hears).await?;
+            let mut talk = self.has_speech_do(who.request, &who.account, Ask::Hear)?;
             // Without speech it says so and reads nothing.
             let _ = talk.give(&body).await;
             drop(body);
@@ -295,24 +279,15 @@ impl Api {
     async fn sample(self: &Arc<Self>, who: &Listener<'_>, query: &str, turn: Turn) -> Answer {
         let query = Query::read(query, 4);
         let Some(voice) = query.as_ref().and_then(|query| query.only("voice")) else {
-            let Some(info) = self.link.ask(Question::WakeInfo).await else {
-                return Ok(silent());
-            };
-            let info = serde_json::from_slice(&info).map_err(anyhow::Error::from)?;
-            return Ok(match refused(&info)? {
-                Some(_) => no(StatusCode::NOT_FOUND, "no_samples"),
-                None => no(StatusCode::BAD_REQUEST, "choose"),
+            return Ok(match self.speech {
+                None => no(StatusCode::NOT_FOUND, "no_samples"),
+                Some(_) => no(StatusCode::BAD_REQUEST, "choose"),
             });
         };
         let begins = async {
-            let mut talk = self
-                .link
-                .talk(Question::Sample {
-                    request: who.request,
-                    profile: &who.account,
-                    voice,
-                })
-                .await?;
+            let voice = voice.to_owned();
+            let sample = Ask::Sample { voice };
+            let mut talk = self.has_speech_do(who.request, &who.account, sample)?;
             let (about, _) = talk.answer().await?;
             anyhow::Ok((talk, about))
         };
@@ -360,16 +335,12 @@ impl Api {
         let streams = body.get("stream") == Some(&true.into());
         let format = body.get("audio").map_or(Some("wav"), Value::as_str);
         let opens = async {
-            let mut talk = self
-                .link
-                .talk(Question::Reply {
-                    request: who.request,
-                    profile: &who.account,
-                    session: &session,
-                    streams,
-                    opus: format == Some("opus"),
-                })
-                .await?;
+            let reply = Ask::Reply {
+                session,
+                streams,
+                opus: format == Some("opus"),
+            };
+            let mut talk = self.has_speech_do(who.request, &who.account, reply)?;
             let (ready, _) = talk.answer().await?;
             anyhow::Ok((talk, ready))
         };

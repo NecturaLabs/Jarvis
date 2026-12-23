@@ -91,13 +91,18 @@ impl Api {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let fresh = kept.take().filter(|(at, _)| at.elapsed() < FRESH);
-        let speech = self.ask(Question::Speech {
-            hears: fresh.is_none(),
+        let can = self.ask(Question::Abilities {
+            profile: None,
+            opens: false,
         })?;
+        let speech = self.speech.as_deref();
+        let asks = Handle::current();
         let (at, elsewhere) = fresh.unwrap_or_else(|| {
             let elsewhere = Elsewhere {
                 search: about.searches(),
-                hearing: speech["hearing"].clone(),
+                hearing: speech.map_or(Value::Null, |speech| {
+                    state(asks.block_on(speech.hears())).into()
+                }),
             };
             (Instant::now(), elsewhere)
         });
@@ -109,11 +114,11 @@ impl Api {
         if let Some(search) = elsewhere.search {
             services.push(("search", search.into()));
         }
-        let has_speech = speech["there"] == true;
-        if has_speech {
+        if let Some(speech) = speech {
             services.push(("hearing", elsewhere.hearing));
-            services.push(("voice", state(speech["speaks"] == true).into()));
-            services.push(("wake", state(speech["wakes"] == true).into()));
+            let speaks = asks.block_on(speech.can_speak());
+            services.push(("voice", state(speaks).into()));
+            services.push(("wake", state(speech.can_wake()).into()));
         }
         let services: Vec<_> = services
             .into_iter()
@@ -126,8 +131,8 @@ impl Api {
                 "services": services,
                 "recorded": {
                     "transcripts": true,
-                    "speech": has_speech,
-                    "images": speech["pictures"],
+                    "speech": speech.is_some(),
+                    "images": can["vision"],
                 },
                 "hardware": about.hardware.now(),
                 "terms": self.consent.version,

@@ -839,16 +839,23 @@ def test_few_large_bodies_are_held_at_once(tmp_path: Path) -> None:
 def streams(side: Side, tls: Path) -> Generator[tuple[H2Connection, ssl.SSLSocket, int]]:
     """Serve what `side` keeps over HTTPS, and connect to it with HTTP/2."""
     cert, key = ensure_self_signed_cert(tls)
-    context = ssl.create_default_context(cafile=str(cert))
-    context.set_alpn_protocols(["h2"])
     with front.serve_https(program(), 0, replace(side.site, origin=""), cert, key) as running:
         threading.Thread(target=running.serve_forever, daemon=True).start()
-        raw = socket.create_connection(("127.0.0.1", running.port), timeout=8)
-        with context.wrap_socket(raw, server_hostname="127.0.0.1") as client:
-            connection = H2Connection(H2Configuration(client_side=True))
-            connection.initiate_connection()
+        with another(tls, running.port) as (connection, client):
             yield connection, client, running.port
         running.shutdown()
+
+
+@contextlib.contextmanager
+def another(tls: Path, port: int) -> Generator[tuple[H2Connection, ssl.SSLSocket]]:
+    """Connect once more to the server on `port` whose certificate is in `tls`."""
+    context = ssl.create_default_context(cafile=str(ensure_self_signed_cert(tls)[0]))
+    context.set_alpn_protocols(["h2"])
+    raw = socket.create_connection(("127.0.0.1", port), timeout=8)
+    with context.wrap_socket(raw, server_hostname="127.0.0.1") as client:
+        connection = H2Connection(H2Configuration(client_side=True))
+        connection.initiate_connection()
+        yield connection, client
 
 
 def _call_head(side: Side, port: int, size: int) -> list[tuple[str, str]]:

@@ -39,15 +39,18 @@ use tokio::{
     time::timeout,
 };
 
+pub use jarvis_speech::Talk;
+
 use crate::{
     api::{Checked, Settled, gateway::research, sites, spotify},
     shown::Told,
+    speech,
     store::{settings::Choices, usage::Limits},
     words::Written,
 };
 
 /// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
-pub const PROTOCOL: u32 = 18;
+pub const PROTOCOL: u32 = 20;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
@@ -122,6 +125,8 @@ pub struct Accounts {
     pub spotify: Option<spotify::Told>,
     /// The owner's setting leaves Spotify to the Python server.
     pub spotify_in_python: bool,
+    /// Without it nothing is spoken or heard here.
+    pub speech: Option<speech::Told>,
 }
 
 /// A provider people sign in with. It has no `Debug`, which would show the secret.
@@ -166,8 +171,6 @@ pub enum Question<'a> {
         profile: Option<&'a str>,
         opens: bool,
     },
-    /// How names sound, as phonemes.
-    Sounds { names: &'a [String] },
     /// Restores a chat's transcript for its next request, which the log tells of `request`.
     Thaw {
         request: &'a str,
@@ -190,51 +193,13 @@ pub enum Question<'a> {
     LargeDownload { profile: &'a str },
     /// A piece of a request's work: asked with a socket, which `runs::turn` explains.
     Work,
-    /// Whether a wake word can be listened for, and how the client finds speech.
-    WakeInfo,
-    /// Why nothing can be spoken here, or nothing.
-    Voice,
-    /// Whether there is speech here and works now, and whether the model takes pictures. `hears` asks
-    /// for the word of a speech server, too.
-    Speech { hears: bool },
-    /// The model that finds speech, asked with a socket as all but the last below are (`Link::talk`).
-    VadModel { request: &'a str, profile: &'a str },
-    /// A text spoken in the voice the account chose.
-    Speak {
-        request: &'a str,
+    /// A reply that is spoken while it is written: its text comes over the talk (`Link::talk`), then the
+    /// Python server sends each piece as it `streams`, or only says when that is over.
+    Spoken {
         profile: &'a str,
-        text: &'a str,
-        opus: bool,
-    },
-    /// The words of a recording, which comes over the talk and is kept until its request is sent.
-    Hear { request: &'a str, profile: &'a str },
-    /// A few words in one of the owner's own voices.
-    Sample {
-        request: &'a str,
-        profile: &'a str,
-        voice: &'a str,
-    },
-    /// A saved reply read aloud, whose text comes over the talk.
-    Reply {
-        request: &'a str,
-        profile: &'a str,
-        /// The transcript of its chat, beside which the recording is kept.
         session: &'a str,
-        /// It comes as the page's events, and not as one recording.
         streams: bool,
-        opus: bool,
     },
-    /// The one dictation of an account.
-    Dictation {
-        request: &'a str,
-        profile: &'a str,
-        /// It is over when its speaker stops.
-        ends_by_itself: bool,
-        /// The recording is kept until its request is sent.
-        keeps: bool,
-    },
-    /// What listens for the wake word for an account.
-    WakeEar { request: &'a str, profile: &'a str },
 }
 
 #[derive(Serialize)]

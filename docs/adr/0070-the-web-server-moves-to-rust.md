@@ -411,6 +411,22 @@ the program that passes the request on to Python. The program was built without 
 | The wake words | 0.6 and 1.1 ms | 0.4 and 0.3 ms |
 | The model that finds speech | 1.0 and 1.4 ms | 0.7 and 0.6 ms |
 
+## Amendment (2026-12-23): the program asks the speech service itself
+
+The program no longer asks the Python server for speech. It says hello to `speech.sock` as `web`
+([ADR 0069](0069-one-speech-process.md)) with the crate `host-rs/speech`, and does what `webchat/front_speech.py` did
+(`host-rs/web/src/speech/`). That module is gone.
+
+- **In the first message** of the Python server are the socket's path, the folder of the models and the `[audio]` table.
+- **An account's places are the program's:** one spoken reply, recording and dictation each, one wait for the wake word, and
+  eight dictations and sixteen waits over all accounts. A place is free when the service says that the work ended. Work
+  that does not end within 30 seconds after its client left is left behind as before, four of a kind at most.
+- **The files are written by the program:** a recording that waits for its request, and a reply that was read
+  aloud. It holds each folder open and follows no link. FFmpeg gets open files, never a name.
+- **A reply that is spoken while it is written** is still Python's, as the turn is. The program asks it for that alone
+  (`spoken`, `webchat/front_reply.py`), and has the service speak every other one.
+- **The page and the terminal client hear the same words** when the service is not there, is busy or fails.
+
 ## Related
 
 - [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md): the client carries no host code

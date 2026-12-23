@@ -7,6 +7,7 @@ use std::{
     net::{SocketAddr, TcpStream, ToSocketAddrs as _},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -370,18 +371,28 @@ fn healthy(host: &str) -> io::Result<bool> {
     Ok(is_http && words.next() == Some("200"))
 }
 
-/// The speech process, which runs while the voice service or the web server does. `asks` is whether
-/// it is spoken to: it is there only beside a running voice service.
+/// The speech process, which runs while the voice service or the web chat does. It is spoken to only
+/// beside one of them.
 pub fn speech_process(known: &Known, no_service: bool) -> Part {
-    let audio = &known.values["audio"];
-    if audio["speech_process"] != true {
+    if known.values["strata"]["mode"] == "backend" {
         return Part::default();
     }
     let unit = jarvis_services::units::SPEECH;
     let file = format!("{}/{unit}", known.place.unit_folder());
     let there = Path::new(&file).is_file();
     let mut part = Part::from(Check::of(there, "speech_unit", "setup", &[("path", &file)]));
-    if !no_service && known.unit(jarvis_services::units::JARVIS) == "active" {
+    let is_used = || {
+        let users = [
+            jarvis_services::units::JARVIS,
+            jarvis_services::units::WEBCHAT,
+        ];
+        // Both at once: a systemd that hangs costs its limit once.
+        thread::scope(|all| {
+            let asked = users.map(|user| all.spawn(move || known.unit(user) == "active"));
+            asked.into_iter().any(|asked| asked.join().unwrap_or(false))
+        })
+    };
+    if !no_service && is_used() {
         let answers = says_hello(known).unwrap_or(false);
         let about = [("unit", unit)];
         let check = Check::of(answers, "speech_process", "speech_process_fix", &about);

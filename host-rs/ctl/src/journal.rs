@@ -44,15 +44,12 @@ logs::pattern!(
 /// Shows the services' journals until Ctrl+C. `None` for Python: it knows what to say about the
 /// settings, or without a journal.
 pub fn follow(settings: &Map<String, Value>) -> Option<Box<dyn FnOnce() -> ExitCode>> {
-    let mut units = match settings["strata"]["mode"].as_str()? {
-        "local" => vec![JARVIS, STRATA],
-        "remote" => vec![JARVIS],
+    let units = match settings["strata"]["mode"].as_str()? {
+        "local" => vec![JARVIS, STRATA, SPEECH],
+        "remote" => vec![JARVIS, SPEECH],
         "backend" => vec![STRATA],
         _ => return None,
     };
-    if settings["audio"]["speech_process"] == true {
-        units.push(SPEECH);
-    }
     let mut journal = Command::new("journalctl")
         .arg("--user")
         .args(units.iter().flat_map(|unit| ["-u", unit]))

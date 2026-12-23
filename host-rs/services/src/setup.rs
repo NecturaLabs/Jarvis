@@ -417,16 +417,7 @@ impl Setup<'_> {
         units::strata_unit(&served, place)?;
         units::jarvis_unit(place, false, 0)?;
         units::speech_unit(place)?;
-        units::require_ours(place, &[STRATA, JARVIS])?;
-        self.own_speech(plan)
-    }
-
-    /// Refuses when the unit of the process that speaks is wanted and somebody else wrote one.
-    fn own_speech(&self, plan: &Plan<'_>) -> Result<(), Refused> {
-        match plan.is_on("audio", "speech_process") {
-            true => units::require_ours(self.place, &[SPEECH]),
-            false => Ok(()),
-        }
+        units::require_ours(place, &[STRATA, JARVIS, SPEECH])
     }
 
     /// Writes the profile of the mode Jarvis is in. What the other mode's learned experts start
@@ -458,8 +449,7 @@ impl Setup<'_> {
         if !self.is_private(&strata.far_host()) {
             return Err(refused("far_not_private"));
         }
-        units::require_ours(place, &[JARVIS])?;
-        self.own_speech(plan)?;
+        units::require_ours(place, &[JARVIS, SPEECH])?;
         // Another server always needs its key again. A setup of the same one keeps the key.
         let new_key = match plan.asked.remote {
             Some(_) => Some(self.asked_key()?),
@@ -531,6 +521,7 @@ impl Setup<'_> {
             place.save(&plan.changes)?;
             (profile, unit)
         };
+        let (_, failed) = self.speech_unit(plan)?;
         self.record(plan, &[STRATA])?;
         self.talk.say_of("config", &place.settings_file());
         self.talk.say_of("strata profile", &profile);
@@ -544,7 +535,10 @@ impl Setup<'_> {
         };
         self.talk.line(&said(on_the_client, &[]));
         self.talk.line(&command);
-        Ok(self.start_anew(STRATA, &[STRATA], plan.asked.enable))
+        match self.start_anew(STRATA, &[STRATA], plan.asked.enable) {
+            0 => Ok(failed),
+            code => Ok(code),
+        }
     }
 
     fn make_workspace(&mut self, plan: &Plan<'_>) {
@@ -558,13 +552,13 @@ impl Setup<'_> {
         }
     }
 
-    /// Writes the unit of the process that speaks when the settings want one, and takes it away
-    /// otherwise. Returns its file if it is wanted, and 1 when systemd did not do its part. A unit
+    /// Writes the unit of the process that speaks, and takes it away where only the model is served.
+    /// Returns its file if it is wanted, and 1 when systemd did not do its part. A unit
     /// that could not be stopped keeps its file and its place in the record, and one that somebody
     /// else wrote is left alone.
     fn speech_unit(&mut self, plan: &Plan<'_>) -> Result<(Option<String>, i32), Stop> {
         let place = self.place;
-        if plan.is_on("audio", "speech_process") {
+        if plan.strata(Mode::Normal).mode != Role::Backend {
             let text = units::speech_unit(place)?;
             let path = units::write(place, &[(SPEECH, text)])?.concat();
             // This starts nothing: the voice service and Jarvis Web bring it up.
