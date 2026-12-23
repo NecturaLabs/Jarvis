@@ -215,9 +215,9 @@ pub(crate) async fn start(commands: &Commands, new: New, stop: &Stop) -> Result<
     // A call that is given up while it waits leaves nothing that nobody was told of.
     let leash = Leash(job.stop.clone());
     let running = commands.clone();
-    let (stop, kept) = (job.stop.clone(), job.clone());
+    let (own, kept) = (job.stop.clone(), job.clone());
     tokio::spawn(async move {
-        let ended = match running.run(new.job, stop).await {
+        let ended = match running.run(new.job, own).await {
             Ok(ran) => Over::Ended(ran.status),
             Err(No::Said(text)) => Over::NotStarted(text),
             Err(No::Stopped { ended }) => Over::Stopped { ended },
@@ -228,13 +228,17 @@ pub(crate) async fn start(commands: &Commands, new: New, stop: &Stop) -> Result<
     });
     let deadline = Instant::now() + Duration::from_secs_f64(CODING.background.settle_s);
     let mut listens = BTreeSet::new();
-    while listens.is_empty() && !job.is_over() && Instant::now() < deadline {
+    while listens.is_empty() && !job.is_over() && !stop.is_set() && Instant::now() < deadline {
         listens = job.listens(commands).await;
         if listens.is_empty() {
             let _ = timeout(LOOK, job.end()).await;
         }
     }
-    let over = if job.is_over() || job.why.get().is_some() {
+    // The user has given it up, and may not hear of a command that goes on.
+    if stop.is_set() {
+        job.stop.set();
+    }
+    let over = if job.is_over() || job.stop.is_set() {
         Some(job.end().await)
     } else {
         None

@@ -248,6 +248,16 @@ fn servers(listen: &[&str]) -> (Arc<Servers>, Commands) {
 }
 
 async fn start(commands: &Commands, home: &Home, id: &str, whose: &str) -> Value {
+    let said = start_until(commands, home, (id, whose), Stop::default()).await;
+    said["done"].clone()
+}
+
+async fn start_until(
+    commands: &Commands,
+    home: &Home,
+    (id, whose): (&str, &str),
+    stop: Stop,
+) -> Value {
     let args = json!({
         "command": "serve it",
         "folder": home.project(),
@@ -256,8 +266,8 @@ async fn start(commands: &Commands, home: &Home, id: &str, whose: &str) -> Value
         "id": id,
         "whose": whose,
     });
-    let said = commands.call("start_command", args, home.setting(), Stop::default());
-    said.await.unwrap()["done"].clone()
+    let said = commands.call("start_command", args, home.setting(), stop);
+    said.await.unwrap()
 }
 
 async fn stop(commands: &Commands, id: &str, whose: &str) -> Value {
@@ -321,6 +331,26 @@ async fn a_server_that_listens_for_more_than_this_pc_is_ended() {
     assert!(text.contains("beyond this PC (0.0.0.0, ::), so"), "{text}");
     assert_eq!(done["ok"], false);
     assert_eq!(servers.running.load(Ordering::SeqCst), 0);
+}
+
+/// It was said to run, seconds after the user had stopped it.
+#[tokio::test]
+async fn a_server_that_is_stopped_while_it_starts_ends_and_is_not_said_to_run() {
+    let home = Home::new();
+    let (silent, commands) = servers(&[]);
+    let stop = Stop::default();
+    let later = async {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(silent.running.load(Ordering::SeqCst), 1);
+        stop.set();
+    };
+    let started = start_until(&commands, &home, ("a", "me"), stop.clone());
+    let both = async { tokio::join!(started, later).0 };
+
+    let said = tokio::time::timeout(Duration::from_secs(4), both).await;
+
+    assert_eq!(said.unwrap(), json!({"stopped": true, "ended": true}));
+    assert_eq!(silent.running.load(Ordering::SeqCst), 0);
 }
 
 /// Nobody was told of the one, and the other would outlive the program.

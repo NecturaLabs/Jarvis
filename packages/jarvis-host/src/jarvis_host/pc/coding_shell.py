@@ -50,7 +50,9 @@ from jarvis.operations import (
     Operation,
     OperationError,
     OperationRefusedError,
+    OperationStoppedError,
     Result,
+    UncertainOutcomeError,
     current_request,
     cut_inert,
 )
@@ -65,6 +67,7 @@ from jarvis_host.pc.shell import (
     MAX_COMMAND,
     PATH,
     SETPRIV,
+    STOPPED,
     SYSTEMD_RUN,
     OpenRunner,
     cut_short,
@@ -405,6 +408,8 @@ class CodingShell:
 
         Raises:
             OperationError: the command could not be started.
+            OperationStoppedError: the request was stopped before that was known, and it with it.
+            UncertainOutcomeError: the same, but its scope was not seen to be gone.
         """
         running = self.background.running()
         if len(running) >= self._config.max_background:
@@ -425,7 +430,12 @@ class CodingShell:
             log.warning("the background command could not be started: %s", exc)
             raise OperationError(NOT_STARTED) from exc
         job = self.background.start(process, unit, command, folder, port)
-        self.background.settle(job)
+        request = current_request()
+        cancelled = request.cancelled if request is not None else lambda: False
+        if self.background.settle(job, stopped=cancelled):
+            if job.left:
+                raise UncertainOutcomeError(_ENDS["left"])
+            raise OperationStoppedError(STOPPED)
         output = cut_inert(self.background.output(job), self._max_chars // 2)
         if job.ended:
             head = wording.line(wording.FAILED, _KEPT["failed"].format(why=job.ended))

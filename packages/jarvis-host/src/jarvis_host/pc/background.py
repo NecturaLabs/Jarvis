@@ -161,17 +161,27 @@ class Background:
         ).start()
         return job
 
-    def settle(self, job: Job, wait_s: float = START_WAIT_S) -> None:
-        """Wait until `job` listens on a port, ends, or `wait_s` passes."""
+    def settle(
+        self,
+        job: Job,
+        wait_s: float = START_WAIT_S,
+        *,
+        stopped: Callable[[], bool] = lambda: False,
+    ) -> bool:
+        """Wait until `job` listens on a port, ends, or `wait_s` passes; end it once `stopped`.
+
+        Return whether it was ended for that: nobody would be told that it goes on.
+        """
         deadline = self._clock() + wait_s
-        while self._clock() < deadline and not job.ended:
+        while self._clock() < deadline and not job.ended and not stopped():
             if job.process is not None and job.process.poll() is not None:
                 self._ended(job, _FACTS["ended"].format(status=job.process.returncode))
-                return
+                break
             if self._safe_listeners(job):
                 self._end_if_wide(job)
-                return
+                break
             time.sleep(0.2)
+        return stopped() and self.stop(job.id) is not None
 
     def ports(self, job: Job) -> list[int]:
         """Return the ports `job` listens on now, on this PC only."""

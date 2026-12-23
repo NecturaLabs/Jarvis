@@ -18,6 +18,7 @@ from jarvis.operations import (
     REMEMBERED_PRIVATE,
     OperationError,
     OperationRefusedError,
+    OperationStoppedError,
     Result,
     request_scope,
 )
@@ -693,6 +694,25 @@ def test_a_background_command_keeps_running_and_gives_the_owner_its_link(home: P
     assert argv[argv.index("HOST") + 1] == "127.0.0.1"
     assert "RuntimeMaxSec=14400" in argv
     assert scopes.ended == []
+
+
+def test_a_background_command_stopped_while_it_starts_ends_and_is_not_said_to_run(
+    home: Path,
+) -> None:
+    # The security review (2026-12-23): it was said to run 8 s after the owner had stopped it.
+    scopes = FakeScopes(listening=set())
+    shell, started = _background_shell(home, scopes)
+    op = shell.operations()[0]
+    looks = iter([False, False])
+    args = {"command": "x", "folder": str(home / "Projects" / "game"), "background": True}
+
+    with request_scope(foreign=False, words="serve it", cancelled=lambda: next(looks, True)):
+        assert op.prepare is not None
+        with pytest.raises(OperationStoppedError):
+            op.run(op.prepare(args))
+
+    assert len(started) == len(scopes.ended) == 1
+    assert shell.background.running() == []
 
 
 def test_a_background_command_listening_beyond_the_pc_is_ended_by_its_scope(home: Path) -> None:

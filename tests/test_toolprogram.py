@@ -17,7 +17,12 @@ from scripted_program import VERSION, scripts
 
 from jarvis import logfiles, logline
 from jarvis.config import Config, ToolsConfig, WeatherConfig
-from jarvis.operations import OperationError, OperationRefusedError, request_scope
+from jarvis.operations import (
+    OperationError,
+    OperationRefusedError,
+    OperationStoppedError,
+    request_scope,
+)
 from jarvis.web.page import READ_LIMIT_S, REFUSED_EARLIER, PageError, PageReader
 from jarvis_host import hostprogram, toolprogram
 from jarvis_host.cli import doctor
@@ -287,6 +292,25 @@ def test_a_program_that_stopped_reading_blocks_no_call(
         assert script.link.call("x", {"a": text}, session="s", within=5.0) is None
 
     assert script.starts == 2  # each time a new one
+
+
+def test_a_call_that_only_reads_is_left_when_it_is_stopped_and_the_program_goes_on(
+    program: Make,
+) -> None:
+    script = program("""
+        hear()
+        hear()  # that nobody waits for it
+        answer(hear(), ok=True)
+        while True: hear()
+    """)
+    began = time.monotonic()
+
+    with pytest.raises(OperationStoppedError):
+        script.link.call("x", {}, session="s", within=60.0, stopped=lambda: True, only_reads=True)
+
+    assert time.monotonic() - began < 5
+    assert _ask(script.link) == {"ok": True}
+    assert script.starts == 1
 
 
 def test_closing_leaves_no_program_behind(

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
 
 from jarvis import contract, wording
-from jarvis.operations import Result
+from jarvis.operations import Result, current_request
 from jarvis.policy import Origin
 from jarvis_host.pc import shell
 from jarvis_host.pc.background import START_WAIT_S
@@ -72,11 +72,21 @@ class RustCodingShell(CodingShell):
         # What the program was asked to keep running, by id: the scope and the command.
         self._kept: dict[str, tuple[str, str]] = {}
 
-    def _ask(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
-        """Return what the program says, nothing when it is not there, ended or hung."""
+    def _ask(self, name: str, args: dict[str, Any], *, only_reads: bool = False) -> dict[str, Any]:
+        """Return what the program says, nothing when it is not there, ended or hung.
+
+        A call that `only_reads` is left when the request is stopped (`ToolProgram.call`).
+        """
+        request = current_request()
         try:
             said = self._program.call(
-                name, args, session=SESSION, within=ENDING_S, setting=self._setting
+                name,
+                args,
+                session=SESSION,
+                within=ENDING_S,
+                setting=self._setting,
+                stopped=request.cancelled if only_reads and request is not None else None,
+                only_reads=only_reads,
             )
         except TimeoutError:
             return {}
@@ -84,7 +94,7 @@ class RustCodingShell(CodingShell):
 
     @override
     def folder(self, raw: str) -> Path:
-        said = self._ask("bind_project", {"folder": raw})
+        said = self._ask("bind_project", {"folder": raw}, only_reads=True)
         match said:
             case {"failed": failed} if has(failed, FAILED):
                 raise not_run(failed)
