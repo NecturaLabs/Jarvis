@@ -28,6 +28,7 @@ from jarvis_host import (
 from jarvis_host import paths as host_paths
 from jarvis_host.cli import doctor as cli_doctor
 from jarvis_host.cli import entry as cli_entry
+from jarvis_host.cli import setup as cli_setup
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -479,6 +480,7 @@ def test_an_update_writes_the_migrated_config_only_once_it_is_ready(
     monkeypatch.setattr(cli_doctor, "essential_checks", no_checks)
     monkeypatch.setattr(cli_doctor, "write_mode_profiles", no_profiles)
     monkeypatch.setattr(services, "write_units", no_units)
+    monkeypatch.setattr(cli_setup, "systemctl", lambda *_: 0)
 
     assert cli.finish_update() == 0
 
@@ -1811,11 +1813,47 @@ def test_the_health_check_fails_without_the_programs(
     monkeypatch.setattr(update, "finish_host_programs", finish)
     monkeypatch.setattr(cli_doctor, "essential_checks", no_checks)
     monkeypatch.setattr(cli_doctor, "_write_service_files", nothing)
+    monkeypatch.setattr(cli_setup, "systemctl", lambda *_: 0)
     monkeypatch.setattr(enginelink, "problem", lambda _path: "")
     monkeypatch.setattr(sys, "argv", ["-c", "health"])
     monkeypatch.chdir(tmp_path)
     assert cli.finish_update() == int(not there)
     assert asked == [(tmp_path, True)]
+
+
+@pytest.mark.parametrize(
+    ("mode", "refuses", "code"),
+    [("local", False, 0), ("local", True, 1), ("remote", False, 0), ("backend", True, 0)],
+)
+def test_an_updated_jarvis_has_its_speech_process_wanted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, mode: str, refuses: bool, code: int
+) -> None:
+    """The unit is written and enabled by the new version, so an older one's update does it, too."""
+    strata = {"mode": mode} | ({"url": "http://127.0.0.1:9000"} if mode == "remote" else {})
+    config.save(config.Config.model_validate({"strata": strata}))
+    installed.record(units=(services.JARVIS_UNIT,))
+    told: list[tuple[str, ...]] = []
+
+    def systemctl(*args: str) -> int:
+        told.append(args)
+        return int(refuses)
+
+    monkeypatch.setattr(cli_setup, "systemctl", systemctl)
+    monkeypatch.setattr(update, "finish_host_programs", lambda *_args, **_more: True)
+    monkeypatch.setattr(cli_doctor, "essential_checks", lambda _cfg: ([], []))
+    monkeypatch.setattr(cli_doctor, "_write_service_files", lambda _cfg: None)
+    monkeypatch.setattr(enginelink, "problem", lambda _path: "")
+    monkeypatch.setattr(sys, "argv", ["-c", "health"])
+    monkeypatch.chdir(tmp_path)
+
+    assert cli.finish_update() == code
+
+    listens = mode != "backend"
+    assert told == [("enable", services.SPEECH_UNIT)] * listens
+    assert (services.unit_dir() / services.SPEECH_UNIT).is_file() is listens
+    record = installed.read()
+    assert record is not None
+    assert (services.SPEECH_UNIT in record.units) is listens
 
 
 @pytest.mark.parametrize("section", ["agent", "webchat"])
@@ -1844,6 +1882,7 @@ def test_an_update_goes_back_when_the_engine_the_settings_name_is_for_another_ve
     monkeypatch.setattr(update, "finish_host_programs", lambda *_args, **_more: True)
     monkeypatch.setattr(cli_doctor, "essential_checks", lambda _cfg: ([], []))
     monkeypatch.setattr(cli_doctor, "_write_service_files", lambda _cfg: None)
+    monkeypatch.setattr(cli_setup, "systemctl", lambda *_: 0)
     monkeypatch.setattr(sys, "argv", ["-c", "health"])
     monkeypatch.chdir(tmp_path)
 

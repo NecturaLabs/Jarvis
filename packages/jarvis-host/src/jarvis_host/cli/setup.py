@@ -202,14 +202,7 @@ def _check_setup_files(args: argparse.Namespace, updated: config.Config) -> None
     services.strata_unit(modes.effective(updated, modes.current()), strata_key_file())
     services.jarvis_unit()
     services.speech_unit()
-    services.require_ours(STRATA_UNIT, JARVIS_UNIT)
-    _own_speech_unit(updated)
-
-
-def _own_speech_unit(cfg: config.Config) -> None:
-    """Refuse when the speech process's unit is wanted and somebody else wrote one."""
-    if cfg.audio.speech_process:
-        services.require_ours(SPEECH_UNIT)
+    services.require_ours(STRATA_UNIT, JARVIS_UNIT, SPEECH_UNIT)
 
 
 def _setup_local(args: argparse.Namespace, updated: config.Config, current: config.Config) -> int:
@@ -309,7 +302,7 @@ def _installer_files() -> tuple[Path | None, Path | None]:
 
 
 def speech_unit(cfg: config.Config) -> tuple[dict[str, Path], int]:
-    """Write the speech process's unit when the setting is on, else take it away.
+    """Write the speech process's unit, or take it away where only the model is served.
 
     It is enabled at once, which starts nothing by itself: the voice service and the web chat's
     bring it up. Return the unit by name when it is wanted, and 1 when systemd did not do its part,
@@ -317,7 +310,7 @@ def speech_unit(cfg: config.Config) -> tuple[dict[str, Path], int]:
     one that somebody else wrote is left alone.
     """
     path = services.unit_dir() / SPEECH_UNIT
-    if cfg.audio.speech_process:
+    if cfg.strata.mode != "backend":
         services.write_speech_unit()
         return {SPEECH_UNIT: path}, _told_systemd("enable", "enable", SPEECH_UNIT)
     if path.is_file() and services.is_ours(SPEECH_UNIT):
@@ -482,8 +475,7 @@ def _setup_remote(args: argparse.Namespace, cfg: config.Config, current: config.
         tls_context(cfg.strata.tls_ca)
     if not addresses.private_endpoint(cfg.strata.host()):
         raise config.ConfigError(said("far_not_private"))
-    services.require_ours(JARVIS_UNIT)
-    _own_speech_unit(cfg)
+    services.require_ours(JARVIS_UNIT, SPEECH_UNIT)
     # An explicit endpoint always needs a key. A routine setup reuses private state.
     key = _read_remote_key() if args.remote is not None else services.read_key(cfg)
     if not key:
@@ -519,6 +511,7 @@ def _setup_backend(args: argparse.Namespace, cfg: config.Config, current: config
         profile = services.write_strata_profile(cfg)
         unit = services.write_strata_unit(cfg, key_file)
         config.save(cfg, base=current)
+    _, failed = speech_unit(cfg)
     _record_setup(cfg, args, STRATA_UNIT)
     print(f"config: {paths.config_file()}\nstrata profile: {profile}\nbackend unit: {unit}")
     if cfg.strata.serves_beyond_loopback():
@@ -527,7 +520,9 @@ def _setup_backend(args: argparse.Namespace, cfg: config.Config, current: config
     print(f"{said(where)}\n{command}")
     active = args.enable and unit_state(STRATA_UNIT) == "active"
     code = _setup_units(STRATA_UNIT, enable=args.enable)
-    return systemctl("restart", STRATA_UNIT) if code == 0 and active else code
+    if code == 0 and active:
+        code = systemctl("restart", STRATA_UNIT)
+    return code or failed
 
 
 def cmd_spotify_login(args: argparse.Namespace) -> int:

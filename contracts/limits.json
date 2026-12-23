@@ -164,6 +164,8 @@
     "speaking_s": 120,
     "streamed_s": 180,
     "sending_s": 120,
+    "unsent": 16,
+    "unsent_s": 86400,
     "speed_min": 0.5,
     "speed_max": 3.0
   },
@@ -172,6 +174,7 @@
     "context_samples": 64,
     "sha256": "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3"
   },
+  "names_heard": {"names": 50, "characters": 200, "sounds": 1000},
   "speech_burst": {
     "thresh": 0.25,
     "neg_thresh": 0.125,

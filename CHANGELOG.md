@@ -36,9 +36,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `jarvisctl webchat filter` lists both and switches the one about violence off or on; the one about minors is always on.
 - When Jarvis looks through your earlier chats in Jarvis Web, it leaves out the one you are in.
 - When a reply fails, Jarvis Web shows a short reference, by which `jarvisctl logs --request` finds what happened.
-- The voice service and Jarvis Web can share one copy of the speech models. Turn on `audio.speech_process`
-  and run `jarvisctl setup`: `jarvis-speech.service` then holds the voices, the noise removal and the web's
-  listening models. It is off by default.
+- The voice service and Jarvis Web share one copy of the speech models: `jarvis-speech.service` holds the voices, the
+  noise removal and the web's listening models. Setup and every update install it, and it runs only while the voice
+  service or Jarvis Web does. `audio.speech_process` is gone and can be deleted from your settings. `jarvisctl doctor` says
+  when the service does not answer ([ADR 0069](docs/adr/0069-one-speech-process.md)).
 - A Rust program, `jarvis-tools`, answers the time and weather and makes the requests for web search, pages and
   Reddit, also for the research the terminal client asks your server for. Python does its work without it or when it crashes, and always with `web = "python"` under `[tools]`.
 - `jarvis-tools` can also work out the whole answers of web searches, pages, pictures and Reddit threads, in the same
