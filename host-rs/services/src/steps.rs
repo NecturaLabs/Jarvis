@@ -2,6 +2,7 @@
 
 use std::{fmt, io, path::Path, time::Duration};
 
+use jarvis_program::pyjson::is_printable;
 use serde_json::{Map, Value};
 
 use crate::{
@@ -11,6 +12,7 @@ use crate::{
     lifecycle::{Audit, Talk},
     place::Place,
     python::reason,
+    unfinished,
     ways::{Call, Ended, Ways},
 };
 
@@ -58,6 +60,16 @@ impl From<NoBuild> for Trouble {
 /// The contract's sentence `name` about these things, as the end of an update.
 pub fn failed(name: &str, about: &[(&str, &str)]) -> Trouble {
     Trouble::Failed(of_updates(name, about))
+}
+
+/// What somebody else wrote, as it can be shown on a terminal: the subject of a commit, say, or what
+/// a program printed. A mark stands for what would be an order to the terminal.
+pub fn harmless(text: &str) -> String {
+    let shown = |letter| match matches!(letter, '\n' | '\t') || is_printable(letter) {
+        true => letter,
+        false => char::REPLACEMENT_CHARACTER,
+    };
+    text.replace("\r\n", "\n").chars().map(shown).collect()
 }
 
 /// What the steps of an update are made with.
@@ -108,7 +120,7 @@ impl Steps<'_> {
         }
         for text in [ended.out.trim_end(), ended.err.trim_end()] {
             if !text.is_empty() {
-                self.talk.trouble(text);
+                self.talk.trouble(&harmless(text));
             }
         }
         Err(otherwise())
@@ -233,6 +245,14 @@ impl Steps<'_> {
             ((*name).to_owned(), Value::from(value))
         });
         (self.audit)(event, about.collect::<Map<_, _>>());
+    }
+
+    /// Takes the note of this update away, which is done or undone.
+    pub fn no_note(&mut self) {
+        if let Err(why) = unfinished::remove(self.place) {
+            let about = [("why", &*reason(&why))];
+            self.talk.warn(&of_updates("note_stays", &about));
+        }
     }
 
     pub fn no_programs(&mut self, why: &str) {

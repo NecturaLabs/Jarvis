@@ -20,6 +20,7 @@ use jarvis_program::{
     build::{HOST, digest},
     pyjson,
 };
+use jarvis_services::unfinished;
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -27,9 +28,9 @@ use crate::{
     change::{self, Call},
     control, doctor, forget, help, journal, lifecycle,
     line::{Asked, LINE, is_agent},
-    logs, memory, migrate, overview, profile, shown, spotify,
+    logs, memory, migrate, overview, profile, setup, shown, spotify,
     status::{self, Settings},
-    tools, webchat,
+    tools, update, webchat,
 };
 
 /// Python in its environment.
@@ -140,10 +141,15 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
             | "stop"
             | "restart"
             | "migrate-paths"
+            | "uninstall"
+            | "update"
     ) || LINE.live_only.has(asked.command)
         || (agent && LINE.interactive.has(asked.command));
-    let is_right =
-        || current(environment) || (asked.command == "doctor" && !doctor::has_python(python));
+    let is_right = || {
+        current(environment)
+            || (asked.command == "doctor" && !doctor::has_python(python))
+            || (matches!(asked.command, "doctor" | "update") && was_cut_short(python))
+    };
     (knows && is_right()).then(|| command(&asked, agent, python))?
 }
 
@@ -230,6 +236,16 @@ fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
             };
             let call = Call::of(asked, agent, &settings, place)?;
             let answer = lifecycle::answer(call, asked, &settings.values)?;
+            Some(noted(settings.notes, answer, agent))
+        }
+        "setup" | "uninstall" | "update" => {
+            let settings = status::settings(place)?;
+            let call = Call::of(asked, agent, &settings, place)?;
+            let answer = match asked.command {
+                "setup" => setup::answer(call, asked)?,
+                "update" => update::answer(call, asked),
+                _ => setup::uninstall(call, asked),
+            };
             Some(noted(settings.notes, answer, agent))
         }
         "migrate-paths" => {
@@ -319,6 +335,12 @@ fn current(environment: &Path) -> bool {
     let checkout = environment.parent();
     let now = checkout.map(|checkout| digest(checkout, &HOST));
     matches!(now, Some(Ok(now)) if now == env!("JARVIS_SOURCES"))
+}
+
+/// Whether an update was cut short. The checkout may be of the new version then and all else of the
+/// one before, Python's packages too. This program does the rest of that update, as it had begun.
+fn was_cut_short(python: &Path) -> bool {
+    profile::place(python).is_some_and(|place| unfinished::is_left(&place))
 }
 
 /// The line of `--version`, with the version that Python has installed.

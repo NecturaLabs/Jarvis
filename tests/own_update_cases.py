@@ -102,6 +102,25 @@ def _record(home: Path) -> list[str]:
     return json.loads(record.read_bytes())["units"] if record.is_file() else []
 
 
+def found(home: Path) -> Case:
+    """Return what was run and written down in `home`, and what is there now."""
+    head = subprocess.run(
+        [GIT, "rev-parse", "HEAD"],
+        cwd=home / "jarvis",
+        env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+        capture_output=True,
+        text=True,
+        check=False,  # one case has no checkout
+    )
+    return {
+        "calls": (home / "calls").read_text(encoding="utf-8").splitlines(),
+        "audited": _audited(home),
+        "left": _left(home),
+        "head": head.stdout.strip()[:12] if not head.returncode else "",
+        "marker": (home / "jarvis/marker").read_text(encoding="utf-8"),
+    }
+
+
 def answer(
     home: Path,
     patch: pytest.MonkeyPatch,
@@ -130,26 +149,9 @@ def answer(
         else:
             code = update.command(given, _launch(home))
     said = output.readouterr()
-    head = subprocess.run(
-        [GIT, "rev-parse", "HEAD"],
-        cwd=home / "jarvis",
-        env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
-        capture_output=True,
-        text=True,
-        check=False,  # one case has no checkout
-    )
-    found = {
-        "code": code,
-        "out": said.out,
-        "err": said.err,
-        "calls": (home / "calls").read_text(encoding="utf-8").splitlines(),
-        "audited": _audited(home),
-        "left": _left(home),
-        "head": head.stdout.strip()[:12] if not head.returncode else "",
-        "marker": (home / "jarvis/marker").read_text(encoding="utf-8"),
-    }
+    answer = {"code": code, "out": said.out, "err": said.err} | found(home)
     if given.auto is not None:
         settings = home / "config/jarvis-host/config.toml"
-        found["settings"] = settings.read_text(encoding="utf-8")
-        found["record"] = _record(home)
-    return cast("Case", json.loads(json.dumps(found).replace(str(home), services_cases.HOME)))
+        answer["settings"] = settings.read_text(encoding="utf-8")
+        answer["record"] = _record(home)
+    return cast("Case", json.loads(json.dumps(answer).replace(str(home), services_cases.HOME)))

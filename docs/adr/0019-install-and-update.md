@@ -124,6 +124,21 @@ stop leaves everything in place, and a second run changes nothing.
 Alternatives: removing by the known names only would also remove a unit or link someone else made under
 the same name; a package manager would need the separate release process this record rejected.
 
+## Amendment (2026-12-23): an update that is cut short is finished by the next
+
+An update can end without a chance to undo itself, by a power cut or a kill. Before it stops the first service it
+writes a note to the state folder with all that undoing takes, and it deletes the note at the end. The next
+`jarvisctl update --apply`, the timer's too, finds the note and makes the same update again, or goes back if it
+fails. It needs no network for that. The program of the old version does this, for the checkout may be of the new
+one while the Python environment is not. A checkout that somebody moved meanwhile is left at its commit, and the
+environment, the programs and the services are brought to that.
+
+What the update had stopped starts again, unless `jarvisctl stop` was run or the PC started since. Files that Git had
+half written are put back when they are part of the other version, and any other edit stops the update as before.
+Git's own lock files are deleted only when they are older than the PC's last start.
+
+`jarvisctl uninstall` does nothing while an update runs, which would make again what goes.
+
 ## Amendment (2026-12-23): a unit is Jarvis's by what it says of itself
 
 Somebody may have a service of their own with one of Jarvis's names. Every version of Jarvis wrote the same

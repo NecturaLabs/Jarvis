@@ -83,8 +83,7 @@ runs() {
   for word in "$@"; do
     case ${word} in
       # What mends a broken install must not need the program that may be broken.
-      update) return 1 ;;
-      restart) mends=1 ;;
+      restart | update) mends=1 ;;
       *) ;;
     esac
   done
