@@ -16,6 +16,9 @@ const TABLES: [&str; 2] = ["/proc/net/tcp", "/proc/net/tcp6"];
 /// The states of a socket that listens and of one that is connected, in these tables.
 const LISTENS: &str = "0A";
 const CONNECTED: &str = "01";
+/// How often a connection is looked for. The system gives a table piece by piece, and one that
+/// stands there may be left out of a reading while others come and go.
+const LOOKS: usize = 3;
 
 /// The control group of a scope, while it is there.
 pub fn group(unit: &str) -> Option<PathBuf> {
@@ -37,8 +40,19 @@ pub fn listeners(group: &Path) -> BTreeSet<SocketAddr> {
 /// Whether a program of this user has the other end of a connection on this computer: the end at
 /// `theirs`, connected to `ours`. One that is gone, or that cannot be looked up, is not the user's.
 pub fn is_own(theirs: SocketAddr, ours: SocketAddr) -> bool {
-    let me = getuid().as_raw();
-    tables().any(|table| owner(&table, theirs, ours) == Some(me))
+    has_owner(getuid().as_raw(), theirs, ours, tables)
+}
+
+/// Whether the connection is this user's, by any of a few readings of the tables.
+fn has_owner<T: Iterator<Item = String>>(
+    user: u32,
+    from: SocketAddr,
+    to: SocketAddr,
+    mut read: impl FnMut() -> T,
+) -> bool {
+    (0..LOOKS)
+        .find_map(|_| read().find_map(|table| owner(&table, from, to)))
+        .is_some_and(|owner| owner == user)
 }
 
 fn tables() -> impl Iterator<Item = String> {
@@ -176,6 +190,21 @@ mod tests {
         assert_eq!(owner(0xC642), Some(1001));
         // Ended, connected elsewhere, and not there.
         assert_eq!([0xC643, 0xC644, 0xC645].map(owner), [None; 3]);
+    }
+
+    #[test]
+    fn a_connection_that_one_reading_leaves_out_is_looked_for_again() {
+        let row = |user| format!("  sl\n 1: 0100007F:C642 0100007F:223D 01 0:0 0:0 0 {user} 0 2\n");
+        let at = |port| SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let found = |readings: &[String]| {
+            let mut left = readings.iter().cloned();
+            has_owner(1000, at(0xC642), at(0x223D), || left.next().into_iter())
+        };
+
+        assert!(found(&[String::new(), row(1000)]));
+        // The first one that is there says whose it is.
+        assert!(!found(&[row(1001), row(1000)]));
+        assert!(!found(&vec![String::new(); LOOKS]));
     }
 
     #[test]
