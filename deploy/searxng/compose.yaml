@@ -5,7 +5,7 @@
 name: jarvis-searxng
 services:
   searxng:
-    image: docker.io/searxng/searxng:2026.12.12-24d2ed53d@sha256:2c7656ab9a5f6d50783c9345174d126c070de859ac784045b603b90db7effcd0
+    image: docker.io/searxng/searxng:2026.12.23-83df62b08@sha256:12a3ae4fb007c08a874606c05d9ba6d1a54e071c7dd1774c7929b3a4e53c8464
     restart: unless-stopped
     ports:
       - "127.0.0.1:${SEARXNG_PORT:-8888}:8080"

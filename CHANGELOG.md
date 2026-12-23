@@ -327,7 +327,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
-- SearXNG runs the image of 12 December 2026 (2026.12.12-24d2ed53d).
+- SearXNG runs the image of 23 December 2026 (2026.12.23-83df62b08).
 - `jarvis-web` answers every request of Jarvis Web itself, also on a site without accounts (`--local`) and when a file of
   an account is missing or from an earlier version. A request that is not written as the standards have it is
   refused, and the head of one has to come within 30 seconds. `--local` no longer takes `--page`.
