@@ -412,7 +412,10 @@ def _agent(
 ) -> tuple[Agent, Path]:
     ops = [web.addresses.withheld(op) for op in (*web.operations(), *more)]
     registry = Registry(
-        [*ops, no_action_operation()], resets=(web.reset,), heard=(web.addresses.heard,)
+        [*ops, no_action_operation()],
+        resets=(web.reset,),
+        heard=(web.addresses.heard,),
+        gave=(web.addresses.gave,),
     )
     log = folder / "audit.jsonl"
     return Agent(ScriptedModel(script), registry, "system", AuditLog(log), {}, clock=Clock()), log
@@ -470,6 +473,10 @@ def test_the_registry_of_a_channel_tells_the_web_tools_what_the_owner_said() -> 
     registry = channel_registry(config, [], channel_limits(config, "chat"), "chat", found=found)
     registry.without(["weather"]).heard(f"My report: {SIGNED}")
     assert SIGNED in found.given
+    registry.without(["weather"]).gave(f"Ready at {MADE_UP}")
+    assert MADE_UP in found.given
+    assert found.given.says(SIGNED)
+    assert not found.given.says(MADE_UP)
     registry.reset()
     assert SIGNED not in found.given
 

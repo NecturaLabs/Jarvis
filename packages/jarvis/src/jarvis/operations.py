@@ -927,25 +927,27 @@ def validate_args(op: Operation, args: object) -> dict[str, Any]:
 class Registry:
     """The operations offered to the model; anything else is refused."""
 
-    def __init__(
+    def __init__(  # ruff: ignore[too-many-parameters] - what is told to them, by keyword
         self,
         ops: Iterable[Operation],
         *,
         resets: Iterable[Callable[[], None]] = (),
         leaves: Iterable[Callable[[], None]] = (),
         heard: Iterable[Callable[[str], None]] = (),
+        gave: Iterable[Callable[[str], None]] = (),
         groups: tuple[ToolGroup, ...] = (CORE, *GROUPS),
     ) -> None:
         """Index the operations by name; `resets` clear what they remember of a conversation.
 
         `leaves` end what they keep running once Jarvis leaves the mode they belong to. `heard` are
-        told the owner's own words of each request, and what files and commands gave.
+        told the owner's own words of each request, and `gave` what files and commands gave.
         """
         super().__init__()
         self.web_root = ""
         self._resets = tuple(resets)
         self._leaves = tuple(leaves)
         self._heard = tuple(heard)
+        self._gave = tuple(gave)
         self._index(ops, groups)
 
     def _index(self, ops: Iterable[Operation], groups: tuple[ToolGroup, ...]) -> None:
@@ -963,12 +965,14 @@ class Registry:
         for reset in self._resets:
             reset()
 
-    def heard(self, text: str) -> None:
-        """Tell the operations what the owner said or typed, or what a file or a command gave.
-
-        An address in it is given. It is told also when none of them is called.
-        """
+    def heard(self, words: str) -> None:
+        """Tell the operations words the owner said or typed, also when none of them is called."""
         for hears in self._heard:
+            hears(words)
+
+    def gave(self, text: str) -> None:
+        """Tell the operations what a file or a command gave."""
+        for hears in self._gave:
             hears(text)
 
     def leave(self) -> None:
@@ -996,6 +1000,7 @@ class Registry:
             resets=self._resets,
             leaves=self._leaves,
             heard=self._heard,
+            gave=self._gave,
             groups=self._groups,
         )
         copied.web_root = web_root or self.web_root

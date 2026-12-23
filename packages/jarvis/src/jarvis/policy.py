@@ -7,12 +7,14 @@ decision table is plain data (`decide`), so tests cover it row by row.
 """
 
 import hashlib
+import hmac
 import json
+import secrets
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
 
-from jarvis.redact import named_plainly
+from jarvis.redact import TYPING, named_plainly
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -82,8 +84,13 @@ class Decision:
     op_class: OpClass | None
 
 
+_SALT = secrets.token_bytes(32)
+
+
 def action_hash(op_name: str, args: Mapping[str, object]) -> str:
     """Return the identity of one exact action: the operation and its canonical arguments."""
+    if (key := TYPING.get(op_name, "")) in args:  # a digest of a password could be guessed from
+        args = {**args, key: hmac.digest(_SALT, str(args[key]).encode(), "sha256").hex()}
     canonical = json.dumps({"op": op_name, "args": args}, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
 

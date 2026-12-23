@@ -11,16 +11,23 @@ the tool that ran and the file or page it read.
 """
 
 import contextlib
+import json
 import re
 import shlex
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from jarvis import contract
+from jarvis.jsonutil import obj, objs
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
 MARK = "[redacted]"
+TYPED = "[typed words]"
+# What the model types into a page may be a password, and its call does not say so. Until the page
+# is asked (`BrowserOps.bind`) nobody knows, so nothing that is kept or shown holds these words.
+TYPING = {"browser_act": "text"}
+BOUND = "page"  # the argument that says the page was asked
 
 _SECRETS = contract.MASKS["secrets"]
 
@@ -246,6 +253,43 @@ def redact_value(value: object, mask: Callable[[str], str] = redact) -> object:
 # A name of a tool or an argument: words, with one short number at most.
 _NAME = re.compile(r"[A-Za-z_-]+(?:[0-9]{1,3}[A-Za-z_-]*)?")
 _LONGEST_NAME = 60
+
+
+def untyped(tool: str, args: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a call's arguments as the model gave them, without words it types into a page."""
+    key = TYPING.get(tool)
+    return {name: TYPED if name == key else value for name, value in args.items()}
+
+
+def untyped_call(function: Mapping[str, Any]) -> object:
+    """Return the arguments of a call in a model's message, without words it types into a page."""
+    raw = function.get("arguments")
+    if (tool := str(function.get("name", ""))) not in TYPING:
+        return raw
+    if isinstance(raw, dict):
+        return untyped(tool, cast("dict[str, Any]", raw))
+    try:
+        args = json.loads(str(raw))
+    except ValueError, RecursionError:
+        return TYPED
+    if not isinstance(args, dict):
+        return TYPED
+    return json.dumps(untyped(tool, cast("dict[str, Any]", args)))
+
+
+def untyped_message(message: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a model's message as it is kept: its calls without words typed into a page."""
+    calls = objs(message.get("tool_calls"))
+    if not any(str(obj(call.get("function")).get("name", "")) in TYPING for call in calls):
+        return dict(message)
+    return {
+        **message,
+        "tool_calls": [
+            {**call, "function": {**function, "arguments": untyped_call(function)}}
+            for call in calls
+            for function in (obj(call.get("function")),)
+        ],
+    }
 
 
 def named_plainly(name: str) -> bool:

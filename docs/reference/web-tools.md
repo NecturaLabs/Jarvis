@@ -79,7 +79,7 @@ again after the program ran out of time.
 
 `PageBrowser` reads a page `web_read` found no text on (#164): a `Browser` of its own per read, closed after it, one read at a time, its policy alone also allowing `evaluate` for one fixed expression, the status of the page's own document (`Browser.read`); a status of 400 or more is a `PageError` with it, a page showing no text a `NoTextError`.
 
-**Must not.** Open anything but a plain http or https address, run a page script (but `PageBrowser`'s status expression, which no model or page text reaches), upload, download, set cookies, open a tab, type into a password field, or act on an element the page no longer shows as it did.
+**Must not.** Open anything but a plain http or https address, run a page script (but `PageBrowser`'s status expression, which no model or page text reaches), upload, download, set cookies, open a tab, type into a hidden or file field, type anything but a `password` into a password field, or act on an element the page no longer shows as it did.
 
 ### `web/browserops.py`
 
@@ -87,7 +87,7 @@ For a Web profile, the [private preview](../web-chat.md#profiles-and-tools) alon
 key presses, wheel input, resizing and reload. `web/inspection.py` supplies fixed geometry
 and focus measurements. `webchat/proof.py` records which checks apply to the current files.
 
-**Owns.** `browser_open` (an address `WebOps.admit` allows, or the open preview's own address, opened in the preview, a link the page shows, or another part of the page), `browser_act` (runs at once, [ADR 0041](../adr/0041-nothing-asks-before-an-action.md); `prepare` binds the element, its page and link destination, so the audit and the act name the same one) and, in the chat, `browser_screenshot`; closing the browser when the conversation is forgotten.
+**Owns.** `browser_open` (an address `WebOps.admit` allows, or the open preview's own address, opened in the preview, a link the page shows, or another part of the page), `browser_act` (runs at once, [ADR 0041](../adr/0041-nothing-asks-before-an-action.md); `prepare` binds the element, its page and link destination, so the audit and the act name the same one; a password it types is `[password]` in all that is kept or shown, [ADR 0016](../adr/0016-headless-browser.md)) and, in the chat, `browser_screenshot`; closing the browser when the conversation is forgotten.
 
 **Must not.** Pass page text on as trusted, or open an address `web_read` would not.
 

@@ -52,7 +52,7 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW, O_NONBLOCK, flock_exclusive
-from jarvis.redact import redact_value
+from jarvis.redact import redact_value, untyped_call
 from jarvis.wording import HEARD, OWNER_CAN_ASK, SCHEDULED, owner_only
 
 if TYPE_CHECKING:
@@ -140,7 +140,7 @@ def assistant_content(message: Mapping[str, Any], *, heard: bool = False) -> lis
                 "input": (
                     _unkept(str(function.get("arguments", "")))
                     if heard
-                    else _input(function.get("arguments"))
+                    else _input(untyped_call(function))
                 ),
             }
         )

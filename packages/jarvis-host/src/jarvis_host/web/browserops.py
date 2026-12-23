@@ -7,12 +7,14 @@ in); like every action they run unasked (ADR 0041). The fences around the browse
 in `jarvis_host.web.browser`.
 """
 
+import html
 import json
+import re
 import unicodedata
 from dataclasses import replace
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, quote_plus, urlsplit
 
 from jarvis.operations import (
     Operation,
@@ -24,16 +26,19 @@ from jarvis.operations import (
 )
 from jarvis.pictures import SHOWN_SIDE, PictureError, prepare
 from jarvis.policy import Origin
+from jarvis.redact import BOUND
 from jarvis_host.web import inspection
 from jarvis_host.web.browser import (
     MAX_PARTS,
     TYPABLE,
+    UNSEEN,
     UNTYPABLE,
     BrowserError,
     Element,
     UncertainActionError,
 )
 from jarvis_host.web.found import on_one_of, one_site
+from jarvis_host.web.outgoing import on_this_pc
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -53,6 +58,9 @@ MAX_PATH = 1000
 MAX_URL = 2000
 MAX_TEXT = 200  # what may be typed: about a search, like `web_search`'s query
 ELEMENT_SHARE = 3  # at most a third of a result lists elements; the rest is the page's text
+HIDDEN = "[password]"  # stands wherever one that was typed would show
+_SHORT = 4  # characters: a shorter password is hidden only where it stands alone
+_MOST_BOUND = 8  # calls bound and not run yet, the newest
 _SAID_NAME = 60  # characters of an element's name in a question
 _SAID_ADDRESS = 80  # characters of where a link goes, in a question
 _REF = {
@@ -161,6 +169,8 @@ def act_summary(args: dict[str, Any]) -> str:
     """
     if args.get("action", "element") != "element":
         return f"preview {args['action']}"
+    if args.get("text") and BOUND not in args:
+        return "type into the page"  # nobody asked it yet whether that is a password
     words = " ".join(str(args.get("text", "")).split())
     if not words:
         return f"click {_where(args)}{_goes_to(args)}"
@@ -212,12 +222,18 @@ class BrowserOps:
         self._preview_path = ""
         self._preview: Browser | None = None  # the open preview, while the model works in it
         self._preview_origin = ""  # its server's scheme and host, while it is open
+        self._passwords: re.Pattern[str] | None = None  # those typed, in every way to write them
+        self._typed = set[str]()
+        self._bound = dict[int, dict[str, str]]()  # what stands in a bound call as `HIDDEN`
 
     def reset(self) -> None:
         """Close the browser and any preview: a forgotten conversation leaves no page open."""
         self._end_preview()
         self._web.close()
         self._allowed.clear()
+        self._typed.clear()
+        self._bound.clear()
+        self._passwords = None
 
     def _end_preview(self) -> None:
         """Close the open preview, if any, and drive the web session again."""
@@ -258,12 +274,13 @@ class BrowserOps:
         if self._addresses is not None:
             named = (element.name for element in view.elements)
             self._addresses.shown(view.url, view.text, *named)
-        head = f"Page {view.title} ({view.host}): {view.url}" if view.title else f"Page {view.url}"
+        address, view = self._hidden(view.url), self._without_passwords(view)
+        head = f"Page {view.title} ({view.host}): {address}" if view.title else f"Page {address}"
         elements = view.elements
         if self._act_preview_only and self._preview is not None:
             self._generation += 1
             elements = self._fresh(elements)
-            head = f"Private static preview {urlsplit(view.url).path}: {view.title}"
+            head = f"Private static preview {urlsplit(address).path}: {view.title}"
         listed, count = _listed(elements, self._room // ELEMENT_SHARE)
         room = max(self._room - len(head) - len(listed) - 200, 200)
         parts = _parts(view.text, room)
@@ -431,6 +448,7 @@ class BrowserOps:
         for address in shot.urls:
             self._shows(address)
         data, host = shot.data, urlsplit(shot.urls[-1]).hostname or ""
+        shot = replace(shot, title=self._hidden(shot.title))
         try:
             picture = prepare(data, shot.title or host, max_side=SHOWN_SIDE)
             path = (
@@ -501,14 +519,7 @@ class BrowserOps:
             # Not the element's name: that is the page's words, and this message is Jarvis's own.
             msg = f"element {ref} takes no typing. Pick a text box."
             raise OperationError(msg)
-        if typing:
-            try:
-                kind = self._browser.input_type(ref)
-            except BrowserError as exc:
-                raise OperationError(f"the field could not be read: {exc}") from exc
-            if kind in UNTYPABLE:
-                msg = "typing into a password, hidden or file field is not allowed"
-                raise OperationRefusedError(msg)
+        password = typing and self._takes_password(ref, str(args["text"]).strip(), view.url)
         bound = {
             **args,
             "element": ref,
@@ -525,7 +536,85 @@ class BrowserOps:
                 msg = "the link's destination host is too long to name"
                 raise OperationError(msg)
             bound["goes_to"] = destination
-        return bound
+        return self._shown_bound(bound, password=password)
+
+    # --- passwords --------------------------------------------------------------------------
+
+    def _takes_password(self, ref: str, words: str, page: str) -> bool:
+        """Whether a field takes a password, which is hidden from now on if it may be typed there.
+
+        Raises:
+            OperationError: the field could not be read.
+            OperationRefusedError: nothing is typed into it, or a password into another site's page
+                that the owner did not write.
+        """
+        try:
+            kind = self._browser.input_type(ref)
+        except BrowserError as exc:
+            raise OperationError(f"the field could not be read: {exc}") from exc
+        if kind in UNTYPABLE:
+            msg = "typing into a hidden or file field is not allowed"
+            raise OperationRefusedError(msg)
+        if kind != UNSEEN:
+            return False
+        said = self._addresses is not None and self._addresses.says(words)
+        if not on_this_pc(page) and not said:  # a preview is served on this PC
+            msg = (
+                "a password goes into another site's page only when the owner wrote it, exactly "
+                "so, in this conversation"
+            )
+            raise OperationRefusedError(msg)
+        self._typed.add(words)
+        written = {
+            way
+            for word in self._typed
+            for way in (
+                word,
+                quote(word),
+                quote(word, safe=""),
+                quote_plus(word),
+                html.escape(word),
+                json.dumps(word)[1:-1],
+                json.dumps(word, ensure_ascii=False)[1:-1],
+            )
+        }
+        self._passwords = re.compile(
+            "|".join(
+                re.escape(way) if len(way) >= _SHORT else rf"(?<!\w){re.escape(way)}(?!\w)"
+                for way in sorted(written, key=len, reverse=True)
+            )
+        )
+        return True
+
+    def _hidden(self, text: str) -> str:
+        return text if self._passwords is None else self._passwords.sub(HIDDEN, text)
+
+    def _without_passwords(self, view: View) -> View:
+        """Return what a page shows with no password in it that was typed."""
+        if self._passwords is None:
+            return view
+        return replace(
+            view,
+            title=self._hidden(view.title),
+            text=self._hidden(view.text),
+            elements=tuple(replace(e, name=self._hidden(e.name)) for e in view.elements),
+        )
+
+    def _shown_bound(self, bound: dict[str, Any], *, password: bool) -> dict[str, Any]:
+        """Return a bound call as it may be kept and shown; `act` finds again what is hidden."""
+        shown = {
+            key: HIDDEN if password and key == "text" else self._hidden(value)
+            for key, value in bound.items()
+            if isinstance(value, str)
+        }
+        real = {key: bound[key] for key, value in shown.items() if value != bound[key]}
+        if not real:
+            return bound
+        self._serial += 1
+        self._bound[self._serial] = real
+        while len(self._bound) > _MOST_BOUND:
+            del self._bound[next(iter(self._bound))]
+        return {**bound, **shown, "hidden": self._serial}
 
     def act(self, args: dict[str, Any]) -> Result:
         """Click the bound element, or type the bound words into it.
@@ -539,10 +628,16 @@ class BrowserOps:
         if self._act_preview_only and args.get("generation") != self._generation:
             msg = "The preview changed. Use the latest view."
             raise OperationError(msg)
+        hidden = self._bound.pop(args["hidden"], None) if "hidden" in args else {}
+        if hidden is None:
+            msg = "the page was closed since; open it again"
+            raise OperationError(msg)
+        password = args.get("text") == HIDDEN and "text" in hidden
+        args = {**args, **hidden}
         page, words = str(args["page"]), str(args.get("text", "")).strip()
         try:
             before = self._browser.observe() if self._act_preview_only else {}
-            view = self._apply(args, page, words)
+            view = self._apply(args, page, words, password=password)
             result = self._page(view)
         except UncertainActionError as exc:
             raise UncertainOutcomeError(f"Not known whether that happened: {exc}.") from exc
@@ -557,14 +652,18 @@ class BrowserOps:
             msg = "The input was sent but the result could not be checked."
             raise UncertainOutcomeError(msg) from exc
 
-    def _apply(self, args: dict[str, Any], page: str, words: str) -> View:
+    def _apply(self, args: dict[str, Any], page: str, words: str, *, password: bool) -> View:
         if "commands" in args:
             view = self._browser.preview_action(args["commands"], page)
         else:
             expect = Element(str(args["element"]), str(args["role"]), str(args["name"]))
             if words:
                 view = self._browser.fill(
-                    expect, page, words, submit=bool(args.get("submit", True))
+                    expect,
+                    page,
+                    words,
+                    submit=bool(args.get("submit", True)),
+                    password=password,
                 )
             else:
                 goes_to = args.get("goes_to")
@@ -577,9 +676,8 @@ class BrowserOps:
         build = digest() if digest else ""
         complete = bool(build and after.get("status") == HTTPStatus.OK and not after.get("failed"))
         ok = complete and (not check or inspection.compare(before, after, check))
-        measured = json.dumps(after, ensure_ascii=False)[:1200].replace(
-            self._preview_origin, "[preview]"
-        )
+        measured = self._hidden(json.dumps(after, ensure_ascii=False))[:1200]
+        measured = measured.replace(self._preview_origin, "[preview]")
         report = f"Output manifest {build[:12] or 'incomplete'}. {measured}\n{result.text}"
         note = result.note
         if not complete:
@@ -614,10 +712,10 @@ class BrowserOps:
         )
         act_desc = (
             "Click an element or type into a text box on the open browser_preview page (then "
-            "Enter unless submit is false). Preview pages only; never public websites or passwords."
+            "Enter unless submit is false). Preview pages only; never public websites."
             if self._act_preview_only
-            else "Click an element of the open page, or with text type into a text box (then "
-            "Enter unless submit is false). Never a password."
+            else "Click an element of the open page, or with text type into a text box (then Enter "
+            "unless submit is false). A password only on this PC, or one the owner wrote here."
         )
         offer_act = not self._act_preview_only or self._start_preview is not None
         ops = [

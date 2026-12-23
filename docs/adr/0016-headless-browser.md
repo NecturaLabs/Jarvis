@@ -1,6 +1,6 @@
 # ADR: Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing
 
-**Status:** accepted; amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `browser_act` is no longer `always_ask` and runs unasked with consent bypassed, like any `confirm` action; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended by [ADR 0053](0053-any-web-address-may-be-read.md) (2026-12-09): `browser_open` opens any public web address; amended 2026-12-08 (below): `web_read` reads a page with no text in the browser; amended 2026-12-09 (below): and a page on a site that refuses plain reads (403). Amended 2026-12-14 (below) for Web preview verification.
+**Status:** accepted; amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `browser_act` is no longer `always_ask` and runs unasked with consent bypassed, like any `confirm` action; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended by [ADR 0053](0053-any-web-address-may-be-read.md) (2026-12-09): `browser_open` opens any public web address; amended 2026-12-08 (below): `web_read` reads a page with no text in the browser; amended 2026-12-09 (below): and a page on a site that refuses plain reads (403). Amended 2026-12-14 (below) for Web preview verification; amended 2026-12-23 (below): a password may be typed on this PC, or where the owner wrote it.
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -242,3 +242,22 @@ The public browser stays read-only in Web. All observations, including diagnosti
 retain web provenance. The worker records which condition it measured. A scroll measurement
 says nothing about whether a filter selected the right rows. If a compiled page needs another
 build after a preview, the shell restriction still applies until a new request.
+
+## Amendment (2026-12-23): typing a password
+
+`browser_act` refused every password field, so Jarvis could not sign in to a site it builds or tests, nor to one the
+owner asks it to use (the owner's decision). Now:
+
+- In a preview and on a page of this PC (`outgoing.on_this_pc`) a password field takes what Jarvis types.
+- On any other site it takes only a password that the owner wrote in this conversation, letter for letter. One from a page, a
+  search, a file or a command's output is refused. Words heard in PC audio and those of a scheduled request are not the owner's.
+- Hidden and file fields stay closed. A field that no longer hides what is typed when the password would go in gets nothing.
+- **No record holds the password.** `BrowserOps.bind` puts `[password]` in its place, and only the browser gets the real
+  one. In whatever a page shows afterwards (its text, title, address and elements, the caption of a picture) it is replaced
+  as well, also in the ways an address, HTML or JSON writes it.
+- The model's own call names the words before anyone knows what the field is for. So the transcript, the steps and what a
+  conversation keeps of its work hold `[typed words]` for everything `browser_act` types (`redact.TYPING`).
+
+What stays: the pixels of a picture show what the page shows. The owner's own message with a password in it is kept in
+their transcript as they wrote it. While a request of Jarvis Web runs, its checkpoint holds the model's calls whole, so that
+it can go on after a restart.

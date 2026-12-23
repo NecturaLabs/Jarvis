@@ -150,7 +150,7 @@ a form that merely turned up. Instead the tools' descriptions tell the model:
 - to write none of the user's personal details into an address itself (`outgoing.NO_DETAILS`, in `web_read`).
 
 This accepts a risk: a page that talks the model out of the instruction can have such a detail put into an address or a form.
-Searches keep the refusals above. The password fields of a page stay closed to `browser_act`, as before.
+Searches keep the refusals above. For password fields see [ADR 0016](0016-headless-browser.md), amended the same day.
 
 A long code is told from words by how often it changes between letters and digits. `looks_secret` takes any 32 letters,
 digits, slashes and hyphens for a code, which most paths of articles are. Of 1,800 invented addresses of ordinary

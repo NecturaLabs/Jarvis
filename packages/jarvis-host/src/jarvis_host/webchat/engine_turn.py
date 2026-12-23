@@ -36,7 +36,7 @@ from jarvis.operations import (
     Heard,
 )
 from jarvis.policy import GIVES_ADDRESSES, Origin
-from jarvis.redact import named_plainly
+from jarvis.redact import named_plainly, untyped
 from jarvis.steplog import ENGINE
 from jarvis_host.activity import progress_parts
 from jarvis_host.enginelink import decision
@@ -595,7 +595,7 @@ class EngineLines:
         name, args = self._calls[key]
         if name in OWN_TOOLS:
             return
-        op = STEP_NAMES.get(name, name)
+        op, args = STEP_NAMES.get(name, name), untyped(name, args)
         if name not in self.tools.names:  # those record their own calls, once checked
             short = {k: v[:LONGEST_ARGUMENT] for k, v in args.items() if isinstance(v, str)}
             told = with_digests(args, HASHED)
@@ -630,7 +630,7 @@ class EngineLines:
         code = how_it_ended(event, outcome)
         self._outcomes[code] = self._outcomes.get(code, 0) + 1
         self.receipts.ended(name, args, code, event.get("exit_code"))
-        told = self.steps.call(CallShown(op, args, key, text=text, ok=ok))
+        told = self.steps.call(CallShown(op, untyped(name, args), key, text=text, ok=ok))
         about: dict[str, object] = {"op": op, "action": key}
         ended = {"event": _ENDED.get(outcome, "tool_result"), "ok": ok}
         self._show(self.steps.event({**about, **ended}))

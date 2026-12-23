@@ -344,6 +344,7 @@ class Given:
         """Remember none."""
         super().__init__()
         self._seen: dict[str, None] = {}
+        self._words = ""  # the user's own
         self._lock = threading.Lock()
 
     def add(self, *addresses: str) -> None:
@@ -360,6 +361,25 @@ class Given:
         """Remember the addresses written in texts."""
         written = (way for text in texts for ways in _written(text[:MAX_KEPT]) for way in ways)
         self.add(*(way for way in written if len(way) <= MAX_ADDRESS))
+
+    def heard(self, words: str) -> None:
+        """Remember the user's own words, and the addresses in them."""
+        self.read(words)
+        with self._lock:
+            if words and words not in self._words:
+                self._words = f"{self._words}\n{words}"[-MAX_KEPT:]
+
+    def says(self, text: str) -> bool:
+        """Whether the user wrote exactly `text`, on its own and not within a longer word."""
+        with self._lock:
+            words = self._words
+        at = words.find(text)
+        while at >= 0:
+            around = words[at - 1 : at] + words[at + len(text) : at + len(text) + 1]
+            if not any(map(str.isalnum, around)):
+                return True
+            at = words.find(text, at + 1)
+        return False
 
     def __contains__(self, address: str) -> bool:
         """Whether this very address was given."""
@@ -380,6 +400,7 @@ class Given:
         """Forget them all."""
         with self._lock:
             self._seen.clear()
+            self._words = ""
 
     @staticmethod
     def _digest(address: str) -> str:
@@ -494,13 +515,18 @@ def masked(text: str) -> str:
     return _WRITTEN.sub(lambda found: _NOT_KEPT if _exposes(found[0]) else found[0], text)
 
 
+def on_this_pc(address: str) -> bool:
+    """Whether an address leads to this PC, however a browser reads it."""
+    return _ON_THIS_PC.match(_DROPPED_BY_BROWSERS.sub("", address)) is not None
+
+
 def address_refusal(address: str) -> str:
     """Return why an address nobody gave may not be opened, or "" when it may.
 
     It holds a secret, or is too long to be checked for one. On this PC neither counts: a site
     under test may be asked with a token, and nobody else is told.
     """
-    if _ON_THIS_PC.match(_DROPPED_BY_BROWSERS.sub("", address)):
+    if on_this_pc(address):
         return ""
     carried = _carried(address)
     if any(map(_long, carried)):
@@ -516,9 +542,23 @@ class Addresses:
         super().__init__()
         self._found = found
 
-    def heard(self, text: str) -> None:
-        """Remember the addresses in the user's words, a file or what a command printed."""
+    def heard(self, words: str) -> None:
+        """Remember the user's own words, and the addresses in them."""
+        self._found.given.heard(words)
+
+    def gave(self, text: str) -> None:
+        """Remember the addresses in a file or in what a command printed."""
         self._found.given.read(text)
+
+    def _listen(self) -> None:
+        request = current_request()
+        if request is not None and not request.scheduled:  # those words the model wrote
+            self.heard(request.words)
+
+    def says(self, text: str) -> bool:
+        """Whether the user wrote exactly `text` in this conversation."""
+        self._listen()
+        return self._found.given.says(text)
 
     def shown(self, address: str, *texts: str) -> None:
         """Remember where a web page is, and the addresses in its texts."""
@@ -531,9 +571,7 @@ class Addresses:
 
     def why(self, address: str) -> str:
         """Return why `address` may not be opened, or "" when it may."""
-        request = current_request()
-        if request is not None and not request.scheduled:  # those words the model wrote
-            self.heard(request.words)
+        self._listen()
         return "" if self._found.was_given(address) else address_refusal(address)
 
     def check(self, address: str) -> str:

@@ -270,6 +270,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis is told to enter your personal details, sign-ins and payment data into a page only when the conversation calls for it,
   such as signing in to a site you build together. It leaves other forms alone, and writes no personal details into an
   address itself.
+- `browser_act` types a password into a preview or a page on this PC, and into another site's page only when you wrote that
+  password in the conversation. The audit log, transcripts, logs, steps and results never hold it.
 - Web searches and look-ups of places see through characters that never show: a card number, an e-mail address, a phone
   number or a private address with some of them in it is told like any other.
 - `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume`, `hush` and `unload`, and `speed`,

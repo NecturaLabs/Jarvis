@@ -452,10 +452,10 @@ class AgentBase:
         for registry in self._used:
             registry.reset()
 
-    def _told(self, text: str) -> None:
-        """Tell the operations the owner's own words or what a file or a command gave."""
-        if text:
-            self._registry.heard(text)
+    def _told(self, words: str) -> None:
+        """Tell the operations the owner's own words: an address or a password in them is given."""
+        if words:
+            self._registry.heard(words)
 
     def _pull(self) -> None:
         if self._shared is None:

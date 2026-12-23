@@ -318,7 +318,7 @@ class AgentCalls(AgentGate):
     ) -> None:
         name = call_name(call)
         if result.origin in GIVES_ADDRESSES:
-            self._told(body)
+            self._registry.gave(body)
         # What the model read (`body` below is cut to the same room), listings included: a
         # file's line, a window title or a process name is for anyone to write.
         if self._registry.web_root:
