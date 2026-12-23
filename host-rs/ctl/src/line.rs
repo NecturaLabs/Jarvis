@@ -44,6 +44,8 @@ pub struct Line {
     pub live_only: Refused,
     /// What waits on a person or has no end, and so no answer for an agent.
     pub interactive: Refused,
+    /// What `-p` says beside the reply.
+    pub print: HashMap<String, String>,
     pub groups: Vec<Group>,
     /// The last lines of the list of commands.
     pub closing: Vec<String>,

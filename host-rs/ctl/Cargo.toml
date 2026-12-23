@@ -22,6 +22,7 @@ http-body-util = "=0.1.5"
 hyper = { version = "=1.13.1", features = ["client", "http1", "server"] }
 hyper-util = { version = "=0.1.22", features = ["tokio"] }
 jarvis-acp = { path = "../acp" }
+jarvis-agent = { path = "../agent" }
 jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-filter = { path = "../filter" }
 jarvis-local = { path = "../../cli-rs/local" }
@@ -32,6 +33,7 @@ jarvis-program = { path = "../program" }
 jarvis-services = { path = "../services" }
 jarvis-settings = { path = "../settings" }
 jarvis-system = { path = "../system" }
+jarvis-toolbox = { path = "../toolbox" }
 jarvis-tools-guides = { path = "../tools-guides" }
 jarvis-tools-spotify = { path = "../tools-spotify" }
 jarvis-tools-web = { path = "../tools-web" }
