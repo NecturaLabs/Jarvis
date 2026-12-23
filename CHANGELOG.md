@@ -1409,6 +1409,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web keeps the links that a search listed, also after Jarvis was refused another page in between.
 - In Jarvis Web, a message whose reply is still being written keeps the time you sent it when you reload the page.
 - A sum that divides by a number too small to count, such as `pi / 1e-400`, says so. It gave no reason.
 - A logarithm beside a very small, very large or nearly equal number is right (`log(pi, 1/10**400)`), the last digit of
