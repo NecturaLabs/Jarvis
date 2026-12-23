@@ -148,7 +148,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `schedule/src/store.rs` | The file of jobs, which Python changes too: what is due is given out once, and begins once (ADR 0011) |
 | `schedule/src/memory.rs` | What the voice service knows of the jobs besides the file. Python keeps it and sends it with each call, so either side can go on from the other, and a program that is started again beside the voice service takes no job for one that was left |
 | `schedule/src/times.rs`, `job.rs`, `words.rs` | When a job is due, whether it came too late, and how that is said |
-| `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
+| `filter/src/lib.rs`, `question.md`, `first.md`, `clear.md`, `again.md`, `hurt.md` | The question to the model whether a request may go to the web, what each look adds to it, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)) |
 | `reports/src/lib.rs` | A report or plan as fields: its limits, its page, and what a page was made from ([ADR 0085](../docs/adr/0085-artifacts-are-filled-templates.md)). |
 | `reports/src/page.rs`, `style.css`, `script.js`, `icons.rs` | The page around the sections. The servers allow the script by its hash. |
 | `reports/src/markdown.rs`, `code.rs`, `chart.rs`, `html.rs` | A section's Markdown, code in colour, charts, and text that cannot become markup |

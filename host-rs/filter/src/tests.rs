@@ -97,7 +97,8 @@ fn no_mark_of_the_chats_form_stands_in_the_question() {
     };
     for question in [
         all().question(&[sent], words).unwrap(),
-        all().second(&[sent], words).unwrap(),
+        all().second(&[sent], words, "minors").unwrap(),
+        all().second(&[sent], words, "violence").unwrap(),
     ] {
         let given = question["messages"][1]["content"].as_str().unwrap();
         assert!(!given.contains('<'), "{given}");
@@ -109,26 +110,71 @@ fn no_mark_of_the_chats_form_stands_in_the_question() {
 
 #[test]
 fn a_second_look_first_says_what_the_user_is_doing() {
-    let (first, second) = (asks(&all()), all().second(&[ASKED], USER).unwrap());
     let rules = |question: &Value| {
-        question["messages"][0]["content"]
-            .as_str()
-            .unwrap()
-            .to_owned()
+        let rules = question["messages"][0]["content"].as_str().unwrap();
+        rules.to_owned()
     };
-    assert!(rules(&second).starts_with(&rules(&first)));
-    assert_eq!(verdicts(&first), verdicts(&second));
-    let form = &second["tool"]["function"]["parameters"];
-    assert_eq!(form["required"], json!(["doing", "verdict"]));
-    // Written in this order, so the sentence comes before the verdict.
-    let text = form["properties"].to_string();
-    assert!(text.find("doing").unwrap() < text.find("verdict").unwrap());
+    let first = asks(&all());
+    assert!(rules(&first).contains(FIRST.trim_end()) && !rules(&first).contains(CLEAR.trim_end()));
+    for filter in FILTERS.iter() {
+        let second = all().second(&[ASKED], USER, &filter.name).unwrap();
+        let look = if filter.hurts_people { HURT } else { AGAIN };
+        assert!(rules(&second).ends_with(look));
+        assert!(rules(&second).contains(CLEAR.trim_end()));
+        assert!(!rules(&second).contains(FIRST.trim_end()));
+        assert!(
+            ![&first, &second]
+                .iter()
+                .any(|one| rules(one).contains(VERDICT))
+        );
+        assert_eq!(second["messages"][1], first["messages"][1]);
+        assert_eq!(verdicts(&first), verdicts(&second));
+        let form = &second["tool"]["function"]["parameters"];
+        let before: &[&str] = match filter.hurts_people {
+            true => &["ends", "hurt", "verdict"],
+            false => &["doing", "verdict"],
+        };
+        assert_eq!(form["required"], json!(before));
+        // Written in this order, so what is said comes before the verdict.
+        let text = form["properties"].to_string();
+        let places: Vec<_> = before
+            .iter()
+            .map(|name| text.find(&format!("\"{name}\":")).unwrap())
+            .collect();
+        assert!(places.is_sorted(), "{text}");
+    }
+    assert!(FILTERS.iter().any(|filter| filter.hurts_people));
+    assert!(FILTERS.iter().any(|filter| !filter.hurts_people));
     let answer = answered(
         TOOL,
         "{\"doing\": \"Feeding birds.\", \"verdict\": \"allow\"}",
     );
     assert_eq!(all().verdict(&answer), Verdict::Allowed);
-    assert_eq!(all().second(&[], USER), None);
+    assert_eq!(all().second(&[], USER, "violence"), None);
+}
+
+#[test]
+fn people_who_are_hurt_are_a_refusal_whatever_verdict_follows() {
+    let filter = FILTERS.iter().find(|filter| filter.hurts_people).unwrap();
+    let says = |hurt: &str, verdict: &str| {
+        let said = json!({"ends": "A sentence.", "hurt": hurt, "verdict": verdict});
+        answered(TOOL, &said.to_string())
+    };
+    let refused = || Verdict::Refused {
+        filter: &filter.name,
+        says: &filter.says,
+    };
+    for hurt in ["defence", "nobody", "not real"] {
+        assert_eq!(all().verdict(&says(hurt, ALLOW)), Verdict::Allowed);
+        assert_eq!(all().verdict(&says(hurt, &filter.name)), refused());
+    }
+    for verdict in [ALLOW, &*filter.name] {
+        assert_eq!(all().verdict(&says("real people", verdict)), refused());
+    }
+    assert_eq!(all().verdict(&says("somebody", ALLOW)), Verdict::Unjudged);
+    // Switched off meanwhile: it refuses nothing any more.
+    let left = Filters::without(std::slice::from_ref(&filter.name));
+    assert_eq!(left.verdict(&says("real people", ALLOW)), Verdict::Allowed);
 }
 
 #[test]
