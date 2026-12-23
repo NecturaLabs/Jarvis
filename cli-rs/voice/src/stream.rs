@@ -183,7 +183,10 @@ impl<D: Detector> Wake<D> {
             }
             if self.turn.is_some() {
                 said = None; // The wake word was said after all.
-            } else if let Some(over) = said.as_mut().and_then(|said| said.poll(cancel)) {
+            } else if let Some((over, began)) = said
+                .as_mut()
+                .and_then(|said| Some((said.poll(cancel)?, said.began)))
+            {
                 said = None;
                 self.start_over();
                 if let Some(event) = over {
@@ -191,7 +194,7 @@ impl<D: Detector> Wake<D> {
                     if let Some(direct) = &direct
                         && event["type"] == "final"
                     {
-                        direct.when.end();
+                        direct.when.took(began);
                     }
                     notify(event);
                 }

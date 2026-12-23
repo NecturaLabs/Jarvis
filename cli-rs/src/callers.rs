@@ -233,7 +233,7 @@ fn serve(
     for asked in requests {
         call.waiting.fetch_sub(1, Ordering::AcqRel);
         if asked.follow_up && echoes(&asked.words, &last) {
-            call.follow_up.allow(FOLLOW_UP);
+            call.follow_up.give_back();
             continue;
         }
         if call.is_over() {
@@ -353,8 +353,8 @@ mod alone {
     use super::{Duration, Instant, Path, Result, callers, ensure, thread};
     use anyhow::{Context, bail};
     use std::{
-        fs::{File, TryLockError},
-        os::unix::fs::OpenOptionsExt,
+        fs::{File, Metadata, TryLockError},
+        os::unix::fs::{MetadataExt, OpenOptionsExt},
         path::PathBuf,
     };
 
@@ -367,11 +367,21 @@ mod alone {
     /// answer every caller twice. The kernel lets go of the lock when this program ends, however
     /// that happens.
     pub fn announce(folder: &Path) -> Result<File> {
+        let told = || folder.display();
+        let found = folder.metadata().ok().filter(Metadata::is_dir);
+        let Some(found) = found else {
+            bail!(
+                "--pc-audio needs the folder of your session, and {} is not there.",
+                told()
+            );
+        };
+        // Somebody else could hold the lock there, or put another file in its place.
         ensure!(
-            folder.is_dir(),
-            "--pc-audio needs the folder of your session, and {} is not there.",
-            folder.display()
+            found.uid() == rustix::process::geteuid().as_raw() && found.mode() & 0o022 == 0,
+            "--pc-audio needs a folder of your session that nobody else may write to, and {} is none.",
+            told()
         );
+        let untold = || format!("{UNTOLD}: {} cannot be used", told());
         let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
         let file = File::options()
             .write(true)
@@ -380,7 +390,7 @@ mod alone {
             .mode(0o600)
             .custom_flags(flags.bits() as i32)
             .open(folder.join(callers::running()))
-            .context(UNTOLD)?;
+            .with_context(untold)?;
         let began = Instant::now();
         loop {
             match file.try_lock() {
@@ -391,7 +401,7 @@ mod alone {
                 Err(TryLockError::WouldBlock) => {
                     bail!("Another Jarvis listens to a call already. End that one first.")
                 }
-                Err(TryLockError::Error(why)) => return Err(why).context(UNTOLD),
+                Err(TryLockError::Error(why)) => return Err(why).with_context(untold),
             }
         }
     }
@@ -444,6 +454,7 @@ mod sound {
     impl FollowUp {
         pub fn allow(&self, _: Duration) {}
         pub fn end(&self) {}
+        pub fn give_back(&self) {}
     }
     pub fn say(_: &Gateway, _: &str, _: &AtomicBool) -> Result<(), String> {
         Ok(())
