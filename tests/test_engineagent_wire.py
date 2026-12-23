@@ -337,16 +337,18 @@ def test_a_call_whose_neighbours_never_came_does_not_run(how: str, tmp_path: Pat
     assert [result["reason"] for result in run.results()] == ["cancelled"] * (how != "loss")
 
 
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
 def test_what_became_of_a_call_that_broke_off_is_not_known(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def breaks(*_args: object) -> Result:
         raise MemoryError
 
-    run = _plays(tmp_path, [*_calls("send"), _ends()], ops=[_op("send", side_effect=True)])
+    broke = threading.Event()
+    monkeypatch.setattr(threading, "excepthook", lambda _what: broke.set())
     monkeypatch.setattr(CallGate, "run_counted", breaks)
+    run = _plays(tmp_path, [*_calls("send"), _ends()], ops=[_op("send", side_effect=True)])
     run.agent.handle("send it", Hooks())
+    assert broke.wait(5)  # its thread ends after the request, and in no later test
     [result] = run.results()
     assert "not known" in result["text"]
 
