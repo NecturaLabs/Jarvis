@@ -9,44 +9,21 @@ from html.parser import HTMLParser
 from typing import TYPE_CHECKING, override
 from urllib.parse import unquote, urlsplit
 
+from jarvis import contract
 from jarvis_host.pc.boundary import credential_file
-from jarvis_host.webchat.site_store import SiteError
+from jarvis_host.webchat.site_store import SAID, SiteError
 from jarvis_host.webchat.workspaces import WorkspaceTooLargeError, download_file
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-MAX_SITE_BYTES = 20 * 1024 * 1024
-MAX_DEPTH = 24
-MAX_ASSETS = 1000
-MAX_BUILD_BYTES = 64 * 1024 * 1024
-_ALLOWED = frozenset(
-    [
-        "html",
-        "htm",
-        "css",
-        "js",
-        "mjs",
-        "svg",
-        "png",
-        "jpg",
-        "jpeg",
-        "gif",
-        "webp",
-        "ico",
-        "avif",
-        "woff",
-        "woff2",
-        "ttf",
-        "otf",
-        "mp4",
-        "webm",
-        "mp3",
-        "wav",
-        "pdf",
-    ]
-)
+_LIMITS: dict[str, int] = contract.LIMITS["site"]
+MAX_SITE_BYTES = _LIMITS["asset_bytes"]
+MAX_DEPTH = _LIMITS["nested"]
+MAX_ASSETS = _LIMITS["assets"]
+MAX_BUILD_BYTES = _LIMITS["build_bytes"]
+_MIME: dict[str, str] = contract.CHOICES["site_file"]  # of a file inside a page
 _CSS = re.compile(r"""(?:url\(\s*|@import\s+)['"]?([^'")\s]+)""", re.IGNORECASE)
 _IMPORT = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*)['"]([^'"]+)['"]""")
 
@@ -124,11 +101,10 @@ def collect(root: Path, folder: str) -> dict[str, bytes]:
         path = pending.pop()
         if path in files:
             continue
-        if len(files) >= MAX_ASSETS or path.rpartition(".")[2].lower() not in _ALLOWED:
-            raise SiteError("Use a static build of at most 1,000 supported assets.")
+        if len(files) >= MAX_ASSETS or path.rpartition(".")[2].lower() not in _MIME:
+            raise SiteError(SAID["unsupported"])
         if credential_file(f"{folder}/{path}".split("/")):
-            msg = f"Leave {path} out. Its name marks a credential file or version-control data."
-            raise SiteError(msg)
+            raise SiteError(SAID["credential"].format(path=path))
         try:
             _, data = download_file(
                 root, f"{folder}/{path}", max_bytes=min(remaining, MAX_SITE_BYTES), single_link=True
@@ -137,10 +113,7 @@ def collect(root: Path, folder: str) -> dict[str, bytes]:
             files[path] = data
             links = _references(path, data)
         except (ValueError, OSError, WorkspaceTooLargeError) as exc:
-            msg = (
-                f"Check {path} in the build. Use regular files under 20 MiB each and 64 MiB total."
-            )
-            raise SiteError(msg) from exc
+            raise SiteError(SAID["unreadable"].format(path=path)) from exc
         pending.update(_resolve(path, links))
     return _bundle(files)
 
@@ -153,14 +126,14 @@ def _resolve(path: str, links: list[str]) -> set[str]:
             continue
         raw = unquote(url.path)
         if url.scheme or url.netloc or raw.startswith("/") or "\\" in raw:
-            raise SiteError("Use relative local assets under the Sites URL.")
+            raise SiteError(SAID["absolute"])
         resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), raw))
         if resolved == ".":
             resolved = "index.html"
         elif raw.endswith("/"):
             resolved += "/index.html"
         if any(part.startswith(".") for part in resolved.split("/")):
-            raise SiteError("An asset points outside the build or into a hidden folder.")
+            raise SiteError(SAID["outside"])
         pending.add(resolved)
     return pending
 
@@ -175,21 +148,6 @@ def fingerprint(files: dict[str, bytes]) -> str:
 
 # A sandboxed document has an opaque origin. Its subrequests cannot rely on session cookies,
 # and modules and fonts require CORS. Embed assets without granting access to the chat origin.
-_MIME = {
-    "js": "text/javascript",
-    "mjs": "text/javascript",
-    "css": "text/css",
-    "svg": "image/svg+xml",
-    "jpg": "image/jpeg",
-    "ico": "image/x-icon",
-    "mp3": "audio/mpeg",
-    "wav": "audio/wav",
-    "mp4": "video/mp4",
-    "webm": "video/webm",
-    **{ext: "font/" + ext for ext in ("woff", "woff2", "ttf", "otf")},
-}
-
-
 class _Embed(HTMLParser):
     def __init__(self, source: str, uri: Callable[[str], str]) -> None:
         super().__init__()
@@ -276,7 +234,7 @@ def _bundle(files: dict[str, bytes]) -> dict[str, bytes]:
     def render(path: str, stack: tuple[str, ...]) -> bytes:
         nonlocal budget
         if path in stack or len(stack) > MAX_DEPTH:
-            raise SiteError("Bundle cyclic or deeply nested dependencies before hosting.")
+            raise SiteError(SAID["cyclic"])
 
         def uri(ref: str) -> str:
             nonlocal budget
@@ -286,13 +244,12 @@ def _bundle(files: dict[str, bytes]) -> dict[str, bytes]:
             target = targets.pop()
             ext = target.rpartition(".")[2].lower()
             if target not in files or ext in {"html", "htm", "pdf"}:
-                raise SiteError("Use static assets and link to other pages with anchors.")
+                raise SiteError(SAID["not_an_asset"])
             data = render(target, (*stack, path))
             budget -= 4 * ((len(data) + 2) // 3) + 64
             if budget < 0:
-                raise SiteError("The embedded build exceeds 64 MiB. Reduce or bundle its assets.")
-            mime = _MIME.get(ext, "image/" + ext)
-            return f"data:{mime};base64," + base64.b64encode(data).decode()
+                raise SiteError(SAID["large_embedded"])
+            return f"data:{_MIME[ext]};base64," + base64.b64encode(data).decode()
 
         data = files[path]
         ext = path.rpartition(".")[2].lower()
@@ -313,5 +270,5 @@ def _render_pages(
         if path.lower().endswith((".html", ".htm")):
             output[path] = render(path, ())
     if sum(map(len, output.values())) > MAX_BUILD_BYTES:
-        raise SiteError("The final build exceeds 64 MiB.")
+        raise SiteError(SAID["large"])
     return output

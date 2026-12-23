@@ -23,6 +23,7 @@ mod pictures;
 mod plain;
 mod query;
 mod quic;
+mod release;
 mod runs;
 mod shown;
 mod socket;

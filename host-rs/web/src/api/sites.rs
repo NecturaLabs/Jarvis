@@ -1,5 +1,5 @@
 //! The sites an account hosts: what its owner sees and changes, and what everyone else is shown
-//! (ADR 0061). `webchat/site_api.py` in Rust, but for what makes a release.
+//! (ADR 0061). `webchat/site_api.py` in Rust; what makes a release is in `releases`.
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -9,17 +9,20 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_perc
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::{AfterChange as _, Answer, Api, Asked, Halt, POLICY, Said, files};
+use super::{
+    AfterChange as _, Answer, Api, Asked, Halt, POLICY, SIGN_IN_FIRST, Said, files,
+    releases::{Made, Wish},
+};
 use crate::{
     store::{
         Db,
-        sites::{Action, Change, HOURS, Refused, Showing, Site, Sites, TEXTS},
+        sites::{Action, Change, HOURS, Refused, Site, Sites, TEXTS},
         usage::Way,
     },
     words::strip,
 };
 
-const VISIBILITY: [&str; 2] = jarvis_contracts::CHOICES.at("site_visibility").names();
+pub(super) const VISIBILITY: [&str; 2] = jarvis_contracts::CHOICES.at("site_visibility").names();
 /// Where hosted pages are.
 pub const PREFIX: &str = "/sites/";
 const SITE: jarvis_contracts::Json = jarvis_contracts::LIMITS.at("site");
@@ -49,7 +52,7 @@ pub struct Told {
 }
 
 pub struct Hosting {
-    sites: Sites,
+    pub(super) sites: Sites,
     told: Told,
 }
 
@@ -60,6 +63,11 @@ impl Hosting {
             sites: Sites::new(db),
             told,
         }
+    }
+
+    /// Whether a site may be put online now.
+    pub(super) fn releases(&self) -> bool {
+        self.told.releases
     }
 }
 
@@ -76,7 +84,7 @@ fn words(name: &str) -> &'static str {
     TEXTS.at(name).words()
 }
 
-fn invalid(name: &str) -> Said {
+pub(super) fn invalid(name: &str) -> Said {
     Said::error(StatusCode::BAD_REQUEST, words(name))
 }
 
@@ -84,11 +92,12 @@ fn conflict(name: &str) -> Said {
     Said::error(StatusCode::CONFLICT, words(name))
 }
 
-fn refused(refused: &Refused) -> Said {
+pub(super) fn refused(refused: &Refused) -> Said {
     let (status, words) = match refused {
-        Refused::Conflict(words) => (StatusCode::CONFLICT, words),
-        Refused::Invalid(words) => (StatusCode::BAD_REQUEST, words),
-        Refused::TooMuch(words) => (StatusCode::TOO_MANY_REQUESTS, words),
+        Refused::Conflict(words) => (StatusCode::CONFLICT, &**words),
+        Refused::Invalid(words) => (StatusCode::BAD_REQUEST, *words),
+        Refused::TooMuch(words) => (StatusCode::TOO_MANY_REQUESTS, *words),
+        Refused::Unwelcome => (StatusCode::UNAUTHORIZED, SIGN_IN_FIRST),
     };
     Said::error(status, words)
 }
@@ -111,7 +120,7 @@ fn is_number(value: &Value, number: i64) -> bool {
 }
 
 /// For how long a site is to be online, if that is said.
-fn hours(body: &Map<String, Value>) -> Result<Option<f64>, Said> {
+pub(super) fn hours(body: &Map<String, Value>) -> Result<Option<f64>, Said> {
     match body.get("ttl_hours") {
         None | Some(Value::Null) => Ok(None),
         Some(said) => {
@@ -129,13 +138,18 @@ fn hours(body: &Map<String, Value>) -> Result<Option<f64>, Said> {
     }
 }
 
+/// A title as it is kept.
+pub(super) fn title(title: &str) -> String {
+    title.chars().take(LONGEST_TITLE).collect()
+}
+
 /// The title and the visibility a site is to have.
 fn labels<'a>(site: &'a Site, body: &'a Map<String, Value>) -> Result<(String, &'a str), Said> {
     let title = match body.get("title") {
         None => site.title.clone(),
-        Some(title) => match strip(title.as_str().unwrap_or_default()) {
+        Some(said) => match strip(said.as_str().unwrap_or_default()) {
             "" => return Err(invalid("title")),
-            title => title.chars().take(LONGEST_TITLE).collect(),
+            words => title(words),
         },
     };
     let visibility: &str = match body.get("visibility") {
@@ -198,7 +212,7 @@ fn moved(to: String) -> Said {
 impl Api {
     /// A site as its owner sees it. A computer has no page the address could belong to, so it gets
     /// the whole one.
-    fn entry(&self, asked: &Asked<'_>, site: &Site, views: i64) -> Value {
+    pub(super) fn entry(&self, asked: &Asked<'_>, site: &Site, views: i64) -> Value {
         let has_expired = site.has_expired();
         let origin = if asked.is_from_computer() {
             self.hosting.told.origin.as_str()
@@ -224,7 +238,7 @@ impl Api {
     }
 
     /// What the account may still send this hour, and when that hour ends.
-    fn left_to_send(&self, profile: &str) -> anyhow::Result<(Option<i64>, Value)> {
+    pub(super) fn left_to_send(&self, profile: &str) -> anyhow::Result<(Option<i64>, Value)> {
         let mut used = self.usage.of(profile, || self.access.is_owner(profile))?;
         let mut window = used["download"].take();
         let used = window["used"].as_i64().unwrap_or_default();
@@ -253,33 +267,23 @@ impl Api {
         Ok(site.ok_or_else(|| Said::error(StatusCode::NOT_FOUND, words("missing"))))
     }
 
-    /// Changes a site's title or who may open it, or puts an earlier or expired release online.
+    /// Changes a site's title or who may open it, or puts another release online.
     pub(super) fn change_site(&self, asked: &Asked<'_>, profile: &str) -> Answer {
-        let body = &asked.body;
-        if body.get("action").is_some_and(|action| action == "release") {
-            return Err(Halt::HandOn); // the Python server builds it
-        }
         let site = match self.own_site(asked, profile)? {
             Ok(site) => site,
             Err(said) => return Ok(files::shown(asked, said)),
         };
-        let said = match self.changed(asked, &site, body)? {
-            Ok(said) | Err(said) => said,
-        };
-        Ok(files::shown(asked, said))
+        self.for_asked(asked, profile, |wish| {
+            self.changed(wish, &site, &asked.body)
+        })
     }
 
-    fn changed(
-        &self,
-        asked: &Asked<'_>,
-        site: &Site,
-        body: &Map<String, Value>,
-    ) -> anyhow::Result<Result<Said, Said>> {
+    fn changed(&self, wish: &Wish<'_>, site: &Site, body: &Map<String, Value>) -> Made {
         let (title, visibility) = match labels(site, body) {
             Ok(labels) => labels,
             Err(said) => return Ok(Err(said)),
         };
-        let releases = self.hosting.told.releases;
+        let releases = self.hosting.releases();
         let is_published = visibility == "public" && !site.is_public();
         if is_published && site.has_expired() {
             return Ok(Err(invalid("expired")));
@@ -287,31 +291,29 @@ impl Api {
         if is_published && (!releases || site.version == 0) {
             return Ok(Err(invalid("unreleased")));
         }
-        let action = match body.get("action").map_or(Some("edit"), Value::as_str) {
-            Some("edit") => Action::Edit,
+        let said = body.get("action").map_or(Some("edit"), Value::as_str);
+        let action = match said {
+            Some("edit" | "release") => Action::Edit,
             Some("rollback") => Action::Rollback,
             Some("resume") => Action::Resume,
             _ => return Ok(Err(invalid("action"))),
         };
+        let (is_edit, resumes) = (said == Some("edit"), said == Some("resume"));
         let revision = body.get("revision");
         if revision.is_some_and(|revision| !is_number(revision, site.revision)) {
             return Ok(Err(conflict("changed")));
         }
-        if action != Action::Edit && (visibility != site.visibility || title != site.title) {
+        if !is_edit && (visibility != site.visibility || title != site.title) {
             return Ok(Err(invalid("apart")));
         }
         let hours = match hours(body) {
-            Ok(None) if action == Action::Resume => Some(HOURS),
+            Ok(None) if resumes => Some(HOURS),
             Ok(hours) => hours,
             Err(said) => return Ok(Err(said)),
         };
-        if action == Action::Resume && !releases {
+        if resumes && !releases {
             return Ok(Err(invalid("disabled")));
         }
-        let showing = Showing {
-            left: self.left_to_send(&site.profile)?.0,
-            is_shown: self.may_enter(&site.profile)?,
-        };
         let change = Change {
             revision: site.revision,
             action,
@@ -319,15 +321,8 @@ impl Api {
             visibility,
             hours,
         };
-        Ok(
-            match self.hosting.sites.change(&site.id, &change, showing)? {
-                Ok((site, views)) => {
-                    let site = self.entry(asked, &site, views);
-                    Ok(Said::json(StatusCode::OK, &json!({"site": site})))
-                }
-                Err(why) => Err(refused(&why)),
-            },
-        )
+        let files_of = (said == Some("release")).then_some(body);
+        self.change_or_release(wish, site, change, files_of)
     }
 
     /// Stops hosting a site. Its folder stays in the workspace.

@@ -76,7 +76,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too), saved and shared artifacts, hosted sites and the owner's pages. It
-  shows the hosted pages themselves; the Python server still builds each release. It passes the terminal client's model
+  shows the hosted pages themselves, and makes a site and its releases from a folder of the workspace; one asked for
+  in a chat is still made in Python. It passes the terminal client's model
   calls to the model server, on the same PC or on your network, also those over the client's
   WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. It
   listens to the page and to the client, reads replies aloud and gives the samples of voices, while the speech models
