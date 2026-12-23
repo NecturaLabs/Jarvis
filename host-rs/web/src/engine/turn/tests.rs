@@ -3,14 +3,12 @@
 
 use std::{ffi::OsString, fs};
 
+use jarvis_model::stand::{Does, Stand, served};
 use jarvis_system::folder::Private;
 use tokio::sync::Notify;
 
 use super::{
-    super::{
-        model::tests::{Does, Stand, served},
-        network, sandbox, shut,
-    },
+    super::{network, sandbox, shut},
     *,
 };
 

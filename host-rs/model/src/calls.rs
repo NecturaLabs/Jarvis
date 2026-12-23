@@ -14,11 +14,11 @@ use jarvis_tools_web::wire::Later;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex as Place, mpsc::UnboundedSender, oneshot, watch};
 
-use super::{
-    filter::{Asks, NoAnswer},
-    model::{Client, Failed, Piece, Question},
+use crate::{
+    asks::{Asks, NoAnswer},
+    client::{Client, Failed, Piece, Question},
+    spent::Spent,
 };
-use crate::store::usage::Spent;
 
 const SITE: Json = TEXTS.at("site_check");
 const SITE_QUESTION: &str = SITE.at("question").words();
@@ -297,59 +297,12 @@ impl Asks for Calls {
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use anyhow::Context as _;
-    use tokio::{
-        sync::{
-            Semaphore,
-            mpsc::{UnboundedReceiver, unbounded_channel},
-        },
-        time::timeout,
-    };
+    use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
 
-    use super::{
-        super::model::tests::{Does, Stand, cases, served},
-        *,
-    };
-
-    /// The line of all requests, with a turn for one.
-    pub struct Line {
-        free: Semaphore,
-        /// Whether this request wants a turn, and whether it has one.
-        is_in: Mutex<(bool, bool)>,
-        turns: Mutex<usize>,
-    }
-
-    impl Line {
-        fn new(free: usize) -> Arc<Self> {
-            Arc::new(Self {
-                free: Semaphore::new(free),
-                is_in: Mutex::default(),
-                turns: Mutex::default(),
-            })
-        }
-    }
-
-    impl Turns for Line {
-        fn want(&self) {
-            let mut is_in = lock(&self.is_in);
-            assert_eq!(*is_in, (false, false), "one call at a time");
-            is_in.0 = true;
-        }
-
-        fn turn(&self) -> Later<'_, ()> {
-            Box::pin(async {
-                self.free.acquire().await.unwrap().forget();
-                *lock(&self.is_in) = (false, true);
-                *lock(&self.turns) += 1;
-            })
-        }
-
-        fn leaves(&self) {
-            let (_, has_turn) = std::mem::take(&mut *lock(&self.is_in));
-            self.free.add_permits(usize::from(has_turn));
-        }
-    }
+    use super::*;
+    use crate::stand::{Does, calls, cases};
 
     const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -359,16 +312,6 @@ pub mod tests {
             "usage": {"prompt_tokens": 5, "completion_tokens": 2},
         });
         Does::Says(200, said.to_string())
-    }
-
-    pub async fn calls(
-        does: impl IntoIterator<Item = Does>,
-        free: usize,
-    ) -> (Arc<Calls>, UnboundedReceiver<Told>, Stand, Arc<Line>) {
-        let stand = Stand::new(does, 1 << 20).await;
-        let client = Arc::new(stand.client(served(&json!({})), false));
-        let (line, (told, comes)) = (Line::new(free), unbounded_channel());
-        (Calls::new(client, line.clone(), told), comes, stand, line)
     }
 
     fn body(words: &str) -> Value {

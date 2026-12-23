@@ -25,8 +25,6 @@ mod head;
 mod link;
 #[path = "../src/pages/mod.rs"]
 mod pages;
-#[path = "../src/pictures.rs"]
-mod pictures;
 #[path = "../src/plain.rs"]
 mod plain;
 #[path = "../src/query.rs"]
@@ -141,7 +139,7 @@ struct Has {
     modules: PathBuf,
     /// Whether the other side watches videos.
     watches: bool,
-    model: api::gateway::model::Told,
+    model: jarvis_model::server::Told,
     served: Serves,
     shown: shown::Told,
     chat: Object,
@@ -491,7 +489,7 @@ fn server(has: Has) -> anyhow::Result<Server> {
             scratch: Default::default(),
         })),
     };
-    let model = api::gateway::model::Model::try_from(has.model);
+    let model = jarvis_model::server::Model::try_from(has.model);
     let model = model.ok().context("no model")?;
     let served = Served {
         name: has.served.name,
