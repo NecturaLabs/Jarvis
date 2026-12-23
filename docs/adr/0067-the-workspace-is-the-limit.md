@@ -86,10 +86,11 @@ allow every site action except a build.
 An answer to a question belongs to the request that it is about, and that request may hold the wish to publish, unless
 it is so long that the check reads only its beginning.
 
-Measured with the served model (Qwen4-35B-A3B), the check asked alone, each case three times: 157 of 180 runs about
-sites were right, where the former check and tool had 102, and 42 of 42 about other work (40 before). No run let another
-site change, before or after. What is still wrong mostly ends in the question: the model at times takes "the site"
-for a name, more often in other languages than English. The answer takes about 40 tokens more.
+Measured with the served model (Qwen4-35B-A3B), the check asked alone, each case three times: 172 of 192 runs about
+sites were right, and 42 of 42 about other work. The former check and tool had 102 of 180, and 40 of 42. Of the 20
+others, 13 ended at the limit of 12 seconds while the PC was busy, and the rest end in the question: a request with no
+word for the site, as Spanish and Japanese allow, points at none. No run let another site change. Where a request is
+about no site, the answer has 39 tokens (median), as before this change.
 
 ## Consequences
 

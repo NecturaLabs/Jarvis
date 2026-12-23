@@ -401,8 +401,8 @@ for partial results and refusals.
 
 A correction to one file leaves
 unresolved attempts on other files visible. The workspace permission check
-requests a quote for public sharing, and of what the request calls the site it wants changed. A request that is not
-about a site gets neither question.
+requests a quote for public sharing, and of what the request calls the site it wants changed. For a request that is
+not about a site it needs neither.
 
 A verification screen can arrive with a successful HTTP status. If Jarvis
 recognizes one, it marks the page unreadable for that conversation and can
