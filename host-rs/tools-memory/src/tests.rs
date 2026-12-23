@@ -168,6 +168,45 @@ fn an_account_never_gets_the_file_of_the_owner() {
     assert!(Whose::Account.may_have(&theirs, &folders));
 }
 
+/// The other way round: also when a fault in Python names it, and through a link.
+#[test]
+fn the_owner_never_gets_the_file_of_an_account() {
+    let folder = tempfile::tempdir().unwrap();
+    let account = folder.path().join("profiles/one");
+    for (kind, name, args) in [
+        (
+            "state",
+            "persona.json",
+            (persona::NAME, json!({"style": "a pirate"})),
+        ),
+        (
+            "config",
+            "config.toml",
+            (details::NAME, json!({"name": "Alex"})),
+        ),
+        (
+            "state",
+            "notes.json",
+            (notes::NAME, json!({"note": "Never sing."})),
+        ),
+    ] {
+        let theirs = account.join(kind).join("jarvis");
+        std::fs::create_dir_all(&theirs).unwrap();
+        let link = folder.path().join("link");
+        std::os::unix::fs::symlink(&theirs, &link).unwrap();
+        for within in [&theirs, &link] {
+            let setting = json!({"file": within.join(name)});
+            let ask = |whose: &str| asked(args.0, args.1.clone(), own(), json!(whose), &setting);
+            let said = ask("owner");
+            assert_eq!(said["failed"]["text"], refused("not_theirs"), "{name}");
+            assert_eq!(text_of(&setting), None, "{name}");
+            assert_eq!(ask("account")["done"]["ok"], true, "{name}");
+            std::fs::remove_file(theirs.join(name)).unwrap();
+        }
+        std::fs::remove_file(&link).unwrap();
+    }
+}
+
 #[test]
 fn a_call_that_nobody_waits_for_changes_nothing_and_says_so() {
     let (_folder, setting) = place();

@@ -5,7 +5,7 @@
 
 use std::{fs, os::unix::fs::MetadataExt as _, path::Path};
 
-use jarvis_settings::folders::Folders;
+use jarvis_settings::folders::{Folders, real};
 use serde_json::Value;
 
 use crate::{Failed, facts::refused};
@@ -120,10 +120,14 @@ impl Whose {
     }
 
     /// Whether `file` may be theirs. The path alone says nothing: a call for an account never gets
-    /// the owner's file, whatever the way that leads there.
+    /// the owner's file, whatever the way that leads there, and one for the owner no account's.
     pub fn may_use(self, file: &Path) -> bool {
-        self == Self::Owner
-            || Folders::of_user().is_some_and(|folders| self.may_have(file, &folders))
+        match self {
+            Self::Owner => !is_of_account(file),
+            Self::Account => {
+                Folders::of_user().is_some_and(|folders| self.may_have(file, &folders))
+            }
+        }
     }
 
     /// The same for the user with these folders, for what Jarvis keeps and for the settings.
@@ -153,4 +157,14 @@ fn is_in(file: &Path, own: &Path) -> bool {
             .flatten()
             .flatten()
             .any(|one| same(file, &one.path()))
+}
+
+/// Whether `file` is where Jarvis Web keeps those of an account, in `profiles/<account>`
+/// (`jarvis_host/webchat/profile.py`, `runs.py`).
+fn is_of_account(file: &Path) -> bool {
+    let file = real(file);
+    let mut above = file.ancestors().skip(1);
+    let mut name = || above.next().and_then(Path::file_name)?.to_str();
+    let (app, kind, _account, all) = (name(), name(), name(), name());
+    app == Some("jarvis") && matches!(kind, Some("state" | "config")) && all == Some("profiles")
 }
