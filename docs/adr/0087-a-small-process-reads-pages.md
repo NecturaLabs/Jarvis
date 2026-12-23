@@ -62,7 +62,7 @@ The Python server tells `jarvis-web` how to start the reader, and still answers 
 such as one with an unusual address. It reads the page of such a look-up in the same sandbox, started for it alone. Both
 go with that server.
 
-## Amendment, 2026-12-23: the requests of the PC ask it, too
+## Amendment (2026-12-23): the requests of the PC ask it, too
 
 A request of this PC that Rust works out starts a reader of its own, as `jarvis-web` does. Both use one client,
 `host-rs/reader`. Beside `look_up` the reader answers four questions (`reader/questions.py`):

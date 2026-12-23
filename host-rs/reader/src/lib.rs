@@ -43,7 +43,7 @@ const CRASH_WINDOW: Duration = Duration::from_secs(60);
 const LONGEST_LOGGED: u64 = 64 * 1024;
 
 /// How it is started. The Python server says so while there is one.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Told {
     command: Vec<String>,
     /// All of it: it gets nothing of this program's own.

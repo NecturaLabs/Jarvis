@@ -56,7 +56,9 @@
     "full_size_pictures": 2,
     "picture_bytes": 8000000,
     "page_bytes": 2000000,
-    "zone_times": 6
+    "zone_times": 6,
+    "headroom": 200,
+    "repeated": 60
   },
   "verification_screens": [
     {"titles": ["client challenge"], "says": [["couldn't load"], ["disable any ad blockers"]]},
@@ -74,6 +76,16 @@
     "parts": 9,
     "shown_characters": 4000,
     "given": {"kept": 500, "characters": 2000, "text": 200000},
+    "arguments": {
+      "browser_act": ["text", "page", "goes_to"],
+      "browser_open": ["url"],
+      "media_download": ["url"],
+      "open_url": ["url"],
+      "see_pictures": ["url"],
+      "watch_video": ["source"],
+      "web_read": ["url"]
+    },
+    "mixed_arguments": ["text", "source"],
     "said": {
       "secret": "it holds what looks like a key, a token, a password or a card number",
       "long": "it is too long to be checked",
@@ -333,6 +345,14 @@
     },
     "time": {
       "note": "That clock is {offset} ({utc} UTC). To compare it with a time given in another zone, convert that time first. Say only the time."
+    },
+    "does": {
+      "web_search": "search the web for {query}",
+      "reddit_search": "search Reddit for {query}",
+      "image_search": "search for pictures of {query}",
+      "web_read": "read {site}",
+      "unnamed": "read a page",
+      "unknown_site": "that page"
     },
     "step": {
       "no_retry": "Don't try it again in this request."

@@ -359,6 +359,11 @@ impl<T: Answers> lookups::Caller for Back<T> {
     }
 }
 
+/// For a call that asks nothing back.
+pub(crate) fn nobody() -> Arc<dyn jarvis_toolbox::Caller> {
+    Arc::new(Back(Nobody))
+}
+
 /// What the calls of a request are done with.
 pub struct Desk {
     pub toolbox: Arc<Toolbox>,
@@ -689,7 +694,8 @@ pub trait Group: Send + Sync {
         None
     }
 
-    /// Hears the user's own words of each request, with those they add.
+    /// Hears the user's own words of each request, with those they add. What a scheduled one asks is the
+    /// model's and never told here: an address in it would count as given by the user.
     fn heard(&self, _words: &str) {}
 
     /// Hears what files and commands gave the model: an address in it was not made up.

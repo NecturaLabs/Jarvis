@@ -386,16 +386,9 @@ _SLACK_DIGITS = 8  # how a Slack token goes on
 _MOST_WRITTEN = 12 * MAX_SHOWN
 # The arguments of each tool that are an address or may hold one, for the audit log. A click's are
 # the page it is on and where its link goes.
-ADDRESS_ARGS: Final[dict[str, tuple[str, ...]]] = {
-    "browser_act": ("text", "page", "goes_to"),
-    "browser_open": ("url",),
-    "media_download": ("url",),
-    "open_url": ("url",),
-    "see_pictures": ("url",),
-    "watch_video": ("source",),
-    "web_read": ("url",),
-}
-_MIXED_ARGS: Final = frozenset({"text", "source"})  # words, which may have an address in them
+ADDRESS_ARGS: Final[dict[str, list[str]]] = _RULES["arguments"]
+# Words, which may have an address in them.
+_MIXED_ARGS: Final = frozenset(_RULES["mixed_arguments"])
 _NOT_KEPT: Final = _SAID["withheld"]
 
 

@@ -171,6 +171,11 @@ pub fn set_level(name: &str) {
     }
 }
 
+/// The least level that is written, for another program that is to log as this one does.
+pub fn level() -> &'static str {
+    Level::ALL[usize::from(LEAST.load(Ordering::Relaxed))].1
+}
+
 /// One line. Nothing is written before `write`.
 #[must_use = "a line is written by `write`"]
 pub struct Event {

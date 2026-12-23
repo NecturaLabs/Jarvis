@@ -11,7 +11,7 @@ use std::{
 use home::{Home, Nowhere};
 use jarvis_agent::{
     groups,
-    tool::{Asked, Desk, Done, Failed, Given, How, Moment, Once, reported},
+    tool::{Asked, Desk, Done, Failed, Given, Group, How, Moment, Once, reported},
 };
 use jarvis_gate::{Args, Request};
 use jarvis_operations::Operation;
@@ -38,8 +38,19 @@ impl Tools {
     }
 
     fn call(&self, tool: &str, args: Value, request: Request) -> Result<Done, Failed> {
-        let tool = self.tools.iter().find(|one| one.name == tool).unwrap();
         let groups = groups::all(&self.desk.values, &self.desk.place, "a");
+        self.call_of(&groups, tool, args, request)
+    }
+
+    /// One of several calls in a conversation.
+    fn call_of(
+        &self,
+        groups: &[Box<dyn Group>],
+        tool: &str,
+        args: Value,
+        request: Request,
+    ) -> Result<Done, Failed> {
+        let tool = self.tools.iter().find(|one| one.name == tool).unwrap();
         let group = groups.iter().find(|group| group.has(&tool.name)).unwrap();
         let moment = moment(request);
         let args: Args = tool.check(&args).unwrap();
@@ -245,4 +256,129 @@ fn a_request_heard_in_the_sandbox_counts_as_the_users_there_alone() {
         [heard.asking_words(), there.asking_words()],
         ["", "Speak French."]
     );
+}
+
+/// An address with a key in it, which only somebody who has it can give.
+const SIGNED: [&str; 3] = [
+    "https://a.example/?k=",
+    "a8f5f167f44f4964e6c998de",
+    "e827110c3e57b5b4f1f2a9d0",
+];
+
+#[test]
+fn a_look_up_carries_nothing_off_that_the_user_would_not_send() {
+    let home = Tools::new("[owner]\nabout = \"Keeps bees in Tromso by the sea\"\n");
+    let outside = || Request {
+        outside: ["file".to_owned()].into(),
+        ..Request::default()
+    };
+    let asks = |tool: &str, args: Value| home.call(tool, args, outside()).unwrap_err();
+    let mine = json!({"query": "Keeps bees in Tromso by the sea"});
+    for (tool, args) in [
+        ("web_search", mine.clone()),
+        ("reddit_search", mine),
+        ("web_search", json!({"query": SIGNED[1..].concat()})),
+        ("web_read", json!({"url": SIGNED.concat()})),
+        ("see_pictures", json!({"url": SIGNED.concat()})),
+        ("weather", json!({"place": "10.0.0.4"})),
+    ] {
+        let refused = asks(tool, args);
+        assert_eq!(
+            (refused.how, &*refused.origin),
+            (How::Refused, "tool_status")
+        );
+        assert!(!refused.why.contains(SIGNED[1]), "{refused:?}");
+    }
+    assert_eq!(home.wire.0.load(Ordering::Relaxed), 0);
+    let failed = asks("web_search", json!({"query": "high tide"}));
+    assert_eq!(failed.how, How::Failed);
+    assert!(home.wire.0.load(Ordering::Relaxed) > 0);
+}
+
+#[test]
+fn an_address_with_a_key_opens_when_somebody_gave_it() {
+    let home = Tools::new("");
+    let signed = SIGNED.concat();
+    let read = |groups: &[Box<dyn Group>]| {
+        let args = json!({"url": signed});
+        let end = home.call_of(groups, "web_read", args, Request::default());
+        end.unwrap_err().how
+    };
+    let groups = || groups::all(&home.desk.values, &home.desk.place, "a");
+    let nobody = groups();
+    assert_eq!(read(&nobody), How::Refused);
+    // The network fails, which is as far as a given address gets here.
+    let user = groups();
+    user.iter()
+        .for_each(|group| group.heard(&format!("Read {signed}.")));
+    assert_eq!(read(&user), How::Failed);
+    let file = groups();
+    file.iter().for_each(|group| group.gave(&signed));
+    assert_eq!(read(&file), How::Failed);
+    // Another conversation knows nothing of it, and another mode of the same one does.
+    let mut next = groups();
+    assert_eq!(read(&next), How::Refused);
+    groups::go_on(&mut next, &user);
+    assert_eq!(read(&next), How::Failed);
+}
+
+#[test]
+fn a_page_is_opened_in_the_browser_for_nobody_but_the_user() {
+    let home = Tools::new("");
+    let open = |url: &str, request| home.call("open_url", json!({"url": url}), request);
+    let of = |change: fn(&mut Request)| {
+        let mut request = Request::default();
+        change(&mut request);
+        request
+    };
+    let site = "https://birds.example/";
+    for request in [
+        of(|it| it.foreign = true),
+        of(|it| (it.foreign, it.delegated) = (true, true)),
+        of(|it| it.scheduled = true),
+        of(|it| it.noted = "timed_out".into()),
+    ] {
+        assert_eq!(open(site, request).unwrap_err().how, How::Refused);
+    }
+    for url in [
+        "file:///etc/passwd",
+        "https://a.example/$HOME",
+        "https://user@a.example/",
+        "https://b\u{fc}cher.example/",
+        &SIGNED.concat(),
+    ] {
+        let refused = open(url, Request::default()).unwrap_err();
+        assert_eq!(refused.how, How::Refused, "{url}");
+    }
+}
+
+#[test]
+fn what_a_look_up_did_is_said_by_its_site_and_logged_without_a_key() {
+    let home = Tools::new("");
+    let groups = groups::all(&home.desk.values, &home.desk.place, "a");
+    let group = |tool: &str| groups.iter().find(|group| group.has(tool)).unwrap();
+    let said = |tool: &str, args: Value| {
+        group(tool).summary(&Asked {
+            tool: home.tools.iter().find(|one| one.name == tool).unwrap(),
+            args: args.as_object().unwrap(),
+            moment: &moment(Request::default()),
+            desk: &home.desk,
+        })
+    };
+    let page = json!({"url": "https://Birds.example:8443/a"});
+    assert_eq!(
+        said("open_url", page.clone()),
+        "open birds.example port 8443 in your browser"
+    );
+    assert_eq!(said("web_read", page), "read birds.example");
+    assert_eq!(said("web_read", json!({"result": 3})), "read a page");
+    let long = json!({"query": "tide  ".repeat(20)});
+    assert_eq!(said("web_search", long).chars().count(), 19 + 59);
+
+    let web = group("web_read");
+    let args = json!({"url": SIGNED.concat()});
+    let withheld = web.withheld("web_read", args.as_object().unwrap());
+    assert_eq!(withheld, ["url"]);
+    let kept = web.kept(&format!("See {} today", SIGNED.concat()));
+    assert_eq!(kept, "See [an address with a secret in it] today");
 }

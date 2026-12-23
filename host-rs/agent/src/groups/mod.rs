@@ -1,9 +1,14 @@
 //! The groups of tools, one file for each. A new one goes on the list of [`all`].
 
 mod files;
+mod links;
 mod own;
+mod shown;
 mod spotify;
 mod stats;
+mod web;
+
+use std::sync::Arc;
 
 use jarvis_services::Place;
 use serde_json::{Map, Value};
@@ -12,11 +17,13 @@ use crate::tool::Group;
 
 /// Every group there is, for one conversation.
 pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box<dyn Group>> {
+    let links = Arc::new(links::Links::new(values, place));
     vec![
         Box::new(own::Own),
         Box::new(stats::Stats),
         Box::new(files::Files::new(values, place)),
         Box::new(spotify::Music::new(values, place, session)),
+        Box::new(web::Web(links)),
     ]
 }
 

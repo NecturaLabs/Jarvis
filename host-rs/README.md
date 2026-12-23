@@ -357,7 +357,7 @@ so far it writes what the model reads before a request.
 ## `reader`: the client of `jarvis-reader`
 
 Starts the Python process that makes text of pages and drives a browser, asks it, and lets it end after a minute without
-a question ([ADR 0087](../docs/adr/0087-a-small-process-reads-pages.md)). `jarvis-web` and `agent` use it. `src/talk.rs` is
+a question ([ADR 0087](../docs/adr/0087-a-small-process-reads-pages.md)). `jarvis-web` and `agent` use it. `reader/src/talk.rs` is
 the format of each talk, which `jarvis-web` also has with the Python server about sound.
 
 ## `logs`: the log files

@@ -68,7 +68,7 @@ pub fn place(desk: &Desk) -> Value {
 }
 
 /// Hyprland's socket, or nothing outside of it.
-fn hyprland() -> Option<String> {
+pub fn hyprland() -> Option<String> {
     let given = |name: &str| env::var(name).ok().filter(|value| !value.is_empty());
     let (runtime, session) = (
         given("XDG_RUNTIME_DIR")?,
@@ -79,7 +79,7 @@ fn hyprland() -> Option<String> {
 }
 
 /// The folders of desktop entries, the user's own first.
-fn entries(desk: &Desk) -> Vec<String> {
+pub fn entries(desk: &Desk) -> Vec<String> {
     let shared = env::var("XDG_DATA_DIRS")
         .ok()
         .filter(|dirs| !dirs.is_empty());

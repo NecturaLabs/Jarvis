@@ -1,8 +1,9 @@
 //! Does calls of tools as a request of the PC does them, to compare them with Python's.
 //!
-//! `group <front: ask|acp> <mode: normal|coding>` reads a line of JSON for each call:
-//! `{"tool", "args", "request": {…}, "message", "beside", "has_acted", "heard", "is_contained"}`, all but
-//! the first two left out where they are the usual ones. `request` is that of `contracts/cases/gate.json`.
+//! `group <front: ask|acp> <mode: normal|coding> [<port>]` reads a line of JSON for each call:
+//! `{"tool", "args", "request": {…}, "message", "beside", "has_acted", "heard", "is_contained", "gave"}`,
+//! all but the first two left out where they are the usual ones. `request` is that of
+//! `contracts/cases/gate.json`, and `gave` what a file showed before. With a port the network is a test's.
 //! The answer is a line, too: what the gate must know, the bound arguments, the summary, and the result
 //! or why there is none. Settings and files are those of the environment (`HOME`, `XDG_…`), so give it a home of its own.
 
@@ -25,8 +26,12 @@ use jarvis_services::{Mode, Place};
 use jarvis_settings::folders::Folders;
 use jarvis_system::scope::Stop;
 use jarvis_toolbox::Toolbox;
-use jarvis_tools_web::wire::{System, authorities};
+use jarvis_tools_web::wire::{System, Wire, authorities};
+use relay::Relay;
 use serde_json::{Value, json};
+
+#[path = "../../tools/examples/relay/mod.rs"]
+mod relay;
 
 fn told(done: Result<Done, Failed>) -> Value {
     match done {
@@ -94,6 +99,12 @@ fn call(asked: &Value, setup: &Setup, groups: &[Box<dyn Group>], desk: &Desk) ->
         given: Arc::new(Given::default()),
         once: Arc::new(Once::default()),
     };
+    for group in groups {
+        if !moment.request.scheduled {
+            group.heard(&moment.request.owner());
+        }
+        group.gave(asked["gave"].as_str().unwrap_or_default());
+    }
     let asked = |args| Asked {
         tool,
         args,
@@ -101,8 +112,9 @@ fn call(asked: &Value, setup: &Setup, groups: &[Box<dyn Group>], desk: &Desk) ->
         desk,
     };
     let facts = group.facts(&asked(&args));
-    let facts = facts.map(|facts| json!([facts.serious, facts.is_unsteered, facts.withheld]));
     let bound = group.prepare(&asked(&args));
+    let logged = bound.as_ref().map(|bound| group.withheld(name, bound));
+    let facts = facts.map(|facts| json!([facts.serious, facts.is_unsteered, facts.withheld]));
     let done = match &bound {
         Ok(bound) => group.run(&asked(bound)),
         Err(failed) => Err(failed.clone()),
@@ -110,6 +122,8 @@ fn call(asked: &Value, setup: &Setup, groups: &[Box<dyn Group>], desk: &Desk) ->
     json!({
         "facts": facts.unwrap_or_else(|failed| failed.why.into()),
         "summary": group.summary(&asked(bound.as_ref().unwrap_or(&args))),
+        "withheld": logged.ok(),
+        "kept": done.as_ref().ok().map(|done| group.kept(&done.text)),
         "bound": bound.ok(),
         "done": told(done),
     })
@@ -129,14 +143,21 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         Mode::Normal
     };
     let folders = Folders::of_user().ok_or("no home")?;
-    let place = Place::new(&folders, false, Path::new("/usr/bin/python3")).ok_or("no place")?;
+    let python = std::env::var_os("VIRTUAL_ENV").unwrap_or_else(|| "/usr".into());
+    let python = Path::new(&python).join("bin/python3");
+    let place = Place::new(&folders, false, &python).ok_or("no place")?;
     let settings = place.settings()?.values;
     let setup = Setup::of(front, mode, false, &settings, &place, "1")?;
     let here = jarvis_toolbox::Place::here("/proc/self/exe", None);
-    let roots = authorities(Path::new("/etc/ssl/certs/ca-certificates.crt"))?;
-    let wire = System::new(roots)?;
+    let wire: Arc<dyn Wire> = match args.get(2) {
+        Some(port) => Arc::new(Relay(port.parse()?)),
+        None => {
+            let roots = Path::new("/etc/ssl/certs/ca-certificates.crt");
+            Arc::new(System::new(authorities(roots)?)?)
+        }
+    };
     let desk = Desk {
-        toolbox: Arc::new(Toolbox::new(here, Arc::new(wire))?),
+        toolbox: Arc::new(Toolbox::new(here, wire)?),
         place,
         values: setup.values.clone(),
         limits: setup.limits.clone(),
