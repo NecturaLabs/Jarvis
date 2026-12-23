@@ -25,7 +25,8 @@ processes would share the task of ending one job.
 
 - `host-rs/tools-media` is the library and `jarvis-tools` serves it. `[tools] media` is `python` or `rust`, with
   `rust` as the default. It holds for the owner and for the videos that Jarvis Web's server watches for its
-  accounts.
+  accounts. Since 2026-12-23 the setting and Python's copy are gone: a video that gets no answer from the program
+  has failed.
 - `host-rs/system` runs a program in a scope and opens files without following links. The PC tools will need both.
 - **The proxy has no port on this PC.** Python's listens on 127.0.0.1 and a thread passes the sandbox's connections on
   to it. The Rust proxy listens on the Unix socket that the sandbox sees, in a folder of its own. Which addresses it
@@ -62,4 +63,4 @@ processes would share the task of ending one job.
 
 - [ADR 0068](0068-one-contract-folder.md): where the shared words and limits live (`contracts/media.json`,
   `files.json`)
-- `host-rs/tools-media/`, `host-rs/system/`, `host-rs/tools-web/src/proxy.rs`, `media/rustmedia.py`, `toolprogram.py`
+- `host-rs/tools-media/`, `host-rs/system/`, `host-rs/tools-web/src/proxy.rs`, `media/`, `toolprogram.py`

@@ -25,7 +25,8 @@ from rust_relay import PUBLIC, RELAYED, Relay, World
 from waiting import wait_until
 
 from jarvis.operations import OperationError, OperationStoppedError, Result, request_scope
-from jarvis_host.media.rustmedia import RustDownloads, RustWatcher
+from jarvis_host.media.download import Downloads
+from jarvis_host.media.watch import Watcher
 
 if TYPE_CHECKING:
     import socket
@@ -133,7 +134,7 @@ class Place:
         self.ended.set()
 
     def download(self, url: str, kind: str = "video") -> Result:
-        downloads = RustDownloads(
+        downloads = Downloads(
             self.relay.program,
             folder=lambda: self.folder / "down",
             tell=self._tell,
@@ -148,7 +149,7 @@ class Place:
             self.heard.append(len(samples))
             return "la la"
 
-        watcher = RustWatcher(
+        watcher = Watcher(
             self.relay.program,
             lambda url: url,
             Path,

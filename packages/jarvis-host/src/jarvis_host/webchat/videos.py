@@ -34,7 +34,7 @@ from jarvis.operations import (
 from jarvis.pictures import Picture, PictureError, prepare
 from jarvis.policy import Origin
 from jarvis.web.page import is_one_word
-from jarvis_host.media import rustmedia, watch
+from jarvis_host.media import watch
 from jarvis_host.speechproc import client
 
 if TYPE_CHECKING:
@@ -227,7 +227,7 @@ def _host_watcher() -> watch.Watcher:
     def link_refused(source: str) -> str:
         return str(refused(source))
 
-    return rustmedia.watcher(
+    return watch.watcher(
         cfg.tools,
         link_refused,
         refused,

@@ -1,4 +1,4 @@
-//! Videos that the model watches (`media/watch.py`, `media/rustmedia.py`). The toolbox downloads one and
+//! Videos that the model watches (`media/watch.py`). The toolbox downloads one and
 //! takes it apart in sandboxes. Its speech becomes text in the speech service, and its frames become
 //! pictures here.
 

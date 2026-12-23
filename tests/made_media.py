@@ -1,10 +1,10 @@
-"""Runs the tests of `media_download` and `watch_video` with the Rust program at work (ADR 0076).
+"""`media_download` and `watch_video` over the program, with stand-ins for the computer (ADR 0076).
 
-`JARVIS_TOOLS_RELAYED=<host-rs target>/release/examples/relayed uv run pytest -p rust_media_plugin
-tests/test_media_download.py tests/test_media_watch.py`. What a test builds is done by the program.
-The sandboxes it starts are the test's own stand-ins, given the program's own command lines. Its
-proxy is real. A call that the program has no answer for fails the test, where Jarvis would go on
-in Python.
+What a test builds is done by the program's test build
+(`JARVIS_TOOLS_RELAYED=<host-rs target>/release/examples/relayed`), and a test that has it do
+something is skipped without. The sandboxes it starts are the test's own stand-ins (`run`), given
+the program's own command lines. Its proxy is real. A test module lists the fixture `media_program`
+in its `__all__`.
 """
 
 import itertools
@@ -18,12 +18,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
 
 import pytest
-import test_media_download
-import test_media_watch
-from rust_relay import Relay, World
+from rust_relay import RELAYED, Relay, World
 
-from jarvis_host.media.download import BRIDGE_DIR, JOB_FILE, SOCKET_FILE
-from jarvis_host.media.rustmedia import RustDownloads, RustWatcher
+from jarvis_host.media import download, watch
+from jarvis_host.toolprogram import ToolProgram
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -31,22 +29,9 @@ if TYPE_CHECKING:
     from jarvis.operations import Result
     from jarvis_host.pc.shell import Ran
 
-# Tests of Python's own parts, and where the program is held to the same.
-_IN_PYTHON: dict[str, str] = {
-    "test_a_folder_or_a_file_too_large_is_not_watched": "tools-media/src/watch.rs",
-    "test_the_bridge_carries_a_connection_to_the_proxy_both_ways": "tools/tests/bridge.rs",
-}
-
-
+BRIDGE_DIR = "/run/bridge"  # where a download's sandbox sees the folder of its Unix socket
+JOB_FILE, SOCKET_FILE = "job.json", "proxy.sock"
 _CREDENTIAL = 32  # characters of 24 random bytes
-
-
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Skip what only Python can be tested with."""
-    for item in items:
-        name = item.originalname if isinstance(item, pytest.Function) else item.name
-        if (elsewhere := _IN_PYTHON.get(name)) is not None:
-            item.add_marker(pytest.mark.skip(reason=f"Python's insides; for Rust: {elsewhere}"))
 
 
 class _Computer:
@@ -67,7 +52,7 @@ class _Computer:
             ran = self._run(command, *given)
         elif job["input"] is None:
             ran = self._run(command, *given)
-        else:  # Python hands the file over by its number, and the program as standard input
+        else:  # the program hands the file over as standard input
             fd = self._open(Path(job["input"]))
             command[command.index("--ro-bind-fd") + 1] = str(fd)
             ran = self._run(command, *given, pass_fds=(fd,))
@@ -94,7 +79,7 @@ class _Computer:
         json.loads(text)
 
     def _open(self, file: Path) -> int:
-        """Open what the program has open: one number for one file, as Python keeps it."""
+        """Open what the program has open: one number for one file."""
         found = file.stat()
         key = found.st_dev, found.st_ino
         if key not in self._opened:
@@ -139,18 +124,6 @@ class _Swap:
         self._made.append((relay, computer))
         return relay, computer
 
-    def downloads(self, folder: Callable[[], Path], **seams: Any) -> _Downloads:  # ruff: ignore[any-type] - as the class it stands for
-        """Return `Downloads(...)` with the program behind it."""
-        relay, computer = self.relay(seams["run"], seams["proxy"], time.sleep)
-        return _Downloads(relay, computer, folder=folder, **seams)
-
-    def watcher(self, *rules: Any, **seams: Any) -> _Watcher:  # ruff: ignore[any-type] - as the class it stands for
-        """Return `Watcher(...)` with the program behind it."""
-        relay, computer = self.relay(
-            seams["run"], seams.get("proxy"), seams.get("sleep", time.sleep)
-        )
-        return _Watcher(relay, computer, rules, seams)
-
     def close(self) -> None:
         """End every program."""
         for relay, computer in self._made:
@@ -184,50 +157,81 @@ class _Nowhere:
         """Say nothing."""
 
 
-class _Downloads(RustDownloads):
-    """The program's downloads. Python does none here."""
+_SWAPS: list[_Swap] = []
 
-    def __init__(self, relay: Relay[Any], computer: _Computer, **seams: Any) -> None:  # ruff: ignore[any-type] - as the class it stands for
-        super().__init__(relay.program, **seams)
-        self._computer = computer
+
+def _made(
+    run: Callable[..., Ran],
+    proxy: Callable[[], Any] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> tuple[ToolProgram, _Computer]:
+    if not RELAYED:  # what is refused before the program is asked needs none
+        return ToolProgram(Path("/nonexistent")), _Computer(run, proxy)
+    relay, computer = _SWAPS[0].relay(run, proxy, sleep)
+    return relay.program, computer
+
+
+def _needs_program() -> None:
+    if not RELAYED:
+        pytest.skip("needs the program's test build (JARVIS_TOOLS_RELAYED)")
+
+
+class Downloads(download.Downloads):
+    """The program's downloads, each run by the test."""
+
+    def __init__(
+        self,
+        folder: Callable[[], Path],
+        *,
+        run: Callable[..., Ran],
+        proxy: Callable[[], Any],
+        **seams: Any,  # ruff: ignore[any-type] - as the class it stands for
+    ) -> None:
+        """Start the program; `run` stands in for its sandboxes, `proxy` for what it reaches."""
+        program, self._computer = _made(run, proxy)
+        super().__init__(program, folder, **seams)
+
+    @override
+    def _start(self, args: dict[str, Any]) -> Result:
+        download.owner_address(args)
+        _needs_program()
+        return super()._start(args)
 
     @override
     def _ended(self, line: str) -> None:
         self._computer.over()
         super()._ended(line)
 
-    @override
-    def _work(self, job: object) -> None:
-        pytest.fail(f"Python downloads {job}")
 
-
-class _Watcher(RustWatcher):
-    """The program's watching. Python watches nothing here."""
+class Watcher(watch.Watcher):
+    """The program's watching, with each sandbox run by the test."""
 
     def __init__(
-        self, relay: Relay[Any], computer: _Computer, rules: tuple[Any, ...], seams: dict[str, Any]
+        self,
+        *rules: Any,  # ruff: ignore[any-type] - as the class it stands for
+        run: Callable[..., Ran],
+        proxy: Callable[[], Any] | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        **seams: Any,  # ruff: ignore[any-type] - as the class it stands for
     ) -> None:
-        super().__init__(relay.program, *rules, **seams)
-        self._computer = computer
+        """Start the program; `run` stands in for its sandboxes, `sleep` for its waits."""
+        program, self._computer = _made(run, proxy, sleep)
+        super().__init__(program, *rules, **seams)
 
     @override
     def watch_admitted(self, url: str, path: Path | None, args: dict[str, Any]) -> Result:
+        _needs_program()
         try:
             return super().watch_admitted(url, path, args)
         finally:
             self._computer.over()
 
-    @override
-    def _watched(self, url: str, opened: tuple[int, Path] | None, args: dict[str, Any]) -> Result:
-        pytest.fail(f"Python watches {url} {opened} {args}")
 
-
-@pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - every test runs through it
-def _rust_media(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+@pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - each test of the module asks it
+def media_program(tmp_path: Path) -> Iterator[None]:
+    """Keep the programs of one test, and end them after it."""
     folder = tmp_path / "rust"
     folder.mkdir()
-    swap = _Swap(folder)
-    monkeypatch.setattr(test_media_download, "Downloads", swap.downloads)
-    monkeypatch.setattr(test_media_watch, "Watcher", swap.watcher)
+    _SWAPS[:] = [_Swap(folder)]
     yield
-    swap.close()
+    _SWAPS.pop().close()

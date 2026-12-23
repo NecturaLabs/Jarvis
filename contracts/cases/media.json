@@ -23,6 +23,7 @@
     {"said": "{\"streams\": [{\"codec_type\": \"video\", \"width\": 1280, \"height\": 720, \"disposition\": {\"attached_pic\": 1}}, {\"codec_type\": \"audio\"}], \"format\": {\"duration\": \"5\"}}", "gives": [5.0, false, true]},
     {"said": "{\"streams\": [{\"codec_type\": \"video\", \"width\": 1280, \"height\": 720, \"disposition\": {\"attached_pic\": 1}}], \"format\": {\"duration\": \"5\"}}", "fails": "that is not a video or recording I can read."},
     {"said": "{\"streams\": [{\"codec_type\": \"video\", \"width\": 1280, \"height\": 720, \"disposition\": {\"attached_pic\": 0}}], \"format\": {\"duration\": \" 7 \"}}", "gives": [7.0, true, false]},
+    {"said": "{\"streams\": [{\"codec_type\": \"data\"}], \"format\": {\"duration\": \"9\"}}", "fails": "that is not a video or recording I can read."},
     {"said": "warning\n{\"streams\": [{\"codec_type\": \"video\", \"width\": 1280, \"height\": 720}], \"format\": {\"duration\": \"1\"}}", "gives": [1.0, true, false]},
     {"said": "{\"streams\": [{\"codec_type\": \"video\", \"width\": 1280, \"height\": 720}], \"format\": {\"duration\": \"nan\"}}", "fails": "that is not a video or recording I can read."},
     {"said": "{\"streams\": [{\"codec_type\": \"video\", \"width\": 1280, \"height\": 720}], \"format\": {\"duration\": \"inf\"}}", "fails": "that is not a video or recording I can read."},

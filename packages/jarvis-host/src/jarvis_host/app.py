@@ -58,7 +58,7 @@ from jarvis_host import (
 from jarvis_host import modes as mode_state
 from jarvis_host.about import about_ops
 from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
-from jarvis_host.media import rustmedia
+from jarvis_host.media import download, watch
 from jarvis_host.notes import notes_store
 from jarvis_host.owner import owner_details
 from jarvis_host.pc import hearing
@@ -850,9 +850,13 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             web=web_turn,
         ).operations(),
         profileops.operation(config.tools),
-        *rustmedia.operations(
-            config.tools, config.audio, online.admit, files_boundary(config).readable
-        ),
+        *download.downloads(config.tools).operations(),
+        *watch.watcher(
+            config.tools,
+            online.admit,
+            files_boundary(config).readable,
+            watch.transcriber(config.audio),
+        ).operations(),
         *schedule_ops(
             config.tools,
             paths.schedule_file(),

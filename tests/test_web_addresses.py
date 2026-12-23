@@ -32,6 +32,7 @@ from jarvis.redact import redact
 from jarvis.web.page import PageReader
 from jarvis_host.app import channel_limits, channel_registry, no_action_operation
 from jarvis_host.media.download import Downloads
+from jarvis_host.toolprogram import ToolProgram
 from jarvis_host.web import outgoing
 from jarvis_host.web.arctic import ArcticShift
 from jarvis_host.web.browserops import BrowserOps
@@ -429,7 +430,7 @@ def test_a_download_takes_only_an_address_in_the_owners_words(tmp_path: Path) ->
 
 
 def _download(folder: Path) -> Operation:
-    (op,) = Downloads(lambda: folder).operations()
+    (op,) = Downloads(ToolProgram(folder / "none"), lambda: folder).operations()
     return op
 
 

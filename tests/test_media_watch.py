@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
+from made_media import Watcher, media_program
 from PIL import Image
 
 from jarvis import paths
@@ -27,21 +28,8 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 from jarvis_host.audioerror import SpeechServerError
 from jarvis_host.media import watch
-from jarvis_host.media.watch import (
-    FRAMES,
-    MAX_FRAMES,
-    MAX_WATCH_S,
-    PIECE_S,
-    SAMPLE_RATE,
-    SOURCE_IN,
-    Watcher,
-    clock,
-    frame_times,
-    parse_facts,
-    parse_probe,
-    pieces,
-    window,
-)
+from jarvis_host.media.download import LIMITS
+from jarvis_host.media.watch import MAX_FRAMES
 from jarvis_host.pc.shell import Ran
 
 if TYPE_CHECKING:
@@ -49,6 +37,12 @@ if TYPE_CHECKING:
 
     from jarvis_host.pc.shell import OpenRunner
 
+
+__all__ = ["media_program"]  # it works beside every test here
+
+FRAMES, SAMPLE_RATE = LIMITS["frames"], LIMITS["sound_hz"]
+SOURCE_IN = "/in/video"  # where the sandbox sees a file on the PC
+FFMPEG, FFPROBE = "/usr/bin/ffmpeg", "/usr/bin/ffprobe"
 
 URL = "https://video.example/watch?v=abc123"
 FACTS = {
@@ -143,7 +137,7 @@ class _Programs:
             return self._yt_dlp(Path(argv[-3]))
         folder = Path(argv[argv.index("--chdir") + 1])
         self.folders.append(folder)
-        if watch.FFPROBE in argv:
+        if FFPROBE in argv:
             return Ran(0, self.probe)
         if "s16le" in argv:
             seconds = float(argv[argv.index("-t") + 1])
@@ -208,7 +202,7 @@ def _watcher(
         readable,
         transcribe if heard is None or isinstance(heard, list) else heard,
         run=programs,
-        proxy=_Proxy,  # ty: ignore[invalid-argument-type] - a stand-in
+        proxy=_Proxy,
         work=lambda: tmp_path / "state" / "video",
         lock=lambda: tmp_path / "state" / "video" / watch.LOCK_FILE,
         single=single,
@@ -274,7 +268,7 @@ def test_the_tools_that_read_the_video_run_without_a_network(tmp_path: Path) -> 
         assert argv[mount + 2] == SOURCE_IN
         assert str(path) not in argv  # handed over open, never by its path
         tail = argv[argv.index("--", argv.index("--chdir")) + 1 :]
-        assert tail[0] in {watch.FFMPEG, watch.FFPROBE}
+        assert tail[0] in {FFMPEG, FFPROBE}
     assert set(programs.passed) == {(int(ffmpeg[0][ffmpeg[0].index("--ro-bind-fd") + 1]),)}
     assert programs.read == [b"v" * 10] * 3
 
@@ -356,23 +350,6 @@ def test_a_file_outside_the_folders_that_may_be_read_is_refused(tmp_path: Path) 
     assert programs.calls == []
 
 
-def test_a_folder_or_a_file_too_large_is_not_watched(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    programs = _Programs()
-    watcher, _ = _watcher(tmp_path, programs)
-    folder = tmp_path / "Videos" / "clips"
-    folder.mkdir(parents=True)
-    monkeypatch.setattr(watch, "MAX_FILE_BYTES", 5)
-
-    with pytest.raises(OperationError, match="is a folder"):
-        _op(watcher).run({"source": str(folder)})
-    with pytest.raises(OperationError, match="too large to watch"):
-        _op(watcher).run({"source": str(_file(tmp_path, size=6))})
-
-    assert programs.calls == []
-
-
 @pytest.mark.parametrize(
     ("output", "said"),
     [
@@ -423,7 +400,7 @@ def test_each_piece_gets_time_in_proportion_to_its_length(tmp_path: Path) -> Non
     _op(watcher).run({"source": str(_file(tmp_path))})
 
     assert len(heard) == 3  # 130 s in pieces of about a minute
-    assert all(t >= watch.TRANSCRIBE_FLOOR_S for t in heard)
+    assert all(t >= LIMITS["hear_s"] for t in heard)
 
 
 def test_the_frame_count_is_held_to_its_range(tmp_path: Path) -> None:
@@ -434,90 +411,6 @@ def test_the_frame_count_is_held_to_its_range(tmp_path: Path) -> None:
     result = op.run(validate_args(op, {"source": str(_file(tmp_path)), "frames": 99}))
 
     assert len(result.looks) == MAX_FRAMES
-
-
-def test_the_sound_is_cut_at_its_quietest_moment_near_each_mark() -> None:
-    loud = np.frombuffer(_speech(PIECE_S + 30), dtype="<i2").copy()
-    hush = (PIECE_S - 2) * SAMPLE_RATE
-    loud[hush : hush + SAMPLE_RATE // 5] = 0
-
-    cuts = pieces(watch.samples_of(loud.tobytes()))
-
-    assert len(cuts) == 2
-    end = cuts[0][1]
-    assert hush <= end <= hush + SAMPLE_RATE // 5
-    assert cuts[1] == (end, len(loud))
-
-
-def test_a_short_recording_is_one_piece() -> None:
-    sound = watch.samples_of(bytes(2 * 10 * SAMPLE_RATE))
-
-    assert pieces(sound) == [(0, 10 * SAMPLE_RATE)]
-
-
-def test_frames_are_spread_evenly_over_the_part() -> None:
-    assert frame_times(0.0, 80.0, 4) == [10.0, 30.0, 50.0, 70.0]
-
-
-@pytest.mark.parametrize(
-    ("start", "end", "message"),
-    [
-        (700, None, "only 10:00 long"),
-        (300, 200, "end must come after the start"),
-        (0, None, None),
-        (100, 9999, None),
-    ],
-)
-def test_the_part_watched(start: int, end: int | None, message: str | None) -> None:
-    if message is None:
-        assert window(600.0, start, end) == (float(start), 600.0)
-        return
-    with pytest.raises(OperationError, match=message):
-        window(600.0, start, end)
-
-
-def test_the_longest_part_is_an_hour() -> None:
-    assert window(7200.0, 0, MAX_WATCH_S) == (0.0, float(MAX_WATCH_S))
-    with pytest.raises(OperationError, match="at most an hour"):
-        window(7200.0, 0, MAX_WATCH_S + 1)
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "not json",
-        json.dumps({"streams": [{"codec_type": "data"}], "format": {"duration": "9"}}),
-        json.dumps({"streams": [{"codec_type": "audio"}], "format": {"duration": "nan"}}),
-        json.dumps({"streams": [{"codec_type": "audio"}], "format": {}}),
-    ],
-)
-def test_what_ffprobe_cannot_read_is_not_a_video(text: str) -> None:
-    with pytest.raises(OperationError, match="not a video"):
-        parse_probe(text)
-
-
-def test_a_cover_picture_is_not_video() -> None:
-    cover = {"codec_type": "video", "disposition": {"attached_pic": 1}}
-    probe = parse_probe(
-        json.dumps({"streams": [cover, {"codec_type": "audio"}], "format": {"duration": "30"}})
-    )
-
-    assert not probe.video
-    assert probe.audio
-
-
-def test_facts_the_site_left_out_or_mangled_are_left_out() -> None:
-    facts = parse_facts(json.dumps({"title": "A", "view_count": "many", "upload_date": "2026"}))
-
-    assert facts.title == "A"
-    assert facts.views is None
-    assert not facts.uploaded
-    assert parse_facts("[1, 2]") == watch.Facts()
-
-
-@pytest.mark.parametrize(("seconds", "said"), [(0, "0:00"), (247, "4:07"), (3750, "1:02:30")])
-def test_a_clock_reading(seconds: float, said: str) -> None:
-    assert clock(seconds) == said
 
 
 def test_the_time_watching_took_is_not_the_requests_own(tmp_path: Path) -> None:
@@ -541,7 +434,8 @@ def test_a_bot_check_the_site_asked_once_is_passed_by_asking_again(tmp_path: Pat
     assert len(downloads) == 2
     assert programs.jobs[0].count("--extractor-args") == 0
     # Asked again as the kinds of player YouTube served while it checked the default ones.
-    assert " ".join(watch.OTHER_PLAYERS) in " ".join(programs.jobs[1])
+    others = "--extractor-args youtube:player_client=web_embedded,android_vr"
+    assert others in " ".join(programs.jobs[1])
     assert '"Launch day"' in result.text
 
 

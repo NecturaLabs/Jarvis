@@ -134,7 +134,7 @@ See [Web tools](reference/web-tools.md).
 | `web/searxng.py`, `web/outgoing.py`, `web/passages.py` | SearXNG; what goes out; best parts of a page. | Reach beyond `research.searxng_url`. |
 | `web/openmeteo.py` | Open-Meteo: numbers and fixed fields. | Return free text. |
 | `web/reddit.py`, `web/arctic.py` | Threads, archived posts, top comments. | Request invalid post IDs. |
-| `media/`: `download.py`, `watch.py`, `rustmedia.py` | Videos: yt-dlp proxied, FFmpeg offline | Reach what it may not |
+| `media/`: `download.py`, `watch.py` | Videos: who may ask; the speech in one. | Reach what it may not |
 
 ### Services and CLI
 

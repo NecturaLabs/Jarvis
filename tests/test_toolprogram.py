@@ -972,7 +972,7 @@ def test_the_program_is_the_default_and_python_alone_is_chosen_by_name(tmp_path:
         pages=PageReader(http),
     )
     assert Config().tools.web == "rust"
-    alone = Config(tools=ToolsConfig(web="python", spotify="python", media="python"))
+    alone = Config(tools=ToolsConfig(web="python", spotify="python"))
     assert chosen_clients(alone, python) is python
     config = Config(tools=ToolsConfig(program=str(tmp_path / "mine")))
 
@@ -990,7 +990,8 @@ def test_the_doctor_says_whether_the_chosen_program_can_be_used(program: Make) -
     script = program(_SILENT)
     config = Config(tools=PYTHON.model_copy(update={"web": "rust", "program": str(script.path)}))
     always = (
-        "long-term memory, artifacts, documents, sums, reminders, guides and facts about Jarvis"
+        "videos, long-term memory, artifacts, documents, sums, reminders, guides "
+        "and facts about Jarvis"
     )
 
     assert doctor.tools_program_check(config) == (

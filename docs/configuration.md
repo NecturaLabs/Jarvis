@@ -1438,7 +1438,6 @@ After its sources change, it is not used until there is a new build.
 | `web` | `"rust"` | `"rust"`, `"python"` | With `"rust"` the program `jarvis-tools` answers the time and weather, and makes the requests for web search, pages, pictures and Reddit. Python still turns a page into text. Without a usable program Python answers and the log says why. The research the terminal client asks your server for goes the same way. In Jarvis Web it makes them for requests the Rust engine answers. The Python worker's sandbox does not have the program. |
 | `web_answers` | `"rust"` | `"python"`, `"rust"` | With `"rust"`, and `web` on `"rust"` too, `jarvis-tools` also works out the whole answer of a web search, a page, a picture search and a Reddit thread: which parts of a long page are given, how it is worded, and which results and pictures a conversation may name by number. Python still turns a page into text, asks the browser and the web filter, and makes pictures ready. Without a usable program Python answers, with the same links. |
 | `spotify` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` does every Spotify operation and renews the login. For what the accounts connected to your server ask of it with the terminal client, `jarvis-web` does it itself. Without a usable program Python does. A command the program had when it crashed is not sent again, and Jarvis says that it may have run. `jarvisctl spotify-login` stays on Python. |
-| `media` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` downloads and watches videos, also the ones Jarvis Web watches for its accounts, in a `jarvis-tools` of their own. Without a usable program Python does. A download that had started when the program crashed has failed, and Jarvis says so. |
 | `pc` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` lists, reads, searches and writes your files, within the same [`[files]`](#files-the-folders-jarvis-may-read-and-write) rules. Pictures stay on Python. Without a usable program Python does all of it. A write the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been done. |
 | `desktop` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` lists, changes and closes the open windows, takes screenshots, finds and opens programs, Steam games and web pages, and changes the PC's volume, its media players and its power. Without a usable program Python does all of it. What the program had when it crashed or stopped answering is not done again, and Jarvis says that it may have been. |
 | `commands` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` runs the shell commands of [`[shell]`](#shell-an-opt-in-shell-command-off) and those in a project folder of [`[coding.shell]`](#codingshell-commands-in-a-project-folder), with the same limits and the same sandbox, in a `jarvis-tools` of their own. Whose request may run one stays with Python. Without a usable program Python runs them. When the program ends with a command, the command is ended too and not run again, and Jarvis says that what it did is not known. A command kept in the background ends with the program as well. |
@@ -1447,13 +1446,15 @@ After its sources change, it is not used until there is a new build.
 | `switching` | `"rust"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` makes the switches the model asks for: the mode (`switch_model`) and the profile (`switch_profile`), by the same rules, under the same locks and into the same files. Without a usable program Python does both. `jarvisctl model` and `jarvisctl profile` do not depend on this setting. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
 
-These need the program: sums, the PDF, Word and Excel files of Jarvis Web's accounts, what
+These need the program: sums, videos (also those Jarvis Web watches for its accounts; they have a `jarvis-tools` of
+their own, and a download that runs when it crashes has failed), the PDF, Word and Excel files of Jarvis Web's accounts, what
 Jarvis saves as artifacts, what it keeps about you (memories, notes, how it talks, your details), the search of
 earlier sessions, reminders and scheduled requests, what Jarvis says of itself and
 its settings files, and the guides that `read_skill` and `os_skill` give the model: Jarvis's own, yours in
 `~/.config/jarvis/skills/`, those of the plugins you enabled and Omarchy's. They are read once, when Jarvis starts;
 without a usable program none is listed. What is due is said once the program answers. Of a key in `config.toml` that no setting has, such as a misspelt one, the value is left out. The
-switches of earlier versions, `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule` and `memory`, are no longer read.
+switches of earlier versions, `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule`, `memory`
+and `media`, are no longer read.
 
 ## `[webchat]`: the programs behind Jarvis Web
 

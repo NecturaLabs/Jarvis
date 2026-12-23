@@ -1,5 +1,5 @@
-//! What is worked out about a video and the command lines that open one, from the cases Python is held
-//! to as well (`contracts/cases/media.json`, `tests/test_media_cases.py`).
+//! What is worked out about a video and the command lines that open one, as the cases of
+//! `contracts/cases/media.json` say.
 
 #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 

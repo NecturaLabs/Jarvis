@@ -1,10 +1,8 @@
 """Downloading a video or its sound from an address the owner gave
 (`jarvis_host.media.download`)."""
 
-import contextlib
 import json
 import os
-import socket
 import tempfile
 import threading
 import time
@@ -13,19 +11,21 @@ from typing import Any, override
 
 import open_files
 import pytest
+from made_media import BRIDGE_DIR, Downloads, media_program
 
 from jarvis import paths
 from jarvis.operations import OperationError, OperationRefusedError, Result, request_scope
 from jarvis_host.media import download
-from jarvis_host.media.download import BRIDGE_PORT, Bridge, Downloads
 from jarvis_host.pc.shell import Ran
+
+__all__ = ["media_program"]  # it works beside every test here
 
 URL = "https://video.example/watch?v=abc123"
 OWNER: dict[str, Any] = {"words": f"download this {URL}"}
 
 
 class _Proxy:
-    """Stands in for `EgressProxy`: notes that it started and stopped."""
+    """Stands in for what the sites answer: notes that it started and stopped."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -79,7 +79,7 @@ def _downloads(tmp_path: Path, sandbox: _Sandbox, said: list[str]) -> tuple[Down
         lambda: tmp_path / "Downloads",
         tell=said.append,
         run=sandbox,
-        proxy=lambda: proxy,  # ty: ignore[invalid-argument-type] - a stand-in
+        proxy=lambda: proxy,
         sockets=lambda: sockets,
     )
     return made, proxy
@@ -124,15 +124,15 @@ def test_the_job_runs_without_a_network_of_its_own_in_a_capped_scope(tmp_path: P
     _wait(said)
 
     (argv, unit, timeout_s, _keep) = sandbox.calls[0]
-    assert argv[:3] == [download.SYSTEMD_RUN, "--user", "--scope"]
+    assert argv[:3] == ["/usr/bin/systemd-run", "--user", "--scope"]
     assert f"--unit={unit}" in argv
     assert {"MemoryMax=2G", "TasksMax=64", f"RuntimeMaxSec={int(timeout_s) + 60}"} <= set(argv)
-    bwrap = argv[argv.index(download.BWRAP) :]
+    bwrap = argv[argv.index("/usr/bin/bwrap") :]
     assert {"--unshare-all", "--die-with-parent", "--clearenv"} <= set(bwrap)
     assert "--share-net" not in bwrap
     folder = argv[-3]
     assert bwrap[bwrap.index("--bind") + 1 : bwrap.index("--bind") + 3] == [folder, folder]
-    assert argv[-1] == f"{download.BRIDGE_DIR}/proxy.sock"
+    assert argv[-1] == f"{BRIDGE_DIR}/proxy.sock"
     assert not any(str(Path.home()) in part for part in argv)  # no folder of the owner's
     assert not any("secret" in part or URL in part for part in argv)  # nor the credential or URL
 
@@ -145,10 +145,10 @@ def test_every_program_in_the_job_is_sent_through_the_bridge(tmp_path: Path) -> 
     _wait(said)
 
     env, ytdlp = sandbox.job["env"], sandbox.job["argv"]
-    proxy = f"http://jarvis:secret@127.0.0.1:{BRIDGE_PORT}"
+    proxy = "http://jarvis:secret@127.0.0.1:3128"
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
         assert env[name] == env[name.lower()] == proxy  # FFmpeg reads the lower-case names
-    assert env["HOME"] == download.SANDBOX_HOME
+    assert env["HOME"] == "/tmp/home"  # ruff: ignore[hardcoded-temp-file] - a path in the sandbox
     assert {"--ignore-config", "--no-plugin-dirs", "--no-cache-dir", "--no-playlist"} <= set(ytdlp)
     assert "!playlist_id" in ytdlp[ytdlp.index("--match-filter") + 1]
     assert ytdlp[ytdlp.index("-f") + 1].startswith("ba")
@@ -275,28 +275,6 @@ def test_what_a_sandbox_left_is_read_only_when_it_is_a_file(tmp_path: Path) -> N
     assert open_files.count() == before
 
 
-@pytest.mark.parametrize("name", ["url.txt", "job.json"])
-def test_a_job_is_never_written_through_a_link(tmp_path: Path, name: str) -> None:
-    owned, folder = tmp_path / "settings", tmp_path / "job"
-    owned.write_text("the owner's\n", encoding="utf-8")
-    folder.mkdir()
-    (folder / name).symlink_to(owned)
-    sandbox, proxy = _Sandbox(), _Proxy()
-
-    with contextlib.suppress(FileExistsError):
-        download.run_job(
-            URL,
-            [],
-            folder,
-            run=sandbox,
-            proxy=proxy,  # ty: ignore[invalid-argument-type] - a stand-in
-            deadline_s=5,
-            sockets=Path(tempfile.mkdtemp(prefix="s", dir=tmp_path.parent)),
-        )
-
-    assert owned.read_text(encoding="utf-8") == "the owner's\n"
-
-
 @pytest.mark.parametrize("kind", ["pipe", "folder"])
 @pytest.mark.parametrize("left", ["the list", "the video"])
 def test_what_is_no_file_in_place_of_one_is_not_taken(tmp_path: Path, left: str, kind: str) -> None:
@@ -331,38 +309,17 @@ def test_the_sandbox_environment_downloads_into_its_own_folder(
 
 
 def test_a_private_folder_left_by_a_job_that_died_is_swept(tmp_path: Path) -> None:
-    old, fresh = tmp_path / ".jarvis-download-old", tmp_path / ".jarvis-download-new"
-    old.mkdir()
-    fresh.mkdir()
-    long_ago = time.time() - download.STALE_S - 10
+    folder = tmp_path / "Downloads"
+    old, fresh = folder / ".jarvis-download-old", folder / ".jarvis-download-new"
+    for left in (old, fresh):
+        left.mkdir(parents=True)
+    long_ago = time.time() - download.LIMITS["download_s"] - 610
     os.utime(old, (long_ago, long_ago))
+    said: list[str] = []
+    made, _proxy = _downloads(tmp_path, _Sandbox(), said)
 
-    download.sweep(tmp_path, time.time())
+    _run(made, {"url": URL, "kind": "video"})
+    _wait(said)
 
     assert not old.exists()
     assert fresh.exists()
-
-
-def test_the_bridge_carries_a_connection_to_the_proxy_both_ways(tmp_path: Path) -> None:
-    server = socket.socket()
-    server.bind(("127.0.0.1", 0))
-    server.listen(1)
-
-    def answer() -> None:
-        conn, _ = server.accept()
-        with conn:
-            conn.sendall(conn.recv(64).upper())
-
-    threading.Thread(target=answer, daemon=True).start()
-    sockets = Path(tempfile.mkdtemp(prefix="s", dir=tmp_path.parent))  # a short path
-    bridge = Bridge(sockets / "proxy.sock", server.getsockname()[1])
-    bridge.start()
-    try:
-        with socket.socket(socket.AF_UNIX) as client:
-            client.settimeout(5)
-            client.connect(str(sockets / "proxy.sock"))
-            client.sendall(b"connect")
-            assert client.recv(64) == b"CONNECT"
-    finally:
-        bridge.stop()
-        server.close()

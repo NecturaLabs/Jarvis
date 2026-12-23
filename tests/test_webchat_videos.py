@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from made_media import Watcher, media_program
 from PIL import Image
 
 from jarvis.operations import (
@@ -22,6 +23,7 @@ from jarvis.policy import Origin
 from jarvis_host.media import watch
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
 from jarvis_host.pc.shell import Ran
+from jarvis_host.toolprogram import ToolProgram
 from jarvis_host.webchat.videos import (
     GONE,
     VideoHost,
@@ -29,6 +31,9 @@ from jarvis_host.webchat.videos import (
     answered,
 )
 
+__all__ = ["media_program"]  # it works beside every test here
+
+BUSY = watch.say("watch", "busy")
 URL = "https://video.example/watch?v=abc123"
 
 
@@ -49,7 +54,7 @@ class _Watcher:
         self.asked: list[tuple[str, Path | None, dict[str, Any]]] = []
         self.stopped: list[bool] = []
         self.error = error
-        self.real = watch.Watcher(str, Path, lambda *_a: "")
+        self.real = watch.Watcher(ToolProgram(Path("/none")), str, Path, lambda *_a: "")
 
     def operations(self) -> list[Any]:
         return self.real.operations()
@@ -197,11 +202,11 @@ def test_the_server_refuses_a_call_its_schema_does_not_allow(tmp_path: Path, ask
 
 
 def test_the_server_says_why_a_watch_failed(tmp_path: Path) -> None:
-    fake = _Watcher(OperationError(watch.BUSY))
+    fake = _Watcher(OperationError(BUSY))
 
     answer = _host(fake).answer({"id": 2, "source": URL}, tmp_path, lambda: False)
 
-    assert answer == {"id": 2, "error": watch.BUSY}
+    assert answer == {"id": 2, "error": BUSY}
 
 
 def test_the_server_hides_an_unexpected_failure(tmp_path: Path) -> None:
@@ -243,7 +248,7 @@ def _real_host(tmp_path: Path, runs: list[list[str]]) -> VideoHost:
         return Ran(1, "")
 
     def made() -> watch.Watcher:
-        return watch.Watcher(
+        return Watcher(
             str,
             Path,
             lambda *_a: "",

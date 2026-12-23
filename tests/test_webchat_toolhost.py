@@ -717,6 +717,7 @@ def test_an_artifact_is_changed_and_deleted_once_it_was_shown(serve: Callable[..
             assert not file.exists()
 
 
+@pytest.mark.usefixtures("with_tools")
 def test_a_search_of_earlier_chats_leaves_out_the_one_in_progress(
     serve: Callable[..., Host],
 ) -> None:

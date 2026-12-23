@@ -31,6 +31,7 @@ PROGRAM: Final = Path(os.environ.get("JARVIS_TOOLS_PROGRAM", "/nonexistent"))
 GROUPS: Final = (*("pc", "desktop", "commands", "processes"),)
 # What has no switch any more, and is the program's work in both.
 ALWAYS: Final = {
+    *("media_download", "watch_video"),
     *("calculate", "about_jarvis", "read_jarvis_file"),
     *("artifact_made", "artifact_create", "artifact_list", "artifact_delete"),
     *(
