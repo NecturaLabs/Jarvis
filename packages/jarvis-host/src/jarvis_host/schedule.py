@@ -18,8 +18,10 @@ stopped, failed or cancelled (declined, for a run from before ADR 0041), and whe
 `schedule_list` can say whether it happened.
 "due" is written when a job is taken, before the voice serves it (it may hold it while the owner
 dictates); a job taken but not yet run can still be cancelled, and the voice then does not run it
-(`begin`). "started" is written before a job runs, so a job whose run Jarvis never finished (it
-was stopped or crashed) says so; it is never run again for that time. A result is kept while its
+(`begin`). One that was still held when the service ended is given to the next. "started" is
+written before a job runs, so a job whose run Jarvis never finished (it was stopped or crashed)
+says so; it is never run again for that time, and the next service says once that it may not have
+been done. A result is kept while its
 job is listed, and for `RESULT_KEEP_S` after that; "due" is kept until the job is begun or
 cancelled, since without it the job would not be run.
 """
@@ -189,6 +191,14 @@ def _at(day: datetime, clock: str) -> datetime:
     return datetime(day.year, day.month, day.day, hour, minute, tzinfo=None).astimezone()
 
 
+def same_job(one: Job, other: Job) -> bool:
+    """Whether both are one job, of which each may be another time.
+
+    Their number alone does not say so: a jobs file that was damaged or removed counts from 1 again.
+    """
+    return one == other or (one.repeat != "none" and replace(one, next=other.next) == other)
+
+
 def _clock_of(text: str) -> str:
     """Return a time of day as "HH:MM".
 
@@ -218,9 +228,15 @@ def following(job: Job, after: float) -> float | None:
     if job.repeat == "none":
         return None
     if job.repeat == "every":
+        return max(job.next, earliest(job, after))
+    return earliest(job, after)
+
+
+def earliest(job: Job, after: float) -> float:
+    """Return the first time of a repeating job after `after`, also when that is before `next`."""
+    if job.repeat == "every":
         step = job.every * 60.0
-        missed = max(0, int((after - job.next) // step) + 1)
-        return job.next + missed * step
+        return job.next + (int((after - job.next) // step) + 1) * step
     return _next_on(job.days, job.at, after)
 
 
@@ -395,11 +411,17 @@ class JobStore:
         self._path = path
         self._file = StateFile(path, FILE_VERSION, "the saved reminders")
         self._clock = clock
-        self._seen: tuple[int, int, int] | None = None
+        self._seen: tuple[int, ...] | None = None
         self._soonest: float | None = None
         self._looked = float("-inf")
         self._hands_off: str | None = None  # why the file as read must never be written over
         self._results: list[Ran] = []  # as the file held them at the last read
+        self._first = True  # no due jobs were looked for yet
+        # What an earlier service began and never ended, until it was told of (`begin`).
+        self._left: dict[int, Job] = {}
+        # When a listed job is due by this clock, where that is sooner than the file says. The file
+        # is not changed for it, as this clock may be the wrong one.
+        self._sooner: dict[Job, float] = {}
 
     @contextlib.contextmanager
     def _locked(self) -> Generator[tuple[int, list[Job]]]:
@@ -499,9 +521,14 @@ class JobStore:
     def note(self, job: Job, outcome: Outcome) -> None:
         """Keep `outcome` as how `job`'s latest run went, as of now.
 
-        A file written by a newer version of Jarvis is left alone, as `_write` says.
+        Not when something is known of another job with its number, or of another time of it: that
+        may still have to run. A file written by a newer version of Jarvis is left alone, as
+        `_write` says.
         """
         with self._locked() as (free, jobs):
+            latest = self._latest().get(job.id)
+            if latest is not None and latest.job != job:
+                return
             self._told([job], outcome)
             self._write(free, jobs)
 
@@ -568,16 +595,25 @@ class JobStore:
         """Note a taken job as started and return True, or return False if it may not run.
 
         It may only while its latest result is `due`: it was not cancelled, and nobody began it,
-        whoever else holds it. None says that nothing is known of it any more, as when the file
-        was damaged or removed meanwhile. It may have run, so it is noted as missed.
+        whoever else holds it. Nor did it come due again since: it is run at its latest time.
+        None says that nobody knows whether it ran, and it is noted as missed: an earlier service
+        began it and never ended it, or the file was damaged or removed meanwhile. Another job may
+        have its number then, and what is known of that one stays.
         All in one step under the lock, so a cancel lands either before (the job is not run) or
         after (it finds the job started and leaves it: there is nothing left to cancel).
         """
+        left = self._left.pop(job.id, None) == job
         with self._locked() as (free, jobs):
             latest = self._latest().get(job.id)
-            if latest is not None and latest.outcome != "due":
+            if latest is not None and latest.job != job:
+                return False if same_job(latest.job, job) else None
+            if latest is not None and latest.outcome == "due":
+                self._told([job], "started")
+            elif latest is None or (left and latest.outcome == "started"):
+                latest = None
+                self._told([job], "missed")
+            else:
                 return False
-            self._told([job], "started" if latest else "missed")
             self._write(free, jobs)
         return True if latest else None
 
@@ -591,7 +627,9 @@ class JobStore:
     def may_be_due(self) -> bool:
         """Check whether taking due jobs could find work, without taking any."""
         now = self._clock()
-        if 0 <= now - self._looked < POLL_S:  # a clock set back looks at once
+        if now < self._looked:  # the clock was set back, so times may be too far off
+            return True
+        if now - self._looked < POLL_S:
             return False
         if self._changed() or (self._soonest is not None and now >= self._soonest):
             return True
@@ -601,36 +639,68 @@ class JobStore:
     def take_due(self) -> list[Due]:
         """Return the jobs whose time came, moving each on to its next time or removing it.
 
-        It reads the file at most every `POLL_S` and only when it changed, so it is cheap to call
-        between every two frames of sound.
+        The first look also gives what an earlier service took and did not end. What it held is
+        still to be done. What it began is only to be told of, as `begin` says, and until then the
+        job is not given again.
+        It reads the file at most every `POLL_S` and only when it changed or the clock was set
+        back, so it is cheap to call between every two frames of sound.
         """
         if not self.may_be_due():
             return []
         now = self._looked = self._clock()
         with self._locked() as (free, jobs):
-            due = [Due(job, now - job.next) for job in jobs if job.next <= now]
+            latest = self._latest()
+            unended: list[Job] = []
+            if self._first:
+                self._left = {i: ran.job for i, ran in latest.items() if ran.outcome == "started"}
+                unended = [ran.job for ran in latest.values() if ran.outcome in {"due", "started"}]
+            sooner = {job: self._due_at(job, now, latest.get(job.id)) for job in jobs}
+            self._sooner = {job: at for job, at in sooner.items() if at < job.next}
+            due: list[Job] = []
             kept: list[Job] = []
             for job in jobs:
-                if job.next > now:
+                if sooner[job] > now or job.id in self._left:
                     kept.append(job)
-                elif (later := following(job, now)) is not None:
+                    continue
+                due.append(replace(job, next=sooner[job]))
+                if (later := following(due[-1], now)) is not None:
                     kept.append(replace(job, next=later))
             if due:
-                # Each is noted as due in the write that takes it, so a one-off job Jarvis is
-                # stopped before saying still tells of itself in the list, and one held back
-                # until the owner stops dictating can still be cancelled.
-                self._told([item.job for item in due], "due")
+                # Each is noted as due in the write that takes it, so the next service still gives
+                # one that this one did not run, and one held back until the owner stops
+                # dictating can still be cancelled.
+                self._told(due, "due")
+            if kept != jobs:
                 self._write(free, kept)
-            self._soonest = min((job.next for job in kept), default=None)
+            self._first = self._first and self._hands_off is not None
+            self._soonest = min((self._sooner.get(job, job.next) for job in kept), default=None)
             self._seen = self._stamp()
-        return sorted(due, key=lambda item: item.job.next)
+        again = {job.id for job in due}
+        due += [job for job in unended if job.id not in again]
+        return [Due(job, now - job.next) for job in sorted(due, key=lambda job: job.next)]
 
-    def _stamp(self) -> tuple[int, int, int] | None:
+    def _due_at(self, job: Job, now: float, last: Ran | None) -> float:
+        """Return when a listed job is due, by the clock as it is now.
+
+        A clock that was ahead may have set its next time too far off. The time that was found
+        for it stays until it comes, but one that the clock then left far behind was wrong itself.
+        """
+        if job.next <= now or job.repeat == "none":
+            return job.next
+        sooner = self._sooner.get(job)
+        if sooner is not None and sooner <= now:
+            due = Due(replace(job, next=sooner), now - sooner)
+            if not due.missed:
+                return sooner
+        return _next_of(job, now, last)
+
+    def _stamp(self) -> tuple[int, ...] | None:
         try:
             info = self._path.stat()
         except OSError:
             return None
-        return info.st_ino, info.st_mtime_ns, info.st_size
+        # The last changes with who may read the file, too.
+        return info.st_ino, info.st_mtime_ns, info.st_size, info.st_ctime_ns
 
     def _changed(self) -> bool:
         stamp = self._stamp()
@@ -638,6 +708,22 @@ class JobStore:
             return False
         self._seen = None
         return True
+
+
+def _next_of(job: Job, now: float, last: Ran | None) -> float:
+    """Return when a listed job is due: sooner than it says when a clock that was ahead set that.
+
+    `last` is what is known of its number. A time that is done does not come again, but one that was
+    missed does, as it may have been missed by that clock. The first time of an `every` job may
+    rightly be far off, so its time changes only when it ran later than `now`.
+    """
+    ran = last if last is not None and same_job(last.job, job) else None
+    if job.repeat == "none" or (job.repeat == "every" and (ran is None or ran.at <= now)):
+        return job.next
+    first = earliest(job, now)
+    if ran is not None and ran.job.next == first and ran.outcome != "missed":
+        first = earliest(job, first)
+    return min(first, job.next)
 
 
 def _job(item: dict[str, Any]) -> Job:

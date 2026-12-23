@@ -1,6 +1,6 @@
 # ADR: Keep reminders and scheduled requests in Jarvis's own jobs file, said by the voice service
 
-**Status:** accepted
+**Status:** accepted; amended 2026-12-23: what a service left is told of by the next
 **Date:** 2026-11-23
 
 ## Context and problem statement
@@ -96,3 +96,22 @@ Accepted on 2026-11-23: one jobs file, typed fields, and a scheduled request run
   with its result), and in the audit log with the `schedule_add` call that set it ([privacy](../privacy.md)).
 - A reminder is said even at the lock screen and over other audio, like an alarm. A scheduled request then
   asks its questions aloud like any other.
+
+## Amendment (2026-12-23): what a service left is told of by the next
+
+A job whose time came is done once, or Jarvis says that it may not have been.
+
+- **Held when the service ended.** The next service takes up what the last one had taken and not begun. The late rules
+  apply to it as to any other.
+- **Begun and never ended.** Jarvis says once, after the restart, that the reminder may have been missed or that the
+  request may not have been done. It is not done again: nobody knows how far it came. Until that is said, a repeating
+  job is not given again. Before, only `schedule_list` told of it.
+- **The jobs file cannot say.** A held job is not done then, as it may have been cancelled. Jarvis says that it may not
+  have been done.
+- **Which job, and which time of it.** A job is known by all that the file says of it. Its number alone does not do,
+  since a jobs file that was damaged or removed counts from 1 again.
+- **A clock that was ahead.** It may have set the next time of a repeating job too far off. Once the clock is right, the
+  job comes at the first time after now, unless that time was done already. An `every` job is judged so only when its
+  last run was noted later than now, as its first time may rightly be far off. The file keeps the later time until the
+  job comes, because the clock of the moment may be the wrong one: that of a PC whose own clock has stopped is behind
+  until the network sets it.

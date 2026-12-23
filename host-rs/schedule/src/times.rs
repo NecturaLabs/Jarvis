@@ -103,13 +103,23 @@ fn next_on(days: &[u8], at: Time, now: f64, zone: &TimeZone) -> Option<f64> {
 
 /// When a job is due after `now`, or nothing for one that does not repeat.
 pub fn following(job: &Job, now: f64, zone: &TimeZone) -> Option<f64> {
+    let next = earliest(job, now, zone)?;
+    Some(match job.repeat {
+        // Its first time may be far off.
+        Repeat::Every => next.max(job.next),
+        _ => next,
+    })
+}
+
+/// The first time of a repeating job after `now`, also when that is before `next`: a clock that was ahead
+/// may have set that too far off.
+pub fn earliest(job: &Job, now: f64, zone: &TimeZone) -> Option<f64> {
     match job.repeat {
         Repeat::None => None,
         Repeat::Every => {
             #[expect(clippy::cast_precision_loss, reason = "at most a day of minutes")]
             let step = job.every as f64 * MINUTE;
-            let passed = (steps(now - job.next, step) + 1.0).max(0.0);
-            Some(job.next + passed * step)
+            Some(job.next + (steps(now - job.next, step) + 1.0) * step)
         }
         _ => next_on(&job.days, clock(&job.at)?, now, zone),
     }

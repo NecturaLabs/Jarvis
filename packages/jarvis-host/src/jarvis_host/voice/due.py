@@ -11,6 +11,7 @@ from jarvis_host import announce, modes
 from jarvis_host.schedule import (
     missed_words,
     reminder_words,
+    same_job,
     scheduled_request,
     unsure_words,
 )
@@ -46,7 +47,7 @@ class VoiceDue(VoicePc):
             self._due_failed = False
         now = self._clock()
         for item in taken:
-            self._held = [(held, at) for held, at in self._held if held.job.id != item.job.id]
+            self._held = [(held, at) for held, at in self._held if not same_job(held.job, item.job)]
             self._held.append((item, now))
         if not self._held or self._dictating() is True or self._meeting():
             return []
@@ -111,13 +112,13 @@ class VoiceDue(VoicePc):
     def _wanted(self, job: Job) -> bool | None:
         """Note a job taken to run as started, unless it may not run (`JobStore.begin`).
 
-        A store that cannot say lets it run.
+        None when the store cannot say either: it may have been cancelled.
         """
         try:
             return self._begin(job)
         except Exception:
             log.exception("could not read whether job %d may run", job.id)
-            return True
+            return None
 
     def _note_run(self, job: Job, outcome: Outcome) -> None:
         """Keep how a job's run went; a store that cannot be written never stops the loop."""

@@ -1659,11 +1659,11 @@ to hear the list by number, and cancel one by its number or all of them. Times a
 The list also says how each job last ran and when: done (or said), stopped part way, declined (before
 ADR 0041), failed,
 missed, or started with the end not known (Jarvis stopped while it ran; it is never run again for that
-time). So "did the 11 pm pause happen?" has an answer. A one-off job that ran is still listed this way
+time, and after the restart Jarvis says once that it may not have been done). So "did the 11 pm pause happen?" has an answer. A one-off job that ran is still listed this way
 for a day.
 
 Only the voice service (`jarvisctl run`) says them, between requests; the chat and `jarvisctl -p` say so when it
-is not running. Due jobs wait while your Voxtype dictation or a meeting runs. A one-off reminder is still
+is not running. Due jobs wait while your Voxtype dictation or a meeting runs, also over a restart. A one-off reminder is still
 said up to six hours late, and says how late; a scheduled request or a repeating reminder more than ten
 minutes late (the PC slept, Jarvis was stopped or paused) is not done but shown as missed, and a repeating one
 moves on to its next time. The jobs live in `~/.local/state/jarvis-host/schedule.json` ([privacy](privacy.md)); at

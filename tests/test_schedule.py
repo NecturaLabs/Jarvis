@@ -4,6 +4,7 @@ import json
 import re
 import stat
 import time
+from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
@@ -12,6 +13,7 @@ import pytest
 
 from jarvis.operations import ArgumentError, OperationError, Result, request_scope, validate_args
 from jarvis.policy import Origin
+from jarvis.statefile import StateFile
 from jarvis_host.schedule import (
     LATE_REMINDER_S,
     LATE_S,
@@ -23,6 +25,7 @@ from jarvis_host.schedule import (
     Job,
     JobStore,
     ScheduleOps,
+    earliest,
     following,
     plan,
     reminder_words,
@@ -474,13 +477,14 @@ def test_a_run_jarvis_never_finished_says_started_and_is_not_run_again(tmp_path:
     reloaded = JobStore(tmp_path / "state" / "schedule.json", clock)
     clock.now += 60
 
-    assert reloaded.take_due() == []
     lines = ScheduleOps(reloaded, clock=clock).list_jobs({}).text.splitlines()
     assert lines[0] == "None is scheduled. Recently:"
     assert lines[1].startswith(
         '1. request "pause the music". Its last run was today at 10:05 AM, and it started'
     )
     assert "not known" in lines[1]
+    (left,) = reloaded.take_due()
+    assert reloaded.begin(left.job) is None  # so it is said not to be known, and not done
 
 
 def test_a_reminder_said_is_listed_as_said_for_a_day_then_forgotten(tmp_path: Path) -> None:
@@ -1121,6 +1125,294 @@ def test_a_job_whose_note_is_gone_is_not_run(tmp_path: Path) -> None:
     assert store.begin(due.job) is False  # and that is told once
 
     assert [ran.outcome for ran in store.listing()[1] if ran.job.id == 1] == ["missed"]
+
+
+def _next_service(tmp_path: Path, clock: _Clock) -> JobStore:
+    """Return the store as the voice service has it after it was started again."""
+    return JobStore(tmp_path / "state" / "schedule.json", clock)
+
+
+@pytest.mark.parametrize("repeat", ["none", "daily"])
+def test_a_job_that_was_held_as_the_service_ended_is_given_by_the_next(
+    tmp_path: Path, repeat: str
+) -> None:
+    store, clock = _store(tmp_path)
+    store.add({"text": "stretch", "at": "10:30", "repeat": repeat})
+    clock.now += 30 * 60
+    (held,) = store.take_due()
+    clock.now += 60
+
+    after = _next_service(tmp_path, clock)
+
+    assert after.take_due() == [Due(held.job, 60)]
+    clock.now += POLL_S
+    assert after.take_due() == []  # once
+    assert after.begin(held.job) is True
+    assert store.begin(held.job) is False
+
+
+def test_a_held_job_that_is_due_again_is_given_once_by_the_next_service(tmp_path: Path) -> None:
+    store, clock = _store(tmp_path)
+    store.add({"text": "stretch", "repeat": "every", "every_minutes": 30})
+    clock.now += 30 * 60
+    assert store.take_due()
+    clock.now += 30 * 60
+
+    (due,) = _next_service(tmp_path, clock).take_due()
+
+    assert (due.job.next, due.late_s) == (clock.now, 0)
+
+
+@pytest.mark.parametrize("ended", ["completed", "missed", "stopped", "failed", "cancelled"])
+def test_a_job_whose_end_is_known_is_not_given_again(tmp_path: Path, ended: Outcome) -> None:
+    store, clock = _store(tmp_path)
+    (job,) = _taken(store, clock, 1)
+    assert store.begin(job)
+    store.note(job, ended)
+
+    assert _next_service(tmp_path, clock).take_due() == []
+
+
+def test_a_job_that_began_and_never_ended_is_told_of_once(tmp_path: Path) -> None:
+    store, clock = _store(tmp_path)
+    (job,) = _taken(store, clock, 1)
+    assert store.begin(job)
+
+    after = _next_service(tmp_path, clock)
+    (left,) = after.take_due()
+
+    assert left.job == job
+    assert after.begin(job) is None  # nobody knows how far it came, so it is not done again
+    assert after.begin(job) is False
+    clock.now += POLL_S
+    assert after.take_due() == _next_service(tmp_path, clock).take_due() == []
+
+
+def test_a_job_that_began_waits_to_be_told_of_before_it_comes_again(tmp_path: Path) -> None:
+    # The note that it is due again would take the place of the one that it began.
+    store, clock = _store(tmp_path)
+    store.add({"text": "stretch", "repeat": "every", "every_minutes": 30})
+    clock.now += 30 * 60
+    (began,) = store.take_due()
+    assert store.begin(began.job)
+    clock.now += 30 * 60
+    after = _next_service(tmp_path, clock)
+
+    assert [due.job for due in after.take_due()] == [began.job]
+    clock.now += 60  # dictation holds it
+    assert after.take_due() == []
+    assert [due.job for due in _next_service(tmp_path, clock).take_due()] == [began.job]
+
+    assert after.begin(began.job) is None
+    clock.now += POLL_S
+    (due,) = after.take_due()
+    assert due.job.next == began.job.next + 30 * 60
+    assert after.begin(due.job) is True
+
+
+def test_what_was_left_is_given_once_the_file_can_be_read(tmp_path: Path) -> None:
+    store, clock = _store(tmp_path)
+    (job,) = _taken(store, clock, 1)
+    path = tmp_path / "state" / "schedule.json"
+    path.chmod(0o644)
+    after = _next_service(tmp_path, clock)
+    assert after.take_due() == []
+
+    path.chmod(0o600)
+    clock.now += POLL_S
+
+    assert [due.job for due in after.take_due()] == [job]
+
+
+def test_the_jobs_file_is_read_again_once_it_is_private_again(tmp_path: Path) -> None:
+    store, clock = _store(tmp_path)
+    store.add({"text": "tea", "in_minutes": 5})
+    path = tmp_path / "state" / "schedule.json"
+    path.chmod(0o644)
+    assert store.take_due() == []
+
+    path.chmod(0o600)  # as Jarvis tells the owner to
+    clock.now += 5 * 60
+
+    assert [due.job.text for due in store.take_due()] == ["tea"]
+
+
+YEAR = 365 * 86400
+
+
+def _days(store: JobStore, clock: _Clock, hours: int) -> list[str]:
+    """Return the times that are given in so many hours, each run as it comes."""
+    given: list[str] = []
+    for _ in range(hours * 12):
+        clock.now += 5 * 60
+        for due in store.take_due():
+            if store.begin(due.job):
+                store.note(due.job, "missed" if due.missed else "completed")
+                given += [] if due.missed else [_local(due.job.next).strftime("%d %H:%M")]
+    return given
+
+
+@pytest.mark.parametrize(
+    ("args", "given"),
+    [
+        ({"at": "08:00", "repeat": "daily"}, ["21 08:00", "22 08:00"]),
+        ({"at": "08:00", "repeat": "weekends"}, ["21 08:00", "22 08:00"]),
+        ({"repeat": "every", "every_minutes": 720}, ["20 22:00", "21 10:00", "21 22:00"]),
+    ],
+)
+@pytest.mark.parametrize("looks", [1, 3], ids=["for one look", "for some looks"])
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_clock_that_was_ahead_silences_no_repeating_job(
+    tmp_path: Path, args: dict[str, Any], given: list[str], looks: int, *, restart: bool
+) -> None:
+    store, clock = _store(tmp_path)
+    store.add({"text": "stretch", **args})
+    clock.now += YEAR
+    for _ in range(looks):
+        _days(store, clock, 1)
+    clock.now = FRIDAY_10 + 60
+    if restart:
+        store = _next_service(tmp_path, clock)
+
+    assert _days(store, clock, 47) == given
+
+
+@pytest.mark.parametrize(
+    "args", [{"at": "10:30", "repeat": "daily"}, {"repeat": "every", "every_minutes": 30}]
+)
+@pytest.mark.parametrize("held", [False, True])
+def test_a_time_that_was_done_does_not_come_again_when_the_clock_goes_back_a_little(
+    tmp_path: Path, args: dict[str, Any], *, held: bool
+) -> None:
+    store, clock = _store(tmp_path)
+    store.add({"text": "stretch", **args})
+    clock.now += 30 * 60
+    (due,) = store.take_due()
+    after = store.jobs()
+    if not held:
+        assert store.begin(due.job)
+        store.note(due.job, "completed")
+
+    clock.now -= 3  # by the network
+
+    for _ in range(10):
+        assert store.take_due() == []
+        clock.now += POLL_S
+    assert store.jobs() == after
+
+
+@pytest.mark.parametrize("behind", [2 * 86400, 30 * YEAR])
+@pytest.mark.parametrize("done", [False, True])
+@pytest.mark.parametrize(
+    "args", [{"at": "10:30", "repeat": "daily"}, {"repeat": "every", "every_minutes": 30}]
+)
+def test_a_clock_that_was_behind_loses_and_repeats_no_job(
+    tmp_path: Path, args: dict[str, Any], behind: int, *, done: bool
+) -> None:
+    # A PC whose own clock has stopped has the wrong time until the network tells it.
+    store, clock = _store(tmp_path)
+    store.add({"text": "stretch", **args})
+    clock.now += 86400
+    _days(store, clock, 24)  # to 10:00, so that there are times it ran at
+    clock.now += 30 * 60
+    if done:
+        (due,) = store.take_due()
+        assert store.begin(due.job)
+        store.note(due.job, "completed")
+    expected = clock.now
+    clock.now -= behind
+    store = _next_service(tmp_path, clock)
+    assert store.take_due() == []
+
+    clock.now += behind + 60
+
+    assert [(due.job.next, due.late_s) for due in store.take_due()] == (
+        [] if done else [(expected, 60)]
+    )
+
+
+def test_what_was_left_is_given_though_the_first_write_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, clock = _store(tmp_path)
+    (job,) = _taken(store, clock, 1)
+    store.add({"text": "tea", "in_minutes": 1})
+    clock.now += 60
+    after = _next_service(tmp_path, clock)
+    with monkeypatch.context() as full:
+        full.setattr(StateFile, "write", _disk_full)
+        with pytest.raises(OSError, match="full"):
+            after.take_due()
+
+    clock.now += POLL_S
+
+    assert [due.job.text for due in after.take_due()] == [job.text, "tea"]
+
+
+def _disk_full(*_args: object, **_kwargs: object) -> None:
+    raise OSError(28, "the disk is full")
+
+
+def test_a_first_time_that_is_far_off_stays(tmp_path: Path) -> None:
+    store, clock = _store(tmp_path)
+    store.add({"text": "a", "repeat": "every", "every_minutes": 30, "in_minutes": 600})
+    store.add({"text": "b", "at": "18:00", "day": "thursday", "repeat": "weekly"})
+    before = store.jobs()
+
+    after = _next_service(tmp_path, clock)
+    for _ in range(9 * 12):
+        clock.now += 5 * 60
+        assert store.take_due() == after.take_due() == []
+
+    assert store.jobs() == before
+
+
+def test_the_first_time_after_now_is_the_next_of_a_job_whose_clock_was_right() -> None:
+    for args in ({"at": "01:30", "repeat": "daily"}, {"repeat": "every", "every_minutes": 7}):
+        job = _plan(now=_at(2026, 10, 24, 3, 0), **args)
+        for _ in range(300):
+            later = following(job, job.next)
+            assert later is not None
+            for now in (job.next, (job.next + later) / 2, later - 0.001):
+                assert earliest(job, now) == later
+            job = replace(job, next=later)
+
+
+def _renumbered(tmp_path: Path) -> tuple[JobStore, _Clock, Job]:
+    """Return a store whose file was removed while a job was held, and that job.
+
+    The new file counts from 1 again.
+    """
+    store, clock = _store(tmp_path)
+    (held,) = _taken(store, clock, 1)
+    (tmp_path / "state" / "schedule.json").unlink()
+    return store, clock, held
+
+
+def test_a_held_job_whose_number_another_has_is_told_of(tmp_path: Path) -> None:
+    store, clock, held = _renumbered(tmp_path)
+    (other,) = _taken(store, clock, 1)
+    assert (other.id, other != held) == (held.id, True)
+
+    assert store.begin(held) is None
+    store.note(held, "missed")
+
+    assert store.begin(other) is True  # what is known of it is its own
+    store.note(held, "missed")
+    assert [ran.outcome for ran in store.listing()[1]] == ["started"]
+
+
+def test_an_earlier_time_of_a_job_that_has_come_again_is_not_run(tmp_path: Path) -> None:
+    store, clock = _store(tmp_path)
+    store.add({"text": "stretch", "repeat": "every", "every_minutes": 30})
+    taken: list[Job] = []
+    for _ in range(2):
+        clock.now += 30 * 60
+        taken += [due.job for due in store.take_due()]
+    earlier, latest = taken
+
+    assert store.begin(earlier) is False
+    assert store.begin(latest) is True
 
 
 @pytest.mark.parametrize("why", ["not private", "newer"])
