@@ -352,6 +352,7 @@ answers `-p` with it (`ctl/src/ask.rs`).
 | `agent/src/calls.rs`, `gate.rs` | A call of the model from the check of its arguments, through `jarvis-gate`, to what the model reads of it |
 | `agent/src/turn.rs` | What a request did so far, and what decides how it goes on |
 | `agent/src/model.rs`, `server.rs` | What a request needs of the model, and the model server of the settings, with a client for each mode |
+| `agent/src/conversation.rs` | The conversation a front goes on with: what of it fits, its summary, and its file, as `jarvis/memory.py` keeps it |
 | `agent/src/expire.rs` | Deletes what was kept longer than `[privacy] keep_days` |
 | `agent/src/audit.rs`, `endings.rs` | What the audit log and the log keep of a request, and what the user hears of one without an answer |
 

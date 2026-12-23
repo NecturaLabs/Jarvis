@@ -3,6 +3,7 @@
 
 pub mod audit;
 pub mod calls;
+pub mod conversation;
 pub mod endings;
 pub mod expire;
 pub mod gate;
