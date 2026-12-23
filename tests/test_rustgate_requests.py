@@ -22,7 +22,7 @@ import rust_reports
 from test_agent import ScriptedModel
 
 from jarvis import paths
-from jarvis.agent import Hooks
+from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.config import AgentConfig, AudioConfig, BoundariesConfig, Config, SpotifyConfig
 from jarvis.config_tools import ToolsConfig
@@ -35,9 +35,10 @@ from jarvis_host.app import build, strata_key_file
 from jarvis_host.rustgate import RustGate
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
-    from jarvis.agent import Agent
+    from jarvis.agent import Limits
+    from jarvis.operations import Registry
 
     type Json = dict[str, Any]
 
@@ -116,7 +117,10 @@ def _stubbed(op: Operation, ran: list[object], results: Callable[[], Result]) ->
     return replace(op, run=run, slow=False)
 
 
-def _agent(gate: RustGate | None, monkeypatch: pytest.MonkeyPatch) -> Agent:
+def _agent(
+    gate: RustGate | None, made: Callable[..., Agent], monkeypatch: pytest.MonkeyPatch
+) -> Agent:
+    """Return the voice service's agent, which `made` makes from what the service gives it."""
     config = Config(
         agent=AgentConfig(engine="python"),
         spotify=SpotifyConfig(client_id="id"),
@@ -127,6 +131,7 @@ def _agent(gate: RustGate | None, monkeypatch: pytest.MonkeyPatch) -> Agent:
         ),
     )
     monkeypatch.setattr("jarvis_host.rustgate.decides", lambda _tools: gate)
+    monkeypatch.setattr("jarvis_host.enginechoice.Agent", made)
     return build(config, via=VOICE_VIA).agent
 
 
@@ -135,22 +140,42 @@ class Voice:
 
     def __init__(self, seed: int, gate: RustGate | None, monkeypatch: pytest.MonkeyPatch) -> None:
         super().__init__()
-        self.maker, self.patch = Maker(seed), monkeypatch
-        self.agent, self.audit = _agent(gate, monkeypatch), AuditLog(None)
+        self.maker, self.gate = Maker(seed), gate
+        self.audit, self.model, self.now = AuditLog(None), ScriptedModel([]), 0.0
+        self.actions = ActionRate(None, clock=lambda: self.now)
         self.ran, self.seen, self.said = list[object](), list[object](), list[str]()
-        registry = self.agent._registry
+        self.offered: list[Operation] = []
+        self.granted = False
+        self.agent = _agent(gate, self._made, monkeypatch)
+        self.agent.forget()  # the conversation that the run before kept
+        self.audit.events.clear()  # what making the agent said, before any request
+        self.acting = [op for op in self.offered if op.side_effect]
+        assert self.acting
+
+    def _made(
+        self,
+        _model: object,
+        registry: Registry,
+        prompt: str,
+        _audit: object,
+        classes: Mapping[str, str],
+        *,
+        limits: Limits,
+        **more: Any,  # ruff: ignore[any-type] - passed on
+    ) -> Agent:
+        """Return the agent with all it was to have but the model, what tools do and the log."""
         found = (registry.get(name) for name in registry.names() if name != "no_action")
         ops = [op for op in found if op is not None]
-        self.agent._audit = self.audit
-        self.agent._registry = registry.with_replaced(
-            _stubbed(op, self.ran, self._looked_up) for op in ops
-        )
-        assert (self.agent._registry.decides is not None) is (gate is not None)
-        self.agent._limits = replace(self.agent._limits, tools="all")
-        monkeypatch.setattr(self.agent, "_follow_mode", lambda: None)
-        self.agent.forget()  # the conversation that the run before kept
         self.offered = [op for op in ops if op.name != "switch_model"]
-        self.acting = [op for op in self.offered if op.side_effect]
+        stubbed = registry.with_replaced(_stubbed(op, self.ran, self._looked_up) for op in ops)
+        assert stubbed.decides is self.gate
+        own: Any = {
+            "limits": replace(limits, tools="all"),
+            "actions": self.actions,
+            "audio_authorized": lambda _at: self.granted,
+            "modes": None,  # it stays in the one it starts in
+        }
+        return Agent(self.model, stubbed, prompt, self.audit, classes, **(more | own))
 
     def _looked_up(self) -> Result:
         origin = self.maker.random.choice(ORIGINS)
@@ -161,10 +186,10 @@ class Voice:
         chance = self.maker.random
         few = [chance.choice(self.acting if n % 2 else self.offered) for n in range(CALLS_EACH)]
         done = {"role": "assistant", "content": "Done."}
-        self.agent._model = model = ScriptedModel([*map(self.maker.call, few), *[done] * 6])
-        self.agent._actions = ActionRate(None, limit=chance.choice((1, 30, 30)))
-        granted = chance.random() < 0.5
-        self.patch.setattr(self.agent, "_audio_authorized", lambda _at: granted)
+        self.model.replies, self.model.seen = [*map(self.maker.call, few), *[done] * 6], []
+        self.now += 1000  # so that each request has its own count
+        self.actions.limit = chance.choice((1, 30, 30))
+        self.granted = chance.random() < 0.5
         how = chance.choice(("owner", "owner", "owner", "heard", "job", "note"))
         origin = Origin.PC_AUDIO if how == "heard" else Origin.OWNER_SPEECH
         hooks = Hooks(pc_overlap=chance.random() < 0.2)
@@ -176,7 +201,7 @@ class Voice:
         finally:
             paths.select_profile(paths.LIVE)
         # A plain command, such as "mute", asks no model.
-        self.seen += [[m for m in asked if m["role"] == "tool"] for asked in model.seen[-1:]]
+        self.seen += [[m for m in asked if m["role"] == "tool"] for asked in self.model.seen[-1:]]
 
     def told(self) -> Json:
         """Return what came of all, as text with nothing in it that tells the time."""

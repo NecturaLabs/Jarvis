@@ -190,7 +190,7 @@ class RustGate:
     def __init__(self, path: Path, within: float = WITHIN_S) -> None:
         """Use the program at `path`, not started yet; each answer has `within` seconds."""
         super().__init__()
-        self._path, self._within = path, within
+        self._path, self.within = path, within
         self._turn = threading.Lock()  # held by whoever asks or looks after the program
         self._start: Future[_Running] | None = None
 
@@ -200,7 +200,7 @@ class RustGate:
         Whatever it raises means that nothing was decided: `OperationStoppedError` that `stopped`
         turned true before there was an answer.
         """
-        told, wait = _told(asked), _Wait(stopped, self._within)
+        told, wait = _told(asked), _Wait(stopped, self.within)
         while not self._turn.acquire(timeout=wait.next()):
             pass
         try:

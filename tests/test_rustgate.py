@@ -39,9 +39,13 @@ from jarvis_host import besidegate, rustgate, toolprogram
 from jarvis_host.rustgate import LONGEST_LINE, RustGate
 
 if TYPE_CHECKING:
+    import socket
     from collections.abc import Callable, Iterator
+    from typing import BinaryIO
 
     from scripted_program import Make, Scripted
+
+    from jarvis_host.hostprogram import Process
 
     type Json = dict[str, Any]
 
@@ -109,6 +113,21 @@ class Rig:
         assert (found.text, found.spoken, found.ok) == (*UNANSWERED.values(), False)
         lines = [{k: v for k, v in line.items() if k != "ts"} for line in self.audit.events]
         assert lines[before:] == [REJECTED]
+
+
+@pytest.fixture
+def started(monkeypatch: pytest.MonkeyPatch) -> list[Process]:
+    """Give the processes of the programs that are started, the newest last."""
+    processes: list[Process] = []
+    begin = toolprogram.begin
+
+    def noted(path: Path) -> tuple[Process, socket.socket, BinaryIO]:
+        begun = begin(path)
+        processes.append(begun[0])
+        return begun
+
+    monkeypatch.setattr(toolprogram, "begin", noted)
+    return processes
 
 
 @pytest.fixture
@@ -224,7 +243,7 @@ def test_a_stop_is_heard_while_the_gate_is_asked(
     kept = _long()
     request = replace(kept, cancelled=stop.is_set)
     threading.Timer(0.2, stop.set).start()
-    made.rust._within = 30.0  # nothing else ends the wait
+    made.rust.within = 30.0  # nothing else ends the wait
     began = time.monotonic()
     found = made.ask(request)
     assert time.monotonic() - began < 0.2 + SOON_S
@@ -281,14 +300,12 @@ def test_it_is_started_again_however_often_it_ends(
 
 
 def test_one_that_ended_while_nothing_was_asked_costs_no_call(
-    program: Callable[[str], Scripted], rig: Callable[[Path], Rig]
+    program: Callable[[str], Scripted], rig: Callable[[Path], Rig], started: list[Process]
 ) -> None:
     script = program("yes(hear())\n")
     made = rig(script.path)
     assert isinstance(made.ask(), ApprovedCall)
-    start = made.rust._start
-    assert start is not None
-    start.result().process.wait(5)
+    started[-1].wait(5)
     assert isinstance(made.ask(), ApprovedCall)
     assert script.starts == 2
 
@@ -410,7 +427,7 @@ needs_program = pytest.mark.skipif(not rust_reports.PROGRAM, reason="needs the p
 @pytest.fixture
 def real(rig: Callable[[Path], Rig]) -> Rig:
     made = rig(Path(rust_reports.PROGRAM))
-    made.rust._within = 5.0
+    made.rust.within = 5.0
     return made
 
 
@@ -448,13 +465,11 @@ def test_two_files_whose_names_are_no_valid_text_stay_two(real: Rig, tmp_path: P
 @pytest.mark.parametrize("number", [signal.SIGKILL, signal.SIGSTOP])
 @pytest.mark.parametrize("idle", [True, False])
 def test_the_program_itself_killed_or_held_lets_nothing_through(
-    real: Rig, number: signal.Signals, *, idle: bool
+    real: Rig, started: list[Process], number: signal.Signals, *, idle: bool
 ) -> None:
     assert isinstance(real.ask(), ApprovedCall)
-    start = real.rust._start
-    assert start is not None
-    process = start.result().process
-    real.rust._within = WITHIN_S
+    process = started[-1]
+    real.rust.within = WITHIN_S
     if not idle:  # while it is told of a request, or just after
         threading.Timer(0.001, os.kill, (process.pid, number)).start()
         kinds = {type(real.ask(_long())) for _ in range(5)}
@@ -465,5 +480,5 @@ def test_the_program_itself_killed_or_held_lets_nothing_through(
             real.refused()
         else:
             process.wait(5)
-    real.rust._within = 5.0
+    real.rust.within = 5.0
     assert isinstance(real.ask(), ApprovedCall)

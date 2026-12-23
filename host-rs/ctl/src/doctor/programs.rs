@@ -51,12 +51,7 @@ pub fn all(known: &Known) -> Part {
         look("program_engine", ENGINE, set, "program_needed");
     }
     if values["webchat"]["server"] == "rust" {
-        look(
-            "program_web",
-            WEB,
-            text(&values["webchat"]["program"]),
-            "",
-        );
+        look("program_web", WEB, text(&values["webchat"]["program"]), "");
     }
     let set = text(&values["webchat"]["engine_program"]);
     look("program_web_engine", ENGINE, set, "program_needed");

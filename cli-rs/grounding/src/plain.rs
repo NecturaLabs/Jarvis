@@ -206,7 +206,11 @@ mod tests {
             .flat_map(|side| every.chunks(1000).map(move |some| (side, some)))
         {
             let text: String = some.iter().flat_map(|c| ['Σ', *c, 'a']).collect();
-            assert_eq!(folded(side, &text), slowly(side, &text), "{side:?} {some:?}");
+            assert_eq!(
+                folded(side, &text),
+                slowly(side, &text),
+                "{side:?} {some:?}"
+            );
         }
     }
 
@@ -242,7 +246,11 @@ mod tests {
                 })
                 .collect();
             for side in sides() {
-                assert_eq!(folded(side, &text), slowly(side, &text), "{round} {side:?} {text:?}");
+                assert_eq!(
+                    folded(side, &text),
+                    slowly(side, &text),
+                    "{round} {side:?} {text:?}"
+                );
             }
         }
     }
