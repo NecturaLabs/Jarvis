@@ -11,14 +11,19 @@
 //!
 //! A line goes to the standard error, which Python reads, checks and writes to the log files. Python
 //! gives the program a pipe that never makes it wait: a line that does not fit is dropped, and the
-//! next one says how many were. The message and the names are constants of the code. What comes from
+//! next one says how many were. A Rust program that has Jarvis's tools in itself gives them another place
+//! (`write_to`). The message and the names are constants of the code. What comes from
 //! outside can only be a number or a code, so nobody's words get in.
 
 use std::{
+    cell::RefCell,
     fmt::{self, Display, Write as _},
     io::Write as _,
     process::ExitCode,
-    sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -26,6 +31,19 @@ use std::{
 const LINE_BYTES: usize = 4096;
 const LONGEST_CODE: usize = 96;
 const NOT_A_CODE: &str = "not-a-code";
+
+/// Takes a line, a JSON object without the end of the line. It must not wait for long.
+pub type Place = Arc<dyn Fn(&str) + Send + Sync>;
+
+thread_local! {
+    static PLACE: RefCell<Option<Place>> = const { RefCell::new(None) };
+}
+
+/// Gives the lines that this thread writes from now on to `place`, and none of them to the standard
+/// error. `None` is the standard error again.
+pub fn write_to(place: Option<Place>) {
+    PLACE.set(place);
+}
 
 static LEAST: AtomicU8 = AtomicU8::new(Level::Info as u8);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
@@ -258,13 +276,23 @@ impl Event {
         if dropped > 0 {
             self = self.count("dropped", dropped);
         }
-        if PLAIN.load(Ordering::Relaxed) {
+        self.line.push_str("}\n");
+        // A copy, as whoever takes the line may write one too.
+        let place = PLACE.try_with(|place| place.borrow().clone());
+        let place = place.ok().flatten();
+        // Plain lines are for whoever reads a terminal: a place always gets JSON.
+        if place.is_none() && PLAIN.load(Ordering::Relaxed) {
             self.line = self.plainly();
-        } else {
-            self.line.push_str("}\n");
         }
         let line = self.line.as_bytes();
-        let written = line.len() <= LINE_BYTES && matches!(std::io::stderr().write(line), Ok(1..));
+        let written = line.len() <= LINE_BYTES
+            && match place {
+                Some(place) => {
+                    place(self.line.trim_end());
+                    true
+                }
+                None => matches!(std::io::stderr().write(line), Ok(1..)),
+            };
         if !written {
             DROPPED.fetch_add(dropped + 1, Ordering::Relaxed);
         }
@@ -273,7 +301,8 @@ impl Event {
     /// `LEVEL jarvis: message [event=name field=value]`. No field's value has a quote in it.
     fn plainly(&self) -> String {
         let (level, name, message) = (self.level.name(), self.name, self.message);
-        let fields = self.line[self.fields..].replace(",\"", " ");
+        let fields = self.line[self.fields..].trim_end_matches("}\n");
+        let fields = fields.replace(",\"", " ");
         let fields = fields.replace("\":", "=").replace('"', "");
         format!("{level} jarvis: {message} [event={name}{fields}]\n")
     }
@@ -399,7 +428,7 @@ pub fn stamp(at: SystemTime) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::process::Command;
+    use std::{process::Command, sync::Mutex};
 
     use serde_json::Value;
 
@@ -561,5 +590,27 @@ mod tests {
         );
         assert!(!said.contains("what the user asked"), "{said}");
         Ok(())
+    }
+
+    /// Whoever takes the lines of a program reads JSON, whatever its own standard error shows.
+    #[test]
+    fn a_place_gets_json_though_the_program_logs_plain_lines() {
+        let taken = Arc::new(Mutex::new(Vec::new()));
+        let into = taken.clone();
+        write_to(Some(Arc::new(move |line: &str| {
+            into.lock().unwrap().push(line.to_owned());
+        })));
+        plain();
+        Event::new(Level::Warning, "a.name", "Words")
+            .count("times", 2)
+            .write();
+        write_to(None);
+        let taken = taken.lock().unwrap();
+        assert_eq!(taken.len(), 1);
+        let line: Value = serde_json::from_str(&taken[0]).unwrap();
+        assert_eq!(
+            (&line["event"], &line["times"]),
+            (&"a.name".into(), &2.into())
+        );
     }
 }

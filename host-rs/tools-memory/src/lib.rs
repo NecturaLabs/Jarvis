@@ -162,7 +162,9 @@ impl Failed {
 /// Holds the recall that `store` is asked for to the time in which its answer is of use. It waits no
 /// longer for another program, and later it ends and notes no use.
 pub fn in_time(store: &mut Store<'_>, until: Until) {
-    store.wait = facts::recall_limit().min(until.left());
+    // SQLite waits for whole milliseconds. One less would end before the time, as a file that fails.
+    let left = until.left() + Duration::from_millis(1);
+    store.wait = facts::recall_limit().min(left);
     let stop = store.stop.take();
     store.stop = Some(Arc::new(move || {
         until.is_over() || stop.as_ref().is_some_and(|stop| stop())

@@ -23,6 +23,7 @@ pub use owner::OwnerOnly;
 pub use refusal::Refusal;
 pub use request::{Args, Heard, Place, Reference, Request};
 pub use shown::digested;
+pub use workspace::source as names_a_file;
 
 /// Where text comes from that a request only remembers from earlier turns.
 pub fn remembered() -> Vec<String> {

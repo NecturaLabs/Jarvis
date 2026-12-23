@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, Self, cast
 
 from jarvis import operationdata
-from jarvis.contract import LIMITS, TEXTS
+from jarvis.contract import LIMITS, REPLIES, TEXTS
 from jarvis.grounding import MAX_KEPT, plain, taken_from
 from jarvis.jsonutil import unbroken
 from jarvis.numbersource import Sources, unsourced
@@ -737,7 +737,9 @@ class Operation:
     parameters: dict[str, Any]
     run: Callable[[dict[str, Any]], Result]
     side_effect: bool = True
-    spoken_summary: Callable[[dict[str, Any]], str] = field(default=lambda _args: "do that")
+    spoken_summary: Callable[[dict[str, Any]], str] = field(
+        default=lambda _args: REPLIES["uncertain_call"]["what"]
+    )
     prepare: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     shortcuts: tuple[Shortcut, ...] = ()
     hashed: frozenset[str] = frozenset()

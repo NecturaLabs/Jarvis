@@ -55,6 +55,8 @@ pub type Later<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub struct Stop {
     set: Arc<AtomicBool>,
     asker: Option<Arc<OwnedFd>>,
+    /// What this one is a part of.
+    whole: Option<Arc<Stop>>,
 }
 
 impl Stop {
@@ -62,16 +64,29 @@ impl Stop {
     /// the work is not wanted, also before anybody has read so from the socket.
     pub fn asked_by(asker: Arc<OwnedFd>) -> Self {
         Self {
-            set: Arc::default(),
             asker: Some(asker),
+            ..Self::default()
+        }
+    }
+
+    /// For a part of the work. It stops with the whole, and the whole goes on without it.
+    pub fn within(&self) -> Self {
+        let whole = Self {
+            asker: None, // the part asks for itself
+            ..self.clone()
+        };
+        Self {
+            set: Arc::default(),
+            asker: self.asker.clone(),
+            whole: Some(Arc::new(whole)),
         }
     }
 
     /// For other work of the same asker.
     pub fn another(&self) -> Self {
         Self {
-            set: Arc::default(),
             asker: self.asker.clone(),
+            ..Self::default()
         }
     }
 
@@ -80,7 +95,9 @@ impl Stop {
     }
 
     pub fn is_set(&self) -> bool {
-        self.set.load(Ordering::Acquire) || self.asker.as_deref().is_some_and(is_closed)
+        self.set.load(Ordering::Acquire)
+            || self.whole.as_deref().is_some_and(Self::is_set)
+            || self.asker.as_deref().is_some_and(is_closed)
     }
 }
 
@@ -509,6 +526,23 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.folder);
         }
+    }
+
+    #[test]
+    fn a_part_stops_with_the_whole_and_the_whole_goes_on_without_it() {
+        let (asker, theirs) = UnixStream::pair().unwrap();
+        let whole = Stop::asked_by(Arc::new(theirs.into()));
+        let (one, other) = (whole.within(), whole.within());
+        let (inner, apart) = (one.within(), one.another());
+        one.set();
+        assert!(one.is_set() && inner.is_set());
+        assert!(!whole.is_set() && !other.is_set());
+        whole.set();
+        assert!(other.is_set());
+        assert!(!apart.is_set()); // it has only the asker in common
+        // Closed for every copy: a child that another test starts holds one until it is its own program.
+        asker.shutdown(std::net::Shutdown::Both).unwrap();
+        assert!(apart.is_set());
     }
 
     /// The launcher can be killed just as its scope is made, and nothing is in that then.

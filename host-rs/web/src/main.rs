@@ -19,7 +19,6 @@ mod hardware;
 mod head;
 mod link;
 mod pages;
-mod pictures;
 mod plain;
 mod query;
 mod quic;

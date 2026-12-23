@@ -20,11 +20,24 @@ use jarvis_services::{
 };
 use jarvis_settings::folders::Folders;
 use jarvis_system::scope::Stop;
+use jarvis_tools_web::wire::Later;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
 
-use crate::{Asks, Back};
+/// Whoever has the Jarvis that a call switches.
+pub trait Caller: Send + Sync {
+    /// `busy`: whether it is in a request of its own. `hold`: that it takes its own mark back, now that
+    /// requests may begin again. `None` as soon as nobody answers any more: the switch holds its locks
+    /// meanwhile, so this must never wait for ever.
+    fn own<'a>(&'a self, what: &'a str) -> Later<'a, Option<bool>>;
+
+    /// Something for its audit log.
+    fn audit(&self, event: &str, about: Value);
+
+    /// A line for the user, about what takes long.
+    fn started(&self, line: &str);
+}
 
 const MODEL: &str = "switch_model";
 const PROFILE: &str = "switch_profile";
@@ -65,8 +78,9 @@ pub fn call(
     name: &str,
     args: Value,
     setting: Value,
+    request: &str,
     stop: &Stop,
-    asks: &Asks<'_>,
+    asks: &dyn Caller,
 ) -> Option<Value> {
     let setting: Setting = from(setting)?;
     let mut place = Place::new(
@@ -81,7 +95,7 @@ pub fn call(
             &place,
             &from(args)?,
             setting.request.as_ref(),
-            asks.request,
+            request,
         )),
         _ => None,
     }
@@ -92,7 +106,7 @@ fn model(
     args: ToMode,
     setting: &Setting,
     stop: &Stop,
-    asks: &Asks<'_>,
+    asks: &dyn Caller,
 ) -> Option<Value> {
     let error = |why: String| Some(json!({"done": {"error": why}}));
     let Some(to) = Mode::named(&args.mode) else {
@@ -119,7 +133,7 @@ fn model(
 
 /// Python, which waits for the call and shows its lines.
 struct Python<'a> {
-    asks: &'a Asks<'a>,
+    asks: &'a dyn Caller,
     stop: &'a Stop,
 }
 
@@ -130,18 +144,13 @@ fn warned(what: &'static str) {
 impl Python<'_> {
     /// Its answer. Without one it is gone.
     fn asked(&self, what: &str) -> Option<bool> {
-        let asked = self.asks.ask("own", json!({"what": what}));
-        match Handle::current().block_on(asked) {
-            Some(Back::Own(yes)) => Some(yes),
-            _ => None,
-        }
+        Handle::current().block_on(self.asks.own(what))
     }
 }
 
 impl Talk for Python<'_> {
     fn line(&mut self, line: &str) {
-        self.asks
-            .tell(json!({"type": "started", "text": line, "note": ""}));
+        self.asks.started(line);
     }
 
     /// What systemd says stays out of the program's log, which takes fixed words only.
@@ -164,8 +173,7 @@ impl Asker for Python<'_> {
     }
 
     fn audit(&mut self, event: &str, about: Map<String, Value>) {
-        let event = json!({"type": "own", "what": "audit", "event": event, "about": about});
-        self.asks.tell(event);
+        self.asks.audit(event, about.into());
     }
 }
 
