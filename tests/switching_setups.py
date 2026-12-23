@@ -6,6 +6,7 @@ server the profile that is on the disk then. So a test sees which model the serv
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import subprocess
@@ -120,7 +121,7 @@ class Machine:
         self._server = ThreadingHTTPServer(
             ("127.0.0.1", 0), type("Handler", (_Handler,), {"machine": self})
         )
-        self._server.daemon_threads = True
+        self._server.daemon_threads = False  # closing waits for them: a killed switch leaves one
         self._thread = threading.Thread(
             target=self._server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
         )
@@ -219,11 +220,12 @@ class _Handler(BaseHTTPRequestHandler):
         if self._gone():
             return
         data = json.dumps(body).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        with contextlib.suppress(OSError):  # who asked may be killed
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
 
     @override
     def log_message(self, format: str, *args: object) -> None:

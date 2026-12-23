@@ -91,6 +91,7 @@
     "gate.compare.skipped": "A call was not compared, as too many waited for it",
     "tools.call.ended": "The tool program did a call: which, how long and how it ended",
     "tools.line.unread": "A line to the tool program was not sent, or it could not read one: why",
+    "tools.switch": "The tool program could not do all that a switch of the mode or the profile needs",
     "engine.request.ended": "The engine ended a request: how, how long, and its model and tool calls",
     "web.refused": "A limit or a rule refused something: what and why",
     "web.signin.ended": "A sign-in ended: with which provider and how",

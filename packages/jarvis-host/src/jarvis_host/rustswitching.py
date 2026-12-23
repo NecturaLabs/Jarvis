@@ -79,7 +79,8 @@ class RustSwitcher(Switcher):
                 case "audit":
                     # As `ramguard` writes its refusals: in the log without who asked.
                     refused = told["event"] == "ram_refused"
-                    log = AuditLog(paths.audit_file()) if refused else self.audit
+                    privacy = self.config.privacy
+                    log = AuditLog(paths.audit_file(), privacy=privacy) if refused else self.audit
                     log.record(told["event"], **told["about"])
                 case _ if told["type"] == "started":
                     say(told["text"])

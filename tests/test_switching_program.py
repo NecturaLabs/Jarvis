@@ -232,6 +232,21 @@ def test_the_request_has_its_mark_again_before_another_switch_can_begin(both: Bo
     assert modes.current() == "coding"
 
 
+def test_no_other_switch_can_begin_before_the_mark_is_taken_back(both: Both) -> None:
+    both.make(Setup())
+    switcher = both.modes("rust")._switcher
+    assert switcher is not None
+    free: list[bool] = []
+
+    def rehold() -> None:
+        with modes.locked_if_free() as held:
+            free.append(bool(held))
+
+    with handling(_request()):
+        assert not switcher.switch("coding", "model", rehold=rehold).error
+    assert free == [False]
+
+
 @pytest.mark.parametrize("when", ["before", "after"])
 def test_a_program_that_is_killed_in_a_switch_leaves_one_mode(both: Both, when: str) -> None:
     both.make(Setup())
