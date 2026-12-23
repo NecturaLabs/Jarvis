@@ -187,11 +187,7 @@ class Edits:
         ops = [*document_tools.operations(self.root, access), *office.operations(self.root, access)]
         if pdf.available() and classes.get("run_command") != "deny":
             ops.append(pdf.operation(self.root, access))
-        return [
-            replace(op, offered=None, description=op.description.replace("local", "workspace"))
-            for op in ops
-            if classes.get(op.name) != "deny"
-        ]
+        return [replace(op, offered=None) for op in ops if classes.get(op.name) != "deny"]
 
     def _save_document(
         self, source: Path | None, dest: Path, convert: Callable[[bytes], tuple[bytes, str]]

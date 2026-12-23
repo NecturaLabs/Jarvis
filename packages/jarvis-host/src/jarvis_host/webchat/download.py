@@ -57,22 +57,7 @@ def operation(root: Path, found: Found) -> Operation:
         workspaces.create_file(root, path, data)
         return Result(f"Saved {len(data)} bytes in Files at {args['path']}.")
 
-    return Operation(
+    return Operation.of(
         "workspace_download",
-        "Download a user URL or search result to a new file, even after research.",
-        {
-            "type": "object",
-            "properties": {
-                "url": {"type": "string", "maxLength": 2048},
-                "result": {"type": "integer", "minimum": 1, "maximum": 1000000},
-                "path": {"type": "string", "minLength": 1, "maxLength": 512},
-            },
-            "required": ["path"],
-            "additionalProperties": False,
-        },
         run,
-        side_effect=True,
-        targets=("path",),
-        hashed=frozenset({"url"}),
-        audit_text=False,
     )
