@@ -160,6 +160,27 @@ class FileReference(NamedTuple):
     spelling: str = ""
 
 
+def _place(path: str, root: str) -> str:
+    """Return where a write to `path` lands, "" when that cannot be told.
+
+    As the file tools find it (`Boundary`): a path without a folder is in Jarvis's own, `root`, and
+    links are followed.
+    """
+    try:
+        named = Path(path.strip()).expanduser()
+        return os.path.realpath(Path(root, named)) if root or named.is_absolute() else ""
+    except OSError, RuntimeError, ValueError:  # another user's home, or no path at all
+        return ""
+
+
+def _project(place: str, root: str) -> tuple[str, ...]:
+    """Return the folder just inside `root` that holds `place`, or `root` itself; () outside it."""
+    path = Path(place)
+    if not root or not place or ".." in path.parts or not path.is_relative_to(root):
+        return ()
+    return (root, *path.relative_to(root).parts[:-1][:1])
+
+
 class Heard(NamedTuple):
     """Outside text a request read, kept to tell a target the owner named from one a page wrote.
 
@@ -176,29 +197,20 @@ class Heard(NamedTuple):
     def besides(self, path: str) -> str:
         """Return the text a `path` that a listing printed is compared with.
 
-        Never the names in the listing, nothing of a file about itself, and nothing of the files in
-        Jarvis's own folder about another there: a command may change those as well.
+        Never the names in the listing, nothing of a file about itself, and nothing of the files of
+        a project in Jarvis's own folder about another of it: a command may change those as well.
         """
         if not self.listing:
             return self.text
-        itself = any(ref.source == "read_file" and ref.spelling == path for ref in self.entries)
-        return "" if itself or self._shares_workspace(path) else self.prose
-
-    def _shares_workspace(self, path: str) -> bool:
-        """Whether all of it is of files in Jarvis's own folder and a write to `path` lands there.
-
-        Judged as the file tools find the place (`Boundary`): a path without a folder is in Jarvis's
-        own, and links are followed.
-        """
         root = self.entries[0].namespace if self.entries else ""
-        if not root:
-            return False
-        try:
-            place = os.path.realpath(Path(root, Path(path.strip()).expanduser()))
-        except OSError, RuntimeError, ValueError:  # another user's home, or no path at all
-            return False
-        paths = [Path(place), *(Path(ref.path) for ref in self.entries)]
-        return all(one.is_relative_to(root) and ".." not in one.parts for one in paths)
+        place = _place(path, root)
+        itself = bool(self.entries) and all(
+            place == ref.path or (ref.source == "read_file" and path == ref.spelling)
+            for ref in self.entries
+        )
+        project = _project(place, root)
+        shared = project and all(_project(ref.path, root) == project for ref in self.entries)
+        return "" if itself or shared else self.prose
 
     def mentions_path(self, root: str, target: str, relative: str) -> bool:
         """Keep both representations of outside data, excluding only the target's own label."""
