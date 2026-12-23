@@ -116,7 +116,9 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
 
 `lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:
-raise `PROTOCOL` in both when a message changes. Words, limits and tables come from `contracts/`:
+raise `PROTOCOL` in both when a message changes. A line that the program cannot read is answered under its call's number
+and ends nothing; Python sends no number that JSON does not have, nothing nested deeper than `DEEPEST` and no line longer
+than `LONGEST_LINE`. Words, limits and tables come from `contracts/`:
 `web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json`, `shell.json`, `coding.json` and `desktop.json`. The `tools-` libraries and
 `system` know nothing of the socket, so the engine can use them.
 

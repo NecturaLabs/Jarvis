@@ -1339,6 +1339,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - A window is no longer closed, and nothing is opened or changed, by `jarvis-tools` for a request that you had stopped just
   before.
+- A call that `jarvis-tools` cannot read ends by itself: Python does it, and the other calls the program has go on.
 - After Jarvis has read a page, a web search can no longer carry some private addresses that went through before: a
   Tailscale address, an IPv4 address at the end of a sentence ("open 10.0.0.1."), some IPv6 addresses, and one that a
   word or a colon touches ("ip:fe80::1"). A question about `::` in C++ is no longer refused.
