@@ -14,6 +14,7 @@ import itertools
 import json
 import logging
 import queue
+import re
 import socket
 import struct
 import sys
@@ -52,6 +53,8 @@ LONGEST_LINE = 1792 * 1024
 # How many lists and objects of a line may lie in each other, the line itself among them. The
 # program reads no more, and its tests hold it to this number.
 DEEPEST: Final = 127
+# The strings of a line, a last one without its end too, and what holds them apart.
+_PIECES: Final = re.compile(rb'"(?:[^"\\]|\\.?)*+(?:"|\Z)|[{}\[\]:,]', re.DOTALL)
 
 
 class UnsendableError(ValueError):
@@ -114,6 +117,11 @@ class _Running:
         answers = self.waiting.pop(said["id"], None) if ended else self.waiting.get(said["id"])
         if answers is not None:
             answers.put(said)
+
+    def give_up(self, ident: str) -> None:
+        """End one call, if it still waits, as after a crash. It then tells the program so."""
+        if (answers := self.waiting.get(ident)) is not None:
+            answers.put(None)
 
 
 @dataclass(slots=True)
@@ -239,6 +247,15 @@ class ToolProgram:
                 self._tell(running, type="cancel", id=ident)
             if hung:
                 self._replace(running)
+
+    @staticmethod
+    def can_read(**said: object) -> bool:
+        """Whether the program could read these fields, as `check` tells for a whole call."""
+        try:
+            check(said)
+        except UnsendableError:
+            return False
+        return True
 
     def _answered(
         self, running: _Running, name: str, asked: dict[str, Any], answer: dict[str, Any]
@@ -367,10 +384,10 @@ class ToolProgram:
         try:
             with reader:
                 for line in reader:
-                    running.hand_over(json.loads(line))
+                    _heard(running, line)
         except ConnectionError:
             pass  # it was killed with a line unread: below says that it ended
-        except OSError, ValueError, LookupError, TypeError:
+        except OSError, ValueError:
             LOG.exception("The tool program said something that cannot be read.")
         with self._lock:
             crashed = not running.ended
@@ -410,6 +427,51 @@ def _not_sent(tool: str, exc: UnsendableError) -> None:
     event(LOG, "tools.line.unread", text, level=logging.WARNING, tool=tool, error=exc.why)
 
 
+def _heard(running: _Running, line: bytes) -> None:
+    """Hand a line to the call it answers. One that cannot be read ends only that call.
+
+    Raises:
+        ValueError: it cannot be read, and does not say which call it is for.
+    """
+    try:
+        running.hand_over(json.loads(line))
+    except (ValueError, LookupError, TypeError, RecursionError) as exc:
+        if not (ident := _id_of(line)):
+            msg = "a line for no call"
+            raise ValueError(msg) from exc
+        text = "A line of the tool program could not be read"
+        event(LOG, "tools.line.unread", text, level=logging.WARNING, error=type(exc).__name__)
+        running.give_up(ident)
+
+
+def _id_of(line: bytes) -> str:
+    """Return the `id` of a line that cannot be read, "" without one.
+
+    As `id_of` in host-rs/tools/src/lib.rs: the line's own first one, never one inside its values,
+    which hold what others wrote.
+    """
+    depth, key, is_value = 0, b"", False
+    for piece in _PIECES.finditer(line):
+        text = piece[0]
+        if text in {b"{", b"["}:
+            depth += 1
+        elif text in {b"}", b"]"}:
+            depth -= 1
+            if depth < 0:
+                break
+        elif depth != 1:
+            continue
+        elif text in {b":", b","}:
+            is_value = text == b":"
+        elif not is_value:
+            key = text
+        elif key == b'"id"':
+            with contextlib.suppress(ValueError):
+                return str(json.loads(text))
+            return ""
+    return ""
+
+
 def _result(tool: str, said: dict[str, Any] | None) -> dict[str, Any] | None:
     """Return what the program said of a call, an empty one when it ended without a word."""
     if said is None:
@@ -447,6 +509,9 @@ def _line(**said: object) -> bytes:
     except UnicodeEncodeError as exc:
         why = "character"
         raise UnsendableError(why, "It holds half a character.") from exc
+    except ValueError as exc:  # it names a field
+        why = "number"
+        raise UnsendableError(why, "It holds a number that is none.") from exc
     if len(line) > LONGEST_LINE:
         why = "length"
         raise UnsendableError(why, "It is too long.")
