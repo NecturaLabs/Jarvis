@@ -174,6 +174,16 @@ The output omits prompts, answers and tool arguments.
 
 **Must not.** Unpack or run a download before its check, build where the running programs lie, or change its addresses and names in one step: installed versions look for builds with the code they have.
 
+### `unfinished.py`
+
+**Owns.** The note of an update that is being made (`update-unfinished.json`, mode 0600; in Rust
+`host-rs/services/src/unfinished.rs`): the commits, the build and the files of the services as they were, and which
+services ran. It is written before the first service stops and goes at the end. When the next `update --apply` finds one,
+it finishes that update first, without a network, or goes back. `jarvisctl update` and `jarvisctl doctor` say that there
+is one. `jarvisctl stop` and `uninstall` see to it that the next update starts nothing.
+
+**Must not.** Start what was off when the PC started, or name anything but commits, builds and the four files.
+
 ### `strataupdate.py`
 
 **Owns.** Keeping the local Strata current with Strata's own commands ([ADR 0032](../adr/0032-jarvis-keeps-strata-current.md)): `doctor` asks its signed update feed whether the engine or Control is behind; `update --apply` installs the newer ones, test-started with a copy of Jarvis's served profile (its VRAM reserve, no learned-profile save) and only while the model server runs and when that model fits the free memory (checked before the services stop and again after, else the update waits), then removes the engines and Control folders nothing uses through `strata components remove`. Engines installed without a full test start keep the one before them until a later apply finds the new one running, and a folder a run config of either mode still names a file in stays, as does one with a model file in it that did not come with Strata. `update.py` stops the services around the install and starts each that ran on its own, reporting the update only once the model server answers.

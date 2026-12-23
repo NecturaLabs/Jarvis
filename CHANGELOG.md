@@ -321,6 +321,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   copies the host's older files (`migrate-paths`). They take about 100 ms where they took 400 to 700, beside what systemd needs. Python still answers
   when the settings or the values for `setup` are wrong. `migrate-paths` now copies each file and folder whole or not at all, so one that was cut
   short is copied again the next time. The new folders are private.
+- `jarvisctl update --apply` finishes an update that a power cut or a kill ended in the middle, or goes back to the version
+  before it, and starts again what that update had stopped. `jarvisctl doctor` says when there is one. When Git cannot
+  move all of the checkout, what it had moved is put back before the services start.
+- `jarvisctl uninstall` does nothing while an update runs, and looks again whose a unit is after you agreed. For an agent
+  `jarvisctl setup --remote` takes the key from the standard input alone.
 - Jarvis Web reads the pages that the terminal client looks up in a small process of its own, `jarvis-reader`. Each page
   is read in a sandbox without a network or your files, within limits of time and memory, so a page that hangs or crashes
   its reader costs that look-up alone. The process ends after a minute without use; the next page then takes about a third

@@ -20,6 +20,7 @@ use jarvis_program::{
     build::{HOST, digest},
     pyjson,
 };
+use jarvis_services::unfinished;
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -143,8 +144,11 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
             | "update"
     ) || LINE.live_only.has(asked.command)
         || (agent && LINE.interactive.has(asked.command));
-    let is_right =
-        || current(environment) || (asked.command == "doctor" && !doctor::has_python(python));
+    let is_right = || {
+        current(environment)
+            || (asked.command == "doctor" && !doctor::has_python(python))
+            || (matches!(asked.command, "doctor" | "update") && was_cut_short(python))
+    };
     (knows && is_right()).then(|| command(&asked, agent, python))?
 }
 
@@ -328,6 +332,12 @@ fn current(environment: &Path) -> bool {
     let checkout = environment.parent();
     let now = checkout.map(|checkout| digest(checkout, &HOST));
     matches!(now, Some(Ok(now)) if now == env!("JARVIS_SOURCES"))
+}
+
+/// Whether an update was cut short. The checkout may be of the new version then and all else of the
+/// one before, Python's packages too. This program does the rest of that update, as it had begun.
+fn was_cut_short(python: &Path) -> bool {
+    profile::place(python).is_some_and(|place| unfinished::is_left(&place))
 }
 
 /// The line of `--version`, with the version that Python has installed.

@@ -14,6 +14,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -27,8 +28,11 @@ from jarvis_host.cli import entry
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Callable
 
     from services_cases import Case
+
+    type Side = Callable[[Path, list[str]], subprocess.CompletedProcess[str]]
 
 __all__ = ["pytestmark"]
 
@@ -73,12 +77,15 @@ def _of_the_checkout(root: Path) -> list[Path]:
     return added
 
 
+_lay_sources = _of_the_checkout
+
+
 def _program(
     home: Path, words: list[str], program: str | Path = NAMED
 ) -> subprocess.CompletedProcess[str]:
     """Run the program in a home that is laid out, and take away what only it needs."""
     checkout = home / "jarvis"
-    added = _of_the_checkout(checkout)
+    added = _lay_sources(checkout)
     try:
         done = subprocess.run(
             [*HEARS, program, "command", checkout / ".venv", *words],
@@ -90,7 +97,7 @@ def _program(
         )
     finally:
         for link in added:
-            link.unlink()
+            link.unlink() if link.is_symlink() else shutil.rmtree(link)
     assert list((checkout / "host-rs").rglob("*")) == []
     (checkout / "host-rs").rmdir()
     assert "panicked" not in done.stderr
@@ -251,42 +258,267 @@ def _python(home: Path, words: list[str]) -> subprocess.CompletedProcess[str]:
         (environment / "pyvenv.cfg").unlink()
 
 
-STEPS = {
-    "the stop of the voice": "stop",
-    "the start of the voice": "start",
-    "the environment": "uv sync --locked",
-    "the health": "python health",
-    "the services answer": "python ready strata voice",
-    "the programs": "python programs",
+NOTE = "state/jarvis-host/update-unfinished.json"
+KILLS = "kill -9 $PPID; exit 9"
+# Git tells it of each step that the branch takes.
+AT_THE_BRANCH = """#!/bin/sh
+PATH=/usr/bin:/bin
+grep -q ' refs/heads/main$' && [ "$1" = {phase} ] || exit 0
+echo >>"{home}/moves"
+[ "$(wc -l <"{home}/moves")" = {time} ] || exit 0
+read -r _ _ _ program _ </proc/$PPID/stat
+kill -9 "$program"
+"""
+FAILS = {"python health.1": "exit 1"}
+STRATA: Case = next(c for c in RECORDED["own-updates"]["cases"] if c["about"] == "Strata is behind")
+KILLED: dict[str, dict[str, Any]] = {
+    "the stop of the voice": {"verb": "stop"},
+    "the move, before it": {"branch": ("prepared", 1)},
+    "the move, after it": {"branch": ("committed", 1)},
+    "the environment": {"at": {"uv sync --locked.1": KILLS}},
+    "the health": {"at": {"python health.1": KILLS}},
+    "the start of the voice": {"verb": "start"},
+    "the services answer": {"at": {"python ready strata voice.1": KILLS}},
+    "the programs": {"at": {"python programs.1": KILLS}, "done": True},
+    "the way back": {"at": FAILS, "branch": ("committed", 2)},
+    "the environment on the way back": {"at": FAILS | {"uv sync --locked.2": KILLS}},
+    "the start on the way back": {"at": FAILS, "verb": "start"},
+    "the answer on the way back": {"at": FAILS | {"python ready strata voice.1": KILLS}},
+    "the stop for Strata": {"verb": "stop", "strata": True},
+    "the update of Strata": {"at": {"strata update --yes.1": KILLS}, "strata": True},
+    "the start after Strata": {"verb": "start", "strata": True},
 }
 
 
-@pytest.mark.parametrize("step", STEPS)
-def test_one_that_is_killed_leaves_the_same_and_so_does_the_next(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
-) -> None:
+class _Killed:
+    """A home where an update by one of the two languages was killed at a step."""
+
+    def __init__(
+        self, home: Path, patch: pytest.MonkeyPatch, side: Side, at: dict[str, Any]
+    ) -> None:
+        super().__init__()
+        self.home, self.side = home, side
+        base = STRATA | {"units": BOTH_RAN["units"]} if at.get("strata") else BOTH_RAN
+        case = base | {"at": base.get("at", {}) | at.get("at", {})}
+        own_update_cases.lay_out(home, case, RECORDED["own-updates"]["runs"])
+        services_cases.stand_in(home, patch, case)
+        patch.setenv("HOME", str(home))
+        uv = home / "bin/uv"  # it notes which version the environment is of
+        ends = '[ "$1" = ready ] ||'
+        says = uv.read_text(encoding="utf-8").replace(ends, f"cp marker .venv/synced\n{ends}")
+        uv.write_text(says, encoding="utf-8")
+        if "verb" in at:
+            does = home / f"units/{at['verb']}.does"
+            does.write_text(f': >"{does}"\nkill -9 $PPID\nexit 9\n', encoding="utf-8")
+        if "branch" in at:
+            phase, which = at["branch"]
+            hook = home / "jarvis/.git/hooks/reference-transaction"
+            hook.parent.mkdir(exist_ok=True)
+            hook.write_text(AT_THE_BRANCH.format(phase=phase, home=home, time=which), "utf-8")
+            hook.chmod(0o755)
+        killed = side(home, ["update", "--apply"])
+        assert killed.returncode == -signal.SIGKILL, killed
+        until = time.monotonic() + 10  # Git goes on to its end
+        while any((home / "jarvis/.git").rglob("*.lock")) and time.monotonic() < until:
+            time.sleep(0.02)
+
+    def runs(self, *words: str) -> Case:
+        done = self.side(self.home, list(words))
+        return {"code": done.returncode, "out": done.stdout, "err": done.stderr}
+
+    def found(self) -> Case:
+        synced = self.home / "jarvis/.venv/synced"
+        is_of = synced.read_text(encoding="utf-8") if synced.exists() else "old\n"
+        note = (self.home / NOTE).exists()
+        return own_update_cases.found(self.home) | {"environment": is_of, "note": note}
+
+
+def _both_killed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    at: dict[str, Any],
+    then: Callable[[_Killed], list[Case]],
+) -> list[Case]:
+    """What `then` finds after the kill, which is the same in both languages."""
     left: list[list[Case]] = []
-    name = STEPS[step]
-    kills = {"units": BOTH_RAN["units"] | {f"{name}.does": "kill -9 $PPID"}}
-    if " " in name:
-        kills = {"at": {f"{name}.1": "kill -9 $PPID"}}
     for side in (_python, _program):
         home = tmp_path / side.__name__
         home.mkdir()
         with monkeypatch.context() as patch:
-            own_update_cases.lay_out(home, BOTH_RAN | kills, {})
-            services_cases.stand_in(home, patch, BOTH_RAN)
-            patch.setenv("HOME", str(home))
-            killed = side(home, ["update", "--apply"])
-            assert killed.returncode == -signal.SIGKILL, killed
-            found = [own_update_cases.found(home)]
-            (home / f"units/{name}.does").unlink(missing_ok=True)
-            again = side(home, ["update", "--apply"])
-            told = {"code": again.returncode, "out": again.stdout, "err": again.stderr}
-            found += [own_update_cases.found(home), told]
-        text = json.dumps(found).replace(str(home), services_cases.HOME)
-        left.append(json.loads(text))
+            text = json.dumps(then(_Killed(home, patch, side, at)))
+        left.append(json.loads(text.replace(str(home), services_cases.HOME)))
     assert left[1] == left[0]
+    return left[1]
+
+
+@pytest.mark.parametrize("step", KILLED)
+def test_an_update_that_is_killed_is_finished_by_the_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    at = KILLED[step]
+
+    def then(killed: _Killed) -> list[Case]:
+        found = [killed.runs("update"), killed.found()]  # a look, which changes nothing
+        found += [killed.runs("update", "--apply"), killed.found()]
+        return [*found, killed.runs("update", "--apply")]
+
+    look, before, again, after, last = _both_killed(tmp_path, monkeypatch, at, then)
+
+    assert before["note"] is not at.get("done", False)
+    assert ("was cut short" in look["err"]) == before["note"]
+    assert ("was cut short" in again["out"]) == before["note"]
+    assert (again["code"], after["note"]) == (0, False), again
+    # All of it is of the new version, and what ran before runs. Strata's is a step of its own.
+    assert after["marker"] == "new\n"
+    assert after["environment"] == ("old\n" if at.get("strata") else "new\n")
+    for unit, state in BOTH_RAN["units"].items():
+        assert after["left"][unit] == state
+    assert "jarvis: up to date at" in last["out"]
+    assert "cut short" not in last["out"]
+
+
+CUT = KILLED["the environment"]
+
+
+def test_one_that_cannot_be_finished_goes_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The files of the services go back too, which the update that was killed had written."""
+    unit = "config/systemd/user/jarvis.service"
+    at = {"at": {"python health.1": f'echo newer >"${{here}}/{unit}"; {KILLS}'}}
+
+    def then(killed: _Killed) -> list[Case]:
+        written = (killed.home / unit).read_text(encoding="utf-8")
+        services_cases.write(killed.home, "at/python_health.2", "exit 1")
+        done = killed.runs("update", "--apply")
+        return [{"written": written}, done, killed.found()]
+
+    written, done, after = _both_killed(tmp_path, monkeypatch, at, then)
+
+    assert written["written"] == "newer\n"
+    assert (done["code"], after["note"]) == (1, False)
+    assert "jarvis: restored " in done["err"]
+    assert (after["marker"], after["environment"]) == ("old\n", "old\n")
+    assert after["left"][unit].endswith(" [Unit]\n")
+    assert after["left"]["jarvis.service"] == "active"
+
+
+def test_one_that_fails_before_the_checkout_moves_is_still_unfinished(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The checkout is the old one again by then, and the environment is of the new version."""
+
+    def then(killed: _Killed) -> list[Case]:
+        lock = killed.home / "jarvis/.git/index.lock"
+        lock.touch()  # of a Git that runs
+        done = [killed.runs("update", "--apply"), killed.found()]
+        lock.unlink()
+        return [*done, killed.runs("update", "--apply"), killed.found()]
+
+    at = KILLED["the environment on the way back"]
+    done, found, again, after = _both_killed(tmp_path, monkeypatch, at, then)
+
+    assert (done["code"], found["marker"], found["environment"]) == (1, "old\n", "new\n")
+    assert found["note"]
+    assert "jarvis: restored" not in done["err"]
+    assert (again["code"], after["note"]) == (0, False)
+    assert (after["marker"], after["environment"]) == ("new\n", "new\n")
+
+
+def test_what_the_user_turned_off_since_stays_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def then(killed: _Killed) -> list[Case]:
+        stop = killed.runs("stop")
+        return [stop, killed.runs("update", "--apply"), killed.found()]
+
+    stop, done, after = _both_killed(tmp_path, monkeypatch, CUT, then)
+
+    assert (stop["code"], done["code"], after["note"]) == (0, 0, False)
+    assert after["environment"] == "new\n"
+    assert {after["left"][unit] for unit in BOTH_RAN["units"]} == {"inactive"}
+
+
+def test_what_is_off_since_the_computer_started_again_stays_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def then(killed: _Killed) -> list[Case]:
+        file = killed.home / NOTE
+        note = json.loads(file.read_text(encoding="utf-8"))
+        assert note["ran"] == ["strata", "voice"]
+        file.write_text(json.dumps(note | {"boot": "another"}), encoding="utf-8")
+        return [killed.runs("update", "--apply"), killed.found()]
+
+    done, after = _both_killed(tmp_path, monkeypatch, CUT, then)
+
+    assert (done["code"], after["environment"]) == (0, "new\n")
+    assert after["left"]["jarvis.service"] == "inactive"
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_a_checkout_that_somebody_moved_since_gets_its_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damaged: bool
+) -> None:
+    """With a note that cannot be read, no more is known than that something is unfinished."""
+
+    def then(killed: _Killed) -> list[Case]:
+        if damaged:
+            (killed.home / NOTE).write_text("{", encoding="utf-8")
+        else:
+            named = {
+                f"GIT_{who}_{what}": value
+                for who in ("AUTHOR", "COMMITTER")
+                for what, value in {
+                    "NAME": "a",
+                    "EMAIL": "a@example.com",
+                    "DATE": "2026-12-23T00:00:00Z",
+                }.items()
+            }
+            for folder, words in (
+                (
+                    "remote",
+                    ["-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "third"],
+                ),
+                ("jarvis", ["pull", "-q"]),
+            ):
+                git = [own_update_cases.GIT, *words]
+                subprocess.run(
+                    git, cwd=killed.home / folder, env=dict(os.environ) | named, check=True
+                )
+        done = killed.runs("update", "--apply")
+        done["err"] = re.sub(r"\(.*?\), so", "(), so", done["err"])  # each in words of its own
+        return [done, killed.found()]
+
+    done, after = _both_killed(tmp_path, monkeypatch, CUT, then)
+
+    assert (done["code"], after["note"], after["environment"]) == (0, False, "new\n")
+    assert "jarvis: finished the update to " in done["out"]
+    assert ("cannot be read" in done["err"]) == damaged
+
+
+def test_the_old_program_finishes_what_it_began(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The new version's sources are there by then, and Python may not start in the environment."""
+
+    def of_the_new_version(root: Path) -> list[Path]:
+        added = _of_the_checkout(root)
+        (root / "contracts").unlink()
+        shutil.copytree(ROOT / "contracts", root / "contracts")
+        (root / "contracts/new.json").write_text("{}", encoding="utf-8")
+        return added
+
+    killed = _Killed(tmp_path, monkeypatch, _program, CUT)
+    monkeypatch.setitem(globals(), "_lay_sources", of_the_new_version)
+    for words in (["update"], ["update", "--apply"]):
+        said = killed.runs(*words)
+        assert said["code"] == 0, said
+        assert "cut short" in said["out"] + said["err"]
+    calls = tmp_path / "calls"
+    assert "-m jarvis_host.cli" not in calls.read_text(encoding="utf-8")
+    assert killed.found()["environment"] == "new\n"
+    killed.runs("update")  # from then on it is the new version's to answer
+    assert "-m jarvis_host.cli" in calls.read_text(encoding="utf-8")
 
 
 def test_the_plugins_come_first_and_never_stop_an_update(

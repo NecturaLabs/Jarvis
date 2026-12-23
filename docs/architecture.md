@@ -152,7 +152,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `ramguard.py` | Whether the model fits in free RAM; start check. | Start, stop or load anything. |
 | `services.py` | The Strata profile and the user units, written. | Write a control character or relative path into a unit. |
 | `install.sh` and `tools/get_models.py` | The installer and verified model downloader. | Run a package manager; replace a user's model. |
-| `update.py`, `installed.py` | `jarvisctl update`: fast-forward, check, roll back; record. | Cut a request; overwrite edits; start stopped services. |
+| `update.py`, `unfinished.py`, `installed.py` | `jarvisctl update`: fast-forward, check, roll back; record. | Cut a request; overwrite edits; start stopped services. |
 | `programbuilds.py` | `host-rs/` builds (0077). | Skip the check. |
 | `strataupdate.py` | Keeping local Strata current (0032). | Touch a remote Strata or remove the engine in use. |
 | `strataguard.py` | `Keeper`: restarts a failed local model server, backing off. | Run `systemctl` itself; decide whether the model fits. |
