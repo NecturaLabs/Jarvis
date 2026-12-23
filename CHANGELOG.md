@@ -10,7 +10,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - `jarvisctl` notices when its Rust program was damaged on the drive. It then starts nothing, names the command that
   repairs it and ends with 127, and systemd does not start the services again for that. Jarvis's other Rust
-  programs are compared before they start, too.
+  programs are compared before they start, too, and `jarvisctl doctor` names a damaged one with its repair.
 - `install.sh --programs` repairs the Rust programs of an installed Jarvis, also when neither they nor Python work. It
   uses the build that is on the PC, else the published one once it is checked, else Cargo.
 - `jarvis --pc-audio` lets the people in a call talk to Jarvis, on Linux with PipeWire. They ask by voice after

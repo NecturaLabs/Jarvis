@@ -101,7 +101,7 @@ def problem(path: Path, name: str, protocol: int) -> str:
     if not path.is_file():
         return _said("program_missing", path=path)
     if not is_whole(path):  # and so it is not started, not even to say what it is
-        return f"{path} is damaged (jarvisctl update --apply gets it again)"
+        return _said("program_damaged", path=path)
     said = _version(path)
     if not said:
         return _said("program_fails", path=path)
@@ -128,8 +128,8 @@ def is_whole(program: Path) -> bool:
     try:
         real = program.resolve(strict=True)  # a link, for a build that is in use
         beside = real.with_name(SUMS)
-        # A whole line: it is as long as a line with this name can be.
-        return not beside.exists() or sum_of(real) in beside.read_text("utf-8")
+        # A whole line: it is as long as a line with this name can be. The last may lack its end.
+        return not beside.exists() or sum_of(real) in f"{beside.read_text('utf-8')}\n"
     except OSError, ValueError:
         return False
 
