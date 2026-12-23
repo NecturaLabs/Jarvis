@@ -365,9 +365,8 @@ pub struct Link {
 }
 
 impl Link {
-    /// Starts the Python server behind this one, with a socket as its standard input, and waits until
-    /// it can answer.
-    pub async fn before(command: &mut Command) -> anyhow::Result<(Self, Child)> {
+    /// Starts the Python server behind this one, with a socket as its standard input.
+    pub fn before(command: &mut Command) -> anyhow::Result<(Self, Child)> {
         use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
         let kind = SocketType::SEQPACKET;
         let (ours, theirs) = socketpair(AddressFamily::UNIX, kind, SocketFlags::CLOEXEC, None)?;
@@ -377,11 +376,15 @@ impl Link {
         command.stdin(Stdio::null());
         let ours = StdUnixStream::from(ours);
         ours.set_nonblocking(true)?;
-        let link = Self::over(UnixStream::from_std(ours)?);
-        let (said, _) = timeout(LONGEST_START, link.receive()).await??;
+        Ok((Self::over(UnixStream::from_std(ours)?), child))
+    }
+
+    /// Waits until the Python server behind this one can answer.
+    pub async fn begins(&self) -> anyhow::Result<()> {
+        let (said, _) = timeout(LONGEST_START, self.receive()).await??;
         let spoken: Spoken = serde_json::from_slice(&said)?;
         anyhow::ensure!(spoken.protocol == PROTOCOL, "another protocol");
-        Ok((link, child))
+        Ok(())
     }
 
     /// Takes the socket given as standard input, and what the Python server says first.

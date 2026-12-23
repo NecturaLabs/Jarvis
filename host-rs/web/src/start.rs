@@ -20,9 +20,12 @@ use anyhow::Context as _;
 use jarvis_logs::Labels;
 use jarvis_program::log::write_all_to;
 use jarvis_serving::{Site, Stop, options::Options};
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::process::{self, Pid, kill_process};
 use serde_json::{Map, Value};
-use tokio::signal::unix::{SignalKind, signal};
+use tokio::{
+    signal::unix::{Signal, SignalKind, signal},
+    time::{sleep, timeout},
+};
 
 use crate::{
     THREADS, hold,
@@ -33,6 +36,13 @@ use crate::{
 const PRIVATE: rustix::fs::Mode = rustix::fs::Mode::from_bits_truncate(0o077);
 /// `LAST_S` in `hostprogram.py`: the Python server may be setting running requests aside.
 const LAST: Duration = Duration::from_secs(30);
+/// For one that serves nobody yet.
+const LAST_AT_START: Duration = Duration::from_secs(5);
+/// How long after a stop the Python server may go on. It sets requests aside for 20 s at most, and
+/// systemd ends both after 90 s.
+const LONGEST_STOP: Duration = Duration::from_secs(45);
+/// A stop that reaches both programs may end the Python server before it is seen here.
+const MOMENT: Duration = Duration::from_millis(200);
 const NAME: &str = "program.jarvis-web";
 const AGAIN: Duration = Duration::from_millis(20);
 
@@ -98,52 +108,85 @@ fn plain(line: &str) -> Option<String> {
     Some(format!("{level} {NAME}: {said} [{}]", about.join(" ")))
 }
 
+/// What asks this program to stop.
+struct Stops([Signal; 3]);
+
+impl Stops {
+    fn new() -> std::io::Result<Self> {
+        Ok(Self([
+            signal(SignalKind::terminate())?,
+            signal(SignalKind::interrupt())?,
+            signal(SignalKind::hangup())?,
+        ]))
+    }
+
+    async fn next(&mut self) {
+        let [term, int, hup] = &mut self.0;
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = int.recv() => {}
+            _ = hup.recv() => {}
+        }
+    }
+
+    /// Passes each stop on, as one may reach this program alone. The Python server sets the running
+    /// requests aside, tells their pages through here and ends; this program goes on until then. One
+    /// that still runs after `longest` is killed.
+    async fn pass_on(mut self, pid: Pid, is_asked: &AtomicBool, longest: Duration) {
+        self.next().await;
+        is_asked.store(true, Ordering::Relaxed);
+        let is_late = sleep(longest);
+        tokio::pin!(is_late);
+        loop {
+            let _ = kill_process(pid, process::Signal::TERM);
+            tokio::select! {
+                () = self.next() => {}
+                () = &mut is_late => break,
+            }
+        }
+        let _ = kill_process(pid, process::Signal::KILL);
+    }
+}
+
 /// Whether it ended because it was asked to.
 async fn run(site: Site, python: &Path, words: &[String]) -> anyhow::Result<bool> {
-    let mut stops = [
-        signal(SignalKind::terminate())?,
-        signal(SignalKind::interrupt())?,
-        signal(SignalKind::hangup())?,
-    ];
+    let mut stops = Stops::new()?;
     let hello: Hello = serde_json::from_value(site.hello).context("unreadable settings")?;
     let mut command = Command::new(python);
     command.args(["-P", "-m", "jarvis_host.webchat", "--behind"]);
     command.args(words);
     // A key at the terminal stops this program, which then tells the other.
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let (link, child) = Link::before(&mut command)
-        .await
-        .map_err(|_| anyhow::Error::msg("the Python server behind it did not start"))?;
-    let is_asked = Arc::new(AtomicBool::new(false));
+    let not_started = "the Python server behind it did not start";
+    let (link, child) = Link::before(&mut command).map_err(|_| anyhow::Error::msg(not_started))?;
     let pid = Pid::from_child(&child);
+    let begins = tokio::select! {
+        () = stops.next() => None,
+        begins = link.begins() => Some(begins.is_ok()),
+    };
+    if begins != Some(true) {
+        let is_asked = begins.is_none() || timeout(MOMENT, stops.next()).await.is_ok();
+        drop(link);
+        let _ = kill_process(pid, process::Signal::TERM);
+        tokio::task::spawn_blocking(move || end(child, LAST_AT_START)).await?;
+        anyhow::ensure!(is_asked, not_started);
+        return Ok(true);
+    }
+    let is_asked = Arc::new(AtomicBool::new(false));
     let asked = Arc::clone(&is_asked);
-    // A stop may reach this program alone. The Python server sets the running requests aside, tells
-    // their pages through here and ends; this program goes on until then.
-    let passes_on = tokio::spawn(async move {
-        let [term, int, hup] = &mut stops;
-        loop {
-            tokio::select! {
-                _ = term.recv() => {}
-                _ = int.recv() => {}
-                _ = hup.recv() => {}
-            }
-            asked.store(true, Ordering::Relaxed);
-            let _ = kill_process(pid, Signal::TERM);
-        }
-    });
-    let mut out = std::io::stdout();
-    let _ = writeln!(out, "{}", site.listening).and_then(|()| out.flush());
-    let served = hold(hello, site.sockets, Arc::new(link), false).await;
-    passes_on.abort(); // once it was waited for, its number may be another process's
-    let ended = tokio::task::spawn_blocking(move || end(child)).await?;
+    let passes_on = tokio::spawn(async move { stops.pass_on(pid, &asked, LONGEST_STOP).await });
+    let served = hold(hello, site.sockets, Arc::new(link), Some(&site.listening)).await;
+    passes_on.abort();
+    let _ = passes_on.await; // once it was waited for, its number may be another process's
+    let ended = tokio::task::spawn_blocking(move || end(child, LAST)).await?;
     served?;
     Ok(is_asked.load(Ordering::Relaxed) && ended)
 }
 
 /// Waits for the Python server, whose socket is closed, and ends it when it does not. Whether it ended
 /// well.
-fn end(mut child: Child) -> bool {
-    let until = Instant::now() + LAST;
+fn end(mut child: Child, longest: Duration) -> bool {
+    let until = Instant::now() + longest;
     while Instant::now() < until {
         match child.try_wait() {
             Ok(None) => std::thread::sleep(AGAIN),
@@ -158,7 +201,29 @@ fn end(mut child: Child) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::process::ExitStatusExt as _;
+
     use super::*;
+
+    #[tokio::test]
+    async fn one_that_goes_on_after_a_stop_is_killed_in_time() {
+        let stops = Stops::new().unwrap();
+        let mut hangs = Command::new("/bin/sh");
+        hangs.args(["-c", "trap '' TERM; echo began; exec sleep 600"]);
+        let mut hangs = hangs.stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let mut said = [0; 6];
+        let out = hangs.stdout.as_mut().unwrap();
+        std::io::Read::read_exact(out, &mut said).unwrap();
+        let is_asked = AtomicBool::new(false);
+        let pid = Pid::from_child(&hangs);
+        kill_process(process::getpid(), process::Signal::HUP).unwrap();
+        stops
+            .pass_on(pid, &is_asked, Duration::from_millis(300))
+            .await;
+        assert!(is_asked.load(Ordering::Relaxed));
+        let killed = process::Signal::KILL.as_raw();
+        assert_eq!(hangs.wait().unwrap().signal(), Some(killed));
+    }
 
     #[test]
     fn the_journal_has_a_line_as_python_writes_it() {

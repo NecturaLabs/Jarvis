@@ -31,7 +31,7 @@ mod told;
 mod words;
 mod workspace;
 
-use std::{os::fd::OwnedFd, process::ExitCode, sync::Arc, time::Duration};
+use std::{io::Write as _, os::fd::OwnedFd, process::ExitCode, sync::Arc, time::Duration};
 
 use anyhow::Context as _;
 use tokio::signal::unix::{SignalKind, signal};
@@ -80,16 +80,16 @@ async fn serve() -> anyhow::Result<()> {
         signal(SignalKind::hangup())?,
     ];
     let (link, hello, sockets) = Link::open(std::io::stdin()).await?;
-    hold(hello, sockets, Arc::new(link), true).await
+    hold(hello, sockets, Arc::new(link), None).await
 }
 
-/// Holds the address until the Python server at the other end of `link` is gone. `asks` when that one
-/// waits to hear that this program is ready.
+/// Holds the address until the Python server at the other end of `link` is gone. Once it serves, it
+/// says `listening`, or tells the Python server that waits to hear it.
 pub async fn hold(
     hello: Hello,
     mut sockets: Vec<OwnedFd>,
     link: Arc<Link>,
-    asks: bool,
+    listening: Option<&str>,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(!sockets.is_empty(), "no address to serve");
     let listener = std::net::TcpListener::from(sockets.remove(0));
@@ -109,8 +109,12 @@ pub async fn hold(
         // Before anyone may send: what waits longest goes on first.
         cut = Some((Arc::clone(life), life.reserve().await));
     }
-    if asks {
-        link.ready().await?;
+    match listening {
+        Some(listening) => {
+            let mut out = std::io::stdout();
+            let _ = writeln!(out, "{listening}").and_then(|()| out.flush());
+        }
+        None => link.ready().await?,
     }
     jarvis_program::ready(env!("CARGO_PKG_VERSION"), &log_level);
     let tcp = match tls {

@@ -824,6 +824,44 @@ def test_a_key_at_the_terminal_stops_the_program_which_stops_python(site: Path) 
         assert not Path(f"/proc/{python}/cmdline").exists()
 
 
+def _stands_in(tmp_path: Path, script: str) -> Path:
+    """Make a program in the place of Python."""
+    python = tmp_path / "python"
+    python.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+    python.chmod(0o700)
+    return python
+
+
+@needs_web
+@pytest.mark.parametrize("who", ["the program", "both"])
+def test_a_stop_while_python_starts_is_a_good_end(site: Path, tmp_path: Path, who: str) -> None:
+    _set(APART, "https://127.0.0.1:1/v1")
+    python = _stands_in(tmp_path, "echo began >&2; exec sleep 600")
+    command = [WEB, "serve", str(python), *_options(site, port=_free())]
+    with subprocess.Popen(command, stderr=subprocess.PIPE, text=True) as server:
+        assert server.stderr is not None
+        assert server.stderr.readline() == "began\n"
+        (child,) = _children(server.pid)
+        for pid in (server.pid, child)[: 1 if who == "the program" else 2]:
+            os.kill(pid, signal.SIGTERM)
+        assert server.wait(20) == 0
+        assert not Path(f"/proc/{child}/cmdline").exists()
+
+
+@needs_web
+def test_a_python_that_goes_on_after_a_stop_is_ended(site: Path, tmp_path: Path) -> None:
+    _set(APART, "https://127.0.0.1:1/v1")
+    python = _stands_in(tmp_path, "trap '' TERM; echo began >&2; while :; do sleep 0.1; done")
+    command = [WEB, "serve", str(python), *_options(site, port=_free())]
+    with subprocess.Popen(command, stderr=subprocess.PIPE, text=True) as server:
+        assert server.stderr is not None
+        assert server.stderr.readline() == "began\n"
+        (child,) = _children(server.pid)
+        server.terminate()
+        assert server.wait(30) == 0
+        assert not Path(f"/proc/{child}/cmdline").exists()
+
+
 @needs_web
 @pytest.mark.parametrize("where", ["a pipe nobody reads", "a full disk"])
 def test_it_serves_on_when_its_lines_cannot_be_written(site: Path, where: str) -> None:

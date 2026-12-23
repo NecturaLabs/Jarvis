@@ -454,17 +454,20 @@ behind it, over the same socket and with the same messages, for what only that o
 - **The two live and die together.** When one ends, the other reads the end of the socket and ends, too, and systemd
   starts both again. With Python first, a crashed `jarvis-web` was started again beside it.
 - **A stop reaches the Python server from the program,** which goes on until the running requests are set aside and
-  their pages know. A key at the terminal goes to the program alone.
+  their pages know. A key at the terminal goes to the program alone. While the Python server still starts, a stop ends
+  both at once. One that hangs is killed 45 seconds after the stop, before systemd would end both.
 - **What is wrong ends the start.** The program makes every table before it serves, and one that cannot be made ends the
   start with a line that names the file. The Python server made some of them at the first request for them and failed
-  that request. Files that others could read are for the user alone from then on.
+  that request. Files that others could read are for the user alone from then on. The files of `--tls-cert` and
+  `--tls-key` are read before anything is made, and the program says that it listens only once it does.
 - **The certificate authorities are the system's** (`/etc/ssl/cert.pem`), not those of Python's `certifi`. They come with the
   system's updates, and what the user trusts counts here, too. There is no setting for the file: a made-up one would
   vouch for whoever signs people in.
 - **`rcgen` makes the certificate of `--https`.** It was in the lock for tests already and brings no other library. The
   certificate has the same names, dates and key as Python's, and each of the two keeps what the other made.
 - **The program writes its own log lines,** to a file beside the Python server's of the same day and to the journal, by
-  the same settings (`host-rs/logs`).
+  the same settings (`host-rs/logs`). Those of `jarvis-reader` go there through it, under their own name. A journal or a
+  disk that takes no line stops nothing.
 - **An address of the site** must be written as a browser writes it, in small letters without a name or path. Python took
   a few more spellings, which no browser sends and which so matched no request.
 - `tests/test_webchat_serve.py` holds the two starts together: every value that the program knows of a site, and the
