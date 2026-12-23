@@ -149,6 +149,7 @@ class Beside:
             with contextlib.suppress(OSError):
                 cast("BinaryIO", real.stdin).close()
             real.kill()
+            tells.join(turn_line.ENDS_S)  # its pipe is closed next
 
     def _tells(
         self, output: BinaryIO, answers: Callable[[dict[str, Any]], None], line: socket.socket
