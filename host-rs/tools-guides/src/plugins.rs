@@ -6,7 +6,6 @@ use std::{
     path::Path,
 };
 
-use rustix::fs::FileType;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -133,17 +132,16 @@ fn guides_of(plugin: &rustix::fd::OwnedFd, name: &str, notes: &mut Vec<String>) 
             return Vec::new();
         }
     };
-    let mut names = opened::names(&folder);
     // A file beside the guides, such as a README, is none and needs no word.
-    names.retain(|(_, name)| opened::kind_of(&folder, name) != Some(FileType::RegularFile));
+    let (names, has_more) = opened::first_names(&folder, limit);
     let mut guides = Vec::new();
-    for (guide, _) in names.iter().take(limit) {
+    for guide in names {
         match guide_in(&folder, guide.text().unwrap_or_default(), name) {
             Ok(guide) => guides.push(guide),
             Err(why) => notes.push(format!("{name}:{}: {why}", guide.tidy(40).shown())),
         }
     }
-    if names.len() > limit {
+    if has_more {
         let why = say("plugins", "of_one", &[("limit", &limit.to_string())]);
         notes.push(format!("{name}: {why}"));
     }

@@ -2,6 +2,7 @@
 //! file put in its place since is neither followed nor read.
 
 use std::{
+    collections::BTreeSet,
     ffi::{OsStr, OsString},
     fs::File,
     io::{self, Read as _},
@@ -137,43 +138,58 @@ pub fn at_most(file: OwnedFd, limit: usize) -> io::Result<Option<Vec<u8>>> {
     Ok((read.len() <= limit).then_some(read))
 }
 
-/// The names in an open folder, in Python's order, each also as the disk has it.
-pub fn names(folder: &OwnedFd) -> Vec<(Name, OsString)> {
+/// The names in an open folder, in Python's order.
+pub fn names(folder: &OwnedFd) -> Vec<Name> {
     let mut names: Vec<_> = entries(folder)
-        .map(|(name, _)| (Name::of(name.as_bytes()), name))
+        .map(|(name, _)| Name::of(name.as_bytes()))
         .collect();
     names.sort();
     names
+}
+
+/// The first `most` names in an open folder that are no plain files, in Python's order, and whether there
+/// are more. No others are kept meanwhile, however many somebody put there.
+pub fn first_names(folder: &OwnedFd, most: usize) -> (Vec<Name>, bool) {
+    let mut first = BTreeSet::new();
+    let mut has_more = false;
+    for (name, _) in entries(folder).filter(|(_, kind)| *kind != FileType::RegularFile) {
+        first.insert(Name::of(name.as_bytes()));
+        if first.len() > most {
+            first.pop_last();
+            has_more = true;
+        }
+    }
+    (first.into_iter().collect(), has_more)
 }
 
 /// The names in an open folder that are `kind` and no link, and that `fits` takes, in order.
 pub fn names_of(folder: &OwnedFd, kind: FileType, fits: fn(&str) -> bool) -> Vec<String> {
     let mut names: Vec<String> = entries(folder)
-        .filter_map(|(name, found)| {
-            let name = name.to_str().filter(|name| fits(name))?.to_owned();
-            // Not every disk says it with the name.
-            let found = match found {
-                FileType::Unknown => kind_of(folder, name.as_ref())?,
-                found => found,
-            };
-            (found == kind).then_some(name)
-        })
+        .filter(|(_, found)| *found == kind)
+        .filter_map(|(name, _)| name.into_string().ok().filter(|name| fits(name)))
         .collect();
     names.sort();
     names
 }
 
+/// What is in an open folder, each with what it is itself: a link is a link.
 fn entries(folder: &OwnedFd) -> impl Iterator<Item = (OsString, FileType)> {
     let all = Dir::read_from(folder).into_iter().flatten().flatten();
     all.map(|one| {
         let name = OsStr::from_bytes(one.file_name().to_bytes()).to_owned();
-        (name, one.file_type())
+        // Not every disk says it with the name.
+        let kind = match one.file_type() {
+            FileType::Unknown => kind_of(folder, &name),
+            kind => kind,
+        };
+        (name, kind)
     })
     .filter(|(name, _)| name != "." && name != "..")
 }
 
-/// What `name` in an open folder is, itself: a link is a link.
-pub fn kind_of(folder: &OwnedFd, name: &OsStr) -> Option<FileType> {
-    let found = statat(folder, name, AtFlags::SYMLINK_NOFOLLOW).ok()?;
-    Some(FileType::from_raw_mode(found.st_mode))
+fn kind_of(folder: &OwnedFd, name: &OsStr) -> FileType {
+    let found = statat(folder, name, AtFlags::SYMLINK_NOFOLLOW);
+    found.map_or(FileType::Unknown, |found| {
+        FileType::from_raw_mode(found.st_mode)
+    })
 }

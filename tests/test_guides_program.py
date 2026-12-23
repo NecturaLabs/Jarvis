@@ -257,6 +257,43 @@ def test_a_folder_of_another_user_is_not_read(program: ToolProgram, tmp_path: Pa
     assert found.plugins.skills == ()
 
 
+def _held(program: ToolProgram, what: str) -> int:
+    """Return how much memory the program holds (`VmRSS`), or held at most (`VmHWM`), in KiB."""
+    lines = Path(f"/proc/{program.pid}/status").read_text(encoding="ascii").splitlines()
+    return next(int(line.split()[1]) for line in lines if line.startswith(what))
+
+
+def test_a_folder_with_very_many_names_costs_no_memory(tmp_path: Path) -> None:
+    """The program goes on for other tools, so what a plugin's author made must not fill it."""
+    settings = PluginsConfig(marketplaces=["acme/market"], enabled=["tidy@one"])
+    market = (tmp_path / "plugins").joinpath(*plugins.marketplace_parts("acme/market"))
+    (market / ".claude-plugin").mkdir(parents=True)
+    listed = '{"name": "one", "plugins": [{"name": "tidy", "source": "./"}]}'
+    (market / ".claude-plugin/marketplace.json").write_text(listed, encoding="utf-8")
+    (market / "skills" / "a").mkdir(parents=True)
+    (market / "skills/a/SKILL.md").write_text(GOOD, encoding="utf-8")
+    for path in (tmp_path / "plugins", *(tmp_path / "plugins").rglob("*")):
+        path.chmod(0o755 if path.is_dir() else 0o644)
+    for number in range(30_000):
+        (market / "skills" / f"{number:05}{'b' * 200}").symlink_to("a")
+    (tmp_path / "relay").mkdir()
+    relay = Relay(Nowhere(), tmp_path / "relay")
+    none = tmp_path / "none"
+    places = Places(none, tmp_path, PluginsConfig().model_dump_json(), none, ME)
+    assert rustguides.everything(relay.program, places) is not None
+    before = _held(relay.program, "VmRSS")
+
+    places = dataclasses.replace(places, settings=settings.model_dump_json())
+    found = rustguides.everything(relay.program, places)
+    most = _held(relay.program, "VmHWM")
+    relay.close()
+
+    assert found is not None
+    assert found.plugins == plugins.load(settings, tmp_path)
+    assert found.plugins.notes[-1] == "tidy: only 30 skills are read"
+    assert most - before < 8 * 1024
+
+
 def test_the_known_names_are_met() -> None:
     assert {f"ponytail:{name}" for name in KNOWN} >= skills.CAVEATS.keys()
     assert {skill.name for skill in skills.shipped()} > set(SHIPPED[:4])

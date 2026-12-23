@@ -35,7 +35,7 @@ pub fn read(folder: &Path) -> (Vec<Guide>, Vec<String>) {
     let mut guides: Vec<Guide> = Vec::new();
     let mut left_out = Vec::new();
     let mut room = limits.descriptions;
-    for (name, _) in opened::names(&open) {
+    for name in opened::names(&open) {
         let shown = name.shown();
         let file = name.text();
         let name = match file.as_deref().map(|file| (file, file.strip_suffix(".md"))) {
