@@ -1,0 +1,77 @@
+{
+  "whisper": {
+    "af": "Afrikaans", "am": "Amharic", "ar": "Arabic", "as": "Assamese", "az": "Azerbaijani", "ba": "Bashkir",
+    "be": "Belarusian", "bg": "Bulgarian", "bn": "Bengali", "bo": "Tibetan", "br": "Breton", "bs": "Bosnian",
+    "ca": "Catalan", "cs": "Czech", "cy": "Welsh", "da": "Danish", "de": "German", "el": "Greek",
+    "en": "English", "es": "Spanish", "et": "Estonian", "eu": "Basque", "fa": "Persian", "fi": "Finnish",
+    "fo": "Faroese", "fr": "French", "gl": "Galician", "gu": "Gujarati", "ha": "Hausa", "haw": "Hawaiian",
+    "he": "Hebrew", "hi": "Hindi", "hr": "Croatian", "ht": "Haitian Creole", "hu": "Hungarian",
+    "hy": "Armenian", "id": "Indonesian", "is": "Icelandic", "it": "Italian", "ja": "Japanese",
+    "jw": "Javanese", "ka": "Georgian", "kk": "Kazakh", "km": "Khmer", "kn": "Kannada", "ko": "Korean",
+    "la": "Latin", "lb": "Luxembourgish", "ln": "Lingala", "lo": "Lao", "lt": "Lithuanian", "lv": "Latvian",
+    "mg": "Malagasy", "mi": "Maori", "mk": "Macedonian", "ml": "Malayalam", "mn": "Mongolian", "mr": "Marathi",
+    "ms": "Malay", "mt": "Maltese", "my": "Burmese", "ne": "Nepali", "nl": "Dutch", "nn": "Norwegian Nynorsk",
+    "no": "Norwegian", "oc": "Occitan", "pa": "Punjabi", "pl": "Polish", "ps": "Pashto", "pt": "Portuguese",
+    "ro": "Romanian", "ru": "Russian", "sa": "Sanskrit", "sd": "Sindhi", "si": "Sinhala", "sk": "Slovak",
+    "sl": "Slovenian", "sn": "Shona", "so": "Somali", "sq": "Albanian", "sr": "Serbian", "su": "Sundanese",
+    "sv": "Swedish", "sw": "Swahili", "ta": "Tamil", "te": "Telugu", "tg": "Tajik", "th": "Thai",
+    "tk": "Turkmen", "tl": "Tagalog", "tr": "Turkish", "tt": "Tatar", "uk": "Ukrainian", "ur": "Urdu",
+    "uz": "Uzbek", "vi": "Vietnamese", "yi": "Yiddish", "yo": "Yoruba", "yue": "Cantonese", "zh": "Chinese"
+  },
+  "others": {"fil": "Filipino", "nb": "Norwegian Bokmål"},
+  "models": {
+    "english": ["en"],
+    "japanese": ["ja"],
+    "russian": ["ru"],
+    "qwen3_asr": [
+      "ar", "cs", "da", "de", "el", "en", "es", "fa", "fi", "fr", "hi", "hu", "id", "it", "ja", "ko", "mk",
+      "ms", "nl", "pl", "pt", "ro", "ru", "sv", "th", "tr", "vi", "yue", "zh", "fil"
+    ],
+    "nemotron": [
+      "ar", "bg", "cs", "da", "de", "en", "es", "et", "fi", "fr", "hi", "hr", "hu", "it", "ja", "ko", "nl",
+      "pl", "pt", "ro", "ru", "sk", "sv", "tr", "uk", "vi", "zh", "nb"
+    ],
+    "parakeet_v3": [
+      "bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hr", "hu", "it", "lt", "lv", "mt", "nl",
+      "pl", "pt", "ro", "ru", "sk", "sl", "sv", "uk"
+    ],
+    "sensevoice": ["en", "ja", "ko", "yue", "zh"]
+  },
+  "gguf_names": [
+    ["qwen3-asr-", "qwen3_asr"],
+    ["moonshine-streaming-", "english"],
+    ["moonshine-base-ja", "japanese"],
+    ["gigaam-", "russian"],
+    ["nemotron-", "nemotron"],
+    ["sensevoicesmall", "sensevoice"]
+  ],
+  "gguf_architectures": {"qwen3_asr": "qwen3_asr", "moonshine_streaming": "english", "gigaam": "russian", "sensevoice": "sensevoice"},
+  "whisper_engines": ["", "whisper", "openvino"],
+  "spoken": {
+    "es": {"name": "Spanish", "espeak": "es", "called": ["Spanish", "Castilian", "Español", "Castellano"]},
+    "fr": {"name": "French", "espeak": "fr", "called": ["French", "Français"]},
+    "hi": {"name": "Hindi", "espeak": "hi", "called": ["Hindi", "हिन्दी", "हिंदी"]},
+    "it": {"name": "Italian", "espeak": "it", "called": ["Italian", "Italiano"]},
+    "ja": {"name": "Japanese", "espeak": "ja", "called": ["Japanese", "日本語", "にほんご", "Nihongo"]},
+    "pt-br": {"name": "Brazilian Portuguese", "espeak": "pt-br", "called": ["Portuguese", "Português"]},
+    "zh": {"name": "Mandarin Chinese", "espeak": "cmn", "called": ["Mandarin", "Chinese", "中文", "汉语", "漢語", "普通话", "Putonghua"]}
+  },
+  "said": {
+    "speech_server": "the speech server's own model decides that",
+    "whisper": "Whisper's languages",
+    "whisper_english": "{model} is an English-only Whisper model",
+    "gguf_name": "its model's languages in Voxtype's catalogue",
+    "gguf_architecture": "the {architecture} models' languages",
+    "gguf_unknown": "Jarvis does not know this GGUF model's languages",
+    "parakeet_v3": "Parakeet v3's 25 European languages",
+    "parakeet_v2": "Parakeet v2 hears English only",
+    "parakeet_unknown": "Jarvis does not know this Parakeet model's languages",
+    "sensevoice": "SenseVoice's languages",
+    "moonshine": "Moonshine {model} hears English only",
+    "engine_unknown": "Jarvis does not know the {engine} engine's languages",
+    "not_heard": "{engine} does not hear {name} ({code}): {why}. Choose a speech model that does (audio.transcribe_model, docs/configuration.md)",
+    "no_language": "{code} is not a language code Jarvis knows (Voxtype's codes: en, fr, zh)",
+    "too_many": "Jarvis hears at most {most} languages; remove one first",
+    "only_one": "{name} is the only language Jarvis hears; add another first (`jarvisctl language add CODE`)"
+  }
+}
