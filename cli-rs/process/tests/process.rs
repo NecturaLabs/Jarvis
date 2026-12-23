@@ -3353,6 +3353,8 @@ fn look_ups_side_by_side_all_begin_before_one_ends() {
     // None of them runs before the last one is decided, so each says how many are still to come.
     let following: Vec<_> = asks.iter().map(|ask| ask["following"].clone()).collect();
     assert_eq!(following, [2, 1, 0]);
+    let called: Vec<_> = asks.iter().map(|ask| ask["call"].clone()).collect();
+    assert_eq!(called, ["c1", "c2", "c3"]);
     for ask in asks.iter().rev() {
         let query = ask["args"]["query"].as_str().unwrap();
         other.answer(ask, "tool_result", found(&format!("About the {query}")));
@@ -3388,6 +3390,28 @@ fn a_stop_ends_every_look_up_that_is_under_way() {
     open.sort_by_key(Value::to_string);
     assert_eq!(cancelled, open);
     assert_eq!(lines.last().unwrap()["outcome"], "stopped");
+}
+
+#[test]
+fn a_look_up_alone_names_the_call_it_belongs_to() {
+    let tools = [
+        definition("glance", false, json!({"concurrent":true})),
+        definition("look", false, json!({})),
+    ];
+    let mut other = Other::ready();
+    other.start("r1", "Tide and wind?", speaking(&json!(tools)));
+    let call = other.on_to("model_call");
+    let asks = [
+        ("glance", json!({"query":"tide"})),
+        ("look", json!({"query":"wind"})),
+    ];
+    asks_for_all(&mut other, &call, &asks, "tool_calls");
+    for name in ["c1", "c2"] {
+        let ask = other.past_audits("tool_call");
+        assert_eq!(ask["call"], name);
+        other.answer(&ask, "tool_result", found("Calm."));
+    }
+    other.past_audits("model_call");
 }
 
 #[test]
