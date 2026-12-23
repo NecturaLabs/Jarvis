@@ -483,7 +483,7 @@ def test_no_switch_while_another_process_answers_a_request(tmp_path: Path) -> No
     units = _Units()
     switcher = _switcher(cfg, units, _Server(), _Audit())
 
-    with modes.Answering():  # as a chat window or `jarvisctl -p` holds it through a request
+    with modes.Answering():  # as `jarvisctl -p` holds it through a request
         cut = switcher.switch("coding", "owner")
 
     assert cut.error == modes.BUSY

@@ -565,7 +565,7 @@ def test_the_description_names_no_package_manager(home: Path) -> None:
 
 def test_the_summary_shows_the_command_as_written_and_names_the_folder(home: Path) -> None:
     # The owner (2026-12-02): the chat showed "sed space dash i ...". run_command is offered only
-    # where questions are read (the chat, a coding app), so the command is shown as written.
+    # where questions are read (the chat), so the command is shown as written.
     op = _shell(home, FakeRunner()).operations()[0]
     command = "sed -i 's/^export //' js/game.js && grep -n '^const' js/game.js"
 

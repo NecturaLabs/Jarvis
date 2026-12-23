@@ -50,9 +50,21 @@ pub struct Line {
     pub interactive: Refused,
     /// What `-p` says beside the reply.
     pub print: HashMap<String, String>,
+    /// How it tells that a long answer goes on.
+    pub progress: Progress,
     pub groups: Vec<Group>,
     /// The last lines of the list of commands.
     pub closing: Vec<String>,
+}
+
+/// What says that a long answer goes on.
+#[derive(Deserialize)]
+pub struct Progress {
+    /// So often while the same work goes on.
+    pub still_at_it_s: u64,
+    /// So many letters of a tool's name.
+    pub tool_characters: usize,
+    pub said: HashMap<String, String>,
 }
 
 /// What it says without a command.

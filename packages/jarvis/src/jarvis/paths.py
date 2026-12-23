@@ -241,7 +241,7 @@ def actions_file() -> Path:
 
 
 def acp_sessions_dir() -> Path:
-    """Return the folder that keeps ACP sessions for `session/load` (ADR 0023)."""
+    """Return the folder of what the removed T3 Code front end kept (ADR 0088), until it is old."""
     return state_dir() / "acp-sessions"
 
 
@@ -291,11 +291,6 @@ def wake_clips_dir() -> Path:
 def voice_library_dir() -> Path:
     """Return the folder of the requests kept with `audio.keep_request_audio` (ADR 0044)."""
     return state_dir() / "voice-library"
-
-
-def t3_pushed_file() -> Path:
-    """Return the file that lists the lines Jarvis pushed into T3 Code threads."""
-    return state_dir() / "t3-pushed.json"
 
 
 def conversation_file() -> Path:

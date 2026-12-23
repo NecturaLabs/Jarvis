@@ -1,8 +1,8 @@
 """Announcements: the lines Jarvis says on its own (a reminder, a watch alert), kept to pass on.
 
 The voice service says an announcement aloud. It also `publish`es it here, so a text front end
-that follows the service (`jarvisctl acp`, through the control socket's `subscribe`, see `control`)
-can show it too. Nothing here speaks, notifies the desktop or reaches the network.
+that follows the service (the Omarchy panel, through the control socket's `subscribe`, see
+`control`) can show it too. Nothing here speaks, notifies the desktop or reaches the network.
 
 To announce something, call `publish(text, kind)` from the voice service's process:
 
@@ -20,8 +20,6 @@ import threading
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Self
-
-from jarvis.jsonutil import obj
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -56,32 +54,6 @@ class Announcement:
     def to_json(self) -> dict[str, Any]:
         """Return the announcement as it travels on the control socket."""
         return {"id": self.id, "at": self.at, "kind": self.kind, "text": self.text}
-
-    @classmethod
-    def from_json(cls, value: object) -> Announcement | None:
-        """Return the announcement `value` holds, or None when it is not one."""
-        found = obj(value)
-        number, at, kind, text = (found.get(k) for k in ("id", "at", "kind", "text"))
-        if (
-            not isinstance(number, int)
-            or isinstance(number, bool)
-            or not isinstance(at, int | float)
-            or not isinstance(kind, str)
-            or not isinstance(text, str)
-        ):
-            return None
-        return cls(number, float(at), kind, text)
-
-
-def written(item: Announcement) -> str:
-    """Return the words a text front end shows after its own "Jarvis:" label.
-
-    A reminder on time drops its "Reminder: " label, since "Jarvis: Reminder: ..." reads as the
-    label twice; a late reminder and every other kind keep their words.
-    """
-    if item.kind == REMINDER and item.text.startswith(REMINDER_LABEL):
-        return item.text.removeprefix(REMINDER_LABEL).strip() or item.text
-    return item.text
 
 
 class Subscription:

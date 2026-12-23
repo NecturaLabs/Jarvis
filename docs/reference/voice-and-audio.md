@@ -335,7 +335,7 @@ How the thresholds were chosen, on synthetic speech-like signals (syllables of h
 
 **Owns.** `SingOps`: the `sing` operation (`safe`, an action), which checks the score before it runs (`prepare`), renders it inside `Request.making_sound` with a `Budget` that stops once the request is cut short or hushed, and returns it as the result's `sound`; a song stopped before it was finished raises `OperationStoppedError`.
 
-**Must not.** Play sound itself: the agent's `play` hook does. The voice channel's hook queues the song in the speaker; the chat's hands it to the voice service (`sing/handover.py`, the control socket's `play_song`), and `sing` is offered in the chat only while that service answers (`offered`, asked at most every 3 s), with `jarvisctl -p` and the coding apps never offered it.
+**Must not.** Play sound itself: the agent's `play` hook does. The voice channel's hook queues the song in the speaker; the chat's hands it to the voice service (`sing/handover.py`, the control socket's `play_song`), and `sing` is offered in the chat only while that service answers (`offered`, asked at most every 3 s), with `jarvisctl -p` never offered it.
 
 ### `sing/handover.py`
 

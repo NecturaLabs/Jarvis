@@ -38,7 +38,6 @@ from jarvis_host import (
     ramguard,
     services,
     skills,
-    t3push,
     toolprogram,
     update,
 )
@@ -635,28 +634,6 @@ class DoctorReport:
         return cliout.summary(self.checks, extra=len(self.verified))
 
 
-def _t3_notes(cfg: config.Config) -> list[str]:
-    """Say how to add Jarvis to T3 Code when it is set up here, recommend it when it is not.
-
-    With `push_to_t3` on and T3 Code's program missing, the problem is said instead of the
-    recommendation (it already says to install T3 Code), as the owner has asked for the pushes.
-    """
-    pusher = t3push.T3Push(cfg.acp.t3_command, cfg.acp.t3_provider, enabled=cfg.acp.push_to_t3)
-    missing = pusher.missing_problem()
-    has_home = t3push.t3_home().is_dir()
-    notes: list[str] = []
-    if has_home:
-        program = shutil.which("jarvisctl") or "jarvisctl"
-        notes.append(_say("t3_here", program=program))
-    elif not t3push.installed(cfg.acp.t3_command) and not missing:
-        notes.append(_say("t3_missing"))
-    if missing:
-        notes.append(f"note {missing}")
-    if cfg.acp.push_to_t3 and has_home and (problem := pusher.provider_problem()):
-        notes.append(f"note {problem}")
-    return notes
-
-
 def persona_notes(persona: config.PersonaConfig) -> list[str]:
     """Notes on `[persona]`: an old `tone`, still read as one more trait (ADR 0034)."""
     if not persona.tone:
@@ -880,7 +857,7 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
         )
     else:
         notes.extend(_remote_notes(cfg, no_service=args.no_service))
-    notes.extend([*_t3_notes(cfg), *skills.doctor_notes()])
+    notes.extend(skills.doctor_notes())
     notes.extend([] if args.quick else _update_notes(cfg))
     notes.extend(persona_notes(cfg.persona))
     verified = [line.removeprefix("ok").strip() for line in release_lines if line.startswith("ok ")]

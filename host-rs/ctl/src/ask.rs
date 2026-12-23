@@ -11,7 +11,6 @@ use std::{
     time::SystemTime,
 };
 
-use jarvis_acp::Pace;
 use jarvis_agent::{
     expire::expire,
     groups,
@@ -38,6 +37,7 @@ use crate::{
     agent,
     door::{Answer, PYTHON, installed, noted},
     line::LINE,
+    pace::Pace,
     status::{self, Settings},
 };
 
@@ -217,13 +217,8 @@ impl Hears for Terminal {
     }
 
     fn progress(&self, now: &Progress) {
-        let now = jarvis_acp::Progress {
-            doing: now.doing.clone(),
-            tokens: now.tokens,
-            rate: now.rate,
-        };
         let mut pace = self.pace.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(line) = pace.line(&now) {
+        if let Some(line) = pace.line(now) {
             let _ = io::stderr().write_all(line.as_bytes());
         }
     }

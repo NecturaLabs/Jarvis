@@ -92,7 +92,6 @@ def _live(monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
     for name, folder in (("CONFIG", ".config"), ("STATE", ".state"), ("DATA", ".data")):
         monkeypatch.setenv(f"XDG_{name}_HOME", str(home / folder))
     monkeypatch.setenv("PATH", f"/nonexistent::{home / 'bin'}")
-    monkeypatch.delenv("T3CODE_HOME", raising=False)
     monkeypatch.chdir(home)
 
 

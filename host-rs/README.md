@@ -195,24 +195,6 @@ documentation of `toolbox/src/lib.rs` says what it must do.
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:
 `cargo test -p jarvis-system -- --ignored`, and `tests/test_media_program.py` with `-m local` and `JARVIS_TOOLS_RELAYED` set as below.
 
-## `acp`
-
-The protocol of `jarvisctl acp` ([ADR 0023](../docs/adr/0023-acp-front-end.md#amendment-2026-12-23-the-protocol-in-rust)):
-what an app such as T3 Code asks, and what it is told. Who answers a prompt is behind the traits in `lib.rs`. No
-program uses it yet but `jarvis-ctl`, which asks it for the providers of T3 Code that run Jarvis.
-
-| File | Holds |
-|---|---|
-| `acp/src/lib.rs` | What the protocol needs of others: agents, announcements, and a way into T3 Code |
-| `acp/src/server.rs` | One connection: its requests, its sessions with their modes, and the announcements |
-| `acp/src/prompt.rs` | A prompt from its first line to its answer: one at a time, `/clear`, stops, and what is kept |
-| `acp/src/reply.rs`, `steps.rs` | What is shown of a reply, and of the work beside it |
-| `acp/src/session.rs`, `store.rs` | One session, and the folder that keeps them, which Python shares |
-| `acp/src/blocks.rs` | A prompt's words and pictures, or why it is refused |
-| `acp/src/wire.rs`, `stdio.rs` | Lines of JSON with their limit, on standard input and output that nothing else can use |
-| `acp/src/feed.rs`, `t3.rs` | The announcements of the running voice service, and T3 Code's own command with the tag that proves a message |
-| `acp/examples/served.rs` | The server for `tests/rust_acp_plugin.py`, which plays everybody behind it. Never installed. |
-
 ## `ctl`: `jarvisctl`
 
 The program `jarvis-ctl`, behind the command `jarvisctl`. The script
@@ -246,6 +228,7 @@ two seconds instead, and Python takes over when it does not. So does one on a PC
 | `ctl/src/overview.rs` | `jarvisctl` without a command: what runs, PC audio, the Spotify login, then the live log |
 | `ctl/src/control.rs` | `pause`, `resume`, `hush` and `unload`: sent once at most, and never left to Python after that |
 | `ctl/src/ask.rs` | `-p`: one request, typed or piped, answered in this process by `jarvis-agent`. Python still answers it unless `JARVIS_ASK_RUST=1` is set |
+| `ctl/src/pace.rs` | How a long answer of `-p` goes on, in lines on a terminal |
 | `ctl/src/archive.rs` | `archive`: the kept conversations and recordings in one ZIP, which has no name until it is whole |
 | `ctl/src/forget.rs` | `forget --everything`: what goes is in `contracts/kept.json`; once it asks, nothing is left to Python |
 | `ctl/src/memory.rs` | `memory`: lists, finds, corrects and forgets on the store of `cli-rs/memory`, whatever `[tools] memory` says; a change once begun is never left to Python |

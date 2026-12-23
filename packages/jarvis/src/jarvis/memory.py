@@ -276,15 +276,6 @@ class Conversation:
         self.views.clear()
         self.session = ""
 
-    def adopt(self, other: Conversation) -> None:
-        """Take over `other`'s turns, summary and marks: a rebuilt agent remembers the talk."""
-        self.turns, self.summary = list(other.turns), other.summary
-        self.summary_outside, self.summary_private = other.summary_outside, other.summary_private
-        self.last, self.saved_at = other.last, other.saved_at
-        self.revision, self.reader = other.revision, other.reader
-        self.views, self.budgets = dict(other.views), dict(other.budgets)
-        self.session, self.era = other.session, other.era
-
     def add(self, turn: Turn) -> None:
         """Remember one finished turn."""
         self.turns.append(turn)

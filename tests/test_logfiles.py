@@ -175,8 +175,8 @@ def test_each_request_has_its_own_id_and_labels_nest_back() -> None:
         first = logfiles.current()["request"]
     with logfiles.request_labels(channel="chat", source="typed"):
         second = logfiles.current()["request"]
-        with logfiles.request_labels(channel="acp", source="typed"):
-            assert logfiles.current()["channel"] == "acp"
+        with logfiles.request_labels(channel="voice", source="typed"):
+            assert logfiles.current()["channel"] == "voice"
         assert logfiles.current()["channel"] == "chat"
     assert first != second
     assert logfiles.current() == {}

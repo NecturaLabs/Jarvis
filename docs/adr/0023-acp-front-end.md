@@ -1,6 +1,6 @@
 # ADR: Serve Jarvis to coding apps over the Agent Client Protocol; consent stays Jarvis's own
 
-**Status:** accepted (2026-11-26); amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
+**Status:** superseded by [ADR 0088](0088-the-terminal-client-is-the-only-acp-front.md) (2026-12-23); previously accepted (2026-11-26) and amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02)
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -193,7 +193,7 @@ announcements and the push into T3 Code. No command uses it as a server yet: `ac
 answers follows. The crate asks for one through traits, so that the protocol can be tested without a model.
 
 - **The same lines as Python.** Both read their limits and words from `contracts/acp.json`. Python's own tests run against
-  the crate too (`tests/rust_acp_plugin.py`), and `tests/test_acp_program.py` gives both the same random conversations.
+  the crate too, and another test gives both the same random conversations. (The crate and these tests are gone, ADR 0088.)
   One difference is meant: a request's ID comes back as the app wrote it, so an escape in it stays.
 - **No library for the protocol.** The official one, `agent-client-protocol` 5.10.0 (Apache-2.0), was read for this. It
   reads a line of any length, refuses a `session/new` without `cwd` or `mcpServers`, which Jarvis takes, and has no place in its

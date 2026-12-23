@@ -23,8 +23,6 @@ pub enum Front {
     /// One request in a terminal: `jarvisctl -p`.
     Ask,
     SpeechTest,
-    /// An editor.
-    Acp,
     /// Jarvis Web, for its owner and its testers alike.
     Web,
 }
@@ -36,7 +34,6 @@ impl Front {
             Self::Voice => "voice",
             Self::Ask => "ask",
             Self::SpeechTest => "speech-test",
-            Self::Acp => "acp",
             Self::Web => "web",
         }
     }

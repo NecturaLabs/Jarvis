@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, Final
 from jarvis import contract, logfiles, paths
 from jarvis.audit import AuditLog
 from jarvis.statefile import set_aside_copies
-from jarvis_host import acpstore
 from jarvis_host.session import Session
 
 if TYPE_CHECKING:
@@ -140,13 +139,13 @@ def forget_transcripts() -> int:
 def expire_kept(privacy: PrivacyConfig, *, now: datetime | None = None) -> int:
     """Delete what Jarvis kept for over `privacy.keep_days` days (0: all stays); return how many.
 
-    That is the audit log's old events (not counted), the chat's archived conversations, T3 Code's
-    kept sessions, the shared and the chat's own conversation file with the copies of them set
-    aside, the typed history, the shown pictures, the output recordings, the wake clips and the
-    session transcripts, each by when it was last written. Notes, reminders, the persona, the
-    voice library and the settings are kept until the owner removes them. It runs when Jarvis
-    starts; the audit log and the chat archive apply it again as they rotate and save. Nothing is
-    raised: what cannot be deleted is logged and left. `now` is the time to count from.
+    That is the audit log's old events (not counted), the chat's archived conversations, what the
+    removed T3 Code front end left (ADR 0088), the shared and the chat's own conversation file with
+    the copies of them set aside, the typed history, the shown pictures, the output recordings, the
+    wake clips and the session transcripts, each by when it was last written. Notes, reminders, the
+    persona, the voice library and the settings are kept until the owner removes them. It runs when
+    Jarvis starts; the audit log and the chat archive apply it again as they rotate and save.
+    Nothing is raised: what cannot be deleted is logged and left. `now` is the time to count from.
     """
     if not privacy.keep_days:
         return 0
@@ -161,7 +160,7 @@ def expire_kept(privacy: PrivacyConfig, *, now: datetime | None = None) -> int:
     AuditLog(paths.audit_file(), privacy=privacy, clock=clock).expire()
     steps: tuple[Callable[[], int], ...] = (
         lambda: _expire_files(_folder(paths.chat_archive_dir()), cutoff),
-        lambda: acpstore.expire(paths.acp_sessions_dir(), cutoff),
+        lambda: _expire_files(_folder(paths.acp_sessions_dir()), cutoff),
         lambda: Session(paths.conversation_file(), "voice").expire(cutoff),
         lambda: _expire_files([paths.chat_conversation_file(), paths.chat_history_file()], cutoff),
         lambda: _expire_files(set_aside_copies(paths.conversation_file()), cutoff),

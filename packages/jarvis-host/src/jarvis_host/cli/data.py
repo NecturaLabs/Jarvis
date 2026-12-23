@@ -50,8 +50,8 @@ def cmd_forget(_args: argparse.Namespace) -> int:
     """Delete everything Jarvis kept about the owner, once the owner typed the confirmation.
 
     Refused while anything of Jarvis could write it again: the voice service or `jarvisctl run`
-    (the voice-service lock), a request any process is answering (`jarvisctl -p`, `jarvisctl acp`,
-    or voice: the mode-answering lock) and the model server (its unit, which holds the log).
+    (the voice-service lock), a request any process is answering (`jarvisctl -p` or voice: the
+    mode-answering lock) and the model server (its unit, which holds the log).
     """
     try:
         voice = voice_service_lock()

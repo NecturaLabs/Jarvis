@@ -82,8 +82,6 @@ def test_without_a_command_an_agent_gets_the_status(
 @pytest.mark.parametrize(
     "words",
     [
-        ["acp"],
-        ["acp", "--coding"],
         ["forget", "--everything"],
         ["logs"],
         ["logs", "--follow"],

@@ -105,7 +105,6 @@ class Homes:
                 "deny": rng.choice(([], ["voxtype*"], ["*.service"], ["config.toml"], ["~/shut"])),
             },
             "shell": {"enabled": self.maybe()},
-            "acp": {"push_to_t3": self.maybe(), "t3_command": rng.choice(("t3", "none", "bin/t3"))},
             "privacy": {"transcripts": self.maybe(0.8), "keep_days": rng.choice((0, 1, 30))},
         }
         if self.maybe(0.15):
@@ -216,12 +215,6 @@ class Homes:
         (home / "plain").write_text("")
         (home / "open").mkdir()
         (home / "open").chmod(0o777)
-        if self.maybe():
-            program = home / "bin/t3"
-            program.write_text("")
-            program.chmod(rng.choice((0o755, 0o644)))
-        if self.maybe():
-            (home / ".t3").mkdir()
         made = Home(
             config,
             rng.choice(("voice", "chat")),

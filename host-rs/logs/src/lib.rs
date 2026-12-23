@@ -71,7 +71,7 @@ pub struct Labels {
     /// The transcript's.
     pub session: String,
     pub account: String,
-    /// Where the request came from: `web`, `acp` or `ask`.
+    /// Where the request came from: `web` or `ask`.
     pub channel: String,
     /// How it was given: `typed` or `job`.
     pub source: String,
@@ -151,7 +151,7 @@ struct Shared {
 }
 
 impl LogFiles {
-    /// The files of the program `process` (`print`, `acp`, `web`) in Jarvis's folder `state`. Without
+    /// The files of the program `process` (`print`, `web`) in Jarvis's folder `state`. Without
     /// settings, as when their file cannot be read, the defaults hold.
     ///
     /// Sets the level of the whole program: that of `JARVIS_LOG_LEVEL`, else of the settings.

@@ -20,7 +20,7 @@ from jarvis_host.cli.doctor import (
     launch_for_plugins,
     launch_for_update,
 )
-from jarvis_host.cli.frontends import cmd_acp, cmd_print
+from jarvis_host.cli.frontends import cmd_print
 from jarvis_host.cli.lifecycle import (
     cmd_logs,
     cmd_restart,
@@ -83,7 +83,6 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "forget": cmd_forget,
     "setup": cmd_setup,
     "spotify-login": cmd_spotify_login,
-    "acp": cmd_acp,
     "run": cmd_run,
     "doctor": cmd_doctor,
     "update": lambda args: update.command(args, launch_for_update, _update_plugins),

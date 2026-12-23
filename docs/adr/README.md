@@ -31,7 +31,7 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0020](0020-model-on-another-machine.md) | Optionally serve Strata on another machine owned by the user, with the Jarvis client on the PC it controls | accepted; amended by 0061 |
 | [0021](0021-screen-watch.md) | Watch a window or the screen and say when something shows up, with one check by the same model that runs no call | accepted |
 | [0022](0022-tool-router.md) | Let the model route itself through tool groups, off by default until measured | accepted; follow-up (2026-12-01): any future routing keeps every schema in the prompt and restricts the choice at decode time |
-| [0023](0023-acp-front-end.md) | Serve Jarvis to coding apps over the Agent Client Protocol; consent stays Jarvis's own | accepted; amended by 0041 |
+| [0023](0023-acp-front-end.md) | Serve Jarvis to coding apps over the Agent Client Protocol; consent stays Jarvis's own | superseded by 0088 |
 | [0024](0024-owner-skills.md) | Read the owner's own skills from Jarvis's config folder | accepted |
 | [0025](0025-workspace-folder.md) | Give Jarvis a workspace folder it can always write in, where a new file needs no yes | accepted; amended by 0041 |
 | [0026](0026-ask-the-owner-never-consent.md) | Let the model put a choice to the owner in the chat, with a timer; an answer is never consent | accepted; amended by 0041; amended 2026-12-03: a marked question's answer carries the mark; amended 2026-12-22: `ask_owner` is gone |
@@ -95,3 +95,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0085](0085-artifacts-are-filled-templates.md) | Build every report and plan from our template, and make every other page a Site (amends 0061, 0070) | proposed |
 | [0086](0086-the-gate-moves-to-rust.md) | Decide in Rust whether a tool call may run, held to the same cases as Python | proposed |
 | [0087](0087-a-small-process-reads-pages.md) | Read pages and drive the browser in a small process of Jarvis Web | proposed |
+| [0088](0088-the-terminal-client-is-the-only-acp-front.md) | Serve coding apps from the terminal client alone, and remove `jarvisctl acp` (supersedes 0023) | accepted |

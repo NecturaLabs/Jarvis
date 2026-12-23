@@ -97,13 +97,12 @@ def test_a_limit_that_names_a_look_up_cap_still_adds_only_as_many_steps_as_look_
     assert limits.deeper == 4
 
 
-@pytest.mark.parametrize("via", ["acp", "web"])
-def test_the_todo_list_is_offered_to_every_written_front_end(via: str, tmp_path: Path) -> None:
+def test_the_todo_list_is_offered_to_the_web(tmp_path: Path) -> None:
     del tmp_path
     config: Any = Config()
 
     registry = app.offered_registry(
-        config, [], "chat", coding=False, via=via, can_switch=False, voice_running=lambda: False
+        config, [], "chat", coding=False, via="web", can_switch=False, voice_running=lambda: False
     )
 
     assert registry.get("todo_write") is not None

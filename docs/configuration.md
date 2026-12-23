@@ -294,7 +294,7 @@ grants nothing, since every boundary is in code ([ADR 0027](adr/0027-skill-plugi
 | `enabled` | `[]` | Plugins in use, `plugin@marketplace`. `jarvisctl plugins install` and `uninstall` edit it. **While it is empty nothing is downloaded or fetched**, not by `jarvisctl setup`, `jarvisctl update` or its timer. |
 | `auto_update` | `true` | Whether `jarvisctl update --apply` (and the daily timer) also moves what is enabled to the newest commit that has passed its `cooldown_days`. `jarvisctl plugins update` always does. |
 | `cooldown_days` | `7` | Days (0 to 90) a repository's new commit waits before its skills are used, counted from the day Jarvis first saw it as the newest commit, never from the commit's own date, which its author sets. Until then the installed text stays in use, the update is audited as `held` and `jarvisctl doctor` says so. `jarvisctl plugins review` shows what changed in the skill text and the marketplace file, and `jarvisctl plugins review NAME --accept COMMIT` (the commit id it shows, at least its first 32 characters) takes that commit at the next `jarvisctl plugins update` or `jarvisctl update --apply`; changes too long to show cannot be accepted. A plugin's first install (`jarvisctl plugins install` with its marketplace, or the marketplace downloaded in the same run) is not held. A plugin repository never downloaded before whose marketplace was installed earlier, for example one an update newly names for a plugin you enabled, waits like an update, and `jarvisctl plugins review PLUGIN@MARKETPLACE` shows its skill text. `0` follows the newest commit at once. |
-| `always_on.chat`, `always_on.voice`, `always_on.coding` | `[]` | Skills, named `plugin:skill`, whose whole text is in every request of that channel (at most 5; 8,000 bytes each and 12,000 together, else the skill is only listed and read when needed). In coding mode every channel (the chat, T3 Code and the voice) uses `coding` instead of its own list, so a reply style for talk stays out of programming work. Every other plugin skill is listed with a short description and read with `read_skill`. |
+| `always_on.chat`, `always_on.voice`, `always_on.coding` | `[]` | Skills, named `plugin:skill`, whose whole text is in every request of that channel (at most 5; 8,000 bytes each and 12,000 together, else the skill is only listed and read when needed). In coding mode every channel (the chat and the voice) uses `coding` instead of its own list, so a reply style for talk stays out of programming work. Every other plugin skill is listed with a short description and read with `read_skill`. |
 | `always_on_args` | `{}` | One line said under an always-on skill's heading, such as `"plugin:skill" = "full"` for a skill with levels (at most 40 characters). |
 | `hide` | `[]` | Skills, named `plugin:skill` (at most 60), left out of the list in the prompt and out of `read_skill`, for skills that are no use to Jarvis, such as a slash-command helper for a coding agent. A skill also named in `always_on` stays on. `jarvisctl doctor` says when a name here is not loaded. |
 
@@ -392,7 +392,7 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 
 The core tools are `no_action`, `stay_quiet`, `set_persona`, `remember`, `memory_save`, `memory_search`,
 `memory_forget`, `set_owner_details`, `search_transcripts` when transcripts are enabled, `forget_conversation`,
-`todo_write` in `jarvisctl acp`, `think_harder`, `switch_model`, `read_skill` when enabled and a usable skill is available,
+`think_harder`, `switch_model`, `read_skill` when enabled and a usable skill is available,
 `pc_audio_authority` by voice with PC audio on, and `use_tools`.
 
 The routed system prompt includes a toolbox of available groups. The model calls `use_tools` to add the
@@ -448,7 +448,6 @@ says more about each, with room for longer, written work:
 | `tools` | `all` | `all`, `routed` | Offer every tool on every call, or the core ones first and the rest when asked for. |
 | `auto_compact_percent` | `80` | 1 to 100 | Percentage of the model window that triggers a summary in Web and the Rust CLI. Reply headroom can trigger it sooner. |
 | `response_format` | `concise` | `concise`, `normal`, `verbose` | How long replies are written. |
-| `archive_keep` | `50` | 0 to 1000 | Conversations kept for /resume; 0 none. |
 
 | `[channels]` key | Default | Allowed | What it does |
 |---|---|---|---|
@@ -786,7 +785,7 @@ the served model on the backend.
 
 ### `[coding.shell]`: commands in a project folder
 
-In coding mode, in the chat and in T3 Code (`jarvisctl acp`), Jarvis has `run_command`: one shell
+In coding mode, in the chat, Jarvis has `run_command`: one shell
 command in a project folder, as a developer runs at a terminal (`git`, `bun`, tests, linters, a
 build). It runs without a question ([`[boundaries]`](#boundaries-what-jarvis-may-do)). A command is
 serious when text from off this PC is in the request or the conversation it remembers: a web or Reddit page,
@@ -800,7 +799,7 @@ workspace), never a write root itself. The command runs as you in a sandbox, ins
 with the limits below: `/usr` and `/etc` read-only; the `tool_paths` read-only and first on `PATH`;
 an empty home and `/tmp` of its own; the project folder the only place it can write; nothing else
 of your home; the network on, but TCP connects only to ports 53, 80 and 443, so it cannot open a
-TCP connection to this PC's own services on loopback (T3 Code, a browser's debugging port, the
+TCP connection to this PC's own services on loopback (a browser's debugging port, the
 model server) or to other ports on your network (UDP is not fenced); an environment of its own with `CI=1`, so tools run headless and ask
 nothing; commits made in the persona's name. When it ends or runs out of time, everything it
 started is killed. With `background` a command keeps running instead, for a dev server you try while Jarvis
@@ -892,7 +891,7 @@ The chat's overlay is for long, written work: time is its ceiling (four hours by
 counts are set so high that no run meets them, and the no-progress guard (`no_progress_calls`) ends a run
 that goes nowhere. When a long run's messages outgrow the model's window, old call arguments and results are
 cut first, then the work so far is summarised by the model and the run goes on by itself from the summary,
-with your words, the todo list and what it read still marked as they were. Desktop chat, ACP and the web
+with your words, the todo list and what it read still marked as they were. Desktop chat and the web
 chat share this; the web chat's profiles all get the same budget. The voice's is small on purpose: a spoken, `jarvisctl -p` or
 scheduled request stays a quick command with its short memory, and only gets room to write a file.
 `coding.chat.auto` also governs the web chat, where each chat keeps its own mode and, since no model loads
@@ -1400,7 +1399,7 @@ Jarvis's own configuration files are read by `read_jarvis_file`, from a fixed li
 say (a file that `files.deny` keeps private is not offered to the model at all): `config` (this file), `strata_run_config`, `strata_profile`, `voxtype` (its own Voxtype settings) and
 the two units (`voice_unit`, `strata_unit`). `files.deny` and the lists above still apply to them, a value
 under a name such as `api_key`, `token` or `password` is hidden, and nothing is ever written: Jarvis does not
-change its own configuration. `about_jarvis` tells it its version, model, settings and whether T3 Code is installed (plain facts first, then the paths and setting names to give only if you ask) without reading a
+change its own configuration. `about_jarvis` tells it its version, model and settings (plain facts first, then the paths and setting names to give only if you ask) without reading a
 file.
 
 A write is bound before it runs: the folders it would make and, for a replace, the old file. The write is
@@ -1419,7 +1418,7 @@ the hidden files under home stay shut unless you open them.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `keep_days` | `30` | 0 to 3650 | How many days Jarvis keeps what it recorded: the audit log, the shared conversation, the chat's own conversation and its archive, T3 Code's sessions, the session transcripts, the typed history, the shown pictures, the output recordings and the wake clips (`audio.keep_wake_clips`), never the voice library (`audio.keep_request_audio`). Each is deleted once it was last written more than that many days ago, when the voice service, the chat, `jarvisctl -p` or `jarvisctl acp` starts. The audit log drops its old events as it rotates too, and the chat archive as it saves. A current audit log whose first event is that old is moved aside first (never rewritten under a window that follows it) and then trimmed. `0` keeps everything for ever, as before this setting. Notes, reminders, the persona and your settings are never deleted by it. [Privacy](privacy.md) lists what is kept. |
+| `keep_days` | `30` | 0 to 3650 | How many days Jarvis keeps what it recorded: the audit log, the shared conversation, the chat's own conversation and its archive, what the removed `[acp]` front end kept (`acp-sessions`), the session transcripts, the typed history, the shown pictures, the output recordings and the wake clips (`audio.keep_wake_clips`), never the voice library (`audio.keep_request_audio`). Each is deleted once it was last written more than that many days ago, when the voice service or `jarvisctl -p` starts. The audit log drops its old events as it rotates too, and the chat archive as it saves. A current audit log whose first event is that old is moved aside first (never rewritten under a window that follows it) and then trimmed. `0` keeps everything for ever, as before this setting. Notes, reminders, the persona and your settings are never deleted by it. [Privacy](privacy.md) lists what is kept. |
 | `transcripts` | `true` | `true`, `false` | Keep each session's transcript whole in `~/.local/state/jarvis-host/transcripts/` (0600), as Claude Code keeps its sessions: every request and its pictures, the model's thinking, words and tool calls, each tool's whole result and the reply, as it happens ([ADR 0036](adr/0036-session-transcripts.md)), with token-shaped secrets masked, without requests heard in PC audio or what a tool heard there. For your own requests only, Jarvis searches them (`search_transcripts`) and lists the newest eight in its prompt ([ADR 0037](adr/0037-memory-across-sessions.md)). Kept for `keep_days`; `/forget all` and `jarvisctl forget --everything` delete them. `false` keeps none and turns the search and the list off. |
 | `audit_text` | `"full"` | `"full"`, `"digest"` | `"full"` logs what was said, replied and asked of a tool in words. `"digest"` keeps only the length and SHA-256 of each such text (a request's or reply's text, and the text in a tool call's arguments and result), the way what `write_file` writes is already kept. What the event is (its name, the operation, the verdict, times and counts) is kept as it is. A window that follows the log shows no words from it then; the conversation itself still holds them. |
 
@@ -1495,7 +1494,7 @@ Each tier's limits, in tokens. A window left out (`unset`) has no limit.
 
 Jarvis writes what it logs, as one JSON object a line, to `~/.local/state/jarvis-host/logs/<YYYY-MM-DD>/<HH-MM-SS>-<command>.jsonl`
 (local date and time; folders 0700, files 0600), beside the journal. Each run of `run` (the voice service), `web`,
-`speech`, `acp` or `print` has its own files. The programs they start, such as `jarvis-web` and `jarvis-tools`,
+`speech` or `print` has its own files. The programs they start, such as `jarvis-web` and `jarvis-tools`,
 have their lines in the same files, under their own names
 ([ADR 0074](adr/0074-one-log-format-for-every-program.md)).
 
@@ -1503,7 +1502,7 @@ A record has `ts` (local time, with its offset, to the millisecond), `level`, `m
 `pid`, and mostly `logger` and `thread`. An `event` is a short name that stays the same, such as
 `web.request.ended`; `duration_ms`, `outcome` and `error` say how it went. Inside a request there are also `request`
 (an ID), `session` (the transcript's), `account` (in Jarvis Web, its opaque ID), `channel` (`voice`, `web`, `chat`,
-`acp`, `ask`) and `source` (`mic`, `pc`, `typed`, `job`). `exc` holds a traceback without the error's own message,
+`ask`) and `source` (`mic`, `pc`, `typed`, `job`). `exc` holds a traceback without the error's own message,
 which often repeats what was asked. The names are in `contracts/logs.json`. The audit log is
 the security record; these files are for finding out why something happened.
 
@@ -1717,75 +1716,6 @@ private, say), until you fix it. A damaged file is set aside as `schedule.json.b
 and the jobs start empty.
 A job whose time passed while the voice service was down is listed as overdue. Why it works this way is in
 [ADR 0011](adr/0011-reminders-and-scheduled-requests.md).
-
-## `[acp]`: Jarvis in T3 Code
-
-`jarvisctl acp` ([ADR 0023](adr/0023-acp-front-end.md)) is what T3 Code starts for a Jarvis provider. It lists
-the normal and coding modes as two models, each titled with its model's short name and described by what the
-mode is for (T3 Code shows only the title). The short name is the run config's `model_name` (in a remote
-client, `model.model`) without its quantisation tag, each word capitalised (`some-model-iq2_xs` is
-`Some Model`; at most 26 characters, control characters dropped); `Normal ·` or `Coding ·` leads it when both
-modes' names come out the same. A mode whose run config cannot be used is titled `Coding model not ready` (or
-`Normal model not ready`); `jarvisctl model` says why. It also offers a
-thinking effort that starts at the mode's `thinking` (`[chat]`, and `[coding.chat]` over it). A session in
-coding mode works as the chat does in coding mode: the coding prompt, `[coding.chat]` over `[chat]`,
-`coding.tools_off` and `coding.write_roots`. The project folder T3 Code opened the thread in is named in the
-model's instructions, so "the project" or "this repo" means that folder; whether Jarvis may read or write
-there is still `[files]`'s and `coding.write_roots`' to decide, so add the projects you code in to
-`coding.write_roots`. Each tool call Jarvis makes, and how it ended, shows as a thought line beside the reply
-(T3 Code's own tool display is not used; the call that carries the reply is not shown), so what was really done can be read next to what the reply says.
-`jarvisctl acp --coding` makes coding mode the first choice. On the first request, the provider reloads the configuration and compares the resolved
-`strata.run_config` and `strata.coding_run_config` paths. On a local Strata setup with a separate coding
-run config, the first request uses the same switch as `/model coding` and reports the result; every later
-request first checks that the server is still in coding mode (`jarvisctl model normal` or coding mode's idle
-return may have moved it) and switches it back, or answers with why it cannot. With a
-shared run config, it keeps the shared mode and uses the normal context limit. While it answers, the
-voice service holds off automatic model restarts. An answer in the shared coding mode refreshes the
-timer set by `coding.back_after_s`.
-
-Each session's conversation is kept in `~/.local/state/jarvis-host/acp-sessions/` after every reply (the
-newest 200), so when T3 Code starts a new `jarvisctl acp` for a thread it already had, after either one
-restarts, the thread opens again with its conversation (`session/load`) and goes on. `/clear` in the
-thread forgets the conversation and starts it afresh; Jarvis offers it in T3 Code's
-command list and runs it itself, without the model, also while a
-stopped request ends; a prompt typed right after it waits for it and goes on from the cleared
-conversation. With `chat.archive_keep = 0` no session is kept. After `jarvisctl forget --everything`, a thread
-that is open in a running `jarvisctl acp` forgets what it remembered before its next reply and keeps only what
-is said after.
-
-`jarvisctl acp` can show an announcement (a reminder) as soon as it is
-made, once you turn `push_to_t3` on, by sending it into the newest open T3 Code thread of the project a session was opened in whose
-provider runs `jarvisctl acp` or `jarvisctl acp --coding`, with T3 Code's own `t3 thread send`. The thread's turn comes back to `jarvisctl acp`
-carrying a tag only Jarvis can make, and Jarvis answers it with the line itself: no model, no tool. A reminder on time is shown
-without its "Reminder: " label, as "Jarvis: <what you asked to be reminded of>", in the pushed message, in
-`jarvisctl acp`'s own line.
-
-```toml
-[acp]
-push_to_t3 = false   # off until you turn it on; then true sends it into T3 Code at once, else it waits for your next message
-t3_command = "t3"    # T3 Code's own program
-t3_provider = ""     # the provider's id in T3 Code; empty finds it in T3 Code's settings
-```
-
-A message that starts with Jarvis's mark but whose tag is not valid is dropped (answered with a fixed refusal, never given
-to the model), whether `push_to_t3` is on or not. Nothing is pushed, and nothing fails, when `t3` is not installed or no such thread exists: the line then
-waits for the session's next reply. With `push_to_t3` on and `t3_command` not found on the path, `jarvisctl acp` logs one startup warning and
-`jarvisctl doctor` reports that pushing is unavailable. Install T3 Code, point `t3_command` to its program, or turn `push_to_t3` off.
-With it off, `jarvisctl doctor` still prints one quiet note when T3 Code is not installed (its program is not on the path and `$T3CODE_HOME`, else
-`~/.t3`, is not a folder), recommending it and linking <https://github.com/pingdotgg/t3code>. `about_jarvis` tells the model the same
-facts (whether T3 Code is installed, and whether `push_to_t3` is on and can work) so it can recommend T3 Code when asked.
-These checks do not start T3 Code. If T3 Code delivers the announcement while the session is busy,
-Jarvis shows it after the current reply or at the start of the next one.
-Jarvis reads `userdata/settings.json` under `$T3CODE_HOME` (else `~/.t3`), and in it only
-`providerInstances` (each one's `config.commandPath` and `commandArgs`), to find the providers that run `jarvisctl acp` or `jarvisctl acp --coding`
-(`t3_provider`, when set, only picks one of them: a name that is not a provider running `jarvisctl acp` pushes nothing, and `jarvisctl doctor` says so).
-`jarvisctl doctor` looks whether `$T3CODE_HOME` (else `~/.t3`) is a folder, to say how to add Jarvis, and, with `push_to_t3` on,
-reads the same `providerInstances` to check that `t3_provider` names a provider that runs Jarvis. `t3` itself reads and
-writes what it needs, started only as `t3 thread list --project <folder> --json` and `t3 thread send <thread> -`. Nothing else of
-`~/.t3` is opened. The tag's key is a
-private file in Jarvis's state folder. Creating or repairing it requires a regular lock file owned by
-the user running Jarvis, with mode `0600`. Changes to `[acp]` take effect the next time T3 Code starts
-`jarvisctl acp`.
 
 ## `[shell]`: an opt-in shell command (off)
 
