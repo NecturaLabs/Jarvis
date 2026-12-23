@@ -100,7 +100,7 @@ def _schedule_refused(origin: str) -> Result:
     return _refusal("later", source=_source(origin))
 
 
-def _came_from(origin: str, *, target: bool, web: bool = False) -> Result:
+def _came_from(origin: str, *, target: bool, web: bool = False, path: bool = False) -> Result:
     """Return the refusal of a call that outside text of `origin` steered (ADR 0042).
 
     With `target` what the call acts on was in that text; else it is an effect (power, a volume
@@ -108,8 +108,8 @@ def _came_from(origin: str, *, target: bool, web: bool = False) -> Result:
     """
     if web:
         return replace(_refusal("web"), source=origin, category="target")
-    said = _refusal("target" if target else "effect", source=_source(origin))
-    return replace(said, source=origin)
+    what = "path" if path else "target" if target else "effect"
+    return replace(_refusal(what, source=_source(origin)), source=origin)
 
 
 class Caller(Protocol):
@@ -309,13 +309,15 @@ class CallGate:
                 if self.web_root and key == PATH_ARG
                 else taken_from(value, owner, heard)
                 # What it no longer keeps may have named it.
-                or ("" if named(value, owner) else min(request.lost_sources, default=""))
+                or self._unknown(key, value, request)
             )
             if origin:
                 self.audit.record(
                     "tool_rejected", op=op.name, reason=NOT_GROUNDED, arg=key, origin=origin
                 )
-                return _came_from(origin, target=True, web=bool(self.web_root))
+                return _came_from(
+                    origin, target=True, web=bool(self.web_root), path=key == PATH_ARG
+                )
         if job:
             return self._job_refused(op, str(args.get("text", "")), request)
         # A call that names no target to compare (power, a volume, a memory's number, a reminder's
@@ -336,6 +338,15 @@ class CallGate:
             self.audit.record("tool_rejected", op=op.name, reason=AFTER_OUTSIDE, origin=origin)
             return _came_from(origin, target=False, web=bool(self.web_root))
         return None
+
+    def _unknown(self, key: str, value: str, request: Request) -> str:
+        """Return where a target may have come from that a request no longer keeps, or "".
+
+        Not in Jarvis Web, which has a rule of its own for its files.
+        """
+        if self.web_root or named(value, request.words, path=key == PATH_ARG):
+            return ""
+        return min(request.lost_sources, default="")
 
     def _job_refused(self, op: Operation, text: str, request: Request) -> Result | None:
         """Refuse a request for later whose words are not the owner's; None when they are.

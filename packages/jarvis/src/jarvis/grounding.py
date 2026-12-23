@@ -107,17 +107,19 @@ def taken_from(value: str, owner: str, outside: Iterable[tuple[str, str]]) -> st
     return ""
 
 
-def named(value: str, owner: str) -> bool:
-    """Whether the owner's words name `value`: whole, by the last part of a path, or half a text.
+def named(value: str, owner: str, *, path: bool = False) -> bool:
+    """Whether the owner's words name `value`, when outside text can no longer be compared.
 
-    For when there is outside text that can no longer be compared. A value too short to compare
-    (`MIN_VALUE`) is nobody's to refuse.
+    A path is named whole or by its last part, an address only whole, and any other text by half its
+    words (`owned`). One too short to compare (`MIN_VALUE`) is nobody's to refuse.
     """
-    if len(plain(value).split()) >= RUN_WORDS and owned(value, owner):
+    if not path and not _SCHEME.search(value) and owned(value, owner):
         return True
     said = plain(owner)
     last = next((plain(p) for p in reversed(_SEPARATORS.split(value)) if p.strip()), "")
-    parts = [part for part in (plain(value), last) if len(part.strip()) >= MIN_VALUE]
+    parts = [
+        part for part in (plain(value), last if path else "") if len(part.strip()) >= MIN_VALUE
+    ]
     return not parts or any(part in said for part in parts)
 
 
