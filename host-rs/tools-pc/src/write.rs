@@ -648,7 +648,7 @@ fn link(path: &Path) -> String {
 mod tests {
     #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
-    use std::fs::Permissions;
+    use std::{fs::Permissions, time::Duration};
 
     use serde_json::{Value, json};
 
@@ -798,7 +798,7 @@ mod tests {
         let mut target = target(&home, "todo.md");
         target.until = Until::after(Duration::from_secs_f64(0.05));
         let slow = || {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(100));
             Ok(())
         };
         assert!(why(target.replace("new\n", slow)).contains("took too long"));
