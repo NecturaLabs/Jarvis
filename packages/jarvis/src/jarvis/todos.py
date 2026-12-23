@@ -90,12 +90,6 @@ def progress(items: tuple[Todo, ...]) -> str:
     )
 
 
-ABOUT = (
-    "Keep a todo list for multi-step work, shown to the owner in the chat. Send the whole list "
-    "each call; an empty list clears it."
-)
-
-
 def _status(value: object) -> Status:
     try:
         return Status(str(value))
@@ -131,27 +125,7 @@ def operation(todos: TodoList) -> Operation:
         todos.replace(items)
         return Result(progress(items))
 
-    return Operation(
+    return Operation.of(
         "todo_write",
-        ABOUT,
-        {
-            "type": "object",
-            "properties": {
-                "todos": {
-                    "type": "array",
-                    "maxItems": MAX_ITEMS,
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "content": {"type": "string"},
-                            "status": {"type": "string", "enum": [s.value for s in Status]},
-                        },
-                    },
-                }
-            },
-            "required": ["todos"],
-        },
         run,
-        side_effect=False,
-        spoken_summary=lambda _args: "update the todo list",
     )

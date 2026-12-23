@@ -9,8 +9,9 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from itertools import starmap
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, Self, cast
 
+from jarvis import operationdata
 from jarvis.contract import LIMITS, TEXTS
 from jarvis.grounding import MAX_KEPT, plain, taken_from
 from jarvis.jsonutil import unbroken
@@ -764,6 +765,23 @@ class Operation:
     targets: tuple[str, ...] | None = None
     unsteered: Callable[[dict[str, Any]], bool] | None = None
     refresh: Callable[[dict[str, Any]], bool] | None = None
+
+    @classmethod
+    def of(
+        cls,
+        name: str,
+        run: Callable[[dict[str, Any]], Result],
+        given: Mapping[str, Any] | None = None,
+        **code: Any,  # ruff: ignore[any-type] - the other fields, which `cls` checks
+    ) -> Self:
+        """Return the operation that `contracts/operations/` defines as `name`, done by `run`.
+
+        `given` fills in the names its texts and schema leave open. `code` are the fields that are
+        code (`prepare`, `serious`); one the contract sets too is an error. What follows an `@` in
+        `name` tells one definition of a tool from another.
+        """
+        fields = operationdata.definition(name).filled(given or {})
+        return cls(name.partition("@")[0], run=run, **fields, **code)
 
     @property
     def target_args(self) -> tuple[str, ...]:

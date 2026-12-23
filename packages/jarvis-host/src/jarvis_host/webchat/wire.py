@@ -11,6 +11,7 @@ from typing import Final
 
 from jarvis import contract
 from jarvis.agent.longrun import heard_again, heard_row
+from jarvis.jsonutil import strings
 from jarvis_host.modes import MODES
 from jarvis_host.webchat.steps import shown
 
@@ -167,7 +168,8 @@ def clean_engine_checkpoint(raw: dict[str, object]) -> dict[str, object] | None:
 
     `state` is the engine's own and goes back only to it, which checks it again. `finished` holds
     the results this server gave after it. A `state` of None is a request that had not begun.
-    `work` is what the server itself noted of the work so far.
+    `work` is what the server itself noted of the work so far, and `beside` what it put beside the
+    user's words.
     """
     state, finished, provenance = raw.get("state"), raw.get("finished"), raw.get("provenance")
     steers = raw.get("steers")
@@ -192,6 +194,7 @@ def clean_engine_checkpoint(raw: dict[str, object]) -> dict[str, object] | None:
         "provenance": provenance,
         "work": work,
         "heard": _heard(raw.get("heard")),
+        "beside": strings(raw.get("beside")),
     }
     return clean if len(json.dumps(clean, ensure_ascii=False)) <= MAX_ENGINE_CHECKPOINT else None
 

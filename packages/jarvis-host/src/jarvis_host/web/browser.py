@@ -62,6 +62,7 @@ PROGRAM: Final[str] = _KNOWS["program"]
 BATCH_LIMIT_S = 40.0
 ACTION_TIMEOUT_MS = 15_000  # agent-browser's own limit for one command
 CLOSE_LIMIT_S = 15.0
+CHECK_S = 0.25  # how often a command that runs looks whether somebody still waits for it
 # Each batch ends this long before the request's own time limit: room to close a browser that
 # did not answer, and for the model to say what happened.
 RESERVE_S = CLOSE_LIMIT_S + 10.0
@@ -223,14 +224,21 @@ class Runner(Protocol):
         ...
 
 
-def run_program(
-    argv: Sequence[str], *, stdin: str, env: Mapping[str, str], cwd: Path, timeout: float
+def run_program(  # ruff: ignore[too-many-parameters] - what `Runner` is given, and who still waits
+    argv: Sequence[str],
+    *,
+    stdin: str,
+    env: Mapping[str, str],
+    cwd: Path,
+    timeout: float,
+    stopped: Callable[[], bool] = lambda: False,
 ) -> str:
     """Run agent-browser and return its output (its exit status is in the JSON it prints).
 
     The output is read as it comes, at most `MAX_STDOUT` bytes of it; what the program writes
     to its error stream is dropped. A `BrowserTimeoutError` says it did not finish in `timeout`
     seconds, and a `BrowserAnswerError` that it wrote more than `MAX_STDOUT`; it is stopped then.
+    So it is once `stopped` says that nobody waits for it, as if its time was over.
 
     An OSError after launch reports a communication failure.
 
@@ -257,18 +265,24 @@ def run_program(
             if process.stdin is None or process.stdout is None:  # both are piped
                 msg = "the browser's pipes are missing"
                 raise BrowserStartError(msg)
-            return _read_capped(process.stdin, process.stdout, stdin.encode(), deadline)
+            return _read_capped(process.stdin, process.stdout, stdin.encode(), deadline, stopped)
         finally:
             if process.poll() is None:
                 process.kill()
             process.wait()
 
 
-def _read_capped(sink: IO[bytes], source: IO[bytes], stdin: bytes, deadline: float) -> str:
+def _read_capped(
+    sink: IO[bytes],
+    source: IO[bytes],
+    stdin: bytes,
+    deadline: float,
+    stopped: Callable[[], bool],
+) -> str:
     """Send `stdin` to `sink`, then read `source` until it closes, within the caps.
 
     Raises:
-        BrowserTimeoutError: past `deadline`.
+        BrowserTimeoutError: past `deadline`, or `stopped`.
         BrowserAnswerError: more than `MAX_STDOUT` bytes.
     """
     with contextlib.suppress(BrokenPipeError):
@@ -280,9 +294,11 @@ def _read_capped(sink: IO[bytes], source: IO[bytes], stdin: bytes, deadline: flo
         selector.register(source, selectors.EVENT_READ)
         while True:
             left = deadline - time.monotonic()
-            if left <= 0 or not selector.select(left):
+            if left <= 0 or stopped():
                 msg = "the browser took too long"
                 raise BrowserTimeoutError(msg)
+            if not selector.select(min(left, CHECK_S)):
+                continue
             chunk = os.read(source.fileno(), 1 << 16)
             if not chunk:
                 return out.decode("utf-8", errors="replace")
@@ -388,14 +404,17 @@ class Browser:
         on_close: Callable[[], None] | None = None,
         actions: tuple[str, ...] = (),
         preview_build: Callable[[], str] | None = None,
+        hidden: Callable[[str, int], Hidden] = hidden_parts,
     ) -> None:
         """Drive `program` (agent-browser's full path), keeping its throwaway files under `root`.
 
         With `origin` (`http://127.0.0.1:<port>`, a preview's), only addresses there are opened.
         `on_close` runs once `close` has closed the browser (a preview's server stops then).
         `actions` are the ones its policy allows beyond `ALLOWED_ACTIONS` (`PageBrowser`'s).
+        `hidden` finds what a page's HTML hides (`jarvis_host.reader` does it in a process).
         """
         super().__init__()
+        self._hidden = hidden
         self.preview_build = preview_build if origin else None
         self._actions = (
             *ALLOWED_ACTIONS,
@@ -700,7 +719,7 @@ class Browser:
             raise BrowserError(msg)
         if self.preview_build is not None:
             self._checked(address)
-        hidden = hidden_parts(_field(html, "html"), MAX_NAME)
+        hidden = self._hidden(_field(html, "html"), MAX_NAME)
         page_text = without_hidden(_field(text, "text"), hidden)[:MAX_OUTPUT]
         elements, links = _shown(snapshot, hidden)
         view = View(

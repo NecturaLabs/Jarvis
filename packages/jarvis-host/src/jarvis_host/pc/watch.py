@@ -31,14 +31,14 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, Protocol
 
-from jarvis import contract, wording
+from jarvis import contract, operationdata, wording
 from jarvis.operations import Operation, OperationError, Result, current_request
 from jarvis.pictures import SHOWN_SIDE, PictureError, prepare
 from jarvis.policy import Origin
 from jarvis_host.pc.apps import BACKGROUND, SPECIAL, WORKSPACES
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
 from jarvis_host.pc.processes import ProcessOps
-from jarvis_host.pc.windows import MAX_LISTED, Win, WindowOps, printable, shown, where
+from jarvis_host.pc.windows import Win, WindowOps, printable, shown, where
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -46,20 +46,16 @@ if TYPE_CHECKING:
     from jarvis.pictures import Picture
     from jarvis_host.pc.screenshot import ScreenshotOps
 
-EVERY_DEFAULT_S = 20
-EVERY_MIN_S = 10
-EVERY_MAX_S = 300
-FOR_DEFAULT_MIN = 120
-FOR_MAX_MIN = 720
 MAX_WATCHES = 2
 COOL_DOWN_MIN_S = (
     60.0  # after an announcement: at least this long, or three checks, whichever is more
 )
 COOL_DOWN_CHECKS = 3
-MAX_CONDITION = 120
-MAX_SAY = 60  # the spoken line the model may give instead of the condition
+MAX_CONDITION = operationdata.limit("pc_watch", "condition", "maxLength")
+MAX_SAY = operationdata.limit(
+    "pc_watch", "say", "maxLength"
+)  # the spoken line the model may give instead of the condition
 FAILURES_END = 3  # checks that fail one after another end a watch
-KINDS = ("window", "workspace", "screen", "process")
 MAX_PROCESS_WATCHES = 4  # read from /proc: no picture, no model call
 _FACTS: Final = contract.PROCESSES["watch"]
 SAID: Final[dict[str, str]] = contract.PROCESSES["said"]["watch"]
@@ -623,107 +619,20 @@ class ScreenWatch:
     def operations(self) -> list[Operation]:
         """Return `pc_watch`, `pc_watches` and `pc_watch_stop`."""
         return [
-            Operation(
+            Operation.of(
                 "pc_watch",
-                "Watch a listed window, workspace or the screen, and say aloud when something "
-                "shows (a condition, which needs the picture reader) or when a window freezes "
-                "(frozen=true; leave the condition out for a freeze alone). Or watch a process "
-                "(of=process, with a PID find_processes listed) and say when it exits, stops or "
-                "gets stuck.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "of": {
-                            "type": "string",
-                            "enum": list(KINDS),
-                            "description": "What to watch.",
-                        },
-                        "window": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": MAX_LISTED,
-                            "description": "A number pc_windows listed in this request; for "
-                            "of=window.",
-                        },
-                        "pid": {
-                            "type": "integer",
-                            "minimum": 2,
-                            "description": "A PID find_processes listed in this request; for "
-                            "of=process.",
-                        },
-                        "workspace": {
-                            "type": "string",
-                            "enum": [*WORKSPACES, BACKGROUND],
-                            "description": "The workspace to watch; for of=workspace.",
-                        },
-                        "condition": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": MAX_CONDITION,
-                            "description": "What to look for, as a short phrase about what is "
-                            "on the screen (a finished download, an error dialog). It is judged "
-                            "from a picture, so it needs the picture reader.",
-                        },
-                        "frozen": {
-                            "type": "boolean",
-                            "default": False,
-                            "description": "Also say if the window's picture stops changing.",
-                        },
-                        "say": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": MAX_SAY,
-                            "description": "A few words to say instead of the condition when it "
-                            "shows; written when the watch begins, never read off the screen.",
-                        },
-                        "every_s": {
-                            "type": "integer",
-                            "minimum": EVERY_MIN_S,
-                            "maximum": EVERY_MAX_S,
-                            "default": EVERY_DEFAULT_S,
-                            "description": "Seconds between looks.",
-                        },
-                        "for_min": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": FOR_MAX_MIN,
-                            "default": FOR_DEFAULT_MIN,
-                            "description": "Minutes until the watch ends by itself.",
-                        },
-                        "repeat": {
-                            "type": "boolean",
-                            "default": True,
-                            "description": "Say it each time the condition starts to show; "
-                            "false says it once and ends the watch.",
-                        },
-                    },
-                    "required": ["of"],
-                    "additionalProperties": False,
-                },
                 self.start,
-                clamped=frozenset({"every_s", "for_min"}),
+                {"workspaces": WORKSPACES},
                 spoken_summary=_summary,
                 prepare=self._prepare,
-                hashed=frozenset({"window_identity"}),
             ),
-            Operation(
+            Operation.of(
                 "pc_watches",
-                "List the running watches.",
-                {"type": "object", "properties": {}, "additionalProperties": False},
                 self.list_watches,
-                side_effect=False,
-                spoken_summary=lambda _a: "list the watches",
             ),
-            Operation(
+            Operation.of(
                 "pc_watch_stop",
-                "Stop a watch by its number, or all of them.",
-                {
-                    "type": "object",
-                    "properties": {"watch": {"type": "integer", "minimum": 1}},
-                    "additionalProperties": False,
-                },
                 self.stop,
-                spoken_summary=lambda _a: "stop watching",
             ),
         ]
 

@@ -126,8 +126,8 @@ and on one that is neither a daemon nor listed there (`JOINED_THREADS`) as alway
 
 The look-up threads are not daemon threads either: the agent's thread waits for them within the step, each bounded by its own deadline, and Python joins any left at exit.
 
-`jarvisctl spotify-login` runs a loopback HTTP server on its
-own thread (`jarvis-spotify-login`) until the callback arrives. `jarvisctl acp` runs its prompts, requests,
+`jarvisctl spotify-login` in Python runs a loopback HTTP server on its
+own thread (`jarvis-spotify-login`) until the callback arrives; in Rust it has no thread of its own. `jarvisctl acp` runs its prompts, requests,
 announcements and pushes on `acp-*` threads. A command that shows the model loading draws on two
 `jarvis-loadbar` threads and reads the journal on `jarvis-strata-lines`. The Azure helper reads its
 audio on `azure-wake-input`.
@@ -328,7 +328,8 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 - the refusals that stand in for asking (ADR 0041): the PC-audio grant and the serious check in
   `callgate.py`, `pc/serious.py` and each operation's `serious`;
 - the audit log: `audit.py`, `redact.py` (secret masking) and the export `archivezip.py`;
-- the Spotify OAuth flow and token files: `spotify/`, `secretfile.py`;
+- the Spotify OAuth flow and token files: `spotify/`, `secretfile.py`, `host-rs/tools-spotify/src/consent.rs` and
+  `tokens.rs`, `host-rs/ctl/src/spotify.rs`;
 - the units and the config that become systemd lines: `services.py`, `config.py`;
 - the system prompt: `prompts/core.md`;
 - the web tools: `web/`, above all `web/guard.py`, `web/page.py`, `web/proxy.py`, `web/browser.py` and

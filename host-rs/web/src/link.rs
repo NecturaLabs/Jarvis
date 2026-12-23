@@ -29,7 +29,7 @@ use rustix::net::{
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _, Interest},
     net::UnixStream,
@@ -50,7 +50,7 @@ use crate::{
 };
 
 /// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
-pub const PROTOCOL: u32 = 17;
+pub const PROTOCOL: u32 = 18;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
@@ -59,6 +59,9 @@ const RELEASE: Duration = Duration::from_secs(1);
 const LARGEST_PACKET: usize = 256 * 1024;
 /// What is read of a talk at once.
 const PIECE: usize = 64 * 1024;
+/// `MAX_LINE` and `MAX_BYTES` in `speechproc/wire.py`: what one answer of a talk may have.
+const LONGEST_LINE: usize = 128 * 1024;
+const MOST_BYTES: usize = 1024 * 1024;
 
 /// What the Python server says once, before anything else.
 #[derive(Deserialize)]
@@ -241,15 +244,6 @@ pub enum Question<'a> {
     },
     /// What listens for the wake word for an account.
     WakeEar { request: &'a str, profile: &'a str },
-    /// A look-up for a computer, asked with a socket as those above are. What it sends was judged
-    /// here, and so is each site that a page sends it on to when it is `judged`.
-    LookUp {
-        request: &'a str,
-        profile: &'a str,
-        name: &'a str,
-        args: &'a Map<String, Value>,
-        judged: bool,
-    },
 }
 
 #[derive(Serialize)]
@@ -281,7 +275,7 @@ impl Drop for Held {
 /// A question of the Python server, and the socket it is answered on.
 pub type FromPython = (Bytes, UnixStream);
 
-/// A talk with the Python server, about sound or a look-up, in the format of the speech process: lines
+/// A talk with the Python server about sound, or with `jarvis-reader`, in the format of the speech process: lines
 /// of JSON, each with raw bytes (`speechproc/wire.py`). Dropped, it ends there too.
 pub struct Talk {
     socket: UnixStream,
@@ -289,7 +283,7 @@ pub struct Talk {
 }
 
 impl Talk {
-    fn new(socket: StdUnixStream) -> io::Result<Self> {
+    pub fn new(socket: StdUnixStream) -> io::Result<Self> {
         socket.set_nonblocking(true)?;
         Ok(Self {
             socket: UnixStream::from_std(socket)?,
@@ -322,29 +316,32 @@ impl Talk {
         Ok(self.socket.write_all(sound).await?)
     }
 
-    /// The next answer, for as long as it takes, with its bytes.
+    /// The next answer, for as long as it takes, with its bytes. Whoever stops waiting loses none of it.
     pub async fn answer(&mut self) -> anyhow::Result<(Value, Bytes)> {
         let mut seen = 0;
-        let line = loop {
+        let end = loop {
             if let Some(end) = self.read[seen..].iter().position(|byte| *byte == b'\n') {
-                break self.read.split_to(seen + end + 1);
+                break seen + end + 1;
             }
             seen = self.read.len();
+            anyhow::ensure!(seen < LONGEST_LINE, "a line that is too long");
             self.more().await?;
         };
-        let words: Value = serde_json::from_slice(&line)?;
+        let words: Value = serde_json::from_slice(&self.read[..end])?;
         let size = words.get("bytes").and_then(Value::as_u64).unwrap_or(0);
         let size = usize::try_from(size)?;
-        while self.read.len() < size {
+        anyhow::ensure!(size <= MOST_BYTES, "more bytes than one answer has");
+        while self.read.len() < end + size {
             self.more().await?;
         }
+        let _ = self.read.split_to(end);
         Ok((words, self.read.split_to(size).freeze()))
     }
 
     async fn more(&mut self) -> anyhow::Result<()> {
         self.read.reserve(PIECE);
         let read = self.socket.read_buf(&mut self.read).await?;
-        anyhow::ensure!(read > 0, "the Python server ended the talk");
+        anyhow::ensure!(read > 0, "the other side ended the talk");
         Ok(())
     }
 
@@ -546,19 +543,7 @@ impl Link {
     }
 
     async fn send(&self, words: &[u8], socket: Option<&StdUnixStream>) -> io::Result<()> {
-        self.socket
-            .async_io(Interest::WRITABLE, || {
-                let mut room = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
-                let mut beside = SendAncillaryBuffer::new(&mut room);
-                let sockets = socket.map(|socket| [socket.as_fd()]);
-                if let Some(sockets) = &sockets {
-                    beside.push(SendAncillaryMessage::ScmRights(sockets));
-                }
-                let flags = SendFlags::DONTWAIT | SendFlags::NOSIGNAL;
-                sendmsg(&self.socket, &[IoSlice::new(words)], &mut beside, flags)?;
-                Ok(())
-            })
-            .await
+        send(&self.socket, words, socket).await
     }
 
     async fn receive(&self) -> io::Result<(Bytes, Vec<OwnedFd>)> {
@@ -592,6 +577,48 @@ impl Link {
     }
 }
 
+/// Sends one packet, with a socket beside it.
+pub async fn send(to: &UnixStream, words: &[u8], socket: Option<&StdUnixStream>) -> io::Result<()> {
+    to.async_io(Interest::WRITABLE, || {
+        let mut room = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+        let mut beside = SendAncillaryBuffer::new(&mut room);
+        let sockets = socket.map(|socket| [socket.as_fd()]);
+        if let Some(sockets) = &sockets {
+            beside.push(SendAncillaryMessage::ScmRights(sockets));
+        }
+        let flags = SendFlags::DONTWAIT | SendFlags::NOSIGNAL;
+        sendmsg(to, &[IoSlice::new(words)], &mut beside, flags)?;
+        Ok(())
+    })
+    .await
+}
+
 fn lock<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> {
     kept.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_answer_has_an_end() {
+        let bytes = |size: usize| format!("{{\"bytes\":{size}}}\n").into_bytes();
+        let whole = [bytes(MOST_BYTES), vec![b'a'; MOST_BYTES]].concat();
+        for (said, is_heard) in [
+            (whole, true),
+            (bytes(MOST_BYTES + 1), false),
+            (vec![b' '; LONGEST_LINE + PIECE], false),
+        ] {
+            let (mut ours, mut theirs) = Talk::pair();
+            let says = tokio::spawn(async move {
+                let _ = theirs.socket.write_all(&said).await;
+                theirs // still open: only its size ends the wait
+            });
+            let heard = timeout(Duration::from_secs(5), ours.answer()).await;
+            assert_eq!(heard.expect("it is no wait").is_ok(), is_heard);
+            drop(ours);
+            says.await.unwrap();
+        }
+    }
 }
