@@ -938,6 +938,7 @@ dependencies = [
  "jarvis-tools-desktop",
  "jarvis-tools-media",
  "jarvis-tools-pc",
+ "jarvis-tools-processes",
  "jarvis-tools-spotify",
  "jarvis-tools-web",
  "rustls",
@@ -988,6 +989,17 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "unicode-properties",
+]
+
+[[package]]
+name = "jarvis-tools-processes"
+version = "0.1.0"
+dependencies = [
+ "jarvis-tools-desktop",
+ "jarvis-tools-web",
+ "serde",
+ "serde_json",
  "unicode-properties",
 ]
 

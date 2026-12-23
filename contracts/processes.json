@@ -1,0 +1,125 @@
+{
+  "limits": {
+    "shown": 8,
+    "listed": 12,
+    "listed_most": 40,
+    "protected_shown": 5,
+    "spoken_least": 2,
+    "name": 80,
+    "title": 80,
+    "program": 60,
+    "command": 15,
+    "sample_s": 0.5
+  },
+  "sorts": ["memory", "cpu", "newest"],
+  "filler": ["app", "application", "game", "process", "processes", "program", "the"],
+  "protected": {
+    "programs": [
+      ["systemd", "the service manager: stopping it ends the session"],
+      ["(sd-pam)", "part of the user's service manager"],
+      ["dbus-daemon", "the message bus the desktop's programs talk over"],
+      ["dbus-broker", "the message bus the desktop's programs talk over"],
+      ["dbus-broker-launch", "the message bus the desktop's programs talk over"],
+      ["pipewire", "the sound server: every program's sound and Jarvis's microphone"],
+      ["pipewire-pulse", "the sound server's PulseAudio side, which most programs play through"],
+      ["wireplumber", "the sound server's session manager"],
+      ["hyprland", "the compositor: stopping it ends the desktop session"],
+      ["start-hyprland", "starts and watches the compositor"],
+      ["xwayland", "shows every X11 program at once, Wine and Proton games among them"],
+      ["uwsm", "the session manager that runs the compositor"],
+      ["waybar", "the bar at the top of the screen"],
+      ["quickshell", "Omarchy's shell: the bar and its widgets"],
+      ["hyprlock", "the lock screen: stopping it would unlock the session"],
+      ["hypridle", "locks the screen when the PC is left alone"],
+      ["voxtype", "Omarchy's dictation, which Jarvis listens through"],
+      ["voxtype-audio-bridge", "part of Omarchy's dictation"],
+      ["voxtype-osd-quickshell", "part of Omarchy's dictation"],
+      ["strata", "the model server Jarvis thinks with"],
+      ["jarvis", "Jarvis itself"],
+      ["xdg-desktop-portal", "the desktop portal: file pickers, screen sharing and screenshots"],
+      ["xdg-desktop-portal-hyprland", "the desktop portal's Hyprland side: screen sharing"],
+      ["xdg-desktop-portal-gtk", "the desktop portal's GTK side: file pickers and settings"],
+      ["xdg-document-portal", "gives sandboxed apps the files they were handed"],
+      ["xdg-permission-store", "keeps the permissions the desktop portal granted"],
+      ["gnome-keyring-daemon", "the keyring that holds saved passwords and logins"],
+      ["polkit-gnome-authentication-agent-1", "asks for the password when a program needs rights"],
+      ["hyprpolkitagent", "asks for the password when a program needs rights"],
+      ["dconf-service", "stores the desktop's and GTK programs' settings"],
+      ["at-spi-bus-launcher", "the accessibility bus: screen readers and assistive tools"],
+      ["at-spi2-registryd", "the accessibility registry: screen readers and assistive tools"],
+      ["mako", "shows the desktop's notifications"],
+      ["swayosd-server", "shows the volume and brightness pop-ups"],
+      ["hyprsunset", "the night light"],
+      ["walker", "the app launcher"],
+      ["elephant", "the app launcher's data service"],
+      ["fcitx5", "the input method: typing in other scripts and languages"]
+    ],
+    "beginnings": [
+      ["gvfs", "GNOME's virtual file systems: mounts, the trash and network shares"],
+      ["omarchy-", "one of Omarchy's own desktop helpers: its watchers and launchers"]
+    ],
+    "units": [
+      ["jarvis.service", "Jarvis's voice service"],
+      ["jarvis-strata.service", "the model server Jarvis thinks with"],
+      ["jarvis-speech.service", "the speech models Jarvis talks with"]
+    ],
+    "rules": {
+      "init": "PID 1, the system's service manager",
+      "kernel": "a kernel thread, part of Linux itself",
+      "other_user": "it runs as another user, or with another user's rights",
+      "jarvis": "Jarvis itself, or a program Jarvis runs inside (its terminal or shell)",
+      "session": "it started the desktop session",
+      "login_shell": "the login shell of a session",
+      "session_scope": "it belongs to the login session itself: stopping it can end the desktop",
+      "foreign_parent": "another user started it (or its parent cannot be seen): a session's leader"
+    }
+  },
+  "said": {
+    "find": {
+      "no_name": "that is not a program name",
+      "heading": "The owner's programs matching \"{name}\":",
+      "more": "{count} more match but are not listed.",
+      "none": "No program of the owner's matches \"{name}\".",
+      "only_protected": "Only programs that are never stopped match \"{name}\".",
+      "protected": "Also matching, but never stopped: {programs}.",
+      "open": "Programs with a window open: {programs}."
+    },
+    "step": {
+      "one": "stop_process takes one PID from this list.",
+      "which": "More than one matches: read these to the owner and ask which one. Never guess.",
+      "exact": "Ask the owner for a more exact name to see the rest.",
+      "why": "Tell the owner why; do not search again with a wider name or guess another one.",
+      "misheard": "The name may be misheard: if it sounds like one of these, or the conversation was just about one, call find_processes with that name. Otherwise tell the owner none matches; never stop one they did not mean.",
+      "tell": "Tell the owner; do not search again with a wider name or guess another program."
+    },
+    "row": {
+      "process": "PID {pid}: {program}",
+      "window": "window \"{title}\"",
+      "child": "with 1 child process",
+      "children": "with {count} child processes",
+      "by_title": "matched only by a window title: stopping it closes all its windows"
+    },
+    "age": {
+      "now": "started just now",
+      "day": "started 1 day ago",
+      "days": "started {count} days ago",
+      "hour": "started 1 hour ago",
+      "hours": "started {count} hours ago",
+      "minute": "started 1 minute ago",
+      "minutes": "started {count} minutes ago"
+    },
+    "all": {
+      "heading": "The owner's running programs ({programs}, {processes} processes), by {sort}; CPU over {seconds} s:",
+      "one": "{name}: 1 process",
+      "many": "{name}: {count} processes",
+      "gigabytes": "{size} GB of memory",
+      "megabytes": "{size} MB of memory",
+      "cpu": "{percent}% CPU",
+      "newest": "newest {age}",
+      "some_protected": "some of its processes are never stopped ({why})",
+      "protected": "never stopped ({why})",
+      "more": "{count} more are not listed.",
+      "note": "No PID is listed here. To stop a program, call find_processes with its name."
+    }
+  }
+}

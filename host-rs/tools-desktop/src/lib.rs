@@ -4,9 +4,9 @@ pub mod entries;
 mod facts;
 mod files;
 pub mod game;
-mod hyprland;
+pub mod hyprland;
 pub mod steam;
-mod text;
+pub mod text;
 pub mod windows;
 
 use std::path::PathBuf;

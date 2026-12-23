@@ -61,6 +61,11 @@ could say what had changed.
 - **Commands have a program of their own**, the same one started a second time with the first command. A call that hangs
   past its limit ends the program it was given to, so with one program for all a file or a web call could end a running
   command. The second one keeps about 2.5 MB of memory for itself and uses no processor while it waits.
+- **The list of running programs has a setting of its own**, `[tools] processes`, `python` by default. It covers
+  `find_processes`. The program reads the processes and Hyprland's windows and says which of them are never stopped.
+  Python still decides whose request may stop one, remembers which PIDs a request was shown, and stops and watches them.
+  The program is not Jarvis's own process, so it is told that one and counts itself as Jarvis, too. The words, the limits
+  and the names of what is never stopped are in `contracts/processes.json`.
 - Python keeps the pictures that `read_file` shows the model, the operations' schemas and how a write is said aloud.
 
 ## Consequences
@@ -89,3 +94,4 @@ could say what had changed.
 - [ADR 0025](0025-workspace-folder.md): the workspace; [ADR 0041](0041-nothing-asks-before-an-action.md): nothing asks
 - [ADR 0068](0068-one-contract-folder.md): where the shared words and limits live
 - `host-rs/tools-pc/`, `pc/rustfiles.py`, `pc/rustshell.py`, `pc/rustcoding.py`, `pc/boundary.py`, `pc/serious.py`
+- `host-rs/tools-processes/`, `pc/rustprocesses.py`, `pc/processes.py`

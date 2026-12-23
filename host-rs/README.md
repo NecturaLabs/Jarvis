@@ -80,6 +80,10 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-desktop/src/lib.rs` | `call`, one call about the desktop and its answer |
 | `tools-desktop/src/hyprland.rs`, `windows.rs` | Hyprland's socket, and the list of open windows |
 | `tools-desktop/src/entries.rs`, `steam.rs`, `game.rs` | Installed programs, Steam's games, and which window may be a game's |
+| `tools-processes/src/lib.rs` | `call`, one call about running programs and its answer |
+| `tools-processes/src/table.rs`, `names.rs`, `windows.rs` | The processes as Linux lists them, what each is called, and its window |
+| `tools-processes/src/protected.rs` | Which processes are never stopped, and why |
+| `tools-processes/src/find.rs`, `programs.rs` | The processes a name means, and every program with its memory and share of the processor |
 | `tools-media/src/lib.rs` | `Media::download` and `Media::watch`, and what they ask of Python |
 | `tools-media/src/ytdlp.rs`, `sandbox.rs` | yt-dlp's command, its sandbox and why it failed |
 | `tools-media/src/bridge.rs` | `jarvis-tools bridge`: what runs in that sandbox and leads to the proxy |
@@ -107,7 +111,8 @@ weather whole, every request of web search, page reading and Reddit, everything 
 
 `lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:
 raise `PROTOCOL` in both when a message changes. Words, limits and tables come from `contracts/`:
-`web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json`, `shell.json`, `coding.json` and `desktop.json`. The `tools-` libraries and
+`web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json`, `shell.json`, `coding.json`,
+`desktop.json` and `processes.json`. The `tools-` libraries and
 `system` know nothing of the socket, so the engine can use them.
 
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:

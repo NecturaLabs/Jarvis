@@ -211,7 +211,7 @@ See [PC operations](reference/pc-tools.md).
 | `pc/windows.py`, `rustdesktop.py`, `crashrisk.py` | Window tools; game check. | Act on an unlisted window or a game. |
 | `pc/screenshot.py` | `pc_screenshot` through `grim`. | Move, focus or resize anything. |
 | `pc/watch.py` | `pc_watch`: a screen condition watched. | Act, run a tool or keep a picture. |
-| `pc/processes.py` | `find_processes` and `stop_process`. | Stop by name or pattern. |
+| `pc/processes.py`, `rustprocesses.py` | List and stop programs. | Stop by name or pattern. |
 | `pc/shell.py`, `rustshell.py` | `pc_shell`, in a limited user scope. | Run a command the owner did not say, or a serious one for anyone else. |
 | `pc/serious.py` | `serious_command`: why a shell command is serious. | Be the boundary. |
 | `pc/coding_shell.py`, `rustcoding.py` | `run_command` in a `bwrap` sandbox. | Write outside the project; leave a process. |

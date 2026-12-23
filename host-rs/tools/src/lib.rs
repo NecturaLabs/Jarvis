@@ -449,6 +449,12 @@ impl Program {
             let done = tokio::task::spawn_blocking(work).await;
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
+        if jarvis_tools_processes::knows(&call.name) {
+            let work = move || jarvis_tools_processes::call(&call.name, call.args, call.setting);
+            // An empty one: it failed inside. It only reads.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
         if Commands::knows(&call.name) {
             let done = self
                 .commands

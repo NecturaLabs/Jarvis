@@ -51,6 +51,7 @@ from jarvis_host.pc.processes import (
     hyprland_windows,
 )
 from jarvis_host.pc.spawned import CallerSpawns, WindowId
+from jarvis_host.services import STRATA_UNIT
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -1719,7 +1720,7 @@ def test_a_program_with_protected_and_other_processes_is_listed_once(proc: FakeP
         ppid=1356,
         start=610_000,
         rss_kib=100 * 1024,
-        cgroup=f"0::/x/{processes.STRATA_UNIT}",
+        cgroup=f"0::/x/{STRATA_UNIT}",
     )
 
     text = _all(_ops(proc))

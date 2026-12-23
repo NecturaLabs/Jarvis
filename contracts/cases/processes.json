@@ -1,0 +1,567 @@
+[
+  {
+    "about": "a Wine game by its Windows program, whatever words are around it",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "Orbit.exe", "parent": 1459, "exe": "/usr/bin/wine64-preloader", "args": ["C:\\Games\\The Orbit\\Orbit.exe"]},
+      {"pid": 4243, "command": "start.exe", "parent": 1459, "exe": "/usr/bin/wine64-preloader", "args": ["Z:start.exe"]},
+      {"pid": 4300, "command": "wineserver", "parent": 1459}
+    ],
+    "windows": [],
+    "asked": [
+      {"args": {"name": "the Orbit process"}, "text": "The owner's programs matching \"the Orbit process\":\n- PID 4242: Orbit, started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[4242, "Orbit", 500000, "", "- PID 4242: Orbit, started 1 hour ago"]]},
+      {"args": {"name": "OR bit!"}, "text": "The owner's programs matching \"OR bit!\":\n- PID 4242: Orbit, started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[4242, "Orbit", 500000, "", "- PID 4242: Orbit, started 1 hour ago"]]},
+      {"args": {"name": "start"}, "text": "The owner's programs matching \"start\":\n- PID 4243: Z:start, started 1 hour ago\nAlso matching, but never stopped: start-hyprland (it started the desktop session).", "note": "stop_process takes one PID from this list.", "shown": [[4243, "Z:start", 500000, "", "- PID 4243: Z:start, started 1 hour ago"]]},
+      {"args": {"name": "games"}, "text": "No program of the owner's matches \"games\".", "note": "Tell the owner; do not search again with a wider name or guess another program.", "shown": []}
+    ]
+  },
+  {
+    "about": "Windows paths with a drive alone, a share and mixed separators",
+    "processes": [
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 1, "command": "a", "parent": 1459, "exe": "/x/pre", "args": ["C:"]},
+      {"pid": 5001, "command": "b", "parent": 1459, "exe": "/x/pre", "args": ["\\\\server\\share\\deep/Orbit.EXE"]},
+      {"pid": 5002, "command": "c", "parent": 1459, "exe": "/x/pre", "args": ["\\\\server\\share"]},
+      {"pid": 5003, "command": "d", "parent": 1459, "exe": "/x/pre", "args": ["C:\\a\\.\\"]}
+    ],
+    "windows": [],
+    "asked": [
+      {"args": {"name": "orbit"}, "text": "The owner's programs matching \"orbit\":\n- PID 5001: Orbit, started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[5001, "Orbit", 500000, "", "- PID 5001: Orbit, started 1 hour ago"]]},
+      {"args": {"name": "share"}, "text": "No program of the owner's matches \"share\".", "note": "Tell the owner; do not search again with a wider name or guess another program.", "shown": []},
+      {"args": {"name": "a"}, "failed": "that is not a program name"},
+      {"args": {"name": "dd"}, "text": "No program of the owner's matches \"dd\".", "note": "Tell the owner; do not search again with a wider name or guess another program.", "shown": []}
+    ]
+  },
+  {
+    "about": "a name by command, file or first argument, and never by part of a word",
+    "processes": [
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0]},
+      {"pid": 4201, "command": "blender", "parent": 1459, "exe": "/x/o", "args": ["/x/o"]},
+      {"pid": 4202, "command": "o", "parent": 1459, "exe": "/opt/blender", "args": ["/x/o"]},
+      {"pid": 4203, "command": "o", "parent": 1459, "exe": "/x/o", "args": ["/b/blender", "-x"]},
+      {"pid": 4204, "command": "steamwebhelper", "parent": 1459},
+      {"pid": 4205, "command": "big_blender-4.exe", "parent": 1459}
+    ],
+    "windows": [],
+    "asked": [
+      {"args": {"name": "blender"}, "text": "The owner's programs matching \"blender\":\n- PID 4201: blender, started 1 hour ago\n- PID 4202: o, started 1 hour ago\n- PID 4203: o, started 1 hour ago\n- PID 4205: big_blender-4, started 1 hour ago", "note": "stop_process takes one PID from this list. More than one matches: read these to the owner and ask which one. Never guess.", "shown": [[4201, "blender", 500000, "", "- PID 4201: blender, started 1 hour ago"], [4202, "o", 500000, "", "- PID 4202: o, started 1 hour ago"], [4203, "o", 500000, "", "- PID 4203: o, started 1 hour ago"], [4205, "big_blender-4", 500000, "", "- PID 4205: big_blender-4, started 1 hour ago"]]},
+      {"args": {"name": "steam"}, "text": "No program of the owner's matches \"steam\".", "note": "Tell the owner; do not search again with a wider name or guess another program.", "shown": []},
+      {"args": {"name": "blender 4"}, "text": "The owner's programs matching \"blender 4\":\n- PID 4205: big_blender-4, started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[4205, "big_blender-4", 500000, "", "- PID 4205: big_blender-4, started 1 hour ago"]]},
+      {"args": {"name": "big blender"}, "text": "The owner's programs matching \"big blender\":\n- PID 4205: big_blender-4, started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[4205, "big_blender-4", 500000, "", "- PID 4205: big_blender-4, started 1 hour ago"]]}
+    ]
+  },
+  {
+    "about": "no name at all",
+    "processes": [],
+    "windows": [],
+    "asked": [
+      {"args": {"name": "the"}, "failed": "that is not a program name"},
+      {"args": {"name": "a"}, "failed": "that is not a program name"},
+      {"args": {"name": "The App!"}, "failed": "that is not a program name"},
+      {"args": {"name": "_"}, "failed": "that is not a program name"},
+      {"args": {"name": "\u00df"}, "text": "No program of the owner's matches \"\u00df\".", "note": "Tell the owner; do not search again with a wider name or guess another program.", "shown": []}
+    ]
+  },
+  {
+    "about": "letters of other scripts and other forms",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4301, "command": "stra\u00dfe", "parent": 1459},
+      {"pid": 4302, "command": "\u05e9\u05dc\u05d5\u05dd", "parent": 1459},
+      {"pid": 4303, "command": "caf\u00e9", "parent": 1459},
+      {"pid": 4304, "command": "\u0130stanbul", "parent": 1459},
+      {"pid": 4305, "command": "x\u00b2", "parent": 1459}
+    ],
+    "windows": [],
+    "asked": [
+      {"args": {"name": "STRASSE"}, "text": "The owner's programs matching \"STRASSE\":\n- PID 4301: stra\u00dfe, started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[4301, "stra\u00dfe", 500000, "", "- PID 4301: stra\u00dfe, started 1 hour ago"]]},
+      {"args": {"name": "\u05e9\u05dc\u05d5\u05dd"}, "text": "The owner's programs matching \"\u05e9\u05dc\u05d5\u05dd\":\n- PID 4302: \u05e9\u05dc\u05d5\u05dd, started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[4302, "\u05e9\u05dc\u05d5\u05dd", 500000, "", "- PID 4302: \u05e9\u05dc\u05d5\u05dd, started 1 hour ago"]]},
+      {"args": {"name": "cafe\u0301"}, "text": "No program of the owner's matches \"cafe\u0301\".", "note": "Tell the owner; do not search again with a wider name or guess another program.", "shown": []},
+      {"args": {"name": "\u0130STANBUL"}, "text": "The owner's programs matching \"\u0130STANBUL\":\n- PID 4304: \u0130stanbul, started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[4304, "\u0130stanbul", 500000, "", "- PID 4304: \u0130stanbul, started 1 hour ago"]]},
+      {"args": {"name": "x\u00b2"}, "text": "The owner's programs matching \"x\u00b2\":\n- PID 4305: x\u00b2, started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[4305, "x\u00b2", 500000, "", "- PID 4305: x\u00b2, started 1 hour ago"]]},
+      {"args": {"name": "x2"}, "text": "No program of the owner's matches \"x2\".", "note": "Tell the owner; do not search again with a wider name or guess another program.", "shown": []}
+    ]
+  },
+  {
+    "about": "more than are shown, the newest first",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 6000, "command": "notes", "parent": 1459, "start": 500000},
+      {"pid": 6001, "command": "notes", "parent": 1459, "start": 500100},
+      {"pid": 6002, "command": "notes", "parent": 1459, "start": 500200},
+      {"pid": 6003, "command": "notes", "parent": 1459, "start": 500300},
+      {"pid": 6004, "command": "notes", "parent": 1459, "start": 500000},
+      {"pid": 6005, "command": "notes", "parent": 1459, "start": 500100},
+      {"pid": 6006, "command": "notes", "parent": 1459, "start": 500200},
+      {"pid": 6007, "command": "notes", "parent": 1459, "start": 500300},
+      {"pid": 6008, "command": "notes", "parent": 1459, "start": 500000},
+      {"pid": 6009, "command": "notes", "parent": 1459, "start": 500100},
+      {"pid": 6010, "command": "notes", "parent": 1459, "start": 500200}
+    ],
+    "windows": [],
+    "asked": [
+      {"args": {"name": "notes"}, "text": "The owner's programs matching \"notes\":\n- PID 6003: notes, started 1 hour ago\n- PID 6007: notes, started 1 hour ago\n- PID 6002: notes, started 1 hour ago\n- PID 6006: notes, started 1 hour ago\n- PID 6010: notes, started 1 hour ago\n- PID 6001: notes, started 1 hour ago\n- PID 6005: notes, started 1 hour ago\n- PID 6009: notes, started 1 hour ago\n3 more match but are not listed.", "note": "Ask the owner for a more exact name to see the rest. stop_process takes one PID from this list. More than one matches: read these to the owner and ask which one. Never guess.", "shown": [[6003, "notes", 500300, "", "- PID 6003: notes, started 1 hour ago"], [6007, "notes", 500300, "", "- PID 6007: notes, started 1 hour ago"], [6002, "notes", 500200, "", "- PID 6002: notes, started 1 hour ago"], [6006, "notes", 500200, "", "- PID 6006: notes, started 1 hour ago"], [6010, "notes", 500200, "", "- PID 6010: notes, started 1 hour ago"], [6001, "notes", 500100, "", "- PID 6001: notes, started 1 hour ago"], [6005, "notes", 500100, "", "- PID 6005: notes, started 1 hour ago"], [6009, "notes", 500100, "", "- PID 6009: notes, started 1 hour ago"]]}
+    ]
+  },
+  {
+    "about": "children are folded into the topmost",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 7001, "command": "web", "parent": 1459},
+      {"pid": 7002, "command": "web", "parent": 7001},
+      {"pid": 7003, "command": "sh", "parent": 7002},
+      {"pid": 7004, "command": "web", "parent": 7003},
+      {"pid": 7010, "command": "web", "parent": 1459, "start": 600000},
+      {"pid": 7011, "command": "web", "parent": 7010}
+    ],
+    "windows": [],
+    "asked": [
+      {"args": {"name": "web"}, "text": "The owner's programs matching \"web\":\n- PID 7010: web, started 1 hour ago, with 1 child process\n- PID 7001: web, started 1 hour ago, with 2 child processes", "note": "stop_process takes one PID from this list. More than one matches: read these to the owner and ask which one. Never guess.", "shown": [[7010, "web", 600000, "", "- PID 7010: web, started 1 hour ago, with 1 child process"], [7001, "web", 500000, "", "- PID 7001: web, started 1 hour ago, with 2 child processes"]]},
+      {"args": {"name": "sh"}, "text": "The owner's programs matching \"sh\":\n- PID 7003: sh, started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[7003, "sh", 500000, "", "- PID 7003: sh, started 1 hour ago"]]}
+    ]
+  },
+  {
+    "about": "ended processes are left out",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459, "state": "Z"},
+      {"pid": 4243, "command": "orbit", "parent": 1459, "state": "X"},
+      {"pid": 4244, "command": "orbit", "parent": 1459, "state": "T"}
+    ],
+    "windows": [],
+    "asked": [
+      {"args": {"name": "orbit"}, "text": "The owner's programs matching \"orbit\":\n- PID 4244: orbit, started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[4244, "orbit", 500000, "", "- PID 4244: orbit, started 1 hour ago"]]}
+    ]
+  },
+  {
+    "about": "how long ago",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 8001, "command": "age-now", "parent": 1459, "start": 999990},
+      {"pid": 8002, "command": "age-soon", "parent": 1459, "start": 2000000},
+      {"pid": 8003, "command": "age-minute", "parent": 1459, "start": 991000},
+      {"pid": 8004, "command": "age-minutes", "parent": 1459, "start": 980000},
+      {"pid": 8005, "command": "age-hour", "parent": 1459, "start": 640000},
+      {"pid": 8006, "command": "age-hours", "parent": 1459, "start": 1}
+    ],
+    "windows": [],
+    "asked": [
+      {"args": {"name": "age now"}, "text": "The owner's programs matching \"age now\":\n- PID 8001: age-now, started just now", "note": "stop_process takes one PID from this list.", "shown": [[8001, "age-now", 999990, "", "- PID 8001: age-now, started just now"]]},
+      {"args": {"name": "age soon"}, "text": "The owner's programs matching \"age soon\":\n- PID 8002: age-soon, started just now", "note": "stop_process takes one PID from this list.", "shown": [[8002, "age-soon", 2000000, "", "- PID 8002: age-soon, started just now"]]},
+      {"args": {"name": "age minute"}, "text": "The owner's programs matching \"age minute\":\n- PID 8003: age-minute, started 1 minute ago", "note": "stop_process takes one PID from this list.", "shown": [[8003, "age-minute", 991000, "", "- PID 8003: age-minute, started 1 minute ago"]]},
+      {"args": {"name": "age minutes"}, "text": "The owner's programs matching \"age minutes\":\n- PID 8004: age-minutes, started 3 minutes ago", "note": "stop_process takes one PID from this list.", "shown": [[8004, "age-minutes", 980000, "", "- PID 8004: age-minutes, started 3 minutes ago"]]},
+      {"args": {"name": "age hour"}, "text": "The owner's programs matching \"age hour\":\n- PID 8005: age-hour, started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[8005, "age-hour", 640000, "", "- PID 8005: age-hour, started 1 hour ago"]]},
+      {"args": {"name": "age hours"}, "text": "The owner's programs matching \"age hours\":\n- PID 8006: age-hours, started 2 hours ago", "note": "stop_process takes one PID from this list.", "shown": [[8006, "age-hours", 1, "", "- PID 8006: age-hours, started 2 hours ago"]]}
+    ]
+  },
+  {
+    "about": "days ago, and a clock that says less than the start",
+    "now": 1259205,
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 8001, "command": "old", "parent": 1459, "start": 1},
+      {"pid": 8002, "command": "older", "parent": 1459, "start": 1}
+    ],
+    "windows": [],
+    "asked": [
+      {"args": {"name": "old"}, "text": "The owner's programs matching \"old\":\n- PID 8001: old, started 3 days ago", "note": "stop_process takes one PID from this list.", "shown": [[8001, "old", 1, "", "- PID 8001: old, started 3 days ago"]]}
+    ]
+  },
+  {
+    "about": "days ago, and a clock that says less than the start",
+    "now": 5.0,
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 8001, "command": "old", "parent": 1459, "start": 1}
+    ],
+    "windows": [],
+    "asked": [
+      {"args": {"name": "old"}, "text": "The owner's programs matching \"old\":\n- PID 8001: old, started just now", "note": "stop_process takes one PID from this list.", "shown": [[8001, "old", 1, "", "- PID 8001: old, started just now"]]}
+    ]
+  },
+  {
+    "about": "the PC's start is not said",
+    "stat": "cpu 1 2 3\n",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 8001, "command": "old", "parent": 1459}
+    ],
+    "windows": [],
+    "asked": [
+      {"args": {"name": "old"}, "text": "The owner's programs matching \"old\":\n- PID 8001: old, started 11 days ago", "note": "stop_process takes one PID from this list.", "shown": [[8001, "old", 500000, "", "- PID 8001: old, started 11 days ago"]]}
+    ]
+  },
+  {
+    "about": "the PC's start is not said",
+    "stat": "btime soon\n",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 8001, "command": "old", "parent": 1459}
+    ],
+    "windows": [],
+    "asked": [
+      {"args": {"name": "old"}, "text": "The owner's programs matching \"old\":\n- PID 8001: old", "note": "stop_process takes one PID from this list.", "shown": [[8001, "old", 500000, "", "- PID 8001: old"]]}
+    ]
+  },
+  {
+    "about": "titles and classes of windows",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "foot", "parent": 1459},
+      {"pid": 4243, "command": "orbit", "parent": 1459},
+      {"pid": 4244, "command": "editor", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "vim - notes.txt", "class": "Terminal"},
+      {"pid": 4242, "title": "second", "class": "x"},
+      {"pid": 4243, "title": " \u200b ", "class": "org.orbit"},
+      {"pid": 4244, "title": "A long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long title", "class": "code"},
+      {"pid": 0, "title": "nobody", "class": "x"},
+      {"pid": -4, "title": "odd", "class": "code"}
+    ],
+    "asked": [
+      {"args": {"name": "orbit"}, "text": "The owner's programs matching \"orbit\":\n- PID 4243: orbit, window \"\", started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[4243, "orbit", 500000, "", "- PID 4243: orbit, window \"\", started 1 hour ago"]]},
+      {"args": {"name": "terminal"}, "text": "The owner's programs matching \"terminal\":\n- PID 4242: foot, window \"vim - notes.txt\", started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[4242, "foot", 500000, "", "- PID 4242: foot, window \"vim - notes.txt\", started 1 hour ago"]]},
+      {"args": {"name": "vim"}, "text": "The owner's programs matching \"vim\":\n- PID 4242: foot, window \"vim - notes.txt\", started 1 hour ago, matched only by a window title: stopping it closes all its windows", "note": "stop_process takes one PID from this list.", "shown": [[4242, "foot", 500000, "vim - notes.txt", "- PID 4242: foot, window \"vim - notes.txt\", started 1 hour ago, matched only by a window title: stopping it closes all its windows"]]},
+      {"args": {"name": "notes"}, "text": "The owner's programs matching \"notes\":\n- PID 4242: foot, window \"vim - notes.txt\", started 1 hour ago, matched only by a window title: stopping it closes all its windows", "note": "stop_process takes one PID from this list.", "shown": [[4242, "foot", 500000, "vim - notes.txt", "- PID 4242: foot, window \"vim - notes.txt\", started 1 hour ago, matched only by a window title: stopping it closes all its windows"]]},
+      {"args": {"name": "code"}, "text": "The owner's programs matching \"code\":\n- PID 4244: editor, window \"A long long long long long long long long long long long long long long long lon\", started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[4244, "editor", 500000, "", "- PID 4244: editor, window \"A long long long long long long long long long long long long long long long lon\", started 1 hour ago"]]}
+    ]
+  },
+  {
+    "about": "a title alone counts only when nothing has the name",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "foot", "parent": 1459},
+      {"pid": 4243, "command": "orbit", "parent": 1459},
+      {"pid": 4244, "command": "editor", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 4242, "title": "orbit", "class": "t"},
+      {"pid": 4244, "title": "foot", "class": "t"}
+    ],
+    "asked": [
+      {"args": {"name": "orbit"}, "text": "The owner's programs matching \"orbit\":\n- PID 4243: orbit, started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[4243, "orbit", 500000, "", "- PID 4243: orbit, started 1 hour ago"]]},
+      {"args": {"name": "foot"}, "text": "The owner's programs matching \"foot\":\n- PID 4242: foot, window \"orbit\", started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[4242, "foot", 500000, "", "- PID 4242: foot, window \"orbit\", started 1 hour ago"]]}
+    ]
+  },
+  {
+    "about": "a misheard name comes with what is open",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "foot", "parent": 1459},
+      {"pid": 4243, "command": "orbit", "parent": 1459},
+      {"pid": 4244, "command": "editor", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 1, "title": "two", "class": "zeta"},
+      {"pid": 2, "title": "one", "class": "alpha"},
+      {"pid": 3, "title": "other", "class": "zeta"},
+      {"pid": 4, "title": "", "class": "beta"},
+      {"pid": 5, "title": "x", "class": ""},
+      {"pid": 10, "title": "t0", "class": "many00"},
+      {"pid": 11, "title": "t1", "class": "many01"},
+      {"pid": 12, "title": "t2", "class": "many02"},
+      {"pid": 13, "title": "t3", "class": "many03"},
+      {"pid": 14, "title": "t4", "class": "many04"},
+      {"pid": 15, "title": "t5", "class": "many05"},
+      {"pid": 16, "title": "t6", "class": "many06"},
+      {"pid": 17, "title": "t7", "class": "many07"},
+      {"pid": 18, "title": "t8", "class": "many08"}
+    ],
+    "asked": [
+      {"args": {"name": "orbid"}, "text": "No program of the owner's matches \"orbid\".\nPrograms with a window open: alpha (\"one\"), beta, many00 (\"t0\"), many01 (\"t1\"), many02 (\"t2\"), many03 (\"t3\"), many04 (\"t4\"), many05 (\"t5\").", "note": "The name may be misheard: if it sounds like one of these, or the conversation was just about one, call find_processes with that name. Otherwise tell the owner none matches; never stop one they did not mean.", "shown": []}
+    ]
+  },
+  {
+    "about": "a misheard name comes with what is open",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "foot", "parent": 1459},
+      {"pid": 4243, "command": "orbit", "parent": 1459},
+      {"pid": 4244, "command": "editor", "parent": 1459}
+    ],
+    "windows": [
+      {"pid": 1, "title": "a \u202e\n<b>\"q\"</b>", "class": "k\u200bl{name}"},
+      {"pid": 2, "title": "", "class": "\u200b"},
+      {"pid": 3, "title": "end", "class": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy z"}
+    ],
+    "asked": [
+      {"args": {"name": "orbid"}, "text": "No program of the owner's matches \"orbid\".\nPrograms with a window open: , kl{name} (\"a <b>\"q\"</b>\"), yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy (\"end\").", "note": "The name may be misheard: if it sounds like one of these, or the conversation was just about one, call find_processes with that name. Otherwise tell the owner none matches; never stop one they did not mean.", "shown": []}
+    ]
+  },
+  {
+    "about": "no window list",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "foot", "parent": 1459},
+      {"pid": 4243, "command": "orbit", "parent": 1459},
+      {"pid": 4244, "command": "editor", "parent": 1459}
+    ],
+    "windows": null,
+    "asked": [
+      {"args": {"name": "orbit"}, "text": "The owner's programs matching \"orbit\":\n- PID 4243: orbit, started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[4243, "orbit", 500000, "", "- PID 4243: orbit, started 1 hour ago"]]},
+      {"args": {"name": "orbid"}, "text": "No program of the owner's matches \"orbid\".", "note": "Tell the owner; do not search again with a wider name or guess another program.", "shown": []},
+      {"args": {}, "text": "The owner's running programs (7, 7 processes), by memory; CPU over 0.5 s:\n- Hyprland: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (the compositor: stopping it ends the desktop session)\n- editor: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago\n- foot: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago\n- jarvis: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (Jarvis itself, or a program Jarvis runs inside (its terminal or shell))\n- orbit: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago\n- start-hyprland: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (it started the desktop session)\n- systemd: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (another user started it (or its parent cannot be seen): a session's leader)", "note": "No PID is listed here. To stop a program, call find_processes with its name.", "shown": []}
+    ]
+  },
+  {
+    "about": "what is never stopped, each with why",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 3001, "command": "pipewire", "parent": 1459},
+      {"pid": 3002, "command": "xdg-desktop-po", "parent": 1459, "exe": "/usr/lib/xdg-desktop-portal-gtk"},
+      {"pid": 3003, "command": "xdg-desktop-por", "parent": 1459},
+      {"pid": 3004, "command": "gvfsd-fuse", "parent": 1459},
+      {"pid": 3005, "command": "omarchy-launch-", "parent": 1459, "args": ["/bin/bash", "/usr/bin/omarchy-launch-shell"]},
+      {"pid": 3006, "command": "python3", "parent": 1459, "args": ["/usr/bin/python3", "/x/voxtype"]},
+      {"pid": 3007, "command": "voxtype", "parent": 1459, "args": ["/usr/bin/python3", "/x/voxtype"]},
+      {"pid": 3008, "command": "WayBar", "parent": 1459},
+      {"pid": 3009, "command": "bash", "parent": 1459, "args": ["-bash"]},
+      {"pid": 3010, "command": "python3", "parent": 1459, "cgroup": "0::/a/jarvis-strata.service"},
+      {"pid": 3011, "command": "python3", "parent": 1459, "cgroup": "0::/a/session-12.scope"},
+      {"pid": 3012, "command": "python3", "parent": 1459, "cgroup": "0::/a/session-x.scope"},
+      {"pid": 3013, "command": "python3", "parent": 1459, "users": [1000, 0, 1000, 1000]},
+      {"pid": 3014, "command": "python3", "parent": 1459, "users": [1001, 1001, 1001, 1001]},
+      {"pid": 3015, "command": "python3", "parent": 3014},
+      {"pid": 3016, "command": "python3", "parent": 77777},
+      {"pid": 3017, "command": "kworker", "parent": 2, "users": [0, 0, 0, 0], "args": []},
+      {"pid": 3018, "command": "thread", "parent": 1459, "flags": 2097216},
+      {"pid": 3019, "command": "shell", "parent": 1356, "args": ["/usr/bin/sh"]},
+      {"pid": 902, "command": "jarvis-tools", "parent": 900}
+    ],
+    "windows": [],
+    "asked": [
+      {"args": {"name": "pipewire"}, "text": "Only programs that are never stopped match \"pipewire\".\nAlso matching, but never stopped: pipewire (the sound server: every program's sound and Jarvis's microphone).", "note": "Tell the owner why; do not search again with a wider name or guess another one.", "shown": []},
+      {"args": {"name": "xdg desktop portal"}, "text": "Only programs that are never stopped match \"xdg desktop portal\".\nAlso matching, but never stopped: xdg-desktop-po (the desktop portal's GTK side: file pickers and settings).", "note": "Tell the owner why; do not search again with a wider name or guess another one.", "shown": []},
+      {"args": {"name": "gvfsd fuse"}, "text": "Only programs that are never stopped match \"gvfsd fuse\".\nAlso matching, but never stopped: gvfsd-fuse (GNOME's virtual file systems: mounts, the trash and network shares).", "note": "Tell the owner why; do not search again with a wider name or guess another one.", "shown": []},
+      {"args": {"name": "omarchy launch shell"}, "text": "Only programs that are never stopped match \"omarchy launch shell\".\nAlso matching, but never stopped: omarchy-launch- (one of Omarchy's own desktop helpers: its watchers and launchers).", "note": "Tell the owner why; do not search again with a wider name or guess another one.", "shown": []},
+      {"args": {"name": "voxtype"}, "text": "Only programs that are never stopped match \"voxtype\".\nAlso matching, but never stopped: voxtype (Omarchy's dictation, which Jarvis listens through).", "note": "Tell the owner why; do not search again with a wider name or guess another one.", "shown": []},
+      {"args": {"name": "waybar"}, "text": "Only programs that are never stopped match \"waybar\".\nAlso matching, but never stopped: WayBar (the bar at the top of the screen).", "note": "Tell the owner why; do not search again with a wider name or guess another one.", "shown": []},
+      {"args": {"name": "bash"}, "text": "Only programs that are never stopped match \"bash\".\nAlso matching, but never stopped: bash (the login shell of a session); omarchy-launch- (one of Omarchy's own desktop helpers: its watchers and launchers).", "note": "Tell the owner why; do not search again with a wider name or guess another one.", "shown": []},
+      {"args": {"name": "python3"}, "text": "The owner's programs matching \"python3\":\n- PID 3006: python3, started 1 hour ago\n- PID 3012: python3, started 1 hour ago\nAlso matching, but never stopped: jarvis (Jarvis itself, or a program Jarvis runs inside (its terminal or shell)); python3 (another user started it (or its parent cannot be seen): a session's leader); python3 (it belongs to the login session itself: stopping it can end the desktop); python3 (it runs as another user, or with another user's rights); python3 (the model server Jarvis thinks with).", "note": "stop_process takes one PID from this list. More than one matches: read these to the owner and ask which one. Never guess.", "shown": [[3006, "python3", 500000, "", "- PID 3006: python3, started 1 hour ago"], [3012, "python3", 500000, "", "- PID 3012: python3, started 1 hour ago"]]},
+      {"args": {"name": "kworker"}, "text": "Only programs that are never stopped match \"kworker\".\nAlso matching, but never stopped: kworker (a kernel thread, part of Linux itself).", "note": "Tell the owner why; do not search again with a wider name or guess another one.", "shown": []},
+      {"args": {"name": "thread"}, "text": "Only programs that are never stopped match \"thread\".\nAlso matching, but never stopped: thread (a kernel thread, part of Linux itself).", "note": "Tell the owner why; do not search again with a wider name or guess another one.", "shown": []},
+      {"args": {"name": "shell"}, "text": "The owner's programs matching \"shell\":\n- PID 3019: shell, started 1 hour ago\nAlso matching, but never stopped: omarchy-launch- (one of Omarchy's own desktop helpers: its watchers and launchers).", "note": "stop_process takes one PID from this list.", "shown": [[3019, "shell", 500000, "", "- PID 3019: shell, started 1 hour ago"]]},
+      {"args": {"name": "jarvis"}, "text": "The owner's programs matching \"jarvis\":\n- PID 902: jarvis-tools, started 1 hour ago\nAlso matching, but never stopped: jarvis (Jarvis itself, or a program Jarvis runs inside (its terminal or shell)).", "note": "stop_process takes one PID from this list.", "shown": [[902, "jarvis-tools", 500000, "", "- PID 902: jarvis-tools, started 1 hour ago"]]},
+      {"args": {"name": "jarvis tools"}, "text": "The owner's programs matching \"jarvis tools\":\n- PID 902: jarvis-tools, started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[902, "jarvis-tools", 500000, "", "- PID 902: jarvis-tools, started 1 hour ago"]]},
+      {"args": {"name": "hyprland"}, "text": "Only programs that are never stopped match \"hyprland\".\nAlso matching, but never stopped: Hyprland (the compositor: stopping it ends the desktop session); start-hyprland (it started the desktop session).", "note": "Tell the owner why; do not search again with a wider name or guess another one.", "shown": []},
+      {"args": {"name": "systemd"}, "text": "Only programs that are never stopped match \"systemd\".\nAlso matching, but never stopped: systemd (PID 1, the system's service manager); systemd (another user started it (or its parent cannot be seen): a session's leader).", "note": "Tell the owner why; do not search again with a wider name or guess another one.", "shown": []},
+      {"args": {"name": "start hyprland"}, "text": "Only programs that are never stopped match \"start hyprland\".\nAlso matching, but never stopped: start-hyprland (it started the desktop session).", "note": "Tell the owner why; do not search again with a wider name or guess another one.", "shown": []},
+      {"args": {"name": "kthreadd"}, "text": "Only programs that are never stopped match \"kthreadd\".\nAlso matching, but never stopped: kthreadd (a kernel thread, part of Linux itself).", "note": "Tell the owner why; do not search again with a wider name or guess another one.", "shown": []}
+    ]
+  },
+  {
+    "about": "Jarvis's own ancestors, and those of the compositor",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 1357, "command": "tmux", "parent": 1356},
+      {"pid": 900, "command": "jarvis", "parent": 1358},
+      {"pid": 1358, "command": "zsh", "parent": 1357},
+      {"pid": 1454, "command": "starter", "parent": 1455},
+      {"pid": 1455, "command": "greeter", "parent": 1356}
+    ],
+    "windows": [],
+    "asked": [
+      {"args": {"name": "tmux"}, "text": "Only programs that are never stopped match \"tmux\".\nAlso matching, but never stopped: tmux (Jarvis itself, or a program Jarvis runs inside (its terminal or shell)).", "note": "Tell the owner why; do not search again with a wider name or guess another one.", "shown": []},
+      {"args": {"name": "zsh"}, "text": "Only programs that are never stopped match \"zsh\".\nAlso matching, but never stopped: zsh (Jarvis itself, or a program Jarvis runs inside (its terminal or shell)).", "note": "Tell the owner why; do not search again with a wider name or guess another one.", "shown": []},
+      {"args": {"name": "starter"}, "text": "Only programs that are never stopped match \"starter\".\nAlso matching, but never stopped: starter (it started the desktop session).", "note": "Tell the owner why; do not search again with a wider name or guess another one.", "shown": []},
+      {"args": {"name": "greeter"}, "text": "Only programs that are never stopped match \"greeter\".\nAlso matching, but never stopped: greeter (it started the desktop session).", "note": "Tell the owner why; do not search again with a wider name or guess another one.", "shown": []}
+    ]
+  },
+  {
+    "about": "a circle of parents ends",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4001, "command": "ring", "parent": 4002},
+      {"pid": 4002, "command": "ring", "parent": 4001},
+      {"pid": 4003, "command": "self", "parent": 4003}
+    ],
+    "windows": [],
+    "asked": [
+      {"args": {"name": "ring"}, "text": "No program of the owner's matches \"ring\".", "note": "Tell the owner; do not search again with a wider name or guess another program.", "shown": []},
+      {"args": {"name": "self"}, "text": "No program of the owner's matches \"self\".", "note": "Tell the owner; do not search again with a wider name or guess another program.", "shown": []},
+      {"args": {}, "text": "The owner's running programs (6, 7 processes), by memory; CPU over 0.5 s:\n- Hyprland: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (the compositor: stopping it ends the desktop session)\n- jarvis: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (Jarvis itself, or a program Jarvis runs inside (its terminal or shell))\n- ring: 2 processes, 0 MB of memory, 0% CPU, newest started 1 hour ago\n- self: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago\n- start-hyprland: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (it started the desktop session)\n- systemd: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (another user started it (or its parent cannot be seen): a session's leader)", "note": "No PID is listed here. To stop a program, call find_processes with its name.", "shown": []}
+    ]
+  },
+  {
+    "about": "every program",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 3200, "command": "notes", "parent": 1459, "start": 700000, "pages": 12800, "used": [5, 1]},
+      {"pid": 3300, "command": "browser", "parent": 1459, "exe": "/opt/b/browser", "start": 600000, "pages": 400000, "used": [90, 10]},
+      {"pid": 3301, "command": "tab", "parent": 3300, "exe": "/opt/b/browser", "start": 650000, "pages": 300000},
+      {"pid": 3302, "command": "tab", "parent": 3301, "exe": "/opt/b/browser", "start": 610000, "pages": 1},
+      {"pid": 3400, "command": "pipewire", "parent": 1459, "pages": 700},
+      {"pid": 3500, "command": "engine", "parent": 1459, "cgroup": "0::/x/jarvis-strata.service", "pages": 262144},
+      {"pid": 3501, "command": "engine", "parent": 1459, "pages": 300},
+      {"pid": 3600, "command": "gone", "parent": 1459, "state": "Z", "pages": 9},
+      {"pid": 3700, "command": "root", "parent": 1459, "users": [0, 0, 0, 0], "pages": 9}
+    ],
+    "windows": [
+      {"pid": 3301, "title": "Tab", "class": "b"},
+      {"pid": 3300, "title": "Page \u2014 Browser", "class": "b"},
+      {"pid": 3700, "title": "root", "class": "r"}
+    ],
+    "asked": [
+      {"args": {}, "text": "The owner's running programs (8, 11 processes), by memory; CPU over 0.5 s:\n- browser: 3 processes, 2.7 GB of memory, 0% CPU, window \"Page \u2014 Browser\", newest started 58 minutes ago\n- engine: 2 processes, 1.0 GB of memory, 0% CPU, newest started 1 hour ago, some of its processes are never stopped (the model server Jarvis thinks with)\n- notes: 1 process, 50 MB of memory, 0% CPU, newest started 50 minutes ago\n- pipewire: 1 process, 2 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (the sound server: every program's sound and Jarvis's microphone)\n- Hyprland: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (the compositor: stopping it ends the desktop session)\n- jarvis: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (Jarvis itself, or a program Jarvis runs inside (its terminal or shell))\n- start-hyprland: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (it started the desktop session)\n- systemd: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (another user started it (or its parent cannot be seen): a session's leader)", "note": "No PID is listed here. To stop a program, call find_processes with its name.", "shown": []},
+      {"args": {"sort": "cpu"}, "text": "The owner's running programs (8, 11 processes), by cpu; CPU over 0.5 s:\n- Hyprland: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (the compositor: stopping it ends the desktop session)\n- browser: 3 processes, 2.7 GB of memory, 0% CPU, window \"Page \u2014 Browser\", newest started 58 minutes ago\n- engine: 2 processes, 1.0 GB of memory, 0% CPU, newest started 1 hour ago, some of its processes are never stopped (the model server Jarvis thinks with)\n- jarvis: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (Jarvis itself, or a program Jarvis runs inside (its terminal or shell))\n- notes: 1 process, 50 MB of memory, 0% CPU, newest started 50 minutes ago\n- pipewire: 1 process, 2 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (the sound server: every program's sound and Jarvis's microphone)\n- start-hyprland: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (it started the desktop session)\n- systemd: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (another user started it (or its parent cannot be seen): a session's leader)", "note": "No PID is listed here. To stop a program, call find_processes with its name.", "shown": []},
+      {"args": {"sort": "newest"}, "text": "The owner's running programs (8, 11 processes), by newest; CPU over 0.5 s:\n- notes: 1 process, 50 MB of memory, 0% CPU, newest started 50 minutes ago\n- browser: 3 processes, 2.7 GB of memory, 0% CPU, window \"Page \u2014 Browser\", newest started 58 minutes ago\n- Hyprland: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (the compositor: stopping it ends the desktop session)\n- engine: 2 processes, 1.0 GB of memory, 0% CPU, newest started 1 hour ago, some of its processes are never stopped (the model server Jarvis thinks with)\n- jarvis: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (Jarvis itself, or a program Jarvis runs inside (its terminal or shell))\n- pipewire: 1 process, 2 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (the sound server: every program's sound and Jarvis's microphone)\n- start-hyprland: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (it started the desktop session)\n- systemd: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (another user started it (or its parent cannot be seen): a session's leader)", "note": "No PID is listed here. To stop a program, call find_processes with its name.", "shown": []},
+      {"args": {"sort": "memory", "count": 3}, "text": "The owner's running programs (8, 11 processes), by memory; CPU over 0.5 s:\n- browser: 3 processes, 2.7 GB of memory, 0% CPU, window \"Page \u2014 Browser\", newest started 58 minutes ago\n- engine: 2 processes, 1.0 GB of memory, 0% CPU, newest started 1 hour ago, some of its processes are never stopped (the model server Jarvis thinks with)\n- notes: 1 process, 50 MB of memory, 0% CPU, newest started 50 minutes ago\n5 more are not listed.", "note": "No PID is listed here. To stop a program, call find_processes with its name.", "shown": []},
+      {"args": {"count": 40}, "text": "The owner's running programs (8, 11 processes), by memory; CPU over 0.5 s:\n- browser: 3 processes, 2.7 GB of memory, 0% CPU, window \"Page \u2014 Browser\", newest started 58 minutes ago\n- engine: 2 processes, 1.0 GB of memory, 0% CPU, newest started 1 hour ago, some of its processes are never stopped (the model server Jarvis thinks with)\n- notes: 1 process, 50 MB of memory, 0% CPU, newest started 50 minutes ago\n- pipewire: 1 process, 2 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (the sound server: every program's sound and Jarvis's microphone)\n- Hyprland: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (the compositor: stopping it ends the desktop session)\n- jarvis: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (Jarvis itself, or a program Jarvis runs inside (its terminal or shell))\n- start-hyprland: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (it started the desktop session)\n- systemd: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (another user started it (or its parent cannot be seen): a session's leader)", "note": "No PID is listed here. To stop a program, call find_processes with its name.", "shown": []}
+    ]
+  },
+  {
+    "about": "sizes at the edges",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 3200, "command": "a", "parent": 1459, "pages": 262143},
+      {"pid": 3201, "command": "b", "parent": 1459, "pages": 262144},
+      {"pid": 3202, "command": "c", "parent": 1459, "pages": 275251},
+      {"pid": 3203, "command": "d", "parent": 1459, "pages": 255},
+      {"pid": 3204, "command": "e", "parent": 1459, "pages": 256},
+      {"pid": 3205, "command": "f", "parent": 1459, "pages": 655360}
+    ],
+    "windows": [],
+    "asked": [
+      {"args": {}, "text": "The owner's running programs (10, 10 processes), by memory; CPU over 0.5 s:\n- f: 1 process, 2.5 GB of memory, 0% CPU, newest started 1 hour ago\n- c: 1 process, 1.0 GB of memory, 0% CPU, newest started 1 hour ago\n- b: 1 process, 1.0 GB of memory, 0% CPU, newest started 1 hour ago\n- a: 1 process, 1023 MB of memory, 0% CPU, newest started 1 hour ago\n- e: 1 process, 1 MB of memory, 0% CPU, newest started 1 hour ago\n- d: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago\n- Hyprland: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (the compositor: stopping it ends the desktop session)\n- jarvis: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (Jarvis itself, or a program Jarvis runs inside (its terminal or shell))\n- start-hyprland: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (it started the desktop session)\n- systemd: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (another user started it (or its parent cannot be seen): a session's leader)", "note": "No PID is listed here. To stop a program, call find_processes with its name.", "shown": []}
+    ]
+  },
+  {
+    "about": "odd entries",
+    "processes": [
+      {"pid": 1, "command": "systemd", "parent": 0, "users": [0, 0, 0, 0], "args": ["/sbin/init"]},
+      {"pid": 2, "command": "kthreadd", "parent": 0, "users": [0, 0, 0, 0], "args": [], "flags": 2097152},
+      {"pid": 1356, "command": "systemd", "parent": 1, "args": ["/usr/lib/systemd/systemd", "--user"]},
+      {"pid": 1454, "command": "start-hyprland", "parent": 1356, "args": ["/usr/bin/start-hyprland"]},
+      {"pid": 1459, "command": "Hyprland", "parent": 1454, "args": ["Hyprland", "--watchdog-fd", "4"]},
+      {"pid": 900, "command": "jarvis", "parent": 1356, "args": ["/usr/bin/python3", "/usr/bin/jarvis", "run"]},
+      {"pid": 4242, "command": "orbit", "parent": 1459},
+      {"pid": 4243, "command": "a) S 1 (b", "parent": 1459},
+      {"pid": 4244, "command": "", "parent": 1459},
+      {"pid": 4245, "command": "tab\tname", "parent": 1459, "args": ["", "x\ty"]},
+      {"pid": 4246, "command": "cut", "parent": 1459, "stat": "4246 (cut) S 1459 0 0"},
+      {"pid": 4247, "command": "nouser", "parent": 1459, "status": "Name:\tx\n"},
+      {"pid": 4251, "command": "orbit", "parent": 1459, "status": "Uid:\n"},
+      {"pid": 4252, "command": "orbit", "parent": 1459, "status": "Uid:\t1000\nUid:\tx\n"},
+      {"pid": 4248, "command": "wrong", "parent": 1459, "stat": "4248 (wrong) S x 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 "},
+      {"pid": 4249, "command": "gone", "parent": 1459, "exe": "/usr/bin/longer-name-than-the-kernel-keeps (deleted)", "args": []},
+      {"pid": 4250, "command": "longer-name-tha", "parent": 1459, "exe": "/usr/bin/longer-name-than-the-kernel-keeps (deleted)", "args": []}
+    ],
+    "windows": [],
+    "asked": [
+      {"args": {}, "text": "The owner's running programs (10, 11 processes), by memory; CPU over 0.5 s:\n- Hyprland: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (the compositor: stopping it ends the desktop session)\n- a) S 1 (b: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago\n- bin: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago\n- gone: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago\n- jarvis: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (Jarvis itself, or a program Jarvis runs inside (its terminal or shell))\n- longer-name-than-the-kernel-keeps: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago\n- orbit: 2 processes, 0 MB of memory, 0% CPU, newest started 1 hour ago\n- start-hyprland: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (it started the desktop session)\n- systemd: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago, never stopped (another user started it (or its parent cannot be seen): a session's leader)\n- tabname: 1 process, 0 MB of memory, 0% CPU, newest started 1 hour ago", "note": "No PID is listed here. To stop a program, call find_processes with its name.", "shown": []},
+      {"args": {"name": "orbit"}, "text": "The owner's programs matching \"orbit\":\n- PID 4242: orbit, started 1 hour ago\n- PID 4252: orbit, started 1 hour ago", "note": "stop_process takes one PID from this list. More than one matches: read these to the owner and ask which one. Never guess.", "shown": [[4242, "orbit", 500000, "", "- PID 4242: orbit, started 1 hour ago"], [4252, "orbit", 500000, "", "- PID 4252: orbit, started 1 hour ago"]]},
+      {"args": {"name": "a s 1 b"}, "text": "The owner's programs matching \"a s 1 b\":\n- PID 4243: a) S 1 (b, started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[4243, "a) S 1 (b", 500000, "", "- PID 4243: a) S 1 (b, started 1 hour ago"]]},
+      {"args": {"name": "longer name than the kernel keeps"}, "text": "No program of the owner's matches \"longer name than the kernel keeps\".", "note": "Tell the owner; do not search again with a wider name or guess another program.", "shown": []},
+      {"args": {"name": "tab name"}, "text": "The owner's programs matching \"tab name\":\n- PID 4245: tabname, started 1 hour ago", "note": "stop_process takes one PID from this list.", "shown": [[4245, "tabname", 500000, "", "- PID 4245: tabname, started 1 hour ago"]]},
+      {"args": {"name": "cut"}, "text": "No program of the owner's matches \"cut\".", "note": "Tell the owner; do not search again with a wider name or guess another program.", "shown": []}
+    ]
+  }
+]

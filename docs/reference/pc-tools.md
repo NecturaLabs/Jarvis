@@ -105,6 +105,12 @@ program may not make it (`until`).
 
 **Must not.** Stop anything by name or pattern, a PID it did not list in this request, another user's process, a protected one, or anything for PC audio; start a program.
 
+### `pc/rustprocesses.py`
+
+**Owns.** `RustProcesses`: `find_processes` with `jarvis-tools` reading the processes and Hyprland's windows and writing the list, when `[tools] processes` is `rust` (`process_ops` chooses). Each call says where the processes are, whose they are, which one is Jarvis, the time and Hyprland's socket, and the program keeps nothing. It counts itself as Jarvis too. Which PIDs a request was shown, stopping, watching and `usage` stay in `ProcessOps`. The call only reads: when the program is missing, ends, hangs or answers in another form, Python lists them. What is never stopped, the words and the limits are in `contracts/processes.json`; `contracts/cases/processes.json` holds both sides to the same lists.
+
+**Must not.** Take a PID the program did not list as shown, or stop anything.
+
 ### `pc/shell.py`
 
 **Owns.** `ShellOps`: `pc_shell` (runs at once, [ADR 0041](../adr/0041-nothing-asks-before-an-action.md); `pc/serious.py` marks a serious command, refused for a caller, a scheduled request or one PC audio played over), offered only when `[shell] enabled` is set, starting in the workspace (the start folder bound into the arguments in `prepare`, so the audit and the run name the same one): one command the owner said, refused in `prepare` for any request heard in PC audio (under the owner's grant too), for a scheduled job, or when the request holds outside text. It runs once by `systemd-run --user --scope --expand-environment=no` with a fixed description and a minimal launcher environment (a unit of its own, with `MemoryMax`, no swap, `CPUQuota`, `TasksMax` and `RuntimeMaxSec`), behind `setpriv --no-new-privs` and `env -i` with only `PATH`, `HOME`, `LANG` and `TERM`; when it returns or times out, the scope is killed with SIGKILL and checked gone. Output is read unbuffered, capped as it is read and returned as `shell` text: outside text, remembered as such, and private like a file's, so a later command or stopped process is refused; the audit keeps only its digest (`Operation.audit_text`).
