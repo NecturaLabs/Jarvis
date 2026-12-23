@@ -89,7 +89,8 @@ to compare the two halves in use. Option 4 adds a program to install and configu
     sign others, as most do. `trust.rs` takes such a one when it is the very one in the owner's file, its dates hold and it
     names the server, as Python does. A trusted certificate vouches for another only while it is in date and if it says
     that it may sign, which `webpki` asks of no certificate it is told to trust. Both are looked at for each new
-    connection, so no TLS session is resumed.
+    connection, so no TLS session is resumed. One in the file that cannot be read or used is left out, here and for the
+    sign-in with Google or Discord. It then vouches for nobody. A file in which none can be used is refused.
   - The Python server keeps the one line for model turns. A call asks for its turn with a socket, as for a
     workspace. The turn is free again when that closes, however the program ends, and before the computer has the
     last of its answer. So its next call never finds its own turn taken.
