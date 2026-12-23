@@ -29,9 +29,17 @@ fn require(valid: bool) -> Result<()> {
         .ok_or_else(|| "unsupported document or request".into())
 }
 
-fn active(cancel: &AtomicBool) -> Result<()> {
-    require(!cancel.load(Ordering::Acquire))
+/// Whether nobody wants the document any more.
+pub type Over<'a> = &'a (dyn Fn() -> bool + Sync);
+
+fn active(over: Over<'_>) -> Result<()> {
+    require(!over())
 }
+
+/// What the text of a document that was made begins with.
+pub const MADE: &str = "New local copy verified. ";
+/// The rights of a folder that is made for a document in someone's own project.
+const FOLDERS: u32 = 0o755;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -208,9 +216,36 @@ pub fn execute_checked(
     approve: &mut dyn FnMut(Value) -> String,
     authorize: &mut dyn FnMut() -> bool,
 ) -> Value {
-    match run(root, name, args, cancel, approve, authorize) {
+    let over = || cancel.load(Ordering::Acquire);
+    make(root, name, args, &over, FOLDERS, approve, authorize)
+}
+
+/// As `execute_checked`, for a caller that knows otherwise whether it is `over`. It asks nobody
+/// here, and `folders` are the rights of the folders that are made.
+pub fn execute_here(
+    root: &Path,
+    name: &str,
+    args: &Value,
+    over: Over<'_>,
+    folders: u32,
+    authorize: &mut dyn FnMut() -> bool,
+) -> Value {
+    let approve = &mut |_| "once".to_owned();
+    make(root, name, args, over, folders, approve, authorize)
+}
+
+fn make(
+    root: &Path,
+    name: &str,
+    args: &Value,
+    over: Over<'_>,
+    folders: u32,
+    approve: &mut dyn FnMut(Value) -> String,
+    authorize: &mut dyn FnMut() -> bool,
+) -> Value {
+    match run(root, name, args, over, folders, approve, authorize) {
         Ok(result) => result,
-        Err(_) if cancel.load(Ordering::Acquire) => {
+        Err(_) if over() => {
             json!({"ok":false,"reason":"cancelled","text":"Document change cancelled. Stop."})
         }
         Err(_) => {
@@ -224,11 +259,12 @@ fn run(
     root: &Path,
     name: &str,
     args: &Value,
-    cancel: &AtomicBool,
+    over: Over<'_>,
+    folders: u32,
     approve: &mut dyn FnMut(Value) -> String,
     authorize: &mut dyn FnMut() -> bool,
 ) -> Result<Value> {
-    active(cancel)?;
+    active(over)?;
     let request = parse(name, args)?;
     let (source, output) = match &request {
         Request::Create(c) => (None, &c.output),
@@ -252,14 +288,14 @@ fn run(
             && name.strip_prefix("redact_").is_none_or(|kind| kind == ext),
     )?;
     let target = files::Copy::prepare(root, source, output)?;
-    active(cancel)?;
+    active(over)?;
     let prompt = json!({"kind":"document","text":format!("{name} {args}"),"path":output,"choices":["deny","once"]});
     if approve(prompt) != "once" {
         return Ok(json!({"ok":false,"reason":"denied","text":"Document change refused. Stop."}));
     }
-    active(cancel)?;
+    active(over)?;
     target.check()?;
-    active(cancel)?;
+    active(over)?;
     let input = target.data();
     let mut result = json!({"ok":true,"reason":"","acted":true,"dispatched":true});
     let (data, report) = match &request {
@@ -292,7 +328,7 @@ fn run(
             let mut counts: Counts = r.fields.iter().copied().map(|f| (f, 0)).collect();
             let (bytes, units, kind) = match ext.as_str() {
                 #[cfg(target_os = "linux")]
-                "pdf" => raster::redact(input, &mut counts, cancel)?,
+                "pdf" => raster::redact(input, &mut counts, over)?,
                 "docx" | "xlsx" => office::redact(input, &ext, &mut counts)?,
                 _ => return Err("unavailable".into()),
             };
@@ -312,10 +348,10 @@ fn run(
             )
         }
     };
-    active(cancel)?;
+    active(over)?;
     target.check()?;
     require(authorize())?;
-    target.publish(&data, cancel)?;
-    result["text"] = json!(format!("New local copy verified. {report}"));
+    target.publish(&data, over, folders)?;
+    result["text"] = json!(format!("{MADE}{report}"));
     Ok(result)
 }

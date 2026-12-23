@@ -24,6 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod documents;
 mod memory;
 
 use anyhow::Context as _;
@@ -605,6 +606,12 @@ impl Program {
             // An empty one: it failed inside, and what it did until then is not known.
             let done = tokio::task::spawn_blocking(work).await;
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
+        if documents::knows(&call.name) {
+            let work = move || documents::call(&call.name, &call.args, call.setting, &call.stop);
+            // An empty one: it failed inside, and whether a file was made is not known.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.unwrap_or_else(|_| json!({}));
         }
         if Commands::knows(&call.name) {
             let done = self

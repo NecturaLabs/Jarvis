@@ -15,9 +15,10 @@ class ToolsConfig(BaseModel):
     windows and installed programs, `memory` what Jarvis keeps about the user (memories, notes, how
     it talks, their details) and the search of earlier sessions,
     `commands` shell commands, `processes` running programs, `artifacts` what Jarvis saves under
-    `artifacts/`, `calculate` sums, `schedule` reminders and scheduled requests, and `guides` the
-    guides the model reads. With `gate` on `compare` Python decides whether a call may run and the
-    program is asked too. Empty `program`: the one built in the checkout's `host-rs/`.
+    `artifacts/`, `calculate` sums, `schedule` reminders and scheduled requests, `guides` the
+    guides the model reads, and `documents` making and changing PDF, Word and Excel files in
+    Jarvis Web. With `gate` on `compare` Python decides whether a call may run and the program is
+    asked too. Empty `program`: the one built in the checkout's `host-rs/`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -31,6 +32,7 @@ class ToolsConfig(BaseModel):
     commands: Literal["python", "rust"] = "python"
     processes: Literal["python", "rust"] = "python"
     artifacts: Literal["python", "rust"] = "python"
+    documents: Literal["python", "rust"] = "python"
     calculate: Literal["python", "rust"] = "python"
     schedule: Literal["python", "rust"] = "python"
     gate: Literal["python", "compare"] = "python"
@@ -50,6 +52,7 @@ class ToolsConfig(BaseModel):
             commands="python",
             processes="python",
             artifacts="python",
+            documents="python",
             calculate="python",
             schedule="python",
             gate="python",

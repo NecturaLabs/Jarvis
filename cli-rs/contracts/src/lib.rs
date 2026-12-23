@@ -26,6 +26,8 @@ pub const LIMITS: Json = Json::new(include_str!("../../../contracts/limits.json"
 pub const CHOICES: Json = Json::new(include_str!("../../../contracts/choices.json"));
 /// What more than one side says in the same words; `{names}` are filled in.
 pub const TEXTS: Json = Json::new(include_str!("../../../contracts/texts.json"));
+/// What is taken out of a document, and where people write in one. Read as JSON.
+pub const DOCUMENT: &str = include_str!("../../../contracts/document.json");
 /// What is masked wherever text is kept or shown, as patterns with look-around.
 pub const MASKS: &str = include_str!("../../../contracts/masks.json");
 /// The words and shapes long-term memory goes by, the same as on the host.
