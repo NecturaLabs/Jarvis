@@ -37,7 +37,7 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: read
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,8 +94,8 @@ jobs:
     runs-on: macos-15-intel
     permissions:
       contents: read
-    # GitHub's Intel runners are the slowest of the six.
-    timeout-minutes: 50
+    # GitHub's Intel and Windows runners are the slowest of the six.
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -133,7 +133,7 @@ jobs:
     runs-on: windows-11-arm
     permissions:
       contents: read
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
