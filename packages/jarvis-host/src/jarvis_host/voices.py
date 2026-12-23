@@ -1,7 +1,8 @@
 """The voices Jarvis can speak with, each with a short description (`jarvisctl voice`).
 
-The catalogue is the Kokoro voices below plus the owner's RVC voices (`[audio.rvc.voices]`,
-`jarvis_host.rvc`), each an RVC model that converts a Kokoro or Piper voice's speech.
+The catalogue is the Kokoro voices of `contracts/voices.json` plus the owner's RVC voices
+(`[audio.rvc.voices]`, `jarvis_host.rvc`), each an RVC model that converts a Kokoro or Piper
+voice's speech.
 
 Jarvis reads text with American English sounds for an `a*` voice and British (RP) for a `b*`
 one (`kokoro.py`), so only those 28 voices of Kokoro's voice file are listed; the others are
@@ -21,9 +22,9 @@ the weighted mean of their style vectors, at their weighted gain, with the accen
 import math
 import threading
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
-from jarvis import wording
+from jarvis import contract, wording
 from jarvis.config import MAX_SPEECH_SPEED, MIN_SPEECH_SPEED
 from jarvis.operations import (
     Operation,
@@ -44,8 +45,10 @@ BLUETTS = "bluetts:"
 POCKETTTS = "pockettts:"
 RVC = "rvc:"
 SET_VOICE = "set_voice"
-DEFAULT_FEMALE = "af_heart"  # the voice "female" picks
-DEFAULT_MALE = "am_michael"  # the voice "male" picks
+_LISTED: Final = contract.VOICES
+_SAID: Final[dict[str, str]] = _LISTED["said"]
+DEFAULT_FEMALE: Final[str] = _LISTED["female"]  # the voice "female" picks
+DEFAULT_MALE: Final[str] = _LISTED["male"]  # the voice "male" picks
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,60 +96,33 @@ class Voice:
     def summary(self) -> str:
         """What the voice is, in a few words."""
         if self.prefix == RVC:
-            return f"{self.about or 'an RVC voice'} (RVC)"
-        if self.prefix == BLUETTS:
-            kind = f"BlueTTS {self.gender}" if self.gender else "BlueTTS"
-            return f"{kind}, {self.about}"
-        if self.prefix == POCKETTTS:
-            kind = f"Pocket TTS {self.gender}" if self.gender else "Pocket TTS"
-            return f"{kind}, {self.about}"
-        return f"{self.accent} {self.gender}, {self.about}"
+            return _SAID["rvc"].format(about=self.about or _SAID["rvc_own"])
+        if self.prefix in {BLUETTS, POCKETTTS}:
+            engine = _SAID["bluetts" if self.prefix == BLUETTS else "pockettts"]
+            said = _SAID["own_engine_gender" if self.gender else "own_engine"]
+            return said.format(engine=engine, gender=self.gender, about=self.about)
+        return _SAID["kokoro"].format(accent=self.accent, gender=self.gender, about=self.about)
 
 
 def _plain(voice_id: str) -> str:
     return voice_id.split("_", 1)[-1].capitalize()
 
 
-def _v(voice_id: str, grade: str, gain_db: float, about: str) -> Voice:
-    accent = {"a": "American", "b": "British"}[voice_id[0]]
-    gender = {"f": "female", "m": "male"}[voice_id[1]]
-    return Voice(voice_id, accent, gender, grade, about, gain_db)
-
-
-VOICES: tuple[Voice, ...] = (
-    _v("af_heart", "A", +1.6, "warm and expressive, steady pace; the default"),
-    _v("af_bella", "A-", +0.4, "warm and inviting, lively"),
-    _v("af_nicole", "B-", +0.1, "calm and close, slow with long pauses"),
-    _v("af_aoede", "C+", -3.4, "soft and melodic"),
-    _v("af_kore", "C+", -2.5, "bright, youthful and energetic"),
-    _v("af_sarah", "C+", -0.4, "friendly and easygoing"),
-    _v("af_alloy", "C", -0.1, "even and neutral"),
-    _v("af_nova", "C", +4.9, "high-energy, like a broadcaster"),
-    _v("af_sky", "C-", +1.8, "airy, lower than the other female voices"),
-    _v("af_jessica", "D", +1.0, "crisp and professional, reads fast"),
-    _v("af_river", "D", +0.4, "calm and measured, reads fast"),
-    _v("am_michael", "C+", +2.5, "polished and professional"),
-    _v("am_fenrir", "C+", -1.6, "forceful and firm"),
-    _v("am_puck", "C+", -2.6, "playful and light"),
-    _v("am_echo", "D", +0.2, "even and plain, darker"),
-    _v("am_eric", "D", -0.3, "warm storyteller, the highest of the male voices"),
-    _v("am_liam", "D", +0.4, "young and laid-back"),
-    _v("am_onyx", "D", +0.6, "very deep and theatrical"),
-    _v("am_adam", "F+", -2.8, "deep and commanding"),
-    _v("am_santa", "D-", +1.5, "deep and jolly"),
-    _v("bf_emma", "B-", -0.4, "warm narrator, bright"),
-    _v("bf_isabella", "C", -3.0, "youthful and animated"),
-    _v("bf_alice", "D", -0.6, "refined classic British, much pitch movement"),
-    _v("bf_lily", "D", -0.1, "gentle and airy"),
-    _v("bm_george", "C", -0.3, "mature and authoritative"),
-    _v("bm_fable", "C", +2.5, "storyteller"),
-    _v("bm_lewis", "D+", +2.2, "natural and conversational"),
-    _v("bm_daniel", "D", -0.1, "businesslike and clear, flat pitch"),
+VOICES: tuple[Voice, ...] = tuple(
+    Voice(
+        voice["id"],
+        _LISTED["accents"][voice["id"][0]],
+        _LISTED["genders"][voice["id"][1]],
+        voice["grade"],
+        voice["about"],
+        voice["gain_db"],
+    )
+    for voice in _LISTED["kokoro"]
 )
 
 
 BLUETTS_VOICES: tuple[Voice, ...] = tuple(
-    Voice(name, "BlueTTS", gender, "v3", about, gain_db, BLUETTS)
+    Voice(name, _SAID["bluetts"], gender, "v3", about, gain_db, BLUETTS)
     for name, gender, gain_db, about in STOCK_BLUETTS
 )
 
@@ -167,10 +143,10 @@ def custom_bluetts_voices(bluetts: BlueTtsConfig | None) -> tuple[Voice, ...]:
     return tuple(
         Voice(
             name,
-            voice.accent or "BlueTTS",
+            voice.accent or _SAID["bluetts"],
             voice.gender,
             "custom",
-            voice.about or "a local BlueTTS voice",
+            voice.about or _SAID["bluetts_own"],
             voice.gain_db or 0.0,
             BLUETTS,
         )
@@ -186,10 +162,10 @@ def custom_pockettts_voices(pockettts: PocketTtsConfig | None) -> tuple[Voice, .
     return tuple(
         Voice(
             name,
-            voice.accent or "Pocket TTS",
+            voice.accent or _SAID["pockettts"],
             voice.gender,
             "custom",
-            voice.about or "a local Pocket TTS voice",
+            voice.about or _SAID["pockettts_own"],
             voice.gain_db or 0.0,
             POCKETTTS,
         )
@@ -212,8 +188,8 @@ def catalogue(
     return base if rvc is None else base + rvc_voices(rvc)
 
 
-MIN_BLEND = 2  # voices in one blend, at least
-MAX_BLEND = 4  # and at most
+MIN_BLEND: Final[int] = _LISTED["blend"]["least"]  # voices in one blend, at least
+MAX_BLEND: Final[int] = _LISTED["blend"]["most"]  # and at most
 
 
 def blend_parts(spec: str) -> tuple[tuple[str, float], ...] | None:
@@ -254,13 +230,16 @@ def _blend(parts: tuple[tuple[str, float], ...]) -> Voice:
     heaviest = listed[parts[0][0]]
     genders = {listed[voice_id].gender for voice_id, _weight in parts}
     level = sum(weight * 10 ** (listed[voice_id].gain_db / 20) for voice_id, weight in parts)
-    shares = ", ".join(f"{round(w * 100)}% {_plain(voice_id)}" for voice_id, w in parts)
+    shares = ", ".join(
+        _SAID["share"].format(percent=round(w * 100), name=_plain(voice_id))
+        for voice_id, w in parts
+    )
     return Voice(
         blend_id(parts),
         heaviest.accent,
         genders.pop() if len(genders) == 1 else "mixed",
         "blend",
-        f"a blend of {shares}",
+        _SAID["blend"].format(shares=shares),
         20 * math.log10(level),
     )
 

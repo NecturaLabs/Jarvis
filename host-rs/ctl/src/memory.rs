@@ -141,12 +141,16 @@ fn numbers(words: &[&str]) -> Option<Option<Vec<i64>>> {
 /// say it.
 fn rules(place: &Place) -> Option<(Rules, Vec<String>)> {
     let Settings { values, notes } = status::settings(place)?;
+    Some((kept_by(&values)?, notes))
+}
+
+/// How the settings have the audit log kept.
+pub fn kept_by(values: &Map<String, Value>) -> Option<Rules> {
     let privacy = values.get("privacy")?;
-    let rules = Rules {
+    Some(Rules {
         keep_days: privacy["keep_days"].as_u64()?.try_into().ok()?,
         digest: privacy["audit_text"] == "digest",
-    };
-    Some((rules, notes))
+    })
 }
 
 fn said(name: &str, about: &[(&str, &str)]) -> String {

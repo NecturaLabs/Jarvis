@@ -9,6 +9,7 @@ use crate::{
     address,
     definition::{DEFINITION, Kind, Numbered, Rule},
     folders::{self, Folders, ends_in},
+    voices::CATALOGUE,
     words,
 };
 
@@ -195,11 +196,11 @@ pub fn of_section(
         }
         "no_stock_collision" => {
             let voices = values.get("voices").and_then(Value::as_object);
-            let stock = &DEFINITION.bluetts_voices;
+            let is_stock = |name: &String| CATALOGUE.bluetts.iter().any(|one| one.id == *name);
             let mut taken: Vec<_> = voices
                 .into_iter()
                 .flat_map(Map::keys)
-                .filter(|voice| stock.contains(voice))
+                .filter(|voice| is_stock(voice))
                 .map(String::as_str)
                 .collect();
             taken.sort_unstable();
