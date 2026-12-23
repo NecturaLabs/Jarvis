@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from test_pc_windows import FakeDesktop
 
+from jarvis import offers
 from jarvis.agent import Agent, Hooks, Limits
 from jarvis.audit import AuditLog
 from jarvis.config import Config
@@ -18,7 +19,6 @@ from jarvis.shortcuts import Reach, Shortcut
 from jarvis.toolgroups import CORE, GROUPS, USE_TOOLS, declared, group_name
 from jarvis_host import skills
 from jarvis_host.app import (
-    ALWAYS_OFFERED,
     channel_limits,
     channel_registry,
     no_action_operation,
@@ -287,7 +287,7 @@ def test_use_tools_is_a_safe_read_only_operation() -> None:
 
     assert op.name == USE_TOOLS == "use_tools"
     assert not op.side_effect
-    assert USE_TOOLS in ALWAYS_OFFERED
+    assert USE_TOOLS in offers.ALWAYS
     assert validate_args(op, {"groups": ["web"]}) == {"groups": ["web"]}
     wrong: list[dict[str, object]] = [{"groups": []}, {"groups": ["nope"]}, {"groups": "web"}, {}]
     for bad in wrong:

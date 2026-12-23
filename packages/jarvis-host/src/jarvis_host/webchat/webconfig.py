@@ -3,7 +3,7 @@
 import math
 from typing import TYPE_CHECKING, ClassVar
 
-from jarvis import config, paths
+from jarvis import config, offers, paths
 from jarvis_host.media import watch
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.webchat import shell
@@ -12,33 +12,9 @@ from jarvis_host.webchat.weblog import no_tool_program
 if TYPE_CHECKING:
     from jarvis.config import Effort
 
-# Desktop integrations require the owner's display, audio server, accounts or service controller.
-# The browser also has no desktop task list or reminder process.
-UNAVAILABLE = frozenset(
-    {
-        "forget_conversation",
-        "media_download",
-        "open_app",
-        "open_url",
-        "os_skill",
-        "pc_media",
-        "pc_power",
-        "pc_screenshot",
-        "pc_stats",
-        "pc_volume",
-        "pc_window",
-        "pc_window_close",
-        "pc_windows",
-        "find_processes",
-        "read_jarvis_file",
-        "stop_process",
-        "schedule_add",
-        "schedule_cancel",
-        "schedule_list",
-        "sing",
-        "switch_profile",
-    }
-)
+# What needs the owner's display, audio server, accounts or service controller, or something that a
+# browser has not.
+UNAVAILABLE = offers.shut_out("web")
 MAX_SHELL_S = 3600
 MAX_PERCENT = 100
 _LIMIT_FIELDS = (

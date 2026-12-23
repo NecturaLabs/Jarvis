@@ -721,11 +721,7 @@ class BrowserOps:
                     Operation.of(
                         "browser_act",
                         self.act,
-                        {
-                            "web": self._act_preview_only,
-                            "keys": inspection.KEYS,
-                            "expect": inspection.EXPECT,
-                        },
+                        {"web": self._act_preview_only},
                         unsteered=lambda _args: self._in_preview(),
                         spoken_summary=act_summary,
                         prepare=self.bind,

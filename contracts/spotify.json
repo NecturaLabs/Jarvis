@@ -61,23 +61,6 @@
     { "part": "top_tracks", "path": "/me/top/tracks", "query": { "limit": 50 }, "inside": "" },
     { "part": "recent", "path": "/me/player/recently-played", "query": { "limit": 50 }, "inside": "" }
   ],
-  "operations": {
-    "spotify_play": {"arguments": {"query": {"type": "string", "minLength": 1, "maxLength": 120}, "kind": {"type": "string", "enum": ["track", "album", "artist", "playlist", "genre", "liked"]}, "artist": {"type": "string", "maxLength": 120}, "mine": {"type": "boolean"}}, "required": ["kind"], "prepares": true},
-    "spotify_pause": {"arguments": {}},
-    "spotify_resume": {"arguments": {"device": {"type": "string", "maxLength": 60}}, "prepares": true},
-    "spotify_seek": {"arguments": {"to_s": {"type": "integer", "minimum": 0, "maximum": 21600}, "by_s": {"type": "integer", "minimum": -3600, "maximum": 3600}}, "prepares": true},
-    "spotify_next": {"arguments": {"count": {"type": "integer", "minimum": 1, "maximum": 10}}},
-    "spotify_previous": {"arguments": {"count": {"type": "integer", "minimum": 1, "maximum": 10}}},
-    "spotify_set_volume": {"arguments": {"percent": {"type": "integer", "minimum": 0, "maximum": 100}}, "required": ["percent"]},
-    "spotify_change_volume": {"arguments": {"delta": {"type": "integer", "minimum": -100, "maximum": 100}}, "required": ["delta"], "prepares": true},
-    "spotify_shuffle": {"arguments": {"on": {"type": "boolean"}}, "required": ["on"]},
-    "spotify_repeat": {"arguments": {"mode": {"type": "string", "enum": ["off", "track", "context"]}}, "required": ["mode"]},
-    "spotify_queue": {"arguments": {"query": {"type": "string", "minLength": 1, "maxLength": 120}, "artist": {"type": "string", "maxLength": 120}, "count": {"type": "integer", "minimum": 1, "maximum": 20}, "random_order": {"type": "boolean"}}, "required": ["query"]},
-    "spotify_like": {"arguments": {}, "prepares": true},
-    "spotify_library": {"arguments": {"change": {"type": "string", "enum": ["unlike"]}}, "required": ["change"], "prepares": true},
-    "spotify_playlists": {"arguments": {}, "reads": true},
-    "spotify_now_playing": {"arguments": {"more": {"type": "boolean"}}, "reads": true}
-  },
   "said": {
     "account": {
       "sign_in": "Sign in to connect Spotify.",

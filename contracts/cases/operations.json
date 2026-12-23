@@ -1,0 +1,157 @@
+{
+  "filled": [
+    {"raw": {"description": "At most {most} of {names}.", "items": "{names}", "maxItems": "{most}"}, "given": {"most": 5, "names": ["a", "it's"]}, "is": {"description": "At most 5 of ['a', \"it's\"].", "items": ["a", "it's"], "maxItems": 5}},
+    {"raw": {"enum": ["", "{*names}", "last"]}, "given": {"names": ["a", "b"]}, "is": {"enum": ["", "a", "b", "last"]}},
+    {"raw": {"description": ["One", {"$when": ["on", "!off"], "$say": " and {n}"}, "."], "last": {"$when": "off", "type": "boolean"}}, "given": {"on": 1, "off": "", "n": 2}, "is": {"description": "One and 2."}},
+    {"raw": {"description": ["One", {"$when": ["on", "!off"], "$say": " and {n}"}, "."], "last": {"$when": "off", "type": "boolean"}}, "given": {"on": true, "off": true, "n": 2}, "is": {"description": "One.", "last": {"type": "boolean"}}},
+    {"raw": {"pattern": "[a-z]{1,24}", "description": "{} {A} {limits.todo.items} of {choices.todo_status}"}, "given": {}, "is": {"pattern": "[a-z]{1,24}", "description": "{} {A} 20 of ['pending', 'in_progress', 'completed']"}},
+    {"raw": {"enum": "{choices.todo_status}", "list": [1, null, {"$when": "!no", "deep": ["{no}"]}]}, "given": {"no": 0}, "is": {"enum": ["pending", "in_progress", "completed"], "list": [1, null, {"deep": [0]}]}}
+  ],
+  "tool": {
+    "description": "d",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 10
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "it's",
+            "b"
+          ]
+        },
+        "code": {
+          "type": "string",
+          "pattern": "[a-f]{2}|x"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 2
+        },
+        "any": {
+          "type": "number"
+        },
+        "on": {
+          "type": "boolean",
+          "default": false
+        },
+        "list": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "properties": {
+              "to": {
+                "type": "string"
+              },
+              "n": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "to"
+            ]
+          }
+        },
+        "words": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "summary": "take {name} {count|some} {gone}",
+    "verbatim": [
+      "text"
+    ],
+    "clamped": [
+      "count",
+      "speed"
+    ],
+    "deepens": true
+  },
+  "checked": [
+    {"args": {}, "refused": "missing argument(s): name"},
+    {"args": [], "refused": "arguments must be a JSON object"},
+    {"args": null, "refused": "arguments must be a JSON object"},
+    {"args": {"name": " Ada "}, "is": {"name": "Ada", "on": false}, "summary": "take Ada some "},
+    {"args": {"name": "a"}, "refused": "name must be at least 2 characters"},
+    {"args": {"name": "  "}, "refused": "name must not be empty"},
+    {"args": {"name": "eleven words"}, "refused": "name is too long: at most 10 characters"},
+    {"args": {"name": 3}, "refused": "name must be a string"},
+    {"args": {"name": "Ada", "kind": "it's"}, "is": {"name": "Ada", "kind": "it's", "on": false}, "summary": "take Ada some "},
+    {"args": {"name": "Ada", "kind": "c"}, "refused": "kind must be one of [\"it's\", 'b']"},
+    {"args": {"name": "Ada", "code": "ab"}, "is": {"name": "Ada", "code": "ab", "on": false}, "summary": "take Ada some "},
+    {"args": {"name": "Ada", "code": "abc"}, "refused": "code must match the pattern [a-f]{2}|x"},
+    {"args": {"name": "Ada", "code": "x\n"}, "is": {"name": "Ada", "code": "x", "on": false}, "summary": "take Ada some "},
+    {"args": {"name": "Ada", "text": " a\n"}, "is": {"name": "Ada", "text": " a\n", "on": false}, "summary": "take Ada some "},
+    {"args": {"name": "Ada", "text": " \n"}, "refused": "text must not be empty"},
+    {"args": {"name": "Ada", "count": 9}, "is": {"name": "Ada", "count": 5, "on": false}, "summary": "take Ada 5 "},
+    {"args": {"name": "Ada", "count": -9}, "is": {"name": "Ada", "count": 1, "on": false}, "summary": "take Ada 1 "},
+    {"args": {"name": "Ada", "count": 2.0}, "is": {"name": "Ada", "count": 2, "on": false}, "summary": "take Ada 2 "},
+    {"args": {"name": "Ada", "count": 2.5}, "refused": "count must be an integer"},
+    {"args": {"name": "Ada", "count": true}, "refused": "count must be an integer"},
+    {"args": {"name": "Ada", "count": "2"}, "refused": "count must be an integer"},
+    {"args": {"name": "Ada", "id": 6}, "refused": "id must be between 1 and 5"},
+    {"args": {"name": "Ada", "id": 1e+300}, "refused": "id must be between 1 and 5"},
+    {"args": {"name": "Ada", "id": 3}, "is": {"name": "Ada", "id": 3, "on": false}, "summary": "take Ada some "},
+    {"args": {"name": "Ada", "speed": 9}, "is": {"name": "Ada", "speed": 2.0, "on": false}, "summary": "take Ada some "},
+    {"args": {"name": "Ada", "speed": 1}, "is": {"name": "Ada", "speed": 1.0, "on": false}, "summary": "take Ada some "},
+    {"args": {"name": "Ada", "speed": "1"}, "refused": "speed must be a number"},
+    {"args": {"name": "Ada", "any": -10000000000.0}, "refused": "any must be between -2147483647 and 2147483647"},
+    {"args": {"name": "Ada", "any": 7}, "is": {"name": "Ada", "any": 7.0, "on": false}, "summary": "take Ada some "},
+    {"args": {"name": "Ada", "on": true}, "is": {"name": "Ada", "on": true}, "summary": "take Ada some "},
+    {"args": {"name": "Ada", "on": 1}, "refused": "on must be true or false"},
+    {"args": {"name": "Ada", "list": []}, "refused": "list needs at least 1 item(s)"},
+    {"args": {"name": "Ada", "list": [{"to": " a ", "n": 2.0}]}, "is": {"name": "Ada", "list": [{"to": "a", "n": 2}], "on": false}, "summary": "take Ada some "},
+    {"args": {"name": "Ada", "list": "[{\"to\": \"a\"}]"}, "is": {"name": "Ada", "list": [{"to": "a"}], "on": false}, "summary": "take Ada some "},
+    {"args": {"name": "Ada", "list": "a"}, "refused": "list must be a list"},
+    {"args": {"name": "Ada", "list": [{"n": 1}]}, "refused": "list[1] is missing to"},
+    {"args": {"name": "Ada", "list": [{"to": "a", "x'y": 1}]}, "refused": "list[1] has an unknown key \"x'y\""},
+    {"args": {"name": "Ada", "list": [1]}, "refused": "list[1] must be an object"},
+    {"args": {"name": "Ada", "list": [{"to": "a"}, {"to": "b"}, {"to": "c"}]}, "refused": "list has too many items"},
+    {"args": {"name": "Ada", "words": ["a", " b "]}, "is": {"name": "Ada", "words": ["a", "b"], "on": false}, "summary": "take Ada some "},
+    {"args": {"name": "Ada", "words": ["a", 2]}, "refused": "words[2] must be a string"},
+    {"args": {"name": "Ada", "words": ["a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a"]}, "refused": "words has too many items"},
+    {"args": {"name": "Ada", "depth": "thorough"}, "is": {"name": "Ada", "on": false}, "summary": "take Ada some "},
+    {"args": {"name": "Ada", "progress": "x"}, "refused": "unknown argument 'progress' (its arguments: 'name', 'kind', 'code', 'text', 'count', 'id', 'speed', 'any', 'on', 'list', 'words')"},
+    {"args": {"name": "Ada", "a b": 1}, "refused": "unknown argument (its arguments: 'name', 'kind', 'code', 'text', 'count', 'id', 'speed', 'any', 'on', 'list', 'words')"},
+    {"args": {"name": "Ada", "tides?k=4711": 1}, "refused": "unknown argument (its arguments: 'name', 'kind', 'code', 'text', 'count', 'id', 'speed', 'any', 'on', 'list', 'words')"},
+    {"args": {"name": "Ada", "part2-of": 1}, "refused": "unknown argument 'part2-of' (its arguments: 'name', 'kind', 'code', 'text', 'count', 'id', 'speed', 'any', 'on', 'list', 'words')"},
+    {"args": {"name": "Ada", "a1b2c3": 1}, "refused": "unknown argument (its arguments: 'name', 'kind', 'code', 'text', 'count', 'id', 'speed', 'any', 'on', 'list', 'words')"},
+    {"args": {"on": null}, "refused": "on must be true or false"}
+  ],
+  "offered": [
+    {"front": "voice", "channel": "voice", "off": [], "has": ["spotify_play", "weather", "pc_volume", "pc_watch", "stay_quiet", "sing", "use_tools", "no_action"], "lacks": ["todo_write", "show_image", "run_command", "site_manage"]},
+    {"front": "ask", "channel": "voice", "off": ["routed", "spotify"], "has": ["weather", "pc_volume", "stay_quiet", "no_action"], "lacks": ["sing", "media_download", "use_tools", "spotify_play"]},
+    {"front": "speech-test", "channel": "voice", "off": [], "has": ["pc_volume", "schedule_add"], "lacks": ["sing", "media_download"]},
+    {"front": "acp", "channel": "chat", "off": ["keeps", "browser"], "has": ["pc_volume", "todo_write", "artifact_create", "run_command", "think_harder"], "lacks": ["sing", "show_image", "image_search", "stop_command", "browser_open", "stay_quiet"]},
+    {"front": "web", "channel": "chat", "off": ["coding_shell", "acts", "pdf"], "has": ["create_document", "site_manage", "run_command", "time_now", "browser_open", "read_file", "artifact_create"], "lacks": ["redact_pdf", "browser_act", "pc_volume", "schedule_add", "sing", "stop_command"]},
+    {"front": null, "channel": "chat", "off": ["listen_to_pc"], "has": ["show_image", "media_download", "todo_write", "sing", "run_command"], "lacks": ["pc_audio_listen", "site_manage", "create_document", "stay_quiet"]}
+  ]
+}
