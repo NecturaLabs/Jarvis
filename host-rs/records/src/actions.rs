@@ -12,11 +12,9 @@ use jarvis_program::{
     log::{Event, Level},
     pyjson::dumps,
 };
-use jarvis_system::alone::hold;
+use jarvis_system::{alone::hold, inside::Inside};
 use rustix::fs::{Mode, OFlags, fchmod};
 use serde_json::{Map, Number, Value, json};
-
-use crate::store::inside::Inside;
 
 const NAME: &str = "actions.json";
 /// How long one waits for another program that has the file.

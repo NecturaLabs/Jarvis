@@ -35,7 +35,7 @@ const LONGEST_KEY: usize = 80;
 const ENGINE: &str = "engine";
 const NO_NAME: &str = jarvis_contracts::AUDIT.at("no_name").words();
 /// The most of a text that is kept of the engine's own events.
-const LONGEST: usize = Json::new(include_str!("../../../../../contracts/gate.json"))
+pub const LONGEST: usize = Json::new(include_str!("../../../../../contracts/gate.json"))
     .at("compared")
     .at("audited")
     .whole();
@@ -281,6 +281,13 @@ impl Kept {
             "outcome": "uncertain",
         });
         self.on(move |records| records.note(object(event))).await;
+    }
+
+    /// Keeps a line about a call that this server did itself.
+    pub async fn noted(&self, op: &str, line: Value) {
+        let mut event = object(line);
+        event.insert("op".to_owned(), op.into());
+        self.on(move |records| records.note(event)).await;
     }
 
     /// Takes a place for an action, or says why there is none.

@@ -1,8 +1,9 @@
 //! The accounts of Jarvis Web: who may enter, their sign-ins and sessions, and what they used.
 //!
 //! The web server and `jarvisctl webchat` work on the same files with this. The Python server and
-//! `jarvisctl` make the tables, from `contracts/accounts.json`. Whoever reads in order to change takes the write lock first (`Db::change`), here
-//! as there, so neither changes a file behind the other's back.
+//! `jarvisctl` make the tables, from `contracts/accounts.json`. Whoever reads in order to change
+//! takes the write lock first (`Db::change`), here as there, so neither changes a file behind the
+//! other's back.
 
 pub mod access;
 pub mod site;
@@ -22,8 +23,6 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use aws_lc_rs::{digest, rand};
-use base64::{Engine as _, prelude::BASE64_URL_SAFE_NO_PAD};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use serde::Deserialize;
 
@@ -258,37 +257,10 @@ pub fn clock() -> f64 {
     since_1970().as_secs_f64()
 }
 
-/// SHA-256 as hex: what is kept of a token, a code or an address.
-pub fn hashed(words: &str) -> String {
-    hex(&sha256(words.as_bytes()))
-}
-
-pub fn sha256(bytes: &[u8]) -> Vec<u8> {
-    digest::digest(&digest::SHA256, bytes).as_ref().to_vec()
-}
-
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// `N` bytes nobody can guess.
-pub fn random<const N: usize>() -> anyhow::Result<[u8; N]> {
-    let mut bytes = [0; N];
-    rand::fill(&mut bytes)?;
-    Ok(bytes)
-}
-
-/// A new secret in 43 letters, digits, dashes and underscores.
-pub fn token() -> anyhow::Result<String> {
-    Ok(base64url(&random::<32>()?))
-}
-
-pub fn base64url(bytes: &[u8]) -> String {
-    BASE64_URL_SAFE_NO_PAD.encode(bytes)
-}
-
 #[cfg(test)]
 mod tests {
+    use jarvis_records::bytes::{base64url, hashed, token};
+
     use super::{trials::Kept, *};
 
     #[test]

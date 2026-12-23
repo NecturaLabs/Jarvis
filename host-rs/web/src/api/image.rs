@@ -11,6 +11,7 @@ use std::{
 use bytes::Bytes;
 use http::StatusCode;
 use jarvis_contracts::{CHOICES, Json, TEXTS};
+use jarvis_pictures::{self as pictures, PICTURE};
 use jarvis_program::log::{Event, Level, Outcome};
 use serde_json::{Map, json};
 use tokio::task::spawn_blocking;
@@ -19,7 +20,6 @@ use super::{Api, Asked, Halt, Said, Turned, room::Place};
 use crate::{
     door::{Call, Wanted},
     link::Question,
-    pictures::{self, PICTURE},
     runs,
     store::usage::Way,
 };

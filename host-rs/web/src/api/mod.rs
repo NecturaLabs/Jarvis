@@ -39,6 +39,7 @@ use std::{
 use bytes::Bytes;
 use http::StatusCode;
 use jarvis_accounts::site::is_closed;
+use jarvis_model::server::Model;
 use jarvis_program::pyjson;
 use serde_json::{Map, Value, json};
 use tokio::{
@@ -521,7 +522,7 @@ pub struct Api {
     policy: String,
     link: Arc<Link>,
     /// Where model calls go. Without it the Python server answers them.
-    model: Option<Arc<gateway::model::Model>>,
+    model: Option<Arc<Model>>,
     look_ups: gateway::research::LookUps,
     /// Spotify for the accounts that link it, when the site offers that.
     music: Option<spotify::Music>,

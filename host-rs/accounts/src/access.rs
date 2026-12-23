@@ -5,10 +5,11 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use jarvis_records::bytes::{hashed, token};
 use rusqlite::{OptionalExtension as _, Transaction, params};
 use serde_json::{Value, json};
 
-use super::{Db, MADE, hashed, limit, now, token};
+use super::{Db, MADE, limit, now};
 use crate::words::{Patterns, TEXTS, lower, strip};
 
 /// A session ends when it is unused for so long.

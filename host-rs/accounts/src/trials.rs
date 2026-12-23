@@ -2,9 +2,10 @@
 
 use std::{path::PathBuf, time::Duration};
 
+use jarvis_records::bytes::token;
 use rusqlite::Connection;
 
-use crate::{Db, token};
+use crate::Db;
 
 /// A file of its own with these tables, deleted at the end.
 pub struct Kept(pub PathBuf);
