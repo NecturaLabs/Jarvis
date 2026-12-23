@@ -112,7 +112,12 @@ impl Commands {
             workspace: boundary.and_then(|boundary| boundary.workspace),
             project,
             settings: values.clone(),
-            whose: session.into(),
+            // One without a name, as no transcripts are kept, is still not another.
+            whose: if session.is_empty() {
+                name::<6>().unwrap_or_default()
+            } else {
+                session.into()
+            },
         }
     }
 

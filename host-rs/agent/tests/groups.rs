@@ -3,7 +3,9 @@
 mod home;
 
 use std::{
+    collections::BTreeSet,
     fs, io,
+    net::{Ipv4Addr, SocketAddr},
     os::unix::process::CommandExt as _,
     process::{Child, Command},
     sync::{Arc, Mutex, atomic::Ordering},
@@ -48,6 +50,12 @@ impl Runner for Stand {
 impl Tools {
     /// Those of coding mode, whose commands end so.
     fn commands(ends: Ends) -> (Self, Arc<Stand>) {
+        let ran = Mutex::default();
+        Self::commands_by(Arc::new(Stand { ends, ran }))
+    }
+
+    /// The same with another who runs them.
+    fn commands_by<T: Runner + 'static>(runs: Arc<T>) -> (Self, Arc<T>) {
         let home = Home::new(
             "[shell]\nenabled = true\n[files]\nwrite_roots = []\n[coding]\nwrite_roots = [\"~/Projects\"]\n",
         );
@@ -55,12 +63,8 @@ impl Tools {
         let settings = home.place.settings().unwrap().values;
         let (front, mode) = (Front::Acp, Mode::Coding);
         let setup = Setup::of(front, mode, false, &settings, &home.place, "1").unwrap();
-        let stand = Arc::new(Stand {
-            ends,
-            ran: Mutex::default(),
-        });
         let wire = Arc::new(Nowhere::default());
-        let mut desk = home.desk_with(wire.clone(), stand.clone());
+        let mut desk = home.desk_with(wire.clone(), runs.clone());
         desk.values = setup.values;
         let tools = setup.tools;
         (
@@ -70,8 +74,17 @@ impl Tools {
                 wire,
                 home,
             },
-            stand,
+            runs,
         )
+    }
+
+    /// A request in the conversation of this name.
+    fn of(&self, conversation: &str) -> Turn<'_> {
+        Turn {
+            home: self,
+            groups: groups::all(&self.desk.values, &self.desk.place, conversation),
+            moment: moment(Request::default()),
+        }
     }
 
     fn facts(&self, tool: &str, args: Value, outside: &[&str]) -> String {
@@ -346,6 +359,52 @@ fn how_a_command_ended_is_told_as_it_was() {
     assert!(stand.ran.lock().unwrap().is_empty());
 }
 
+/// Runs a server that listens until it is stopped.
+struct Serves;
+
+impl Runner for Serves {
+    fn run(&self, _: Job, stop: Stop) -> scope::Later<'_, Result<Ran, Trouble>> {
+        Box::pin(async move {
+            while !stop.is_set() {
+                self.sleep(Duration::from_millis(5)).await;
+            }
+            Err(Trouble::Stopped { ended: true })
+        })
+    }
+
+    fn listeners(&self, _: &str) -> BTreeSet<SocketAddr> {
+        BTreeSet::from([(Ipv4Addr::LOCALHOST, 5173).into()])
+    }
+}
+
+/// Where no transcripts are kept, a conversation has no name to tell its commands by.
+#[test]
+fn a_command_in_the_background_is_stopped_by_its_own_conversation_alone() {
+    let (home, _) = Tools::commands_by(Arc::new(Serves));
+    for (own, other) in [("a", "b"), ("", "")] {
+        let [own, other] = [own, other].map(|name| home.of(name));
+        let starts = json!({"command": "serve", "folder": IN_TEA, "background": true});
+        let started = own.does("run_command", &starts).unwrap();
+        let (_, rest) = started.text.split_once(" as ").unwrap();
+        let stops = json!({"id": rest.split_once(' ').unwrap().0});
+
+        let unknown = other.does("stop_command", &stops).unwrap();
+        assert!(!unknown.is_ok, "{}", unknown.text);
+        assert!(unknown.text.contains("running: none"), "{}", unknown.text);
+        other.with("stop_command", &Args::new(), |group, asked| {
+            group.left(asked.desk);
+        });
+        assert!(own.does("stop_command", &stops).unwrap().is_ok);
+
+        assert!(own.does("run_command", &starts).unwrap().is_ok);
+        own.with("stop_command", &Args::new(), |group, asked| {
+            group.left(asked.desk);
+        });
+        let gone = own.does("stop_command", &json!({"id": "x"})).unwrap();
+        assert!(gone.text.contains("running: none"), "{}", gone.text);
+    }
+}
+
 #[test]
 fn spotify_says_in_its_own_words_why_it_could_not() {
     let home = Tools::new(
@@ -478,6 +537,13 @@ impl<'a> Turn<'a> {
         self.moment.message += 1;
         let args = args.as_object().unwrap();
         self.with(tool, args, |group, asked| group.prepare(asked))
+    }
+
+    /// Makes a call ready and does it.
+    fn does(&self, tool: &str, args: &Value) -> Result<Done, Failed> {
+        let args = args.as_object().unwrap();
+        let bound = self.with(tool, args, |group, asked| group.prepare(asked))?;
+        self.with(tool, &bound, |group, asked| group.run(asked))
     }
 
     /// Lists what has the name. The model reads what `reads` leaves of it.
