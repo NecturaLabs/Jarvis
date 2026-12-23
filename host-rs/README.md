@@ -138,6 +138,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `reports/src/page.rs`, `style.css`, `script.js`, `icons.rs` | The page around the sections. The servers allow the script by its hash. |
 | `reports/src/markdown.rs`, `code.rs`, `chart.rs`, `html.rs` | A section's Markdown, code in colour, charts, and text that cannot become markup |
 | `reports/examples/page.rs` | Writes the page of a JSON file, for looking at a change of the design |
+| `cli-rs/local/src/calc.rs`, `fraction.rs` | The calculator, one for the terminal client, the engine and `calculate` here |
 | `system/src/scope.rs` | A program in a systemd scope: when it may start, its time, its output and its end |
 | `system/src/listen.rs` | Where the programs of a scope listen |
 | `system/src/until.rs` | Until when a call may still change something |
@@ -248,11 +249,13 @@ uv run pytest -p rust_commands_plugin tests/test_pc_shell.py
 uv run pytest -p rust_coding_plugin tests/test_pc_coding_shell.py
 uv run pytest -p rust_memory_plugin tests/test_longterm_ops.py
 uv run pytest tests/test_memory_program.py tests/test_memory_tools_program.py
+uv run pytest -p rust_calc_plugin tests/test_calc.py
+uv run pytest tests/test_rustcalc.py
 uv run python tools/engine_tests.py
 ~~~
 
 The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify,
-the media tools, the file tools, the shell command and the memory tools with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
+the media tools, the file tools, the shell command, the memory tools and the calculator with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
 moments. `test_rustfiles_program.py` stops the program with a write and lets it go on later. `test_memory_tools_program.py` compares both languages for every mix of what is known of a
 request. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
 (`tests/test_spotify_cases.py`), and `contracts/cases/web_*.json` holds what both languages must do with addresses,

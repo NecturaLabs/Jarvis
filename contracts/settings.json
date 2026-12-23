@@ -399,6 +399,7 @@
       "commands": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side runs shell commands."},
       "processes": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side lists the running programs and stops one."},
       "artifacts": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side makes, changes and shows what Jarvis saves as artifacts."},
+      "calculate": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side works out sums."},
       "schedule": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side keeps reminders and scheduled requests and gives out those that are due."},
       "gate": {"type": "choice", "of": ["python", "compare"], "default": "python", "about": "Whether the gate in Rust is asked about each call too; Python decides."},
       "guides": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "Which side reads the guides the model is shown."},

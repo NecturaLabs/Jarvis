@@ -1034,6 +1034,7 @@ dependencies = [
  "anyhow",
  "jarvis-filter",
  "jarvis-gate",
+ "jarvis-local",
  "jarvis-memory",
  "jarvis-program",
  "jarvis-reports",
