@@ -1503,6 +1503,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A text that the speech service refuses is always told with its reason. When more of it was still on its way, it was said
+  that the service had ended.
 - `jarvisctl webchat serve` says which setting is wrong when `config.toml` is refused, or that others can read the file
   with the key of the model server, and ends with 2.
 - One unreadable certificate among those your system trusts no longer keeps Jarvis from making secure connections.

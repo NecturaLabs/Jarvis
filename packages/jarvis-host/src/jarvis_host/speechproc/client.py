@@ -92,6 +92,8 @@ class Request:
     def send(self, values: Mapping[str, object], sound: bytes = b"") -> None:
         """Send one message, or `sound` in as many as it takes.
 
+        A request that the process refused before it went raises what `answer` would.
+
         Raises:
             LostError: the process is gone.
         """
@@ -100,6 +102,10 @@ class Request:
                 part = sound[first : first + wire.MAX_BYTES]
                 self._line.send({"id": self._id, **values}, part)
         except wire.WireError as exc:
+            # It may have refused the request and hung up, and what it said is still to be read.
+            with contextlib.suppress(SpeechProcessError):
+                while not self.over:
+                    self.answer()
             raise LostError(_GONE) from exc
 
     def answer(
@@ -144,12 +150,12 @@ class Request:
 
     def stop(self) -> None:
         """Have the process stop, and wait a moment until it has; else `SpeechProcessError`."""
-        self.send({"cancel": True})
+        ended = (StoppedError, NothingSpokenError, HearingError, SpeechFailedError)
+        with contextlib.suppress(*ended):
+            self.send({"cancel": True})
         ends = time.monotonic() + ENDING_S
         while not self.over:
-            with contextlib.suppress(
-                StoppedError, NothingSpokenError, HearingError, SpeechFailedError
-            ):
+            with contextlib.suppress(*ended):
                 self.answer(longest_s=max(0.0, ends - time.monotonic()))
 
     def leave(self) -> None:
