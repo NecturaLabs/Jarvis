@@ -13,6 +13,7 @@ import re
 import socket
 import sys
 import threading
+import time
 from dataclasses import dataclass, field, fields, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, cast, override
@@ -37,6 +38,7 @@ from jarvis_host.webchat.attachments import UNREAD_PICTURES
 from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.proof import INTERRUPTED, digest
 from jarvis_host.webchat.sandbox import Limits
+from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
@@ -92,6 +94,23 @@ class _Strata(ThreadingHTTPServer):
         self.asked: list[bytes] = []
         self.missing = 0
         self.judges: Callable[[str], dict[str, Any]] | None = None
+        # What the user adds while a question waits for its answer, by the question's number.
+        self.adds: dict[int, str] = {}
+        self.steering = Steering()
+        # The question that is never answered, for the request is stopped then.
+        self.stops_at: int | None = None
+        self.stopped = threading.Event()
+
+    def comes(self, count: int) -> None:
+        """Do what is to happen while the question of this number waits."""
+        if count in self.adds:
+            self.steering.add(self.adds[count])
+            while self.steering.sent < len(self.steering.words):
+                time.sleep(0.01)
+            time.sleep(0.2)  # on its way to the engine
+        if count == self.stops_at:
+            self.stopped.set()
+            time.sleep(1)
 
     @property
     def model(self) -> StrataModel:
@@ -118,6 +137,7 @@ class _Handler(BaseHTTPRequestHandler):
             answer = {**strata.judges(body.decode()), "usage": nothing}
         else:
             strata.asked.append(body)
+            strata.comes(len(strata.asked))
             # A 400 is not asked again, and the test that asks for more than it has fails.
             strata.missing += not strata.answers
             answer = strata.answers.pop(0) if strata.answers else 400
@@ -190,6 +210,8 @@ class Told:
     web_state: str | None = None
     pictures: list[tuple[str, str, bytes]] = field(default_factory=list)
     site_change: object = None
+    # The words that were added and never taken.
+    left: tuple[str, ...] = ()
 
     @property
     def first(self) -> dict[str, Any]:
@@ -301,6 +323,14 @@ def _rows(file: Path) -> list[Any]:
     return [_plain(json.loads(line)) for line in file.read_text(encoding="utf-8").splitlines()]
 
 
+def _checks(folder: Path, *, is_whole: bool) -> dict[str, object]:
+    """What is kept of the checks. Python does not count the question that a stop cut."""
+    checks = {name: _rows(file) for name, file in _files(folder)}
+    if is_whole:
+        return dict(checks)
+    return {name: [{**row, "intent": {}} for row in rows] for name, rows in checks.items()}
+
+
 def _answered(  # ruff: ignore[too-many-positional-parameters] - all that one side needs
     sandbox: EngineSandbox,
     reply: Callable[..., str],
@@ -330,18 +360,26 @@ def _answered(  # ruff: ignore[too-many-positional-parameters] - all that one si
     judges = cast("Callable[[str], dict[str, Any]] | None", given.pop("judges", None))
     with _Strata() as strata, logfiles.request_labels(**LABELS):
         strata.answers, strata.judges = list(answers), judges
+        strata.adds = cast("dict[int, str]", given.pop("adds", {}))
+        stops = given.pop("stops", None)
+        strata.stops_at = stops if isinstance(stops, int) else None
+
+        def is_stopped() -> bool:
+            return strata.stopped.is_set() or (callable(stops) and bool(stops(workspace)))
+
         threading.Thread(target=strata.serve_forever, daemon=True).start()
         try:
             told.ended = reply(
                 sandbox, profile, strata.model, given.pop("history"), given.pop("words"),
-                cancelled=lambda: False, draft=lambda _text: None, web_turn=turn, stats=stats,
-                checkpoint=saves, **given,
+                cancelled=is_stopped, draft=lambda _text: None, web_turn=turn, stats=stats,
+                checkpoint=saves, steering=strata.steering, **given,
             )  # fmt: skip
         except (ModelError, ModelCancelledError, WorkspaceError) as error:
             told.ended = type(error).__name__
         finally:
             strata.shutdown()
-    assert loose or not strata.missing
+    assert loose or stops is not None or not strata.missing
+    told.left = strata.steering.left()
     told.asked = [_plain(body.decode()) for body in strata.asked]
     # How far an answer is depends on the moment it is looked at.
     told.events = [event for event in told.events if not _is_tick(event[1])]
@@ -351,7 +389,7 @@ def _answered(  # ruff: ignore[too-many-positional-parameters] - all that one si
     told.audit = _rows(state / "audit.jsonl")
     for name, file in _files(state / "transcripts"):
         told.transcript[name] = _rows(file) if file.suffix == ".jsonl" else file.read_bytes()
-    told.checks = {name: _rows(file) for name, file in _files(state / "checks")}
+    told.checks = _checks(state / "checks", is_whole=stops is None)
     if (counted := state / "actions.json").exists():
         told.actions = len(json.loads(counted.read_bytes())["taken"])
     told.files = {name: file.read_bytes() for name, file in _files(workspace)}
