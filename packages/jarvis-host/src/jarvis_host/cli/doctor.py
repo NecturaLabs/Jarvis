@@ -61,6 +61,13 @@ if TYPE_CHECKING:
 
 
 AZURE_CHECK_S = 30.0
+CTL = "jarvis-ctl"  # the Rust program behind `jarvisctl`
+_KNOWS: dict[str, Any] = contract.doctor()
+
+
+def _say(name: str, /, **about: object) -> str:
+    said: dict[str, str] = _KNOWS["said"]
+    return said[name].format(**about)
 
 
 def _workspace_check(cfg: config.Config) -> tuple[bool, str, str]:
@@ -70,45 +77,25 @@ def _workspace_check(cfg: config.Config) -> tuple[bool, str, str]:
     if problem:
         return (
             False,
-            f"workspace {folder} {problem}",
-            "fix the folder, or set files.workspace to another one",
+            _say("workspace_wrong", folder=folder, why=problem),
+            _say("workspace_fix"),
         )
     if not folder.is_dir():
-        return True, f"workspace {folder} (made when Jarvis starts)", ""
-    return True, f"workspace {folder}", ""
+        return True, _say("workspace_unmade", folder=folder), ""
+    return True, _say("workspace", folder=folder), ""
 
 
 def _model_files(cfg: config.Config) -> list[tuple[str, Path]]:
     """Return the (role, file) pairs the doctor can check against a known release."""
-    from jarvis_host.audio import (  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
-        BLUETTS_PREFIX,
-        KOKORO_PREFIX,
-        POCKETTTS_PREFIX,
-        voice_files,
-    )
     from jarvis_host.sing.engines import singer_files  # ruff: ignore[import-outside-top-level] - imports jarvis_host.audio, as above
 
     found = [*(("wake", path) for path in wake_files(cfg)), ("vad", cfg.data_dir / VAD_MODEL)]
-    if cfg.audio.synth_voice.startswith(KOKORO_PREFIX):
-        model, voices = voice_files(cfg.data_dir, cfg.audio.synth_voice)
-        found += [("kokoro-model", model), ("kokoro-voices", voices)]
-    elif cfg.audio.synth_voice.startswith(BLUETTS_PREFIX):
-        base = cfg.data_dir / "voices" / "bluetts"
+    engine, named, _ = cfg.audio.synth_voice.partition(":")
+    if named:  # the pinned files of its engine
         found += [
-            ("bluetts-duration", base / "duration_predictor_style.onnx"),
-            ("bluetts-text-encoder", base / "text_encoder.onnx"),
-            ("bluetts-flow", base / "vector_estimator.int8.onnx"),
-            ("bluetts-vocoder", base / "vocoder.onnx"),
-            ("bluetts-renikud", base / "renikud_int8.onnx"),
-        ]
-    elif cfg.audio.synth_voice.startswith(POCKETTTS_PREFIX):
-        base = cfg.data_dir / "voices" / "pockettts"
-        found += [
-            ("pockettts-text-cond", base / "text_conditioner.onnx"),
-            ("pockettts-flow-main", base / "flow_lm_main_int8.onnx"),
-            ("pockettts-flow-net", base / "flow_lm_flow.onnx"),
-            ("pockettts-mimi-decoder", base / "mimi_decoder.onnx"),
-            ("pockettts-mimi-encoder", base / "mimi_encoder.onnx"),
+            (known["role"], cfg.data_dir / known["file"])
+            for known in contract.models()["known"]
+            if known["role"].startswith(f"{engine}-")
         ]
     found += singer_files(cfg)
     if cfg.strata.mode == "local":
@@ -130,15 +117,25 @@ def _release_lines(cfg: config.Config) -> tuple[list[str], list[tuple[bool, str,
             verdict = models.verify(role, path)
         except OSError as exc:
             failures.append(
-                (False, f"read {path} ({exc.strerror or exc})", "check its permissions")
+                (
+                    False,
+                    _say("unread", path=path, why=exc.strerror or exc),
+                    _say("unread_fix"),
+                )
             )
             continue
         known = verdict.known
         if known is None:
-            lines.append(f"note {path.name}: not a known release (sha256 {verdict.digest})")
+            lines.append(_say("unknown_release", name=path.name, digest=verdict.digest))
         else:
-            release = f"{known.project} {known.version} ({known.licence})"
-            lines.append(f"{'ok':4} {path.name}: {release}, sha256 verified")
+            release = _say(
+                "release",
+                name=path.name,
+                project=known.project,
+                version=known.version,
+                licence=known.licence,
+            )
+            lines.append(f"{'ok':4} {release}")
     return lines, failures
 
 
@@ -147,28 +144,26 @@ def _model_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
     try:
         run = services.read_run_config(cfg)
     except services.StrataSetupError as exc:
-        return [(False, f"Strata run config {cfg.strata.run_config}", str(exc))]
+        return [(False, _say("run_config", path=cfg.strata.run_config), str(exc))]
     others = [f for f in services.missing_files(run) if Path(f) != run.model]
     checks = [
-        (run.model.is_file(), f"model {run.model}", "mount its drive"),
+        (run.model.is_file(), _say("model", path=run.model), _say("model_fix")),
         (
             not others,
-            f"files the run config names{': ' + ', '.join(others) + ' missing' if others else ''}",
-            "run `strata launch` for the model again, then jarvisctl setup",
+            _say("named_files_missing", files=", ".join(others)) if others else _say("named_files"),
+            _say("named_files_fix"),
         ),
     ]
     if services.learns_experts(cfg, run):
         learned = services.expert_profile_file(cfg)
         usable = learned.is_file() and learned.stat().st_size > 0
-        checks.append((usable, f"expert profile {learned}", "run jarvisctl setup"))
+        checks.append((usable, _say("expert_profile", path=learned), _say("setup")))
     if (
         cfg.strata.mode == "local"
         and services.fills_the_card(run)
         and not cfg.strata.vram_reserve_mib
     ):
-        checks.append(
-            (False, "VRAM left for games", "set strata.vram_reserve_mib (docs/models.md)")
-        )
+        checks.append((False, _say("vram"), _say("vram_fix")))
     return checks
 
 
@@ -179,14 +174,14 @@ def _coding_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
     try:
         services.strata_profile(modes.effective(cfg, "coding"))
     except config.ConfigError as exc:
-        usable = [(False, "coding mode: a profile the model server can run", str(exc))]
+        usable = [(False, _say("coding_profile"), str(exc))]
     else:
         usable = []
     checks = _model_checks(modes.effective(cfg, "coding"))
-    fixed = "jarvisctl setup --coding-run-config <its strata-<model>.json>"
+    fixed = _say("coding_setup")
     return [
         *(
-            (ok, f"coding mode: {what}", fix.replace("jarvisctl setup", fixed))
+            (ok, _say("coding", what=what), fix.replace("jarvisctl setup", fixed))
             for ok, what, fix in checks
         ),
         *usable,
@@ -200,8 +195,8 @@ def speech_server_check(cfg: config.Config) -> list[tuple[bool, str, str]]:
     server = speech_server(cfg.audio.speech_server)
     if server is None:
         return []
-    fix = "start it there (docs/speech-server.md); until then Jarvis can't turn speech into text"
-    return [(server.answers(), f"speech server {cfg.audio.speech_server}", fix)]
+    what = _say("speech_server", address=cfg.audio.speech_server)
+    return [(server.answers(), what, _say("speech_server_fix"))]
 
 
 def _whisper_model(cfg: config.Config) -> list[tuple[bool, str, str]]:
@@ -218,18 +213,18 @@ def _whisper_model(cfg: config.Config) -> list[tuple[bool, str, str]]:
         return []
     name = audio.transcribe_model
     if audio_module.model_in_settings(audio.transcribe_engine, name):
-        fix = "download it, or point audio.transcribe_model at the model file"
-        return [(Path(name).is_file(), f"speech model {name}", fix)]
+        fix = _say("speech_model_fix")
+        return [(Path(name).is_file(), _say("speech_model", name=name), fix)]
     if audio.transcribe_engine not in {"", "whisper"} or not name:
         return []
-    fix = "download it with `voxtype setup model`"
+    fix = _say("speech_model_voxtype")
     installed = None if name.startswith("/") else audio_module.installed_models("whisper")
     if installed is not None:
         found = name in installed
-        said = "installed" if found else "not installed"
-        return [(found, f"speech model {name} (Voxtype reports it {said})", fix)]
+        said = "speech_model_installed" if found else "speech_model_missing"
+        return [(found, _say(said, name=name), fix)]
     model = speech_model_file(audio)
-    return [(model is not None and model.is_file(), f"speech model {model}", fix)]
+    return [(model is not None and model.is_file(), _say("speech_model", name=model), fix)]
 
 
 def _model_url(cfg: config.Config) -> list[tuple[bool, str, str]]:
@@ -244,8 +239,8 @@ def _model_url(cfg: config.Config) -> list[tuple[bool, str, str]]:
     return [
         (
             False,
-            f"model.base_url {url} is not on Strata's port {cfg.strata.port}",
-            "remove model.base_url from the config, or set it to Strata's port",
+            _say("model_address", address=url, port=cfg.strata.port),
+            _say("model_address_fix"),
         )
     ]
 
@@ -281,48 +276,39 @@ def _spotify_scope_notes(cfg: config.Config) -> list[str]:
     missing = sorted(set(scopes(playlist_changes=cfg.spotify.playlist_changes)) - granted)
     if not missing:
         return []
-    note = (
-        f"note Spotify login lacks {', '.join(missing)}: run `jarvisctl spotify-login` once to "
-        "allow what needs them"
-    )
-    return [note]
+    return [_say("spotify_lacks", scopes=", ".join(missing))]
 
 
 def _tool_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], list[str]]:
     """Return the checks for the programs Jarvis runs, and notes for the optional ones."""
-    needed = ["pw-record", "pw-play", "wpctl", "voxtype"]
+    needed: list[str] = list(_KNOWS["tools"])
     if cfg.audio.listen_to_pc or not cfg.audio.follow_up_over_audio:
-        needed.append(
-            "pw-dump"
-        )  # who is playing: PC audio's source, and follow-ups shut over audio
-    checks = [(shutil.which(t) is not None, f"tool {t}", f"install {t}") for t in needed]
-    notes: list[str] = []
-    if not shutil.which("playerctl"):
-        notes.append(
-            "note tool playerctl missing: other media players can't be paused or skipped "
-            "(`pacman -S playerctl`)"
-        )
-    for tool, package, said in (
-        ("grim", "grim", "screenshots can't be taken"),
-        ("wl-copy", "wl-clipboard", "screenshots can't be copied to the clipboard"),
-    ):
-        if not shutil.which(tool):
-            notes.append(f"note tool {tool} missing: {said} (`pacman -S {package}`)")
+        # Who is playing: PC audio's source, and follow-ups shut over audio.
+        needed.append(_KNOWS["graph_tool"])
+    checks = [
+        (shutil.which(t) is not None, _say("tool", tool=t), _say("tool_fix", tool=t))
+        for t in needed
+    ]
+    notes = [
+        _say("tool_missing", **optional)
+        for optional in _KNOWS["optional_tools"]
+        if not shutil.which(optional["tool"])
+    ]
     if cfg.chat.browser or cfg.agent.browser:  # the headless browser is part of Jarvis
         program = shutil.which(browser.PROGRAM) is not None
         checks.append(
             (
                 program,
-                f"tool {browser.PROGRAM}",
-                "install it as the README's Set up says (install.sh)",
+                _say("tool", tool=browser.PROGRAM),
+                _say("browser_fix"),
             )
         )
         if program:
             checks.append(
                 (
                     browser.chrome_found(Path.home()),
-                    f"Chrome for {browser.PROGRAM}",
-                    f"run `{browser.PROGRAM} install` (it downloads one into your home folder)",
+                    _say("chrome", program=browser.PROGRAM),
+                    _say("chrome_fix", program=browser.PROGRAM),
                 )
             )
     return checks, notes
@@ -368,13 +354,10 @@ def _ram_report(
     )
     if not verdict.known:
         return [], []
-    what = f"memory for the model ({verdict.summary})"
     if essential and verdict.short:
-        return [], [
-            f"note {what}: close a game or other heavy program, or set strata.allow_low_ram"
-        ]
-    fix = "close a game or other heavy program, or set strata.allow_low_ram = true"
-    return [(not verdict.short, what, fix)], []
+        return [], [_say("memory_note", figures=verdict.summary)]
+    what = _say("memory", figures=verdict.summary)
+    return [(not verdict.short, what, _say("memory_fix"))], []
 
 
 def _memlock_notes(cfg: config.Config) -> list[str]:
@@ -382,17 +365,15 @@ def _memlock_notes(cfg: config.Config) -> list[str]:
     limit = _user_memlock_limit()
     if limit in {"", "infinity"}:
         return []
-    for each, where in ((cfg, ""), (modes.effective(cfg, "coding"), " in coding mode")):
+    for each, where in (
+        (cfg, ""),
+        (modes.effective(cfg, "coding"), _say("in_coding")),
+    ):
         if not each.strata.keep_in_ram:
             continue
         if limit.isdigit() and int(limit) >= _model_bytes(each):
             continue  # the whole model fits under the limit
-        note = (
-            f"note the model can't be locked in RAM{where}: your user services may lock {limit} "
-            "bytes at most (it still stays out of swap); see "
-            "docs/configuration.md#keeping-the-model-in-ram to raise it"
-        )
-        return [note]
+        return [_say("not_locked", where=where, limit=limit)]
     return []
 
 
@@ -400,27 +381,26 @@ def _cache_note(cfg: config.Config) -> str:
     """Say how much RAM, how many slots and which prompts Strata may park between requests."""
     s = cfg.strata
     budget = (
-        f"{s.conversation_cache_mib} MiB (strata.conversation_cache_mib)"
+        _say("cache_size", mib=s.conversation_cache_mib)
         if s.conversation_cache_mib
-        else "the run config's or Strata's own budget (strata.conversation_cache_mib = 0)"
+        else _say("cache_size_own")
     )
     slots = (
-        f"{s.conversation_cache_slots} slots (strata.conversation_cache_slots)"
+        _say("cache_slots", slots=s.conversation_cache_slots)
         if s.conversation_cache_slots
-        else "Strata's own slots"
+        else _say("cache_slots_own")
     )
     shortest = (
-        f", prompts of {s.conversation_cache_min_tokens}+ tokens "
-        "(strata.conversation_cache_min_tokens)"
+        _say("cache_shortest", tokens=s.conversation_cache_min_tokens)
         if s.conversation_cache_min_tokens
         else ""
     )
-    return f"note conversation cache: {budget}, {slots}{shortest}"
+    return _say("cache", budget=budget, slots=slots, shortest=shortest)
 
 
 # Strata 0.2.22 (Control 0.1.69) samples a request that names no sampling as its model card says,
 # also on an engine that drafts with MTP (its #7070); 0.2.20 and 0.2.21 decoded it greedily.
-_CONTROL_SAMPLES_MTP = (0, 1, 69)
+_CONTROL_SAMPLES_MTP = services.version_key(_KNOWS["samples_with_mtp"])
 
 
 def _greedy_notes(cfg: config.Config) -> list[str]:
@@ -457,12 +437,7 @@ def _greedy_notes(cfg: config.Config) -> list[str]:
             continue  # the run config's own check says what is wrong with it
         if "--mtp" not in run.args or run.data.get("sampling"):
             continue
-        name = "the normal mode" if mode == "normal" else "coding mode"
-        notes.append(
-            f"warning: {name} is decoded greedily: its run config {run.path} drafts with MTP and "
-            f'{key} is "model", so Strata uses none of the model card\'s sampling; set {key} to '
-            "the temperature the model's card gives (or a `sampling` block in the run config)"
-        )
+        notes.append(_say("greedy", mode=_say(f"{mode}_mode"), path=run.path, key=key))
     return notes
 
 
@@ -476,12 +451,8 @@ def effort_notes(cfg: config.Config) -> list[str]:
         routing = services.routing_of(modes.effective(cfg, mode))
         if routing == efforts.CLASSIC:
             continue
-        sent = list(routing.table().values())
-        where = "the normal mode" if mode == "normal" else "coding mode"
-        notes.append(
-            f"thinking efforts: the model of {where} takes {', '.join(routing.words)}; "
-            f"Jarvis's low, medium and high run as its {sent[0]}, {sent[1]} and {sent[2]}"
-        )
+        words = ", ".join(routing.words)
+        notes.append(_say("efforts", mode=_say(f"{mode}_mode"), words=words, **routing.table()))
     return notes
 
 
@@ -493,14 +464,14 @@ def speech_process_checks(cfg: config.Config, *, no_service: bool) -> list[tuple
     if not cfg.audio.speech_process:
         return []
     unit = services.unit_dir() / SPEECH_UNIT
-    checks = [(unit.is_file(), f"speech unit {unit}", "run jarvisctl setup")]
+    checks = [(unit.is_file(), _say("speech_unit", path=unit), _say("setup"))]
     if not no_service and unit_state(JARVIS_UNIT) == "active":
         from jarvis_host.speechproc.client import SpeechClient  # ruff: ignore[import-outside-top-level] - only when it is used
 
         client = SpeechClient(cfg, "tool")
         with contextlib.closing(client):
-            fix = f"systemctl --user restart {SPEECH_UNIT}, then jarvisctl logs"
-            checks.append((client.ready(), "speech process", fix))
+            fix = _say("speech_process_fix", unit=SPEECH_UNIT)
+            checks.append((client.ready(), _say("speech_process"), fix))
     return checks
 
 
@@ -512,13 +483,13 @@ def essential_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], l
 
     config_check = (
         paths.config_file().is_file(),
-        f"config {paths.config_file()}",
-        "run jarvisctl setup",
+        _say("config", path=paths.config_file()),
+        _say("setup"),
     )
-    key_check = (_has_key(cfg), "Strata API key", _setup_fix(cfg))
+    key_check = (_has_key(cfg), _say("key"), _setup_fix(cfg))
     if cfg.strata.mode == "backend":  # only the model service lives here: check just that
         unit = services.unit_dir() / STRATA_UNIT
-        unit_check = (unit.is_file(), f"backend unit {unit}", "run jarvisctl setup --backend")
+        unit_check = (unit.is_file(), _say("backend_unit", path=unit), _say("setup_backend"))
         return [config_check, key_check, unit_check, *_model_checks(cfg)], []
     wake_checks, wake_notes = _wake_checks(cfg)
     tool_checks, tool_notes = _tool_checks(cfg)
@@ -537,7 +508,7 @@ def essential_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], l
         config_check,
         key_check,
         *wake_checks,
-        *((f.is_file(), f"file {f}", FETCH_MODELS) for f in files),
+        *((f.is_file(), _say("file", path=f), FETCH_MODELS) for f in files),
         *rvc_checks(cfg.audio),
         *_whisper_model(cfg),
         *(_model_url(cfg) if local else []),
@@ -560,11 +531,7 @@ def _has_key(cfg: config.Config) -> bool:
 
 
 def _setup_fix(cfg: config.Config) -> str:
-    return {
-        "local": "run jarvisctl setup",
-        "remote": "run jarvisctl setup --remote <url>",
-        "backend": "run jarvisctl setup --backend",
-    }[cfg.strata.mode]
+    return _say("setup" if cfg.strata.mode == "local" else f"setup_{cfg.strata.mode}")
 
 
 def strata_status(cfg: config.Config) -> str | None:
@@ -587,21 +554,24 @@ def _split_model_check(cfg: config.Config) -> tuple[bool, str, str]:
     return (
         probe.reachable and probe.state != "failed",
         probe.report(services.model_name(cfg), "Strata backend"),
-        "check the key, then run jarvisctl start on the backend",
+        _say("backend_fix"),
     )
+
+
+def far_server_check(cfg: config.Config, *, wait: bool) -> tuple[bool, str, str]:
+    """`_split_model_check`, after the server had time to start when it should `wait`."""
+    if wait:
+        update.wait_for(lambda: strata_status(cfg))
+    return _split_model_check(cfg)
 
 
 def _remote_fix(cfg: config.Config) -> str:
     """Say what to try when the remote model server does not answer."""
-    fix = "check the backend, tunnel or TLS settings and the key from jarvisctl setup --remote"
+    fix = _say("remote_fix")
     parts = urlsplit(cfg.strata.url)
     if parts.hostname not in {"127.0.0.1", "localhost", "::1"}:
         return fix
-    return (
-        f"{fix}. An SSH tunnel ends at a reboot or logout; start it again with `ssh -fNT -o "
-        f"ExitOnForwardFailure=yes -L 127.0.0.1:{parts.port or 80}:<backend listen address>:"
-        "<backend port> -- <ssh-target>` (jarvisctl setup --backend on the backend prints it)"
-    )
+    return _say("tunnel_fix", fix=fix, port=parts.port or 80)
 
 
 def print_checks(checks: Sequence[tuple[bool, str, str]]) -> int:
@@ -642,20 +612,9 @@ def _t3_notes(cfg: config.Config) -> list[str]:
     notes: list[str] = []
     if has_home:
         program = shutil.which("jarvisctl") or "jarvisctl"
-        where = "Settings, Providers, Add provider"
-        head = (
-            "note T3 Code is set up here: to talk to Jarvis in it, add a Local ACP command"
-            f" ({where})"
-        )
-        notes.append(
-            f"{head} with the executable {program} and the argument acp; "
-            "it lists the normal and coding modes as models"
-        )
+        notes.append(_say("t3_here", program=program))
     elif not t3push.installed(cfg.acp.t3_command) and not missing:
-        notes.append(
-            "note T3 Code is not installed here: it lets you type to Jarvis from T3 Code, in its "
-            "normal and coding modes, from another device too (https://github.com/pingdotgg/t3code)"
-        )
+        notes.append(_say("t3_missing"))
     if missing:
         notes.append(f"note {missing}")
     if cfg.acp.push_to_t3 and has_home and (problem := pusher.provider_problem()):
@@ -667,23 +626,16 @@ def persona_notes(persona: config.PersonaConfig) -> list[str]:
     """Notes on `[persona]`: an old `tone`, still read as one more trait (ADR 0034)."""
     if not persona.tone:
         return []
-    note = (
-        "note [persona] tone is the old setting: it is read as one more trait for now; move it "
-        "into traits in your config"
-    )
-    return [note]
+    return [_say("tone")]
 
 
 def _remote_notes(cfg: config.Config, *, no_service: bool) -> list[str]:
     """Notes for a client whose model runs on another machine."""
     notes: list[str] = []
     if cfg.strata.plain_lan():
-        notes.append("warning: unencrypted HTTP sends the model's key and requests in cleartext")
+        notes.append(_say("in_clear"))
     if not no_service and unit_state(STRATA_UNIT) in {"active", "activating"}:
-        notes.append(
-            f"note {STRATA_UNIT} still runs on this PC and holds RAM and VRAM this remote client "
-            f"does not use; free them with: systemctl --user disable --now {STRATA_UNIT}"
-        )
+        notes.append(_say("server_left", unit=STRATA_UNIT))
     return notes
 
 
@@ -711,12 +663,8 @@ def _migration_notes() -> list[str]:
         return []
     kept = config.backup_file(paths.config_file(), done.found)
     return [
-        (
-            f"note config file is at schema {done.found}, this release reads "
-            f"{config.SCHEMA_VERSION}: jarvisctl update or the next settings save writes it "
-            f"(the old file is kept as {kept})"
-        ),
-        *(f"note config migration: {note}" for note in done.notes),
+        _say("schema", found=done.found, newest=config.SCHEMA_VERSION, kept=kept),
+        *(_say("migration", note=note) for note in done.notes),
     ]
 
 
@@ -731,6 +679,19 @@ def _update_notes(cfg: config.Config) -> list[str]:
 type _Checks = tuple[list[tuple[bool, str, str]], list[str]]  # what is checked, and what to note
 
 
+def own_program_check() -> _Checks:
+    """Say whether `jarvisctl` starts the Rust program behind it, and why it never does."""
+    environment = Path(sys.prefix).resolve()
+    path = environment.parent / "host-rs" / "target" / "release" / CTL
+    what = _say("program_ctl")
+    if path.exists():
+        why, fix = hostprogram.never_started(environment)
+        if why:
+            return [(False, _say("program_wrong", what=what, why=why), fix)], []
+    protocol: int = _KNOWS["programs"][CTL]
+    return _program_check(what, path, hostprogram.problem(path, CTL, protocol))
+
+
 def web_program_check(cfg: config.Config) -> _Checks:
     """Say whether the program that is to hold Jarvis Web's address can (ADR 0070), if one is."""
     if cfg.webchat.server != "rust":
@@ -738,7 +699,7 @@ def web_program_check(cfg: config.Config) -> _Checks:
     from jarvis_host.webchat import front  # ruff: ignore[import-outside-top-level] - loads the web server, which no other check needs
 
     path = front.program(cfg.webchat)
-    return _program_check("Jarvis Web's Rust program", path, front.problem(path))
+    return _program_check(_say("program_web"), path, front.problem(path))
 
 
 def engine_program_check(cfg: config.Config) -> _Checks:
@@ -747,7 +708,7 @@ def engine_program_check(cfg: config.Config) -> _Checks:
 
     path = enginelink.program(cfg.webchat.engine_program)
     why = enginelink.problem(path)
-    return _program_check("the Rust engine for Jarvis Web", path, why, needed=True)
+    return _program_check(_say("program_web_engine"), path, why, needed=True)
 
 
 def agent_program_check(cfg: config.Config) -> _Checks:
@@ -759,31 +720,17 @@ def agent_program_check(cfg: config.Config) -> _Checks:
 
     path = enginelink.program(cfg.agent.engine_program)
     why = enginelink.problem(path)
-    return _program_check("the Rust engine for your requests", path, why, needed=True)
+    return _program_check(_say("program_engine"), path, why, needed=True)
 
 
 def tools_program_check(cfg: config.Config) -> _Checks:
     """Say whether the program that is to run some of the tools can (ADR 0072), if one is."""
-    chosen = {
-        "web tools": cfg.tools.web,
-        "Spotify": cfg.tools.spotify,
-        "videos": cfg.tools.media,
-        "files": cfg.tools.pc,
-        "windows and programs": cfg.tools.desktop,
-        "long-term memory": cfg.tools.memory,
-        "commands": cfg.tools.commands,
-        "processes": cfg.tools.processes,
-        "artifacts": cfg.tools.artifacts,
-        "sums": cfg.tools.calculate,
-        "reminders": cfg.tools.schedule,
-        "guides": cfg.tools.guides,
-    }
-    which = [name for name, side in chosen.items() if side == "rust"]
+    which = [name for key, name in _KNOWS["tools_of"] if getattr(cfg.tools, key) == "rust"]
     if not which:
         return [], []
     path = toolprogram.chosen(cfg.tools)
     names = " and ".join(filter(None, (", ".join(which[:-1]), which[-1])))
-    what = f"the Rust program for {names}"
+    what = _say("program_tools", names=names)
     return _program_check(what, path, toolprogram.problem(path))
 
 
@@ -791,12 +738,9 @@ def web_filter_notes(cfg: config.Config) -> list[str]:
     """Say which web filter is off, and when none can judge (ADR 0079)."""
     from jarvis_host.webchat import filterswitch  # ruff: ignore[import-outside-top-level] - as above
 
-    notes = [
-        f"note the web filter {name} is off: jarvisctl webchat filter {name} on turns it on"
-        for name in filterswitch.off()
-    ]
+    notes = [_say("filter_off", name=name) for name in filterswitch.off()]
     if why := toolprogram.problem(toolprogram.chosen(cfg.tools)):
-        notes.append(f"note the web filters: {why}, so only owners have the web in Jarvis Web")
+        notes.append(_say("filter_none", why=why))
     return notes
 
 
@@ -806,20 +750,16 @@ def _program_check(what: str, path: Path, why: str, *, needed: bool = False) -> 
     One that is `needed` has nothing in its place, so it fails without the program as well.
     """
     if not needed and not path.exists():
-        return [], [f"note {what}: {why}, so Python does this"]
+        return [], [_say("program_absent", what=what, why=why)]
     if not why:
         return [(True, what, "")], []
     checkouts = hostprogram.checkouts_of(path)
     folder = (*checkouts, hostprogram.CHECKOUT)[0] / "host-rs"
-    fix = (
-        "run jarvisctl update --apply. To build it yourself, "
-        f"run cargo build --release --locked --manifest-path {folder / 'Cargo.toml'} "
-        f"--target-dir {folder / 'target'}"
-    )
+    fix = _say("program_fix", manifest=folder / "Cargo.toml", target=folder / "target")
     if not checkouts:
-        fix += f" and put the new program at {path}"
-    then = "so Jarvis answers none of them" if needed else "so Python does this"
-    return [(False, f"{what}: {why}, {then}", fix)], []
+        fix = _say("program_fix_place", fix=fix, path=path)
+    said = "program_needed" if needed else "program_wrong"
+    return [(False, _say(said, what=what, why=why), fix)], []
 
 
 def doctor_report(args: argparse.Namespace) -> DoctorReport:
@@ -828,6 +768,7 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     checks, notes = essential_checks(cfg)
     checks.append(privacy.doctor_check())
     programs = (
+        own_program_check(),
         agent_program_check(cfg),
         web_program_check(cfg),
         engine_program_check(cfg),
@@ -848,26 +789,22 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     if cfg.spotify.client_id:
         login = spotify_login(cfg)
         if not login[0] and args.essential:
-            notes.append(f"note {login[1]}: {login[2]}")
+            notes.append(_say("spotify_note", what=login[1], fix=login[2]))
         else:
             checks.append(login)
         notes.extend(_spotify_scope_notes(cfg))
     else:
-        notes.append(
-            "note Spotify is off; set a client ID and run jarvisctl spotify-login to connect it"
-        )
+        notes.append(_say("spotify_off"))
     if not args.no_service:
         if cfg.strata.mode == "remote":
-            if args.wait:
-                update.wait_for(lambda: strata_status(cfg))
-            checks.append(_split_model_check(cfg))
+            checks.append(far_server_check(cfg, wait=args.wait))
         else:
             state = update.wait_for(lambda: strata_status(cfg)) if args.wait else strata_status(cfg)
             checks.append(
                 (
                     state is not None and state != "failed",
-                    f"Strata server ({state or 'unreachable'})",
-                    "jarvisctl start (it clears a start limit first)",
+                    _say("server", state=state or _say("server_gone")),
+                    _say("server_fix"),
                 )
             )
     # Gigabytes read and a look online: too much for a check that runs every minute.
@@ -905,9 +842,7 @@ def _backend_report(
 ) -> DoctorReport:
     """The doctor on a backend-only machine: its unit, key, model files, server and update."""
     if not no_service:
-        if wait:
-            update.wait_for(lambda: strata_status(cfg))
-        checks.append(_split_model_check(cfg))
+        checks.append(far_server_check(cfg, wait=wait))
     notes = [PLAIN_BACKEND] if cfg.strata.serves_beyond_loopback() else []
     ram_checks, ram_notes = _ram_report(cfg, essential=False)
     # `jarvisctl update --apply` updates it
@@ -929,7 +864,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return int(bool(report.failed))
 
 
-FETCH_MODELS = "uv run tools/get_models.py (or see docs/models.md)"  # the fix for a missing model
+FETCH_MODELS = _say("fetch_models")  # the fix for a missing model
 
 
 def launch_for_update(  # ruff: ignore[too-many-parameters] - the launcher's own keyword options
@@ -1100,24 +1035,20 @@ def _wake_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], list[
     names = ", ".join(path.stem for path in found)
     check = (
         bool(found),
-        f"wake word files ({names})" if found else f"wake word files: none found in {folder}",
+        _say("wake", names=names) if found else _say("wake_none", folder=folder),
         FETCH_MODELS,
     )
     checks: list[tuple[bool, str, str]] = [check]
     if found:
         checks.extend(
-            (False, f"wake word {path.stem} does not load: {reason}", "see docs/models.md")
+            (False, _say("wake_broken", name=path.stem, why=reason), _say("wake_broken_fix"))
             for path, reason in wake_load_errors(found).items()
         )
     notes = [
-        f"note: wake word {path.stem} is on but has no file {path}; train it (docs/models.md) "
-        "or drop it with `jarvisctl wake --words`"
-        for path in files
-        if path not in found
+        _say("wake_untrained", name=path.stem, path=path) for path in files if path not in found
     ]
     notes.extend(
-        f"note: wake_thresholds names {name}, which is not in wake_words, so it does nothing; "
-        "check the spelling or turn it on with `jarvisctl wake --words`"
+        _say("wake_threshold", name=name)
         for name in cfg.audio.wake_thresholds
         if name not in cfg.audio.wake_words
     )
@@ -1141,16 +1072,16 @@ def _source_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
         return [
             (
                 False,
-                f"audio.source {source} not checked: PipeWire's graph (pw-dump) could not be read",
-                "check that PipeWire runs: `systemctl --user status pipewire`",
+                _say("source_unknown", source=source),
+                _say("source_unknown_fix"),
             )
         ]
     found = source_found(graph, source)
     return [
         (
             found,
-            f"audio.source {source}" + ("" if found else " matches no microphone in pw-dump"),
-            "list microphones with `pw-dump | grep node.name`, or clear audio.source",
+            _say("source" if found else "source_missing", source=source),
+            _say("source_fix"),
         )
     ]
 
@@ -1166,8 +1097,7 @@ def _lock_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
         return []
     state = lock_state()
     shown = "unknown" if state is None else ("locked" if state else "unlocked")
-    fix = "run Jarvis in the Omarchy session, or turn audio.listen_when_locked on"
-    return [(state is not None, f"lock screen state ({shown})", fix)]
+    return [(state is not None, _say("lock", state=shown), _say("lock_fix"))]
 
 
 def _azure_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
@@ -1184,13 +1114,13 @@ def _azure_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
     checks = [
         (
             have_model,
-            f"Azure keyword model {cfg.audio.azure_keyword_model or '(not set)'}",
-            "jarvisctl wake azure --model <file>.table",
+            _say("azure_model", model=cfg.audio.azure_keyword_model or _say("azure_unset")),
+            _say("azure_model_fix"),
         ),
         (
             python.is_file(),
-            f"Azure wake Python {python}",
-            "create it as docs/configuration.md says (Azure wake word)",
+            _say("azure_python", path=python),
+            _say("azure_python_fix"),
         ),
     ]
     if not (have_model and python.is_file()):
@@ -1211,12 +1141,8 @@ def _azure_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
     checks.append(
         (
             not reason,
-            "the Azure model loads in its helper, with no network"
-            + (f" ({reason[:160]})" if reason else ""),
-            (
-                "a namespace needs user.max_user_namespaces above 0; a rejected model needs "
-                "a fresh download from Speech Studio"
-            ),
+            _say("azure_loads", why=f" ({reason[:160]})" if reason else ""),
+            _say("azure_loads_fix"),
         )
     )
     return checks

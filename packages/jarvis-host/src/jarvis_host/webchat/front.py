@@ -78,8 +78,8 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/web/src/link.rs.
-PROTOCOL: Final = 13
 NAME: Final = "jarvis-web"
+PROTOCOL: Final[int] = contract.doctor()["programs"][NAME]
 BUILT = hostprogram.BUILT / NAME
 REQUEST: Final = b"request"  # what comes with the socket of one
 LARGEST_QUESTION: Final = 64 * 1024
