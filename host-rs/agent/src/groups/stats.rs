@@ -1,6 +1,6 @@
 //! `pc_stats` (`pc/ruststats.py`): the figures of the PC, which the toolbox reads and words.
 
-use std::{env, sync::Arc, time::Duration, time::UNIX_EPOCH};
+use std::{env, time::Duration, time::UNIX_EPOCH};
 
 use rustix::{
     param::{clock_ticks_per_second, page_size},
@@ -8,8 +8,7 @@ use rustix::{
 };
 use serde_json::{Value, json};
 
-use super::Nobody;
-use crate::tool::{Asked, Desk, Done, Failed, Group, How};
+use crate::tool::{Asked, Desk, Done, Failed, Group, How, Nobody};
 
 const NAME: &str = "pc_stats";
 /// The toolbox keeps nothing between two of these calls.
@@ -33,7 +32,7 @@ impl Group for Stats {
         setting["threads"] = desk.place.processors.into();
         setting["unit"] = desk.values["weather"]["temperature_unit"].clone();
         let args = Value::Object(asked.args.clone());
-        let said = desk.ask(NAME, args, setting, WITHIN, (SESSION, Arc::new(Nobody)));
+        let said = desk.ask(NAME, args, setting, WITHIN, SESSION, Nobody);
         let done = &said.read(MISSING)?["done"];
         let (Some(text), Some(spoken), Some(written), Some(outside)) = (
             done["text"].as_str(),

@@ -6,6 +6,7 @@
 //! `jarvis-gate` did before, by what [`Group::facts`] says of the call.
 
 use std::{
+    path::Path,
     sync::{Arc, LazyLock},
     time::Duration,
 };
@@ -15,7 +16,10 @@ use jarvis_operations::Operation;
 use jarvis_program::words::line;
 use jarvis_services::Place;
 use jarvis_system::scope::Stop;
-use jarvis_toolbox::{Call, Caller, Toolbox};
+use jarvis_toolbox::{Call, Toolbox, lookups};
+use jarvis_tools_media::Piece;
+use jarvis_tools_spotify::Memory;
+use jarvis_tools_web::{page, wire::Later};
 use serde_json::{Map, Value};
 
 /// Jarvis's own words, not text from outside.
@@ -248,6 +252,102 @@ fn uncertain(tool: &Operation, args: &Args, origin: &str) -> Done {
     }
 }
 
+/// Answers what a call asks back while it runs. Left out is refused, or has no answer.
+pub trait Answers: Send + Sync {
+    /// Whether an address that others gave may be opened.
+    fn may_open<'a>(&'a self, _address: &'a str) -> Later<'a, bool> {
+        Box::pin(async { false })
+    }
+
+    /// A download began: what is said of it, and the note to the model.
+    fn started(&self, _text: &str, _note: &str) {}
+
+    /// The words in a piece of sound.
+    fn hear<'a>(&'a self, _piece: Piece<'a>) -> Later<'a, Option<String>> {
+        Box::pin(async { None })
+    }
+
+    /// Shows the model a picture of a video.
+    fn show<'a>(&'a self, _name: &'a str, _file: &'a Path) -> Later<'a, bool> {
+        Box::pin(async { false })
+    }
+
+    /// How names sound, to compare them with what was heard.
+    fn sounds(&self, names: Vec<String>) -> Later<'_, Vec<Option<String>>> {
+        Box::pin(async move { vec![None; names.len()] })
+    }
+
+    /// What holds later requests to Spotify back.
+    fn keep(&self, _memory: &Memory) -> Later<'_, ()> {
+        Box::pin(async {})
+    }
+
+    /// Whether a renewed login may be saved.
+    fn may_save(&self) -> Later<'_, bool> {
+        Box::pin(async { false })
+    }
+
+    /// What a look-up asks, as `jarvis_toolbox::lookups` names it. Null is no answer.
+    fn look_up<'a>(&'a self, _about: &'a str, _asked: Value) -> Later<'a, Value> {
+        Box::pin(async { Value::Null })
+    }
+
+    /// What a look-up tells.
+    fn tell(&self, _said: Value) {}
+}
+
+/// Has no answer to anything.
+pub struct Nobody;
+
+impl Answers for Nobody {}
+
+/// Hands what the toolbox asks to [`Answers`].
+struct Back<T>(T);
+
+impl<T: Answers> page::Gate for Back<T> {
+    fn may_open<'a>(&'a self, address: &'a str) -> Later<'a, bool> {
+        self.0.may_open(address)
+    }
+}
+
+impl<T: Answers> jarvis_tools_media::Caller for Back<T> {
+    fn started(&self, text: &str, note: &str) {
+        self.0.started(text, note);
+    }
+
+    fn hear<'a>(&'a self, piece: Piece<'a>) -> Later<'a, Option<String>> {
+        self.0.hear(piece)
+    }
+
+    fn show<'a>(&'a self, name: &'a str, file: &'a Path) -> Later<'a, bool> {
+        self.0.show(name, file)
+    }
+}
+
+impl<T: Answers> jarvis_tools_spotify::Caller for Back<T> {
+    fn sounds(&self, names: Vec<String>) -> Later<'_, Vec<Option<String>>> {
+        self.0.sounds(names)
+    }
+
+    fn keep(&self, memory: &Memory) -> Later<'_, ()> {
+        self.0.keep(memory)
+    }
+
+    fn may_save(&self) -> Later<'_, bool> {
+        self.0.may_save()
+    }
+}
+
+impl<T: Answers> lookups::Caller for Back<T> {
+    fn look_up<'a>(&'a self, about: &'a str, asked: Value) -> Later<'a, Value> {
+        self.0.look_up(about, asked)
+    }
+
+    fn tell(&self, said: Value) {
+        self.0.tell(said);
+    }
+}
+
 /// What the calls of a request are done with.
 pub struct Desk {
     pub toolbox: Arc<Toolbox>,
@@ -289,7 +389,7 @@ impl Answer {
 }
 
 impl Desk {
-    /// Has the toolbox do a call and waits for it, `within` this time at most. `caller` answers what
+    /// Has the toolbox do a call and waits for it, `within` this time at most. `answers` has what
     /// is asked back. When the request ends the call is told to stop, and still answers.
     pub fn ask(
         &self,
@@ -297,7 +397,8 @@ impl Desk {
         args: Value,
         setting: Value,
         within: Duration,
-        (session, caller): (&str, Arc<dyn Caller>),
+        session: &str,
+        answers: impl Answers + 'static,
     ) -> Answer {
         let call = Call {
             request: self.request.clone(),
@@ -307,7 +408,9 @@ impl Desk {
             setting,
         };
         let until = std::time::Instant::now() + within;
-        let mut running = self.toolbox.begin(call, &self.stop, caller);
+        let mut running = self
+            .toolbox
+            .begin(call, &self.stop, Arc::new(Back(answers)));
         loop {
             match running.wait(LOOK) {
                 Ok(Ok(Value::Null)) => return Answer::NotTaken,

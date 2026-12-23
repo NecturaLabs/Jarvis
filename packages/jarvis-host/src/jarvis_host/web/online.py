@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING
 
 from jarvis.web.guard import public_client
 from jarvis.web.page import PageReader, page_of
-from jarvis_host.web import rustclients
+from jarvis_host.web import rustanswers, rustclients
 from jarvis_host.web.arctic import ArcticShift
 from jarvis_host.web.openmeteo import OpenMeteo
-from jarvis_host.web.ops import Clients, WebOps
+from jarvis_host.web.ops import Clients
 from jarvis_host.web.searxng import Searxng
 
 if TYPE_CHECKING:
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from jarvis.web.page import Body, Page
     from jarvis_host.owner import OwnerDetails
     from jarvis_host.web.found import Found
+    from jarvis_host.web.ops import WebOps
 
 
 def web_ops(  # ruff: ignore[too-many-parameters] - the config; the rest are optional, four keyword-only
@@ -49,7 +50,7 @@ def web_ops(  # ruff: ignore[too-many-parameters] - the config; the rest are opt
     )
     clients = rustclients.chosen_clients(config, python, stopped)
     clients.pages.turn = turn
-    return WebOps(
+    return rustanswers.chosen_ops(config.tools)(
         config,
         clients,
         shown=shown,

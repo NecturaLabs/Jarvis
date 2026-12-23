@@ -160,13 +160,33 @@ class _Running:
 
 
 @dataclass(slots=True)
-class _Waiting:
+class Waiting:
     """What a call waits for: its lines, until when, and what says that nobody wants it any more."""
 
     answers: queue.SimpleQueue[dict[str, Any] | None]
     until: float
     stopped: Callable[[], bool] | None
     only_reads: bool = False
+    within: float = 0.0
+    asked: int = 0  # questions of the program that are being answered beside the call
+    lock: threading.Lock = field(default_factory=threading.Lock)  # over `asked`
+
+    def begins(self) -> None:
+        """Have the program's time stand still while it waits for an answer."""
+        with self.lock:
+            self.asked += 1
+
+    def ends(self) -> None:
+        """Give the program all of its time again."""
+        with self.lock:
+            self.until = max(self.until, time.monotonic() + self.within)
+            self.asked -= 1
+
+    def _left(self) -> float:
+        """Return how long the program still has. While a question is open that is never nothing."""
+        with self.lock:
+            left = self.until - time.monotonic()
+            return max(left, CHECK_S) if self.asked else left
 
     def next(self, stop: Callable[[], None]) -> dict[str, Any] | None:
         """Return the next line, or None when the program has ended.
@@ -178,7 +198,7 @@ class _Waiting:
             OperationStoppedError: the call only reads, and is not wanted any more.
             TimeoutError: none came in time.
         """
-        while (left := self.until - time.monotonic()) > 0:
+        while (left := self._left()) > 0:
             if self.stopped is not None and self.stopped():
                 if self.only_reads:
                     raise OperationStoppedError(_STOPPED)
@@ -225,6 +245,7 @@ class ToolProgram:
         setting: dict[str, Any] | None = None,
         redirect: Callable[[str], bool] | None = None,
         back: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
+        beside: Callable[[Callable[[], None]], object] | None = None,
         stopped: Callable[[], bool] | None = None,
         only_reads: bool = False,
     ) -> dict[str, Any] | None:
@@ -235,11 +256,13 @@ class ToolProgram:
         it may have asked the network.
         `redirect` is asked before the program follows a redirect to an address; without it none is
         followed. `back` is given what else the program says while the call runs, and returns the
-        fields to answer with, or None for something that needs no answer. Once `stopped` turns
-        true the program is asked to end what the call started, and to answer then. One that is
-        true from the start is said with the call, so that nothing begins. A call that `only_reads`
-        is left at once instead, by an `OperationStoppedError`. The program is not taken to hang
-        then: another call may have something running in it.
+        fields to answer with, or None for something that needs no answer. With `beside`, which does
+        work on another thread, the questions that have a number (`ask`) are answered many at once,
+        and their time is not the program's. Once `stopped` turns true the program is asked to end
+        what the call started, and to answer then. One that is true from the start is said with the
+        call, so that nothing begins. A call that `only_reads` is left at once instead, by an
+        `OperationStoppedError`. The program is not taken to hang then: another call may have
+        something running in it.
 
         Raises:
             TimeoutError: the program said nothing `within` that many seconds. It hangs, so it is
@@ -266,12 +289,13 @@ class ToolProgram:
         if running is None:
             return None
         hung = False
-        waiting = _Waiting(answers, until, stopped, only_reads)
+        waiting = Waiting(answers, until, stopped, only_reads, within)
         stop = functools.partial(self._tell, running, type="stop", id=ident)
         try:
             while (said := waiting.next(stop)) is not None and said["type"] != "tool_result":
-                answer = _reply(said, redirect, back)
-                if answer is not None and not self._answered(running, name, said, answer):
+                if beside is not None and "ask" in said:
+                    beside(self._question(running, waiting, name, said, back))
+                elif not self._replied(running, name, said, redirect, back):
                     return {}  # and the call is cancelled below
             return _result(name, said)
         except TimeoutError:
@@ -283,6 +307,33 @@ class ToolProgram:
             if hung:
                 self._replace(running)
 
+    def _question(
+        self,
+        running: _Running,
+        waiting: Waiting,
+        name: str,
+        said: dict[str, Any],
+        back: Callable[[dict[str, Any]], dict[str, Any] | None] | None,
+    ) -> Callable[[], None]:
+        """Return the work of answering one question, in which the program's time stands still.
+
+        A call whose question cannot be answered is given up.
+        """
+
+        def work() -> None:
+            answered = False
+            try:
+                answered = self._replied(running, name, said, None, back)
+            except Exception:
+                LOG.exception("A question of the tool program could not be answered.")
+            finally:
+                waiting.ends()
+                if not answered:
+                    running.give_up(said["id"])
+
+        waiting.begins()
+        return work
+
     @staticmethod
     def can_read(**said: object) -> bool:
         """Whether the program could read these fields, as `check` tells for a whole call."""
@@ -292,10 +343,17 @@ class ToolProgram:
             return False
         return True
 
-    def _answered(
-        self, running: _Running, name: str, asked: dict[str, Any], answer: dict[str, Any]
+    def _replied(
+        self,
+        running: _Running,
+        name: str,
+        asked: dict[str, Any],
+        redirect: Callable[[str], bool] | None,
+        back: Callable[[dict[str, Any]], dict[str, Any] | None] | None,
     ) -> bool:
-        """Tell the program what it asked back, unless it could not read that."""
+        """Tell the program what it asked back, if anything, unless it could not read that."""
+        if (answer := _reply(asked, redirect, back)) is None:
+            return True
         try:
             self._tell(running, type=asked["type"], id=asked["id"], **answer)
         except UnsendableError as exc:

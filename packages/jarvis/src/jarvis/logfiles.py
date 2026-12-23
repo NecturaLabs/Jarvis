@@ -31,10 +31,11 @@ import threading
 import time
 from contextvars import ContextVar
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Literal, cast, override
+from typing import TYPE_CHECKING, Any, Final, Literal, cast, override
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from jarvis import contract
 from jarvis.logline import REQUEST, fields, kind, message, ours, trace
 from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW
 from jarvis.redact import redact, redact_value
@@ -46,10 +47,18 @@ if TYPE_CHECKING:
 
 MAX_MESSAGE_CHARS = 8000  # a longer message is cut; a traceback gets twice as much
 _CUT = " [cut]"
-_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
-SHARE = 20  # one account may fill this part of `max_total_mb` in a day, in one process
-_PAST_THE_CAP = ((2, logging.CRITICAL + 1), (1, logging.WARNING))
-_SAFE_NAME = re.compile(r"[^A-Za-z0-9_-]+")
+# What the files are named, how much of them there may be and what is said of them. `host-rs/logs`
+# writes the same files from Rust.
+FILES: Final[dict[str, Any]] = contract.LOGS["files"]
+_SAID: Final = contract.TEXTS["log_files"]
+DAY: Final = re.compile(FILES["day"])
+# One account may fill this part of `max_total_mb` in a day, in one process.
+SHARE: Final[int] = FILES["account_share"]
+_PAST_THE_CAP: Final = (
+    (FILES["over_full_times"], logging.CRITICAL + 1),
+    (FILES["full_times"], logging.WARNING),
+)
+_SAFE_NAME: Final = re.compile(FILES["not_in_a_name"])
 # What a log record carries of its own; any other attribute came from `extra=`.
 _STANDARD = frozenset(
     {
@@ -220,7 +229,7 @@ def _whose(labels: Mapping[str, object]) -> str:
 
 
 def _safe(process: str) -> str:
-    return _SAFE_NAME.sub("-", process).strip("-") or "jarvis"
+    return _SAFE_NAME.sub("-", process).strip("-") or FILES["no_name"]
 
 
 class LogFiles(logging.Handler):
@@ -267,7 +276,7 @@ class LogFiles(logging.Handler):
             self._close_file()
             if not self._failed:
                 self._failed = True
-                sys.stderr.write(f"jarvis: could not write the log files in {self._root}: {exc}\n")
+                sys.stderr.write(_SAID["not_written"].format(folder=self._root, error=exc) + "\n")
         else:
             self._failed = False
 
@@ -300,7 +309,7 @@ class LogFiles(logging.Handler):
         written = self._shares.get(whose, 0) + size
         if written > share and whose not in self._filled:
             self._filled.add(whose)
-            self._say_full("The requests of one account filled its share of today's logs", whose)
+            self._say_full(_SAID["account_full"], whose)
         if written > (2 * share if level >= logging.WARNING else share):
             return False
         self._shares[whose] = written
@@ -317,8 +326,8 @@ class LogFiles(logging.Handler):
         stamp = _local(created).strftime("%H-%M-%S")
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND | O_CLOEXEC | O_NOFOLLOW
         # Two files begun in one second: the later one's name sorts after the first.
-        for number in range(1000):
-            name = f"{stamp}{f'.{number:03d}' if number else ''}-{self._name}.jsonl"
+        for number in range(FILES["most_in_a_second"]):
+            name = f"{stamp}{f'.{number:03d}' if number else ''}-{self._name}{FILES['ending']}"
             try:
                 self._fd = os.open(folder / name, flags, 0o600)
             except FileExistsError:
@@ -344,7 +353,7 @@ class LogFiles(logging.Handler):
             logging.NOTSET,
         )
         if self._least:
-            self._say_full("Today's log files passed the size limit, so less is written")
+            self._say_full(_SAID["day_full"])
 
     def _say_full(self, words: str, whose: str = "") -> None:
         said = {
@@ -402,7 +411,7 @@ def prune(root: Path, keep_days: int, today: date) -> list[str]:
     except OSError:
         return gone
     for entry in entries:
-        if not _DAY.fullmatch(entry.name) or entry.is_symlink() or not entry.is_dir():
+        if not DAY.fullmatch(entry.name) or entry.is_symlink() or not entry.is_dir():
             continue
         try:
             folder_day = date.fromisoformat(entry.name)
@@ -425,7 +434,7 @@ def shrink(root: Path, most: int, today: date) -> int:
     files: list[tuple[str, Path, int]] = []
     with contextlib.suppress(OSError):
         for folder in sorted(root.iterdir()):
-            if not _DAY.fullmatch(folder.name) or folder.is_symlink() or not folder.is_dir():
+            if not DAY.fullmatch(folder.name) or folder.is_symlink() or not folder.is_dir():
                 continue
             with contextlib.suppress(OSError):
                 files += [

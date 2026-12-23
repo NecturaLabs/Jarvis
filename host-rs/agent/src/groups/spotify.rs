@@ -3,20 +3,18 @@
 //! told as it changes and said again with the next call.
 
 use std::{
-    path::Path,
     sync::{Arc, LazyLock, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
 use jarvis_gate::{Args, OwnerOnly};
 use jarvis_services::Place;
-use jarvis_tools_media::Piece;
 use jarvis_tools_spotify::Memory;
 use jarvis_tools_web::wire::Later;
 use rustix::time::{ClockId, clock_gettime};
 use serde_json::{Map, Value, json};
 
-use crate::tool::{Asked, Done, Failed, Group, How, OWN};
+use crate::tool::{Answers, Asked, Done, Failed, Group, How, OWN};
 
 const LIBRARY: &str = "spotify_library";
 /// Every request has a limit of its own in the toolbox. This is for a call that hangs.
@@ -126,10 +124,10 @@ impl Music {
         setting["until"] = (now + WITHIN / 2).as_secs_f64().into();
         setting["before"] = json!(self.held.now());
         let args = json!({"step": step, "args": asked.args});
-        let caller = (&*self.session, Arc::new(Asks(self.held.clone())) as _);
+        let asks = Asks(self.held.clone());
         let answer = asked
             .desk
-            .ask(&asked.tool.name, args, setting, WITHIN, caller);
+            .ask(&asked.tool.name, args, setting, WITHIN, &self.session, asks);
         let told = if step == "run" && asked.tool.side_effect {
             answer.done(&said("request", "uncertain"))?
         } else {
@@ -191,37 +189,12 @@ impl Group for Music {
     }
 }
 
-/// Answers what a call of Spotify asks back.
+/// Answers what a call of Spotify asks back. How names sound is not known, so their spelling counts.
 struct Asks(Arc<Held>);
 
-impl jarvis_tools_spotify::Caller for Asks {
-    /// Names are then compared by their spelling alone.
-    fn sounds(&self, names: Vec<String>) -> Later<'_, Vec<Option<String>>> {
-        Box::pin(async move { vec![None; names.len()] })
-    }
-
+impl Answers for Asks {
     fn keep(&self, memory: &Memory) -> Later<'_, ()> {
         self.0.keep(memory.clone());
         Box::pin(async {})
-    }
-
-    fn may_save(&self) -> Later<'_, bool> {
-        Box::pin(async { false })
-    }
-}
-
-impl jarvis_tools_web::page::Gate for Asks {
-    fn may_open<'a>(&'a self, _: &'a str) -> Later<'a, bool> {
-        Box::pin(async { false })
-    }
-}
-
-impl jarvis_tools_media::Caller for Asks {
-    fn started(&self, _: &str, _: &str) {}
-    fn hear<'a>(&'a self, _: Piece<'a>) -> Later<'a, Option<String>> {
-        Box::pin(async { None })
-    }
-    fn show<'a>(&'a self, _: &'a str, _: &'a Path) -> Later<'a, bool> {
-        Box::pin(async { false })
     }
 }
