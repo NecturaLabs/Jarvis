@@ -1,0 +1,425 @@
+//! One request answered by `engine::turn`, for the tests that hold it to Python (`tests/turn_program.py`).
+//!
+//! `jarvis-web` itself does not hold this code yet, so the modules are built into this program as they
+//! are. The first line of the input says what is asked and what the server has. After it both sides
+//! write lines of JSON, each with a `say`, as `runs/turn.rs` does with the Python server.
+#![allow(
+    dead_code,
+    unfulfilled_lint_expectations,
+    reason = "only a part of the server runs here"
+)]
+
+#[path = "../src/api/mod.rs"]
+mod api;
+#[path = "../src/door.rs"]
+mod door;
+#[path = "../src/engine/mod.rs"]
+mod engine;
+#[path = "../src/files.rs"]
+mod files;
+#[path = "../src/head.rs"]
+mod head;
+#[path = "../src/link.rs"]
+mod link;
+#[path = "../src/pages/mod.rs"]
+mod pages;
+#[path = "../src/plain.rs"]
+mod plain;
+#[path = "../src/query.rs"]
+mod query;
+#[path = "../src/quic.rs"]
+mod quic;
+#[path = "../src/runs/mod.rs"]
+mod runs;
+#[path = "../src/shown.rs"]
+mod shown;
+#[path = "../src/socket.rs"]
+mod socket;
+#[path = "../src/store/mod.rs"]
+mod store;
+#[path = "../src/streams.rs"]
+mod streams;
+#[path = "../src/tls.rs"]
+mod tls;
+#[path = "../src/told.rs"]
+mod told;
+#[path = "../src/words.rs"]
+mod words;
+#[path = "../src/workspace/mod.rs"]
+mod workspace;
+
+use std::{
+    collections::HashMap,
+    ffi::OsString,
+    io::{BufRead as _, Write as _},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+
+use anyhow::Context as _;
+use base64::{Engine as _, prelude::BASE64_STANDARD};
+use engine::{
+    chat::Exchange,
+    model::{Client, Served},
+    sandbox::{self, Lent, Prepared},
+    tools::Starts,
+    transcript::Picture,
+    turn::{Limits, Programs, Server, TurnAsked, TurnEnd, TurnEvent, Turns, turn},
+    usrview::Computer,
+};
+use jarvis_tools_web::wire::Later;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
+
+type Object = Map<String, Value>;
+
+#[derive(Deserialize)]
+struct First {
+    asked: Asked,
+    server: Has,
+}
+
+#[derive(Deserialize)]
+struct Asked {
+    profile: PathBuf,
+    workspace: PathBuf,
+    request: String,
+    logged: String,
+    account: String,
+    session: String,
+    words: String,
+    history: Vec<Said>,
+    summary: Option<Value>,
+    pictures: Vec<Sent>,
+    effort: String,
+    sees: bool,
+    window: Option<u64>,
+    resume: Option<Object>,
+    goes_on: bool,
+    web_state: String,
+    sites: Value,
+    is_owner: bool,
+}
+
+/// An exchange of the chat.
+#[derive(Deserialize)]
+struct Said {
+    request: String,
+    reply: String,
+    is_stopped: bool,
+    memory: Option<Object>,
+}
+
+#[derive(Deserialize)]
+struct Sent {
+    name: String,
+    mime: String,
+    data: String,
+}
+
+#[derive(Deserialize)]
+struct Has {
+    is_usable: bool,
+    engine: Starting,
+    /// The command that starts the tools.
+    tools: Vec<String>,
+    model: api::gateway::model::Told,
+    served: Serves,
+    shown: shown::Told,
+    chat: Object,
+    coding: Object,
+    shell_s: u64,
+    setup: Object,
+    log_level: String,
+    folders: [PathBuf; 4],
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Starting {
+    /// A stand-in for the engine, and whether a command may run.
+    Command(Vec<String>, bool),
+    /// The real one, with the package that opens pictures.
+    Program(PathBuf, PathBuf),
+}
+
+#[derive(Deserialize)]
+struct Serves {
+    name: String,
+    temperature: Option<f64>,
+    thinking_temperature: Option<f64>,
+    logit_bias: Object,
+    efforts: HashMap<String, String>,
+    patience_s: f64,
+}
+
+struct Here {
+    is_usable: bool,
+    engine: Result<Arc<Lent>, (Vec<OsString>, bool)>,
+    tools: Vec<OsString>,
+}
+
+impl Programs for Here {
+    fn is_usable(&self) -> bool {
+        self.is_usable
+    }
+
+    fn engine(&self, asked: &TurnAsked, deny: Vec<String>) -> Later<'_, anyhow::Result<Prepared>> {
+        let (profile, workspace) = (asked.profile.clone(), asked.workspace.clone());
+        Box::pin(async move {
+            match &self.engine {
+                Ok(lent) => {
+                    let mut ready = lent.ready(profile, workspace, deny).await?;
+                    // The scope only limits the memory, and a test has no systemd of its own.
+                    let scope = ready.command.iter().position(|part| part == "--");
+                    ready.command.drain(..=scope.context("no scope")?);
+                    Ok(ready)
+                }
+                Err((command, may_run)) => Ok(Prepared {
+                    command: command.clone(),
+                    tmp: std::fs::File::open("/dev/null")?.into(),
+                    shared: jarvis_system::folder::Private::new(&std::env::temp_dir(), "jv-eg-")?,
+                    shut: engine::shut::Shut::new(&deny, &workspace)?.told(),
+                    may_run: *may_run,
+                }),
+            }
+        })
+    }
+
+    fn tools(&self, _asked: &TurnAsked) -> Starts {
+        let command = self.tools.clone();
+        Box::new(move || {
+            let command = command.clone();
+            Box::pin(async move {
+                let nowhere = std::fs::File::options().write(true).open("/dev/null")?;
+                sandbox::start(&command, None, nowhere.into()).await
+            })
+        })
+    }
+}
+
+fn say(what: &Value) {
+    let mut out = std::io::stdout().lock();
+    // Whoever started this is gone: the end of its lines stops the request.
+    let _ = writeln!(out, "{what}").and_then(|()| out.flush());
+}
+
+/// The line for the model, which the other side keeps.
+#[derive(Default)]
+struct Line {
+    turns: Notify,
+    ahead: watch::Sender<Option<usize>>,
+}
+
+impl engine::calls::Turns for Line {
+    fn want(&self) {
+        say(&json!({"say": "want"}));
+    }
+
+    fn turn(&self) -> Later<'_, ()> {
+        Box::pin(self.turns.notified())
+    }
+
+    fn leaves(&self) {
+        say(&json!({"say": "leaves"}));
+    }
+}
+
+impl Turns for Line {
+    fn ahead(&self, told: Option<usize>) -> Later<'_, usize> {
+        let mut ahead = self.ahead.subscribe();
+        Box::pin(async move {
+            loop {
+                let now = *ahead.borrow_and_update();
+                if let Some(now) = now.filter(|now| Some(*now) != told) {
+                    return now;
+                }
+                if ahead.changed().await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            }
+        })
+    }
+}
+
+type Kept = Arc<Mutex<Option<oneshot::Sender<()>>>>;
+
+/// Does what the other side says until it is gone, which is a stop, too.
+fn hears(line: &Line, kept: &Kept, stop: &watch::Sender<bool>) {
+    for said in std::io::stdin().lock().lines() {
+        let said = said.unwrap_or_default();
+        let said: Value = serde_json::from_str(&said).unwrap_or_default();
+        match said["say"].as_str() {
+            Some("turn") => line.turns.notify_one(),
+            Some("ahead") => {
+                let count = said["count"]
+                    .as_u64()
+                    .and_then(|it| usize::try_from(it).ok());
+                line.ahead.send_replace(count);
+            }
+            Some("kept") => {
+                let waits = kept.lock().ok().and_then(|mut kept| kept.take());
+                let _ = waits.map(|waits| waits.send(()));
+            }
+            _ => break,
+        }
+    }
+    stop.send_replace(true);
+}
+
+fn tell(event: TurnEvent, kept: &Kept) {
+    let (kind, value) = match event {
+        TurnEvent::Step(step) => ("step", step.into()),
+        TurnEvent::Context(reading) => ("context", reading.into()),
+        TurnEvent::Compacted(sizes) => ("compacted", sizes.into()),
+        TurnEvent::Todos(rows) => ("todos", rows.into()),
+        TurnEvent::Steered(count) => ("steered", count.into()),
+        TurnEvent::ModelWait(ahead) => ("model_wait", ahead.into()),
+        TurnEvent::Checkpoint(state, waits) => {
+            if let Ok(mut kept) = kept.lock() {
+                *kept = Some(waits);
+            }
+            return say(&json!({"say": "checkpoint", "state": state}));
+        }
+        TurnEvent::Spent(spent) => {
+            let counts = [spent.prompt, spent.completion, spent.cached];
+            ("spent", json!(counts))
+        }
+    };
+    say(&json!({"say": "event", "kind": kind, "value": value}));
+}
+
+fn end(end: TurnEnd) -> Value {
+    match end {
+        TurnEnd::Reply(reply) => json!({
+            "say": "end",
+            "end": "reply",
+            "text": reply.text,
+            "memory": reply.memory,
+            "summary": reply.summary,
+            "stats": reply.stats,
+        }),
+        TurnEnd::Stopped { memory } => json!({"say": "end", "end": "stopped", "memory": memory}),
+        TurnEnd::Failed { why, memory } => {
+            let why = format!("{why:?}").to_lowercase();
+            json!({"say": "end", "end": why, "memory": memory})
+        }
+    }
+}
+
+fn asked(asked: Asked) -> anyhow::Result<TurnAsked> {
+    let history = asked.history.into_iter().map(|said| Exchange {
+        request: said.request,
+        reply: said.reply,
+        is_stopped: said.is_stopped,
+        memory: said.memory,
+    });
+    let pictures = asked.pictures.into_iter().map(|sent| {
+        Ok(Picture {
+            name: sent.name,
+            mime: sent.mime,
+            data: BASE64_STANDARD.decode(sent.data)?,
+        })
+    });
+    Ok(TurnAsked {
+        profile: asked.profile,
+        workspace: asked.workspace,
+        request: asked.request,
+        logged: asked.logged,
+        account: asked.account,
+        session: asked.session,
+        words: asked.words,
+        history: history.collect(),
+        summary: asked.summary,
+        pictures: pictures.collect::<anyhow::Result<_>>()?,
+        effort: asked.effort,
+        sees: asked.sees,
+        window: asked.window,
+        resume: asked.resume,
+        goes_on: asked.goes_on,
+        web_state: asked.web_state,
+        sites: asked.sites,
+        is_owner: asked.is_owner,
+    })
+}
+
+fn parts(command: Vec<String>) -> Vec<OsString> {
+    command.into_iter().map(Into::into).collect()
+}
+
+fn server(has: Has) -> anyhow::Result<Server> {
+    let [home, config, state, data] = has.folders;
+    let engine = match has.engine {
+        Starting::Command(command, may_run) => Err((parts(command), may_run)),
+        Starting::Program(engine, pillow) => Ok(Arc::new(Lent {
+            engine,
+            pillow,
+            computer: Computer {
+                usr: "/usr".into(),
+                records: "/var/lib/pacman/local".into(),
+                extra: Vec::new(),
+                rea: None,
+            },
+            view: Default::default(),
+            scratch: Default::default(),
+        })),
+    };
+    let model = api::gateway::model::Model::try_from(has.model);
+    let model = model.ok().context("no model")?;
+    let served = Served {
+        name: has.served.name,
+        temperature: has.served.temperature,
+        thinking_temperature: has.served.thinking_temperature,
+        logit_bias: has.served.logit_bias,
+        efforts: has.served.efforts,
+        patience_s: has.served.patience_s,
+        is_remote: false,
+    };
+    Ok(Server {
+        programs: Arc::new(Here {
+            is_usable: has.is_usable,
+            engine,
+            tools: parts(has.tools),
+        }),
+        model: Arc::new(Client::new(Arc::new(model), served, Box::new(|| false))),
+        described: Default::default(),
+        limits: Limits {
+            chat: has.chat,
+            coding: has.coding,
+            shell_s: has.shell_s,
+        },
+        shown: Arc::new(shown::Shown::new(has.shown)?),
+        folders: jarvis_settings::folders::Folders {
+            home,
+            config,
+            state,
+            data,
+        },
+        setup: has.setup,
+        log_level: has.log_level,
+    })
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let mut first = String::new();
+    std::io::stdin().lock().read_line(&mut first)?;
+    let first: First = serde_json::from_str(&first)?;
+    let (server, asked) = (server(first.server)?, asked(first.asked)?);
+    let (line, kept) = (Arc::new(Line::default()), Kept::default());
+    let (stop, stopped) = watch::channel(false);
+    let (hears_line, hears_kept) = (line.clone(), kept.clone());
+    // It waits for input to the end, so it is no task of the runtime.
+    std::thread::spawn(move || hears(&hears_line, &hears_kept, &stop));
+    let (events, mut told) = mpsc::channel(8);
+    let tells = tokio::spawn(async move {
+        while let Some(event) = told.recv().await {
+            tell(event, &kept);
+        }
+    });
+    let ended = turn(&server, asked, events, line, stopped).await;
+    tells.await?;
+    say(&end(ended));
+    std::process::exit(0) // The thread that listens never ends by itself.
+}

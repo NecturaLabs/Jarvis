@@ -112,6 +112,7 @@ from jarvis_host.rustguides import Prompt, guides_for
 from jarvis_host.rustmemory import memory_ops
 from jarvis_host.rustnotes import notes_store
 from jarvis_host.rustschedule import schedule_ops
+from jarvis_host.rustsessions import transcript_search
 from jarvis_host.services import StrataSetupError, read_run_config, reads_pictures
 from jarvis_host.session import Session
 from jarvis_host.sing.engines import sing_ops
@@ -958,7 +959,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         (owner or OwnerDetails(person="user" if web_turn else "owner", web=web_turn)).operation(),
         (forgetter or Forgetter()).operation(),
         *(
-            [(transcripts or TranscriptSearch.here()).operation(room=room)]
+            [(transcripts or transcript_search(config.tools, web=web_turn)).operation(room=room)]
             if config.privacy.transcripts
             else []
         ),
@@ -1407,9 +1408,9 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     shared_profile = mode is not None and not mode_state.own_model(config)
     todos = TodoList() if via in SHOWS_TODOS else None  # both modes share them: one conversation
     # Made before the agent, which is made below, after the operations.
-    forgetter, transcripts = Forgetter(), TranscriptSearch.here()
-    persona = PersonaStore(paths.persona_file())  # one style for every front end
     web_turn = via == WEB_VIA
+    forgetter, transcripts = Forgetter(), transcript_search(config.tools, web=web_turn)
+    persona = PersonaStore(paths.persona_file())  # one style for every front end
     person = "user" if web_turn else "owner"
     # One set of notes and one long-term memory for every front end; the memory's ranking follows
     # the language replies are in.

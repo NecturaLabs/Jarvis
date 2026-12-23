@@ -15,6 +15,7 @@ mod pages;
 mod plain;
 mod query;
 mod quic;
+mod runs;
 mod shown;
 mod socket;
 mod store;
@@ -78,6 +79,12 @@ async fn serve() -> anyhow::Result<()> {
         (Some(tls), Some(socket)) => Some(tls.quic(socket.into())?),
         _ => None,
     };
+    let requests = door.requests_of_accounts();
+    let mut cut = None;
+    if let Some(life) = &requests {
+        // Before anyone may send: what waits longest goes on first.
+        cut = Some((Arc::clone(life), life.reserve().await));
+    }
     link.ready().await?;
     jarvis_program::ready(env!("CARGO_PKG_VERSION"), &log_level);
     let tcp = match tls {
@@ -85,7 +92,15 @@ async fn serve() -> anyhow::Result<()> {
         None => tokio::spawn(plain::accept(listener, connections, Arc::clone(&door))),
     };
     let udp = quic.map(|endpoint| tokio::spawn(tls::accept_quic(endpoint, Arc::clone(&door))));
-    link.listen().await;
+    if let Some((life, cut)) = cut {
+        tokio::spawn(life.resume(cut));
+    }
+    link.listen(|asked| {
+        if let Some(life) = &requests {
+            tokio::spawn(Arc::clone(life).tell(asked));
+        }
+    })
+    .await;
     tcp.abort();
     if let Some(udp) = udp {
         udp.abort();

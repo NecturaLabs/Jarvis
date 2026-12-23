@@ -52,7 +52,7 @@ class RustNotesStore(NotesStore):
             return {}
         if not said:
             return said
-        raise_failed(said, "the notes were")
+        raise_failed(said, "the request ended first, so the notes were not changed")
         return said["done"]
 
     @override

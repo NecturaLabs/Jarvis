@@ -10,7 +10,7 @@ from operator import itemgetter
 from typing import TYPE_CHECKING, Final, Literal
 
 from jarvis import contract
-from jarvis_host.webchat import maintenance
+from jarvis_host.webchat import maintenance, run_control
 from jarvis_host.webchat.devices import (
     CODE_SECONDS,
     DEVICE_GRANT,
@@ -142,9 +142,7 @@ def end_session(caller: Caller) -> None:
     """
     if store := caller.site.auth_store:
         store.close_key(caller.session)
-    chat = caller.site.chat
-    chat.queues.drop_session(caller.folder, caller.session)
-    chat.stop_session(caller.profile, caller.session)
+    run_control.end_session(caller.site.chat, caller.folder, caller.session)
 
 
 def _revoke(caller: Caller, device: object) -> Reply:

@@ -20,7 +20,7 @@ from PIL import Image
 from test_web_browser import FakeAgentBrowser, FakeProxy, Timers
 from test_web_browser import Page as ShownPage
 
-from jarvis import artifacts, config
+from jarvis import artifacts, config, paths
 from jarvis.audit import AuditLog
 from jarvis.operations import (
     Operation,
@@ -32,6 +32,7 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis.redact import typed
+from jarvis.transcript import Transcript
 from jarvis.web.page import Page, PageReader
 from jarvis_host.media import watch
 from jarvis_host.web import browserops
@@ -725,6 +726,21 @@ def test_an_artifact_is_changed_and_deleted_once_it_was_shown(serve: Callable[..
         else:
             assert host.call(name, path=path)["ok"]
             assert not file.exists()
+
+
+def test_a_search_of_earlier_chats_leaves_out_the_one_in_progress(
+    serve: Callable[..., Host],
+) -> None:
+    earlier, current = "20260102-030405-0a1b2c", "20260103-030405-0d1e2f"
+    kept = Transcript(paths.transcripts_dir(), "web")
+    kept.reply(earlier, "The heron nests in the old oak.", seconds=1)
+    kept.user(current, "Which heron tree was it?", origin=Origin.OWNER_SPEECH.value)
+    host = serve(session=current)
+    host.next("ready")
+    found = host.call("search_transcripts", query="heron")
+    assert "old oak" in found["text"]
+    assert "Which heron tree" not in found["text"]
+    assert "Which heron tree" not in host.call("search_transcripts", session="0d1e2f")["text"]
 
 
 _PAGE = "https://tides.example/source"

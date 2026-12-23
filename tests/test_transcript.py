@@ -5,6 +5,7 @@ import json
 import os
 import stat
 import time
+from compression import zstd
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -203,6 +204,15 @@ def test_search_skips_a_damaged_line(tmp_path: Path) -> None:
     assert [h.text for h in search(tmp_path, "kettle")] == ["kettle"]
 
 
+def test_a_line_nested_too_deep_to_read_hides_no_other(tmp_path: Path) -> None:
+    kept = _transcript(tmp_path)
+    kept.reply(SESSION, "the kettle is on", seconds=1)
+    with (tmp_path / f"{SESSION}.jsonl").open("a", encoding="utf-8") as file:
+        file.write("[" * 200_000 + "]" * 200_000 + "\n")
+
+    assert [h.text for h in search(tmp_path, "kettle")] == ["the kettle is on"]
+
+
 def test_without_a_folder_records_are_kept_for_tests() -> None:
     kept = Transcript(None, "voice", clock=lambda: NOW)
 
@@ -361,6 +371,32 @@ def test_search_reads_within_its_byte_budget_and_caps_what_it_prints(
     monkeypatch.undo()
     (hit,) = search(tmp_path, "kettle")
     assert len(hit.kind) <= transcript.MAX_KIND_CHARS
+
+
+def test_a_compressed_transcript_without_a_text_takes_its_size_from_what_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _transcript(tmp_path).reply(EARLIER, "kettle", seconds=1)
+    blocks = bytes.fromhex("28b52ffd0038") + b"\0\0\0" * 200 + b"\1\0\0"  # empty ones
+    (tmp_path / f"{SESSION}.jsonl.zst").write_bytes(blocks)
+    assert zstd.decompress(blocks) == b""
+    assert len(search(tmp_path, "kettle")) == 1
+
+    monkeypatch.setattr(transcript, "SEARCH_BYTES", len(blocks))
+
+    assert search(tmp_path, "kettle") == []
+
+
+def test_lines_of_a_channel_without_a_request_take_no_longer_than_others(tmp_path: Path) -> None:
+    lines = ['{"type":"user","message":1,"channel":"voice"}\n', '{"type":"x","channel":"chat"}\n']
+    (tmp_path / f"{SESSION}.jsonl").write_text("".join(line * 30_000 for line in lines))
+    began = time.process_time()
+
+    said = transcript.session_exchanges(tmp_path, SESSION[-6:])
+
+    assert said is not None
+    assert "older exchanges left out" in said
+    assert time.process_time() - began < 10  # as the square of the lines it is more
 
 
 def test_a_picture_kept_again_is_fresh_for_the_expiry(tmp_path: Path) -> None:

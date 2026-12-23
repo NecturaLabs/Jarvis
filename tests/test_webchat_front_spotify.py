@@ -13,12 +13,14 @@ import threading
 from dataclasses import dataclass, field
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Any, Literal, override
+from typing import TYPE_CHECKING, Any, Literal, cast, override
 from urllib.parse import SplitResult, parse_qs, urlsplit
 
 import front_sides
 import httpx
 import pytest
+from front_chats import Served, Working
+from front_files import Workspaces
 from front_program import needs_program
 from front_sides import SITE, TESTER, Side, alike, both, get, kept_files, post, remember, serving
 from test_spotify_ops import GLASS_HARBOR, LOW_TIDE, NIGHT_FERRY, FakeSpotify
@@ -29,14 +31,16 @@ from jarvis.config_tools import ToolsConfig
 from jarvis.secretfile import write_private_json
 from jarvis_host.spotify import api, auth
 from jarvis_host.webchat import maintenance
-from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.profile import spotify_path
+from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
 
     from front_sides import Step
+
+    from jarvis_host.webchat.engine import EngineSandbox
 
 
 pytestmark = needs_program
@@ -589,12 +593,8 @@ def test_a_sign_in_of_a_computer_is_not_finished_as_another_account(servers: Pai
     assert "You can close this tab" in send(get(BACK, "tester", cookies=COOKIE))
 
 
-def test_the_page_links_the_account_of_whoever_is_signed_in(
-    servers: Pair, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_page_links_the_account_of_whoever_is_signed_in(servers: Pair) -> None:
     handed_on = servers.sides[1].handed_on
-    stopped: list[str] = []
-    monkeypatch.setattr(ChatService, "stop_profile", lambda _self, who: stopped.append(who))
     cookie = "__Host-jarvis-spotify={flow}"
     back = "/spotify/callback?code=a+code&state={flow}"
     for who in ("", "second", "gone"):
@@ -613,13 +613,33 @@ def test_the_page_links_the_account_of_whoever_is_signed_in(
     assert handed_on == []
     assert " 200 " in servers.same("leave", post("/spotify/disconnect", {}, "tester"))
     assert not file_of(servers.sides[1]).exists()
-    assert stopped == [side.kept["tester profile"] for side in servers.sides]
     servers.same("leave as nobody", post("/spotify/disconnect", {}))
     for side in servers.sides:
         (side.site.root / maintenance.FILE).touch()
     servers.same("start while it is closed", get("/spotify/start", "tester"))
     servers.same("leave while it is closed", post("/spotify/disconnect", {}, "tester"))
     servers.same("a computer while it is closed", ask(STATUS))
+
+
+def test_who_disconnects_has_no_request_that_goes_on_with_the_login(
+    servers: Pair, tmp_path: Path
+) -> None:
+    servers.link()
+    for number, side in enumerate(servers.sides):
+        worker = Working(Workspaces(tmp_path / f"files {number}"))
+        side.site.chat.sandbox = cast("EngineSandbox", worker)
+        served = Served(side, worker)
+        for who, words, request in (("tester", "Play it.", "a"), ("owner", "Will it rain?", "b")):
+            side.site.terms().accept(side.kept[f"{who} profile"], TERMS_VERSION)
+            served.send(words, request, who=who)
+        served.works_on("Play it.")
+        side.handed_on.clear()
+        assert b" 200 " in side.send(post("/spotify/disconnect", {}, "tester")(side))[:20]
+        assert side.handed_on == []
+        assert wait_until(lambda served=served: not served.is_busy())
+        assert served.is_busy("owner")
+        worker.closing.set()
+        assert wait_until(lambda served=served: not served.is_busy("owner"))
 
 
 def test_a_login_being_renewed_is_saved_before_the_program_ends(servers: Pair) -> None:

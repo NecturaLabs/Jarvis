@@ -47,30 +47,38 @@ if TYPE_CHECKING:
 LOG = logging.getLogger(__name__)
 
 
-def known(request: Request | None) -> dict[str, bool]:
-    """Return what the program is told of a request: nothing when there is none."""
+def asker(request: Request | None) -> dict[str, bool]:
+    """Return what the program is told of who asked: nothing when there is no request."""
     if request is None:
         return {}
     return {
         "owner_asked": request.owner_asked,
         "heard": request.foreign,
         "scheduled": request.scheduled,
+    }
+
+
+def known(request: Request | None) -> dict[str, bool]:
+    """Return what the program is told of a request: nothing when there is none."""
+    if request is None:
+        return {}
+    return {
+        **asker(request),
         "outside": bool(request.outside),
         "told_empty": EMPTY in request.told,
     }
 
 
-def raise_failed(said: dict[str, Any], what: str) -> None:
+def raise_failed(said: dict[str, Any], stopped: str) -> None:
     """Raise what the program refused or could not do, as Python raises it.
 
     Raises:
-        OperationStoppedError: the request ended first, so `what` ("the notes were") not changed.
+        OperationStoppedError: the request ended first, which `stopped` says.
     """
     if (failed := said.get("failed")) is None:
         return
     if failed["kind"] == "stopped":
-        msg = f"the request ended first, so {what} not changed"
-        raise OperationStoppedError(msg)
+        raise OperationStoppedError(stopped)
     raise (OperationRefusedError if failed["kind"] == "refused" else OperationError)(failed["text"])
 
 
@@ -128,7 +136,7 @@ class RustMemoryOps(MemoryOps):
         )
         if said is None or not said:
             return said
-        raise_failed(said, "long-term memory was")
+        raise_failed(said, "the request ended first, so long-term memory was not changed")
         return said["done"]
 
     @override
