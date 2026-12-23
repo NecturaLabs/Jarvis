@@ -37,7 +37,7 @@ type _Fill = Callable[[Mapping[str, Any]], Any]
 
 
 @dataclass(frozen=True, slots=True)
-class _Open:
+class Open:
     """A part of a definition that still needs names: `fill` makes it, given them."""
 
     fill: _Fill
@@ -59,22 +59,22 @@ def _read_text(text: str) -> Any:  # ruff: ignore[any-type] - a place alone give
     if (alone := _PLACE.fullmatch(text)) is not None:
         name = alone[1]
         if "." not in name:
-            return _Open(operator.itemgetter(name), frozenset({name}))
+            return Open(operator.itemgetter(name), frozenset({name}))
         return _elsewhere(name)
     text = _PLACE.sub(
         lambda place: str(_elsewhere(place[1])) if "." in place[1] else place[0], text
     )
     if not (names := frozenset(_PLACE.findall(text))):
         return text
-    return _Open(lambda given: _PLACE.sub(lambda place: str(given[place[1]]), text), names)
+    return Open(lambda given: _PLACE.sub(lambda place: str(given[place[1]]), text), names)
 
 
 def _needs(parts: Iterable[Any]) -> frozenset[str]:
-    return frozenset().union(*(part.needs for part in parts if isinstance(part, _Open)))
+    return frozenset().union(*(part.needs for part in parts if isinstance(part, Open)))
 
 
 def _made(part: Any, given: Mapping[str, Any]) -> Any:  # ruff: ignore[any-type] - any JSON
-    return part.fill(given) if isinstance(part, _Open) else part
+    return part.fill(given) if isinstance(part, Open) else part
 
 
 def _read_list(items: list[Any]) -> Any:  # ruff: ignore[any-type] - a list, or one still open
@@ -83,7 +83,7 @@ def _read_list(items: list[Any]) -> Any:  # ruff: ignore[any-type] - a list, or 
         if isinstance(item, str) and item.startswith("{*") and item.endswith("}"):
             parts.append((True, _read_text("{" + item[2:])))
         else:
-            parts.append((False, _read(item)))
+            parts.append((False, parts_of(item)))
 
     def fill(given: Mapping[str, Any]) -> list[Any]:
         made: list[Any] = []
@@ -96,12 +96,12 @@ def _read_list(items: list[Any]) -> Any:  # ruff: ignore[any-type] - a list, or 
         return made
 
     needs = _needs(part for _, part in parts)
-    return _Open(fill, needs) if needs else fill({})
+    return Open(fill, needs) if needs else fill({})
 
 
 def _read_object(raw: dict[str, Any]) -> Any:  # ruff: ignore[any-type] - an object, or one still open
     if _SAY in raw:
-        inner = _read(raw[_SAY])
+        inner = parts_of(raw[_SAY])
     else:
         inner = _read_fields({key: value for key, value in raw.items() if key != _WHEN})
     if _WHEN not in raw:
@@ -113,19 +113,19 @@ def _read_object(raw: dict[str, Any]) -> Any:  # ruff: ignore[any-type] - an obj
         holds = all(bool(given[name]) is wants for name, wants in wanted)
         return _made(inner, given) if holds else _LEFT_OUT
 
-    return _Open(fill, _needs([inner]) | {name for name, _ in wanted})
+    return Open(fill, _needs([inner]) | {name for name, _ in wanted})
 
 
 def _joined(value: Any) -> Any:  # ruff: ignore[any-type] - a text, or one still open
-    if isinstance(value, _Open):
-        return _Open(lambda given: _joined(value.fill(given)), value.needs)
+    if isinstance(value, Open):
+        return Open(lambda given: _joined(value.fill(given)), value.needs)
     return "".join(value) if isinstance(value, list) else value
 
 
 def _read_fields(raw: dict[str, Any]) -> Any:  # ruff: ignore[any-type] - an object, or one still open
     known: dict[str, Any] = {}
     for key, value in raw.items():
-        part = _read(value)
+        part = parts_of(value)
         known[key] = _joined(part) if key in _TEXTS else part
     needs = _needs(known.values())
     if not needs:
@@ -135,10 +135,10 @@ def _read_fields(raw: dict[str, Any]) -> Any:  # ruff: ignore[any-type] - an obj
         made = {key: _made(part, given) for key, part in known.items()}
         return {key: value for key, value in made.items() if value is not _LEFT_OUT}
 
-    return _Open(fill, needs)
+    return Open(fill, needs)
 
 
-def _read(value: Any) -> Any:  # ruff: ignore[any-type] - any JSON, or a part still open
+def parts_of(value: Any) -> Any:  # ruff: ignore[any-type] - any JSON, or a part still open
     """Return `value` with what other contracts hold in its places, ready for the open ones."""
     if isinstance(value, str):
         return _read_text(value)
@@ -164,8 +164,8 @@ class Definition:
     @property
     def fields(self) -> dict[str, Any]:
         """Its fields, each filled in as far as other contracts can: an open one is as written."""
-        known = {key: _read(value) for key, value in self.raw.items() if key not in _NOT_FIELDS}
-        return {key: self.raw[key] if isinstance(v, _Open) else v for key, v in known.items()}
+        known = {key: parts_of(value) for key, value in self.raw.items() if key not in _NOT_FIELDS}
+        return {key: self.raw[key] if isinstance(v, Open) else v for key, v in known.items()}
 
     def filled(self, given: Mapping[str, Any]) -> dict[str, Any]:
         """Return the fields of `Operation` with `given` in their places.
@@ -209,16 +209,16 @@ def definition(name: str) -> Definition:
     read = _read_fields({key: value for key, value in raw.items() if key not in _NOT_FIELDS})
     pattern = raw.get("summary")
     summary = None if pattern is None else functools.partial(_said, pattern=pattern)
-    return Definition(raw, read, _needs([read]), _read(raw.get("web", {})), summary)
+    return Definition(raw, read, _needs([read]), parts_of(raw.get("web", {})), summary)
 
 
 # What the agent itself asks of a look-up, beside the operation's own arguments.
-AGENT_ARGUMENTS: Final[dict[str, dict[str, Any]]] = _read(INDEX["agent_arguments"])
+AGENT_ARGUMENTS: Final[dict[str, dict[str, Any]]] = parts_of(INDEX["agent_arguments"])
 
 
 def limit(name: str, argument: str, rule: str) -> Any:  # ruff: ignore[any-type] - a number or a list
     """Return a rule of an argument (`maxLength`, `enum`), for the code that keeps to it too."""
-    return _read(DEFINED[name]["parameters"]["properties"][argument][rule])
+    return parts_of(DEFINED[name]["parameters"]["properties"][argument][rule])
 
 
 def for_web(name: str) -> dict[str, Any]:
