@@ -227,7 +227,12 @@ audit log, with errors and applied revisions also in the timer's systemd journal
 shows availability as of the last fetch, automatic update settings and the last audit result.
 
 An update starts again only what ran before it. When the model server or the voice service ran and does not come
-back, the update tries it again, then names it and exits 1.
+back, the update tries it again, then names it and exits 1. A model server that you stop while the update runs
+stays off.
+
+`jarvisctl setup` and `jarvisctl update --auto on` never write over a service of your own that has the name of one of
+Jarvis's, such as `jarvis.service`: they name the file and change nothing until you move it away. Jarvis knows its
+own units by their `Description=` line, so change one with a drop-in (`systemctl --user edit`), not in the file.
 
 A Strata on this PC is kept current too ([ADR 0032](adr/0032-jarvis-keeps-strata-current.md)).
 `jarvisctl doctor` warns when Strata's signed update feed offers a newer engine or Control, and
@@ -256,7 +261,8 @@ changes nothing.
 The `.venv` goes only when all that is in it came with Jarvis. With one file or link of yours in it, or a folder that
 cannot be read, all of it stays, and a note names the file. Move or delete that file and run the command again. The
 environment and the link are looked at once more right before they go, so a file you put there meanwhile stays, too.
-The command then exits 1.
+The command then exits 1. Without an install record, a service of your own that has the name of one of Jarvis's stays
+and is named.
 
 Your settings and skills (`~/.config/jarvis-host`), your data (`~/.local/state/jarvis-host`: memory,
 transcripts, recordings, the audit log, keys and tokens) and the model and voice files (`data_dir`)

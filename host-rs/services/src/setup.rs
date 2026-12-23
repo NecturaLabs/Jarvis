@@ -417,7 +417,16 @@ impl Setup<'_> {
         units::strata_unit(&served, place)?;
         units::jarvis_unit(place, false, 0)?;
         units::speech_unit(place)?;
-        Ok(())
+        units::require_ours(place, &[STRATA, JARVIS])?;
+        self.own_speech(plan)
+    }
+
+    /// Refuses when the unit of the process that speaks is wanted and somebody else wrote one.
+    fn own_speech(&self, plan: &Plan<'_>) -> Result<(), Refused> {
+        match plan.is_on("audio", "speech_process") {
+            true => units::require_ours(self.place, &[SPEECH]),
+            false => Ok(()),
+        }
     }
 
     /// Writes the profile of the mode Jarvis is in. What the other mode's learned experts start
@@ -449,6 +458,8 @@ impl Setup<'_> {
         if !self.is_private(&strata.far_host()) {
             return Err(refused("far_not_private"));
         }
+        units::require_ours(place, &[JARVIS])?;
+        self.own_speech(plan)?;
         // Another server always needs its key again. A setup of the same one keeps the key.
         let new_key = match plan.asked.remote {
             Some(_) => Some(self.asked_key()?),
@@ -512,6 +523,7 @@ impl Setup<'_> {
                 return Err(refused("backend_has_voice"));
             }
             strata_profile(&strata, place)?;
+            units::require_ours(place, &[STRATA])?;
             let text = units::strata_unit(&strata, place)?;
             keys::ensure(&strata, place)?;
             let profile = write_strata_profile(&strata, place)?;
@@ -548,7 +560,8 @@ impl Setup<'_> {
 
     /// Writes the unit of the process that speaks when the settings want one, and takes it away
     /// otherwise. Returns its file if it is wanted, and 1 when systemd did not do its part. A unit
-    /// that could not be stopped keeps its file and its place in the record.
+    /// that could not be stopped keeps its file and its place in the record, and one that somebody
+    /// else wrote is left alone.
     fn speech_unit(&mut self, plan: &Plan<'_>) -> Result<(Option<String>, i32), Stop> {
         let place = self.place;
         if plan.is_on("audio", "speech_process") {
@@ -558,7 +571,7 @@ impl Setup<'_> {
             return Ok((Some(path), self.told("enable", &["enable", SPEECH])));
         }
         let path = format!("{}/{SPEECH}", place.unit_folder());
-        if Path::new(&path).is_file() {
+        if Path::new(&path).is_file() && units::is_ours(&path, SPEECH) {
             if self.told("stop", &["disable", "--now", SPEECH]) != 0 {
                 return Ok((None, 1));
             }

@@ -964,8 +964,31 @@ def update_units(checkout: Path, uv: str) -> dict[str, str]:
     }
 
 
+def is_ours(unit: str) -> bool:
+    """Whether the file of `unit` describes itself as Jarvis's does, and did in every version."""
+    lines: list[str] = contract.SERVICES["units"][unit]
+    about = next(line for line in lines if line.startswith("Description="))
+    try:
+        return about in (unit_dir() / unit).read_text(encoding="utf-8")
+    except OSError, ValueError:
+        return False
+
+
+def require_ours(*units: str) -> None:
+    """Refuse when one of these units is there and somebody else wrote it.
+
+    Raises:
+        StrataSetupError: it names the file.
+    """
+    for unit in units:
+        path = unit_dir() / unit
+        if os.path.lexists(path) and not is_ours(unit):
+            raise StrataSetupError(said("unit_of_user", path=path))
+
+
 def write_speech_unit() -> Path:
     """Write `jarvis-speech.service` and return its path."""
+    require_ours(SPEECH_UNIT)
     path = unit_dir() / SPEECH_UNIT
     _write_if_changed(path, speech_unit())
     return path
@@ -992,6 +1015,7 @@ def unit_dir() -> Path:
 
 def write_strata_unit(config: Config, key_file: Path) -> Path:
     """Write `jarvis-strata.service` alone and return its path; a ConfigError writes nothing."""
+    require_ours(STRATA_UNIT)
     path = unit_dir() / STRATA_UNIT
     _write_if_changed(path, strata_unit(config, key_file))
     return path
@@ -999,6 +1023,7 @@ def write_strata_unit(config: Config, key_file: Path) -> Path:
 
 def write_voice_unit() -> Path:
     """Install the remote client's voice unit without a local server dependency."""
+    require_ours(JARVIS_UNIT)
     path = unit_dir() / JARVIS_UNIT
     _write_if_changed(path, jarvis_unit(remote=True))
     return path
@@ -1014,6 +1039,7 @@ def write_units(config: Config, key_file: Path, pinned: int = 0) -> list[Path]:
         (STRATA_UNIT, strata_unit(config, key_file)),
         (JARVIS_UNIT, jarvis_unit(pinned=pinned)),
     )
+    require_ours(STRATA_UNIT, JARVIS_UNIT)
     directory = unit_dir()
     written: list[Path] = []
     for name, text in texts:

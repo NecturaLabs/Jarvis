@@ -113,7 +113,10 @@ impl<'a> Runner<'a> {
                 None
             };
             if let Some(why) = why {
-                stop(&mut child);
+                // The number of a program that ended may be another one's by now.
+                if ended.is_none() {
+                    stop(&mut child);
+                }
                 return Err(why);
             }
             thread::sleep(pause);

@@ -47,7 +47,12 @@ the 75 of an update that was put off. Each service is tried by itself: a model s
 process that cannot restart, does not keep the voice service down. A service that ran after Strata's step, whether Strata installed something or not, and
 that somebody stops before the next step, stays off: getting the Rust programs ready can take an hour. One that
 Strata's step could not bring back is tried again, and a stop of it in that time cannot be told apart. One that it did
-bring back and that somebody stops while the update still waits for its answer stays off.
+bring back and that somebody stops while the update still waits for its answer stays off. The same holds while
+Jarvis's own step runs, which leaves the model server running: a server that is `inactive` then was stopped by somebody
+and stays off, also when the update goes back. A `failed` one is started again.
+
+The last try takes the lock of the mode. While another command holds that lock nothing is started, and the update still
+names what is off.
 
 SIGTERM, which systemd sends to the timer's job when it is stopped, does what Ctrl+C does: what was stopped is
 started again, or the update is undone. An interrupt during that undo still brings back what ran. The job has 30
@@ -118,6 +123,16 @@ stop leaves everything in place, and a second run changes nothing.
 
 Alternatives: removing by the known names only would also remove a unit or link someone else made under
 the same name; a package manager would need the separate release process this record rejected.
+
+## Amendment (2026-12-23): a unit is Jarvis's by what it says of itself
+
+Somebody may have a service of their own with one of Jarvis's names. Every version of Jarvis wrote the same
+`Description=` line into a unit, so the file of an older version is known by it as well. `jarvisctl setup` and `jarvisctl
+update --auto on` or `off` name a file without that line and change nothing: the user moves it away first. An
+update leaves a job without it as it is and goes on. `jarvisctl uninstall` without an install record leaves such a unit
+alone and says so. With a record it goes by the record.
+
+An edited `Description=` makes a unit of Jarvis count as somebody's own. A drop-in changes a unit without that.
 
 ## Amendment (2026-12-22): updates follow `dev`
 

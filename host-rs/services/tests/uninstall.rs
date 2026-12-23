@@ -119,7 +119,9 @@ fn answer(home: &str, case: &Value, runs: &Value) -> Value {
         remove_models: given("remove_models"),
     });
     for (name, _) in &rights {
-        set(name, 0o755);
+        if Path::new(home).join(name).is_dir() {
+            set(name, 0o755);
+        }
     }
     let calls = fs::read_to_string(format!("{home}/calls")).unwrap_or_default();
     let mut files = Vec::new();

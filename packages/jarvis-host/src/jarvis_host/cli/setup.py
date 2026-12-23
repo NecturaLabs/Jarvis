@@ -201,6 +201,14 @@ def _check_setup_files(args: argparse.Namespace, updated: config.Config) -> None
     services.strata_unit(modes.effective(updated, modes.current()), strata_key_file())
     services.jarvis_unit()
     services.speech_unit()
+    services.require_ours(STRATA_UNIT, JARVIS_UNIT)
+    _own_speech_unit(updated)
+
+
+def _own_speech_unit(cfg: config.Config) -> None:
+    """Refuse when the speech process's unit is wanted and somebody else wrote one."""
+    if cfg.audio.speech_process:
+        services.require_ours(SPEECH_UNIT)
 
 
 def _setup_local(args: argparse.Namespace, updated: config.Config, current: config.Config) -> int:
@@ -304,13 +312,14 @@ def speech_unit(cfg: config.Config) -> tuple[dict[str, Path], int]:
 
     It is enabled at once, which starts nothing by itself: the voice service and the web chat's
     bring it up. Return the unit by name when it is wanted, and 1 when systemd did not do its part,
-    which is said. A unit that could not be stopped keeps its file and its place in the record.
+    which is said. A unit that could not be stopped keeps its file and its place in the record, and
+    one that somebody else wrote is left alone.
     """
     path = services.unit_dir() / SPEECH_UNIT
     if cfg.audio.speech_process:
         services.write_speech_unit()
         return {SPEECH_UNIT: path}, _told_systemd("enable", "enable", SPEECH_UNIT)
-    if path.is_file():
+    if path.is_file() and services.is_ours(SPEECH_UNIT):
         if _told_systemd("stop", "disable", "--now", SPEECH_UNIT):
             return {}, 1
         path.unlink(missing_ok=True)
@@ -472,6 +481,8 @@ def _setup_remote(args: argparse.Namespace, cfg: config.Config, current: config.
         tls_context(cfg.strata.tls_ca)
     if not addresses.private_endpoint(cfg.strata.host()):
         raise config.ConfigError(said("far_not_private"))
+    services.require_ours(JARVIS_UNIT)
+    _own_speech_unit(cfg)
     # An explicit endpoint always needs a key. A routine setup reuses private state.
     key = _read_remote_key() if args.remote is not None else services.read_key(cfg)
     if not key:
@@ -501,6 +512,7 @@ def _setup_backend(args: argparse.Namespace, cfg: config.Config, current: config
         if (services.unit_dir() / JARVIS_UNIT).exists():
             raise config.ConfigError(said("backend_has_voice"))
         services.strata_profile(cfg)
+        services.require_ours(STRATA_UNIT)
         services.strata_unit(cfg, key_file)  # validate both before writing anything
         ensure_api_key(key_file)
         profile = services.write_strata_profile(cfg)

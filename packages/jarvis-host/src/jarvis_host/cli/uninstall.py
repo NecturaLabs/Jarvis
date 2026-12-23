@@ -3,7 +3,7 @@
 What goes is what the install record lists (`jarvis_host.installed`, ADR 0019): Jarvis's user units
 by name, the environment the installer synced and the `jarvisctl` command link it made. An install
 from before the record falls back on the names Jarvis installs under and the installer's default
-checkout, each printed before it goes.
+checkout, each printed before it goes. A unit of such a name that Jarvis did not write stays.
 
 The environment goes only when all that is in it came with Jarvis. A file that no package lists,
 that Python did not compile and that `uv` does not make is somebody's own, and then all of it stays.
@@ -84,6 +84,12 @@ def _units(record: installed.Installed | None, notes: list[str]) -> list[str]:
             if other not in UNITS
         )
     folder = services.unit_dir()
+    if record is None:  # only the name says so, and somebody may have a service of that name
+        others = [
+            unit for unit in candidates if _exists(folder / unit) and not services.is_ours(unit)
+        ]
+        notes.extend(said("gone_unit_of_user", path=folder / unit) for unit in others)
+        candidates = [unit for unit in candidates if unit not in others]
     return [
         unit
         for unit in candidates

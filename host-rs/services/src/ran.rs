@@ -28,6 +28,8 @@ const NONE: Which = [false; 2];
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Ran {
     ran: Which,
+    /// Those of them that ran as [`Ran::note`] looked.
+    active: Which,
     /// Stopped by a step, and not seen to answer since.
     owed: Which,
     /// Those of them that did not run after that step.
@@ -50,16 +52,40 @@ impl Ran {
     /// ran after it and is stopped now is off: hours can pass between two steps, and somebody
     /// stopped it.
     pub fn note(&mut self, steps: &mut Steps<'_>, within: &Path) -> Result<(), Trouble> {
-        let mut ran = NONE;
+        let (mut ran, mut active) = (NONE, NONE);
         for (at, (unit, ..)) in UNITS.iter().enumerate() {
-            ran[at] = match steps.state(within, unit)? {
+            let state = steps.state(within, unit)?;
+            active[at] = state == State::Active;
+            ran[at] = match state {
                 State::Active => true,
                 State::Inactive => self.away[at],
                 State::Failed => self.away[at] || self.ran[at],
             };
         }
-        self.ran = ran;
+        (self.ran, self.active) = (ran, active);
         Ok(())
+    }
+
+    /// Whether the model server ran and does not run now, so it is to be started.
+    ///
+    /// One that ran as [`Ran::note`] looked and is off now was stopped by somebody: it stays off,
+    /// and from here on it is one that did not run. One that an earlier step left off, or that
+    /// failed, still ran.
+    pub fn server_is_down(&mut self, steps: &mut Steps<'_>, within: &Path) -> bool {
+        if !self.ran[0] {
+            return false;
+        }
+        let state = steps.settled(within, STRATA);
+        if self.active[0] && state == Some(State::Inactive) {
+            (self.ran[0], self.owed[0]) = (false, false);
+        }
+        self.ran[0] && state != ACTIVE
+    }
+
+    /// Notes that this step starts the model server itself: from here on, nobody stopped one that
+    /// is off.
+    pub fn server_is_started(&mut self) {
+        self.active[0] = false;
     }
 
     /// Owes every service that ran, from before a step stops the first of them.
@@ -114,7 +140,8 @@ impl Ran {
     }
 
     /// Tries what an earlier step still owes once more. One that ran after that step and that
-    /// somebody stopped since is left off.
+    /// somebody stopped since is left off. While another command holds the lock of the mode nothing
+    /// is started, and what is off is named all the same.
     ///
     /// `why` is what else failed, which is said first.
     ///
@@ -132,9 +159,16 @@ impl Ran {
             return Ok(());
         }
         let checkout = root(steps.place)?;
-        {
-            let _no_switch = mode::lock(steps.place)?;
-            start(steps, &home, owed);
+        let mut why = why.map(str::to_owned);
+        match mode::lock(steps.place) {
+            Ok(_no_switch) => start(steps, &home, owed),
+            Err(held) => {
+                let held = Trouble::from(held).to_string();
+                why = Some(match why {
+                    Some(why) if why != held => format!("{why}; {held}"),
+                    _ => held,
+                });
+            }
         }
         let left = these(|at| owed[at] && !is_back(steps, &home, &checkout, at));
         if let Some(left) = left_off(left) {

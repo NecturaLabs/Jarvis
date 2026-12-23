@@ -1185,7 +1185,12 @@ def test_an_undo_names_a_model_server_that_does_not_start(
     systemd = _Systemd(site, _VOICE, _MODEL)
     systemd.broken = {_MODEL}
     systemd.fails = "health"
-    systemd.at = {"sync": lambda: systemd.running.discard(_MODEL)}
+
+    def crashes() -> None:
+        systemd.running.discard(_MODEL)
+        systemd.failed.add(_MODEL)
+
+    systemd.at = {"sync": crashes}
 
     assert cli.main(["update", "--apply"]) == 1
 

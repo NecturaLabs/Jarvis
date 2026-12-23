@@ -331,6 +331,7 @@ class Ran:
         """Begin with nothing noted."""
         super().__init__()
         self._units: frozenset[str] = frozenset()
+        self._active: frozenset[str] = frozenset()  # those of them that ran as `note` looked
         self.owed: frozenset[str] = frozenset()  # stopped by a step, and not seen to answer since
         self._away: frozenset[str] = frozenset()  # those of them that did not run after that step
 
@@ -352,13 +353,34 @@ class Ran:
         stopped it.
         """
         states = {unit: _unit_state(root, unit) for unit in _WAITED_FOR}
+        self._active = frozenset(unit for unit, state in states.items() if state == "active")
         self._units = frozenset(
             unit
             for unit, state in states.items()
-            if state == "active"
+            if unit in self._active
             or unit in self._away
             or (state == "failed" and unit in self._units)
         )
+
+    def strata_is_down(self, root: Path) -> bool:
+        """Whether the model server ran and does not run now, so it is to be started.
+
+        One that ran as `note` looked and is off now was stopped by somebody: it stays off, and
+        from here on it is one that did not run. One that an earlier step left off, or that failed,
+        still ran.
+        """
+        unit = services.STRATA_UNIT
+        if not self.strata:
+            return False
+        state = _settled(root, unit)
+        if unit in self._active and state == "inactive":
+            self._units -= {unit}
+            self.owed -= {unit}
+        return self.strata and state != "active"
+
+    def strata_is_started(self) -> None:
+        """Note that this step starts it itself: from here on, nobody stopped one that is off."""
+        self._active -= {services.STRATA_UNIT}
 
     def owe_all(self) -> None:
         """Owe every service that ran, from before a step stops the first of them."""
@@ -519,7 +541,6 @@ class Apply:
         self.uv = _uv()
         self.ran = ran or Ran()
         self.ran.note(self.root)
-        self.voice, self.strata = self.ran.voice, self.ran.strata
         unit_dir = services.unit_dir()
         self.profile = SavedFile.read(services.strata_profile_file())
         self.strata_unit = SavedFile.read(unit_dir / services.STRATA_UNIT)
@@ -533,7 +554,7 @@ class Apply:
     def apply(self) -> None:
         """Install and validate the forward update, preserving which services were running."""
         self.ran.owe_all()  # for an interrupt during the undo, which nobody undoes
-        if self.voice:
+        if self.ran.voice:
             _systemctl(self.root, "stop", services.JARVIS_UNIT)
         _checked(
             self.root,
@@ -545,19 +566,27 @@ class Apply:
             programbuilds.use(self.root, self.programs, self.programs_before)
         _sync(self.root, self.uv)
         _worker(self.root, "health")
-        left_off = self.strata and _settled(self.root, services.STRATA_UNIT) != "active"
+        left_off = self.ran.strata_is_down(self.root)
         reload_strata = (
-            self.strata and not left_off and self._strata_stale() and not no_room_for_the_model()
+            self.ran.strata
+            and not left_off
+            and self._strata_stale()
+            and not no_room_for_the_model()
         )
         if self._units_changed() or reload_strata:
             _systemctl(self.root, "daemon-reload")
-        if left_off:  # Strata's own update did not bring it back
-            _start_strata(self.root)
+        if left_off:  # Strata's own update did not bring it back, or it failed since
+            self._start_strata()
         elif reload_strata:
+            self.ran.strata_is_started()
             _systemctl(self.root, "restart", services.STRATA_UNIT)
         self._start_voice()
         self._ensure_ready()
         self.ran.owe_nothing()
+
+    def _start_strata(self) -> None:
+        self.ran.strata_is_started()
+        _start_strata(self.root)
 
     def _units_changed(self) -> bool:
         units = (self.strata_unit, self.voice_unit, self.speech_unit)
@@ -587,8 +616,8 @@ class Apply:
         ready = [
             name
             for name, on in (
-                ("strata", not self.remote and self.strata),
-                ("voice", self.voice),
+                ("strata", not self.remote and self.ran.strata),
+                ("voice", self.ran.voice),
             )
             if on
         ]
@@ -603,11 +632,11 @@ class Apply:
                 _systemctl(self.root, "try-restart", services.SPEECH_UNIT)
             except UpdateError as exc:
                 failed = exc  # the voice service starts all the same
-        if self.voice:
+        if self.ran.voice:
             if _unit_state(self.root, services.JARVIS_UNIT) == "failed":
                 _systemctl(self.root, "reset-failed", services.JARVIS_UNIT)
             self.started_voice = True
-            _systemctl(self.root, *services.voice_job("start", model_runs=self.strata))
+            _systemctl(self.root, *services.voice_job("start", model_runs=self.ran.strata))
         if failed is not None:
             raise failed
 
@@ -697,11 +726,10 @@ class Apply:
         if units_changed:
             _systemctl(self.root, "daemon-reload")
         failed: UpdateError | None = None
-        if self.strata and (
-            strata_changed or _settled(self.root, services.STRATA_UNIT) != "active"
-        ):
+        down = self.ran.strata_is_down(self.root)
+        if down or (strata_changed and self.ran.strata):
             try:
-                _start_strata(self.root)
+                self._start_strata()
             except UpdateError as exc:
                 failed = exc
         self._start_voice()
@@ -1026,7 +1054,8 @@ def _start_again(root: Path, units: Collection[str]) -> None:
 def _bring_back(ran: Ran, why: str = "") -> None:
     """Try what an earlier step still owes once more, and fail when it does not come back.
 
-    `why` is what else failed, which is said first.
+    While another command holds the lock of the mode nothing is started, and what is off is named
+    all the same. `why` is what else failed, which is said first.
 
     Raises:
         NotRunningError: a service that ran does not answer.
@@ -1036,8 +1065,12 @@ def _bring_back(ran: Ran, why: str = "") -> None:
     if not owed:
         return
     checkout = _root()
-    with modes.locked():
-        _start_again(root, owed)
+    try:
+        with modes.locked():
+            _start_again(root, owed)
+    except (config.ConfigError, OSError) as exc:
+        held = str(exc)
+        why = f"{why}; {held}" if why and why != held else held
     left = [unit for unit in owed if not _is_back(checkout, unit)]
     if left:
         msg = _said("doctor_says", why=f"{why and why + '; '}{_left_off(left)}")
@@ -1057,6 +1090,14 @@ def _is_back(checkout: Path, unit: str) -> bool:
     return True
 
 
+def _is_old(job: Path, text: str) -> bool:
+    """Whether `job` holds something else than `text`. Somebody's own job is refused."""
+    if job.read_text(encoding="utf-8") == text:
+        return False
+    services.require_ours(JOB)
+    return True
+
+
 def _renew_job(cfg: config.Config) -> None:
     """Write the timer's job anew when an older Jarvis wrote it. It holds for a job that runs."""
     job = services.unit_dir() / JOB
@@ -1065,7 +1106,7 @@ def _renew_job(cfg: config.Config) -> None:
     try:
         root = Checkout.installed(cfg.update.branch).root
         text = services.update_units(root, _uv())[JOB]
-        if job.read_text(encoding="utf-8") != text:
+        if _is_old(job, text):
             write_atomic(job, text)
             _systemctl(root, "daemon-reload")
     except _ERROR as exc:  # the update goes on without
@@ -1077,6 +1118,7 @@ def _timer(cfg: config.Config, *, on: bool) -> None:
     timer, job = directory / TIMER, directory / JOB
     if on:
         root = Checkout.installed(cfg.update.branch).root
+        services.require_ours(JOB, TIMER)
         texts = services.update_units(root, _uv())
         write_atomic(job, texts[JOB])
         write_atomic(timer, texts[TIMER])
@@ -1084,6 +1126,7 @@ def _timer(cfg: config.Config, *, on: bool) -> None:
         _systemctl(root, "daemon-reload")
         _systemctl(root, "enable", "--now", TIMER)
     elif timer.exists() or job.exists() or cfg.update.auto:
+        services.require_ours(JOB, TIMER)
         root = Path.home()
         if timer.exists():
             _systemctl(root, "disable", "--now", TIMER)

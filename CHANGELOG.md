@@ -1406,6 +1406,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A model server or a voice service that ran before an update and does not come back is tried again. When it still
   does not come back, the update names it and ends with exit code 1, also when there was nothing new for Jarvis. A
   model server that cannot start, or a speech process that cannot restart, does not keep the voice service down.
+- A model server that you stop while `jarvisctl update --apply` runs stays off. One that failed is started again.
+- `jarvisctl update --apply` names the model server or the voice service that it could not bring back also when another
+  Jarvis command holds it up.
 - An update that is told to end (`systemctl --user stop jarvis-update.service`) brings back what it had stopped, as it
   does after Ctrl+C, also when it was undoing itself already. The timer's job now has 30 minutes for that. With automatic
   updates on, the job you have is renewed by the first update after this one.
@@ -1460,6 +1463,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl uninstall` no longer deletes files of yours in Jarvis's Python environment (`.venv`), such as a model, a
   voice or a script you put there. With one of them in it the whole environment stays, and a note names the file. What
   you put there, or in place of the `jarvisctl` link, while the command waits for your `yes` stays, too.
+- A service of your own that has the name of one of Jarvis's, such as `jarvis.service`, stays as it is. `jarvisctl setup`
+  and `jarvisctl update --auto` name its file and change nothing until you move it away, and `jarvisctl uninstall`
+  without an install record leaves it alone.
 - `jarvisctl setup`, stopped while it asks for the key of another computer's model server, leaves a terminal that shows
   what you type. After a signal such as a closed session, or Ctrl+Z, the terminal hid it for good.
 - `jarvisctl setup` and `restart` give up after two minutes, and say so, when another Jarvis command changes the mode and

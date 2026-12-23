@@ -13,7 +13,7 @@ use crate::{
     lifecycle::changed_since,
     memory, mode,
     ran::Ran,
-    steps::{State, Steps, Trouble, failed},
+    steps::{Steps, Trouble, failed},
     strata::{Role, Strata},
     systemd::{has_speech, moment, voice_job},
     units::{JARVIS, SPEECH, STRATA},
@@ -115,7 +115,7 @@ impl<'a> Apply<'a> {
 
     /// Installs the new version and sees that it works. An error leaves it to [`Apply::undo`].
     pub fn make(&mut self, steps: &mut Steps<'_>) -> Result<(), Trouble> {
-        let root = &self.root;
+        let root = &self.root.clone();
         if self.ran.voice() {
             steps.systemctl(root, &["stop", JARVIS])?;
         }
@@ -126,8 +126,8 @@ impl<'a> Apply<'a> {
         }
         steps.sync(root, &self.uv)?;
         steps.updated(root, &["health"])?;
-        // Strata's own update did not bring it back.
-        let left_off = self.ran.server() && steps.settled(root, STRATA) != Some(State::Active);
+        // Strata's own update did not bring it back, or it failed since.
+        let left_off = self.ran.server_is_down(steps, root);
         let reload =
             self.ran.server() && !left_off && self.server_is_older(steps)? && !no_room(steps);
         if self.units_changed()? || reload {
@@ -136,6 +136,7 @@ impl<'a> Apply<'a> {
         if left_off {
             self.start_server(steps)?;
         } else if reload {
+            self.ran.server_is_started();
             steps.systemctl(root, &["restart", STRATA])?;
         }
         self.start_voice(steps)?;
@@ -184,7 +185,8 @@ impl<'a> Apply<'a> {
     }
 
     /// Starts the model server on the files it has now, also after it failed.
-    fn start_server(&self, steps: &mut Steps<'_>) -> Result<(), Trouble> {
+    fn start_server(&mut self, steps: &mut Steps<'_>) -> Result<(), Trouble> {
+        self.ran.server_is_started();
         steps.clear_failed(&self.root, STRATA)?;
         steps.systemctl(&self.root, &["restart", STRATA])
     }
@@ -275,9 +277,8 @@ impl<'a> Apply<'a> {
         if units {
             steps.systemctl(&self.root, &["daemon-reload"])?;
         }
-        let is_off =
-            |steps: &mut Steps<'_>| steps.settled(&self.root, STRATA) != Some(State::Active);
-        let started = match self.ran.server() && (server || is_off(steps)) {
+        let down = self.ran.server_is_down(steps, &self.root);
+        let started = match down || (server && self.ran.server()) {
             true => self.start_server(steps),
             false => Ok(()),
         };

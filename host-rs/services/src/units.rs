@@ -341,13 +341,38 @@ pub fn update_units(place: &Place, checkout: &str, uv: &str) -> Result<[String; 
     Ok([job, unit(UPDATE_TIMER, &[], &[])])
 }
 
+/// Whether the file at `path` describes itself as Jarvis's `unit` does, and did in every version.
+pub(crate) fn is_ours(path: &str, unit: &str) -> bool {
+    let mut lines = CONTRACT.units[unit].iter();
+    let about = lines.find(|line| line.starts_with("Description="));
+    let text = fs::read_to_string(path);
+    about.is_some_and(|about| text.is_ok_and(|text| text.contains(about)))
+}
+
+/// Refuses when one of these units is there and somebody else wrote it.
+///
+/// # Errors
+///
+/// It names the file.
+pub(crate) fn require_ours(place: &Place, units: &[&str]) -> Result<(), Refused> {
+    for unit in units {
+        let path = format!("{}/{unit}", place.unit_folder());
+        if fs::symlink_metadata(&path).is_ok() && !is_ours(&path, unit) {
+            return Err(refused("unit_of_user", &[("path", &path)]));
+        }
+    }
+    Ok(())
+}
+
 /// Writes units by name and returns their files. All texts are made before the first is written, so
 /// a value that is refused leaves the units there are alone.
 ///
 /// # Errors
 ///
-/// A file cannot be written.
+/// A file cannot be written, or one is there that somebody else wrote.
 pub fn write(place: &Place, units: &[(&str, String)]) -> Result<Vec<String>, NotWritten> {
+    let names: Vec<_> = units.iter().map(|(name, _)| *name).collect();
+    require_ours(place, &names)?;
     let folder = place.unit_folder();
     let written = units.iter().map(|(name, text)| {
         let path = format!("{folder}/{name}");

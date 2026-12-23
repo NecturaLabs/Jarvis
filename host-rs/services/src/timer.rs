@@ -13,7 +13,7 @@ use crate::{
     record::{self, Record},
     saving::NotSaved,
     steps::{Steps, Trouble, uv},
-    units::{UPDATE_JOB as JOB, UPDATE_TIMER as TIMER, update_units},
+    units::{UPDATE_JOB as JOB, UPDATE_TIMER as TIMER, require_ours, update_units},
 };
 
 /// Turns the daily update on or off.
@@ -30,6 +30,7 @@ pub fn set(steps: &mut Steps<'_>, settings: &Map<String, Value>, on: bool) -> Re
     if on {
         let branch = of_update("branch").and_then(Value::as_str);
         let root = Checkout::installed(steps, branch.unwrap_or_default())?.root;
+        require_ours(place, &[JOB, TIMER])?;
         let [job_text, timer_text] = update_units(place, &root.to_string_lossy(), &uv(place)?)?;
         files::write(&job, job_text.as_bytes(), files::OPEN)?;
         files::write(&timer, timer_text.as_bytes(), files::OPEN)?;
@@ -43,6 +44,7 @@ pub fn set(steps: &mut Steps<'_>, settings: &Map<String, Value>, on: bool) -> Re
     } else {
         let there = |path: &String| Path::new(path).exists();
         if there(&timer) || there(&job) || of_update("auto") == Some(&true.into()) {
+            require_ours(place, &[JOB, TIMER])?;
             let home = place.folders.home.clone();
             if there(&timer) {
                 steps.systemctl(&home, &["disable", "--now", TIMER])?;
@@ -86,6 +88,7 @@ pub fn renew(
         let uv = named.map_or_else(|| uv(place), |uv| Ok(uv.to_owned()))?;
         let [text, _] = update_units(place, &root.to_string_lossy(), &uv)?;
         if fs::read(&job)? != text.as_bytes() {
+            require_ours(place, &[JOB])?;
             files::write(&job, text.as_bytes(), files::OPEN)?;
             steps.systemctl(&root, &["daemon-reload"])?;
         }

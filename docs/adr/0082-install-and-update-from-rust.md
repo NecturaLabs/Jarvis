@@ -31,7 +31,8 @@ installed for the commands that are needed least often and matter most when they
   service by the same rule. `jarvisctl start` and `restart` do start the model: that is what they are asked for.
 - **What ran comes back, or is named.** What runs is noted before a step stops anything, and what a step started is waited
   for. What does not answer is tried once more at the end, whatever ended the update. If it still does not, the
-  update says which service it is and ends with 1. A service that somebody stopped between the steps stays off.
+  update says which service it is and ends with 1. A service that somebody stopped between the steps stays
+  off, and so does a model server that somebody stops while Jarvis itself is updated.
 - **The words, units and limits are shared** in `contracts/services.json` and `contracts/updates.json`. The cases in
   `contracts/cases/` hold both languages to the same calls, words, exit codes and files. Those of an update run Git for
   real on a made-up checkout.
@@ -43,6 +44,8 @@ installed for the commands that are needed least often and matter most when they
 - **A program is told to end before it is killed.** Git takes its locks away then. Killed, it leaves them, and the checkout
   could not go back.
 - **An uninstall deletes only what came with Jarvis.** It never deletes settings, data or models.
+- **A user's own service is not touched.** A unit is Jarvis's when it has the `Description=` line that every version of
+  Jarvis wrote. `setup` and the switch of the daily update refuse, and name, a file of that name without it.
 
 ## Consequences
 

@@ -2,15 +2,14 @@
 
 use std::{
     fs::{self, File, Permissions},
-    io::{self, Read as _, Write as _},
+    io::{self, Write as _},
     os::unix::fs::{MetadataExt as _, PermissionsExt as _},
     path::Path,
 };
 
 use rustix::{
     fs::{CWD, Mode, OFlags, fchmod, fstat, openat},
-    io::Errno,
-    process::{geteuid, getuid},
+    process::geteuid,
 };
 
 /// The rights of a file that only its owner may read.
@@ -73,25 +72,10 @@ pub fn write_private(path: &str, text: &str) -> io::Result<()> {
     write(path, text.as_bytes(), PRIVATE)
 }
 
-/// Reads a file that only the user can read. `None` when there is none.
-///
-/// What is checked is what is read: the file is opened once. A link, somebody else's file and one
-/// that others can read are errors.
+/// Reads a file that only the user can read. `None` when there is none. A link, somebody else's file
+/// and one that others can read are errors, which say what helps.
 pub fn read_private(path: &str) -> io::Result<Option<String>> {
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let mut file: File = match openat(CWD, path, flags, Mode::empty()) {
-        Ok(file) => file.into(),
-        Err(Errno::NOENT) => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    let found = file.metadata()?;
-    let own = found.is_file() && found.uid() == getuid().as_raw();
-    if !own || found.mode() & 0o077 != 0 {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    let mut text = String::new();
-    file.read_to_string(&mut text)?;
-    Ok(Some(text))
+    jarvis_system::file::read_private(Path::new(path))
 }
 
 /// Opens the file of a lock that Python takes, too, and makes it if there is none.

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from strata_fixture import engine_run_config, install_engine
 
-from jarvis import config, paths
+from jarvis import config, contract, paths
 from jarvis_host import installed, services, update
 from jarvis_host.cli import main
 from jarvis_host.cli import setup as cli_setup
@@ -68,6 +68,12 @@ def _touch(path: Path, text: str = "x") -> Path:
     return path
 
 
+def _unit_text(unit: str) -> str:
+    """Return the part of Jarvis's `unit` that says whose it is."""
+    lines: list[str] = contract.SERVICES["units"][unit]
+    return "\n".join(lines[:2]) + "\n"
+
+
 class Install:
     """A home as install.sh and `jarvisctl setup` leave it, with things Jarvis did not make."""
 
@@ -99,7 +105,7 @@ class Install:
         self.link.parent.mkdir(parents=True)
         self.link.symlink_to(self.venv / "bin" / "jarvisctl")
         for unit in (STRATA, VOICE):
-            _touch(self.units / unit, "[Service]\n")
+            _touch(self.units / unit, _unit_text(unit))
         self.models = paths.state_dir() / "models"
         config.save(config.Config(data_dir=self.models))
         _touch(self.models / "wake" / "hey_jarvis.onnx")
@@ -645,8 +651,8 @@ def test_an_install_without_a_record_goes_by_the_known_names_and_prints_each(
     systemd: FakeSystemd, capsys: pytest.CaptureFixture[str]
 ) -> None:
     home = Install(record=False)
-    _touch(home.units / update.TIMER, "[Timer]\n")
-    _touch(home.units / update.JOB, "[Service]\n")
+    for unit in (update.TIMER, update.JOB):
+        _touch(home.units / unit, _unit_text(unit))
 
     assert _uninstall("--yes") == 0
 

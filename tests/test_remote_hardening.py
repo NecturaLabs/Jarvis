@@ -650,7 +650,7 @@ def test_a_remote_client_with_a_leftover_local_strata_unit_still_skips_the_wait(
     calls = _update_calls(monkeypatch, strata_unit_active=True)
     checkout = update.Checkout(tmp_path, "main", "origin")
     action = update.Apply(checkout, "a" * 40, "b" * 40, remote=True)
-    assert action.strata
+    assert action.ran.strata
 
     action._ensure_ready()
 

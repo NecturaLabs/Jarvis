@@ -1,9 +1,9 @@
 //! `jarvisctl uninstall`: stops and removes what Jarvis installed (ADR 0019).
 //!
 //! What goes is what the install record lists. An install from before the record goes by the names
-//! Jarvis installs under. Nothing here deletes the settings, a model, a voice or the user's data,
-//! whatever is asked: the last lines say where they are. The checkout, the workspace and Strata are
-//! not touched either.
+//! Jarvis installs under, and a unit of such a name that Jarvis did not write stays. Nothing here
+//! deletes the settings, a model, a voice or the user's data, whatever is asked: the last lines say
+//! where they are. The checkout, the workspace and Strata are not touched either.
 //!
 //! The environment goes only when all that is in it came with Jarvis (`environment.rs`). That is
 //! looked at before anything is stopped and once more right before it goes.
@@ -26,7 +26,7 @@ use crate::{
     record::{self, Record},
     setup::{TIMER, UPDATE},
     systemd::Systemd,
-    units::{JARVIS, SPEECH, STRATA},
+    units::{self, JARVIS, SPEECH, STRATA},
     workspace,
 };
 
@@ -243,6 +243,17 @@ impl Uninstall<'_> {
         for other in others.filter(|unit| !UNITS.contains(&unit.as_str())) {
             notes.push(said("gone_other_unit", &[("unit", quoted(other))]));
         }
+        // Without a record only the name says that a unit is Jarvis's, and somebody may have a
+        // service of that name.
+        let mut ours = |unit: &&str| {
+            let path = format!("{}/{unit}", self.place.unit_folder());
+            let ours =
+                record.is_some() || !is_there(Path::new(&path)) || units::is_ours(&path, unit);
+            if !ours {
+                notes.push(said("gone_unit_of_user", &[("path", path)]));
+            }
+            ours
+        };
         let systemd = Systemd { place: self.place };
         let here = |unit: &&str| {
             is_there(Path::new(&format!("{}/{unit}", self.place.unit_folder())))
@@ -252,7 +263,7 @@ impl Uninstall<'_> {
                 )
         };
         let units = UNITS.into_iter().filter(|unit| listed(unit));
-        units.filter(here).collect()
+        units.filter(|unit| ours(unit)).filter(here).collect()
     }
 
     /// The environment the installer made, if it is still there and is one.
