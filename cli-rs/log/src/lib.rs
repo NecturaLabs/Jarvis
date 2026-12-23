@@ -53,6 +53,11 @@ pub fn write_all_to(place: Place) {
     let _ = OF_ALL.set(place);
 }
 
+/// Where the lines of every thread go, when there is such a place: those of a child belong there, too.
+pub fn place_of_all() -> Option<Place> {
+    OF_ALL.get().cloned()
+}
+
 static LEAST: AtomicU8 = AtomicU8::new(Level::Info as u8);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 

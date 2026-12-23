@@ -36,7 +36,7 @@ use jarvis_contracts::{Json, LOGS, TEXTS};
 use jarvis_log::{Event, Level, Place};
 use jarvis_settings::{Settings, folders::Folders};
 use jiff::Timestamp;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{files::Files, line::Line};
 
@@ -108,6 +108,19 @@ impl Rules {
             total_bytes: mib("max_total_mb"),
         }
     }
+}
+
+/// A line that a child wrote on its standard error, checked and without secrets, for a place of this
+/// program. What is no line of a log is one that says so much.
+pub fn of_child(said: &str) -> String {
+    let labels = Labels::default();
+    let now = Timestamp::now();
+    let line = Line::read(said, &labels, "", now).or_else(|| {
+        let output = json!({"level": "WARNING", "event": "program.output", "msg": said});
+        Line::read(&output.to_string(), &labels, "", now)
+    });
+    line.map(|line| line.text().trim_end().to_owned())
+        .unwrap_or_default()
 }
 
 /// `[logging]` of a file that does not name it.
