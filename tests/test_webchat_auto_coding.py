@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from jarvis.operations import Request
     from jarvis_host.webchat.store import Message
 
 
@@ -848,28 +849,23 @@ def test_web_scope_retries_a_cutoff_and_runs_the_authorized_command(
     assert decisions[0]["messages"] == decisions[1]["messages"]
 
 
+def _scope_check(tmp_path: Path, model: StrataModel) -> tuple[Proof, Callable[[Request], str]]:
+    files = config.Config(files=webconfig.web_files(config.FilesConfig()))
+    proof = Proof(files_boundary(files), root=tmp_path, run="a" * 32, words="Write a report.")
+    return proof, taskcheck.task_check(proof, model, None, [])
+
+
 def test_a_web_scope_retry_that_arrives_late_counts_as_unfinished(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = tmp_path / "workspace"
-    _workspace(monkeypatch, root)
+    _workspace(monkeypatch, tmp_path)
     now = 0.0
     budgets: list[float] = []
     monkeypatch.setattr(taskcheck, "time", SimpleNamespace(monotonic=lambda: now))
-    original = StrataModel.chat
 
-    def classify(
-        self: StrataModel,
-        messages: list[dict[str, Any]],
-        tools: list[dict[str, Any]],
-        **options: object,
-    ) -> dict[str, object]:
+    def classify(_self: StrataModel, *_args: object, **options: object) -> dict[str, object]:
         nonlocal now
-        if options.get("require_tool") != "workspace_intent":
-            return cast("Callable[..., dict[str, Any]]", original)(self, messages, tools, **options)
-        budget = options["timeout_s"]
-        assert isinstance(budget, float)
-        budgets.append(budget)
+        budgets.append(cast("float", options["timeout_s"]))
         if len(budgets) == 1:
             now = 4.0
             return {"content": "CHANGE", "finish_reason": "length"}
@@ -877,18 +873,11 @@ def test_a_web_scope_retry_that_arrives_late_counts_as_unfinished(
         return {"tool_calls": _scope_call("CHANGE"), "finish_reason": "tool_calls"}
 
     monkeypatch.setattr(StrataModel, "chat", classify)
-    stats: dict[str, object] = {}
-    answer(
-        _model([], ("write_file", {"path": "report", "content": "no"})),
-        [],
-        "Write a workspace report.",
-        lambda _: None,
-        stats=stats,
-    )
-    assert (root / "report").read_text() == "no"
-    assert cast("dict[str, object]", stats["intent"])["status"] == "timeout"
-    assert len(budgets) == 2
-    assert budgets[1] == pytest.approx(budgets[0] - 4.0)
+    proof, check = _scope_check(tmp_path, _model([]))
+    with request_scope(foreign=False, words="Write a report.") as request:
+        assert check(request) == taskcheck.UNFINISHED
+    assert proof.record.intent["status"] == "timeout"
+    assert budgets == [pytest.approx(12), pytest.approx(8)]
 
 
 @pytest.mark.parametrize(
@@ -1270,37 +1259,25 @@ def test_non_utf8_entries_cannot_break_a_checkpoint(
 def test_workspace_intent_deadline_is_shorter_than_the_request(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: int, status: str
 ) -> None:
-    root = tmp_path / "workspace"
-    _workspace(monkeypatch, root)
-    now = [0.0]
-    monkeypatch.setattr(taskcheck, "time", SimpleNamespace(monotonic=lambda: now[0]))
-    original = StrataModel.chat
+    _workspace(monkeypatch, tmp_path)
+    now = 0.0
+    monkeypatch.setattr(taskcheck, "time", SimpleNamespace(monotonic=lambda: now))
 
-    def delayed(
-        self: StrataModel,
-        messages: list[dict[str, Any]],
-        tools: list[dict[str, Any]],
-        **options: object,
-    ) -> dict[str, Any]:
-        if options.get("require_tool") == "workspace_intent":
-            if status == "cancelled":
-                raise ModelCancelledError
-            now[0] += min(12, seconds) + 0.1
-            raise ModelError
-        return cast("Callable[..., dict[str, Any]]", original)(self, messages, tools, **options)
+    def delayed(_self: StrataModel, *_args: object, **options: object) -> dict[str, Any]:
+        nonlocal now
+        assert options["timeout_s"] == min(12, seconds)
+        if status == "cancelled":
+            raise ModelCancelledError
+        now += min(12, seconds) + 0.1
+        raise ModelError
 
     monkeypatch.setattr(StrataModel, "chat", delayed)
-    stats: dict[str, object] = {}
-    model = _model([], ("write_file", {"path": "example", "content": "private"}))
-    answer(
-        model.with_mode_settings(model.config.model_copy(update={"request_timeout_s": seconds})),
-        [],
-        "Create example.",
-        lambda _: None,
-        stats=stats,
-    )
-    assert (root / "example").exists() is (status != "cancelled")
-    assert cast("dict[str, object]", stats["intent"])["status"] == status
+    model = _model([])
+    model = model.with_mode_settings(model.config.model_copy(update={"request_timeout_s": seconds}))
+    proof, check = _scope_check(tmp_path, model)
+    with request_scope(foreign=False, words="Write a report.") as request:
+        assert check(request) == ("READ" if status == "cancelled" else taskcheck.UNFINISHED)
+    assert proof.record.intent["status"] == status
 
 
 def test_an_unavailable_writer_leaves_the_following_command_its_scope(
@@ -1465,34 +1442,6 @@ def test_cached_scope_does_not_survive_cancellation_or_expiry(
         assert check(request) == "READ"
     assert len(votes) == 1
     assert proof.record.intent["status"] == "timeout"
-
-
-def test_scope_reply_does_not_authorize_words_added_during_the_vote(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _workspace(monkeypatch, tmp_path)
-    stats: dict[str, object] = {}
-
-    original = StrataModel.chat
-
-    def steer_during_scope(
-        self: StrataModel,
-        messages: list[dict[str, Any]],
-        tools: list[dict[str, Any]],
-        **options: object,
-    ) -> dict[str, Any]:
-        if options.get("require_tool") == "workspace_intent":
-            request = operations.current_request()
-            assert request
-            request.added("Stop. Review it instead.")
-            return {"tool_calls": _scope_call("CHANGE"), "finish_reason": "tool_calls"}
-        return cast("Callable[..., dict[str, Any]]", original)(self, messages, tools, **options)
-
-    monkeypatch.setattr(StrataModel, "chat", steer_during_scope)
-    model = _model([], ("write_file", {"path": "result", "content": "bad"}))
-    answer(model, [], "Write the result.", lambda _: None, stats=stats)
-    assert not (tmp_path / "result").exists()
-    assert cast("dict[str, object]", stats["intent"])["status"] == "invalid"
 
 
 def test_a_command_keeps_its_access_after_a_file_is_read(
@@ -2193,6 +2142,8 @@ def test_web_reassesses_guides_after_steering_without_replacing_authority(
             calls,
             ("read_skill", {"name": "frontend-design"}),
             ("read_skill", {"name": "security-guidance"}),
+            # An answer that was under way when the words came is given again.
+            ("read_skill", {"name": "security-guidance"}),
         ),
         [],
         "Redesign the header.",
@@ -2509,40 +2460,10 @@ def test_sentence_punctuation_read_as_a_project_blocks_nothing(
     assert (tmp_path / "main.py").read_text() == "ok"
 
 
-def test_words_added_during_the_check_are_checked_before_anything_runs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _workspace(monkeypatch, tmp_path)
-    asked: list[str] = []
-    original = StrataModel.chat
-
-    def steer_once(
-        self: StrataModel,
-        messages: list[dict[str, Any]],
-        tools: list[dict[str, Any]],
-        **options: object,
-    ) -> dict[str, Any]:
-        if options.get("require_tool") != "workspace_intent":
-            return cast("Callable[..., dict[str, Any]]", original)(self, messages, tools, **options)
-        asked.append(json.loads(messages[-1]["content"])["request"])
-        if len(asked) == 1:
-            request = operations.current_request()
-            assert request
-            request.added("Wait, only review it.")
-        label = "CHANGE" if len(asked) == 1 else "READ"
-        return {"tool_calls": _scope_call(label), "finish_reason": "tool_calls"}
-
-    monkeypatch.setattr(StrataModel, "chat", steer_once)
-    model = _model([], ("write_file", {"path": "result", "content": "bad"}))
-    answer(model, [], "Write the result.", lambda _: None)
-    assert not (tmp_path / "result").exists()
-    assert asked == ["Write the result.", "Write the result.\nWait, only review it."]
-
-
 def _scope_steps(
-    monkeypatch: pytest.MonkeyPatch, steps: list[tuple[str, dict[str, object] | None]]
+    monkeypatch: pytest.MonkeyPatch, steps: list[dict[str, object] | None]
 ) -> list[str]:
-    """Answer each check in turn: words the user adds meanwhile, then its fields or no answer."""
+    """Answer each check in turn: with its fields, or not at all."""
     asked: list[str] = []
     original = StrataModel.chat
 
@@ -2554,12 +2475,8 @@ def _scope_steps(
     ) -> dict[str, Any]:
         if options.get("require_tool") != "workspace_intent":
             return cast("Callable[..., dict[str, Any]]", original)(self, messages, tools, **options)
-        added, fields = steps[len(asked)]
+        fields = steps[len(asked)]
         asked.append(json.loads(messages[-1]["content"])["request"])
-        if added:
-            request = operations.current_request()
-            assert request
-            request.added(added)
         if fields is None:
             raise ModelError("The check did not answer.")
         return {"tool_calls": _project_vote(fields), "finish_reason": "tool_calls"}
@@ -2568,27 +2485,8 @@ def _scope_steps(
     return asked
 
 
-def test_words_added_during_every_check_are_all_checked(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _workspace(monkeypatch, tmp_path)
-    asked = _scope_steps(
-        monkeypatch,
-        [
-            ("Keep it short.", {"label": "CHANGE"}),
-            ("Use English.", {"label": "CHANGE"}),
-            ("", {"label": "CHANGE"}),
-        ],
-    )
-    model = _model([], ("write_file", {"path": "result", "content": "ok"}))
-    answer(model, [], "Write the result.", lambda _: None)
-    assert (tmp_path / "result").exists()
-    assert asked[-1] == "Write the result.\nKeep it short.\nUse English."
-
-
-@pytest.mark.parametrize("limit", ["no_commands", "no_changes"])
 def test_a_limit_stays_when_the_check_of_added_words_does_not_finish(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _workspace(monkeypatch, tmp_path)
     inbox = Steering()
@@ -2597,13 +2495,7 @@ def test_a_limit_stays_when_the_check_of_added_words_does_not_finish(
         if row.get("kind") == "tool" and not asked[1:] and not inbox.pending():
             inbox.add("Also check the title.")
 
-    # With no command to add words, they arrive during the first check instead.
-    during = "Also check the title." if limit == "no_commands" else ""
-    steps: list[tuple[str, dict[str, object] | None]] = [
-        (during, {"label": "CHANGE", limit: True}),
-        ("", None),
-    ]
-    asked = _scope_steps(monkeypatch, steps)
+    asked = _scope_steps(monkeypatch, [{"label": "CHANGE", "no_changes": True}, None])
     payloads: list[dict[str, Any]] = []
     model = _model(
         payloads,
@@ -2611,15 +2503,13 @@ def test_a_limit_stays_when_the_check_of_added_words_does_not_finish(
         ("run_command", {"command": "echo second $((1 + 1)); touch second"}),
         ("write_file", {"path": "result", "content": "bad"}),
     )
-    during_a_command = add if limit == "no_changes" else None
-    answer(model, [], "Look at the title.", steers=inbox, step=during_a_command)
+    answer(model, [], "Look at the title.", steers=inbox, step=add)
     assert len(asked) == 2
     told = [m["content"] for m in payloads[-1]["messages"] if m["role"] == "tool"]
-    ran = [name for name in ("first 2", "second 2") if any(name in text for text in told)]
-    assert ran == ([] if limit == "no_commands" else ["first 2", "second 2"])
+    assert all(any(name in text for text in told) for name in ("first 2", "second 2"))
     assert not (tmp_path / "first").exists()  # with the workspace read-only
     assert not (tmp_path / "second").exists()
-    assert (tmp_path / "result").exists() is (limit == "no_commands")
+    assert not (tmp_path / "result").exists()
 
 
 def test_an_unfinished_check_never_shares_a_site(

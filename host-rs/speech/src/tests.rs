@@ -205,6 +205,21 @@ async fn a_strange_process_and_another_version_do_nothing() {
     }
 }
 
+#[tokio::test]
+async fn another_users_process_is_told_nothing() {
+    let process = Process::new();
+    let listener = UnixListener::bind(process.socket()).unwrap();
+    let mut client = process.client();
+    Arc::get_mut(&mut client).unwrap().user += 1; // the process is another's than this one
+    let (failed, (socket, _)) =
+        tokio::join!(client.connect(), async { listener.accept().await.unwrap() });
+    assert_eq!(failed.err(), Some(Failed::Down("a-stranger")));
+    assert!(
+        Talk::from(socket).answer().await.is_err(),
+        "it heard a hello"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_request_waits_for_a_process_that_was_there_a_moment_ago_and_for_no_other() {
     let process = Process::new();

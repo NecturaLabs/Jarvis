@@ -60,6 +60,8 @@ const LONGEST_NAME: usize = NAMES.at("characters").whole();
 /// Requests to the speech process with one `[audio]` table.
 pub struct Client {
     socket: PathBuf,
+    /// The only user whose process is asked: this one's own.
+    user: u32,
     hello: Value,
     numbers: AtomicU64,
     state: Mutex<State>,
@@ -88,6 +90,7 @@ impl Client {
         };
         Arc::new(Self {
             socket,
+            user: rustix::process::getuid().as_raw(),
             hello,
             numbers: AtomicU64::new(1),
             state: Mutex::new(state),
@@ -129,7 +132,7 @@ impl Client {
         let strange = Failed::Down("a-stranger");
         let mut talk = Talk::from(socket);
         // Another user's process is told nothing.
-        if !talk.is_of(rustix::process::getuid().as_raw()) {
+        if !talk.is_of(self.user) {
             return Err(strange);
         }
         let greets = async {

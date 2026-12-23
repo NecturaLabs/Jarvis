@@ -37,6 +37,7 @@ pub mod strataupdate;
 pub mod systemd;
 pub mod terminal;
 mod timer;
+pub mod unfinished;
 pub mod uninstall;
 pub mod units;
 pub mod update;

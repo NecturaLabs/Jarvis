@@ -1,4 +1,5 @@
-//! One request answered by `engine::turn`, for the tests that hold it to Python (`tests/turn_program.py`).
+//! One request answered by `engine::turn`, for the tests that hold it to Python (`tests/turn_program.py`) and
+//! for the benchmarks (`tools/web_turn.py`).
 //!
 //! The modules of `jarvis-web` are built into this program as they are. The first line of the input says what is asked and what the server has. After it both sides
 //! write lines of JSON, each with a `say`, as `runs/turn.rs` does with the Python server.
@@ -229,8 +230,19 @@ fn hears(line: &Line, inbox: &Inbox, said: &mpsc::UnboundedSender<Said>) {
     drop(said.send(Said::Stop));
 }
 
+/// Raised when the lines change their form, here and in `tools/turn_line.py`.
+const PROTOCOL: u32 = 1;
+
+fn main() -> anyhow::Result<std::process::ExitCode> {
+    let (version, sources) = (env!("CARGO_PKG_VERSION"), env!("JARVIS_SOURCES"));
+    match jarvis_program::begin("jarvis-turn", version, PROTOCOL, sources) {
+        Some(done) => Ok(done),
+        None => answers(),
+    }
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn answers() -> anyhow::Result<std::process::ExitCode> {
     let mut first = String::new();
     std::io::stdin().lock().read_line(&mut first)?;
     let first: First = serde_json::from_str(&first)?;
