@@ -205,7 +205,7 @@ class Heard(NamedTuple):
         root = self.entries[0].namespace if self.entries else ""
         place = _place(path, root)
         itself = bool(self.entries) and all(
-            place == ref.path or (ref.source == "read_file" and path == ref.spelling)
+            (place and place == ref.path) or (ref.source == "read_file" and path == ref.spelling)
             for ref in self.entries
         )
         project = _project(place, root)
