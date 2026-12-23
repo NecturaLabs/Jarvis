@@ -81,7 +81,8 @@ pub struct Done {
     /// The paths that Jarvis itself printed, and the text of others beside them.
     pub entries: Vec<Reference>,
     pub prose: String,
-    /// How long it waited for the user. The request gets that time back.
+    /// How long it took that is not the request's own time, such as a wait for the user. The request
+    /// gets it back.
     pub waited: Duration,
 }
 
@@ -153,6 +154,8 @@ pub struct Failed {
     /// Where the words of `why` come from.
     pub origin: String,
     pub note: String,
+    /// As that of [`Done`].
+    pub waited: Duration,
 }
 
 impl Failed {
@@ -162,6 +165,7 @@ impl Failed {
             why: why.into(),
             origin: OWN.into(),
             note: String::new(),
+            waited: Duration::ZERO,
         }
     }
 
@@ -231,6 +235,10 @@ pub fn reported(failed: &Failed, what: &str) -> Reported {
                 ..Done::not(text, "")
             }
         }
+    };
+    let done = Done {
+        waited: failed.waited,
+        ..done
     };
     Reported { done, event, field }
 }
