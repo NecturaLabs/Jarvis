@@ -348,6 +348,9 @@ impl Tools for Client {
         if self.for_callers && !callers::may(call.name, call.args) {
             return Ok(not_for_callers());
         }
+        if let Some(refused) = self.unsent(call.name, call.args, call.outside) {
+            return Ok(refused);
+        }
         if tools::media(call.name) {
             let mut result = self.preview(&call, cancel, approve);
             self.learn(call.name, &mut result);

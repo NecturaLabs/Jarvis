@@ -1,6 +1,8 @@
 //! Words as Python reads and writes them.
 
+use jarvis_program::pyjson;
 pub use jarvis_program::pyjson::{is_printable, quoted};
+use serde_json::Value;
 
 fn is_space(letter: char) -> bool {
     letter.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&letter)
@@ -24,4 +26,34 @@ pub fn has_control(words: &str) -> bool {
     words
         .chars()
         .any(|letter| letter <= '\u{1f}' || letter == '\u{7f}')
+}
+
+/// What Python's `str` makes of a value. `bare` tells the text that stands for something other than
+/// words, such as a number that no other type holds, and is shown without quotes.
+pub fn shown(value: &Value, bare: fn(&str) -> Option<&str>) -> String {
+    match value {
+        Value::String(words) => bare(words).unwrap_or(words).to_owned(),
+        _ => repr(value, bare),
+    }
+}
+
+fn repr(value: &Value, bare: fn(&str) -> Option<&str>) -> String {
+    match value {
+        Value::Null => "None".into(),
+        Value::Bool(true) => "True".into(),
+        Value::Bool(false) => "False".into(),
+        Value::Number(_) => pyjson::dumps(value),
+        Value::String(words) => bare(words).map_or_else(|| quoted(words), str::to_owned),
+        Value::Array(items) => {
+            let items: Vec<_> = items.iter().map(|item| repr(item, bare)).collect();
+            format!("[{}]", items.join(", "))
+        }
+        Value::Object(items) => {
+            let items = items.iter();
+            let items: Vec<_> = items
+                .map(|(key, item)| format!("{}: {}", quoted(key), repr(item, bare)))
+                .collect();
+            format!("{{{}}}", items.join(", "))
+        }
+    }
 }

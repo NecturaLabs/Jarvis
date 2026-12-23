@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
+from jarvis import contract
 from jarvis.failures import MAX_AUDIT_TEXT
 from jarvis.jsonutil import obj, objs
 from jarvis.model import (
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
     from jarvis.operations import Operation, Result
     from jarvis.pictures import Picture
 
+TEXTS: Final = contract.TEXTS["model"]
 PROTOCOL: Final = 2  # `VERSION` in cli-rs/process/src/messages.rs
 NAME: Final = "jarvis-engine"
 BUILT = hostprogram.BUILT / NAME
@@ -163,11 +165,10 @@ def failure(exc: ModelError) -> dict[str, object]:
     if isinstance(exc, ModelCancelledError):
         return {"text": "Stopped.", "code": "stopped"}
     if isinstance(exc, ModelContextError):
-        text = "This request is too long for the model."
-        return {"text": text, "code": "context"}
+        return {"text": TEXTS["too_long"], "code": "context"}
     off = isinstance(exc, ModelMemoryError | ModelMissingError | ModelOffError)
     lasting = exc.refused or off
-    return {"text": "The model did not answer.", "code": "model", "passing": not lasting}
+    return {"text": TEXTS["no_answer"], "code": "model", "passing": not lasting}
 
 
 # What the engine decides by itself, for the audit log

@@ -177,12 +177,13 @@ def test_a_sandboxed_program_cannot_hide_words_in_names_numbers_or_codes(root: P
         "program": "my_secret_plan",
         "reason": "203.0.113.9",
         "error": "my_secret_plan" * 4,
+        "what": f"ghp_{'my1Secret' * 4}",
     }
     run(say(LINE | hidden), ChildLog("web-tools", trusted=False))
 
     (entry,) = logread.read(root)
     assert (
-        not {"logger", "thread", "chars", "file", "tool", "program", "reason", "error"}
+        not {"logger", "thread", "chars", "file", "tool", "program", "reason", "error", "what"}
         & entry.keys()
     )
     assert "secret" not in json.dumps(entry)
@@ -372,7 +373,7 @@ def test_every_event_is_in_the_contract_and_every_one_there_is_logged() -> None:
     # names an event is chosen from stand in a table (`_NAMES`) or beside `or`.
     kinds = (
         "engine|program|logs|agent|tools?|model|web|front|sandbox|gateway|voice|spotify|media"
-        "|settings|services|files|commands"
+        "|settings|services|files|commands|gate"
     )
     names = rf'"((?:{kinds})\.[a-z_]+(?:\.[a-z_]+)?)"'
     said = set(

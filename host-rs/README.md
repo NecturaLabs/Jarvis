@@ -69,7 +69,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `host-rs/tools/src/lib.rs` | The private socket to Python and its messages |
 | `host-rs/tools/examples/relayed.rs` | A build for tests whose network ends at a local server, which may also be its clock and stand in for the programs it starts. Never installed. |
 | `tools-web/src/lib.rs` | `Web::call`, one tool call and its answer |
-| `tools-web/src/guard.rs` | Which addresses may be reached |
+| `tools-web/src/guard.rs` | Which addresses may be reached; which are public is in `cli-rs/outgoing` |
 | `tools-web/src/address.rs` | Reading, checking and joining web addresses |
 | `tools-web/src/client.rs`, `wire.rs` | HTTP/1.1 and HTTP/2, TLS, names and sockets |
 | `tools-web/src/proxy.rs` | The only way out of a download's sandbox: public addresses, a credential and one count of bytes |
@@ -96,6 +96,13 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-desktop/src/caller.rs`, `failed.rs` | Whose request may act, and why a call did not do it |
 | `tools-desktop/src/going.rs` | Whether a call may still begin something |
 | `tools-desktop/src/entries.rs`, `steam.rs`, `game.rs` | Installed programs, Steam's games, and which window may be a game's |
+| `gate/src/lib.rs` | `decide`: whether a tool call may run, and what is said and logged of it |
+| `gate/src/decide.rs`, `owner.rs` | The rules about who asked, about outside text, and about what only the user may do |
+| `gate/src/request.rs`, `listing.rs` | What a request read, and the paths Jarvis printed in it |
+| `gate/src/workspace.rs`, `path.rs` | Whose words name a file of a web chat |
+| `gate/src/web/check.rs`, `words.rs` | The check of what the user's words allow in a web chat: what the model is asked, and its answer bound to those words |
+| `gate/src/web/allow.rs`, `instruction.rs` | An edit, a command or a standing instruction held to them |
+| `gate/src/wire.rs` | A call as Python tells it, also for the comparison in use (`[tools] gate`); what cannot be read is refused |
 | `tools-processes/src/lib.rs` | `call`, one call about running programs and its answer |
 | `tools-processes/src/table.rs`, `names.rs`, `windows.rs` | The processes as Linux lists them, what each is called, and its window |
 | `tools-processes/src/protected.rs` | Which processes are never stopped, and why |
@@ -118,15 +125,21 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-pc/src/background.rs` | Commands that go on in the background, and how each ends |
 | `tools-pc/src/pattern.rs`, `plaintext.rs` | Python's regular expressions, and which files are text |
 | `tools-pc/src/workspace.rs`, `found.rs` | Why the workspace cannot be written in, and what a result holds |
-| `schedule/src/times.rs`, `job.rs`, `words.rs` | When a reminder or scheduled request is due, whether it came too late, and how that is said. Nothing asks it yet. Before a second program may hold jobs: it must follow the rules of ADR 0011's amendment of 2026-12-23 (a job is known by all of its fields, and what cannot be told is not run); only the first look of the voice service, not of a program that is started again beside it, may take a started job for one that was left; and the caller must set `foreign` and `outside`, which the crate leaves empty. |
+| `schedule/src/tools.rs` | Setting, listing and cancelling reminders and scheduled requests, and what the voice service asks of them |
+| `schedule/src/store.rs` | The file of jobs, which Python changes too: what is due is given out once, and begins once (ADR 0011) |
+| `schedule/src/memory.rs` | What the voice service knows of the jobs besides the file. Python keeps it and sends it with each call, so either side can go on from the other, and a program that is started again beside the voice service takes no job for one that was left |
+| `schedule/src/times.rs`, `job.rs`, `words.rs` | When a job is due, whether it came too late, and how that is said |
 | `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
 | `reports/src/lib.rs` | A report or plan as fields: its limits, its page, and what a page was made from ([ADR 0085](../docs/adr/0085-artifacts-are-filled-templates.md)). |
 | `reports/src/page.rs`, `style.css`, `script.js`, `icons.rs` | The page around the sections. The servers allow the script by its hash. |
 | `reports/src/markdown.rs`, `code.rs`, `chart.rs`, `html.rs` | A section's Markdown, code in colour, charts, and text that cannot become markup |
 | `reports/examples/page.rs` | Writes the page of a JSON file, for looking at a change of the design |
+| `cli-rs/local/src/calc.rs`, `fraction.rs` | The calculator, one for the terminal client, the engine and `calculate` here |
 | `system/src/scope.rs` | A program in a systemd scope: when it may start, its time, its output and its end |
 | `system/src/listen.rs` | Where the programs of a scope listen |
 | `system/src/until.rs` | Until when a call may still change something |
+| `system/src/state.rs` | A private JSON file with a version, its lock, and what happens to one that cannot be used |
+| `system/src/alone.rs` | One change in a folder at a time, by a lock that the programs in Python take too |
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
 | `system/src/workspace.rs` | Whether Jarvis's folder among the user's files is safe to write in |
 
@@ -135,7 +148,7 @@ raise `PROTOCOL` in both when a message changes. A line that the program cannot 
 and ends nothing; Python sends no number that JSON does not have, nothing nested deeper than `DEEPEST` and no line longer
 than `LONGEST_LINE`. Words, limits and tables come from `contracts/`:
 `web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json`, `shell.json`, `coding.json`,
-`desktop.json` and `processes.json`. The `tools-` libraries and
+`desktop.json`, `processes.json` and `schedule.json`. The `tools-` libraries and
 `system` know nothing of the socket, so the engine can use them.
 
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:
@@ -253,11 +266,13 @@ uv run pytest -p rust_commands_plugin tests/test_pc_shell.py
 uv run pytest -p rust_coding_plugin tests/test_pc_coding_shell.py
 uv run pytest -p rust_memory_plugin tests/test_longterm_ops.py
 uv run pytest tests/test_memory_program.py tests/test_memory_tools_program.py
+uv run pytest -p rust_calc_plugin tests/test_calc.py
+uv run pytest tests/test_rustcalc.py
 uv run python tools/engine_tests.py
 ~~~
 
 The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify,
-the media tools, the file tools, the shell command and the memory tools with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
+the media tools, the file tools, the shell command, the memory tools and the calculator with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
 moments. `test_rustfiles_program.py` stops the program with a write and lets it go on later. `test_memory_tools_program.py` compares both languages for every mix of what is known of a
 request. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
 (`tests/test_spotify_cases.py`), and `contracts/cases/web_*.json` holds what both languages must do with addresses,

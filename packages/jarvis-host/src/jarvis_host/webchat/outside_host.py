@@ -15,6 +15,7 @@ import re
 import socket
 from typing import TYPE_CHECKING
 
+from jarvis import contract
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
@@ -27,13 +28,7 @@ _WORKSPACE_TEXT = frozenset({Origin.FILE.value, Origin.SHELL.value})
 # Public code that builds and installs read from. Pages name these hosts all the time, and whoever
 # publishes there does not see who asks. Go's proxy is the exception: it fetches a module from the
 # host its path names.
-_PUBLIC_CODE = frozenset(
-    {"github.com", "raw.githubusercontent.com", "codeload.github.com"}
-    | {"objects.githubusercontent.com", "pypi.org", "files.pythonhosted.org", "crates.io"}
-    | {"static.crates.io", "index.crates.io", "proxy.golang.org", "sum.golang.org"}
-    | {"registry.npmjs.org", "registry.yarnpkg.com", "api.nuget.org", "cdn.jsdelivr.net"}
-    | {"unpkg.com"}
-)
+_PUBLIC_CODE = frozenset(contract.WEB["public_code"])
 
 
 _LABEL = re.compile(r"([A-Za-z0-9_$%{}<>()*-]*)\.\Z")

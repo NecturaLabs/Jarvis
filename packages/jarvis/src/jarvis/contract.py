@@ -65,6 +65,8 @@ MASKS: Final[dict[str, Any]] = _read("masks")
 MEMORY: Final[dict[str, Any]] = _read("memory")
 # What the memory tools say, the same in Python and in Rust.
 MEMORY_TOOLS: Final[dict[str, Any]] = _read("memory_tools")
+# How large a sum may be, and why one is not worked out.
+CALCULATOR: Final[dict[str, dict[str, Any]]] = _read("calculator")
 # How the audit log is written, by Python and by the terminal client.
 AUDIT: Final[dict[str, Any]] = _read("audit")
 # The numbers that name what went wrong, for programs that read them.
@@ -87,6 +89,8 @@ MEDIA: Final[dict[str, Any]] = _read("media")
 DESKTOP: Final[dict[str, Any]] = _read("desktop")
 # What the process tools know and say, the same in Python and in Rust.
 PROCESSES: Final[dict[str, Any]] = _read("processes")
+# What decides whether a tool call may run, the same in Python and in Rust.
+GATE: Final[dict[str, Any]] = _read("gate")
 # What reminders and scheduled requests know and say, the same in Python and in Rust.
 SCHEDULE: Final[dict[str, Any]] = _read("schedule")
 # What is said of a file that is not read, the same in Python and in Rust.

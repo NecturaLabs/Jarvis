@@ -70,7 +70,14 @@ from jarvis_host.web.found import (
     one_site,
 )
 from jarvis_host.web.openmeteo import OpenMeteo, Place, WeatherUnavailableError
-from jarvis_host.web.outgoing import NO_DETAILS, Addresses, after_outside, check_place, refusal
+from jarvis_host.web.outgoing import (
+    NO_DETAILS,
+    Addresses,
+    after_outside,
+    check_place,
+    refusal,
+    search_refused,
+)
 from jarvis_host.web.passages import best
 from jarvis_host.web.regions import also_meant, find_region, kind_of
 from jarvis_host.web.searxng import Hit, Searched, SearchUnavailableError, Searxng
@@ -739,11 +746,7 @@ class WebOps:
             said=request.words if request is not None else "",
         )
         if why:
-            msg = (
-                f"the search was not sent, because {why} and it would go to the public search "
-                "engines. Search again without it"
-            )
-            raise OperationRefusedError(msg)
+            raise OperationRefusedError(search_refused(why))
 
     def _hits(self, query: str, count: int, site: str = "") -> list[Hit]:
         try:

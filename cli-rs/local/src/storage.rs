@@ -523,6 +523,16 @@ impl Dir {
     pub fn lock_project(&self) -> io::Result<()> {
         claim(&self.file)
     }
+
+    /// Keep others out of this folder until it is closed, on a disk that has locks. It is the lock
+    /// of `jarvis_system::alone`.
+    #[cfg(unix)]
+    pub fn lock_folder(&self) -> io::Result<()> {
+        match claim(&self.file) {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Err(error),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// Lock a file, or say `WouldBlock` when someone else holds it. A command being started shares

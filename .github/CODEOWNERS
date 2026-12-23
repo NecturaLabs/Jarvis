@@ -15,6 +15,11 @@
 /packages/jarvis/src/jarvis/operations.py      @Nectura
 /packages/jarvis/src/jarvis/agent/             @Nectura
 /packages/jarvis/src/jarvis/callgate.py        @Nectura
+/packages/jarvis/src/jarvis/gatewire.py        @Nectura
+/packages/jarvis/src/jarvis/grounding.py       @Nectura
+/host-rs/gate/                                 @Nectura
+/cli-rs/grounding/                             @Nectura
+/contracts/gate.json                           @Nectura
 /packages/jarvis/src/jarvis/failures.py        @Nectura
 /packages/jarvis/src/jarvis/client/            @Nectura
 /packages/jarvis/src/jarvis/shortcuts.py       @Nectura
@@ -41,6 +46,7 @@
 /packages/jarvis/src/jarvis/longterm/          @Nectura
 /cli-rs/memory/                                @Nectura
 /cli-rs/outgoing/                              @Nectura
+/cli-rs/secrets/                               @Nectura
 /packages/jarvis/src/jarvis/transcript.py      @Nectura
 /packages/jarvis/src/jarvis/statefile.py       @Nectura
 /packages/jarvis-host/src/jarvis_host/toolswitch.py          @Nectura
@@ -52,6 +58,7 @@
 /packages/jarvis-host/src/jarvis_host/choices.py             @Nectura
 /packages/jarvis-host/src/jarvis_host/logsetup.py            @Nectura
 /packages/jarvis-host/src/jarvis_host/schedule.py            @Nectura
+/packages/jarvis-host/src/jarvis_host/rustschedule.py        @Nectura
 /packages/jarvis-host/src/jarvis_host/voice/                 @Nectura
 /packages/jarvis-host/src/jarvis_host/echo.py                @Nectura
 /packages/jarvis-host/src/jarvis_host/audio/speechserver.py  @Nectura
@@ -88,6 +95,7 @@
 /packages/jarvis-host/src/jarvis_host/stratalog.py           @Nectura
 /packages/jarvis-host/src/jarvis_host/toolprogram.py         @Nectura
 /packages/jarvis-host/src/jarvis_host/rustartifacts.py       @Nectura
+/packages/jarvis-host/src/jarvis_host/besidegate.py          @Nectura
 /packages/jarvis-host/src/jarvis_host/memoryprogram.py       @Nectura
 /packages/jarvis-host/src/jarvis_host/rustmemory.py          @Nectura
 /packages/jarvis-host/src/jarvis_host/settingscheck.py       @Nectura

@@ -82,7 +82,8 @@ impl Drop for Private {
     }
 }
 
-fn chance() -> io::Result<u64> {
+/// A number that nobody can know before.
+pub(crate) fn chance() -> io::Result<u64> {
     getrandom::u64().map_err(io::Error::other)
 }
 

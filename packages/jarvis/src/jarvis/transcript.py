@@ -24,6 +24,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -38,7 +39,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from jarvis import contract, paths
 from jarvis.files import write_atomic_bytes
-from jarvis.jsonutil import obj, objs
+from jarvis.jsonutil import obj, objs, unbroken_json
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -52,7 +53,7 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW, O_NONBLOCK, flock_exclusive
-from jarvis.redact import redact_value, untyped_call, untyped_message
+from jarvis.redact import TYPED, redact_value, untyped_call, untyped_message
 from jarvis.wording import HEARD, OWNER_CAN_ASK, SCHEDULED, owner_only
 
 if TYPE_CHECKING:
@@ -69,6 +70,9 @@ MAX_THAWED = 256 * 1024 * 1024  # a compressed transcript that grows past this i
 PICTURES = "pictures"
 MAX_BLOCK_CHARS = 1_000_000  # one block's text; a longer one is cut and says so
 CUT = f" {contract.TEXTS['transcript']['cut']}"
+UNREAD = contract.TEXTS["transcript"]["unread"]
+MAX_DEPTH = contract.LIMITS["call_arguments"]["nested"]  # with more, a line cannot be read again
+LONGEST_LINE = 64 * 1024 * 1024  # of ours; a sandboxed tool can put any other in a profile's folder
 TAIL_BYTES = 64 * 1024  # read back from the end for the last line's uuid
 LOCK_WAIT_S = 2.0
 SEARCH_BYTES = 64 * 1024 * 1024  # what one search reads at most, newest first
@@ -101,14 +105,44 @@ def _cut(text: str) -> str:
     return text if len(text) <= MAX_BLOCK_CHARS else f"{text[:MAX_BLOCK_CHARS]}{CUT}"
 
 
+def _finite(number: str) -> float:
+    """Return a number of JSON.
+
+    Raises:
+        ValueError: it is `NaN` or without end, which JSON does not know.
+    """
+    if not math.isfinite(value := float(number)):
+        raise ValueError(number)
+    return value
+
+
+def _deep(value: object) -> bool:
+    """Whether more lists and objects lie in one another than a transcript keeps."""
+    level = [value]
+    for _ in range(MAX_DEPTH + 1):
+        level = [one for one in level if isinstance(one, dict | list)]
+        if not level:
+            return False
+        level = [
+            inner
+            for one in level
+            for inner in (one.values() if isinstance(one, dict) else cast("list[object]", one))
+        ]
+    return True
+
+
 def _input(arguments: object) -> object:
-    """Return a tool call's arguments as the object the model wrote, or its text if not JSON."""
-    if not isinstance(arguments, str):
+    """Return a tool call's arguments as the object the model wrote.
+
+    Text that is none is not kept, only its length: nothing in it says what is a password.
+    """
+    if not isinstance(arguments, str) or arguments in {"", TYPED}:
         return arguments
-    try:
-        return json.loads(arguments)
-    except ValueError, RecursionError:  # not JSON, or nested past what a reader takes
-        return _cut(arguments)
+    with contextlib.suppress(ValueError, RecursionError):
+        read = json.loads(arguments, parse_float=_finite, parse_constant=_finite)
+        if not _deep(read):
+            return unbroken_json(read)  # half a character is readable in no other language
+    return UNREAD.format(length=len(arguments))
 
 
 def _unkept(text: str) -> str:
@@ -438,18 +472,24 @@ def _private_folder(folder: Path) -> None:
 
 
 def _last_line(fd: int, size: int) -> bytes:
-    """Return the file's last line without its newline, read back from the end a piece at a time."""
+    """Return the file's last line without its newline, read back from the end a piece at a time.
+
+    Nothing when it is longer than any line of ours.
+    """
     end = size - 1 if os.pread(fd, 1, size - 1) == b"\n" else size
-    tail = b""
+    parts = list[bytes]()  # the last one first
     at = end
     while at > 0:
+        if end - at >= LONGEST_LINE:
+            return b""
         start = max(0, at - TAIL_BYTES)
-        tail = os.pread(fd, at - start, start) + tail
+        part = os.pread(fd, at - start, start)
         at = start
-        newline = tail.rfind(b"\n")
+        newline = part.rfind(b"\n")
+        parts.append(part[newline + 1 :])
         if newline >= 0:
-            return tail[newline + 1 :]
-    return tail
+            break
+    return b"".join(reversed(parts))
 
 
 def _last_uuid(fd: int) -> str | None:
