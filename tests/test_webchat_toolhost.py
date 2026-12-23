@@ -4,6 +4,7 @@ import itertools
 import json
 import os
 import queue
+import re
 import shutil
 import threading
 import time
@@ -13,7 +14,7 @@ from typing import TYPE_CHECKING, Any, TextIO
 
 import pytest
 
-from jarvis import config
+from jarvis import artifacts, config
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -539,16 +540,17 @@ def test_the_newest_state_of_the_searches_is_told_last(
     assert [host.next("result")["web_state"] for _ in range(2)] == ["1", "2"]
 
 
-def test_the_rust_program_makes_the_web_look_ups_where_the_sandbox_has_it(
+def test_the_rust_program_does_what_the_settings_give_it_where_the_sandbox_has_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    assert toolhost.program() is None
+    assert toolhost.program(["web"]) is None
     there = tmp_path / "jarvis-tools"
     there.touch()
     monkeypatch.setattr(toolhost, "TOOL_PROGRAM", str(there))
-    tools = toolhost.program()
-    assert tools is not None
-    assert (tools.web, tools.spotify, tools.program) == ("rust", "python", str(there))
+    for given, web in ((["web", "spotify"], "rust"), ([], "python"), (None, "python")):
+        tools = toolhost.program(given)
+        assert tools is not None
+        assert (tools.web, tools.spotify, tools.program) == (web, "python", str(there))
 
 
 def test_added_words_and_a_stop_reach_the_tools(serve: Callable[..., Host]) -> None:
@@ -558,3 +560,44 @@ def test_added_words_and_a_stop_reach_the_tools(serve: Callable[..., Host]) -> N
     host.send(watched={"ok": False})
     assert host.call("time_now")["ok"]
     host.send(stop=True)
+
+
+def test_an_artifact_is_not_changed_after_the_engine_cut_what_was_shown(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = serve()
+    host.next("ready")
+    path = "artifacts/notes/tides.md"
+    file = host.root / path
+    file.parent.mkdir(parents=True)
+    file.write_text("High at noon\n" * 2000)
+    monkeypatch.setattr(artifacts.ArtifactOps, "_fits", lambda *_: True)  # as if it were short
+
+    host.call("artifact_list", path=path)
+    late = host.call("artifact_delete", path=path)
+    assert (late["ok"], late["retry"]) == (False, True), late
+    assert file.exists()
+
+
+def test_an_artifact_is_changed_and_deleted_once_it_was_shown(serve: Callable[..., Host]) -> None:
+    host = serve()
+    host.next("ready")
+    path, new = "artifacts/notes/tides.md", "# Tides\n"
+    file = host.root / path
+    file.parent.mkdir(parents=True)
+    file.write_text("<b>High</b> at noon\n")  # what is shown is escaped
+
+    for name, change in (("artifact_update", {"content": new}), ("artifact_delete", {})):
+        early = host.call(name, path=path, **change)
+        assert (early["ok"], early["retry"]) == (False, True), early  # the same call may come again
+        shown = host.call("artifact_list", path=path)
+        assert (shown["text"], shown["origin"]) == (file.read_text(), "file")
+        if name == "artifact_update":
+            review = re.search(r"review=(\w+)", host.call(name, path=path, **change)["text"])
+            assert review
+            assert host.call(name, path=path, **change, review=review[1])["ok"]
+            assert file.read_text() == new
+            file.write_text("edited by hand")
+        else:
+            assert host.call(name, path=path)["ok"]
+            assert not file.exists()

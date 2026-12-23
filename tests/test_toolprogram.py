@@ -333,7 +333,7 @@ def test_closing_leaves_no_program_behind(
 
 def test_a_line_longer_than_the_program_reads_is_not_sent(program: Make) -> None:
     script = program("while True: answer(hear(), ok=True)\n")
-    address = U + "\N{SMILING FACE WITH OPEN MOUTH}" * 65_514  # which `check_url` takes
+    address = U + "x" * toolprogram.LONGEST_LINE
 
     assert script.link.call("fetch", {"url": address}, session="s", within=5.0) is None
 
