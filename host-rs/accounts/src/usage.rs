@@ -463,7 +463,8 @@ fn note(db: &Transaction<'_>, profile: &str, action: &str, detail: &str) -> rusq
 
 #[cfg(test)]
 mod tests {
-    use super::{super::tests::Kept, *};
+    use super::*;
+    use crate::trials::Kept;
 
     const TABLES: &str = "
         CREATE TABLE account (profile TEXT PRIMARY KEY, tier TEXT,

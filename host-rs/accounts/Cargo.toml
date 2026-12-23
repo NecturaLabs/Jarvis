@@ -1,0 +1,25 @@
+[package]
+name = "jarvis-accounts"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "Who may use Jarvis Web and what each account used, for the web server and jarvisctl"
+publish = false
+
+[features]
+# What the tests of the web server's other stores need, too.
+trials = []
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "=1.0.105"
+aws-lc-rs = "=1.20.0"
+base64 = "=0.23.1"
+jarvis-contracts = { path = "../../cli-rs/contracts" }
+regex-lite = "=0.1.9"
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip", "preserve_order"] }

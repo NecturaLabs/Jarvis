@@ -975,6 +975,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jarvis-accounts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "aws-lc-rs",
+ "base64",
+ "jarvis-contracts",
+ "regex-lite",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "jarvis-acp"
 version = "0.1.0"
 dependencies = [
@@ -1541,6 +1555,7 @@ dependencies = [
  "hyper-util",
  "idna",
  "image",
+ "jarvis-accounts",
  "jarvis-contracts",
  "jarvis-filter",
  "jarvis-gate",

@@ -28,6 +28,7 @@ hyper = { version = "=1.13.1", features = ["client", "http1"] }
 hyper-util = { version = "=0.1.22", features = ["tokio"] }
 idna = "=1.1.0"
 image = { version = "=0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+jarvis-accounts = { path = "../accounts" }
 jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-filter = { path = "../filter" }
 jarvis-gate = { path = "../gate" }
@@ -67,4 +68,5 @@ zip = { version = "=9.10.1", default-features = false, features = ["deflate-flat
 jarvis-program = { path = "../program" }
 
 [dev-dependencies]
+jarvis-accounts = { path = "../accounts", features = ["trials"] }
 tokio = { version = "=1.54.2", features = ["test-util"] }

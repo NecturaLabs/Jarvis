@@ -325,7 +325,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::words::tests::patterns;
+    use crate::store::tests::patterns;
 
     #[test]
     fn a_google_token_counts_only_when_every_part_of_it_is_right() {

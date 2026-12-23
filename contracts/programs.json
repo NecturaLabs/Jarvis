@@ -8,6 +8,7 @@
   "sources": [
     "host-rs/Cargo.lock",
     "host-rs/Cargo.toml",
+    "host-rs/accounts",
     "host-rs/acp",
     "host-rs/ctl",
     "host-rs/engine",
