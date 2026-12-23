@@ -29,7 +29,7 @@ use crate::{
     line::{Asked, LINE, is_agent},
     logs, memory, migrate, overview, profile, setup, shown, spotify,
     status::{self, Settings},
-    tools,
+    tools, update,
 };
 
 /// Python in its environment.
@@ -140,6 +140,7 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
             | "restart"
             | "migrate-paths"
             | "uninstall"
+            | "update"
     ) || LINE.live_only.has(asked.command)
         || (agent && LINE.interactive.has(asked.command));
     let is_right =
@@ -228,11 +229,12 @@ fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
             let answer = lifecycle::answer(call, asked, &settings.values)?;
             Some(noted(settings.notes, answer, agent))
         }
-        "setup" | "uninstall" => {
+        "setup" | "uninstall" | "update" => {
             let settings = status::settings(place)?;
             let call = Call::of(asked, agent, &settings, place)?;
             let answer = match asked.command {
                 "setup" => setup::answer(call, asked)?,
+                "update" => update::answer(call, asked),
                 _ => setup::uninstall(call, asked),
             };
             Some(noted(settings.notes, answer, agent))

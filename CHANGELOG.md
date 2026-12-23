@@ -315,8 +315,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl plugins` is written in Rust and starts without Python. It says and does the same, with these differences:
   `uninstall` refuses while another command works on the plugins, disables the plugin before it deletes anything, and
   keeps a repository that another enabled plugin uses. `install` keeps a plugin that another command enabled meanwhile.
-- The Rust program behind `jarvisctl` also sets Jarvis up, starts, stops, restarts and uninstalls it, and copies the
-  host's older files (`migrate-paths`). They take about 100 ms where they took 400 to 700, beside what systemd needs. Python still answers
+- The Rust program behind `jarvisctl` also sets Jarvis up, starts, stops, restarts, updates and uninstalls it, and
+  copies the host's older files (`migrate-paths`). They take about 100 ms where they took 400 to 700, beside what systemd needs. Python still answers
   when the settings or the values for `setup` are wrong. `migrate-paths` now copies each file and folder whole or not at all, so one that was cut
   short is copied again the next time. The new folders are private.
 - Jarvis Web reads the pages that the terminal client looks up in a small process of its own, `jarvis-reader`. Each page
