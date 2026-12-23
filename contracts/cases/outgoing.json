@@ -534,5 +534,9 @@
   {"query": ["1901\u20131950 2000\u20132010 history"], "why": "", "outside": true},
   {"query": ["salary 150000\u2013200000"], "why": "", "outside": true},
   {"query": ["\u041c\u043e\u0434\u0435\u043b\u044c \u041025\u041234\u042110 \u0445\u0430\u0440\u0430\u043a\u0442\u0435\u0440\u0438\u0441\u0442\u0438\u043a\u0438"], "why": "", "outside": true},
-  {"query": ["\u4fa1\u683c100\u3002\u7a0e\u8fbc"], "why": "", "outside": true}
+  {"query": ["\u4fa1\u683c100\u3002\u7a0e\u8fbc"], "why": "", "outside": true},
+  {"query": ["sk-hynix H5AN8G8NCJR-VKC DDR4"], "why": "", "outside": true},
+  {"query": ["sk-2 driver bits x4 M3 M5 spare set"], "why": "", "outside": true},
+  {"query": ["gho_ 1 token 2 tokens 3 tokens list"], "why": "", "outside": true},
+  {"query": ["\u0441\u043e\u0445\u0435 \u043a\u0443\u043f\u0438\u0442\u044c"], "why": "", "outside": true, "mine": ["Coxe"]}
 ]
