@@ -396,14 +396,17 @@ def test_two_searches_of_one_message_are_made_together(
 
 
 def test_what_the_engine_and_its_tools_do_is_logged_under_the_request_without_its_words(
-    place: tuple[EngineSandbox, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    place: tuple[EngineSandbox, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
 ) -> None:
     sandbox, profile = place
     root, request = logging.getLogger(), "c3" * 16
     files = logfiles.LogFiles(tmp_path / "logs", "web", max_bytes=1 << 24, keep_days=7)
     files.setFormatter(logfiles.JsonFormatter("web"))
     monkeypatch.setattr(root, "handlers", [files])
-    monkeypatch.setattr(root, "level", logging.INFO)
+    caplog.set_level(logging.INFO)
     model = ListModel(
         [
             called("run_command", command="echo marzipan; exit 3"),
@@ -433,6 +436,8 @@ def test_what_the_engine_and_its_tools_do_is_logged_under_the_request_without_it
         ("model.call.ended", None, "ok"),
         ("engine.request.ended", None, "ok"),
     ]
+    ended = [line for line in lines if line.get("event") == "sandbox.ended"]
+    assert [(line["process"], line["exit"]) for line in ended] == [("web", 0)]
     tools = [line for line in lines if line["process"] == "web-tools"]
     assert ("tool.call.started", "memory_save") in {(x.get("event"), x.get("op")) for x in tools}
 

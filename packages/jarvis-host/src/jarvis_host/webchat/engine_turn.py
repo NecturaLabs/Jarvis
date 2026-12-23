@@ -1,8 +1,8 @@
 """One request's line to the Rust engine (`contracts/engine.json`), seen from this server.
 
 Whatever the sandbox writes is data. A model call or tool of its choosing is carried out here only
-after this server's own checks, and what the page and the chat get goes through `WorkerEvents`, the
-same checks as a line of the Python worker. What this server knows itself it does not ask for: the
+after this server's own checks, and what the page and the chat get goes through the checks of
+`WorkerEvents`. What this server knows itself it does not ask for: the
 arguments of a call, the thinking and the token counts come from the model's own answers, which
 pass through here.
 """
@@ -846,7 +846,7 @@ def cut_short(turn: dict[str, Any], receipts: list[dict[str, Any]], how: str) ->
 
 
 def without_reply(code: str, error: str) -> str:
-    """Return what the user reads of a request that failed, as the Python worker words it.
+    """Return what the user reads of a request that failed.
 
     Raises:
         WorkspaceError: this server started the engine wrongly.

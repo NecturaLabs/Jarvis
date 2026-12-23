@@ -39,7 +39,6 @@ from jarvis_host.webchat.turn_memory import (
     MAX_TURN_MEMORY,
     clean_summary,
     clean_turn_memory,
-    format_rehydration,
     holds_outside,
     remembered_turn,
     sent_memory,
@@ -326,6 +325,10 @@ def test_cross_turn_summary_persists_and_skips_folded_history(tmp_path: Path) ->
     }
 
 
+def _left_open(summary: dict[str, Any] | None) -> list[dict[str, str]]:
+    return [row for row in (summary or {}).get("todos", []) if row["status"] != "completed"]
+
+
 def test_a_saved_summary_follows_the_task_list_as_later_replies_change_it(tmp_path: Path) -> None:
     chats = Chats(tmp_path / "chat.sqlite3")
     opened = [{"status": "in_progress", "content": "Write the parser"}]
@@ -333,17 +336,17 @@ def test_a_saved_summary_follows_the_task_list_as_later_replies_change_it(tmp_pa
     folded = {"summary": "Started a parser.", "folded": 1}
     chats.add("c1", "Parser", "turn 1", "reply 1", 1, todos=opened)
     chats.add("c1", "Parser", "turn 2", "reply 2", 2, summary=folded | {"todos": opened})
-    assert "[>] Write the parser" in format_rehydration(chats.memory_summary("c1"))
+    assert (chats.memory_summary("c1") or {})["todos"] == opened
 
     chats.add("c1", "Parser", "turn 3", "reply 3", 3, todos=finished)
     chats.add("c1", "Parser", "turn 4", "reply 4", 4)
-    assert not format_rehydration(chats.memory_summary("c1"))
+    assert not _left_open(chats.memory_summary("c1"))
 
     # Clearing the list ends it too.
     chats.add("c1", "Parser", "turn 5", "reply 5", 5, todos=opened)
-    assert "[>] Write the parser" in format_rehydration(chats.memory_summary("c1"))
+    assert (chats.memory_summary("c1") or {})["todos"] == opened
     chats.add("c1", "Parser", "turn 6", "reply 6", 6, todos=[])
-    assert not format_rehydration(chats.memory_summary("c1"))
+    assert not _left_open(chats.memory_summary("c1"))
 
     # A list opened after the summary comes back with its own turn, which is still whole.
     chats.add("c2", "Other", "turn 1", "reply 1", 1, summary=folded)
@@ -833,23 +836,6 @@ def test_trim_tail_boundary_never_cuts_mid_word() -> None:
     assert trim_tail_boundary("alpha beta gamma delta", 12) == "gamma delta"
 
 
-def test_format_rehydration_and_clean_summary_edge_cases() -> None:
-    assert not format_rehydration(None)
-    assert not format_rehydration({"todos": [], "touched": []})
-    rendered = format_rehydration(
-        {
-            "todos": [
-                {"status": "in_progress", "content": "Ship fix"},
-                {"status": "completed", "content": "Write tests"},
-            ],
-            "touched": ["src/app.py", "docs/web-chat.md"],
-        }
-    )
-    assert "- [>] Ship fix" in rendered
-    assert "- [x] Write tests" in rendered
-    assert "Touched files: src/app.py, docs/web-chat.md" in rendered
-
-
 def test_web_compact_edge_cases_and_request_wrapper(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1139,12 +1125,6 @@ def test_an_unfinished_step_is_unconfirmed_and_a_refused_one_names_no_target() -
     assert "Reading a web page (blocked)" in kept["actions"]
     assert "a.txt" in kept["looked"]
     assert "x.example" not in kept["looked"]
-
-
-def test_an_open_task_list_of_an_earlier_request_is_named_as_that() -> None:
-    row = {"content": "Paint the shed", "status": "pending"}
-    assert "earlier request" in format_rehydration({"todos": [row]})
-    assert not format_rehydration({"todos": [{**row, "status": "completed"}]})
 
 
 def test_manual_compact_reads_tool_results_and_summarizes_one_long_exchange(tmp_path: Path) -> None:

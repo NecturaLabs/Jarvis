@@ -1,7 +1,7 @@
 """What the user's words let one request change, decided by this server for the Rust engine.
 
-The Python worker asks the model once what a request wants before anything may change ("only
-answer", "run no commands", "only this folder"; `taskcheck.task_check`) and holds every action to it
+Before anything may change, the model is asked once what a request wants ("only answer", "run no
+commands", "only this folder"; `taskcheck.task_check`), and every action is held to it
 (`Proof.allow`). The engine asks here before each edit and command, and so does the program that
 runs the other tools (`toolhost`), so both keep to one verdict. The model reads the user's own
 words for it and nothing else.
@@ -127,8 +127,6 @@ class RequestLimits:
                 session=self.session,
                 run=self.run,
                 words=self.request.typed,
-                resume=None,
-                recovering=False,
                 records=self.records,
             )
             proof.change_check = taskcheck.task_check(
@@ -136,7 +134,7 @@ class RequestLimits:
             )
         if self._new_words:
             self._new_words = False
-            self._proof.event({"event": "steered"}, 0)
+            self._proof.words_added()
         return self._proof
 
     def allows(self, name: str, args: Mapping[str, object]) -> dict[str, object]:

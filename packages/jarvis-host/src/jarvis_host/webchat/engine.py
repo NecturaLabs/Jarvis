@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Final
 from jarvis import config, logfiles
 from jarvis.audit import AuditLog
 from jarvis.jsonutil import json_line, obj, objs
+from jarvis.logline import event, ms_since
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.operations import Request
 from jarvis.policy import Origin
@@ -541,6 +542,13 @@ class _Run:
                     self.events.videos.end()
                 tools.close()
                 self._end(process)
+                event(
+                    log,
+                    "sandbox.ended",
+                    "The sandbox of a message ended",
+                    exit=process.returncode,
+                    duration_ms=ms_since(began),
+                )
                 limits.ended(complete=finished)
                 lines.lost()
             took = time.monotonic() - began

@@ -217,10 +217,10 @@ class ToolHost:
         """
         reply, output = str(message.get("finish", "")), dict[str, object]()
         if message.get("complete") is True:
-            self.proof.event({"event": "web_answer_complete"}, 0)
-        self.proof.finish(reply)
+            self.proof.complete = True
+        self.proof.finish()
         output["notes"] = self.proof.notes()
-        output["checked"] = any(check.kind != "command" for check in self.proof.record.checks)
+        output["checked"] = bool(self.proof.record.checks)
         if message.get("site") is True and self.classes.get("site_manage") != "deny":
             if self.proof.change_check is not None:  # the words may ask for a site nobody staged
                 self.proof.change_check(self.request)
@@ -399,12 +399,9 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
     proof = Proof(
         files_boundary(cfg),
         root=Path(cfg.files.workspace),
-        session="",  # the server keeps the request's record
         run=str(first.get("run_id", "")),
         words=request.typed,
-        resume=None,
-        recovering=False,
-    )
+    )  # the server keeps what the request leaves to do
     proof.change_check = _scope(proof, inbox)
     began = first.get("began")
     proof.began = began if type(began) is int else None
@@ -557,7 +554,7 @@ def serve(emit: Callable[[dict[str, object]], None] = childio.emit) -> None:
                 calls.settle()
                 if isinstance(words := message.get("words"), str):
                     request.added(words)
-                    host.proof.event({"event": "steered"}, 0)
+                    host.proof.words_added()
                 elif "finish" in message:
                     emit({"finished": host.finish(message)})
             calls.settle()

@@ -22,12 +22,10 @@ from jarvis.operations import (
     Result,
     inert,
     request_scope,
-    validate_args,
 )
 from jarvis.policy import Origin
 from jarvis_host.app import files_boundary
 from jarvis_host.notes import NotesStore
-from jarvis_host.pc.files import FileOps
 from jarvis_host.web.browser import Browser
 from jarvis_host.web.browserops import BrowserOps
 from jarvis_host.web.found import Found
@@ -45,6 +43,11 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis_host.webchat.store import Message
+
+
+def _said(proof: Proof) -> str:
+    proof.finish()
+    return " ".join(proof.notes())
 
 
 def _scope_call(label: str) -> list[dict[str, object]]:
@@ -342,17 +345,12 @@ def test_verification_only_credits_the_observed_predicate_and_not_the_build(
     proof = Proof(
         boundary,
         root=root,
-        session="",
         run="a" * 32,
         words="Check scroll.",
-        resume=None,
-        recovering=False,
     )
 
     def run(name: str, result: Result, **args: object) -> None:
-        op = Operation(
-            name, "test", {"properties": {}}, lambda _: result, side_effect=name == "run_command"
-        )
+        op = Operation(name, "test", {"properties": {}}, lambda _: result, side_effect=False)
         observed = proof.registry(Registry([op])).get(name)
         assert observed is not None
         got = observed.run(args)
@@ -360,7 +358,6 @@ def test_verification_only_credits_the_observed_predicate_and_not_the_build(
             got.delivered(inert(got.text))
 
     with request_scope(foreign=False, words="Check scroll."):
-        run("run_command", Result("Exit status 0.\nOK", Origin.SHELL))
         run("browser_preview", Observation("loaded", Origin.WEB, build="b" * 64))
         run(
             "browser_act",
@@ -376,14 +373,13 @@ def test_verification_only_credits_the_observed_predicate_and_not_the_build(
             ),
             expect="stationary",
         )
-    assert [c.state for c in proof.record.checks] == ["verified", "verified", "failed", "verified"]
-    assert "down" in proof.finish("Done.")
+    assert [c.state for c in proof.record.checks] == ["verified", "failed", "verified"]
+    assert "down" in _said(proof)
     (root / "other.txt").write_text("concurrent edit")
-    report = proof.finish("Done.")
+    report = _said(proof)
     assert "down" in report
     assert "unverified" in report
     assert [c.state for c in proof.record.checks] == [
-        "unverified",
         "unverified",
         "failed",
         "unverified",
@@ -439,11 +435,8 @@ def test_capture_and_scrolling_do_not_prove_the_control_changed(
     proof = Proof(
         files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
         root=root,
-        session="",
         run="a" * 32,
         words="Test filter",
-        resume=None,
-        recovering=False,
     )
     for name, check in [("browser_preview", ""), ("browser_act", "stationary")]:
         result = Observation("view", Origin.WEB, build="e" * 64, check=check, measured="y=0")
@@ -453,7 +446,7 @@ def test_capture_and_scrolling_do_not_prove_the_control_changed(
         observation = guarded.run({"element": "e1", "expect": check})
         assert observation.delivered
         observation.delivered("view")
-    assert "stationary" in proof.finish("The filter works.")
+    assert "stationary" in _said(proof)
 
 
 def test_a_file_only_another_file_names_may_be_made(
@@ -560,37 +553,6 @@ def test_an_artifact_link_never_redirects_an_operation(
         assert "review=" not in str(calls[-1]["messages"])
 
 
-def test_receipts_and_the_current_snapshot_must_agree(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "workspace"
-    _workspace(monkeypatch, root)
-
-    def recover(resume: dict[str, object] | None = None) -> Proof:
-        return Proof(
-            files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
-            root=root,
-            session="20260101-000000-abcdef",
-            run="d" * 32,
-            words="Check project",
-            resume=resume,
-            recovering=resume is not None,
-        )
-
-    proof = recover()
-    proof.record.effects.append("a" * 64)
-    mark = proof.snapshot({})
-    assert not recover(mark).reconcile
-    assert proof.file
-    raw = json.loads(proof.file.read_bytes())
-    raw["effects"] = []
-    proof.file.write_text(json.dumps(raw))
-    assert recover(mark).reconcile
-    mark = proof.snapshot({})
-    proof.event({"event": "tool_call", "op": "web_read"}, 2)
-    assert recover(mark).reconcile
-
-
 def test_failed_preview_cannot_verify_a_previous_page(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -599,11 +561,8 @@ def test_failed_preview_cannot_verify_a_previous_page(
     proof = Proof(
         files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
         root=root,
-        session="",
         run="a" * 32,
         words="Check page",
-        resume=None,
-        recovering=False,
     )
 
     def open_page(args: dict[str, Any]) -> Result:
@@ -698,11 +657,8 @@ def test_unresolved_checks_survive_activity_and_are_replaced_only_on_retest(
     proof = Proof(
         files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
         root=root,
-        session="",
         run="f" * 32,
         words="Check page",
-        resume=None,
-        recovering=False,
     )
 
     def observe(check: str, *, ok: bool = True, build: str = "a") -> None:
@@ -721,7 +677,7 @@ def test_unresolved_checks_survive_activity_and_are_replaced_only_on_retest(
     observe("down", ok=False)
     for _ in range(36):
         observe("fits")
-    assert "down" in proof.finish("All good.")
+    assert "down" in _said(proof)
     observe("down")
     assert not any(c.expected == "down" and c.state == "failed" for c in proof.record.checks)
     (root / "source").write_text("changed")
@@ -758,86 +714,6 @@ def test_restricted_web_tools_do_not_advertise_search_and_listing(
     answer(_model(calls), [], "Inspect only.", lambda _: None)
     assert "list, search and read files" not in _system(calls[0])
     assert "frontend-design" not in _system(calls[0])
-
-
-def test_a_corrupt_receipt_blocks_resume_but_not_a_new_review(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "workspace"
-    _workspace(monkeypatch, root)
-
-    def start(*, recovering: bool) -> Proof:
-        return Proof(
-            files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
-            root=root,
-            session="20260101-000000-abcdef",
-            run="d" * 32,
-            words="Check project",
-            resume=None,
-            recovering=recovering,
-        )
-
-    prior = start(recovering=False)
-    prior.snapshot({})
-    assert prior.file
-    prior.file.write_bytes(b"{")
-    assert start(recovering=True).reconcile
-    assert not start(recovering=False).reconcile
-
-
-@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
-def test_broad_edit_is_reviewed_and_reversible_only_while_current(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str
-) -> None:
-    root = tmp_path / "workspace"
-    _workspace(monkeypatch, root)
-    target = root / "page.txt"
-    original = "<button onClick={handler}>Hello</button>\r\n".encode(encoding)
-    target.write_bytes(original)
-    boundary = files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig())))
-    proof = Proof(
-        boundary,
-        root=root,
-        session="",
-        run="d" * 32,
-        words="Edit page.txt",
-        resume=None,
-        recovering=False,
-    )
-    ops = proof.registry(Registry(FileOps(boundary, max_chars=3000).operations()))
-    read = ops.get("read_file")
-    write = ops.get("write_file")
-    assert read
-    assert write
-    assert write.prepare
-
-    def change(**kwargs: object) -> Result:
-        args = validate_args(write, {"path": "page.txt", **kwargs})
-        assert write.prepare
-        return write.run(write.prepare(args))
-
-    with request_scope(foreign=False, words="Edit page.txt"):
-        got = read.run({"path": "page.txt"})
-        assert got.delivered
-        got.delivered(inert(got.text))
-        with pytest.raises(OperationError, match="controls, handlers") as refusal:
-            change(mode="replace", content="Revised")
-        stamp = str(refusal.value).partition("review=")[2].rstrip(".")
-        assert len(stamp) == 16
-        assert target.read_bytes() == original
-        change(mode="replace", content="Revised", review=stamp)
-        assert target.read_bytes() == "Revised".encode(encoding)
-        change(mode="replace", content="", restore=True)
-        assert target.read_bytes() == original
-        change(mode="append", content="  More\r\n")
-        assert target.read_bytes().decode(encoding) == original.decode(encoding) + "  More\r\n"
-        with pytest.raises(OperationError, match="already ran"):
-            change(mode="append", content="  More\r\n")
-        target.write_bytes(b"newer edit")
-        with pytest.raises(OperationError, match="stale_revision"):
-            change(mode="replace", content="", restore=True)
-    assert list(root.iterdir()) == [target]
-    assert target.read_bytes() == b"newer edit"
 
 
 def test_command_changes_are_counted_and_an_edit_can_be_undone(
@@ -1577,11 +1453,8 @@ def test_cached_scope_does_not_survive_cancellation_or_expiry(
     proof = Proof(
         files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
         root=tmp_path,
-        session="",
         run="a" * 32,
         words=words,
-        resume=None,
-        recovering=False,
     )
     check = taskcheck.task_check(proof, _model([], decisions=votes), None, [])
     with request_scope(foreign=False, words=words) as request:
@@ -2930,11 +2803,8 @@ def test_failed_web_search_budget_is_per_request_and_tool(
         return Proof(
             boundary,
             root=root,
-            session="",
             run="d" * 32,
             words="Research",
-            resume=None,
-            recovering=False,
         )
 
     registry = Registry(
@@ -2964,7 +2834,7 @@ def test_failed_web_search_budget_is_per_request_and_tool(
     ):
         assert other
         assert other.run({"query": "empty"}).ok
-    proof.event({"event": "steered"}, 1)
+    proof.words_added()
     assert operation.offered()
     assert operation.run({"query": "empty"}).ok
 
@@ -2976,9 +2846,7 @@ def test_late_web_search_success_cannot_reopen_an_exhausted_tool(
     root = tmp_path / "workspace"
     _workspace(monkeypatch, root)
     boundary = files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig())))
-    proof = Proof(
-        boundary, root=root, session="", run="a" * 32, words="Search", resume=None, recovering=False
-    )
+    proof = Proof(boundary, root=root, run="a" * 32, words="Search")
     running, finish = Event(), Event()
 
     def search(args: dict[str, Any]) -> Result:
@@ -2997,7 +2865,7 @@ def test_late_web_search_success_cannot_reopen_an_exhausted_tool(
         try:
             assert running.wait(timeout=5)
             if steer:
-                proof.event({"event": "steered"}, 1)
+                proof.words_added()
             for query in ("one", "two", "three"):
                 assert not operation.run({"query": query}).ok
             assert not operation.offered()
@@ -3005,48 +2873,6 @@ def test_late_web_search_success_cannot_reopen_an_exhausted_tool(
             finish.set()
         assert pending.result(timeout=5).ok
     assert not operation.offered()
-
-
-def test_search_limit_survives_only_a_matching_checkpoint(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "workspace"
-    _workspace(monkeypatch, root)
-    boundary = files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig())))
-
-    def resume(mark: dict[str, object] | None, run: str) -> Proof:
-        return Proof(
-            boundary,
-            root=root,
-            session="20260101-000000-abcdef",
-            run=run,
-            words="Search",
-            resume=mark,
-            recovering=mark is not None,
-        )
-
-    def lookup(proof: Proof) -> Operation:
-        search = Operation(
-            "web_search",
-            "test",
-            {"properties": {}},
-            lambda _: Result("Retry", ok=False),
-            side_effect=False,
-        )
-        op = proof.registry(Registry([search])).get("web_search")
-        assert op
-        return op
-
-    proof = resume(None, "b" * 32)
-    op = lookup(proof)
-    for query in ("a", "b", "c"):
-        assert not op.run({"query": query}).ok
-    mark = proof.snapshot({})
-    same = resume(mark, "b" * 32)
-    assert not same.reconcile
-    with pytest.raises(operations.OperationRefusedError):
-        lookup(same).run({"query": "d"})
-    assert not lookup(resume(None, "c" * 32)).run({"query": "next"}).ok
 
 
 @pytest.mark.parametrize("denied", [False, True])
@@ -3165,34 +2991,6 @@ def test_web_partial_inspection_still_reports_no_file_edit(
     assert "No file edits were recorded" in reply
 
 
-def test_web_resumes_inspection_receipt_without_granting_an_edit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _workspace(monkeypatch, tmp_path)
-
-    def restore(run: str, resume: dict[str, object] | None = None) -> Proof:
-        return Proof(
-            files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
-            root=tmp_path,
-            session="20260101-000000-abcdef",
-            run=run * 32,
-            words="Inspect page.",
-            resume=resume,
-            recovering=resume is not None,
-        )
-
-    proof = restore("a")
-    assert "inspected_file" not in proof.record.model_dump()
-    proof.event({"event": "tool_outcome", "op": "read_file", "outcome": "denied"}, 1)
-    assert "No file edits" not in proof.finish("No access.")
-    proof.event({"event": "tool_outcome", "op": "read_file", "outcome": "ok"}, 2)
-    recovered = restore("a", proof.snapshot({}))
-    assert not recovered.reconcile
-    assert not recovered.edits.reads
-    assert "No file edits were recorded" in recovered.finish("Fixes applied.")
-    assert "No file edits" not in restore("b").finish("A new request.")
-
-
 @pytest.mark.parametrize("name", ["create_document", "edit_document"])
 def test_web_tracks_document_corrections_by_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
@@ -3201,11 +2999,8 @@ def test_web_tracks_document_corrections_by_output(
     proof = Proof(
         files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
         root=tmp_path,
-        session="",
         run="b" * 32,
         words="Prepare copies.",
-        resume=None,
-        recovering=False,
     )
     results = iter([False, True, True])
     op = Operation(name, "test", {"properties": {}}, lambda _: Result("result", ok=next(results)))
@@ -3215,30 +3010,10 @@ def test_web_tracks_document_corrections_by_output(
     with request_scope(foreign=False, words="Prepare copies."):
         assert not writer.run({**source, "output": "one.docx"}).ok
         assert writer.run({**source, "output": "two.docx"}).ok
-        assert "A file edit failed" in proof.finish("Partial.")
+        assert "A file edit failed" in _said(proof)
         assert writer.run({**source, "output": "one.docx"}).ok
-        assert "A file edit failed" not in proof.finish("Done.")
+        assert "A file edit failed" not in _said(proof)
     assert proof.outputs == {str(tmp_path / "one.docx"), str(tmp_path / "two.docx")}
-
-
-def test_web_unstarted_read_cannot_create_an_inspection_receipt(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _workspace(monkeypatch, tmp_path)
-    proof = Proof(
-        files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
-        root=tmp_path,
-        session="",
-        run="c" * 32,
-        words="Read the page.",
-        resume=None,
-        recovering=False,
-    )
-    cutoff = {"event": "tool_outcome", "op": "read_file", "outcome": "cutoff"}
-    proof.event({**cutoff, "action": ""}, 1)
-    assert not proof.record.inspected_file
-    proof.event({**cutoff, "action": "a" * 64}, 2)
-    assert proof.record.inspected_file
 
 
 ICON = "Save a small icon as icon.svg. Ask me which plant first."

@@ -2,8 +2,8 @@
 
 Use fresh synthetic projects and disposable profiles. Keep the evaluator, expected
 results and reference files outside the writable workspace. Run project code only
-inside the Web sandbox. Keep the worker silent and use scripted model responses for
-regressions. A scripted run measures the worker’s behavior for the supplied calls.
+inside the Web sandbox. Keep the run silent and use scripted model responses for
+regressions. A scripted run measures what Jarvis does with the supplied calls.
 It cannot estimate how often a model chooses the right calls.
 
 1. Start with an unfamiliar project. Record expected behavior and hash every starting

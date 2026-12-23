@@ -919,6 +919,18 @@ def test_one_profile_never_sees_another(web: Program) -> None:
     assert len(_results(model)) == 4
 
 
+@pytest.mark.parametrize("status", ["pending", "completed"])
+def test_a_task_list_left_open_is_named_as_an_earlier_requests(web: Program, status: str) -> None:
+    row = {"content": "Paint the shed", "status": status}
+    summary = {"summary": "They plan the garden.", "folded": 1, "todos": [row]}
+    model = ListModel([said("Hello.")])
+    web.ask(model, "Hi.", told=Told(WebTurn(run_id="ab" * 16, prior_summary=summary)))
+    told = json.dumps(model.asked[0])
+    assert "They plan the garden." in told
+    assert ("Task list an earlier request left open" in told) is (status == "pending")
+    assert ("Paint the shed" in told) is (status == "pending")
+
+
 def test_the_conversation_so_far_is_told_to_the_model(web: Program) -> None:
     history = [
         {"role": "user", "content": "My boat is called Teal."},
