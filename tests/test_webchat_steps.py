@@ -361,23 +361,6 @@ def test_the_service_own_values_are_read_but_never_the_workspace() -> None:
     assert all(len(value) >= 6 for value in values)
 
 
-def test_a_model_that_cannot_answer_reads_as_maintenance_on_the_web() -> None:
-    from jarvis.agent import constants  # ruff: ignore[import-outside-top-level]
-    from jarvis_host.webchat.worker import web_reply  # ruff: ignore[import-outside-top-level]
-
-    for reply in (
-        constants.MODEL_DOWN,
-        constants.MODEL_MISSING,
-        constants.MODEL_NO_ROOM,
-        constants.MODEL_OFF,
-    ):
-        assert web_reply(reply) == constants.MAINTENANCE
-        assert (
-            web_reply(f"Note saved. {reply}") == f"Note saved. {constants.MAINTENANCE}"
-        )  # after an action
-    assert web_reply("Hello.") == "Hello."
-
-
 def test_a_watched_video_shows_its_masked_link_and_its_site() -> None:
     activity = OperationSteps()
     args = {"source": "https://user:password@video.example/watch?v=1"}

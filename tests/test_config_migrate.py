@@ -168,19 +168,29 @@ def test_a_second_save_keeps_the_first_backup(tmp_path: Path) -> None:
     assert config.backup_file(path, 1).read_text(encoding="utf-8") == "schema_version = 1\n"
 
 
+@pytest.mark.parametrize(
+    ("lines", "key"),
+    [
+        ("[model]\nmax_tokens = 200", "model.max_tokens"),
+        ('[webchat]\nengine = "python"', "webchat.engine"),
+        ('[webchat]\nengine_accounts = ["a@example.com"]', "webchat.engine_accounts"),
+    ],
+)
 def test_a_retired_key_is_ignored_with_one_warning(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    lines: str,
+    key: str,
 ) -> None:
     monkeypatch.setattr(config_migrate, "_WARNED", set[str]())
     path = tmp_path / "config.toml"
-    path.write_text(
-        f"schema_version = {config.SCHEMA_VERSION}\n[model]\nmax_tokens = 200\n", encoding="utf-8"
-    )
+    path.write_text(f"schema_version = {config.SCHEMA_VERSION}\n{lines}\n", encoding="utf-8")
 
     config.load(path)
     config.load(path)
 
-    assert caplog.text.count("model.max_tokens") == 1
+    assert caplog.text.count(f"{key} is no longer read; remove it") == 1
 
 
 def test_a_file_with_every_setting_no_longer_read_still_loads(tmp_path: Path) -> None:

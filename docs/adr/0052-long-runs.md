@@ -83,7 +83,7 @@ which the product rules forbid.
   [ADR 0046](0046-browser-chat-profiles.md), [ADR 0051](0051-webchat-switches-coding-mode-itself.md),
   [ADR 0033](0033-serious-actions-and-coding-commands.md), [ADR 0042](0042-outside-text-steers-no-side-effect.md)
 - `packages/jarvis/src/jarvis/agent/longrun.py`, `packages/jarvis/src/jarvis/agent/hooks.py`, `packages/jarvis-host/src/jarvis_host/webchat/runs.py`,
-  `packages/jarvis-host/src/jarvis_host/webchat/turns.py`, `packages/jarvis-host/src/jarvis_host/webchat/wire.py`, `packages/jarvis-host/src/jarvis_host/webchat/worker.py`,
+  `packages/jarvis-host/src/jarvis_host/webchat/turns.py`, `packages/jarvis-host/src/jarvis_host/webchat/wire.py`, `packages/jarvis-host/src/jarvis_host/webchat/engine.py`,
   `webchat-ui/src/lib/runFollow.ts`, `docs/web-chat.md`, `docs/configuration.md`
 
 ## Amendment (2026-12-14): bind Web restarts to the last recorded action

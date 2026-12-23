@@ -12,6 +12,7 @@ import weakref
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from functools import cache
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 from urllib.parse import urlsplit
 
@@ -89,6 +90,8 @@ def _tool_choice(*, require_tool: bool | str) -> str | dict[str, Any]:
 
 class ModelError(Exception):
     """The model server could not answer."""
+
+    refused = False  # it will not take this request, however often it is asked
 
 
 class ModelCancelledError(ModelError):
@@ -320,6 +323,12 @@ class ChatModel(Protocol):
         ...
 
 
+def _refused(response: httpx.Response) -> bool:
+    """Return whether the same request can only be refused again."""
+    passing = {HTTPStatus.REQUEST_TIMEOUT, HTTPStatus.TOO_EARLY, HTTPStatus.TOO_MANY_REQUESTS}
+    return response.is_client_error and response.status_code not in passing
+
+
 def _message(response: httpx.Response) -> dict[str, Any]:
     """Return the assistant message of a chat completion answer.
 
@@ -331,7 +340,9 @@ def _message(response: httpx.Response) -> dict[str, Any]:
         if too_long is not None:
             raise too_long
         msg = f"model server answered {response.status_code}: {response.text[:200]}"
-        raise ModelError(msg)
+        refusal = ModelError(msg)
+        refusal.refused = _refused(response)
+        raise refusal
     try:
         data = obj(response.json())
         choices = objs(data.get("choices"))
@@ -1139,7 +1150,9 @@ class StrataModel:
             if too_long is not None:
                 raise too_long
             msg = f"remote model server returned HTTP {response.status_code}"
-            raise RemoteModelError(msg)
+            refusal = RemoteModelError(msg)
+            refusal.refused = _refused(response)
+            raise refusal
         return _message(response)
 
     def _streamed(

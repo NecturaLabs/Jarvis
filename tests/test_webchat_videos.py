@@ -6,7 +6,7 @@ import json
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pytest
 from PIL import Image
@@ -24,7 +24,7 @@ from jarvis.policy import Origin
 from jarvis_host.media import watch
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
 from jarvis_host.pc.shell import Ran
-from jarvis_host.webchat import videos, worker
+from jarvis_host.webchat import videos
 from jarvis_host.webchat.sandbox import WorkerEvents, read_reply, write_within
 from jarvis_host.webchat.videos import (
     GONE,
@@ -35,9 +35,6 @@ from jarvis_host.webchat.videos import (
     answered,
 )
 from jarvis_host.webchat.workspaces import WorkspaceError
-
-if TYPE_CHECKING:
-    from jarvis.config import Config
 
 URL = "https://video.example/watch?v=abc123"
 
@@ -479,38 +476,3 @@ def test_the_turns_clock_stops_while_a_video_is_watched(tmp_path: Path) -> None:
         turn.end()
         os.close(read)
         os.close(write)
-
-
-def test_the_worker_inbox_hands_the_servers_answer_to_the_relay() -> None:
-    sent: list[dict[str, Any]] = []
-    relay = VideoRelay(sent.append)
-    inbox = worker.SteerInbox(None, None, relay)
-    answer = {"id": 1, "text": "Video: 0:30 long.", "note": "", "looks": []}
-
-    inbox.read(io.StringIO(json.dumps({"watched": answer}) + "\n" + '{"steer": "short"}\n'))
-
-    assert inbox.take() == ["short"]
-    assert relay.watch({"source": URL}).text == "Video: 0:30 long."
-    with pytest.raises(OperationError, match="did not answer"):  # the input ended: none comes
-        relay.watch({"source": URL})
-
-
-def test_the_worker_offers_watch_video_only_when_its_server_watches(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    built: list[dict[str, str]] = []
-
-    class _StopError(Exception):
-        pass
-
-    def fake_build(cfg: Config, **_kw: object) -> None:
-        built.append(dict(cfg.boundaries.classes))
-        raise _StopError
-
-    monkeypatch.setattr(worker, "build", fake_build)
-    for offered in (False, True):
-        with pytest.raises(_StopError):
-            worker.answer(None, [], "hi", lambda _t: None, videos=offered)  # ty: ignore[invalid-argument-type] - never reached
-
-    assert built[0].get(watch.NAME) == "deny"
-    assert built[1].get(watch.NAME) != "deny"
