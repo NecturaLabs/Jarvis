@@ -196,6 +196,7 @@ checkout, the program and every folder between them belong to the user, and no o
 | `ctl/src/doctor/mod.rs` | `doctor`: every part on a thread of its own with a limit, and the order they are told in. It answers also when it was built from other sources, if Python cannot |
 | `ctl/src/doctor/sound.rs`, `models.rs`, `server.rs`, `programs.rs`, `around.rs` | The checks and notes, with their words from `contracts/doctor.json` |
 | `ctl/src/doctor/digests.rs` | The digests of the model files, kept in `model-digests.json`: a file is read whole again when its size, inode or times changed |
+| `ctl/src/doctor/children.rs` | Ends what the doctor started, and what that had started, when the doctor ends |
 | `ctl/src/doctor/python.rs`, `ran.rs` | What only Python can tell (`doctorfacts.py`), and a program run with a limit |
 | `ctl/src/agent.rs` | An answer as one line of JSON for an agent |
 | `ctl/src/shown.rs` | The settings commands when they only show: the setting, and the voices and languages there are |

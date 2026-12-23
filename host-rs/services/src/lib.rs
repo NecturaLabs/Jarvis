@@ -27,7 +27,7 @@ mod runconfig;
 pub mod runner;
 pub mod saving;
 pub mod setup;
-mod signals;
+pub mod signals;
 mod statefile;
 pub mod steps;
 mod strata;

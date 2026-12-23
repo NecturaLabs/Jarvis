@@ -181,7 +181,7 @@ fn said(known: &Known, what: &str, path: &Path, why: Option<String>, needed: boo
     }
     let checkouts = checkouts_of(path);
     let folder = checkouts.first().unwrap_or(&known.checkout).join("host-rs");
-    let in_folder = |name| folder.join(name).display().to_string();
+    let in_folder = |name| quoted(&folder.join(name).display().to_string());
     let build = [
         ("manifest", &*in_folder("Cargo.toml")),
         ("target", &in_folder("target")),

@@ -35,6 +35,8 @@ const TO_END: Duration = Duration::from_secs(5);
 const TO_HEAR: Duration = Duration::from_millis(200);
 /// How long the output of a program that ended is waited for. One it left running may keep it open.
 const TO_READ: Duration = Duration::from_secs(1);
+/// So much of its output is kept.
+const MOST: usize = 16 << 20;
 
 /// Runs each program as the user, without the variables that lead Git to another checkout.
 ///
@@ -180,7 +182,8 @@ impl Printed {
             let mut some = [0; 8192];
             while let Ok(read @ 1..) = from.read(&mut some) {
                 let mut held = to.lock().unwrap_or_else(PoisonError::into_inner);
-                held.extend_from_slice(&some[..read]);
+                let room = MOST - held.len();
+                held.extend_from_slice(&some[..read.min(room)]);
             }
             let _ = done.send(());
         });
@@ -324,6 +327,15 @@ mod tests {
         let done = shell(home.path(), does, Duration::from_secs(1), &mut runner);
         assert_eq!(done.err, "sh ran past 1 s and was stopped");
         assert!(home.path().join("put").exists());
+    }
+
+    #[test]
+    fn only_so_much_of_what_a_program_prints_is_kept() {
+        let home = tempfile::tempdir().unwrap();
+        let place = place(home.path());
+        let does = "head -c 20000000 /dev/zero; echo end >&2";
+        let done = shell(home.path(), does, LONG, &mut runner(&place));
+        assert_eq!((done.code, done.out.len(), &*done.err), (0, MOST, "end\n"));
     }
 
     #[test]

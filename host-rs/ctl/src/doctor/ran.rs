@@ -10,6 +10,8 @@ use std::{
 
 /// How long the output of a program that ended is waited for. One it left running may hold it open.
 const TO_READ: Duration = Duration::from_secs(1);
+/// So much of what it prints is read. After that it finds the pipe closed.
+const MOST: u64 = 16 << 20;
 
 pub struct Ran {
     /// `None` when a signal ended it.
@@ -49,11 +51,11 @@ impl Ran {
     }
 }
 
-fn read(mut from: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
+fn read(from: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
     let (done, whole) = mpsc::channel();
     thread::spawn(move || {
         let mut all = Vec::new();
-        let _ = from.read_to_end(&mut all);
+        let _ = from.take(MOST).read_to_end(&mut all);
         let _ = done.send(all);
     });
     whole
@@ -100,6 +102,12 @@ mod tests {
         let slow = shell("exec sleep 30", 100).err().map(|why| why.kind());
         assert_eq!(slow, Some(io::ErrorKind::TimedOut));
         assert!(began.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn one_that_never_stops_printing_costs_no_more_than_the_limit() {
+        let ran = shell("exec yes", 20_000).unwrap();
+        assert_eq!((ran.code, ran.out.len()), (None, 16 << 20));
     }
 
     #[test]

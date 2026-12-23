@@ -1,10 +1,10 @@
 //! The model server: its run config and files, the memory it needs, and what it says of itself.
 
-use std::{fs, path::Path, time::Duration};
+use std::{fs, io::ErrorKind, path::Path, time::Duration};
 
 use crate::{
     doctor::{
-        Known, Wants,
+        Known, Wants, python,
         ran::Ran,
         sound::text,
         words::{Check, KNOWS, Part, say},
@@ -14,7 +14,7 @@ use crate::{
 };
 use jarvis_services::{
     Mode, Role, RunConfig, Strata, control_in_use, efforts, holds, keys, memory, mode,
-    read_run_config, strata_profile, units::STRATA, version_key,
+    read_run_config, strata_profile, trouble, units::STRATA, version_key,
 };
 use jarvis_settings::is_this_computer;
 
@@ -22,6 +22,8 @@ use jarvis_settings::is_this_computer;
 pub const STARTS: Duration = Duration::from_secs(30);
 const AGAIN: Duration = Duration::from_millis(250);
 const LIMIT: Duration = Duration::from_secs(5);
+/// So many characters are shown of the state that a server tells. A real one is a word.
+const STATE: usize = 100;
 
 /// How this Jarvis is set up.
 fn setup(role: Role) -> &'static str {
@@ -38,9 +40,17 @@ pub fn settings(known: &Known) -> Part {
     let file = known.place.settings_file();
     let there = Path::new(&file).is_file();
     let mut part = Part::from(Check::of(there, "config", "setup", &[("path", &file)]));
-    let key = keys::read(strata, &known.place).ok().flatten();
-    let has_key = key.is_some_and(|key| !key.is_empty());
-    part.check(Check::of(has_key, "key", setup(strata.mode), &[]));
+    part.check(match keys::read(strata, &known.place) {
+        // Setup refuses that file, too.
+        Err(why) if why.kind() == ErrorKind::PermissionDenied => {
+            let why = trouble(&why, &strata.key_file(&known.place));
+            Check::of(false, "key_refused", "key_refused_fix", &[("why", &why)])
+        }
+        key => {
+            let has_key = key.ok().flatten().is_some_and(|key| !key.is_empty());
+            Check::of(has_key, "key", setup(strata.mode), &[])
+        }
+    });
     if strata.mode == Role::Backend {
         let unit = format!("{}/{STRATA}", known.place.unit_folder());
         let there = Path::new(&unit).is_file();
@@ -142,13 +152,22 @@ fn expert_file(known: &Known, run: &RunConfig) -> String {
 
 /// The state of the server of this computer. Asking never loads the model.
 pub fn here(known: &Known, wants: Wants) -> Part {
-    let asked = || Server::of(&known.values, &known.strata, &known.place)?.state()?;
-    let state = match wants.wait {
-        true => status::waited(STARTS, AGAIN, asked),
-        false => asked(),
+    let asked = || Server::of(&known.values, &known.strata, &known.place)?.state();
+    let mut found = asked();
+    if wants.wait && found == Some(None) {
+        found = Some(status::waited(STARTS, AGAIN, || asked()?));
+    }
+    // At some addresses only Python can ask, and some answers only Python understands.
+    let state = match found.map_or_else(|| python::state(known, wants), Ok) {
+        Ok(state) => state,
+        Err(python::Silent) => {
+            let state = say("server_unknown", &[]);
+            return Check::of(false, "server", "server_fix", &[("state", &state)]).into();
+        }
     };
     let is_well = state.as_ref().is_some_and(|state| state != "failed");
     let shown = state.unwrap_or_else(|| say("server_gone", &[]));
+    let shown: String = shown.chars().take(STATE).collect();
     Check::of(is_well, "server", "server_fix", &[("state", &shown)]).into()
 }
 

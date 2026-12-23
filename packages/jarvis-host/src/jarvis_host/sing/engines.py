@@ -2,6 +2,7 @@
 
 import logging
 import os
+import shlex
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import contract
@@ -141,7 +142,7 @@ def doctor_checks(cfg: Config) -> tuple[list[tuple[bool, str, str]], list[str]]:
             (
                 os.access(found.binary, os.X_OK),
                 _SAID["sing_executable"].format(path=found.binary),
-                _SAID["sing_executable_fix"].format(path=found.binary),
+                _SAID["sing_executable_fix"].format(path=shlex.quote(str(found.binary))),
             ),
             (
                 problem is None,

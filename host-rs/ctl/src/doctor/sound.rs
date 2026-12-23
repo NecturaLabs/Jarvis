@@ -11,7 +11,10 @@ use std::{
 };
 
 use jarvis_services::builds;
-use jarvis_settings::folders::{expanded, pure};
+use jarvis_settings::{
+    folders::{expanded, pure},
+    is_this_computer,
+};
 use rustix::net::sockopt::socket_peercred;
 use serde_json::{Value, json};
 
@@ -314,14 +317,28 @@ fn tried(known: &Known, python: &Path, model: &Path) -> Option<String> {
 }
 
 /// Whether the user's speech server answers. It transcribes nothing.
-pub fn speech_server(known: &Known) -> Part {
+pub fn speech_server(known: &Known, essential: bool) -> Part {
     let set = text(&known.values["audio"]["speech_server"]);
     if set.is_empty() {
         return Part::default();
     }
     let address = set.strip_prefix("http://").unwrap_or_default();
-    let is_well = healthy(address.trim_end_matches('/')).unwrap_or(false);
+    let address = address.trim_end_matches('/');
+    let is_well = healthy(address).unwrap_or(false);
+    told_of_server(set, address, is_well, essential)
+}
+
+/// With `essential`, a server on another computer that is off is a note: nothing here mends it, and
+/// `install.sh` need not end there.
+fn told_of_server(set: &str, address: &str, is_well: bool, essential: bool) -> Part {
     let about = [("address", set)];
+    let host = address.rsplit_once(':').map_or(address, |(host, _)| host);
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if essential && !is_well && !is_this_computer(host) {
+        let mut part = Part::default();
+        part.note("speech_server_off", &about);
+        return part;
+    }
     Check::of(is_well, "speech_server", "speech_server_fix", &about).into()
 }
 
@@ -438,4 +455,26 @@ pub fn singing_voice(known: &Known) -> Check {
 /// A text of the settings, empty for one that is not set.
 pub fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_speech_server_of_another_computer_that_is_off_is_a_note_where_only_the_essential_counts() {
+        let told = |host: &str, is_well, essential| {
+            let address = format!("{host}:8178");
+            let part = told_of_server(&format!("http://{address}"), &address, is_well, essential);
+            (part.checks.first().map(|check| check.ok), part.notes.len())
+        };
+        for far in ["100.64.0.1", "[fd7a:115c:a1e0::1]"] {
+            assert_eq!(told(far, false, true), (None, 1), "{far}");
+            assert_eq!(told(far, false, false), (Some(false), 0), "{far}");
+            assert_eq!(told(far, true, true), (Some(true), 0), "{far}");
+        }
+        for here in ["127.0.0.1", "[::1]", "localhost"] {
+            assert_eq!(told(here, false, true), (Some(false), 0), "{here}");
+        }
+    }
 }

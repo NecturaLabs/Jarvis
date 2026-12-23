@@ -10,7 +10,7 @@ use std::{
 };
 
 use jarvis_contracts::LIMITS;
-use jarvis_services::{Mode, Role, Strata, builds, read_run_config, reason};
+use jarvis_services::{Mode, Role, Strata, builds, read_run_config, reason, setup::quoted};
 use jarvis_settings::folders::pure;
 use serde::Deserialize;
 use serde_json::Value;
@@ -288,13 +288,10 @@ fn sing(known: &Known, digests: &mut Digests) -> Part {
             .to_owned()
     };
     if engine != "speech" && runs {
-        let about = [("path", &*runner)];
-        let may = builds::runs(Path::new(&runner));
-        part.check(Check::of(
-            may,
-            "sing_executable",
-            "sing_executable_fix",
-            &about,
+        part.check(Check::new(
+            builds::runs(Path::new(&runner)),
+            say("sing_executable", &[("path", &runner)]),
+            say("sing_executable_fix", &[("path", &quoted(&runner))]),
         ));
         let folder = parent(&runner);
         let why = runner_problem(&folder, digests);

@@ -62,14 +62,7 @@ pub fn ask(known: &Known, wants: Wants) -> Told {
         ask("plugins", true.into());
     }
     if asks_server {
-        ask(
-            "server",
-            if wants.wait {
-                "wait".into()
-            } else {
-                true.into()
-            },
-        );
+        ask("server", how(wants));
     }
     match answer(known, &Value::Object(asked), most(wants)) {
         Err(why) => {
@@ -106,6 +99,23 @@ pub fn ask(known: &Known, wants: Wants) -> Told {
         }
     }
     told
+}
+
+/// How a server is asked for.
+fn how(wants: Wants) -> Value {
+    match wants.wait {
+        true => "wait".into(),
+        false => true.into(),
+    }
+}
+
+/// Python did not answer.
+pub struct Silent;
+
+/// The state of the model server here, for one that this program cannot ask.
+pub fn state(known: &Known, wants: Wants) -> Result<Option<String>, Silent> {
+    let told = answer(known, &json!({"state": how(wants)}), most(wants)).map_err(|_| Silent)?;
+    Ok(told["state"].as_str().map(str::to_owned))
 }
 
 /// Python's answer, or why there is none.

@@ -2,6 +2,7 @@
 
 import contextlib
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from jarvis import (
     efforts,
     paths,
 )
+from jarvis.addresses import loopback
 from jarvis.audit import AuditLog
 from jarvis.paths import spotify_token_file, strata_key_file
 from jarvis.secretfile import read_api_key
@@ -61,6 +63,7 @@ if TYPE_CHECKING:
 
 
 AZURE_CHECK_S = 30.0
+STATE_CHARS = 100  # shown of the state a server tells; a real one is a word
 CTL = "jarvis-ctl"  # the Rust program behind `jarvisctl`
 _KNOWS: dict[str, Any] = contract.doctor()
 
@@ -68,6 +71,14 @@ _KNOWS: dict[str, Any] = contract.doctor()
 def _say(name: str, /, **about: object) -> str:
     said: dict[str, str] = _KNOWS["said"]
     return said[name].format(**about)
+
+
+def _printable(text: str) -> str:
+    """Return `text` without what a terminal would act on, or what begins a line of its own.
+
+    The state a server tells, the name of a file or what a program says may hold such characters.
+    """
+    return "".join(letter if letter.isprintable() else "\ufffd" for letter in text)
 
 
 def _workspace_check(cfg: config.Config) -> tuple[bool, str, str]:
@@ -188,15 +199,22 @@ def _coding_checks(cfg: config.Config) -> list[tuple[bool, str, str]]:
     ]
 
 
-def speech_server_check(cfg: config.Config) -> list[tuple[bool, str, str]]:
-    """Return the check that the owner's speech server answers, when one is set."""
+def speech_server_check(cfg: config.Config, *, essential: bool = False) -> _Checks:
+    """Return the check that the owner's speech server answers, when one is set.
+
+    With `essential`, one on another computer that is off is a note: nothing here mends it, and
+    `install.sh` need not end there.
+    """
     from jarvis_host.audio.speechserver import speech_server  # ruff: ignore[import-outside-top-level] - loads numpy, which most commands never need
 
     server = speech_server(cfg.audio.speech_server)
     if server is None:
-        return []
-    what = _say("speech_server", address=cfg.audio.speech_server)
-    return [(server.answers(), what, _say("speech_server_fix"))]
+        return [], []
+    address = cfg.audio.speech_server
+    answers = server.answers()
+    if essential and not answers and not loopback(urlsplit(address).hostname or ""):
+        return [], [_say("speech_server_off", address=address)]
+    return [(answers, _say("speech_server", address=address), _say("speech_server_fix"))], []
 
 
 def _whisper_model(cfg: config.Config) -> list[tuple[bool, str, str]]:
@@ -486,7 +504,7 @@ def essential_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], l
         _say("config", path=paths.config_file()),
         _say("setup"),
     )
-    key_check = (_has_key(cfg), _say("key"), _setup_fix(cfg))
+    key_check = _key_check(cfg)
     if cfg.strata.mode == "backend":  # only the model service lives here: check just that
         unit = services.unit_dir() / STRATA_UNIT
         unit_check = (unit.is_file(), _say("backend_unit", path=unit), _say("setup_backend"))
@@ -523,15 +541,15 @@ def essential_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], l
     ], [*wake_notes, *tool_notes, *sing_notes]
 
 
-def _has_key(cfg: config.Config) -> bool:
+def _key_check(cfg: config.Config) -> tuple[bool, str, str]:
+    """The check of the model server's key, and why its file is refused, if it is."""
+    fix = _say("setup" if cfg.strata.mode == "local" else f"setup_{cfg.strata.mode}")
     try:
-        return bool(services.read_key(cfg))
+        return bool(services.read_key(cfg)), _say("key"), fix
+    except PermissionError as exc:  # setup refuses that file, too
+        return False, _say("key_refused", why=exc), _say("key_refused_fix")
     except OSError, ValueError:
-        return False
-
-
-def _setup_fix(cfg: config.Config) -> str:
-    return _say("setup" if cfg.strata.mode == "local" else f"setup_{cfg.strata.mode}")
+        return False, _say("key"), fix
 
 
 def strata_status(cfg: config.Config) -> str | None:
@@ -544,6 +562,11 @@ def strata_status(cfg: config.Config) -> str | None:
     except OSError, ValueError:  # one that others can read is refused: the key's own check tells
         return None
     return strata_client(cfg).status() if key else None
+
+
+def waited_status(cfg: config.Config, *, wait: bool) -> str | None:
+    """`strata_status`, after the server had time to start when it should `wait`."""
+    return update.wait_for(lambda: strata_status(cfg)) if wait else strata_status(cfg)
 
 
 def _split_model_check(cfg: config.Config) -> tuple[bool, str, str]:
@@ -581,7 +604,7 @@ def _remote_fix(cfg: config.Config) -> str:
 def print_checks(checks: Sequence[tuple[bool, str, str]]) -> int:
     """Print the checks and return their failure count."""
     for ok, what, fix in checks:
-        print(cliout.check(what, fix, ok=ok))
+        print(cliout.check(_printable(what), _printable(fix), ok=ok))
     return sum(not ok for ok, _, _ in checks)
 
 
@@ -592,6 +615,17 @@ class DoctorReport:
     checks: list[tuple[bool, str, str]]
     notes: list[str]
     verified: list[str]  # "name: release, sha256 verified", one per file it matched
+
+    @classmethod
+    def of(
+        cls, checks: list[tuple[bool, str, str]], notes: list[str], verified: list[str]
+    ) -> DoctorReport:
+        """Return the report as it may be shown (`_printable`)."""
+        return cls(
+            [(ok, _printable(what), _printable(fix)) for ok, what, fix in checks],
+            [_printable(note) for note in notes],
+            [_printable(line) for line in verified],
+        )
 
     @property
     def failed(self) -> int:
@@ -759,7 +793,8 @@ def _program_check(what: str, path: Path, why: str, *, needed: bool = False) -> 
         return [(True, what, "")], []
     checkouts = hostprogram.checkouts_of(path)
     folder = (*checkouts, hostprogram.CHECKOUT)[0] / "host-rs"
-    fix = _say("program_fix", manifest=folder / "Cargo.toml", target=folder / "target")
+    manifest, target = (shlex.quote(str(folder / name)) for name in ("Cargo.toml", "target"))
+    fix = _say("program_fix", manifest=manifest, target=target)
     if not checkouts:
         fix = _say("program_fix_place", fix=fix, path=path)
     said = "program_needed" if needed else "program_wrong"
@@ -783,7 +818,9 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     notes.extend(web_filter_notes(cfg))
     if cfg.strata.mode != "backend":
         # Not among the essential ones: no update mends a server that is off, so none is undone.
-        checks.extend(speech_server_check(cfg))
+        speech, off = speech_server_check(cfg, essential=args.essential)
+        checks.extend(speech)
+        notes.extend(off)
         checks.extend(speech_process_checks(cfg, no_service=args.no_service))
     notes.extend(_migration_notes())
     if cfg.strata.mode == "backend":
@@ -803,11 +840,11 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
         if cfg.strata.mode == "remote":
             checks.append(far_server_check(cfg, wait=args.wait))
         else:
-            state = update.wait_for(lambda: strata_status(cfg)) if args.wait else strata_status(cfg)
+            state = waited_status(cfg, wait=args.wait)
             checks.append(
                 (
                     state is not None and state != "failed",
-                    _say("server", state=state or _say("server_gone")),
+                    _say("server", state=(state or _say("server_gone"))[:STATE_CHARS]),
                     _say("server_fix"),
                 )
             )
@@ -833,7 +870,7 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     notes.extend(persona_notes(cfg.persona))
     verified = [line.removeprefix("ok").strip() for line in release_lines if line.startswith("ok ")]
     notes.extend(line for line in release_lines if not line.startswith("ok "))
-    return DoctorReport(checks, notes, verified)
+    return DoctorReport.of(checks, notes, verified)
 
 
 def _backend_report(
@@ -851,7 +888,7 @@ def _backend_report(
     ram_checks, ram_notes = _ram_report(cfg, essential=False)
     # `jarvisctl update --apply` updates it
     update_notes = [] if quick else update.strata_notes(cfg, launch_for_update)
-    return DoctorReport(
+    return DoctorReport.of(
         [*checks, *ram_checks], [*notes, *ram_notes, *_memlock_notes(cfg), *update_notes], []
     )
 

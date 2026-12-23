@@ -32,6 +32,9 @@ def test_it_answers_what_it_is_asked_and_nothing_else(monkeypatch: pytest.Monkey
     for asked in (True, "wait"):
         assert doctorfacts.told({"server": asked}) == {"server": (False, "the server", "start it")}
     assert waited == [False, True]
+    monkeypatch.setattr(doctor, "waited_status", lambda _cfg, *, wait: "slow" if wait else None)
+    assert doctorfacts.told({"state": True}) == {"state": None}
+    assert doctorfacts.told({"state": "wait"}) == {"state": "slow"}
 
 
 def test_it_names_each_wake_word_file_that_does_not_load(

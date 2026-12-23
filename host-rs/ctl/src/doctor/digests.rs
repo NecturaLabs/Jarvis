@@ -14,7 +14,7 @@ use std::{
 };
 
 use jarvis_services::{Place, files};
-use rustix::fs::OFlags;
+use rustix::fs::{OFlags, fstatfs};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
@@ -23,6 +23,9 @@ use sha2::{Digest as _, Sha256};
 const FILE: &str = "model-digests.json";
 const VERSION: u64 = 1;
 const PIECE: usize = 1 << 20;
+/// Btrfs, ext4, XFS and tmpfs. On them Linux sets the time of a change itself, and gives two changes
+/// two times. FAT, NTFS and a network drive may show a changed file as it was before.
+const TELLS_CHANGES: [i64; 4] = [0x9123_683e, 0xef53, 0x5846_5342, 0x0102_1994];
 
 /// How far the reading is, for who waits for it.
 #[derive(Clone)]
@@ -81,6 +84,10 @@ struct Kept {
     sha256: String,
 }
 
+fn tells_changes(file: &File) -> bool {
+    fstatfs(file).is_ok_and(|on| TELLS_CHANGES.contains(&on.f_type))
+}
+
 pub struct Digests {
     path: Option<String>,
     before: Map<String, Value>,
@@ -115,7 +122,7 @@ impl Digests {
         }
         let mut file = open.read(true).open(path)?;
         let seen = Seen::of(&file.metadata()?);
-        let name = path.to_str();
+        let name = path.to_str().filter(|_| tells_changes(&file));
         if let Some(kept) = name.and_then(|name| self.kept(name, &seen)) {
             return Ok(kept);
         }
@@ -172,5 +179,24 @@ impl Digests {
             let record = json!({"version": VERSION, "files": files});
             let _ = files::write_private(&path, &format!("{record}\n"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_digest_is_kept_only_where_a_change_cannot_be_hidden() {
+        let mut digests = Digests {
+            path: None,
+            before: Map::new(),
+            now: Map::new(),
+            progress: Progress::new(),
+        };
+        // A file that stays as it is, on a file system that is not known to tell of a change.
+        let elsewhere = Path::new("/proc/version");
+        assert_eq!(digests.sha256(elsewhere, true).unwrap().len(), 64);
+        assert!(digests.now.is_empty());
     }
 }

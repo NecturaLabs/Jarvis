@@ -62,7 +62,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 ### `doctorfacts.py`
 
 **Owns.** What only Python can tell the Rust doctor, as one line of JSON: whether the wake word models load, how the plugins
-are, and whether a model server on another computer answers.
+are, whether a model server on another computer answers, and the state of one here at an address that Rust cannot ask.
 
 **Must not.** Start anything, load another model or change a file.
 

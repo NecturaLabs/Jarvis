@@ -6,6 +6,7 @@
 //! (`cli/doctor.py`).
 
 mod around;
+mod children;
 mod digests;
 mod models;
 mod programs;
@@ -23,6 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use jarvis_program::pyjson::is_printable;
 use jarvis_services::{Mode, Place, Role, Strata, builds, systemd::Systemd};
 use jarvis_settings::{Migration, folders::pure};
 use regex::Regex;
@@ -186,7 +188,9 @@ pub fn answer(asked: &Asked, agent: bool, place: Place) -> Option<Answer> {
         environment,
         place,
     };
-    let report = Report::of(&Arc::new(known), wants)?;
+    let children = children::Mine::from_now_on();
+    let report = Report::of(&Arc::new(known), wants)?.printable();
+    drop(children);
     let code = u8::from(report.found.checks.iter().any(|check| !check.ok));
     if agent {
         let said = agent::told("doctor", report.fields(), &errors, code);
@@ -213,6 +217,14 @@ fn refused(why: &str, agent: bool) -> Answer {
         return Answer::Said(said, REFUSED);
     }
     noted(vec![why], Answer::Said(String::new(), REFUSED), agent)
+}
+
+fn printable(text: &str) -> String {
+    let shown = |letter| match is_printable(letter) {
+        true => letter,
+        false => char::REPLACEMENT_CHARACTER,
+    };
+    text.chars().map(shown).collect()
 }
 
 impl Report {
@@ -300,6 +312,19 @@ impl Report {
         found.notes.extend(rest.read.unknown);
         report.verified = rest.read.verified;
         Some(report)
+    }
+
+    /// The same without what a terminal would act on. A server, a program or the name of a file may
+    /// hold such letters, and a line end, after which it could tell of a check of its own.
+    fn printable(mut self) -> Self {
+        for check in &mut self.found.checks {
+            check.what = printable(&check.what);
+            check.fix = printable(&check.fix);
+        }
+        for line in self.found.notes.iter_mut().chain(&mut self.verified) {
+            *line = printable(line);
+        }
+        self
     }
 
     /// The lines for people: the checks with their fixes, the notes, and how many failed.
@@ -425,7 +450,9 @@ impl Client {
                 part("lock", sound::lock),
             ],
             speech: [
-                part("speech_server", sound::speech_server),
+                look(known, "speech_server", MOST, move |known| {
+                    sound::speech_server(known, wants.essential)
+                }),
                 look(known, "speech_process", MOST * 2, move |known| {
                     sound::speech_process(known, wants.no_service)
                 }),
@@ -434,7 +461,7 @@ impl Client {
                 around::spotify(known, wants.essential)
             }),
             server: asks_server.then(|| {
-                look(known, "server", server::STARTS + MOST, move |known| {
+                look(known, "server", python::most(wants) + MOST, move |known| {
                     server::here(known, wants)
                 })
             }),

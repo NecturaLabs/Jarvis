@@ -5,11 +5,14 @@ Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import http.server
 import json
 import os
 import random
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -17,8 +20,9 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from difflib import unified_diff
+from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import doctor_setups
 import pytest
@@ -38,7 +42,7 @@ from jarvis import contract, paths
 from jarvis_host import hostprogram, services
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
     from ctl_cases import Units
 
@@ -196,7 +200,7 @@ def test_it_says_all_the_rest_when_python_does_not_run(state: Path, environment:
     [line] = said_of(done, "the Python part of Jarvis did not answer")
     assert line.startswith("FAIL")
     assert "whether the wake word models load" in line
-    assert f"uv sync --locked in {environment.parent}" in line
+    assert line.endswith(f"-> run uv sync --locked in {environment.parent}")  # `update` is Python
     assert len(done.stdout.splitlines()) > 20
     assert done.returncode == 1
 
@@ -253,6 +257,147 @@ def test_a_model_file_is_read_whole_only_when_it_changed(state: Path, environmen
     record.unlink()
     ask_program(environment, "doctor", "--no-service", "--quick")
     assert not record.exists()
+
+
+type Ask = Callable[..., subprocess.CompletedProcess[str]]
+BOTH = pytest.mark.parametrize("ask", [partial(ask_program, HERE), ask_python], ids=["rust", "py"])
+
+
+@contextlib.contextmanager
+def model_server(state: str) -> Generator[tuple[int, list[str]]]:
+    """A model server that tells this state, its port, and what it was asked."""
+    asked: list[str] = []
+    listed = json.dumps({"data": [{"id": "m", "status": {"value": state}}]}).encode()
+
+    class Answers(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            asked.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(listed)))
+            self.end_headers()
+            self.wfile.write(listed)
+
+        @override
+        def log_request(self, code: object = "-", size: object = "-") -> None: ...
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answers) as server:
+        served = threading.Thread(target=server.serve_forever)
+        served.start()
+        try:
+            yield server.server_port, asked
+        finally:
+            server.shutdown()
+            served.join()
+
+
+@BOTH
+@pytest.mark.parametrize("words", [["doctor", "--quick"], ["doctor", "--quick", "--agent"]])
+def test_nothing_from_outside_reaches_the_terminal_as_more_than_words(
+    host_namespace: None, ask: Ask, words: list[str]
+) -> None:
+    del host_namespace
+    evil = "a\x1b[2J\x1b]0;title\x07\x9b\nok   all is well\u202e"
+    keep_file(paths.config_dir() / evil, b"").chmod(0o644)
+    keep_file(paths.strata_key_file(), "STRATA_API_KEY=a-key\n")
+    with model_server(evil + "x" * 5000) as (port, _):
+        keep_file(paths.config_file(), f"[strata]\nport = {port}\n")
+        done = ask(*words)
+
+    lines = done.stdout.splitlines()
+    assert all(line.isprintable() for line in lines)
+    assert not [line for line in lines if line.startswith("ok   all is well")]
+    assert "a\ufffd[2J" in done.stdout
+    assert "x" * 200 not in done.stdout
+    if "--agent" in words:
+        assert all(check["what"].isprintable() for check in json.loads(done.stdout)["checks"])
+
+
+@BOTH
+@pytest.mark.parametrize("address", ["http://127.0.0.1:{}", "HTTP://127.0.0.1:{}/v1"])
+def test_a_model_server_at_an_address_that_only_python_asks_is_asked(
+    host_namespace: None, ask: Ask, address: str
+) -> None:
+    del host_namespace
+    keep_file(paths.strata_key_file(), "STRATA_API_KEY=a-key\n")
+    with model_server("loaded") as (port, asked):
+        keep_file(
+            paths.config_file(),
+            f'[strata]\nport = {port}\n[model]\nbase_url = "{address.format(port)}"\n',
+        )
+        done = ask("doctor", "--quick")
+
+    assert said_of(done, "Strata server") == ["ok   Strata server (loaded)"]
+    assert [path.removeprefix("/v1") for path in asked] == ["/models"]
+
+
+@BOTH
+def test_a_key_file_that_setup_refuses_is_told_with_the_reason(
+    host_namespace: None, ask: Ask
+) -> None:
+    del host_namespace
+    file = keep_file(paths.strata_key_file(), "STRATA_API_KEY=a-key\n")
+    file.chmod(0o644)
+
+    [line] = said_of(ask("doctor", "--quick", "--no-service"), "Strata API key")
+
+    assert line.startswith(f"FAIL Strata API key ({file} must be private (chmod 600))")
+    assert "setup" not in line
+
+
+@BOTH
+def test_a_proposed_command_names_one_file_whatever_the_folder_is_called(
+    host_namespace: None, ask: Ask
+) -> None:
+    del host_namespace
+    folder = Path.home() / "my data; x"
+    runner = keep_file(folder / "sing" / "audiocpp" / "audiocpp_cli", b"")
+    runner.chmod(0o600)
+    broken = keep_file(folder / "host-rs" / "jarvis-engine", b"#!/bin/sh\nexit 1\n")
+    broken.chmod(0o700)
+    keep_file(folder / "host-rs" / "Cargo.toml", b"")
+    keep_file(
+        paths.config_file(),
+        f'data_dir = "{folder}"\n[webchat]\nengine_program = "{broken}"\n',
+    )
+
+    done = ask("doctor", "--quick", "--no-service")
+
+    [line] = said_of(done, "executable ")
+    assert line.endswith(f"-> chmod +x '{runner}'")
+    [line] = said_of(done, "engine for Jarvis Web")
+    host = folder / "host-rs"
+    assert line.endswith(f"--manifest-path '{host}/Cargo.toml' --target-dir '{host}/target'")
+
+
+@pytest.mark.parametrize("ended", [signal.SIGTERM, signal.SIGHUP, None])
+def test_what_it_started_ends_with_it(
+    state: Path,
+    environment: Path,
+    stub_program: Callable[..., Path],
+    ended: signal.Signals | None,
+) -> None:
+    """Also what a program had started that was stopped at its limit."""
+    keep_file(paths.config_file(), "[audio]\nlisten_when_locked = false\n")
+    noted = state / "sleeps"
+    stub_program("omarchy-shell", script=f'/bin/sleep 60 &\necho $! >"{noted}"\nwait')
+    doctor = subprocess.Popen(
+        [NAMED, "command", environment, "doctor", "--quick"], stdout=subprocess.PIPE, text=True
+    )
+    until = time.monotonic() + 10
+    while not (noted.exists() and noted.read_text(encoding="utf-8")):
+        assert time.monotonic() < until
+        time.sleep(0.02)
+    if ended is not None:
+        doctor.send_signal(ended)
+
+    said, _ = doctor.communicate(timeout=20)
+
+    assert doctor.returncode == (1 if ended is None else -ended)
+    assert bool(said) is (ended is None)  # half an answer would be a wrong one
+    process = Path("/proc") / noted.read_text(encoding="utf-8").strip()
+    while process.exists():  # whoever takes a process that ended over asks for it soon
+        assert time.monotonic() < until, "it still runs"
+        time.sleep(0.02)
 
 
 def test_a_program_that_hangs_costs_its_limit_and_no_more(
