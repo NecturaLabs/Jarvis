@@ -1130,6 +1130,29 @@ fn plain_read_only_chat_reports_the_first_command_and_blocked_calls() {
     assert!(!tmp.path().join("project/copy").exists());
 }
 
+/// What is wrong at the start is told before the first prompt, where it cannot be taken for the
+/// answer to the first command.
+#[cfg(unix)]
+#[test]
+fn plain_chat_tells_what_is_wrong_before_the_first_command() {
+    let (tmp, mut client, socket) = fixture();
+    drop(socket);
+    let sessions = tmp.path().join("state/jarvis/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    std::os::unix::fs::symlink(tmp.path(), sessions.join("callers")).unwrap();
+    let mut child = client.args(["--no-voice", "--continue"]).spawn().unwrap();
+    let mut keys = child.stdin.take().unwrap();
+    keys.write_all(b"/context\n/exit\n").unwrap();
+    drop(keys);
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let out = String::from_utf8_lossy(&result.stdout);
+    let (start, rest) = out.split_once("You > ").unwrap();
+    assert!(start.contains("\nOld calls could not be deleted"), "{out}");
+    assert!(rest.starts_with("Context  "), "{out}");
+    assert_eq!(out.matches("Old calls").count(), 1, "{out}");
+}
+
 #[test]
 fn discover_and_read_security_guidance_without_write_access() {
     let (_tmp, mut client, socket) = fixture();
