@@ -234,7 +234,7 @@ async fn main() -> anyhow::Result<()> {
     let mut first = String::new();
     std::io::stdin().lock().read_line(&mut first)?;
     let first: First = serde_json::from_str(&first)?;
-    let engines = Engines::new(Arc::new(Sites::named()?));
+    let engines = Engines::new(Arc::new(Sites::named()?), Arc::new(|_| Ok(true)));
     let server = engines.server(&first.server)?;
     let line = Arc::new(Line::default());
     let inbox = Arc::new(Inbox::default());

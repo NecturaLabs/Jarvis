@@ -204,6 +204,7 @@ impl Place {
             goes_on: false,
             web_state: String::new(),
             sites: json!([]),
+            has_changed_a_site: false,
             is_owner: false,
             videos: None,
         }

@@ -474,9 +474,8 @@ fn note(event: &Event, ticket: &Ticket, inbox: &Inbox) {
 #[cfg(test)]
 pub(super) fn unasked() -> Engines {
     let roots = rustls::RootCertStore::empty();
-    Engines::new(Arc::new(
-        jarvis_tools_web::wire::System::new(roots).unwrap(),
-    ))
+    let wire = jarvis_tools_web::wire::System::new(roots).unwrap();
+    Engines::new(Arc::new(wire), Arc::new(|_| Ok(false)))
 }
 
 #[cfg(test)]

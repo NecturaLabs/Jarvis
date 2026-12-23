@@ -11,7 +11,7 @@ use super::{
     sites,
 };
 use crate::{
-    runs::engine::{Proposal, Sites},
+    runs::engine::{Begun, Proposal, Sites},
     store::sites::Site,
 };
 
@@ -41,17 +41,23 @@ fn unchanged(said: &Said) -> Receipt {
 
 impl Sites for Api {
     /// The account's sites for a request that begins. One that goes on after a restart gets those it
-    /// began with: what it proposes is held to them.
-    fn begin(&self, profile: &str, request: &str, goes_on: bool) -> anyhow::Result<Value> {
+    /// began with: what it proposes is held to them. If it had begun to change one, nobody knows how that
+    /// ended, and it changes none again.
+    fn begin(&self, profile: &str, request: &str, goes_on: bool) -> anyhow::Result<Begun> {
         let sites = &self.hosting.sites;
         if goes_on {
-            return sites.kept(profile, request);
+            let (sites, is_claimed) = sites.kept(profile, request)?;
+            let changed = is_claimed.then(|| SAID.at("unconfirmed").words());
+            return Ok(Begun { sites, changed });
         }
         let rows = sites.of(profile)?;
         let rows = rows
             .iter()
             .map(|(site, views)| Self::entry("", site, *views));
-        sites.keep(profile, request, &rows.collect())
+        Ok(Begun {
+            sites: sites.keep(profile, request, &rows.collect())?,
+            changed: None,
+        })
     }
 
     fn end(&self, asked: &Proposal) -> anyhow::Result<(String, Option<Value>)> {

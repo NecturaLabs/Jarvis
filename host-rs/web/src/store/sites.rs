@@ -277,12 +277,13 @@ impl Sites {
                  VALUES (?, ?, ?, ?, 0)",
                 params![profile, request, clock(), sites.to_string()],
             )?;
-            begun(db, profile, request)
+            Ok(begun(db, profile, request)?.0)
         })
     }
 
-    /// The sites that a request began with. None are left of one that nobody kept.
-    pub fn kept(&self, profile: &str, request: &str) -> anyhow::Result<Value> {
+    /// The sites that a request began with, and whether it claimed the change of one. None are left of a
+    /// request that nobody kept.
+    pub fn kept(&self, profile: &str, request: &str) -> anyhow::Result<(Value, bool)> {
         self.db.change(|db| {
             forget(db)?;
             begun(db, profile, request)
@@ -497,13 +498,16 @@ fn forget(db: &Transaction<'_>) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn begun(db: &Transaction<'_>, profile: &str, request: &str) -> rusqlite::Result<Value> {
+fn begun(db: &Transaction<'_>, profile: &str, request: &str) -> rusqlite::Result<(Value, bool)> {
     let kept = db
-        .prepare_cached("SELECT snapshot FROM site_turn WHERE profile = ? AND run = ?")?
-        .query_row([profile, request], |row| row.get::<_, String>(0))
+        .prepare_cached("SELECT snapshot, claimed FROM site_turn WHERE profile = ? AND run = ?")?
+        .query_row([profile, request], |row| {
+            Ok((row.get::<_, String>(0)?, row.get(1)?))
+        })
         .optional()?;
-    let kept = kept.and_then(|kept| serde_json::from_str(&kept).ok());
-    Ok(kept.unwrap_or_else(|| Value::Array(Vec::new())))
+    let (sites, is_claimed) = kept.unwrap_or_default();
+    let sites = serde_json::from_str(&sites).unwrap_or_else(|_| Value::Array(Vec::new()));
+    Ok((sites, is_claimed))
 }
 
 #[cfg(test)]
@@ -534,10 +538,10 @@ mod tests {
         let (first, later) = (json!([{"id": "a", "revision": 1}]), json!([]));
         assert_eq!(sites.keep("me", "r", &first).unwrap(), first);
         assert_eq!(sites.keep("me", "r", &later).unwrap(), first);
-        assert_eq!(sites.kept("me", "r").unwrap(), first);
+        assert_eq!(sites.kept("me", "r").unwrap(), (first.clone(), false));
         // Of another account, or one that nobody kept.
         for (profile, request) in [("you", "r"), ("me", "other")] {
-            assert_eq!(sites.kept(profile, request).unwrap(), json!([]));
+            assert_eq!(sites.kept(profile, request).unwrap(), (json!([]), false));
             assert!(!sites.claim(profile, request).unwrap());
         }
         assert!(sites.claim("me", "r").unwrap());
@@ -551,9 +555,9 @@ mod tests {
             sites.db.change(|db| db.execute(set, [started])).unwrap();
         };
         age(6.9);
-        assert_eq!(sites.kept("me", "r").unwrap(), first);
+        assert_eq!(sites.kept("me", "r").unwrap(), (first, true));
         age(7.1);
-        assert_eq!(sites.kept("me", "r").unwrap(), json!([]));
+        assert_eq!(sites.kept("me", "r").unwrap(), (json!([]), false));
     }
 
     /// A stop comes after everything was written, and still leaves nothing of it.

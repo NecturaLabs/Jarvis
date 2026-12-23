@@ -238,7 +238,8 @@ impl Asked {
         Ok(TurnAsked {
             profile: self.profile,
             workspace: self.workspace,
-            // The worker has the workspace mounted, and a mount stays until the service ends.
+            // Nothing has to be held: the worker mounted the workspace, and nobody takes a mount away
+            // before the service ends.
             held: Arc::new(()),
             request: self.request,
             logged: self.logged,
@@ -255,6 +256,7 @@ impl Asked {
             goes_on: self.goes_on,
             web_state: self.web_state,
             sites: self.sites,
+            has_changed_a_site: false,
             is_owner: self.is_owner,
             videos: self.watches.then_some(videos),
         })
@@ -357,16 +359,27 @@ pub struct Proposal {
     pub stop: Stop,
 }
 
+/// The sites a request begins with.
+pub struct Begun {
+    pub sites: Value,
+    /// What the reply says of a change that the request had begun when a restart cut it.
+    pub changed: Option<&'static str>,
+}
+
 /// The sites of accounts (`api::turn_sites`).
 pub trait Sites: Send + Sync {
     /// Those of an account, for a request that begins or goes on.
-    fn begin(&self, profile: &str, request: &str, goes_on: bool) -> anyhow::Result<Value>;
+    fn begin(&self, profile: &str, request: &str, goes_on: bool) -> anyhow::Result<Begun>;
     /// What the reply says of a change, and the site for its card.
     fn end(&self, proposal: &Proposal) -> anyhow::Result<(String, Option<Value>)>;
 }
 
+/// Whether an account is the owner's now.
+pub type Owners = Arc<dyn Fn(&str) -> anyhow::Result<bool> + Send + Sync>;
+
 /// What the requests of this program share.
 pub struct Engines {
+    owners: Owners,
     /// The way to the web of what is not asked for in a sandbox.
     wire: Arc<dyn Wire>,
     sites: OnceLock<Weak<dyn Sites>>,
@@ -377,8 +390,9 @@ pub struct Engines {
 }
 
 impl Engines {
-    pub fn new(wire: Arc<dyn Wire>) -> Self {
+    pub fn new(wire: Arc<dyn Wire>, owners: Owners) -> Self {
         Self {
+            owners,
             wire,
             sites: OnceLock::new(),
             server: Mutex::default(),
@@ -435,20 +449,32 @@ impl Engines {
         let (events, told) = mpsc::channel(EVENTS);
         let (stops, stopped) = watch::channel(stop.is_set());
         let sites = self.sites.get().and_then(Weak::upgrade);
+        let owners = self.owners.clone();
         let listed = todos.clone();
         inbox.read();
         let works = async move {
-            if let Some(sites) = sites.clone() {
-                let (profile, request) = (profile.clone(), request.clone());
-                let began = spawn_blocking(move || sites.begin(&profile, &request, goes_on));
-                match began.await {
-                    Ok(Ok(rows)) => asked.sites = rows,
-                    _ => return failed("workspace"),
-                }
+            let began = {
+                let (profile, request, sites) = (profile.clone(), request.clone(), sites.clone());
+                spawn_blocking(move || {
+                    let sites = sites.map(|sites| sites.begin(&profile, &request, goes_on));
+                    anyhow::Ok((owners(&profile)?, sites.transpose()?))
+                })
+            };
+            let Ok(Ok((is_owner, began))) = began.await else {
+                return failed("workspace");
+            };
+            asked.is_owner &= is_owner; // The account may take that right away, and only it gives it.
+            let mut changed = None;
+            if let Some(began) = began {
+                (asked.sites, changed) = (began.sites, began.changed);
+                asked.has_changed_a_site = changed.is_some();
             }
             let rows = asked.sites.clone();
             let end = turn::turn(&server, asked, events, turns, inbox, stopped).await;
             let mut said = ended(end);
+            if let Some(words) = changed.filter(|_| said["end"] == "reply") {
+                adds(&mut said, words);
+            }
             let change = said["site_change"].as_object().filter(|it| !it.is_empty());
             let (Some(sites), Some(change)) = (sites, change.cloned()) else {
                 return said;
@@ -467,8 +493,7 @@ impl Engines {
             let Ok(Ok((words, site))) = made else {
                 return failed("workspace");
             };
-            let text = said["text"].as_str().unwrap_or_default();
-            said["text"] = format!("{text}\n\n{words}").into();
+            adds(&mut said, &words);
             said["site_change"] = Value::Null;
             said["site"] = site.into();
             said
@@ -491,6 +516,11 @@ impl Engines {
 fn has_open(todos: &Value) -> bool {
     let mut rows = todos.as_array().into_iter().flatten();
     rows.any(|row| row["status"] != "completed")
+}
+
+fn adds(said: &mut Value, words: &str) {
+    let text = said["text"].as_str().unwrap_or_default();
+    said["text"] = format!("{text}\n\n{words}").into();
 }
 
 fn failed(why: &str) -> Value {

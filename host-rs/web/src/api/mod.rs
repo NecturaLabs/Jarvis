@@ -584,7 +584,11 @@ impl Api {
             maintenance: accounts.maintenance.clone(),
         };
         let roots = oauth::authorities(&accounts.certificates)?;
-        let engines = Engines::new(Arc::new(System::new(roots.clone())?));
+        let owners = Arc::clone(&access);
+        let engines = Engines::new(
+            Arc::new(System::new(roots.clone())?),
+            Arc::new(move |profile| owners.is_owner(profile)),
+        );
         Ok(Self {
             life: Life::new(Arc::clone(&link), stores, accounts.slots, engines),
             access,

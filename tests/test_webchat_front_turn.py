@@ -7,11 +7,12 @@ server is a stand-in, with its answers in order.
 import json
 import os
 import signal
+import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Self, override
 
 import httpx
 import pytest
@@ -19,17 +20,21 @@ from front_program import needs_program
 from front_sides import SITE, Side, post, serving
 from test_webchat_turn_program import Strata, allows
 from waiting import wait_until
-from webchat_engine import called, engine_sandbox, require_tools, said
+from webchat_engine import TOOLS, Videos, called, engine_sandbox, require_tools, said
 
 from jarvis import contract
 from jarvis.agent.constants import MAINTENANCE
+from jarvis_host.personaprompt import browser_audience
+from jarvis_host.toolprogram import ToolProgram
 from jarvis_host.webchat import engine
+from jarvis_host.webchat.turn_front import FrontTurn
+from jarvis_host.webchat.usage import Spent
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
     from pathlib import Path
 
-    from jarvis_host.webchat.usage import Spent
+    from jarvis_host.webchat.videos import VideoHost
 
 pytestmark = needs_program
 # What no two requests have in common.
@@ -43,9 +48,11 @@ PAGE = "<!doctype html><title>Tides</title><p>High water at noon."
 class _Page:
     """A page that sends a message and reads what comes of it."""
 
-    def __init__(self, side: Side, words: str, request: str, more: dict[str, object]) -> None:
+    def __init__(
+        self, side: Side, who: str, words: str, request: str, more: dict[str, object]
+    ) -> None:
         body = {"message": words, "request": request, "announce": True, **more}
-        head, _, text = post("/api/send", body, "owner")(side).partition("\r\n\r\n")
+        head, _, text = post("/api/send", body, who)(side).partition("\r\n\r\n")
         headers = dict(line.split(": ", 1) for line in head.split("\r\n")[1:])
         self.client = httpx.Client(timeout=60, trust_env=False)
         url = f"http://127.0.0.1:{side.port}/api/send"
@@ -93,11 +100,11 @@ class _Page:
 
 
 class _Serves:
-    """A server with the owner's page, a model and a workspace."""
+    """A server with the page of `who`, a model and a workspace."""
 
-    def __init__(self, side: Side, model: Strata, root: Path) -> None:
-        self.side, self.model = side, model
-        self.profile = side.kept["owner profile"]
+    def __init__(self, side: Side, model: Strata, root: Path, who: str) -> None:
+        self.side, self.model, self.who = side, model, who
+        self.profile = side.kept[f"{who} profile"]
         self.workspace = root / "workspaces" / self.profile
         self.kept = root / "state" / "profiles" / self.profile
         self.sent = 0
@@ -107,7 +114,7 @@ class _Serves:
 
     def page(self, words: str = WORDS, **more: object) -> _Page:
         self.sent += 1
-        return _Page(self.side, words, f"{self.sent:032x}", more)
+        return _Page(self.side, self.who, words, f"{self.sent:032x}", more)
 
     def asks(self, words: str = WORDS, **more: object) -> dict[str, Any]:
         """Send a message, and return the event that ends it."""
@@ -117,7 +124,7 @@ class _Serves:
             return ended
 
     def posts(self, path: str, body: object) -> dict[str, Any]:
-        reply = self.side.send(post(path, body, "owner", extra="Connection: close\r\n")(self.side))
+        reply = self.side.send(post(path, body, self.who, extra="Connection: close\r\n")(self.side))
         return json.loads(reply.partition(b"\r\n\r\n")[2])
 
     def gets(self, path: str, who: str = "") -> httpx.Response:
@@ -136,12 +143,15 @@ class _Serves:
 
 
 @contextmanager
-def _serving(root: Path, *, rust: bool) -> Generator[_Serves]:
+def _serving(
+    root: Path, *, rust: bool, who: str = "owner", videos: VideoHost | None = None
+) -> Generator[_Serves]:
     require_tools()
     with pytest.MonkeyPatch.context() as patch, Strata() as model:
         model.scope = allows("CHANGE")
         threading.Thread(target=model.serve_forever, daemon=True).start()
-        sandbox = engine_sandbox(root, patch)
+        sandbox = replace(engine_sandbox(root, patch), filters=ToolProgram(TOOLS))
+        sandbox = replace(sandbox, setup=replace(sandbox.setup, videos=videos))
         runs: list[str] = []
         begins = engine.EngineSandbox.reply
 
@@ -153,7 +163,7 @@ def _serving(root: Path, *, rust: bool) -> Generator[_Serves]:
         state = root / "state"
         with serving(state, rust=rust, model=model.model, sandbox=sandbox) as side:
             try:
-                yield _Serves(side, model, root)
+                yield _Serves(side, model, root, who)
             finally:
                 assert wait_until(lambda: not side.site.chat._title_worker)
         model.shutdown()
@@ -172,12 +182,16 @@ def _plain(value: object) -> Any:  # ruff: ignore[any-type] - as it was
     return [_plain(item) for item in value] if isinstance(value, list | tuple) else value
 
 
-def _in_both(tmp_path: Path, scenario: Callable[[_Serves], Any]) -> None:
+def _in_both(
+    tmp_path: Path, scenario: Callable[[_Serves], Any], who: str = "owner", *, sees: bool = False
+) -> None:
     """Do the same on both servers, and hold what pages see and what is kept to each other."""
     seen = []
     for name in ("python", "rust"):
         (tmp_path / name).mkdir()
-        with _serving(tmp_path / name, rust=name == "rust") as serves:
+        videos = Videos() if sees else None
+        with _serving(tmp_path / name, rust=name == "rust", who=who, videos=videos) as serves:
+            serves.side.site.chat.vision = sees
             told = scenario(serves)
             assert not serves.model.missing
             assert all(spent.prompt for spent in serves.spent)
@@ -406,3 +420,193 @@ def test_without_an_engine_a_page_hears_of_maintenance(server: _Serves) -> None:
     chat.sandbox = replace(chat.sandbox, program=server.workspace / "nothing")
     assert server.asks()["error"] == MAINTENANCE
     assert not server.model.asked
+
+
+# Nobody has such a host, and no server is asked for one.
+SENDS = "curl -sS --max-time 20 https://harbour.invalid/x"
+REFUSES = called("verdict", "v", verdict=next(iter(contract.filters()))) | {"content": None}
+
+
+def _judged(serves: _Serves) -> int:
+    """How often the model was asked whether that command may reach its host."""
+    return sum(b"that contacts harbour.invalid" in asked for asked in serves.model.asked)
+
+
+def test_an_account_has_its_own_files_filter_and_limits(tmp_path: Path) -> None:
+    def works(serves: _Serves) -> object:
+        side = serves.side
+        owners = serves.workspace.with_name(side.kept["owner profile"])
+        owners.mkdir(parents=True)
+        (owners / "ledger.txt").write_text("the owner's own")
+        serves.workspace.mkdir()
+        (serves.workspace / "tides.txt").write_text("noon")
+        others = f"{owners}/ledger.txt {serves.kept.with_name(owners.name)}"
+        (serves.workspace / "where.txt").write_text(others)
+        serves.model.answers = [
+            _runs("ls; for one in $(cat where.txt); do ls -R $one 2>/dev/null || echo no; done"),
+            _runs(SENDS),
+            REFUSES,
+            REFUSES,
+            said("It is noon."),
+            said("Tides"),
+        ]
+        with serves.page("Read my tides, and look at the harbour.") as page:
+            assert page.end()["text"].endswith("It is noon.")
+        assert _judged(serves) == 2
+        assert wait_until(lambda: not serves.model.answers)
+        asked = b"".join(serves.model.asked).decode()
+        assert "tides.txt" in asked
+        assert "no\\nno" in asked
+        assert browser_audience(owner=False) in asked
+        assert browser_audience(owner=True) not in asked
+        assert [file.name for file in owners.iterdir()] == ["ledger.txt"]
+        assert not list(serves.kept.with_name(owners.name).iterdir())
+        # What it used is its own, and so is the end of it.
+        usage = side.site.usage_store()
+        usage.record(serves.profile, Spent(10**9, 0, 0), channel="web")
+        refused = serves.asks("And tomorrow?")
+        assert "limit" in refused["error"]
+        assert len(serves.model.asked) == asked.count('"model":')
+        return page.told(), refused["error"]
+
+    _in_both(tmp_path, works, "tester")
+
+
+@pytest.mark.parametrize("when", ["it begins", "it goes on"])
+def test_only_who_is_the_owner_when_the_engine_begins_has_the_owners_web(
+    tmp_path: Path, when: str
+) -> None:
+    with _serving(tmp_path, rust=True) as server, pytest.MonkeyPatch.context() as patch:
+        front = server.side.front
+        assert front is not None
+        waits = threading.Event()
+
+        def ends() -> None:
+            with closing(sqlite3.connect(server.side.store.file)) as db, db:
+                assert db.execute("UPDATE email_access SET owner = 0 WHERE owner").rowcount == 1
+
+        def comes(count: int) -> None:
+            if count == 3 and when == "it goes on":
+                waits.set()
+                time.sleep(1)
+
+        tells = FrontTurn.server
+
+        def tell(*args: Any) -> dict[str, object]:  # ruff: ignore[any-type] - passed on
+            if when == "it begins":
+                ends()  # the worker was told already whose request it is
+            return tells(*args)
+
+        patch.setattr(FrontTurn, "server", tell)
+        patch.setattr(server.model, "comes", comes)
+        first = [_runs("echo noon"), said("Nobody hears this.")] if when == "it goes on" else []
+        server.model.answers = [*first, _runs(SENDS), REFUSES, REFUSES, said("It is noon.")]
+        server.model.answers.append(said("Tides"))
+        with server.page("Look at the harbour.") as page:
+            if when == "it goes on":
+                assert waits.wait(20)
+                ends()
+                os.kill(front.pid, signal.SIGKILL)
+            else:
+                assert page.end()["text"].endswith("It is noon.")
+        assert wait_until(lambda: not server.side.site.chat.holds(server.profile), 30)
+        assert _judged(server) == 2
+
+
+def test_a_video_is_watched_and_its_pictures_are_seen(tmp_path: Path) -> None:
+    def watches(serves: _Serves) -> object:
+        serves.workspace.mkdir(parents=True)
+        (serves.workspace / "harbour.mp4").write_bytes(b"\0")
+        serves.model.answers = [
+            called("watch_video", source="/workspace/harbour.mp4", start=5),
+            called("verdict", "v", verdict="allow") | {"content": None},
+            said("It is full at noon."),
+            said("Harbour"),
+        ]
+        with serves.page("When is the harbour full in harbour.mp4?") as page:
+            assert page.end()["text"] == "It is full at noon."
+        assert wait_until(lambda: not serves.model.answers)
+        assert serves.side.site.chat.sandbox is not None
+        videos = serves.side.site.chat.sandbox.setup.videos
+        assert isinstance(videos, Videos)
+        assert [(call["source"], call["start"]) for call in videos.asked] == [
+            ("/workspace/harbour.mp4", 5)
+        ]
+        assert videos.places == [serves.workspace]
+        seen = next(asked for asked in serves.model.asked if b"The harbour is full" in asked)
+        assert b"data:image/" in seen
+        return page.told()
+
+    _in_both(tmp_path, watches, "tester", sees=True)
+
+
+def test_a_stop_ends_the_video_that_is_watched(tmp_path: Path) -> None:
+    class Long(Videos):
+        begun = threading.Event()
+        ended = threading.Event()
+
+        @override
+        def answer(self, asked: object, workspace: Path, cancelled: Callable[[], bool]) -> Any:
+            self.begun.set()
+            if wait_until(cancelled, 20):
+                self.ended.set()
+            return super().answer(asked, workspace, cancelled)
+
+    videos = Long()
+    with _serving(tmp_path, rust=True, videos=videos) as server:
+        server.model.answers = [called("watch_video", source="https://a.example/tides")]
+        with server.page("Watch https://a.example/tides for me.") as page:
+            page.until("started")
+            assert videos.begun.wait(20)
+            server.posts("/api/stop", {"request": page.request})
+            assert page.end()["type"] == "stopped"
+        assert videos.ended.wait(5)
+
+
+@pytest.mark.parametrize(
+    ("was", "says"),
+    [
+        ("ready", contract.TEXTS["site_check"]["incomplete"]),
+        # From here on nobody knows how it ended.
+        ("claimed", SAID["unconfirmed"]),
+        ("made", SAID["unconfirmed"]),
+    ],
+)
+def test_a_change_of_a_site_that_a_restart_cut_is_not_made_again(
+    tmp_path: Path, was: str, says: str
+) -> None:
+    """Whoever began the change is gone before it said how that went, and the reply says so."""
+    with _serving(tmp_path, rust=True) as server, pytest.MonkeyPatch.context() as patch:
+        site = _online(server)["site"]
+        assert wait_until(lambda: not server.model.answers)
+        front, key = server.side.front, site["url"].split("/")[2]
+        assert front is not None
+        waits = threading.Event()
+
+        def comes(_count: int) -> None:
+            if len(server.model.answers) == 3 and not waits.is_set():  # the change is staged
+                waits.set()
+                time.sleep(1)
+
+        patch.setattr(server.model, "comes", comes)
+        server.model.scope = allows("CHANGE", site="stop")
+        server.model.answers = [
+            called("site_manage", "s", id=key, action="stop"),
+            *(said("It is offline.") for _ in range(3)),
+        ]
+        with server.page("Take the site Tides offline.", chat=server.chat) as page:
+            page.until("started")
+            assert waits.wait(20)
+            if was == "made":
+                stops = {"id": key, "revision": site["revision"]}
+                assert server.posts("/api/sites/delete", stops) == {"deleted": True}
+            with closing(sqlite3.connect(server.side.site.root / "sites.sqlite3")) as db, db:
+                claims = "UPDATE site_turn SET claimed = ? WHERE run = ?"
+                assert db.execute(claims, [was != "ready", page.request]).rowcount == 1
+            os.kill(front.pid, signal.SIGKILL)
+        assert wait_until(lambda: not server.side.site.chat.holds(server.profile), 30)
+        told = server.gets(f"/api/chat?chat={server.chat}", "owner").json()["messages"][-1]
+        assert told["content"].endswith("It is offline.\n\n" + says)
+        rows = server.gets("/api/sites", "owner").json()["sites"]
+        assert [row["revision"] for row in rows] == ([] if was == "made" else [site["revision"]])
+        assert server.gets(site["url"], "owner").status_code == (404 if was == "made" else 200)

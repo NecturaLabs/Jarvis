@@ -113,7 +113,7 @@ pub struct TurnAsked {
     /// The folder of the profile, and its workspace as it is mounted.
     pub profile: PathBuf,
     pub workspace: PathBuf,
-    /// What keeps the workspace mounted. A file that is being saved holds it, too.
+    /// What keeps the workspace mounted, if anything has to. A file that is being saved holds it, too.
     pub held: Arc<dyn Send + Sync>,
     /// The request's own number, and its name in the log.
     pub request: String,
@@ -138,6 +138,8 @@ pub struct TurnAsked {
     /// What the chat's web tools found so far.
     pub web_state: String,
     pub sites: Value,
+    /// It had begun to change a site when a restart cut it. Whoever asks tells how that ended.
+    pub has_changed_a_site: bool,
     /// Read from the account when the request starts or goes on, never from a file of the request.
     pub is_owner: bool,
     /// What watches videos for it, if anything does.
