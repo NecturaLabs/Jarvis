@@ -655,10 +655,12 @@ mod tests {
     use super::*;
     use crate::home::{Home, asked, names};
 
+    const MINUTE: Duration = Duration::from_secs(60);
+
     fn bound(home: &Home, mut args: Value) -> Write {
         let bound = home.bind(&asked(args.clone())).unwrap().unwrap();
         let bound = serde_json::to_value(bound).unwrap();
-        args["until"] = json!(1e12);
+        args["until"] = json!(Until::after(MINUTE));
         args.as_object_mut()
             .unwrap()
             .extend(bound.as_object().unwrap().clone());
@@ -717,7 +719,7 @@ mod tests {
             shown: name,
             single: true,
             old: Some(state(&found)),
-            until: Until::after(Duration::from_secs(1000)),
+            until: Until::after(MINUTE),
         }
     }
 
@@ -796,7 +798,7 @@ mod tests {
         fs::create_dir(home.at("Jarvis")).unwrap();
 
         let mut target = target(&home, "todo.md");
-        target.until = Until::after(Duration::from_secs_f64(0.05));
+        target.until = Until::after(Duration::from_millis(50));
         let slow = || {
             std::thread::sleep(Duration::from_millis(100));
             Ok(())

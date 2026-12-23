@@ -1311,6 +1311,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A window is no longer closed, and nothing is opened or changed, by `jarvis-tools` for a request that you had stopped just
+  before.
 - After Jarvis has read a page, a web search can no longer carry some private addresses that went through before: a
   Tailscale address, an IPv4 address at the end of a sentence ("open 10.0.0.1."), some IPv6 addresses, and one that a
   word or a colon touches ("ip:fe80::1"). A question about `::` in C++ is no longer refused.
@@ -1319,6 +1321,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   after Jarvis has read a page also an e-mail address, a phone number or a private address.
 - A video download or a shell command that is stopped in its first moments no longer goes on unseen, in Python as well.
   When a stopped command was not seen to end, Jarvis says that something of it may still be running.
+- A Spotify command can no longer take effect minutes after Jarvis said that it may have run, when the program that sends
+  it had been frozen.
 - `jarvisctl uninstall` no longer deletes files of yours in Jarvis's Python environment (`.venv`), such as a model, a
   voice or a script you put there. With one of them in it the whole environment stays, and a note names the file. What
   you put there, or in place of the `jarvisctl` link, while the command waits for your `yes` stays, too.
@@ -1330,11 +1334,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - What the Rust engine sums up of a long request heard in PC audio no longer enters your own conversation.
 - A screenshot of a web page that has moved on to another site is named after the site it shows, not the one that was
   opened.
+- What you ruled out in a request to Jarvis Web ("change nothing", "run no commands") stays ruled out when you add
+  words.
 - A long request in which you write `<heard>` yourself keeps your words as yours when the Rust engine sums it up.
 - Jarvis Web is told again when to read its guides to designing a page, writing code and handling secrets. The Rust
   engine had them, but its instructions no longer named them.
 - A new chat in Jarvis Web whose first message you interrupt is no longer reported as missing for a moment, which
   could send the page back to the start.
+- A name in `files.deny` now also shuts a file whose name stores an accent apart from its letter, as some systems do.
+- Jarvis Web's instructions no longer name `browser_preview` when you have switched it off.
 - A signed-in computer can no longer get an answer almost for free, with the model's real name in it, by asking for a
   stream in a way the server did not count as one. Each field of a model call must now be of its own type. A call that
   the model server never answers counts against the account's limits, too. A line of a streamed answer that the

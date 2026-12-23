@@ -1320,3 +1320,11 @@ def test_continuation_keeps_a_project_resolved_from_an_earlier_turn(tmp_path: Pa
     assert not second.in_project("other.py")
     second.task.update(words="Continue with outside.py.")
     assert second.in_project("outside.py")
+
+
+def test_added_words_end_what_was_granted_and_not_what_was_ruled_out(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    ruled_out = {"no_changes": "yes", "only_project": "yes", "project": "shop"}
+    turn.task.update(ruled_out, scope="CHANGE", site="public", words="Publish it.")
+    turn.event({"event": "steered"}, 1)
+    assert turn.task == ruled_out
