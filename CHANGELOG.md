@@ -267,9 +267,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `pc-audio` and `wake` without a value answer in milliseconds. A Rust program answers them, and Python does everything
   else as before, also when that program is missing or does not run. Ctrl+C now ends `pause`, `resume` and `hush` at once
   when the voice service does not answer, and they wait ten seconds for the whole answer, not for each part of it.
-  Settings that nothing reads any more are named as before, and no longer send every command to Python. The same program
+  Settings that nothing reads any more are named as before, and no longer send every command to Python. A `config.toml`
+  in a form that only TOML 1.1 has is refused as before, for the services cannot read it. The same program
   writes `archive`, and one that is broken off leaves no file. It does `forget --everything`, too, which no longer
-  follows a linked `sandbox` folder to the transcripts there.
+  follows a linked `sandbox` folder to the transcripts there, and deletes nothing when its question cannot be shown.
 - `jarvisctl memory` is answered by the Rust program too, with the same words, exit codes and `--agent` line. When one of
   several memories cannot be forgotten, the audit log now names those that were; before, it named none. When the audit
   log cannot be written, the command says so and ends with 1; before, only the log files told of it.

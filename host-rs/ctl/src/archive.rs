@@ -41,7 +41,7 @@ const LONGEST: u64 = 1 << 28;
 logs::pattern!(RECORDING, r"^(?:utterance|output)-\d+\.wav$");
 logs::pattern!(SESSION, "^[A-Za-z0-9][A-Za-z0-9_-]*$");
 
-type Zip = ZipWriter<StreamWriter<UntilItBreaks>>;
+type Zip = ZipWriter<StreamWriter<UntilItBreaks<File>>>;
 
 /// Writes the archive and says what is in it. `None` for Python.
 pub fn answer(asked: &Asked, for_agent: bool, state: &Path) -> Option<String> {
@@ -87,11 +87,7 @@ pub fn answer(asked: &Asked, for_agent: bool, state: &Path) -> Option<String> {
 
     let counts = [transcripts.len(), user, own];
     let said = said(&destination, counts, for_agent);
-    let written = zip.finish().ok()?.into_inner();
-    if written.broke {
-        return None;
-    }
-    written.out.into_inner().ok()?.sync_all().ok()?;
+    zip.finish().ok()?.into_inner().whole()?.sync_all().ok()?;
     named(&file, &destination)?;
     Some(said)
 }
@@ -139,12 +135,20 @@ fn named(file: &File, destination: &str) -> Option<()> {
 
 /// A way out that takes everything once it broke. The archive writes its end when it is dropped,
 /// and would say on the standard error that it could not.
-struct UntilItBreaks {
-    out: BufWriter<File>,
+struct UntilItBreaks<W: Write> {
+    out: BufWriter<W>,
     broke: bool,
 }
 
-impl Write for UntilItBreaks {
+impl<W: Write> UntilItBreaks<W> {
+    /// What was written to, if it took everything. One that took more after it broke has a hole.
+    fn whole(self) -> Option<W> {
+        let out = self.out.into_inner().ok()?;
+        (!self.broke).then_some(out)
+    }
+}
+
+impl<W: Write> Write for UntilItBreaks<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if self.broke {
             return Ok(bytes.len());
@@ -492,6 +496,35 @@ impl Voice<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A full drive on which something is deleted: it refuses one write and takes the next.
+    #[derive(Default)]
+    struct FullForAMoment(usize);
+
+    impl Write for FullForAMoment {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0 += 1;
+            match self.0 {
+                2 => Err(ErrorKind::StorageFull.into()),
+                _ => Ok(bytes.len()),
+            }
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_archive_with_a_hole_is_never_whole() {
+        let mut out = UntilItBreaks {
+            out: BufWriter::with_capacity(1, FullForAMoment::default()),
+            broke: false,
+        };
+        let written = [(); 4].map(|()| out.write(b"part").is_ok());
+        assert_eq!(written, [true, false, true, true]);
+        assert!(out.whole().is_none());
+    }
 
     #[test]
     fn a_file_that_came_meanwhile_is_left_alone() -> io::Result<()> {

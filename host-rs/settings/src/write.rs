@@ -7,7 +7,7 @@ use crate::{
     Refused, check,
     definition::{DEFINITION, Kind, Node},
     folders::Folders,
-    migrate, parse, parsed, placed,
+    migrate, not_toml, parse, parsed,
 };
 
 /// One change: the way to the key, such as `["audio", "voice"]`, and its new value.
@@ -114,8 +114,8 @@ fn with(text: &str, path: &[&str], value: &Value) -> Result<String, Refused> {
 /// Takes the key at `path` out, with the comment behind it. Every other line stays as it is, the
 /// comments above the key too, which may be about more than this one.
 fn without(text: &str, path: &[&str]) -> Result<String, Refused> {
-    let refused = |error| Refused::of_file(placed(text, &error));
-    let file = toml_edit::Document::parse(text).map_err(refused)?;
+    let file = toml_edit::Document::parse(text);
+    let file = file.map_err(|error| not_toml(text, &error))?;
     let Some((key, sections)) = path.split_last() else {
         return Ok(text.to_owned());
     };

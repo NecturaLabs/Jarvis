@@ -4845,7 +4845,10 @@ def test_forget_lists_what_it_deletes_and_deletes_it_once_the_phrase_is_typed(
     assert main(["forget", "--everything"]) == 0
 
     out = capsys.readouterr().out
-    assert asked == ['Type "forget everything" to go on: ']
+    assert len(asked) == 1
+    question, deleted = out.split('Type "forget everything" to go on: ')
+    assert "  - the conversation, shared by voice and chat" in question
+    assert "ok   deleted" in deleted
     assert "the conversation, shared by voice and chat" in out
     assert "notes, reminders and the style you asked for" in out
     assert "the audit log" not in out  # nothing of it is kept, so nothing is listed
@@ -4958,7 +4961,7 @@ def test_forget_deletes_nothing_when_a_request_began_at_the_question(
 
     with contextlib.ExitStack() as request:
 
-        def typed(_question: str) -> str:
+        def typed(_question: str = "") -> str:
             request.enter_context(modes.Answering())
             return "forget everything"
 
