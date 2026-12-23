@@ -1,0 +1,320 @@
+//! `jarvisctl update`: says what a newer Jarvis brings, and installs it with `--apply`.
+
+use rustix::fs::{FlockOperation, flock};
+use serde_json::{Map, Value};
+use std::path::Path;
+
+use crate::{
+    apply::Apply,
+    builds::Wanted,
+    checkout::{Checkout, root, start_of},
+    contract::of_updates,
+    files, mode, newer,
+    place::Place,
+    ran::Ran,
+    steps::{Steps, Trouble, failed, uv},
+    strata::{Mode, Role, Strata},
+    strataupdate::Installed,
+    timer,
+    units::UPDATE_TIMER,
+};
+
+/// The exit code of an update that waits: another is made, or a request is answered.
+pub const BUSY: i32 = 75;
+/// The exit code of an update that the user stopped.
+pub const INTERRUPTED: i32 = 130;
+
+/// What `jarvisctl update` was asked for.
+#[derive(Clone, Debug, Default)]
+pub struct Asked {
+    pub apply: bool,
+    /// Turns the daily update on or off, and does nothing else.
+    pub auto: Option<bool>,
+    /// Whether the timer asks, and not the user.
+    pub by_timer: bool,
+    /// The `uv` that the timer's job names. Its own `PATH` may lack it.
+    pub uv: Option<String>,
+}
+
+impl Asked {
+    /// The `uv` of the timer's job, for an update that it makes.
+    fn job_uv(&self) -> Option<&str> {
+        self.uv.as_deref().filter(|_| self.by_timer)
+    }
+}
+
+/// Runs the command and returns its exit code.
+pub fn run(steps: &mut Steps<'_>, asked: &Asked) -> i32 {
+    match alone(steps.place).and_then(|_held| command(steps, asked)) {
+        Ok(code) => code,
+        Err(Trouble::Busy(why)) => {
+            if !steps.quiet {
+                steps.talk.warn(&why);
+            }
+            steps.note("update", &[("result", "busy")]);
+            BUSY
+        }
+        Err(Trouble::Failed(why)) => {
+            steps.talk.warn(&why);
+            steps.note("update", &[("result", "refused")]);
+            1
+        }
+        Err(Trouble::NotRunning(why)) => {
+            steps.talk.warn(&why);
+            steps.note("update", &[("result", "not running"), ("error", &why)]);
+            1
+        }
+        Err(Trouble::Stopped) => {
+            steps.talk.warn(&of_updates("stopped", &[]));
+            steps.note("update", &[("result", "stopped")]);
+            INTERRUPTED
+        }
+    }
+}
+
+/// Keeps every other update out.
+fn alone(place: &Place) -> Result<std::fs::File, Trouble> {
+    jarvis_system::folder::make(Path::new(&place.state))?;
+    let file = files::lock_file(&format!("{}/update.lock", place.state))?;
+    match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(file),
+        Err(rustix::io::Errno::WOULDBLOCK) => Err(Trouble::Busy(of_updates("another_update", &[]))),
+        Err(why) => Err(Trouble::Failed(why.to_string())),
+    }
+}
+
+fn command(steps: &mut Steps<'_>, asked: &Asked) -> Result<i32, Trouble> {
+    let settings = steps.place.settings()?.values;
+    let of_update = |name: &str| settings.get("update").and_then(|update| update.get(name));
+    if let Some(on) = asked.auto {
+        timer::set(steps, &settings, on)?;
+        let what = if on { "on" } else { "off" };
+        steps.note("update", &[("result", &format!("auto {what}"))]);
+        steps.say(&of_updates("auto_set", &[("what", what)]));
+        return Ok(0);
+    }
+    if asked.by_timer && of_update("auto") != Some(&true.into()) {
+        steps.note("update", &[("result", "auto disabled")]);
+        return Ok(0);
+    }
+    if asked.apply {
+        timer::renew(steps, &settings, asked.job_uv())?;
+    }
+    let mut ran = Ran::default();
+    let made = both(steps, asked, &settings, &mut ran);
+    let why = made.as_ref().err().map(ToString::to_string);
+    let stopped = steps.ways.stopped();
+    // Whatever ended the update, what it stopped is not left off.
+    steps.undisturbed(|steps| ran.bring_back(steps, why.as_deref()))?;
+    // A stop that came while the last try was made. An undo has told of an earlier one.
+    if steps.ways.stopped() && (!stopped || matches!(made, Ok(0))) {
+        return Err(Trouble::Stopped);
+    }
+    let code = made?;
+    if asked.apply && code == 0 {
+        // Also with nothing to fetch, for the user may have pulled by hand.
+        let root = root(steps.place)?;
+        return Ok(programs(steps, &root));
+    }
+    Ok(code)
+}
+
+/// Updates Strata and then Jarvis, or says what an update would bring.
+fn both(
+    steps: &mut Steps<'_>,
+    asked: &Asked,
+    settings: &Map<String, Value>,
+    ran: &mut Ran,
+) -> Result<i32, Trouble> {
+    match asked.apply {
+        true => newer::bring(steps, settings, ran)?,
+        false if !steps.quiet => newer::show(steps, settings),
+        false => {}
+    }
+    let update = settings.get("update");
+    let branch = update.and_then(|update| update.get("branch")?.as_str());
+    let far = Strata::of(settings, Mode::Normal).mode == Role::Remote;
+    jarvis(steps, asked, branch.unwrap_or_default(), far, ran)
+}
+
+/// Updates Jarvis itself, or says what an update would bring.
+fn jarvis(
+    steps: &mut Steps<'_>,
+    asked: &Asked,
+    branch: &str,
+    far: bool,
+    ran: &mut Ran,
+) -> Result<i32, Trouble> {
+    let checkout = Checkout::installed(steps, branch)?;
+    let before = checkout.clean_head(steps)?;
+    let target = checkout.fetch(steps)?;
+    checkout.forward(steps, &before, &target)?;
+    if before == target {
+        steps.say(&of_updates("up_to_date", &[("commit", start_of(&before))]));
+        steps.note("update", &[("result", "up to date"), ("before", &before)]);
+        return Ok(0);
+    }
+    if !steps.quiet {
+        checkout.describe(steps, &before, &target)?;
+    }
+    if !asked.apply {
+        let about = [
+            ("result", "available"),
+            ("before", &before),
+            ("target", &target),
+        ];
+        steps.note("update", &about);
+        return Ok(0);
+    }
+    // The services still run while the new version's programs are fetched or built.
+    let wanted = Wanted::new(steps.place).obtain(&checkout.root, &target, steps);
+    let programs = wanted.map_err(|why| {
+        if steps.ways.stopped() {
+            return Trouble::Stopped;
+        }
+        let why = why.to_string();
+        let about = [("result", "missing"), ("target", &target), ("error", &why)];
+        steps.note("host-programs", &about);
+        failed("not_updated", &[("why", &why)])
+    })?;
+    let uv = match asked.job_uv() {
+        Some(named) => named.to_owned(),
+        None => uv(steps.place)?,
+    };
+    apply(
+        steps,
+        &checkout,
+        (&before, &target),
+        uv,
+        far,
+        programs.as_deref(),
+        ran,
+    )
+}
+
+/// Installs the new version while no request is answered, and goes back if that fails.
+fn apply(
+    steps: &mut Steps<'_>,
+    checkout: &Checkout,
+    (before, target): (&str, &str),
+    uv: String,
+    far: bool,
+    programs: Option<&str>,
+    ran: &mut Ran,
+) -> Result<i32, Trouble> {
+    let _quiet = mode::quiet(steps.place)?;
+    if Checkout::installed(steps, &checkout.branch)? != *checkout
+        || checkout.clean_head(steps)? != before
+    {
+        return Err(failed("checkout_changed", &[]));
+    }
+    let mut update = Apply::new(steps, checkout, (before, target), uv, far, programs, ran)?;
+    let commits = [("before", before), ("target", target)];
+    let of = |result| [&[("result", result)], &commits[..]].concat();
+    let Err(why) = update.make(steps) else {
+        let about = [("before", start_of(before)), ("target", start_of(target))];
+        steps.talk.say(&of_updates("updated", &about));
+        steps.note("update", &of("applied"));
+        return Ok(0);
+    };
+    let about = [("why", &*why.to_string())];
+    steps.talk.warn(&of_updates("update_failed", &about));
+    // A stop that was undone is no failure of the timer's job.
+    let mut code = match why {
+        Trouble::Stopped => INTERRUPTED,
+        _ => 1,
+    };
+    match steps.undisturbed(|steps| update.undo(steps)) {
+        Ok(()) => {
+            let about = [("commit", start_of(before))];
+            steps.talk.warn(&of_updates("restored", &about));
+            steps.note("update", &of("rolled back"));
+        }
+        Err(why) => {
+            code = 1;
+            let missing = steps.undisturbed(|steps| ran.missing(steps, &checkout.root));
+            ran.owe_nothing(); // said here, and not tried once more
+            let why = missing.map_or_else(|| why.to_string(), |off| format!("{off}; {why}"));
+            let about = [("why", &*why), ("before", before)];
+            steps.talk.warn(&of_updates("not_restored", &about));
+            let mut about = of("rollback failed");
+            about.push(("error", &why));
+            steps.note("update", &about);
+        }
+    }
+    Ok(code)
+}
+
+/// Has the updated Jarvis see that its Rust programs are there, and returns the exit code.
+///
+/// Only its own code knows for sure what it needs. The services run by now and nothing is undone:
+/// the next update tries again.
+fn programs(steps: &mut Steps<'_>, root: &Path) -> i32 {
+    match steps.programs(root) {
+        Ok(there) => i32::from(!there), // it said why
+        Err(why) => {
+            steps.no_programs(&why.to_string());
+            1
+        }
+    }
+}
+
+/// The newest event of a kind in the audit log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Last {
+    pub result: String,
+    pub at: String,
+}
+
+/// The lines of `jarvisctl doctor` about updates. Nothing is fetched for Jarvis: they go by the last
+/// time that was done. Strata is asked for its feed.
+///
+/// `jarvis` and `strata` are the last updates of each in the audit log.
+///
+/// # Errors
+///
+/// The settings cannot be read.
+pub fn notes(
+    steps: &mut Steps<'_>,
+    jarvis: Option<&Last>,
+    strata: Option<&Last>,
+) -> Result<Vec<String>, Trouble> {
+    let settings = steps.place.settings()?.values;
+    let of_update = |name: &str| settings.get("update").and_then(|update| update.get(name));
+    let branch = of_update("branch").and_then(|branch| branch.as_str());
+    let newer = match known(steps, branch.unwrap_or_default()) {
+        Ok(None) => of_updates("is_current", &[]),
+        Ok(Some(commit)) => of_updates("is_newer", &[("commit", start_of(&commit))]),
+        Err(why) => of_updates("is_unknown", &[("why", &why.to_string())]),
+    };
+    let timer = format!("{}/{UPDATE_TIMER}", steps.place.unit_folder());
+    let auto = match of_update("auto") == Some(&true.into()) {
+        false => "off".to_owned(),
+        true if Path::new(&timer).is_file() => "on".to_owned(),
+        true => of_updates("no_timer", &[]),
+    };
+    let last = match jarvis {
+        None => of_updates("no_result", &[]),
+        Some(Last { result, at }) => of_updates("last_result", &[("result", result), ("at", at)]),
+    };
+    let mut lines = vec![
+        of_updates("note_available", &[("what", &newer)]),
+        of_updates("note_auto", &[("what", &auto)]),
+        of_updates("note_last", &[("what", &last)]),
+    ];
+    let here = Strata::of(&settings, Mode::Normal);
+    let last = strata.map(|last| &*last.result).unwrap_or_default();
+    let here = Installed::here(&here, steps.place, &mut *steps.ways);
+    lines.extend(here.map(|mut here| here.note(last)));
+    Ok(lines)
+}
+
+/// The newest commit that Git has of the remote, or `None` when the checkout is there.
+fn known(steps: &mut Steps<'_>, branch: &str) -> Result<Option<String>, Trouble> {
+    let checkout = Checkout::installed(steps, branch)?;
+    let before = checkout.head(steps)?;
+    let reference = checkout.remote_ref();
+    let known = steps.read_git(&checkout.root, &["rev-parse", "--verify", &reference])?;
+    checkout.forward(steps, &before, &known)?;
+    Ok((before != known).then_some(known))
+}

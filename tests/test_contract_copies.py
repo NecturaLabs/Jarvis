@@ -53,7 +53,6 @@ OWN_NUMBERS = {
     "cloning/voice.py:_MIN_EQ_SAMPLES": "the shortest sound worth an equalizer",
     "packages/jarvis/src/jarvis/agent/constants.py:PART_SECONDS": "the time a part of a song earns",
     "pc/hearing.py:MAX_LISTEN_S": "how long the PC's sound is recorded",
-    "plugins.py:MAX_DIR_NAME": "a plugin's folder",
     "rvc_worker.py:WARM_UP_RATE": "runs in the voice converter's own Python, without this package",
     "update.py:WAIT_S": "the wait for a service",
     "voice/constants.py:BARGE_SPEECH_S": "speech that counts as an interruption",

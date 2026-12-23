@@ -93,6 +93,18 @@ the model gets them too, because `jarvisctl` is to become one of them.
   publish, as they can change Jarvis itself (ADR 0019).
 - Unmeasured until the first publication: how long a push waits for its build, and the publishing step itself.
 
+## Amended 2026-12-23: each build has the SHA-256 of its programs
+
+Until now a program counted as whole when it said what it was built from, so a byte that went wrong later on the drive went
+unnoticed. Now each build has a `SHA256SUMS` beside its programs, in the form `sha256sum` writes. It is written after the
+programs and before the folder gets its name, and the published archive holds the same file. `jarvisctl update --apply` compares
+the programs with it, also when there is no newer version, and gets the same build again if one byte is wrong. A build from
+before this has no such file: it counts as whole, and the next `update --apply` writes the file. What Cargo builds in the
+checkout has none.
+
+The file finds damage. It does not stop somebody who can write to the folder: the attestation says where a download came
+from, before it is unpacked.
+
 ## Related
 
 - [ADR 0070](0070-the-web-server-moves-to-rust.md): the digest of the sources

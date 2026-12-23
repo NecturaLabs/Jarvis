@@ -1,0 +1,109 @@
+//! The guides Jarvis shows the model: instructions for a kind of task, read when one needs them.
+//!
+//! There are four kinds and no other: Jarvis's own, the user's in Jarvis's settings folder, those of the
+//! plugins the user enabled, and Omarchy's. Nothing of a coding agent's setup is ever looked at. Python
+//! says where the folders are and keeps what was read when it started. So the list in the prompt and the
+//! texts are of one time, and nothing of them stays here between two calls.
+
+mod facts;
+mod front;
+mod json;
+mod market;
+mod omarchy;
+mod opened;
+mod own;
+mod parts;
+mod plugins;
+mod prompt;
+mod read;
+mod shipped;
+mod text;
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+
+/// Whose words a guide holds.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    Shipped,
+    /// The user's own, trusted as their settings are.
+    Own,
+    /// Outside text.
+    Plugin,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct Guide {
+    name: String,
+    /// Its line in the prompt.
+    description: String,
+    body: String,
+    kind: Kind,
+    /// The tools it needs. A channel that lacks one does not list it.
+    requires: Vec<String>,
+}
+
+/// Where the guides lie, besides those in this program.
+#[derive(Deserialize)]
+struct Places {
+    /// The folder of the user's own guides.
+    own: PathBuf,
+    /// The folder that plugins are downloaded to, and which of them count.
+    plugins: PathBuf,
+    settings: plugins::Settings,
+    omarchy: omarchy::Place,
+}
+
+pub fn knows(name: &str) -> bool {
+    ["list_guides", "guides_prompt", "read_skill", "os_skill"].contains(&name)
+}
+
+/// Does one call, and nothing when Python must. It waits for the disk.
+pub fn call(name: &str, args: Value, setting: Value) -> Option<Value> {
+    match name {
+        "list_guides" => Some(json!({"done": list(&from(setting)?)})),
+        "guides_prompt" => Some(json!({"done": prompt::section(&from(args)?)})),
+        "read_skill" => answer(read::read(&from(args)?, &from(setting)?)),
+        "os_skill" => answer(omarchy::read(&from(args)?, &from(setting)?)),
+        _ => None,
+    }
+}
+
+/// Every guide there is, for a desktop and for the web, which has none but Jarvis's own.
+fn list(places: &Places) -> Value {
+    let (own, left_out) = own::read(&places.own);
+    let plugins = plugins::load(&places.settings, &places.plugins);
+    let mut desktop = shipped::desktop();
+    desktop.extend(own);
+    let first = desktop.len();
+    for guide in &plugins.listed {
+        if desktop[..first]
+            .iter()
+            .all(|taken| taken.name != guide.name)
+        {
+            desktop.push(guide.clone());
+        }
+    }
+    json!({
+        "desktop": desktop,
+        "web": shipped::web(),
+        "left_out": left_out,
+        "plugins": plugins,
+        "omarchy": omarchy::installed(&places.omarchy),
+    })
+}
+
+/// What was read, or why not in words for the model.
+fn answer(read: Result<Value, String>) -> Option<Value> {
+    Some(match read {
+        Ok(read) => json!({"done": read}),
+        Err(why) => json!({"failed": {"kind": "operation", "text": why}}),
+    })
+}
+
+fn from<T: DeserializeOwned>(value: Value) -> Option<T> {
+    serde_json::from_value(value).ok()
+}
