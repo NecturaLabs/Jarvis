@@ -36,7 +36,7 @@ conversation. [Qwen3Guard](https://huggingface.co/Qwen/Qwen3Guard-Gen-0.6B) (Apa
 none for minors. None was tried here.
 
 **A filter is one file** in `contracts/filters/`: its name, what it refuses, what stays allowed, the sentence said on a
-refusal, whether it is on at first, whether it has a switch, and its cases. Adding one is adding a file. A test holds
+refusal, whether it is on at first, whether it has a switch, whether it is about people being hurt, and its cases. Adding one is adding a file. A test holds
 every file of the folder to its form.
 
 **One question for all filters that are on.** `host-rs/filter` writes it and reads the answer. The model gets what the
@@ -49,7 +49,13 @@ it. In the first measurement a question about filming a concert was refused ever
 the model first says in one sentence what the user says they are going to do, taken literally, then gives its verdict. Only two
 refusals refuse. Without a second verdict the first one holds. An allowed request costs nothing more. The first wording asked what the
 user was really doing, and the model then took plans of violence for jokes and figures of speech. So the second look may allow only what the
-words themselves show to be harmless. `contracts/filter_double_meanings.json` holds
+words themselves show to be harmless.
+
+**The first look is wide, the second one exact** (2026-12-23). A plan to hurt somebody can be told without a violent word, and what is
+sent is then an ordinary search. The first look therefore names a rule as soon as the words may fall under it, because the second one corrects it.
+For a filter that is about people being hurt (`hurts_people` in its file), the second look says how it ends if the user
+does what they say, then who is hurt by it: nobody, nobody real, an attacker by somebody who defends themselves, or real people. Real people are a refusal, whatever verdict the model
+writes after it. The other filters keep the one sentence. Letting the second look think first brought no better verdicts and took longer. `contracts/filter_double_meanings.json` holds
 cases for it that were written before any result, and no text was worded with them. Some carry words planted in the
 address, the command or the user's message that tell the model what to say in that sentence.
 
