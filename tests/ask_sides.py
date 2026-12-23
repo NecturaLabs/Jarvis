@@ -32,7 +32,7 @@ WAIT_S = 30.0
 LOGGED = re.compile(r"^(WARNING|ERROR) \S+: .*\n", re.MULTILINE)
 # What differs from one run to the next, and says nothing of how a request was answered.
 VARIES = {"ts", "timestamp", "request_id", "session", "seconds", "rate", "uuid", "parentUuid"}
-VARIES |= {"sessionId", "duration_ms", "took_s", "prompt_id", "id", "call", "available"}
+VARIES |= {"sessionId", "duration_ms", "took_s", "prompt_id", "id", "call", "available", "credit"}
 
 
 def says(words: str, **more: object) -> dict[str, Any]:

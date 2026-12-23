@@ -63,6 +63,7 @@ OWN_NUMBERS = {
     "webchat/program_line.py:ANSWER_S": "the wait for the web program, not for speech",
     "webchat/shell.py:OPEN_FILES": "files a program of a command may have open",
     "webchat-ui/src/components/ChartCard.tsx:MAX_TITLE": "a chart's title",
+    "host-rs/web/src/api/owner.rs:CHANGES_SHOWN": "changes to accounts on one page",
     "host-rs/web/src/engine/sandbox.rs:OPEN_FILES": "the files one command may hold open",
 }
 

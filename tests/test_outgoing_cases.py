@@ -1,7 +1,7 @@
 """What a look-up may carry off this PC: the shared cases, for Python's check.
 
 `contracts/cases/outgoing.json` holds them. A case with `place` is about the place of `time_now` and
-`weather`, any other about a search.
+`weather`, any other about a search. `withheld.json` says what the audit log keeps of an address.
 """
 
 import itertools
@@ -12,9 +12,10 @@ from typing import Any
 import pytest
 
 from jarvis.operations import OperationRefusedError, request_scope
-from jarvis_host.web.outgoing import check_place, refusal
+from jarvis_host.web.outgoing import check_place, hides, masked, refusal
 
 CASES = json.loads(Path("contracts/cases/outgoing.json").read_text(encoding="utf-8"))
+WITHHELD = json.loads(Path("contracts/cases/withheld.json").read_text(encoding="utf-8"))
 WHY = {
     "": "",
     "secret": "it holds what looks like a key, a token, a password or a card number",
@@ -45,3 +46,10 @@ def test_a_look_up_leaves_as_the_shared_cases_say(case: dict[str, Any]) -> None:
                 check_place(asked)
         else:
             check_place(asked)
+
+
+@pytest.mark.parametrize("case", WITHHELD, ids=itertools.count())
+def test_the_audit_log_keeps_what_the_shared_cases_say(case: dict[str, Any]) -> None:
+    text = "".join(case["text"])
+    assert hides(text, whole=case.get("address", False)) == case["hidden"]
+    assert masked(text) == case.get("kept", text)

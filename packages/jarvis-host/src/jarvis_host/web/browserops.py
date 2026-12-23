@@ -13,9 +13,10 @@ import re
 import unicodedata
 from dataclasses import replace
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
 
+from jarvis import contract
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -48,12 +49,19 @@ if TYPE_CHECKING:
 
 # Every operation's name, known to `boundaries.classes` even where the browser is not offered.
 NAMES = frozenset({"browser_open", "browser_preview", "browser_act", "browser_screenshot"})
-ELEMENT_SHARE = 3  # at most a third of a result lists elements; the rest is the page's text
-HIDDEN = "[password]"  # stands wherever one that was typed would show
-_SHORT = 4  # characters: a shorter password is hidden only where it stands alone
-_MOST_BOUND = 8  # calls bound and not run yet, the newest
-_SAID_NAME = 60  # characters of an element's name in a question
-_SAID_ADDRESS = 80  # characters of where a link goes, in a question
+_ALIKE: Final[dict[str, Any]] = contract.WEB["browser"]
+_SAID: Final[dict[str, str]] = contract.WEB["said"]["browser"]
+_DOES: Final[dict[str, str]] = contract.WEB["said"]["browser_does"]
+ELEMENT_SHARE: Final[int] = _ALIKE[
+    "element_share"
+]  # at most a third of a result lists elements; the rest is the page's text
+HIDDEN: Final[str] = _ALIKE["hidden"]  # stands wherever one that was typed would show
+_SHORT: Final[int] = _ALIKE[
+    "short_password"
+]  # characters: a shorter password is hidden only where it stands alone
+_MOST_BOUND: Final[int] = _ALIKE["bound"]  # calls bound and not run yet, the newest
+_SAID_NAME: Final[int] = _ALIKE["said_name"]  # characters of an element's name in a question
+_SAID_ADDRESS: Final[int] = _ALIKE["said_address"]  # characters of where a link goes, in a question
 
 
 def _written(password: str) -> str:
@@ -93,8 +101,7 @@ def _ref(value: object) -> str:
     """
     ref = str(value).strip().lstrip("@[").rstrip("]").lower()
     if not (ref.startswith("e") and ref[1:].isdigit()):
-        msg = "an element is named by its ref from the page, like e12"
-        raise OperationError(msg)
+        raise OperationError(_SAID["no_ref"])
     return ref
 
 
@@ -145,9 +152,9 @@ def _where(args: dict[str, Any]) -> str:
     )
     name = " ".join(name.split())[:_SAID_NAME]
     role = str(args.get("role", "element"))
-    host = urlsplit(str(args.get("page", ""))).hostname or "the page"
+    host = urlsplit(str(args.get("page", ""))).hostname or _DOES["the_page"]
     label = f' "{name}"' if name else ""
-    return f"the {role}{label} on {host}"
+    return _DOES["where"].format(role=role, name=label, host=host)
 
 
 def _goes_to(args: dict[str, Any]) -> str:
@@ -156,12 +163,12 @@ def _goes_to(args: dict[str, Any]) -> str:
         return ""
     parts = urlsplit(str(args["goes_to"]))
     if parts.scheme not in {"http", "https"} or not parts.hostname:
-        return ", which goes to no web address"
+        return _DOES["goes_nowhere"]
     path = parts.path if parts.path != "/" else ""
     if parts.query:
         path += f"?{parts.query}"
     shown_path = " ".join(path.split())[: max(0, _SAID_ADDRESS - len(parts.hostname))]
-    return f", which goes to {parts.hostname}{shown_path}"
+    return _DOES["goes"].format(to=f"{parts.hostname}{shown_path}")
 
 
 def act_summary(args: dict[str, Any]) -> str:
@@ -172,12 +179,12 @@ def act_summary(args: dict[str, Any]) -> str:
     if args.get("action", "element") != "element":
         return f"preview {args['action']}"
     if args.get("text") and BOUND not in args:
-        return "type into the page"  # nobody asked it yet whether that is a password
+        return _DOES["types"]  # nobody asked it yet whether that is a password
     words = " ".join(str(args.get("text", "")).split())
     if not words:
-        return f"click {_where(args)}{_goes_to(args)}"
-    then = " and press Enter" if args.get("submit", True) else ""
-    return f'type "{words}" into {_where(args)}{then}'
+        return _DOES["clicks"].format(where=_where(args), goes=_goes_to(args))
+    then = _DOES["enters"] if args.get("submit", True) else ""
+    return _DOES["writes"].format(words=words, where=_where(args)) + then
 
 
 class BrowserOps:
@@ -277,7 +284,8 @@ class BrowserOps:
             named = (element.name for element in view.elements)
             self._addresses.shown(view.url, view.text, *named, preview=self._in_preview())
         address, view = self._hidden(view.url), self._without_passwords(view)
-        head = f"Page {view.title} ({view.host}): {address}" if view.title else f"Page {address}"
+        titled = _SAID["titled"].format(title=view.title, host=view.host, address=address)
+        head = titled if view.title else _SAID["page"].format(address=address)
         elements = view.elements
         if self._act_preview_only and self._preview is not None:
             self._generation += 1
@@ -290,21 +298,18 @@ class BrowserOps:
         lines = [head]
         notes: list[str] = []
         if len(parts) > 1:
-            lines.append(f"Text, part {number} of {len(parts)}:")
+            lines.append(_SAID["part"].format(number=number, count=len(parts)))
             if number < len(parts):
-                notes.append(f"Read on with browser_open and part {number + 1}.")
+                notes.append(_SAID["more"].format(number=number + 1))
         if view.withheld:
-            lines.append("(Nothing of this page is shown.)")
-            notes.append(
-                "The page is too big to check for hidden text, so none of it is shown. Use "
-                "another page, or web_read."
-            )
+            lines.append(_SAID["withheld"])
+            notes.append(_SAID["too_big"])
         else:
-            lines.append(parts[number - 1] or "(no text)")
+            lines.append(parts[number - 1] or _SAID["no_text"])
         if view.elements:
             total = len(view.elements)
-            more = f", the first {count} of {total}" if count < total else ""
-            lines.extend((f"Elements{more}:", listed))
+            some = _SAID["elements_some"].format(count=count, total=total)
+            lines.extend((some if count < total else _SAID["elements"], listed))
         if self._act_preview_only and self._preview_origin:
             lines = [line.replace(self._preview_origin, "[preview]") for line in lines]
         return Result(cut_inert("\n".join(lines), self._room), Origin.WEB, note=" ".join(notes))
@@ -357,13 +362,11 @@ class BrowserOps:
         link = str(args.get("link", "")).strip()
         part = int(args.get("part", 1))
         if url and link:
-            msg = "give a url or a link from the page, not both"
-            raise OperationError(msg)
+            raise OperationError(_SAID["both"])
         if not url and not link:
             view = self._browser.view
             if view is None:
-                msg = "no page is open in the browser, so there is nothing to read on. Give a url."
-                raise OperationError(msg)
+                raise OperationError(_SAID["nothing_on"])
             return self._page(view, part)
         own = bool(url and self._preview_origin) and _origin(url) == self._preview_origin
         if own and self._preview is not None:
@@ -371,7 +374,7 @@ class BrowserOps:
             try:
                 return self._page(self._preview.open(url), part)
             except BrowserError as exc:
-                raise OperationError(f"the page could not be opened: {exc}") from exc
+                raise OperationError(_SAID["unopened"].format(why=exc)) from exc
         if url:
             url = self._admit(url)
             self._end_preview()  # a web address is the web session's, never the preview's
@@ -379,7 +382,7 @@ class BrowserOps:
             address = self._link_address(link) if link else url
             return self._page(self._reached(address, link=bool(link)), part, address)
         except BrowserError as exc:
-            raise OperationError(f"the page could not be opened: {exc}") from exc
+            raise OperationError(_SAID["unopened"].format(why=exc)) from exc
 
     def preview(self, args: dict[str, Any]) -> Result:
         """Open the owner's own build (a folder, or a page in it) in a preview session.
@@ -405,7 +408,7 @@ class BrowserOps:
             result = self._observed(page, {}, "") if session.preview_build is not None else page
         except BrowserError as exc:
             self._end_preview()
-            raise OperationError(f"the preview could not be opened: {exc}") from exc
+            raise OperationError(_SAID["unpreviewed"].format(why=exc)) from exc
         if not result.ok:
             self._end_preview()
         return result
@@ -438,15 +441,14 @@ class BrowserOps:
             msg = "pictures can only be shown in the chat window"
             raise OperationError(msg)
         if view is None:
-            msg = "no page is open in the browser. Open one first."
-            raise OperationError(msg)
+            raise OperationError(_SAID["nothing_open"])
         if self._check_page and self._preview is None:
             self._check_page(view, view.url)
         part = int(args.get("part", 1))
         try:
             shot = self._browser.screenshot(part)
         except BrowserError as exc:
-            raise OperationError(f"the picture could not be taken: {exc}") from exc
+            raise OperationError(_SAID["untaken"].format(why=exc)) from exc
         for address in shot.urls:
             self._shows(address)
         data, host = shot.data, urlsplit(shot.urls[-1]).hostname or ""
@@ -460,21 +462,21 @@ class BrowserOps:
             )
             # The model checks what it built. Its name is Jarvis's own: a page's title is the
             # page's words, and the picture's name reaches the model outside any data wrapper.
-            look = prepare(data, f"screen {part}")
+            look = prepare(data, _SAID["look"].format(number=part))
         except PictureError as exc:
-            raise OperationError(f"the picture could not be shown: {exc}") from exc
+            raise OperationError(_SAID["unshown"].format(why=exc)) from exc
         except OSError as exc:
-            msg = f"the picture could not be kept to show: {exc.strerror or type(exc).__name__}"
-            raise OperationError(msg) from exc
+            why = exc.strerror or type(exc).__name__
+            raise OperationError(_SAID["unkept"].format(why=why)) from exc
         if path is None:
             return Result(f"Private preview capture {part}.", Origin.WEB, look=look)
         return Result(
-            f"Screen {part} of {host}.",
+            _SAID["screen"].format(number=part, host=host),
             Origin.WEB,
             picture=str(path),
-            caption=f"{shot.title or host} · {host}",
+            caption=_SAID["caption"].format(title=shot.title or host, host=host),
             look=look,
-            note="That picture is now shown to the owner in the chat.",
+            note=_SAID["shown"],
         )
 
     # --- acting -----------------------------------------------------------------------------
@@ -511,20 +513,16 @@ class BrowserOps:
         ref = self._native(args.get("element", ""))
         element = view.element(ref) if view is not None else None
         if view is None or element is None:
-            msg = "the page shows no such element now. Open the page again."
-            raise OperationError(msg)
+            raise OperationError(_SAID["no_element"])
         if len(view.host) > _SAID_ADDRESS:
-            msg = "the page's host is too long to name"
-            raise OperationError(msg)
+            raise OperationError(_SAID["long_host"])
         words = str(args.get("text", "")).strip()
         typing = bool(words)
         if any(placeholder in words for placeholder in (TYPED, HIDDEN)):
-            msg = "that only stands where typed words were left out. Give the words themselves"
-            raise OperationError(msg)
+            raise OperationError(_SAID["placeholder"])
         if typing and element.role not in TYPABLE:
             # Not the element's name: that is the page's words, and this message is Jarvis's own.
-            msg = f"element {ref} takes no typing. Pick a text box."
-            raise OperationError(msg)
+            raise OperationError(_SAID["no_typing"].format(ref=ref))
         password = typing and self._takes_password(ref, words)
         if typing:
             typed(words, password=password or self._hidden(words) != words)
@@ -539,10 +537,9 @@ class BrowserOps:
             try:
                 destination = self._browser.href(ref)
             except BrowserError as exc:
-                raise OperationError(f"the link could not be read: {exc}") from exc
+                raise OperationError(_SAID["unread_link"].format(why=exc)) from exc
             if len(urlsplit(destination).hostname or "") > _SAID_ADDRESS:
-                msg = "the link's destination host is too long to name"
-                raise OperationError(msg)
+                raise OperationError(_SAID["long_link"])
             bound["goes_to"] = destination
         return self._shown_bound(bound, password=password)
 
@@ -562,20 +559,15 @@ class BrowserOps:
         try:
             kind = self._browser.input_type(ref)
         except BrowserError as exc:
-            raise OperationError(f"the field could not be read: {exc}") from exc
+            raise OperationError(_SAID["unread_field"].format(why=exc)) from exc
         if kind in UNTYPABLE:
-            msg = "typing into a hidden or file field is not allowed"
-            raise OperationRefusedError(msg)
+            raise OperationRefusedError(_SAID["no_field"])
         if kind != UNSEEN:
             return False
         typed(words, password=True)
         said = self._addresses is not None and self._addresses.says(words)
         if not self._in_preview() and not said:
-            msg = (
-                "outside a preview, a password is typed only when the owner wrote it, exactly so, "
-                "in this conversation"
-            )
-            raise OperationRefusedError(msg)
+            raise OperationRefusedError(_SAID["not_the_owners"])
         self._typed.add(words)
         self._passwords = re.compile(
             "|".join(map(_written, sorted(self._typed, key=len, reverse=True))), re.IGNORECASE
@@ -626,8 +618,7 @@ class BrowserOps:
             raise OperationError(msg)
         hidden = self._bound.pop(args["hidden"], None) if "hidden" in args else {}
         if hidden is None:
-            msg = "the page was closed since; open it again"
-            raise OperationError(msg)
+            raise OperationError(_SAID["closed"])
         password = args.get("text") == HIDDEN and "text" in hidden
         args = {**args, **hidden}
         page, words = str(args["page"]), str(args.get("text", "")).strip()
@@ -636,9 +627,9 @@ class BrowserOps:
             view = self._apply(args, page, words, password=password)
             result = self._page(view)
         except UncertainActionError as exc:
-            raise UncertainOutcomeError(f"Not known whether that happened: {exc}.") from exc
+            raise UncertainOutcomeError(_SAID["uncertain"].format(why=exc)) from exc
         except BrowserError as exc:
-            raise OperationError(f"that could not be done on the page: {exc}") from exc
+            raise OperationError(_SAID["undone"].format(why=exc)) from exc
         if not self._act_preview_only or self._browser.preview_build is None:
             return result
         try:

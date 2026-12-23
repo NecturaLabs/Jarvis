@@ -21,6 +21,7 @@
     "host-rs/operations",
     "host-rs/pictures",
     "host-rs/program",
+    "host-rs/reader",
     "host-rs/records",
     "host-rs/reports",
     "host-rs/schedule",

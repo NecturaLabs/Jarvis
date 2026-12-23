@@ -1,0 +1,355 @@
+//! Videos that the model watches (`media/watch.py`, `media/rustmedia.py`). The toolbox downloads one and
+//! takes it apart in sandboxes. Its speech becomes text in the speech service, and its frames become
+//! pictures here.
+
+use std::{
+    any::Any,
+    os::unix::fs::FileExt as _,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+
+use jarvis_gate::{Args, OwnerOnly};
+use jarvis_operations::pc;
+use jarvis_outgoing::{text::is_space, url::split};
+use jarvis_pictures::{PC_PIXELS, prepare_within};
+use jarvis_program::log;
+use jarvis_services::Place;
+use jarvis_speech::Client;
+use jarvis_system::{
+    file::{read_written, written},
+    scope::Stop,
+};
+use jarvis_tools_media::{FACTS, Piece, facts::say};
+use jarvis_tools_pc::{boundary::Boundary, failed::Kind};
+use jarvis_tools_web::{
+    address::{host, is_one_word},
+    wire::Later,
+};
+use serde_json::{Map, Value, json};
+
+use super::links::{Links, data_url, kept, runtime, text, withheld};
+use crate::tool::{Answers, Asked, Done, Facts, Failed, Group, How, ended};
+
+const WATCHES: &str = "watch_video";
+/// The toolbox keeps nothing between two of these calls.
+const SESSION: &str = "media";
+/// For a call that hangs: each step of one has a limit of its own.
+const WITHIN: Duration = Duration::from_secs(3 * 3600);
+
+fn said(what: &str) -> String {
+    say("watch", what, &[])
+}
+
+pub struct Videos {
+    links: Arc<Links>,
+    /// Where a video of the user's may be. None when the settings name no such place.
+    boundary: Option<Boundary>,
+    speech: Arc<Client>,
+}
+
+impl Videos {
+    pub fn new(values: &Map<String, Value>, place: &Place, links: Arc<Links>) -> Self {
+        let models = values["data_dir"].as_str().unwrap_or_default();
+        let socket = runtime(place).join("speech.sock");
+        Self {
+            links,
+            boundary: pc::boundary(values, place, true),
+            speech: Client::new(socket, "tool", Path::new(models), &values["audio"]),
+        }
+    }
+
+    /// The video that a call names, as the toolbox takes it, and where its words come from. Nothing of it
+    /// was opened or asked for before the user is known to want it.
+    fn source(&self, asked: &Asked<'_>) -> Result<(Value, &'static str), Failed> {
+        let source = text(asked.args, "source").trim_matches(is_space);
+        let refused = || Failed::new(How::Refused, said("not_one_to_watch"));
+        let parts = split(source).ok_or_else(refused)?;
+        let is_link = matches!(parts.scheme.as_deref(), Some("http" | "https"));
+        if source.contains("://") && !is_link || is_link && !is_one_word(source) {
+            return Err(refused());
+        }
+        asked.moment.allows(&OwnerOnly {
+            action: said("action"),
+            allow_delegated: true,
+            allow_scheduled: true,
+            allow_overlap: true,
+            allowed_outside: None,
+        })?;
+        if is_link {
+            let address = self.links.address(asked, json!({"admit": source}))?;
+            // It may be written as it was met before.
+            let address = Some(address).filter(|address| is_one_word(address));
+            return Ok((json!({"url": address.ok_or_else(refused)?}), "web"));
+        }
+        let boundary = self.boundary.as_ref().ok_or_else(refused)?;
+        let path = boundary.readable(source, false).map_err(|failed| {
+            let how = if failed.kind == Kind::Refused {
+                How::Refused
+            } else {
+                How::Failed
+            };
+            Failed::new(how, failed.text).said_by("file", failed.note)
+        })?;
+        // One of the user's own may have a second name where they opened nothing.
+        let is_single = path.starts_with(asked.desk.place.home());
+        Ok((json!({"file": {"path": path, "single": is_single}}), "file"))
+    }
+
+    fn watch(&self, asked: &Asked<'_>, source: Value, origin: &str) -> Result<Done, Failed> {
+        let (desk, args) = (asked.desk, asked.args);
+        let work = Path::new(&desk.place.state).join("video");
+        let live = PathBuf::from(desk.place.live_state()).join("video");
+        let args = json!({
+            "source": source,
+            "start": args.get("start"),
+            "end": args.get("end"),
+            "frames": args.get("frames"),
+            "work": work,
+            "lock": live.join(".watching"),
+            "sockets": runtime(&desk.place),
+        });
+        let shown = Arc::default();
+        let back = Back {
+            speech: self.speech.clone(),
+            stop: desk.stop.clone(),
+            shown: Arc::clone(&shown),
+        };
+        let answer = desk.ask(WATCHES, args, Value::Null, WITHIN, SESSION, back);
+        let told = answer.read(&said("ended"))?;
+        let failed = &told["failed"];
+        if let Some(kind) = failed["kind"].as_str() {
+            let how = if kind == "stopped" {
+                How::Stopped
+            } else {
+                How::Failed
+            };
+            return Err(Failed::new(
+                how,
+                failed["text"].as_str().unwrap_or_default(),
+            ));
+        }
+        let of = |name: &str| told["seen"][name].as_str().unwrap_or_default().to_owned();
+        let looks = std::mem::take(&mut *shown.lock().unwrap_or_else(PoisonError::into_inner));
+        Ok(Done {
+            origin: origin.into(),
+            note: of("note"),
+            looks,
+            ..Done::of(of("text"))
+        })
+    }
+}
+
+/// Answers what one watch asks back.
+struct Back {
+    speech: Arc<Client>,
+    stop: Stop,
+    shown: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+/// The samples of a piece, when what the sandbox left there is a file that has them.
+fn samples(piece: Piece<'_>) -> Option<Vec<u8>> {
+    let file = written(piece.file)?;
+    let mut sound = vec![0; piece.end.checked_sub(piece.first)? * 2];
+    file.read_exact_at(&mut sound, piece.first as u64 * 2)
+        .ok()?;
+    Some(sound)
+}
+
+impl Answers for Back {
+    fn hear<'a>(&'a self, piece: Piece<'a>) -> Later<'a, Option<String>> {
+        Box::pin(async move {
+            let sound = samples(piece)?;
+            let heard = tokio::select! {
+                heard = self.speech.hear_video(&sound, piece.limit) => heard,
+                () = ended(&self.stop) => return None,
+            };
+            let missed = "A piece of a video's sound was not transcribed";
+            heard
+                .inspect_err(|error| {
+                    log::Event::new(log::Level::Warning, "media.sound.unheard", missed)
+                        .error(error)
+                        .write();
+                })
+                .ok()
+        })
+    }
+
+    fn show<'a>(&'a self, name: &'a str, file: &'a Path) -> Later<'a, bool> {
+        Box::pin(async move {
+            let limits = &FACTS.limits;
+            let Some(data) = read_written(file, limits.frame_bytes) else {
+                return false;
+            };
+            let side = limits.frame_side;
+            let made = tokio::task::spawn_blocking(move || {
+                prepare_within(&data, PC_PIXELS, side)
+                    .map(|picture| data_url(picture.mime, &picture.bytes))
+            });
+            let Ok(Ok(picture)) = made.await else {
+                let line = "A frame of a video could not be read as a picture";
+                log::Event::new(log::Level::Warning, "media.frame.unread", line)
+                    .error("Broken")
+                    .write();
+                return false;
+            };
+            let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+            shown.push((name.to_owned(), picture));
+            true
+        })
+    }
+}
+
+impl Group for Videos {
+    fn has(&self, tool: &str) -> bool {
+        tool == WATCHES
+    }
+
+    fn facts(&self, asked: &Asked<'_>) -> Result<Facts, Failed> {
+        Ok(Facts {
+            withheld: withheld(WATCHES, asked.args),
+            ..Facts::default()
+        })
+    }
+
+    fn run(&self, asked: &Asked<'_>) -> Result<Done, Failed> {
+        let (source, origin) = self.source(asked)?;
+        // It takes as long as the video needs, which is not the request's own time.
+        let began = Instant::now();
+        let watched = self.watch(asked, source, origin);
+        let waited = began.elapsed();
+        match watched {
+            Ok(done) => Ok(Done { waited, ..done }),
+            Err(failed) => Err(Failed { waited, ..failed }),
+        }
+    }
+
+    fn summary(&self, asked: &Asked<'_>) -> String {
+        let site = host(text(asked.args, "source"));
+        let site = if site.is_empty() { said("that") } else { site };
+        say("watch", "does", &[("site", &site)])
+    }
+
+    fn kept(&self, text: &str) -> String {
+        kept(text)
+    }
+
+    fn withheld(&self, tool: &str, args: &Args) -> Vec<String> {
+        withheld(tool, args)
+    }
+
+    fn memory(&self) -> Option<Arc<dyn Any + Send + Sync>> {
+        Some(self.links.clone())
+    }
+
+    fn go_on(&mut self, memory: Arc<dyn Any + Send + Sync>) {
+        if let Some(links) = Links::before(memory) {
+            self.links = links;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use jarvis_speech::Talk;
+    use tokio::net::UnixListener;
+
+    use super::*;
+
+    fn back(folder: &Path) -> Back {
+        let speech = Client::new(folder.join("speech.sock"), "tool", folder, &json!({}));
+        Back {
+            speech,
+            stop: Stop::default(),
+            shown: Arc::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_piece_of_sound_is_heard_by_the_speech_service_or_not_at_all() {
+        let folder = tempfile::tempdir().unwrap();
+        let sound = folder.path().join("sound.raw");
+        fs::write(&sound, [0, 1, 2, 3, 4, 5, 6, 7]).unwrap();
+        let link = folder.path().join("link.raw");
+        std::os::unix::fs::symlink(&sound, &link).unwrap();
+        let service = UnixListener::bind(folder.path().join("speech.sock")).unwrap();
+        tokio::spawn(async move {
+            let (socket, _) = service.accept().await.unwrap();
+            let mut talk = Talk::from(socket);
+            let (hello, _) = talk.answer().await.unwrap();
+            assert_eq!(hello["as"], "tool");
+            talk.say(json!({"hello": "jarvis-speech", "version": 1}), &[])
+                .await
+                .unwrap();
+            for ends in [
+                json!({"done": true, "words": "high tide"}),
+                json!({"error": "hearing"}),
+            ] {
+                let (asked, _) = talk.answer().await.unwrap();
+                assert_eq!(
+                    (&asked["do"], &asked["video_s"]),
+                    (&"hear".into(), &60.5.into())
+                );
+                assert_eq!(&*talk.answer().await.unwrap().1, [2, 3, 4, 5]);
+                talk.answer().await.unwrap();
+                let mut ends = ends;
+                ends["id"] = asked["id"].clone();
+                talk.say(ends, &[]).await.unwrap();
+            }
+        });
+        let back = back(folder.path());
+        let piece = |file, end| Piece {
+            file,
+            first: 1,
+            end,
+            limit: 60.5,
+        };
+        let heard = back.hear(piece(&sound, 3)).await;
+        assert_eq!(heard.as_deref(), Some("high tide"));
+        assert_eq!(back.hear(piece(&sound, 3)).await, None);
+        // The sandbox could have left anything there.
+        assert_eq!(back.hear(piece(&sound, 5)).await, None);
+        assert_eq!(back.hear(piece(&link, 3)).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_piece_of_sound_is_not_waited_for_once_the_request_ends() {
+        let folder = tempfile::tempdir().unwrap();
+        let sound = folder.path().join("sound.raw");
+        fs::write(&sound, [0; 8]).unwrap();
+        let _silent = UnixListener::bind(folder.path().join("speech.sock")).unwrap();
+        let back = back(folder.path());
+        let piece = Piece {
+            file: &sound,
+            first: 0,
+            end: 4,
+            limit: 60.0,
+        };
+        let (heard, ()) = tokio::join!(back.hear(piece), async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            back.stop.set();
+        });
+        assert_eq!(heard, None);
+    }
+
+    #[tokio::test]
+    async fn only_a_picture_that_the_sandbox_wrote_is_shown() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = |name: &str| folder.path().join(name);
+        let dot = include_bytes!("../../tests/dot.png");
+        fs::write(at("dot.png"), dot).unwrap();
+        fs::write(at("cut.png"), &dot[..40]).unwrap();
+        std::os::unix::fs::symlink(at("dot.png"), at("link.png")).unwrap();
+        let back = back(folder.path());
+        for name in ["none.png", "cut.png", "link.png"] {
+            assert!(!back.show(name, &at(name)).await, "{name}");
+        }
+        assert!(back.show("frame at 0m05s", &at("dot.png")).await);
+        let shown = back.shown.lock().unwrap();
+        assert_eq!((shown.len(), &*shown[0].0), (1, "frame at 0m05s"));
+        assert!(shown[0].1.starts_with("data:image/png;base64,"));
+    }
+}

@@ -27,8 +27,7 @@ pub fn boundary(values: &Map<String, Value>, place: &Place, makes: bool) -> Opti
         false => opened,
     };
     let home = place.home();
-    let mut shut = place.protected();
-    shut.push(plugins(values)?);
+    let mut shut = protected(values, place)?;
     jarvis_settings::workspace(&opened.workspace, home, &shut).ok()?;
     shut.extend(SYSTEM.map(PathBuf::from));
     let has_workspace = workspace::trouble(&opened.workspace(home), makes).is_none();
@@ -79,6 +78,13 @@ impl There {
             ..Self::default()
         })
     }
+}
+
+/// Jarvis's own folders, which no call reads or writes: what is there steers it.
+pub fn protected(values: &Map<String, Value>, place: &Place) -> Option<Vec<PathBuf>> {
+    let mut folders = place.protected();
+    folders.push(plugins(values)?);
+    Some(folders)
 }
 
 fn plugins(values: &Map<String, Value>) -> Option<PathBuf> {
