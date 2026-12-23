@@ -2209,6 +2209,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Security
 
+- After Jarvis read a file, a listing or a page, a change to a file that you did not name is compared with everything it
+  read, also the lines of a search and the text of files it listed or opened. The files of one project in Jarvis's own
+  folder may name one another. In a request that read more than 1,000,000 characters, only what you named is changed. When
+  Jarvis refuses, name the file in full, with its ending
+  ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md), amended).
 - A key with a control character inside is masked. The character hid the key from the mask and was then left out, so
   the whole key was shown. The password in an address without a user name (`redis://:password@host`) and a quoted
   password of several words are masked to their end, too. A login that a long line of the log was cut in is masked
