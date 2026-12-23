@@ -205,6 +205,8 @@ pub struct Tools {
     host: Option<Host>,
     /// Calls for `begin`.
     together: Vec<Object>,
+    /// What it is told as soon as it runs.
+    first: Vec<Value>,
 }
 
 impl Tools {
@@ -226,6 +228,7 @@ impl Tools {
             }),
             host: None,
             together: Vec::new(),
+            first: Vec::new(),
         }
     }
 
@@ -276,6 +279,9 @@ impl Tools {
             let (lines, to_write) = mpsc::unbounded_channel();
             let (is_ready, ready) = oneshot::channel();
             let _ = lines.send((self.setup.clone().into(), None));
+            for line in self.first.drain(..) {
+                let _ = lines.send((line, None));
+            }
             let (closes, closed) = oneshot::channel();
             let reader = Reader {
                 shared: self.shared.clone(),
@@ -374,6 +380,16 @@ impl Tools {
         let all = format!("{}\n{words}", before.unwrap_or_default());
         self.setup.insert("words".into(), all.into());
         self.write(json!({"words": words}));
+    }
+
+    /// Tells what became of a download that this server made. A file of the workspace may be new.
+    pub fn fetched(&mut self, path: &str, how: &str) {
+        let line = json!({"fetched": {"path": path, "how": how}});
+        if self.host.is_some() {
+            self.write(line);
+        } else {
+            self.first.push(line);
+        }
     }
 
     /// Passes on what the program asked about a video.

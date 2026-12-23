@@ -193,6 +193,11 @@ impl Outside {
         request.heard.last().filter(|_| has_text).map(row)
     }
 
+    /// The request as it is now, for the gate.
+    pub fn known(&self) -> Request {
+        self.request().clone()
+    }
+
     /// Takes in what the user added.
     pub fn added(&self, words: &[String]) {
         self.request().words.extend_from_slice(words);

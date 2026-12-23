@@ -447,10 +447,15 @@ def _seen(told: Told, strata: _Strata) -> None:
     told.events = [event for event in told.events if not _is_tick(event[1])]
 
 
+def _named(row: dict[str, Any]) -> dict[str, Any]:
+    """A row of the audit log with its request. The tools beside the engine do not know it."""
+    return row | {"request_id": LABELS["request"]} if row.pop("session", None) else row
+
+
 def _kept(told: Told, workspace: Path, *, is_whole: bool) -> None:
     """Note what stands in the files of a side."""
     state = workspace.parents[1] / "profiles" / "p1" / "state" / "jarvis"
-    told.audit = _rows(state / "audit.jsonl")
+    told.audit = [_named(row) for row in _rows(state / "audit.jsonl")]
     for name, file in _files(state / "transcripts"):
         told.transcript[name] = _rows(file) if file.suffix == ".jsonl" else file.read_bytes()
     told.checks = _checks(state / "checks", is_whole=is_whole)
@@ -562,6 +567,8 @@ class Both:
     has_filters: bool = False
     # Whether the profile's own Jarvis says what the model is told. Else a small script does.
     has_own_tools: bool = False
+    # What starts that Jarvis in its sandbox, without a network. None: it starts as ever.
+    starts: str | None = None
     # The program in its place, and what the server watches videos with.
     tools: str = TOOLS
     videos: VideoHost | None = None
@@ -613,6 +620,14 @@ class Both:
             ends = ["/usr/bin/setpriv", "--pdeathsig", "KILL", "--"]
             beside = [*ends, sys.executable, str(root / "tools.py")]
             self.monkeypatch.setattr(engine, "worker_command", lambda *_a, **_k: beside)
+        elif self.starts is not None:
+            real, script = engine.worker_command, self.starts
+
+            def started(*args: Any, **more: Any) -> list[str]:  # ruff: ignore[any-type] - passed on
+                made = [part for part in real(*args, **more) if part != "--share-net"]
+                return [*made[: made.index("-m")], "-c", script]
+
+            self.monkeypatch.setattr(engine, "worker_command", started)
         if self.has_filters:
             require_tools()
             sandbox = replace(sandbox, filters=ToolProgram(TOOLS_PROGRAM))

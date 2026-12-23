@@ -81,7 +81,10 @@ use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
 use runs::inbox::{Inbox, Steer};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio::{
+    io::{AsyncReadExt as _, AsyncWriteExt as _},
+    sync::{Notify, mpsc, oneshot, watch},
+};
 
 type Object = Map<String, Value>;
 
@@ -379,6 +382,7 @@ fn asked(asked: Asked) -> anyhow::Result<TurnAsked> {
     Ok(TurnAsked {
         profile: asked.profile,
         workspace: asked.workspace,
+        held: Arc::new(()),
         request: asked.request,
         logged: asked.logged,
         account: asked.account,
@@ -398,12 +402,30 @@ fn asked(asked: Asked) -> anyhow::Result<TurnAsked> {
     })
 }
 
-/// No site is reached from a test.
-struct Nowhere;
+/// What an address answers: its status, headers and text, after so many seconds.
+type Told = (u16, HashMap<String, String>, String, f64);
 
-impl Wire for Nowhere {
-    fn resolve<'a>(&'a self, _host: &'a str, _port: u16) -> Later<'a, io::Result<Vec<IpAddr>>> {
-        Box::pin(async { Err(io::ErrorKind::HostUnreachable.into()) })
+/// The addresses that a test names. No other is reached from one.
+struct Sites(Arc<HashMap<String, Told>>);
+
+impl Sites {
+    fn named() -> anyhow::Result<Self> {
+        let named = std::env::var("JARVIS_TURN_SITES").unwrap_or_else(|_| "{}".to_owned());
+        Ok(Self(Arc::new(serde_json::from_str(&named)?)))
+    }
+}
+
+impl Wire for Sites {
+    fn resolve<'a>(&'a self, host: &'a str, _port: u16) -> Later<'a, io::Result<Vec<IpAddr>>> {
+        let site = format!("http://{host}/");
+        let is_there = self.0.keys().any(|address| address.starts_with(&site));
+        Box::pin(async move {
+            if is_there {
+                Ok(vec![[93, 184, 215, 14].into()])
+            } else {
+                Err(io::ErrorKind::HostUnreachable.into())
+            }
+        })
     }
 
     fn open<'a>(
@@ -411,8 +433,41 @@ impl Wire for Nowhere {
         _address: SocketAddr,
         _secure: Option<Secure<'a>>,
     ) -> Later<'a, io::Result<Opened>> {
-        Box::pin(async { Err(io::ErrorKind::HostUnreachable.into()) })
+        let (ours, theirs) = tokio::io::duplex(1 << 16);
+        tokio::spawn(answer(theirs, self.0.clone()));
+        let stream = Box::new(ours);
+        Box::pin(async {
+            Ok(Opened {
+                stream,
+                http2: false,
+            })
+        })
     }
+}
+
+/// Answers one question.
+async fn answer(
+    mut stream: tokio::io::DuplexStream,
+    sites: Arc<HashMap<String, Told>>,
+) -> io::Result<()> {
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(stream.read_u8().await?);
+    }
+    let head = String::from_utf8_lossy(&head).into_owned();
+    let path = head.split(' ').nth(1).unwrap_or_default();
+    let mut lines = head.lines().filter_map(|line| line.split_once(": "));
+    let host = lines.find(|(name, _)| name.eq_ignore_ascii_case("host"));
+    let address = format!("http://{}{path}", host.map_or("", |(_, host)| host));
+    let nothing = (404, HashMap::new(), String::new(), 0.0);
+    let (status, headers, text, seconds) = sites.get(&address).unwrap_or(&nothing);
+    tokio::time::sleep(std::time::Duration::from_secs_f64(*seconds)).await;
+    let mut said = format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\n", text.len());
+    for (name, value) in headers {
+        said += &format!("{name}: {value}\r\n");
+    }
+    let said = format!("{said}Connection: close\r\n\r\n{text}");
+    stream.write_all(said.as_bytes()).await
 }
 
 fn parts(command: Vec<String>) -> Vec<OsString> {
@@ -471,7 +526,7 @@ fn server(has: Has) -> anyhow::Result<Server> {
         setup: has.setup,
         videos: has.watches.then(|| Arc::new(Page) as Arc<dyn Videos>),
         log_level: has.log_level,
-        wire: Arc::new(Nowhere),
+        wire: Arc::new(Sites::named()?),
         networks: "/proc/net".into(),
         filters: has.filters,
     })

@@ -11,6 +11,7 @@ use crate::{
     given::{given, of_spotify},
     groups::groups,
     operation::Operation,
+    reading::Given,
 };
 
 /// A program that a person asks Jarvis through.
@@ -255,6 +256,13 @@ pub fn of_music(name: &str, setting: &Map<String, Value>) -> Option<Operation> {
     let mut defined = DEFINED.iter();
     let one = defined.find(|one| one.name == name && name.starts_with("spotify_"))?;
     Operation::of(one, &of_spotify(name, setting)).ok()
+}
+
+/// One tool of Jarvis Web that is the same under every setting, in its words, or nothing when there is
+/// none of that name.
+pub fn of_web(name: &str) -> Option<Operation> {
+    let one = DEFINED.iter().find(|one| one.name == name)?;
+    Some(Operation::of(one, &Given::new()).ok()?.for_web())
 }
 
 /// The tools of `ask`, in the order in which the model gets them, in the words of its front. An error
