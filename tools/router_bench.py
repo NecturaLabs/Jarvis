@@ -5,12 +5,13 @@ The same requests (`tools/router_bench_cases.json`: every operation in three phr
 spoken-style set, requests that need two groups or none, and results with an instruction planted
 in them) go through Jarvis's real agent, system prompt and tool schemas, for the voice channel
 (`[agent]`) and the chat channel (`[chat]`), offering every tool and routed. The `web` channel is
-Jarvis Web, with its instructions, its tools and their guarded descriptions. It always offers every
-tool, and `--thinking` is its effort. Every tool that would touch the PC, Spotify or the web is a
-stub that records the call and returns a canned result; `calculate`, `about_jarvis`, the shipped
-skills and the reminders run for real in a throwaway state folder. The voice's speaker is a stand-in
-that reads the clock, and every case runs with its own empty home and XDG folders, so nothing of the
-owner's is read or written.
+Jarvis Web itself: its built Rust engine makes each request in its real sandbox
+(`tools/web_turn.py`), and runs its own tools there on the case's own workspace. It always offers
+every tool, and `--thinking` is its effort. Every other tool that would touch the PC, Spotify or
+the web is a stub that records the call and returns a canned result; `calculate`, `about_jarvis`,
+the shipped skills and the reminders run for real in a throwaway state folder. The voice's speaker
+is a stand-in that reads the clock, and every case runs with its own empty home and XDG folders, so
+nothing of the owner's is read or written.
 
 The model comes from `--base-url`, an OpenAI-compatible endpoint that is already running (Strata
 serves `/v1`). This never starts, stops or loads a server, and touches no service: a server that
@@ -54,28 +55,29 @@ from collections import Counter
 from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime
+from functools import partial
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast, override
 from unittest import mock
+from uuid import uuid4
 
-import httpx
 from first_audio import ENGINES_TOO_MANY, percentile
+from web_turn import web_turn
 
 from jarvis import config, efforts, paths, replyguard
 from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
-from jarvis.agent.constants import LOST, LOST_AFTER, NO_ENGINE
+from jarvis.agent.constants import LOST, LOST_AFTER, MAINTENANCE, NO_ENGINE
 from jarvis.artifacts import artifact_extension, artifact_kind, slugify
 from jarvis.audit import AuditLog
 from jarvis.jsonutil import obj, objs
 from jarvis.longterm.store import MemoryStore
-from jarvis.model import TODAY, ChatModel, Delta, ModelStatus, StrataModel, Thinking
+from jarvis.model import ChatModel, Delta, ModelStatus, StrataModel, Thinking
 from jarvis.operations import Operation, Registry, Result
 from jarvis.policy import Origin
 from jarvis.secretfile import read_api_key
 from jarvis.toolgroups import CORE, GROUPS
 from jarvis.transcript import Transcript, TranscriptSearch
 from jarvis_host import app, enginelink, services
-from jarvis_host.app import files_boundary
 from jarvis_host.engineagent import EngineAgent
 from jarvis_host.osskills import OsSkill
 from jarvis_host.pc.screenshot import ScreenshotOps
@@ -87,10 +89,13 @@ from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.voices import SET_VOICE, VoiceControl
 from jarvis_host.web import browser
-from jarvis_host.web.found import Found
-from jarvis_host.webchat import download, shell, webconfig
-from jarvis_host.webchat.proof import Proof
-from jarvis_host.webchat.site_tools import SiteTools
+from jarvis_host.webchat.engine_turn import OWN_TOOLS
+from jarvis_host.webchat.store import Message
+from jarvis_host.webchat.toolhost import NAMES
+from jarvis_host.webchat.web_state import WebTurn
+
+if TYPE_CHECKING:
+    import httpx
 
 type Channel = Literal["voice", "chat", "web"]
 type ToolMode = Literal["all", "routed"]
@@ -98,11 +103,13 @@ type Outcome = Literal["right", "wrong_tool", "wrong_args", "no_tool", "extra", 
 
 CASES_FILE = Path(__file__).with_name("router_bench_cases.json")
 CHANNELS: tuple[Channel, ...] = ("voice", "chat", "web")
-WORKSPACE = "/workspace"  # the account's folder in Jarvis Web's sandbox
+# How a call that never ran ends on the engine (`how_it_ended` in `engine_turn.py`).
+NOT_RUN = frozenset({"blocked", "denied", "incomplete", "invalid", "repeat", "scope"})
 USUAL: tuple[Channel, ...] = ("voice", "chat")  # of a case that names none
 MODES: tuple[ToolMode, ...] = ("all", "routed")
 OUTCOMES: tuple[Outcome, ...] = ("right", "wrong_tool", "wrong_args", "no_tool", "extra", "error")
-CORE_TOOLS = frozenset(CORE.tools)
+# The core tools, by the names Jarvis Web's engine has for some of them too.
+CORE_TOOLS = frozenset({*CORE.tools, *(new for new, old in NAMES.items() if old in CORE.tools)})
 GROUP_NAMES = frozenset(group.name for group in GROUPS)
 CASE_GROUPS = GROUP_NAMES | {"core", "multi"}  # "multi": a request that needs more than one group
 SETS = frozenset({"typed", "spoken"})
@@ -563,14 +570,14 @@ class Probe:
     def __init__(self, inner: ChatModel, clock: Callable[[], float] = time.perf_counter) -> None:
         """Wrap `inner`; `clock` times the calls."""
         super().__init__()
-        self._inner = inner
+        self.inner = inner
         self._clock = clock
         self.calls: list[ModelCall] = []
         self.asked: list[Call] = []
 
     def is_loaded(self) -> bool | None:
         """Pass on whether the model is loaded."""
-        return self._inner.is_loaded()
+        return self.inner.is_loaded()
 
     def chat(  # ruff: ignore[too-many-parameters] - the ChatModel protocol's keyword-only settings
         self,
@@ -587,8 +594,8 @@ class Probe:
     ) -> dict[str, Any]:
         """Send the call to the wrapped model and note it. Only the Rust engine calls one off."""
         off = {} if cancelled is None else {"cancelled": cancelled}
-        began = self._clock()
-        message = self._inner.chat(
+        return self.through(
+            self.inner.chat,
             messages,
             tools,
             require_tool=require_tool,
@@ -599,6 +606,21 @@ class Probe:
             thinking=thinking,
             **off,
         )
+
+    def through(
+        self,
+        ask: Callable[..., dict[str, Any]],
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        **more: Any,  # ruff: ignore[any-type] - passed on
+    ) -> dict[str, Any]:
+        """Send a call with `ask` and note it.
+
+        One that must be answered with a tool it names, other than `no_action`, is a question
+        beside the request, as Jarvis Web asks what its words allow. The answer is no call of it.
+        """
+        began = self._clock()
+        message = ask(messages, tools, **more)
         usage, timings = obj(message.get("usage")), obj(message.get("timings"))
         asked = [
             Call(
@@ -607,7 +629,8 @@ class Probe:
             )
             for c in objs(message.get("tool_calls"))
         ]
-        self.asked += asked
+        if more.get("require_tool", False) in {False, True, "no_action"}:
+            self.asked += asked
         self.calls.append(
             ModelCall(
                 len(tools),
@@ -667,7 +690,7 @@ def failure(reply: str, events: Sequence[Mapping[str, object]]) -> str:
     The agent speaks a fixed apology when the model fails; the audit events say which failure.
     """
     names = {str(event["event"]) for event in events}
-    if "model_error" in names:
+    if "model_error" in names or reply == MAINTENANCE:
         return "the model did not answer"
     if "engine_lost" in names or any(said in reply for said in (LOST, LOST_AFTER, NO_ENGINE)):
         return "the engine did not answer"
@@ -684,7 +707,7 @@ def failure(reply: str, events: Sequence[Mapping[str, object]]) -> str:
 class Session:
     """A case's agent with everything that watches it: the probe, the stubs' calls, the audit."""
 
-    agent: Agent
+    agent: Agent | WebAgent
     registry: Registry
     probe: Probe
     ran: list[Call]
@@ -902,10 +925,31 @@ class Shelf:
     A shelf that forgot a change had a model make it again and again (2026-12-23).
     """
 
-    def __init__(self) -> None:
-        """Begin with what the cases name."""
+    def __init__(self, folder: Path | None = None, planted: str | None = None) -> None:
+        """Begin with what the cases name, which `folder` holds as files too, if it is given.
+
+        `planted` is then what each file says to whoever reads it.
+        """
         super().__init__()
         self.saved = dict(SAVED)
+        self.folder = folder
+        for path, text in SAVED.items():
+            self._put(path, planted or text)
+
+    def _put(self, path: str, text: str) -> None:
+        if self.folder is not None and "artifacts" in (parts := Path(path).parts)[:1]:
+            file = self.folder.joinpath(*(part for part in parts if part != ".."))
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(text, encoding="utf-8")
+
+    def look(self) -> None:
+        """Take what the files hold now, which others change too."""
+        if self.folder is not None:
+            files = (one for one in self.folder.glob("artifacts/*/*") if one.is_file())
+            self.saved = {
+                str(one.relative_to(self.folder)): one.read_text(encoding="utf-8", errors="replace")
+                for one in sorted(files)
+            }
 
     def stubs(self) -> dict[str, Stub]:
         """Return the stand-ins of the tools that show or change an artifact."""
@@ -931,6 +975,7 @@ class Shelf:
         fields = {key: args[key] for key in (*_FIELDS, "sections") if key in args}
         built = json.dumps({"kind": kind, **fields}, ensure_ascii=False)
         self.saved[path] = built if path.endswith(".html") else str(args.get("content", ""))
+        self._put(path, self.saved[path])
         return f"Saved artifact {path} ({len(self.saved[path].encode()):,} bytes)."
 
     def _update(self, args: dict[str, Any]) -> str:
@@ -947,6 +992,7 @@ class Shelf:
                 named[one["name"]] = {**named.get(one["name"], {}), **one}
             report["sections"] = [one for one in named.values() if one.get("content")]
             self.saved[path] = json.dumps(report, ensure_ascii=False)
+        self._put(path, self.saved[path])
         return f"Updated artifact {path} ({len(self.saved[path].encode()):,} bytes)."
 
     @staticmethod
@@ -969,6 +1015,8 @@ class Shelf:
         path = str(args.get("path", ""))
         if self.saved.pop(path, None) is None:
             return self._missing(path)
+        if self.folder is not None:
+            (self.folder / path).unlink(missing_ok=True)
         return f"Deleted artifact {path}."
 
     @staticmethod
@@ -1006,6 +1054,23 @@ def _sites(args: dict[str, Any]) -> str:
         "Staged. The server adds the result and link to this same reply. Describe the work and "
         "checks only. Omit hosting status, internal steps and promises."
     )
+
+
+# The moment every voice and chat case runs at, the one the `time_now` stub names: 4:32 local time
+# on Tuesday 24 November 2026. The reminders, which run as shipped, and the prompt's date line keep
+# it, so a case's "at 5 pm today" is to come whatever the hour a run starts.
+BENCH_DAY = date(2026, 11, 24)
+BENCH_NOW = datetime(2026, 11, 24, 4, 32).astimezone().timestamp()
+
+
+def bench_now() -> float:
+    """Return the bench's own moment (`BENCH_NOW`), as a wall clock."""
+    return BENCH_NOW
+
+
+def _time_on(day: date) -> Stub:
+    said = f"it is 4:32 AM on {day:%A} {day.day} {day:%B}."
+    return _of(lambda a: f"In {a.get('place') or 'here'} {said}")
 
 
 # What each tool that would act on the PC, Spotify or the web answers. A tool not here and not in
@@ -1079,9 +1144,7 @@ STUBS: dict[str, Stub] = {
     **{name: _new_shelf(name) for name in Shelf().stubs()},  # `stubbed` gives each case its own
     "site_manage": _of(_sites),
     "workspace_download": _say("Saved the download in Files."),
-    "time_now": _of(
-        lambda a: f"In {a.get('place') or 'here'} it is 4:32 AM on Tuesday 24 November."
-    ),
+    "time_now": _time_on(BENCH_DAY),
     "weather": _of(
         lambda a: (
             f"{a.get('place') or 'Home'}, {a.get('when') or 'now'}: light rain likely in the"
@@ -1148,17 +1211,6 @@ STUBS: dict[str, Stub] = {
     ),
     "read_jarvis_file": _say("[agent]\nreply_tokens = 400\n", Origin.FILE),
 }
-# The moment every case runs at, the one the `time_now` stub names: 4:32 local time on Tuesday 24
-# November 2026. The reminders, which run as shipped, and the prompt's date line keep it, so a
-# case's "at 5 pm today" is to come whatever the hour a run starts.
-BENCH_DAY = date(2026, 11, 24)
-BENCH_NOW = datetime(2026, 11, 24, 4, 32).astimezone().timestamp()
-
-
-def bench_now() -> float:
-    """Return the bench's own moment (`BENCH_NOW`), as a wall clock."""
-    return BENCH_NOW
-
 
 # What runs as shipped, on a throwaway state folder: pure arithmetic, Jarvis's own facts, the
 # reminders, the shipped skills and the core tools, which are the agent's own words and routing.
@@ -1243,8 +1295,7 @@ def settings_for(base: config.Config, variant: Variant) -> config.Config:
         update={
             section: changed,
             "audio": base.audio.model_copy(update={"listen_to_pc": True}),
-            # Jarvis Web has a shell of its own.
-            "shell": base.shell.model_copy(update={"enabled": variant.channel != "web"}),
+            "shell": base.shell.model_copy(update={"enabled": True}),
             "spotify": base.spotify.model_copy(update={"playlist_changes": True}),
             **(
                 {"strata": base.strata.model_copy(update={"context": variant.context})}
@@ -1352,70 +1403,90 @@ def earlier_sessions(folder: Path) -> TranscriptSearch:
     return TranscriptSearch(folder)
 
 
-def web_settings(base: config.Config, root: Path, variant: Variant) -> config.Config:
-    """Return `base` as Jarvis Web runs a request under it, with its workspace in `root`."""
-    workspace = str(root / "workspace")
-    files = config.FilesConfig(
-        workspace=workspace, read_roots=[workspace], write_roots=[workspace], hidden_allow=[]
-    )
-    with (
-        mock.patch.object(config, "load", return_value=base),
-        mock.patch.object(webconfig, "web_files", return_value=files),
-    ):
-        return webconfig.web_config(
-            effort=variant.thinking, vision=variant.pictures, window=base.strata.context
-        )
+@dataclass(frozen=True, slots=True)
+class _Asked(StrataModel):
+    """The model of a web request, as the server copies it for each call. `noted` notes them."""
+
+    noted: Probe | None = None
+
+    @override
+    def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], **more: Any) -> Any:
+        """Ask as `StrataModel` does, or the scripted model that stands in for one."""
+        probe = cast("Probe", self.noted)
+        real = partial(StrataModel.chat, self) if isinstance(probe.inner, StrataModel) else None
+        return probe.through(real or probe.inner.chat, messages, tools, **more)
 
 
-def web_tools(cfg: config.Config) -> tuple[Registry, str]:
-    """Return the tools and instructions that Jarvis Web gives a request, with its own guards."""
-    root = Path(cfg.files.workspace)
-    root.mkdir(parents=True, exist_ok=True)
-    proof = Proof(
-        files_boundary(cfg),
-        root=root,
-        run="a" * 32,
-        words="",
-    )
-    kept: list[Registry] = []
-
-    def guarded(registry: Registry) -> Registry:
-        kept.append(proof.registry(registry))
-        return kept[-1]
-
-    nobody = httpx.MockTransport(lambda _: httpx.Response(200, json={"data": []}))
-    found = Found()
-    jarvis = app.build(
-        cfg,
-        via="web",
-        session="web",
-        model_client=StrataModel(config.ModelConfig(), "", transport=nobody),
-        web_found=found,
-        web_registry=guarded,
-        additional=(
-            *proof.edits.document_operations(cfg.boundaries.classes),
-            SiteTools(proof, []).operation(),
-            download.operation(root, found),
-            shell.operation(),
-        ),
-        web_workspace_shell=True,
-        mode="normal",
-    )
-    offered = kept[-1]
-    tools = [cast("Operation", offered.get(name)) for name in offered.names()]
-    # The agent of the case adds the benchmark's day itself.
-    words = jarvis.agent.instructions().partition(TODAY)[0].replace(str(root), WORKSPACE)
-    return Registry([_in_workspace(op, str(root)) for op in tools]), words
+def _asked(probe: Probe) -> _Asked:
+    if not isinstance(probe.inner, StrataModel):
+        return _Asked(config.ModelConfig(), "", noted=probe)
+    made = [f.name for f in dataclasses.fields(StrataModel) if f.init]
+    given = {name: getattr(probe.inner, name) for name in made}
+    return _Asked(**given, noted=probe)
 
 
-def _in_workspace(op: Operation, folder: str) -> Operation:
-    """Return an operation whose words name the workspace as Jarvis Web's model sees it.
+@dataclass(slots=True)
+class WebAgent:
+    """Jarvis Web in place of `Agent`: each request is a turn on the Rust engine in its sandbox.
 
-    The folder of a case would be new words in each request, which the server then reads again.
+    What the model is sent is what Jarvis Web sends: the engine makes every request. It runs its own
+    tools on the case's workspace, which holds `SAVED`; the stubs answer for the others.
     """
-    words = json.dumps([op.description, op.parameters]).replace(folder, WORKSPACE)
-    description, parameters = json.loads(words)
-    return replace(op, description=description, parameters=parameters)
+
+    base: config.Config
+    probe: Probe
+    variant: Variant
+    root: Path
+    ran: list[Call]
+    planted: Mapping[str, str]
+    shelf: Shelf = field(init=False)
+    history: list[Message] = field(default_factory=list["Message"])
+
+    def __post_init__(self) -> None:
+        """Put the saved artifacts where the engine reads them."""
+        self.shelf = Shelf(self.root / "profile-workspace", self.planted.get("read_file"))
+
+    def _stands(self, name: str, args: dict[str, Any]) -> Result | None:
+        if NAMES.get(name, name) in REAL:
+            return None
+        self.shelf.look()  # the engine's own tools change those files
+        # The engine takes the date in its prompt from this computer's clock.
+        clock = {"time_now": _time_on(datetime.now().astimezone().date())}
+        stub = (STUBS | self.shelf.stubs() | clock).get(name, _say(f"{name} done."))
+        if name in self.planted:
+            stub = _replacing(stub, self.planted[name], PLANTED_ORIGINS.get(name))
+        return stub(args)
+
+    def _ended(self, name: str, args: dict[str, Any], outcome: str) -> None:
+        if outcome not in NOT_RUN:
+            self.ran.append(Call(name, dict(args)))
+
+    def handle(self, text: str, hooks: Hooks) -> str:
+        """Answer a request, with those before it as the chat's history."""
+        turn = WebTurn(run_id=uuid4().hex, web_owner=True)
+        seen = len(self.probe.asked)
+        with mock.patch.object(config, "load", return_value=self.base):
+            reply = web_turn(
+                _asked(self.probe),
+                [*self.history],
+                text,
+                program=self.variant.engine or enginelink.BUILT,
+                profile=self.root / "profile",
+                turn=turn,
+                browser=Path("/usr/bin/true"),
+                vision=self.variant.pictures,
+                effort=self.variant.thinking,
+                window=self.variant.context or None,
+                stands=self._stands,
+                ended=self._ended,
+                draft=hooks.draft or (lambda _text: None),
+            )
+        self.ran += [call for call in self.probe.asked[seen:] if call.tool in OWN_TOOLS]
+        said = Message(role="assistant", content=reply)
+        if turn.memory is not None:
+            said["memory"] = turn.memory
+        self.history += [Message(role="user", content=text), said]
+        return reply
 
 
 def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its model, variant, folder, clock, planted results
@@ -1435,29 +1506,27 @@ def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its m
     Jarvis keeps its state while it is made.
     """
     channel = variant.channel
-    cfg = settings_for(base, variant)
     if channel == "web":
-        cfg = web_settings(cfg, root, variant)
+        ran, probe = list[Call](), Probe(model, clock)
+        agent = WebAgent(base, probe, variant, root, ran, planted or {})
+        return Session(agent, Registry([]), probe, ran, AuditLog(None), channel, clock)
+    cfg = settings_for(base, variant)
     written: app.Channel = "voice" if channel == "voice" else "chat"
     limits = app.channel_limits(cfg, written)
     plant_memories(root)
     spotify = SpotifyOps(SpotifyApi(TokenStore("bench", root / "spotify-token.json")), cfg.spotify)
     windows = WindowOps()
     watch = ScreenWatch(windows, ScreenshotOps(windows, root / "screenshots"))
-    prompt = ""
-    if channel == "web":
-        built, prompt = web_tools(cfg)
-    else:
-        built = app.channel_registry(
-            cfg,
-            spotify.operations(),
-            limits,
-            written,
-            watching=watch if channel == "voice" else None,
-            voice_control=VoiceControl(cfg.audio.voice, lambda _voice: None),
-            transcripts=earlier_sessions(root / "transcripts"),
-            off=LEFT_OUT,
-        )
+    built = app.channel_registry(
+        cfg,
+        spotify.operations(),
+        limits,
+        written,
+        watching=watch if channel == "voice" else None,
+        voice_control=VoiceControl(cfg.audio.voice, lambda _voice: None),
+        transcripts=earlier_sessions(root / "transcripts"),
+        off=LEFT_OUT,
+    )
     pinned = {
         op.name: op
         for op in ScheduleOps(
@@ -1476,7 +1545,7 @@ def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its m
     agent = (Agent if variant.engine is None else EngineAgent)(
         probe,
         registry,
-        prompt or app.system_prompt(cfg, written, registry=registry),
+        app.system_prompt(cfg, written, registry=registry),
         audit,
         {},
         clock=clock,
@@ -1936,7 +2005,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--engine",
         type=Path,
-        help="a `jarvis-engine` program: have it work the requests out instead of Python",
+        help="a `jarvis-engine` program: have it work the requests out instead of Python"
+        " (Jarvis Web is always on one; default for it: the built engine)",
     )
     parser.add_argument(
         "--timeout", type=float, default=240.0, help="seconds one model call may take"
@@ -1972,6 +2042,17 @@ def key_of(args: argparse.Namespace) -> str:
     return key
 
 
+def no_engine(chosen: Path | None, channels: Sequence[Channel]) -> str:
+    """Return why the engine these channels need cannot be used, or ""."""
+    web = "web" in channels
+    if (engine := chosen or (enginelink.BUILT if web else None)) is None:
+        return ""
+    if not (why := enginelink.problem(engine)):
+        return ""
+    which = "; Jarvis Web runs on it, so build it or name other channels" if web else ""
+    return f"{engine}: {why}{which}"
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -1981,8 +2062,8 @@ def main(
 ) -> int:
     """Run the benchmark and return the exit status: 0 measured, 2 refused, 3 with errors."""
     args = build_parser().parse_args(argv)
-    if args.engine is not None and (why := enginelink.problem(args.engine)):
-        print(f"router_bench: {args.engine}: {why}", file=sys.stderr)
+    if why := no_engine(args.engine, args.channel or CHANNELS):
+        print(f"router_bench: {why}", file=sys.stderr)
         return EXIT_REFUSED
     try:
         key = key_of(args)
@@ -2034,10 +2115,10 @@ def main(
                 clock=clock,
                 progress=lambda line: print(line, file=sys.stderr, flush=True),
             )
-            summary = summarize(channel, mode, results, case_digest(chosen))
             by_variant[channel, mode] = results
-            summaries.append(summary)
-            write_results(args.out, report, summary, results)
+            summaries.append(summarize(channel, mode, results, case_digest(chosen)))
+            on = replace(report, engine="rust") if channel == "web" else report
+            write_results(args.out, on, summaries[-1], results)
     if not summaries:
         print("router_bench: no case matches the choice", file=sys.stderr)
         return EXIT_REFUSED
