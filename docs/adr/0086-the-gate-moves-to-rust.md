@@ -42,13 +42,27 @@ Chosen option: 1, because a decision that reads nothing by itself can be tested 
   | Digits of other scripts | are an amount | are not |
   | 1, 1.0 and true in a repeated call | are the same | are not |
 
+- **`[tools] gate = "compare"` asks Rust about each call in use, and Python decides.** The call is copied before
+  Python notes it, and a thread of its own tells `jarvis-tools`, in a second one of these programs, so that nothing waits
+  for it and no tool shares its fate. A difference is one line in the log, `gate.differed`, with the tool and the
+  name of what each side said. No answer is `gate.compare.failed`, and a call that finds 16 others waiting is
+  left out (`gate.compare.skipped`). The default is `"python"`.
+- There is no `"rust"` yet. It comes when the comparison has stayed quiet in use. Then a call that gets no answer is
+  refused, and never decided by Python instead.
+
 ## Consequences
 
 - **Good:** the loop in Rust can decide by itself, and the rule exists once in Rust. One decision takes about 0.01 to
   0.02 ms, measured on 40,000 random calls with short texts.
 - **Bad:** until Python's gate goes, a change of the rule has to be made in both languages. The shared cases fail when one
   is forgotten.
-- Comparing a call with the longest text a request keeps takes longer. That is not measured in Rust yet.
+- A decision takes longer the more a request has read. With the call read from JSON it takes 0.07 ms after a page of
+  2,800 characters and 9 ms after 800,000 in English, and 0.4 ms and 97 ms in Hebrew. Python takes 1 ms and 159 ms,
+  and 1 ms and 217 ms.
+- A call is told in one line of at most 1.75 MB. A request that has read close to a million characters of another script
+  needs more, so its calls are not compared. That has to be solved before `"rust"` comes.
+- What the user's words allow in a web chat is compared on written cases and random ones, not in use: that check has
+  the model's answer in the middle.
 
 ## Related
 
@@ -56,4 +70,4 @@ Chosen option: 1, because a decision that reads nothing by itself can be tested 
   [ADR 0041](0041-nothing-asks-before-an-action.md), [ADR 0042](0042-outside-text-steers-no-side-effect.md): the rules
 - [ADR 0066](0066-web-workspace.md), [ADR 0067](0067-the-workspace-is-the-limit.md): what the user's words allow in a web chat
 - [ADR 0068](0068-one-contract-folder.md): where the shared words and lists live
-- `host-rs/gate/`, `cli-rs/grounding/`, `gatewire.py`, `callgate.py`, `grounding.py`
+- `host-rs/gate/`, `cli-rs/grounding/`, `gatewire.py`, `besidegate.py`, `callgate.py`, `grounding.py`

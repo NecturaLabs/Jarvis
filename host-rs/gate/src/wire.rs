@@ -41,3 +41,13 @@ pub fn said(decision: &Decision) -> Value {
         "lines": decision.lines,
     })
 }
+
+/// What Python compares with its own decision: whether the call runs, and what the model would read.
+pub fn beside(asked: Value) -> Value {
+    let decision = answer(asked, b"");
+    let text = decision
+        .refusal
+        .as_ref()
+        .map_or("", |refusal| &refusal.text);
+    json!({"runs": decision.runs(), "text": text})
+}

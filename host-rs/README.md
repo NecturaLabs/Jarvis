@@ -99,7 +99,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `gate/src/workspace.rs`, `path.rs` | Whose words name a file of a web chat |
 | `gate/src/web/check.rs`, `words.rs` | The check of what the user's words allow in a web chat: what the model is asked, and its answer bound to those words |
 | `gate/src/web/allow.rs`, `instruction.rs` | An edit, a command or a standing instruction held to them |
-| `gate/src/wire.rs` | A call as Python tells it; what cannot be read is refused |
+| `gate/src/wire.rs` | A call as Python tells it, also for the comparison in use (`[tools] gate`); what cannot be read is refused |
 | `tools-processes/src/lib.rs` | `call`, one call about running programs and its answer |
 | `tools-processes/src/table.rs`, `names.rs`, `windows.rs` | The processes as Linux lists them, what each is called, and its window |
 | `tools-processes/src/protected.rs` | Which processes are never stopped, and why |

@@ -64,7 +64,7 @@ pub fn json<T: DeserializeOwned>(body: &[u8]) -> Option<T> {
     let body = body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body);
     serde_json::from_slice(body)
         .ok()
-        .or_else(|| serde_json::from_slice(&pyjson::whole_characters(body)?).ok())
+        .or_else(|| serde_json::from_slice(&jarvis_program::pyjson::whole_characters(body)?).ok())
 }
 
 /// `str(value or "")` for what stands where a text belongs. A list or an object there is no text.

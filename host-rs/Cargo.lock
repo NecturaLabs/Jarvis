@@ -1005,6 +1005,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "jarvis-filter",
+ "jarvis-gate",
  "jarvis-memory",
  "jarvis-program",
  "jarvis-reports",

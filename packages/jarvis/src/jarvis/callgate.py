@@ -5,13 +5,14 @@ refusals for a request heard in PC audio, scheduled or steered by outside text, 
 actions, each in the audit log.
 """
 
+import copy
 import hashlib
 import logging
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
-from jarvis import contract, paths
+from jarvis import contract, gatewire, paths
 from jarvis.failures import MAX_AUDIT_TEXT, audit_args, failure
 from jarvis.grounding import (
     listed,
@@ -23,6 +24,7 @@ from jarvis.grounding import (
     word_from,
     workspace_source,
 )
+from jarvis.logline import event
 from jarvis.operations import Result, contained_call
 from jarvis.policy import Origin, Verdict, action_hash, decide
 from jarvis.redact import redact
@@ -148,15 +150,17 @@ class CallGate:
     classes: Mapping[str, str]  # `boundaries.classes`
     actions: ActionRate
     web_root: str = ""  # the workspace of a web chat's sandbox
+    # Given each call as Rust is asked about it, and the refusal or None (`[tools] gate`).
+    beside: Callable[[dict[str, Any], Result | None], None] | None = None
 
     def weighed(self, op: Operation, args: dict[str, Any], who: Caller) -> str | Result:
         """Return why a call is serious or "", or the refusal of one that may not be weighed."""
         if who.foreign and op.name in HEARD_NEVER_CHANGES and args:
             self.audit.record("tool_rejected", op=op.name, reason=_REASONS["volume"])
-            return _refusal("volume")
+            return self._told(self._asked(op, args, who, ""), _refusal("volume"))
         serious = self._serious(op, args)
         if serious and (refused := self._serious_refused(op, who)) is not None:
-            return refused
+            return self._told(self._asked(op, args, who, serious), refused)
         return serious
 
     def decided(
@@ -176,6 +180,44 @@ class CallGate:
         with its arguments bound and audited. `bound` is told them, and `unbound` a failure to
         prepare them.
         """
+        told = self._asked(*call, who, asked[1])  # before the call is noted in the request
+        failed: list[Failed] = []
+
+        def not_bound(failure: Failed) -> None:
+            failed.append(failure)
+            unbound(failure)
+
+        found = self._decided(call, asked, who, bound=bound, unbound=not_bound)
+        if not failed:  # what binds the arguments is no part of the gate
+            self._told(told, found if isinstance(found, Result) else None)
+        return found
+
+    def _asked(
+        self, op: Operation, args: dict[str, Any], who: Caller, serious: str
+    ) -> dict[str, Any] | None:
+        """Return the call as Rust is asked about it, None when it is not asked."""
+        if self.beside is None or who.request is None:
+            return None
+        try:
+            return copy.deepcopy(gatewire.asked(self, op, args, who, serious=serious))
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - comparing never stops a call
+            event(log, "gate.compare.failed", "No call to compare", tool=op.name, error=exc)
+            return None
+
+    def _told[R: Result | None](self, asked: dict[str, Any] | None, refused: R) -> R:
+        if asked is not None and self.beside is not None:
+            self.beside(asked, refused)
+        return refused
+
+    def _decided(
+        self,
+        call: tuple[Operation, dict[str, Any]],
+        asked: tuple[str, str],
+        who: Caller,
+        *,
+        bound: Callable[[dict[str, Any], str], None],
+        unbound: Callable[[Failed], None],
+    ) -> Result | ApprovedCall:
         (op, args), (asked_for, serious) = call, asked
         said = dict(args)  # as the model called it, before `prepare` binds more into it
         decision = decide(op, op.name, self.classes)

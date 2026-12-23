@@ -5,7 +5,7 @@ Every field is always there: the gate refuses a call with one missing.
 
 from typing import TYPE_CHECKING, Any
 
-from jarvis import paths
+from jarvis import contract, paths
 from jarvis.operations import place_of
 from jarvis.redact import typed_how
 
@@ -14,6 +14,15 @@ if TYPE_CHECKING:
 
     from jarvis.callgate import Caller, CallGate
     from jarvis.operations import Heard, Operation, Request
+
+
+def reason_of(text: str) -> str:
+    """Return which refusal of the contract a text is, by name; "runs" for none."""
+    for name, said in contract.GATE["refused"].items():
+        start, _, rest = said["text"].partition("{")
+        if text and text.startswith(start) and text.endswith(rest.rpartition("}")[2]):
+            return name
+    return "another" if text else "runs"
 
 
 def asked(  # ruff: ignore[too-many-parameters] - the call, what it is and whose it is
