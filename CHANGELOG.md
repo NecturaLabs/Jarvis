@@ -1449,6 +1449,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   while its window is out of sight.
 - When a file with your notes or with how Jarvis talks cannot be read for a moment, a change of it keeps what is in it.
 - Jarvis Web keeps the links that a search listed, also after Jarvis was refused another page in between.
+- In Jarvis Web, a request goes on after a restart also when you had just added words to it.
 - In Jarvis Web, a message whose reply is still being written keeps the time you sent it when you reload the page.
 - A sum that divides by a number too small to count, such as `pi / 1e-400`, says so. It gave no reason.
 - A logarithm beside a very small, very large or nearly equal number is right (`log(pi, 1/10**400)`), the last digit of
