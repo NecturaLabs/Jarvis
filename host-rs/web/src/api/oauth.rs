@@ -1,6 +1,6 @@
 //! Asking Google or Discord who a person is, once their browser came back with a code.
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context as _, ensure};
 use base64::{
@@ -13,10 +13,7 @@ use http::{Method, Request, Uri, header};
 use http_body_util::{BodyExt as _, Full, Limited};
 use hyper::client::conn::http1;
 use hyper_util::rt::TokioIo;
-use rustls::{
-    ClientConfig, RootCertStore,
-    pki_types::{CertificateDer, ServerName, pem::PemObject as _},
-};
+use rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
 use serde_json::Value;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -48,16 +45,6 @@ pub struct Exchange {
     user_agent: String,
     google: Google,
     discord_pictures: String,
-}
-
-/// The certificate authorities in a file.
-pub fn authorities(file: &Path) -> anyhow::Result<RootCertStore> {
-    let mut roots = RootCertStore::empty();
-    let read = CertificateDer::pem_file_iter(file);
-    for certificate in read.context("no certificate authorities")? {
-        roots.add(certificate?)?;
-    }
-    Ok(roots)
 }
 
 impl Exchange {

@@ -46,11 +46,14 @@ FLOW_AGE: int = contract.LIMITS["session"]["flow_s"]
 LAST_SEEN_INTERVAL: int = contract.LIMITS["session"]["seen_s"]
 MAX_FLOWS: int = contract.LIMITS["session"]["flows"]
 MAX_SESSIONS: int = contract.LIMITS["session"]["per_sign_in"]
-DISCORD_PICTURES = "https://cdn.discordapp.com"
-GOOGLE_AVATAR_ORIGIN = "https://lh3.googleusercontent.com"
-GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
-# What the providers have heard from Jarvis until now: the Rust server says the same.
-USER_AGENT = f"python-httpx/{httpx.__version__}"
+_SIGN_IN = contract.sign_in()
+_DISCORD: dict[str, Any] = _SIGN_IN["discord"]
+_GOOGLE: dict[str, Any] = _SIGN_IN["google"]
+DISCORD_PICTURES: str = _DISCORD["pictures"]
+GOOGLE_AVATAR_ORIGIN: str = _GOOGLE["pictures"]
+GOOGLE_ISSUERS: tuple[str, ...] = tuple(_GOOGLE["issuers"])
+# What the providers have heard from Jarvis until now: both servers say it.
+USER_AGENT: str = _SIGN_IN["user_agent"]
 _READY_LOCK = threading.Lock()
 _READY: set[tuple[Path, int, int]] = set()
 
@@ -918,13 +921,13 @@ class OAuthProvider:
 class DiscordAuth(OAuthProvider):
     """Server-side Discord authorization for a dedicated Discord application."""
 
-    authorization_url = "https://discord.com/oauth2/authorize"
-    exchange_url = "https://discord.com/api/v10/oauth2/token"
-    user_url: ClassVar[str] = "https://discord.com/api/v10/users/@me"
-    callback = "/auth/callback"
-    flow_cookie = "jarvis-discord"
-    scope = "identify email"
-    client_pattern = DISCORD
+    authorization_url = _DISCORD["authorization_url"]
+    exchange_url = _DISCORD["exchange_url"]
+    user_url: ClassVar[str] = _DISCORD["user_url"]
+    callback = _DISCORD["callback"]
+    flow_cookie = _DISCORD["cookie"]
+    scope = _DISCORD["scope"]
+    client_pattern = re.compile(contract.PATTERNS[_DISCORD["client_id"]])
 
     @override
     def _identify(self, client: httpx.Client, code: str, verifier: str) -> Identity:
@@ -950,13 +953,13 @@ class DiscordAuth(OAuthProvider):
 class GoogleAuth(OAuthProvider):
     """Verify a Google identity received from Google's TLS token endpoint."""
 
-    authorization_url = "https://accounts.google.com/o/oauth2/v2/auth"
-    exchange_url = "https://oauth2.googleapis.com/token"
-    callback = "/auth/google/callback"
-    flow_cookie = "jarvis-google"
-    scope = "openid email profile"
-    section = "web"
-    client_pattern = re.compile(r"[A-Za-z0-9_-]{1,200}\.apps\.googleusercontent\.com")
+    authorization_url = _GOOGLE["authorization_url"]
+    exchange_url = _GOOGLE["exchange_url"]
+    callback = _GOOGLE["callback"]
+    flow_cookie = _GOOGLE["cookie"]
+    scope = _GOOGLE["scope"]
+    section = _GOOGLE["section"]
+    client_pattern = re.compile(contract.PATTERNS[_GOOGLE["client_id"]])
     openid = True
 
     @override

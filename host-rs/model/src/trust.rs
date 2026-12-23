@@ -8,6 +8,7 @@ use std::{
 };
 
 use anyhow::Context as _;
+use jarvis_tools_web::wire::certificates;
 use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, Error, RootCertStore, SignatureScheme,
     client::{
@@ -16,7 +17,7 @@ use rustls::{
         verify_server_name,
     },
     crypto::{CryptoProvider, aws_lc_rs, verify_tls12_signature, verify_tls13_signature},
-    pki_types::{CertificateDer, ServerName, TrustAnchor, UnixTime, pem::PemObject as _},
+    pki_types::{CertificateDer, ServerName, TrustAnchor, UnixTime},
     server::ParsedCertificate,
 };
 use tokio_rustls::TlsConnector;
@@ -44,9 +45,7 @@ impl Trust {
         {
             return Ok(connector.clone());
         }
-        let certificates = CertificateDer::pem_file_iter(&self.file)
-            .and_then(Iterator::collect::<Result<Vec<_>, _>>)
-            .context("could not read the certificates")?;
+        let certificates = certificates(&self.file).context("could not read the certificates")?;
         let connector = TlsConnector::from(Arc::new(trusting(certificates)?));
         *read = Some((changed, connector.clone()));
         Ok(connector)
@@ -54,14 +53,16 @@ impl Trust {
 }
 
 fn trusting(certificates: Vec<CertificateDer<'static>>) -> anyhow::Result<ClientConfig> {
-    anyhow::ensure!(!certificates.is_empty(), "no certificate is in the file");
-    let known = certificates.into_iter().map(|certificate| {
-        let anchor = anchor_from_trusted_cert(&certificate)?.to_owned();
-        anyhow::Ok((certificate, anchor))
+    // One that is of no use is left out, and trusts nobody.
+    let known = certificates.into_iter().filter_map(|certificate| {
+        let anchor = anchor_from_trusted_cert(&certificate).ok()?.to_owned();
+        Some((certificate, anchor))
     });
+    let known: Vec<_> = known.collect();
+    anyhow::ensure!(!known.is_empty(), "no usable certificate is in the file");
     let provider = Arc::new(aws_lc_rs::default_provider());
     let verifier = Known {
-        certificates: known.collect::<Result<_, _>>()?,
+        certificates: known,
         provider: Arc::clone(&provider),
     };
     let mut config = ClientConfig::builder_with_provider(provider)

@@ -54,6 +54,9 @@ Holds Jarvis Web's address in front of the Python server
 | `workspace/` | What is done to those files: lists and previews, changes, downloads as they are or as a zip, and a file fetched from the web for a request (`fetch.rs`) |
 | `api/shared.rs`, `pages/` | Artifacts as visitors see them, their sign-in for that alone, and Markdown as safe HTML |
 | `accounts/src/access.rs`, `usage.rs`, `words.rs` | Who may enter, their sign-ins and sessions, and what each account used of its tier, for `jarvisctl webchat` too |
+| `web/src/start.rs` | `jarvis-web serve`: this program first, with the Python server behind it for what only that one does |
+| `serving/src/options.rs`, `told.rs` | What a site is served with: the options, the settings, the credentials and the rules of the page, which Python tells the program when Python is first |
+| `serving/src/certificate.rs` | The certificate the server makes for itself, kept while it is good for the site's name |
 | `accounts/src/lib.rs`, `site.rs` | How those files are opened, made and changed, and what the owner switches with a file: maintenance and the web filters |
 | `store/` | The other files of accounts: computers, consent, settings, chats, artifacts and sites |
 | `shown.rs` | What is shown of a saved reply: its steps and todos, masked again |
@@ -235,7 +238,7 @@ two seconds instead, and Python takes over when it does not. So does one on a PC
 | File | Holds |
 |---|---|
 | `ctl/src/door.rs` | Which commands it answers, and the way to Python |
-| `ctl/src/line.rs`, `help.rs`, `wrap.rs` | The command line, and its help laid out as `argparse` and `textwrap` do it |
+| `line/src/lib.rs`, `ctl/src/help.rs`, `wrap.rs` | The command line, and its help laid out as `argparse` and `textwrap` do it |
 | `ctl/src/profile.rs` | Whether it runs in live or in the sandbox, and whose folders it uses |
 | `ctl/src/logs.rs`, `journal.rs`, `status.rs` | `jarvisctl logs` on the log files and on the journal, and `status` |
 | `ctl/src/overview.rs` | `jarvisctl` without a command: what runs, PC audio, the Spotify login, then the live log |

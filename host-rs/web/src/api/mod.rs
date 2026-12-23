@@ -42,7 +42,7 @@ use http::StatusCode;
 use jarvis_accounts::site::is_closed;
 use jarvis_model::server::Model;
 use jarvis_program::pyjson;
-use jarvis_tools_web::wire::System;
+use jarvis_tools_web::wire::{System, authorities};
 use serde_json::{Map, Value, json};
 use tokio::{
     runtime::Handle,
@@ -595,7 +595,7 @@ impl Api {
             usage: Arc::clone(&usage),
             maintenance: accounts.maintenance.clone(),
         };
-        let roots = oauth::authorities(&accounts.certificates)?;
+        let roots = authorities(&accounts.certificates).map_err(anyhow::Error::msg)?;
         let owners = Arc::clone(&access);
         let engines = Engines::new(
             Arc::new(System::new(roots.clone())?),

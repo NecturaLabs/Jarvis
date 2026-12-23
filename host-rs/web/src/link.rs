@@ -15,6 +15,7 @@ use std::{
     os::fd::{AsFd, OwnedFd},
     os::unix::net::UnixStream as StdUnixStream,
     path::PathBuf,
+    process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -55,6 +56,8 @@ const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
 const LONGEST_ANSWER: Duration = Duration::from_secs(30);
+/// For Python to load all it needs.
+const LONGEST_START: Duration = Duration::from_secs(90);
 const LARGEST_PACKET: usize = 256 * 1024;
 
 /// What the Python server says once, before anything else.
@@ -243,6 +246,28 @@ pub struct Link {
 }
 
 impl Link {
+    /// Starts the Python server behind this one, with a socket as its standard input.
+    pub fn before(command: &mut Command) -> anyhow::Result<(Self, Child)> {
+        use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
+        let kind = SocketType::SEQPACKET;
+        let (ours, theirs) = socketpair(AddressFamily::UNIX, kind, SocketFlags::CLOEXEC, None)?;
+        let child = command.stdin(Stdio::from(theirs)).spawn();
+        let child = child.context("its Python part could not be started")?;
+        // The command keeps its copy of the other end, which would hide that the child is gone.
+        command.stdin(Stdio::null());
+        let ours = StdUnixStream::from(ours);
+        ours.set_nonblocking(true)?;
+        Ok((Self::over(UnixStream::from_std(ours)?), child))
+    }
+
+    /// Waits until the Python server behind this one can answer.
+    pub async fn begins(&self) -> anyhow::Result<()> {
+        let (said, _) = timeout(LONGEST_START, self.receive()).await??;
+        let spoken: Spoken = serde_json::from_slice(&said)?;
+        anyhow::ensure!(spoken.protocol == PROTOCOL, "another protocol");
+        Ok(())
+    }
+
     /// Takes the socket given as standard input, and what the Python server says first.
     pub async fn open(stdin: impl AsFd) -> anyhow::Result<(Self, Hello, Vec<OwnedFd>)> {
         let socket = stdin.as_fd().try_clone_to_owned()?;

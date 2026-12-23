@@ -89,7 +89,8 @@ to compare the two halves in use. Option 4 adds a program to install and configu
     sign others, as most do. `trust.rs` takes such a one when it is the very one in the owner's file, its dates hold and it
     names the server, as Python does. A trusted certificate vouches for another only while it is in date and if it says
     that it may sign, which `webpki` asks of no certificate it is told to trust. Both are looked at for each new
-    connection, so no TLS session is resumed.
+    connection, so no TLS session is resumed. One in the file that cannot be read or used is left out, here and for the
+    sign-in with Google or Discord. It then vouches for nobody. A file in which none can be used is refused.
   - The Python server keeps the one line for model turns. A call asks for its turn with a socket, as for a
     workspace. The turn is free again when that closes, however the program ends, and before the computer has the
     last of its answer. So its next call never finds its own turn taken.
@@ -465,6 +466,40 @@ optimisation:
 | Until the page may speak | 1.6 and 1.1 ms | 0.7 and 0.7 ms |
 | Until the wake word is listened for | 1.2 and 0.9 ms | 0.7 and 0.8 ms |
 | The wake words | 0.5 and 0.4 ms | 0.2 and 0.3 ms |
+
+## Amendment (2026-12-23): `jarvis-web` can be the first of the two programs
+
+With `start = "rust"` under `[webchat]`, `jarvisctl webchat serve` becomes `jarvis-web serve`. That program reads the
+options, the settings, the key of the model server and the credentials of Google and Discord, makes the tables of
+accounts and the certificate of `--https`, binds the address and says that it serves. It starts the Python server
+behind it, over the same socket and with the same messages, for what only that one does yet. The default stays
+`"python"`.
+
+- **A setting, and not a choice of the script.** The setting can be changed back without a new build, `jarvisctl doctor`
+  knows it, and it stands beside `server`, which chooses the program that holds the address.
+- **Nothing serves in its place.** With `start = "rust"` and no usable program, `jarvisctl` says why and what mends it, and ends
+  with 127, which Jarvis's own units take as a reason not to start it again. A line or settings that are wrong are still Python's to explain.
+- **The two live and die together.** When one ends, the other reads the end of the socket and ends, too, and systemd
+  starts both again. With Python first, a crashed `jarvis-web` was started again beside it.
+- **A stop reaches the Python server from the program,** which goes on until the running requests are set aside and
+  their pages know. A key at the terminal goes to the program alone. While the Python server still starts, a stop ends
+  both at once. One that hangs is killed 45 seconds after the stop, before systemd would end both.
+- **What is wrong ends the start.** The program makes every table before it serves, and one that cannot be made ends the
+  start with a line that names the file. The Python server made some of them at the first request for them and failed
+  that request. Files that others could read are for the user alone from then on. The files of `--tls-cert` and
+  `--tls-key` are read before anything is made, and the program says that it listens only once it does.
+- **The certificate authorities are the system's** (`/etc/ssl/cert.pem`), not those of Python's `certifi`. They come with the
+  system's updates, and what the user trusts counts here, too. There is no setting for the file: a made-up one would
+  vouch for whoever signs people in.
+- **`rcgen` makes the certificate of `--https`.** It was in the lock for tests already and brings no other library. The
+  certificate has the same names, dates and key as Python's, and each of the two keeps what the other made.
+- **The program writes its own log lines,** to a file beside the Python server's of the same day and to the journal, by
+  the same settings (`host-rs/logs`). Those of `jarvis-reader` go there through it, under their own name. A journal or a
+  disk that takes no line stops nothing.
+- **An address of the site** must be written as a browser writes it, in small letters without a name or path. Python took
+  a few more spellings, which no browser sends and which so matched no request.
+- `tests/test_webchat_serve.py` holds the two starts together: every value that the program knows of a site, and the
+  answers, headers, cookies and files of two servers started with the same options.
 
 ## Related
 

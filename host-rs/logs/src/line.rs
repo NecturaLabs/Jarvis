@@ -19,6 +19,8 @@ const MOST_FIELDS: usize = CHECKED.at("fields").whole();
 const CLOCK: SignedDuration = SignedDuration::from_secs(CHECKED.at("clock_s").whole() as i64);
 const LEVELS: [&str; 5] = LOGS.at("levels").list();
 const OUTCOMES: [&str; 6] = LOGS.at("outcomes").list();
+/// Children whose lines a program passes on, which keep their name (`_BESIDE` in `childlog.py`).
+const BESIDE: [&str; 1] = ["jarvis-reader"];
 const NOT_A_CODE: &str = "not-a-code";
 /// What a line says in a place of its own. The rest are the fields of its event.
 const CORE: [&str; 14] = [
@@ -50,8 +52,10 @@ impl Line {
         put("level", level.into());
         let msg = shown(word("msg").unwrap_or_default(), MSG_CHARS);
         put("msg", msg.replace('\n', " ").into());
-        put("process", process.into());
-        put("pid", process::id().into());
+        let beside = word("process").filter(|name| BESIDE.contains(name));
+        let pid = said.get("pid").and_then(Value::as_u64).unwrap_or(0);
+        put("process", beside.unwrap_or(process).into());
+        put("pid", beside.map_or(process::id().into(), |_| pid.into()));
         for (name, label) in [
             ("request", &labels.request),
             ("session", &labels.session),

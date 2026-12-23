@@ -1,4 +1,6 @@
 {
   "email": "[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\\.[a-z0-9-]+)+",
-  "discord_id": "[0-9]{1,32}"
+  "discord_id": "[0-9]{1,32}",
+  "google_client": "[A-Za-z0-9_-]{1,200}\\.apps\\.googleusercontent\\.com",
+  "receipt_check": "(?:Blocked checks|Failed checks|Measured in the preview): [a-z_]+(?:, [a-z_]+)*\\.|Workspace files changed: (?:0|unknown)\\."
 }

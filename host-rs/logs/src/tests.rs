@@ -8,7 +8,6 @@ use std::{
 };
 
 use jiff::{ToSpan as _, civil::Date};
-use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
@@ -78,6 +77,42 @@ fn names_and_days_are_the_contracts() {
     assert!(is_day("2026-07-01") && is_day("9999-99-99"));
     for name in ["2026-7-01", "2026-07-011", "2026_07-01", "٢٠٢٦-07-01", ""] {
         assert!(!is_day(name), "{name}");
+    }
+}
+
+#[test]
+fn a_childs_line_keeps_its_name_and_no_secret() {
+    let secret = format!("Bearer {}", "a1B2".repeat(10));
+    let said = json!({
+        "level": "ERROR", "msg": format!("It broke off: {secret}\u{1b}[2J"), "event": "a.b",
+        "process": "jarvis-reader", "pid": 7, "request": "0123abcd", "why": "two words",
+    });
+    for (said, process, event) in [
+        (said.to_string(), "jarvis-reader", "a.b"),
+        (format!("no line: {secret}"), "", "program.output"),
+        (
+            r#"{"process": "jarvis-engine", "msg": "x"}"#.to_owned(),
+            "",
+            "",
+        ),
+    ] {
+        let line = of_child(&said);
+        assert!(
+            !line.contains("a1B2a1B2") && !line.contains(['\n', '\u{1b}']),
+            "{line}"
+        );
+        let whole = Line::read(&line, &Labels::default(), "web", Timestamp::now()).unwrap();
+        let read: Value = serde_json::from_str(&whole.text()).unwrap();
+        let name = if process.is_empty() { "web" } else { process };
+        assert_eq!(read["process"], name, "{read}");
+        assert_eq!(read["event"].as_str().unwrap_or_default(), event);
+        if process == "jarvis-reader" {
+            assert_eq!(
+                (&read["pid"], &read["request"]),
+                (&json!(7), &json!("0123abcd"))
+            );
+            assert_eq!(read["why"], "not-a-code");
+        }
     }
 }
 

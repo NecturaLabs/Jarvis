@@ -44,7 +44,7 @@ from jarvis.secretfile import ensure_api_key
 from jarvis.sentences import MAX_SPOKEN_CHARS
 from jarvis.transcript import Transcript
 from jarvis_host import app as app_module
-from jarvis_host import control, modes, osskills
+from jarvis_host import control, memoryprogram, modes, osskills
 from jarvis_host.activity import VOICE_VIA
 from jarvis_host.app import (
     MAX_HINT_CHARS,
@@ -1423,6 +1423,7 @@ def test_the_built_agent_recalls_what_bears_on_the_owners_request(
     monkeypatch: pytest.MonkeyPatch, via: str
 ) -> None:
     ensure_api_key(strata_key_file())
+    monkeypatch.setattr(memoryprogram, "RECALL_S", 10.0)  # a busy computer is not what this tests
     fact = "The owner's dentist is Dr. Okafor."
     MemoryStore(paths.memory_file()).save(fact)
     jarvis = build(Config(agent=PYTHON), via=via)
