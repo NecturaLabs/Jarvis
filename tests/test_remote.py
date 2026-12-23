@@ -561,8 +561,9 @@ def test_backend_doctor_checks_the_server_without_client_requirements(
 
 
 def test_remote_metadata_sets_limits_picture_support_and_about(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, with_tools: None
 ) -> None:
+    del with_tools
     cfg = _remote()
     services.write_remote_key(cfg, KEY)
     seen: list[httpx.Request] = []

@@ -22,11 +22,14 @@ from typing import TYPE_CHECKING, Any, cast
 
 import messages
 import pytest
+from with_tools import with_tools
 
 from jarvis import paths
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator, Sequence
+
+__all__ = ["with_tools"]  # for every test that asks for it
 
 # Programs Jarvis drives; a unit test fakes them, it never starts the real one.
 FORBIDDEN_PROGRAMS = frozenset(

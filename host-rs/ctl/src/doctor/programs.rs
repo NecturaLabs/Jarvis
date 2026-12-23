@@ -8,6 +8,7 @@ use std::{
 
 use jarvis_accounts::site::chosen;
 use jarvis_services::{
+    Role,
     builds::is_intact,
     programs::{self, BUILT, Digests, Unusable, checkouts_of, place},
     setup::quoted,
@@ -34,6 +35,9 @@ pub(super) fn all(known: &Known) -> Part {
     let values = &known.values;
     let mut digests = Digests::new();
     let mut part = own(known, &mut digests);
+    if known.strata.mode == Role::Backend {
+        return part; // it answers no requests and runs no tools
+    }
     let mut look = |what: &str, name, set: &str, needed| {
         let path = place(&known.checkout, &known.home, name, set);
         let why = problem(&path, name, &mut digests);

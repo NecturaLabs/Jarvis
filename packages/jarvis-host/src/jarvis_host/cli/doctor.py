@@ -800,14 +800,15 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     cfg = load_config()
     checks, notes = essential_checks(cfg)
     checks.append(privacy.doctor_check())
-    programs = (
-        own_program_check(),
-        agent_program_check(cfg),
-        web_program_check(cfg),
-        engine_program_check(cfg),
-        tools_program_check(cfg),
-        gate_program_check(cfg),
-    )
+    programs = [own_program_check()]
+    if cfg.strata.mode != "backend":  # which answers no requests and runs no tools
+        programs += [
+            agent_program_check(cfg),
+            web_program_check(cfg),
+            engine_program_check(cfg),
+            tools_program_check(cfg),
+            gate_program_check(cfg),
+        ]
     checks.extend(check for found, _ in programs for check in found)
     notes.extend(note for _, noted in programs for note in noted)
     notes.extend(web_filter_notes(cfg))

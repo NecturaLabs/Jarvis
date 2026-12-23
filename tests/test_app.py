@@ -10,7 +10,6 @@ import httpx
 import pytest
 from scripted_model import ScriptedModel, call, say
 from test_pc_windows import FakeDesktop
-from with_tools import with_tools
 
 from jarvis import __version__, paths
 from jarvis.agent import NO_ACTION, THINK_HARDER, Agent, Hooks, Limits
@@ -87,8 +86,6 @@ from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.voices import VoiceControl
-
-__all__ = ["with_tools"]
 
 PYTHON = AgentConfig(engine="python")  # the engine is no part of what these tests are about
 GATE = ToolsConfig(gate="python")  # without its program the gate in Rust refuses every call

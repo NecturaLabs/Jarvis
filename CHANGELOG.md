@@ -1529,6 +1529,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvisctl doctor` on a computer with only the model server no longer looks for the programs of Jarvis Web and of the
+  tools, which it does not use.
 - In Jarvis Web, a chat in which a command had run goes on after a restart of the server or the PC. It could say
   that your isolated workspace was unavailable. A page that comes back in the first moment after a restart now waits
   for the request that goes on, and one that comes back while the server is still stopping is told to ask again.
