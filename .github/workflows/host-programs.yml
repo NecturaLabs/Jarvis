@@ -273,7 +273,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    timeout-minutes: 25
+    timeout-minutes: 40
     env:
       UV_PYTHON_PREFERENCE: managed
       PIPEWIRE_REMOTE: /nonexistent
