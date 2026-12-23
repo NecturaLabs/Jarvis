@@ -179,6 +179,22 @@ def test_artifact_validation_limits_and_symlink_refusal(tmp_path: Path) -> None:
     assert outside.read_text(encoding="utf-8") == "keep"
 
 
+@pytest.mark.parametrize(
+    ("name", "to"),
+    [
+        ("artifact_create", {"title": "Tides", "category": "plans", "kind": "markdown"}),
+        ("artifact_update", {"path": "artifacts/plans/tides.md"}),
+    ],
+)
+def test_a_text_may_be_as_long_as_a_file(name: str, to: dict[str, object], tmp_path: Path) -> None:
+    ops = {op.name: op for op in artifact_ops(tmp_path)}
+    longest = "a" * MAX_ARTIFACT_BYTES
+
+    assert validate_args(ops[name], {**to, "content": longest})["content"] == longest
+    with pytest.raises(ArgumentError, match="content is too long"):
+        validate_args(ops[name], {**to, "content": longest + "a"})
+
+
 def test_artifact_policy_deny_refuses_call(tmp_path: Path) -> None:
     ops = {op.name: op for op in artifact_ops(tmp_path)}
     verdict = decide(ops["artifact_delete"], "artifact_delete", {"artifact_delete": "deny"})

@@ -15,7 +15,7 @@ import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Final, Protocol, cast
 
 from jarvis import paths
 from jarvis.audit import last_event
@@ -178,6 +178,12 @@ def check(cfg: Config, launch: Launch) -> Versions:
     return parse_check(_answer(code, out, err, "update --check"))
 
 
+_WAITED: Final = {  # by the audited result of the last update
+    "waiting": "; the last update waited for free memory, so close a game first",
+    "server off": "; the last update waited because the model server was off, so start it first",
+}
+
+
 def doctor_notes(cfg: Config, launch: Launch) -> list[str]:
     """Say whether Strata is current, for `jarvisctl doctor`; a check that fails is a note.
 
@@ -190,12 +196,8 @@ def doctor_notes(cfg: Config, launch: Launch) -> list[str]:
     except (StrataUpdateError, OSError) as exc:
         return [f"note Strata update check failed: {exc}"]
     if versions.behind:
-        waiting = last_event(paths.audit_file(), "strata-update")
-        why = (
-            "; the last update waited for free memory, so close a game first"
-            if waiting and waiting.get("result") == "waiting"
-            else ""
-        )
+        last = last_event(paths.audit_file(), "strata-update") or {}
+        why = _WAITED.get(str(last.get("result")), "")
         return [
             (
                 f"warning: Strata is out of date ({versions.describe()}){why}; "
