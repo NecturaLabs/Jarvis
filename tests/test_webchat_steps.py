@@ -362,12 +362,19 @@ def test_the_service_own_values_are_read_but_never_the_workspace() -> None:
 
 
 def test_a_model_that_cannot_answer_reads_as_maintenance_on_the_web() -> None:
-    from jarvis.agent.constants import MAINTENANCE, MODEL_DOWN, MODEL_MISSING, MODEL_NO_ROOM  # ruff: ignore[import-outside-top-level]
+    from jarvis.agent import constants  # ruff: ignore[import-outside-top-level]
     from jarvis_host.webchat.worker import web_reply  # ruff: ignore[import-outside-top-level]
 
-    for reply in (MODEL_DOWN, MODEL_MISSING, MODEL_NO_ROOM):
-        assert web_reply(reply) == MAINTENANCE
-        assert web_reply(f"Note saved. {reply}") == f"Note saved. {MAINTENANCE}"  # after an action
+    for reply in (
+        constants.MODEL_DOWN,
+        constants.MODEL_MISSING,
+        constants.MODEL_NO_ROOM,
+        constants.MODEL_OFF,
+    ):
+        assert web_reply(reply) == constants.MAINTENANCE
+        assert (
+            web_reply(f"Note saved. {reply}") == f"Note saved. {constants.MAINTENANCE}"
+        )  # after an action
     assert web_reply("Hello.") == "Hello."
 
 

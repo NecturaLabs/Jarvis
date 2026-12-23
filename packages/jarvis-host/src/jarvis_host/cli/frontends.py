@@ -50,7 +50,13 @@ def cmd_print(prompt_arg: str) -> int:
         return 2
     setup_logging("print", stderr="warnings")
     try:
-        jarvis = build(load_config(), via="ask", session=secrets.token_hex(8), units=StrataUnits())
+        jarvis = build(
+            load_config(),
+            via="ask",
+            session=secrets.token_hex(8),
+            units=StrataUnits(),
+            model_off=StrataUnits.turned_off,
+        )
     except SetupError as exc:
         print(f"jarvisctl: {exc}", file=sys.stderr)
         return 2
@@ -147,7 +153,13 @@ class _NormalSession:
     def __init__(self, cfg: config.Config, session_id: str) -> None:
         super().__init__()
         self._section = cfg.chat
-        jarvis = build(cfg, via="acp", session=session_id, units=StrataUnits())
+        jarvis = build(
+            cfg,
+            via="acp",
+            session=session_id,
+            units=StrataUnits(),
+            model_off=StrataUnits.turned_off,
+        )
         self._agent, self._todos = jarvis.agent, jarvis.todos
 
     def follow_plan(self, listener: Callable[[tuple[Todo, ...]], None]) -> None:
@@ -191,7 +203,9 @@ class _CodingSession:
         super().__init__()
         self._config: config.Config = cfg
         self._session_id = session_id
-        jarvis = build(cfg, via="acp", session=session_id, mode="coding")
+        jarvis = build(
+            cfg, via="acp", session=session_id, mode="coding", model_off=StrataUnits.turned_off
+        )
         self._agent, self._todos = jarvis.agent, jarvis.todos
         self._plan_listeners: list[Callable[[tuple[Todo, ...]], None]] = []
         self._first = first
@@ -237,7 +251,13 @@ class _CodingSession:
             return line
         if cfg != self._config:
             try:
-                jarvis = build(cfg, via="acp", session=self._session_id, mode="coding")
+                jarvis = build(
+                    cfg,
+                    via="acp",
+                    session=self._session_id,
+                    mode="coding",
+                    model_off=StrataUnits.turned_off,
+                )
             except SetupError as exc:
                 return str(exc)
             agent = jarvis.agent
