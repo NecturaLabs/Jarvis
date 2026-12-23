@@ -61,7 +61,7 @@ def _of_the_checkout(venv: Path) -> list[Path]:
     for link in added:
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(ROOT / link.name)
-    if not python.exists():
+    if not (python.exists() or python.is_symlink()):  # a link may lead nowhere here
         python.parent.mkdir(parents=True, exist_ok=True)
         python.write_text(PYTHON, encoding="utf-8")
         python.chmod(0o700)
