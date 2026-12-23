@@ -27,6 +27,7 @@ from jarvis_host.speechproc import wire
 from jarvis_host.speechproc.bank import MAX_VOICES, VoiceBank
 from jarvis_host.speechproc.base import NothingSpokenError
 from jarvis_host.speechproc.client import (
+    LostError,
     RemoteEngine,
     SpeechClient,
     SpeechFailedError,
@@ -554,7 +555,8 @@ def test_a_text_is_read_aloud_as_far_as_its_limit(
             _read(client, "a" * 101)
         with client.request("read", {"voice": "a voice"}) as asked:
             asked.send({}, b"\xff")
-            asked.send({"end": True})
+            with contextlib.suppress(LostError):  # it may be told, and gone, by then
+                asked.send({"end": True})
             with pytest.raises(SpeechProcessError):
                 asked.answer()
         assert _read(client, "Still here.") == ["Still", "here.", 11]
