@@ -139,7 +139,7 @@ A job whose time came is done once, or Jarvis says that it may not have been.
 ## Amendment (2026-12-23): the Rust program keeps the same rules
 
 With `[tools] schedule = "rust"` the program `jarvis-tools` reads and changes the jobs file (`host-rs/schedule/`,
-[ADR 0072](0072-the-web-tools-move-to-rust.md)). Python stays the default and does each call that the program does not take.
+[ADR 0072](0072-the-web-tools-move-to-rust.md)). Rust is the default since 2026-12-23, and Python does each call that the program does not take.
 So both must decide the same, and what one side decided the other never decides again.
 
 - **One set of rules.** All of the amendment above holds for the program too: a job is compared as a whole (`Job::is_same`),

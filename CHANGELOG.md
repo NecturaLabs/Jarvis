@@ -42,44 +42,43 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   without the program, and always with `spotify = "python"` under `[tools]`.
 - `jarvis-tools` also downloads and watches videos, in the same sandbox as before, for you and for Jarvis Web's
   accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
-- `jarvis-tools` can also keep your reminders and scheduled requests, in the same file as before. It is off until
-  `schedule = "rust"` under `[tools]`; without the program Python does it.
+- `jarvis-tools` now does nearly everything Jarvis does on your PC, as the points below say. Each group has a switch
+  under `[tools]`, and `"python"` there gives it back to Python: `pc`, `desktop`, `commands`, `processes`, `memory`,
+  `schedule`, `artifacts`, `documents`, `calculate`, `guides` and `about`. Without the program Python does its work, but
+  for the pages of reports and the health of your drives. The voice service takes about 8 MB more memory when idle and
+  about 13 MB more once it has used every group.
+- `jarvis-tools` keeps your reminders and scheduled requests, in the same file as before.
 - An answer of `jarvis-tools` that Jarvis cannot read ends only the call it belongs to. The others go on.
-- `jarvis-tools` can also list, read, search and write your files, within the same folders and with the same files kept
-  shut. It is off by default: set `pc = "rust"` under `[tools]`.
-- `jarvis-tools` can also list, change and close the open windows, take screenshots, find and open your programs,
-  Steam games and web pages, and change the PC's volume, media players and power. It is off by default: set
-  `desktop = "rust"` under `[tools]`.
-- `jarvis-tools` can also list your running programs and stop the one you mean, tell how your PC is doing and look at what
-  you have Jarvis watch. A graphics driver or disk that hangs then costs a few seconds and its own figures. It is off by
-  default: set `processes = "rust"` under `[tools]`.
+- `jarvis-tools` lists, reads, searches and writes your files, within the same folders and with the same files kept
+  shut.
+- `jarvis-tools` lists, changes and closes the open windows, takes screenshots, finds and opens your programs,
+  Steam games and web pages, and changes the PC's volume, media players and power.
+- `jarvis-tools` lists your running programs and stops the one you mean, tells how your PC is doing and looks at what
+  you have Jarvis watch. A graphics driver or disk that hangs then costs a few seconds and its own figures.
 - `jarvis-tools` also tells how healthy your drives are, as they say themselves: how much of their life is used, spare
   blocks, bad sectors or media errors, temperature, hours and what was written. Ask how the PC is doing and a drive is named
   only when it warns: it says it is failing, has a figure at its maker's limit, has errors, runs out of spare blocks or has
   used 90% of its life. Figures older than an hour come with their age. UDisks
-  gives the figures; Jarvis reads them without extra rights and tests no drive. Set `processes = "rust"` under `[tools]`.
-- `jarvis-tools` can also read the guides Jarvis works by: its own, yours, those of the plugins you enabled and
-  Omarchy's. It is off by default: set `guides = "rust"` under `[tools]`.
-- The program `jarvis-tools` can say what Jarvis is and how it is set up, and read its own settings files for the model.
-  It is off by default: set `about = "rust"` under `[tools]`.
-- `jarvis-tools` can also run the shell commands you say and those in a project folder, also the ones that go on in the
-  background, with the same limits and the same sandbox. It is off by default: set `commands = "rust"` under `[tools]`.
-- `jarvis-tools` can also make, change and redact the PDF, Word and Excel files of Jarvis Web's accounts, with the code
-  the terminal client has. It is off by default: set `documents = "rust"` under `[tools]`.
-- `jarvis-tools` can also keep, find and forget long-term memories and answer the memory tools, in the same file and
-  with the same answers (`[tools] memory = "rust"`; the default stays Python). The Memories page of Jarvis Web uses it
+  gives the figures; Jarvis reads them without extra rights and tests no drive.
+- `jarvis-tools` reads the guides Jarvis works by: its own, yours, those of the plugins you enabled and Omarchy's.
+- `jarvis-tools` says what Jarvis is and how it is set up, and reads its own settings files for the model. The value of a
+  setting whose name Jarvis does not know, such as a misspelt one, is left out.
+- `jarvis-tools` runs the shell commands you say and those in a project folder, also the ones that go on in the
+  background, with the same limits and the same sandbox.
+- `jarvis-tools` makes, changes and redacts the PDF, Word and Excel files of Jarvis Web's accounts, with the code
+  the terminal client has.
+- `jarvis-tools` keeps, finds and forgets long-term memories and answers the memory tools, in the same file and
+  with the same answers. The Memories page of Jarvis Web uses it
   too. Before its first
   change it leaves a private copy of the file, which goes with the first memory you correct or forget, or after 30
   days. A request waits at most a quarter of a second for its memories.
-- With the same setting `jarvis-tools` also finds what was said in earlier sessions and reads one back
+- `jarvis-tools` also finds what was said in earlier sessions and reads one back
   (`search_transcripts`), with the same answers as Python. It looks only in Jarvis's own folders, reads no link,
   answers only the user's own request and gives up after 20 seconds.
-- `jarvis-tools` can also change the notes you ask Jarvis to keep, in the same file and with the same answers, when
-  `memory = "rust"` is set under `[tools]`. A change whose request you stop before it is made is not made.
-- With the same setting, `jarvis-tools` also changes how Jarvis talks and your details, in the same files and with the
+- `jarvis-tools` changes the notes you ask Jarvis to keep, in the same file and with the same answers. A change whose request you stop before it is made is not made.
+- `jarvis-tools` also changes how Jarvis talks and your details, in the same files and with the
   same answers. A style and a language set at the same moment are now both kept, in Python too.
-- `jarvis-tools` can also work out sums, with the calculator the terminal client has. It is off by default: set
-  `calculate = "rust"` under `[tools]`.
+- `jarvis-tools` works out sums, with the calculator the terminal client has.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too), saved and shared artifacts, hosted sites and the owner's pages. It

@@ -86,7 +86,7 @@ reach the program's address check. That sandbox holds the program read-only and 
 ## Amendment (2026-12-23): the guides the model reads
 
 `jarvis-tools` can also read the guides of `read_skill` and `os_skill` and write their list for the prompt
-(`[tools] guides`, off by default).
+(`[tools] guides`).
 
 - All of it is one group, since the list and the texts must be of one reading. Python keeps what was read, so a
   program that starts again changes neither.
@@ -97,7 +97,7 @@ reach the program's address check. That sandbox holds the program read-only and 
 
 ## Amendment (2026-12-23): what Jarvis says of itself
 
-`jarvis-tools` can also answer `about_jarvis` and `read_jarvis_file` (`[tools] about`, off by default).
+`jarvis-tools` can also answer `about_jarvis` and `read_jarvis_file` (`[tools] about`).
 
 - The program is sent folders and the `[files]` boundary, never the path of a file to open: which files there are is
   written in `host-rs/tools-about`. It opens every folder on the way without following a link.
@@ -105,6 +105,24 @@ reach the program's address check. That sandbox holds the program read-only and 
   field, so the model and what serves it cannot reach that answer.
 - The value of a key in `config.toml` that no setting has is left out, also in a comment. A misspelt name would
   otherwise show what the right one hides.
+
+## Amendment (2026-12-23): Rust is the default of every group
+
+Each group under `[tools]` now runs in `jarvis-tools` unless the settings say `"python"`; only who decides whether a call
+may run (`gate`) stays with Python ([ADR 0086](0086-the-gate-moves-to-rust.md)). Whole requests of the voice, `jarvisctl
+acp` and `jarvisctl -p` were played with both sides: the model was offered the same tools and read the same results, but for the
+health of the drives, which only Rust reads (`tests/test_tools_default.py`).
+
+- **What happens without the program stays as each group decided.** What only reads is done again by Python; a change that
+  the program had is never made twice.
+- **Shell commands, reminders and videos have a program each.** A file or window that hangs ends the program that was asked,
+  and a command, a due reminder or a long download must not end with it.
+- **Text that others wrote stays marked when nobody knows what came of a call.** The model is then told what the call was,
+  and a window's title in that is not Jarvis's own word (`UncertainOutcomeError.origin`).
+- **In Jarvis Web** the program takes over artifacts and documents, inside the request's sandbox. The other groups there
+  move with the server's own turn.
+- On one PC on 2026-12-23 the voice service took 59 MB of its own before and 67 MB after when idle, and 60 and 74 MB once each tool
+  had run. Starting the program took 6 to 30 ms, and calls took as long as in Python or less, but for some that already took under 2 ms.
 
 ## Related
 
