@@ -8,15 +8,16 @@ use rusqlite::{OptionalExtension as _, Transaction, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Db, clock};
+use super::{Db, MADE, clock};
 
 const WINDOW: jarvis_contracts::Json = jarvis_contracts::LIMITS.at("usage_window");
 const HOUR: f64 = WINDOW.at("transfer_s").number();
 const FIVE_HOURS: f64 = WINDOW.at("five_hours_s").number();
 const WEEK: f64 = WINDOW.at("week_s").number();
 const PAUSED: &str = jarvis_contracts::TEXTS.at("gateway").at("paused").words();
-/// Who the record of changes names.
-const ACTOR: &str = "owner on Jarvis web";
+/// Who the record of changes names, for one made on the page and one made on the server.
+pub const ON_THE_PAGE: &str = "owner on Jarvis web";
+pub const ON_THE_SERVER: &str = "server command";
 
 pub const TIERS: [&str; 4] = jarvis_contracts::CHOICES.at("usage_tier").names();
 
@@ -27,7 +28,8 @@ pub struct Tier {
     week: Option<i64>,
 }
 
-#[derive(Deserialize)]
+/// The default allows nothing: it is for work that asks for no limit.
+#[derive(Default, Deserialize)]
 pub struct Limits {
     t1: Tier,
     t2: Tier,
@@ -45,6 +47,8 @@ pub struct Limits {
 pub struct Usage {
     pub db: Db,
     pub limits: Limits,
+    /// Who the record names for the changes made with this.
+    pub actor: &'static str,
 }
 
 /// What is kept of an account's use.
@@ -133,6 +137,13 @@ fn in_words(seconds: f64) -> String {
 }
 
 impl Usage {
+    /// Makes the file and its tables, or adds what one of an earlier release lacks.
+    pub fn prepare(&self) -> anyhow::Result<()> {
+        self.db.prepare(&MADE.usage)?;
+        self.db.narrow();
+        Ok(())
+    }
+
     /// The account's tier and windows now. `is_owner` is asked when it has no tier of its own.
     pub fn of(
         &self,
@@ -349,14 +360,18 @@ impl Usage {
         })
     }
 
-    pub fn set_tier(&self, profile: &str, tier: &str) -> anyhow::Result<()> {
+    /// Gives each profile `tier`, all or none.
+    pub fn set_tier(&self, profiles: &[&str], tier: &str) -> anyhow::Result<()> {
         self.db.change(|db| {
-            db.execute(
-                "INSERT INTO account (profile, tier) VALUES (?, ?) \
-                 ON CONFLICT(profile) DO UPDATE SET tier = excluded.tier",
-                [profile, tier],
-            )?;
-            note(db, profile, "tier", tier)
+            for profile in profiles {
+                db.execute(
+                    "INSERT INTO account (profile, tier) VALUES (?, ?) \
+                     ON CONFLICT(profile) DO UPDATE SET tier = excluded.tier",
+                    [profile, tier],
+                )?;
+                self.note(db, profile, "tier", tier)?;
+            }
+            Ok(())
         })
     }
 
@@ -367,7 +382,7 @@ impl Usage {
                  ON CONFLICT(profile) DO UPDATE SET paused = excluded.paused",
                 params![profile, paused],
             )?;
-            note(db, profile, if paused { "pause" } else { "resume" }, "")
+            self.note(db, profile, if paused { "pause" } else { "resume" }, "")
         })
     }
 
@@ -389,11 +404,38 @@ impl Usage {
             for profile in profiles {
                 let statement = format!("UPDATE account SET {set} WHERE profile = ?");
                 db.prepare_cached(&statement)?.execute([profile])?;
-                note(db, profile, "reset", window)?;
+                self.note(db, profile, "reset", window)?;
             }
             Ok(())
         })?;
         Ok(true)
+    }
+
+    /// The share of prompt tokens the model server had in its cache since then, if there were any.
+    #[expect(clippy::cast_precision_loss)]
+    pub fn cache_share(&self, since: f64) -> anyhow::Result<Option<f64>> {
+        let (prompt, cached): (i64, i64) = self.db.read(|db| {
+            db.query_row(
+                "SELECT COALESCE(SUM(prompt), 0), COALESCE(SUM(cached), 0) FROM call WHERE at >= ?",
+                [since],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+        })?;
+        Ok((prompt != 0).then(|| cached as f64 / prompt as f64))
+    }
+
+    fn note(
+        &self,
+        db: &Transaction<'_>,
+        profile: &str,
+        action: &str,
+        detail: &str,
+    ) -> rusqlite::Result<()> {
+        db.execute(
+            "INSERT INTO change (at, actor, profile, action, detail) VALUES (?, ?, ?, ?, ?)",
+            params![clock(), self.actor, profile, action, detail],
+        )?;
+        Ok(())
     }
 }
 
@@ -419,29 +461,13 @@ fn row(db: &Transaction<'_>, profile: &str) -> rusqlite::Result<Row> {
     Ok(found.unwrap_or_default())
 }
 
-fn note(db: &Transaction<'_>, profile: &str, action: &str, detail: &str) -> rusqlite::Result<()> {
-    db.execute(
-        "INSERT INTO change (at, actor, profile, action, detail) VALUES (?, ?, ?, ?, ?)",
-        params![clock(), ACTOR, profile, action, detail],
-    )?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{super::tests::Kept, *};
-
-    const TABLES: &str = "
-        CREATE TABLE account (profile TEXT PRIMARY KEY, tier TEXT,
-            paused INTEGER NOT NULL DEFAULT 0, five_start REAL,
-            five_used INTEGER NOT NULL DEFAULT 0, week_anchor REAL, week_start REAL,
-            week_used INTEGER NOT NULL DEFAULT 0, upload_start REAL,
-            upload_used INTEGER NOT NULL DEFAULT 0, download_start REAL,
-            download_used INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE change (id INTEGER PRIMARY KEY, at REAL NOT NULL, actor TEXT NOT NULL,
-            profile TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);";
+    use super::*;
+    use crate::trials::Kept;
 
     fn usage(kept: &Kept) -> Usage {
+        kept.db().prepare(&MADE.usage).unwrap();
         let limits = json!({
             "t1": {"five_hours": 10, "week": 100}, "t2": {"five_hours": null, "week": 5},
             "t3": {"five_hours": null, "week": null},
@@ -451,12 +477,13 @@ mod tests {
         Usage {
             db: kept.db(),
             limits: serde_json::from_value(limits).unwrap(),
+            actor: ON_THE_SERVER,
         }
     }
 
     #[test]
     fn a_window_ends_at_its_time_and_a_week_keeps_its_own() {
-        let kept = Kept::new(TABLES);
+        let kept = Kept::new("");
         let usage = usage(&kept);
         let row = Row {
             five: (Some(1000.0), 4),
@@ -489,11 +516,11 @@ mod tests {
 
     #[test]
     fn a_change_is_noted_and_an_account_without_a_tier_is_asked_about() {
-        let kept = Kept::new(TABLES);
+        let kept = Kept::new("");
         let usage = usage(&kept);
         assert_eq!(usage.of("a", || Ok(true)).unwrap()["tier"], "T0");
         assert_eq!(usage.of("a", || Ok(false)).unwrap()["tier"], "T1");
-        usage.set_tier("a", "T2").unwrap();
+        usage.set_tier(&["a"], "T2").unwrap();
         usage.pause("a", true).unwrap();
         assert!(usage.reset(&["a", "b"], "all").unwrap());
         assert!(!usage.reset(&["a"], "nothing").unwrap());

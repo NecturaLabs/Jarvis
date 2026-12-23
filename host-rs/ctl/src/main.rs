@@ -25,6 +25,7 @@ mod spotify;
 mod status;
 mod strata;
 mod tools;
+mod webchat;
 mod wrap;
 
 use std::{

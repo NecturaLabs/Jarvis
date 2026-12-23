@@ -3,22 +3,25 @@
 use std::{
     collections::HashMap,
     fs::{self, Metadata},
-    io,
     os::unix::fs::MetadataExt as _,
     path::{Component, Path, PathBuf},
     process::Command,
     time::Duration,
 };
 
+use jarvis_accounts::site::chosen;
 use jarvis_program::build::{HOST, digest};
 use jarvis_services::{builds::is_intact, setup::quoted};
 use jarvis_settings::folders::expanded;
-use jarvis_system::{file, ran::Ran};
+use jarvis_system::ran::Ran;
 
-use crate::doctor::{
-    Known,
-    sound::text,
-    words::{Check, KNOWS, Part, say},
+use crate::{
+    doctor::{
+        Known,
+        sound::text,
+        words::{Check, KNOWS, Part, say},
+    },
+    webchat,
 };
 
 /// For a program to say which version it is.
@@ -78,17 +81,9 @@ pub fn all(known: &Known) -> Part {
 
 /// Which web filter is off, and why none can judge. They run in the program of the tools.
 fn filters(known: &Known, why: Option<&str>, part: &mut Part) {
-    let file = format!("{}/web-filters.json", known.place.live_state());
-    let chosen = file::written(Path::new(&file)).and_then(|file| io::read_to_string(file).ok());
-    let chosen = chosen.and_then(|text| serde_json::from_str(&text).ok());
-    let chosen: serde_json::Value = chosen.unwrap_or_default();
-    for filter in jarvis_filter::filters() {
-        let is_on = chosen
-            .get(&filter.name)
-            .map_or(filter.on_at_first, |on| *on != false);
-        if filter.has_switch && !is_on {
-            part.note("filter_off", &[("name", &filter.name)]);
-        }
+    let chosen = chosen(&webchat::filters_file(&known.place));
+    for name in jarvis_filter::off(&chosen) {
+        part.note("filter_off", &[("name", &name)]);
     }
     if let Some(why) = why {
         part.note("filter_none", &[("why", why)]);

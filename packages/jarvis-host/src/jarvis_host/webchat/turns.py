@@ -10,12 +10,12 @@ waits long for its turn (`model_wait`).
 
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from jarvis.model import ModelError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 WAIT_TOLD_S = 2.0  # a running request waits this long for a turn before the page is told
 HOLD_MAX_S = 1800.0  # one model call may hold the turn this long; a worker past it is ended
@@ -48,6 +48,14 @@ class Turns(Protocol):
 
 class Keeper(Turns, Protocol):
     """The Rust program, for a request that it keeps in its line (`turn_worker.py`)."""
+
+    def follow(self, asked: dict[str, object], server: dict[str, object]) -> Iterator[Any]:
+        """Have it do the engine's part of a reply, and yield what it says until the last line."""
+        ...
+
+    def say(self, what: str, /, **values: object) -> None:
+        """Send it one line."""
+        ...
 
     def ending(self) -> None:
         """Say that the reply is done: the profile's next request may follow at once."""

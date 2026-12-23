@@ -10,6 +10,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use serde::Deserialize;
+
 use super::{
     sandbox::{BWRAP, ISOLATED, LINKS, Line, SCOPE, TRUST},
     shut::WORKSPACE,
@@ -36,6 +38,7 @@ const SEEN: [&str; 8] = [
 const IN_MEMORY: &str = "134217728";
 
 /// Where the Python of the tools is on this computer, and what they use.
+#[derive(Deserialize)]
 pub struct Toolbox {
     /// The packages `jarvis_host` and `jarvis`, each in its folder, and what both share.
     pub host: PathBuf,

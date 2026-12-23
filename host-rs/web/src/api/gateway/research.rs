@@ -13,11 +13,11 @@ use std::{
 
 use anyhow::Context as _;
 use http::StatusCode;
+use jarvis_accounts::site::chosen;
 use jarvis_contracts::{Json, LIMITS, TEXTS, WEB};
 use jarvis_model::server::Trouble;
 use jarvis_outgoing::{Known, search_refusal};
 use jarvis_program::request;
-use jarvis_system::file::read_written;
 use jarvis_tools_web::wire::Later;
 use regex_lite::Regex;
 use serde::Deserialize;
@@ -53,8 +53,6 @@ pub const LARGEST_BODY: usize = LIMIT.at("bytes").whole();
 const ANSWER: Duration = Duration::from_secs(LIMIT.at("answer_s").whole() as u64);
 /// How long it waits to hear whether a page may send it on. A turn of the model can be far.
 const REACHES: Duration = Duration::from_secs(LIMIT.at("reaches_s").whole() as u64);
-/// The filters that the owner switched are a few names.
-const LARGEST_CHOICE: u64 = 64 * 1024;
 
 /// What a look-up may be given.
 #[derive(Deserialize)]
@@ -227,11 +225,9 @@ impl LookUps {
 }
 
 /// The filters that are off by what the owner chose in `file`. It is read each time, so that a switch
-/// holds from the next look-up on. A file that cannot be read chose nothing.
+/// holds from the next look-up on.
 pub fn switched_off(file: &Path) -> Vec<String> {
-    let chosen = read_written(file, LARGEST_CHOICE);
-    let chosen = chosen.and_then(|chosen| serde_json::from_slice(&chosen).ok());
-    jarvis_filter::off(&chosen.unwrap_or_default())
+    jarvis_filter::off(&chosen(file))
 }
 
 /// What the judge hears of the request a look-up is part of.

@@ -132,6 +132,9 @@ impl Door {
                 Api::new(accounts, page, policy, most, Arc::clone(&link)).map(Arc::new)
             })
             .transpose()?;
+        if let Some(api) = &api {
+            api.serves_requests();
+        }
         Ok(Self {
             hello,
             files,

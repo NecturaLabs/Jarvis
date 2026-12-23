@@ -107,6 +107,13 @@ impl Inbox {
         state.taken = count.clamp(state.taken, state.sent);
     }
 
+    /// The words that the agent took by now.
+    pub fn taken_texts(&self) -> Vec<String> {
+        let state = self.lock();
+        let taken = state.steers[..state.taken].iter();
+        taken.map(|steer| steer.text.clone()).collect()
+    }
+
     /// The IDs of the words that the agent took by now.
     pub fn taken(&self) -> Vec<String> {
         let state = self.lock();

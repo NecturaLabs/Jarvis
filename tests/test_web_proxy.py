@@ -18,6 +18,7 @@ import stat
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Final
 
 import pytest
@@ -454,26 +455,19 @@ def test_a_slot_is_taken_before_a_thread_is_made(
 ) -> None:
     # A burst of connections past the cap costs no thread each.
     made: list[str] = []
-    real = threading.Thread
 
-    class Counted(real):
-        def __init__(
-            self,
-            *,
-            target: Callable[..., object] | None = None,
-            args: tuple[object, ...] = (),
-            name: str | None = None,
-            daemon: bool | None = None,
-        ) -> None:
-            made.append(getattr(target, "__name__", ""))
-            super().__init__(target=target, args=args, name=name, daemon=daemon)
+    def thread(target: Callable[..., object], **more: Any) -> threading.Thread:  # ruff: ignore[any-type] - passed on
+        made.append(getattr(target, "__name__", ""))
+        return threading.Thread(target=target, **more)
 
+    # Only the servers' own name for it: a thread of another test may begin meanwhile.
+    counts = SimpleNamespace(Thread=thread)
     egress = EgressProxy(resolve=_resolve, max_connections=1)
     egress.start()
     try:
         with socket.create_connection(("127.0.0.1", egress.port), timeout=5):
             assert wait_until(lambda: egress.connections == 1)  # the first takes the only slot
-            monkeypatch.setattr(threading, "Thread", Counted)
+            monkeypatch.setattr(socketserver, "threading", counts)
             answers = [
                 _ask(egress, b"CONNECT site.example:443 HTTP/1.1\r\n\r\n") for _ in range(30)
             ]
