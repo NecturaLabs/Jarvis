@@ -448,7 +448,8 @@ def test_the_reader_gets_no_key_and_nothing_of_the_accounts(two: Two) -> None:
     assert (at / "cmdline").read_text("utf-8").split("\0")[:-1] == list(two.reader["command"])
     # No open file is one of the server's: the accounts, the keys and the address it serves.
     opened = {str(one.readlink()) for one in (at / "fd").iterdir()}
-    kinds = ("socket:", "pipe:", "anon_inode:", "/dev/null")
+    # Some builds of Python keep their own program open.
+    kinds = ("socket:", "pipe:", "anon_inode:", "/dev/null", str((at / "exe").readlink()))
     assert all(name.startswith(kinds) for name in opened), opened
     side = two.pairs[1].side
     listens = f":{side.port:04X} 00000000:0000 0A"

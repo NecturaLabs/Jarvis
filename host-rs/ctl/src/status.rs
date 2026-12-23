@@ -2,10 +2,9 @@
 //! the model when it does not run.
 
 use std::{
-    env, fs,
+    fs,
     io::{self, ErrorKind, Read as _, Write as _},
     os::unix::net::UnixStream,
-    path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
 };
@@ -13,7 +12,7 @@ use std::{
 use jarvis_program::pyjson;
 use jarvis_services::{Mode, Place, Strata};
 use jarvis_settings::{folders::Folders, parse};
-use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType, socket_with};
+use jarvis_system::service;
 use serde_json::{Map, Value};
 
 use crate::{
@@ -173,26 +172,5 @@ pub fn service() -> Option<UnixStream> {
 
 /// The running voice service. `WouldBlock` for one that has no room for one more who asks.
 pub fn reached() -> io::Result<UnixStream> {
-    runtime_socket("control.sock")
-}
-
-/// The part of Jarvis behind the socket called `name`.
-pub fn runtime_socket(name: &str) -> io::Result<UnixStream> {
-    let runtime = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-    let runtime = runtime
-        .filter(|folder| folder.is_absolute())
-        .unwrap_or_else(|| {
-            PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw()))
-        });
-    connect(&runtime.join("jarvis-host").join(name))
-}
-
-/// Opens the service's socket without a wait, which has no end when too many wait there already.
-fn connect(path: &Path) -> io::Result<UnixStream> {
-    let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
-    let socket = socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
-    net::connect(&socket, &SocketAddrUnix::new(path)?)?;
-    let service = UnixStream::from(socket);
-    service.set_nonblocking(false)?;
-    Ok(service)
+    service::connect(&service::socket("control.sock"))
 }
