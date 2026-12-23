@@ -88,7 +88,7 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
             let asked = Asked::read(&words)?;
             let knows = matches!(
                 asked.command,
-                "logs" | "status" | "speed" | "pc-audio" | "wake" | "pause" | "resume" | "hush"
+                "logs" | "status" | "speed" | "wake" | "pause" | "resume" | "hush"
             ) && current(environment);
             return knows.then(|| command(&asked, wanted, &environment.join(PYTHON)))?;
         }
@@ -159,8 +159,8 @@ fn command(asked: &Asked, wanted: bool, python: &Path) -> Option<Answer> {
         "pause" | "resume" | "hush" if asked.is_bare() => {
             Some(control::answer(asked.command, agent))
         }
-        "speed" | "pc-audio" | "wake" if asked.is_bare() => {
-            shown::answer(asked.command, agent, &state).map(|said| Answer::Said(said, 0))
+        "speed" | "wake" if asked.is_bare() => {
+            shown::answer(asked.command, agent).map(|said| Answer::Said(said, 0))
         }
         "status" => {
             let (said, code) = status::answer(asked, agent, python)?;

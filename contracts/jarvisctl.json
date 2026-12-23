@@ -27,12 +27,6 @@
     "said": {
       "services": "jarvis: {jarvis}   model server: {server}",
       "model": "   model: {state}",
-      "pc_audio": "pc audio: {summary}",
-      "audio_off": "off",
-      "audio_off_granted": "off (authority on, for when listening is on)",
-      "audio_on": "on ({apps}; authority off: callers may change nothing)",
-      "audio_on_granted": "on ({apps}; authority on: callers may use the tools until it is turned off)",
-      "all_audio": "all PC audio",
       "login_missing": "Spotify login",
       "login_undated": "Spotify login (expiry unknown: logged in before Jarvis kept the date)",
       "login_expired": "Spotify login expired",

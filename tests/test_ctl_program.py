@@ -26,7 +26,6 @@ from jarvis import __version__, config, contract, logread, paths
 from jarvis.secretfile import write_private, write_private_json
 from jarvis_host import services
 from jarvis_host.cli import parser, start, status
-from jarvis_host.pc.hearing import save_authority
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -939,12 +938,8 @@ def test_without_a_command_what_runs_is_told(
 
     lines = _same(environment, capsys).stdout.splitlines()
 
-    assert lines[:3] == [
-        first,
-        "pc audio: off",
-        "Spotify login: run jarvisctl spotify-login",
-    ]
-    assert len(lines) == (4 if voice == "active" else 5)
+    assert lines[:2] == [first, "Spotify login: run jarvisctl spotify-login"]
+    assert len(lines) == (3 if voice == "active" else 4)
     assert len(model_server.asked) == (2 if server == "active" else 0)
 
 
@@ -985,40 +980,6 @@ def test_on_a_terminal_the_live_log_follows(
     assert ("live log" in said[0], "here" in said[0]) == (terminal, terminal)
 
 
-@pytest.mark.parametrize("listens", ["false", "true"])
-@pytest.mark.parametrize("apps", [[], ["discord"], [" Zoom ", "discord", "zoom"], ["Ä-Ruf"]])
-@pytest.mark.parametrize("given", [None, "for these", "for others", "taken back"])
-def test_what_is_heard_on_the_pc_is_told(
-    environment: Path,
-    state: Path,
-    units: Units,
-    capsys: pytest.CaptureFixture[str],
-    *,
-    listens: str,
-    apps: list[str],
-    given: str | None,
-) -> None:
-    units("inactive", "inactive")
-    paths.config_dir().mkdir(parents=True, exist_ok=True)
-    (paths.config_dir() / "config.toml").write_text(
-        f"[audio]\nlisten_to_pc = {listens}\npc_audio_apps = {json.dumps(apps)}\n",
-        encoding="utf-8",
-    )
-    if given:
-        heard = config.load().audio
-        if given == "for others":
-            heard = heard.model_copy(update={"pc_audio_apps": ("other",)})
-        save_authority(heard, state / "pc-audio-authority.json", granted=given != "taken back")
-
-    if given and apps == ["Ä-Ruf"]:
-        assert _ask(environment).returncode == 7  # Python makes such letters small
-        return
-    line = _same(environment, capsys).stdout.splitlines()[1]
-
-    assert ("authority on" in line) is (given == "for these")
-    assert line.startswith("pc audio: on (") is (listens == "true")
-
-
 @pytest.mark.parametrize(
     ("days", "said"),
     [
@@ -1047,14 +1008,14 @@ def test_how_long_the_spotify_login_lasts_is_told(
 
     shown = _same(environment, capsys).stdout
 
-    assert shown.splitlines()[2] == said
+    assert shown.splitlines()[1] == said
 
 
-@pytest.mark.parametrize("name", ["pc-audio-authority.json", "spotify-token.json"])
 @pytest.mark.parametrize("holds", ["", "[]", '{"version": 2}', "open to others", "a link"])
 def test_a_private_file_that_is_not_as_written_is_left_to_python(
-    environment: Path, state: Path, units: Units, name: str, holds: str
+    environment: Path, state: Path, units: Units, holds: str
 ) -> None:
+    name = "spotify-token.json"
     units("inactive", "inactive")
     assert _ask(environment).returncode == 0
     write_private(state / name, holds)
@@ -1120,17 +1081,17 @@ def test_the_wake_words_and_their_models_are_told(
 
 
 @pytest.mark.usefixtures("state")
-@pytest.mark.parametrize("command", ["speed", "pc-audio", "wake"])
+@pytest.mark.parametrize("command", ["speed", "wake"])
 def test_a_setting_is_shown_and_never_changed_here(
     environment: Path, capsys: pytest.CaptureFixture[str], command: str
 ) -> None:
-    _set_audio("speech_speed = 1\nlisten_to_pc = true\n")
+    _set_audio("speech_speed = 1\n")
     before = (paths.config_dir() / "config.toml").read_bytes()
 
     assert _same(environment, capsys, command).returncode == 0
     assert json.loads(_same(environment, capsys, "--agent", command).stdout)["ok"] is True
 
-    given = {"speed": "1.5", "pc-audio": "off", "wake": "azure"}[command]
+    given = {"speed": "1.5", "wake": "azure"}[command]
     assert _ask(environment, command, given).returncode == 7
     assert (paths.config_dir() / "config.toml").read_bytes() == before
     (paths.config_dir() / "config.toml").write_text("[audio]\nspeech_speed = 9\n")
@@ -1141,14 +1102,9 @@ def test_a_setting_is_shown_and_never_changed_here(
 
 
 @pytest.mark.usefixtures("state")
-def test_an_app_name_that_breaks_a_line_is_told_to_an_agent_in_two(
-    environment: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _set_audio('listen_to_pc = true\npc_audio_apps = ["a\u2028b"]\n')
-
-    assert "a\u2028b" in _same(environment, capsys, "pc-audio").stdout
-    told = json.loads(_same(environment, capsys, "pc-audio", "--agent").stdout)
-    assert [line[-1] for line in told["output"]] == ["a", ")"]
+def test_what_is_gone_is_left_to_python(environment: Path) -> None:
+    assert _ask(environment, "pc-audio").returncode == 7
+    assert _ask(environment, "pc-audio", "on").returncode == 7
 
 
 @contextlib.contextmanager

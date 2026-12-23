@@ -1,4 +1,4 @@
-//! The settings commands without a value: `speed`, `pc-audio` and `wake` say how it is set.
+//! The settings commands without a value: `speed` and `wake` say how it is set.
 
 use std::{collections::BTreeSet, fs, path::Path};
 
@@ -11,11 +11,11 @@ use serde_json::{Map, Value};
 use crate::{
     agent,
     line::{LINE, filled},
-    overview, status,
+    status,
 };
 
 /// What a command says, or `None` for Python.
-pub fn answer(name: &str, for_agent: bool, state: &Path) -> Option<String> {
+pub fn answer(name: &str, for_agent: bool) -> Option<String> {
     let settings = status::settings()?;
     let audio = &settings["audio"];
     let lines = match name {
@@ -29,10 +29,6 @@ pub fn answer(name: &str, for_agent: bool, state: &Path) -> Option<String> {
                 return Some(agent::fields(name, fields));
             }
             vec![said("speed", &[("speed", &general(speed.as_f64()?, 6))])]
-        }
-        "pc-audio" => {
-            let summary = overview::audio(audio, state)?;
-            vec![overview::said("pc_audio", &[("summary", &summary)])]
         }
         "wake" => wake(audio, Path::new(settings["data_dir"].as_str()?))?,
         _ => return None,
