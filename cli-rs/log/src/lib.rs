@@ -45,6 +45,11 @@ pub fn write_to(place: Option<Place>) {
     PLACE.set(place);
 }
 
+/// Where the lines of this thread go, for another one that works for it. `None` is the standard error.
+pub fn place() -> Option<Place> {
+    PLACE.with_borrow(Clone::clone)
+}
+
 static LEAST: AtomicU8 = AtomicU8::new(Level::Info as u8);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 

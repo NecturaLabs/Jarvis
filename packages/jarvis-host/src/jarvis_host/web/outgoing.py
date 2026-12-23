@@ -396,7 +396,7 @@ ADDRESS_ARGS: Final[dict[str, tuple[str, ...]]] = {
     "web_read": ("url",),
 }
 _MIXED_ARGS: Final = frozenset({"text", "source"})  # words, which may have an address in them
-_NOT_KEPT: Final = "[an address with a secret in it]"
+_NOT_KEPT: Final = _SAID["withheld"]
 
 
 def _written(text: str) -> Iterator[list[str]]:
@@ -812,13 +812,13 @@ class Addresses:
             withheld=lambda args: [
                 key
                 for key in keys
-                if (text := str(args.get(key) or "")) and _hides(text, whole=key not in _MIXED_ARGS)
+                if (text := str(args.get(key) or "")) and hides(text, whole=key not in _MIXED_ARGS)
             ],
             kept_text=masked,
         )
 
 
-def _hides(text: str, *, whole: bool) -> bool:
+def hides(text: str, *, whole: bool) -> bool:
     """Whether the audit log keeps `text` as a digest; with `whole` the text itself is an address.
 
     Else it is words, which may hold a key or an address with one.
